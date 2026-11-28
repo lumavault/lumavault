@@ -1,11 +1,6 @@
 import * as React from 'react'
 import { IamService, Role } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { emailSchema } from '@lumavault/ui/auth'
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from '@lumavault/ui/components/ui/alert'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
@@ -15,12 +10,11 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from '@lumavault/ui/components/ui/field'
+import { CopyLinkAlert } from '@lumavault/ui/components/ui/custom/copy-link-alert'
+import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
+import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
+import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Input } from '@lumavault/ui/components/ui/input'
 import {
   Select,
@@ -30,7 +24,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
-import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import {
   Table,
   TableBody,
@@ -41,12 +34,11 @@ import {
 } from '@lumavault/ui/components/ui/table'
 import { ASSIGNABLE_ROLE_ITEMS, roleLabel } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
-import { CopyLinkAlert } from '#/components/copy-link-alert'
 import { formatDate, rpcErrorMessage } from '#/lib/format'
 import { AlertCircleIcon, MailPlusIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { useRefreshHousehold } from './-household-members-card'
+import { useRefreshHousehold } from './use-refresh-household'
 
 export function HouseholdInvitesCard() {
   const membersQuery = useQuery(IamService.method.listMembers)
@@ -129,39 +121,36 @@ export function HouseholdInvitesCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {inviteError ? (
-          <Alert variant="destructive">
-            <AlertCircleIcon />
-            <AlertDescription>{inviteError}</AlertDescription>
-          </Alert>
+          <StatusAlert variant="destructive" description={inviteError} />
         ) : null}
 
         {noSeats ? (
-          <Alert>
-            <AlertCircleIcon />
-            <AlertTitle>No seats remaining</AlertTitle>
-            <AlertDescription>
-              Cancel a pending invite or ask the server owner to raise your
-              household member limit before inviting someone new.
-            </AlertDescription>
-          </Alert>
+          <StatusAlert
+            icon={<AlertCircleIcon />}
+            title="No seats remaining"
+            description="Cancel a pending invite or ask the server owner to raise your household member limit before inviting someone new."
+          />
         ) : null}
 
         {createdInviteUrl ? (
           <CopyLinkAlert
+            icon={<MailPlusIcon />}
             title="Invite sent"
             description="The invite was emailed. You can also share this link directly:"
             url={createdInviteUrl}
             inputLabel="Member invite link"
+            copiedMessage="Invite link copied."
           />
         ) : null}
 
         <form onSubmit={(e) => void handleInviteSubmit(e)} noValidate>
           <FieldGroup className="sm:flex-row sm:items-end">
-            <Field
+            <FormField
+              id="member-invite-email"
+              label="Email"
+              error={inviteEmailError}
               className="flex-1"
-              data-invalid={Boolean(inviteEmailError) || undefined}
             >
-              <FieldLabel htmlFor="member-invite-email">Email</FieldLabel>
               <Input
                 id="member-invite-email"
                 type="email"
@@ -171,13 +160,9 @@ export function HouseholdInvitesCard() {
                 aria-invalid={Boolean(inviteEmailError) || undefined}
                 disabled={formDisabled}
               />
-              {inviteEmailError ? (
-                <FieldError>{inviteEmailError}</FieldError>
-              ) : null}
-            </Field>
+            </FormField>
 
-            <Field className="sm:w-36">
-              <FieldLabel htmlFor="member-invite-role">Role</FieldLabel>
+            <FormField id="member-invite-role" label="Role" className="sm:w-36">
               <Select
                 items={ASSIGNABLE_ROLE_ITEMS}
                 value={inviteRole}
@@ -199,16 +184,16 @@ export function HouseholdInvitesCard() {
                   </SelectGroup>
                 </SelectContent>
               </Select>
-            </Field>
+            </FormField>
 
-            <Button type="submit" disabled={formDisabled}>
-              {inviteMember.isPending ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <MailPlusIcon data-icon="inline-start" />
-              )}
+            <LoadingButton
+              type="submit"
+              loading={inviteMember.isPending}
+              disabled={noSeats}
+              icon={<MailPlusIcon data-icon="inline-start" />}
+            >
               Send invite
-            </Button>
+            </LoadingButton>
           </FieldGroup>
         </form>
 

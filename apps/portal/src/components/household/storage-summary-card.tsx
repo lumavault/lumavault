@@ -20,12 +20,16 @@ import { HardDriveIcon } from 'lucide-react'
 export interface StorageSummaryCardProps {
   usage: StorageUsageInput
   capBytes: bigint
+  title?: string
+  detailed?: boolean
   footer?: React.ReactNode
 }
 
 export function StorageSummaryCard({
   usage,
   capBytes,
+  title = 'Household Storage',
+  detailed = false,
   footer,
 }: StorageSummaryCardProps) {
   const summary = computeStorageSummary(usage, capBytes)
@@ -36,10 +40,14 @@ export function StorageSummaryCard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <HardDriveIcon className="size-4 text-muted-foreground" />
-            <CardTitle>Household Storage</CardTitle>
+            <CardTitle>{title}</CardTitle>
           </div>
           {summary.isOverCap ? (
-            <Badge variant="destructive">Over cap</Badge>
+            <Badge variant="destructive">
+              {detailed
+                ? `Over cap by ${formatBytes(summary.overCapBytes)}`
+                : 'Over cap'}
+            </Badge>
           ) : summary.isUnlimited ? (
             <Badge variant="secondary">Unlimited</Badge>
           ) : (
@@ -49,11 +57,23 @@ export function StorageSummaryCard({
           )}
         </div>
         <CardDescription>
-          {formatBytes(summary.usedBytes)} used
-          {summary.reservedBytes > 0n
-            ? ` (${formatBytes(summary.reservedBytes)} reserved)`
-            : ''}{' '}
-          of {formatStorageCap(summary.capBytes)}
+          {detailed ? (
+            <>
+              {formatBytes(summary.usedBytes)} used ·{' '}
+              {formatBytes(summary.reservedBytes)} reserved ·{' '}
+              {summary.isUnlimited
+                ? 'Unlimited cap'
+                : `${formatBytes(summary.remainingBytes)} remaining of ${formatStorageCap(summary.capBytes)}`}
+            </>
+          ) : (
+            <>
+              {formatBytes(summary.usedBytes)} used
+              {summary.reservedBytes > 0n
+                ? ` (${formatBytes(summary.reservedBytes)} reserved)`
+                : ''}{' '}
+              of {formatStorageCap(summary.capBytes)}
+            </>
+          )}
         </CardDescription>
       </CardHeader>
       {!summary.isUnlimited ? (

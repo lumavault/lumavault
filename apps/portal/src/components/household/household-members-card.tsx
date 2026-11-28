@@ -4,17 +4,6 @@ import {
   Role,
   type Member,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { Alert, AlertDescription } from '@lumavault/ui/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@lumavault/ui/components/ui/alert-dialog'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
@@ -24,6 +13,8 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
+import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
+import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import {
   Select,
   SelectContent,
@@ -45,33 +36,13 @@ import {
   ASSIGNABLE_ROLE_ITEMS,
   roleLabel,
   useViewer,
-  viewerQueryKey,
 } from '@lumavault/ui/household'
-import {
-  createConnectQueryKey,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@lumavault/ui/rpc'
+import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { formatDate, rpcErrorMessage } from '#/lib/format'
-import { AlertCircleIcon, CrownIcon } from 'lucide-react'
+import { CrownIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-// Invalidates both members and viewer, since role, ownership, and invite changes touch both.
-export function useRefreshHousehold() {
-  const queryClient = useQueryClient()
-  return async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: IamService.method.listMembers,
-          cardinality: 'finite',
-        }),
-      }),
-      queryClient.invalidateQueries({ queryKey: viewerQueryKey() }),
-    ])
-  }
-}
+import { useRefreshHousehold } from './use-refresh-household'
 
 export function HouseholdMembersCard() {
   const viewer = useViewer()
@@ -168,10 +139,7 @@ export function HouseholdMembersCard() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {actionError ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertDescription>{actionError}</AlertDescription>
-            </Alert>
+            <StatusAlert variant="destructive" description={actionError} />
           ) : null}
 
           {membersQuery.isPending ? (
@@ -180,12 +148,13 @@ export function HouseholdMembersCard() {
               <Skeleton className="h-10 w-full" />
             </div>
           ) : membersQuery.error ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertDescription>
-                {rpcErrorMessage(membersQuery.error, 'Could not load members.')}
-              </AlertDescription>
-            </Alert>
+            <StatusAlert
+              variant="destructive"
+              description={rpcErrorMessage(
+                membersQuery.error,
+                'Could not load members.',
+              )}
+            />
           ) : (
             <Table>
               <TableHeader>
@@ -280,53 +249,27 @@ export function HouseholdMembersCard() {
         </CardContent>
       </Card>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(transferTarget)}
         onOpenChange={(open) => {
           if (!open) setTransferTarget(null)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Transfer household ownership?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {transferTarget?.user?.name} will become the Owner of{' '}
-              {householdName}, and your role will change to Admin. Only the new
-              Owner can transfer ownership back.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={transferOwnership.isPending}
-              onClick={() => void handleConfirmTransfer()}
-            >
-              Transfer ownership
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Transfer household ownership?"
+        description={`${transferTarget?.user?.name ?? ''} will become the Owner of ${householdName}, and your role will change to Admin. Only the new Owner can transfer ownership back.`}
+        confirmLabel="Transfer ownership"
+        isPending={transferOwnership.isPending}
+        onConfirm={() => void handleConfirmTransfer()}
+      />
 
-      <AlertDialog open={selfDemoteOpen} onOpenChange={setSelfDemoteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Step down from Admin?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Changing your own role to Member removes your ability to invite
-              members or manage roles in {householdName}.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={updateRole.isPending}
-              onClick={() => void handleConfirmSelfDemote()}
-            >
-              Become Member
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={selfDemoteOpen}
+        onOpenChange={setSelfDemoteOpen}
+        title="Step down from Admin?"
+        description={`Changing your own role to Member removes your ability to invite members or manage roles in ${householdName}.`}
+        confirmLabel="Become Member"
+        isPending={updateRole.isPending}
+        onConfirm={() => void handleConfirmSelfDemote()}
+      />
     </>
   )
 }

@@ -1,26 +1,26 @@
 import * as React from 'react'
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from '@lumavault/ui/components/ui/alert'
-import { Button } from '@lumavault/ui/components/ui/button'
-import { Input } from '@lumavault/ui/components/ui/input'
-import { CheckIcon, CopyIcon, MailPlusIcon } from 'lucide-react'
+import { Alert, AlertDescription, AlertTitle } from '#components/ui/alert'
+import { Button } from '#components/ui/button'
+import { Input } from '#components/ui/input'
+import { CheckIcon, CopyIcon, LinkIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-export interface CopyLinkAlertProps {
-  title: string
-  description: string
+interface CopyLinkAlertProps {
+  title: React.ReactNode
+  description: React.ReactNode
   url: string
   inputLabel: string
+  icon?: React.ReactNode
+  copiedMessage?: string
 }
 
-export function CopyLinkAlert({
+function CopyLinkAlert({
   title,
   description,
   url,
   inputLabel,
+  icon,
+  copiedMessage = 'Link copied.',
 }: CopyLinkAlertProps) {
   const [copied, setCopied] = React.useState(false)
 
@@ -32,7 +32,7 @@ export function CopyLinkAlert({
     try {
       await navigator.clipboard.writeText(url)
       setCopied(true)
-      toast.success('Invite link copied.')
+      toast.success(copiedMessage)
     } catch {
       toast.error('Could not copy to clipboard.')
     }
@@ -40,7 +40,7 @@ export function CopyLinkAlert({
 
   return (
     <Alert>
-      <MailPlusIcon />
+      {icon ?? <LinkIcon />}
       <AlertTitle>{title}</AlertTitle>
       <AlertDescription className="flex flex-col gap-2">
         <span>{description}</span>
@@ -64,3 +64,6 @@ export function CopyLinkAlert({
     </Alert>
   )
 }
+
+export { CopyLinkAlert }
+export type { CopyLinkAlertProps }
