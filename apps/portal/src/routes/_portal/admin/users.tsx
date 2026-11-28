@@ -1,7 +1,5 @@
 import * as React from 'react'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { Alert, AlertDescription } from '@lumavault/ui/components/ui/alert'
-import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
@@ -11,30 +9,19 @@ import {
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@lumavault/ui/components/ui/empty'
-import { Input } from '@lumavault/ui/components/ui/input'
-import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@lumavault/ui/components/ui/table'
-import { useQuery } from '@lumavault/ui/rpc'
-import { createFileRoute } from '@tanstack/react-router'
-import {
   CursorPagination,
   useCursorPagination,
-} from '#/components/cursor-pagination'
-import { formatDate, rpcErrorMessage } from '#/lib/format'
-import { AlertCircleIcon, SearchIcon, UsersIcon } from 'lucide-react'
+} from '@lumavault/ui/components/ui/custom/cursor-pagination'
+import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
+import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
+import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { Input } from '@lumavault/ui/components/ui/input'
+import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { useQuery } from '@lumavault/ui/rpc'
+import { createFileRoute } from '@tanstack/react-router'
+import { UsersTable } from '#/components/admin/users-table'
+import { rpcErrorMessage } from '#/lib/format'
+import { SearchIcon, UsersIcon } from 'lucide-react'
 
 const PAGE_SIZE = 20
 
@@ -66,12 +53,10 @@ function AdminUsersPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold tracking-tight">Users</h1>
-        <p className="text-sm text-muted-foreground">
-          Browse and search all accounts on this LumaVault server.
-        </p>
-      </div>
+      <PageHeader
+        title="Users"
+        description="Browse and search all accounts on this LumaVault server."
+      />
 
       <Card>
         <CardHeader>
@@ -109,55 +94,25 @@ function AdminUsersPage() {
               <Skeleton className="h-10 w-full" />
             </div>
           ) : usersQuery.error ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertDescription>
-                {rpcErrorMessage(usersQuery.error, 'Could not load users.')}
-              </AlertDescription>
-            </Alert>
+            <StatusAlert
+              variant="destructive"
+              description={rpcErrorMessage(
+                usersQuery.error,
+                'Could not load users.',
+              )}
+            />
           ) : users.length === 0 ? (
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <UsersIcon />
-                </EmptyMedia>
-                <EmptyTitle>No matching users</EmptyTitle>
-                <EmptyDescription>
-                  {submittedQuery
-                    ? `No accounts matched "${submittedQuery}".`
-                    : 'No user accounts exist yet.'}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <EmptyState
+              icon={<UsersIcon />}
+              title="No matching users"
+              description={
+                submittedQuery
+                  ? `No accounts matched "${submittedQuery}".`
+                  : 'No user accounts exist yet.'
+              }
+            />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Access</TableHead>
-                  <TableHead>Joined</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {users.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell className="font-medium">{user.name}</TableCell>
-                    <TableCell>{user.email}</TableCell>
-                    <TableCell>
-                      {user.isSuperAdmin ? (
-                        <Badge>Super-Admin</Badge>
-                      ) : (
-                        <Badge variant="secondary">User</Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {formatDate(user.createdAt)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <UsersTable users={users} />
           )}
 
           <CursorPagination
