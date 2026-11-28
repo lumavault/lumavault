@@ -6,22 +6,13 @@ import {
   useAuthConfig,
   useRefreshViewer,
 } from '@lumavault/ui/auth'
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from '@lumavault/ui/components/ui/alert'
-import { Button } from '@lumavault/ui/components/ui/button'
+import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
 import { PasswordInput } from '@lumavault/ui/components/ui/custom/inputs/password-input'
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from '@lumavault/ui/components/ui/field'
+import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
+import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Input } from '@lumavault/ui/components/ui/input'
 import { Separator } from '@lumavault/ui/components/ui/separator'
-import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import {
   Tabs,
   TabsContent,
@@ -30,7 +21,7 @@ import {
 } from '@lumavault/ui/components/ui/tabs'
 import { Link, useRouter } from '@tanstack/react-router'
 import { zodFieldErrors } from '#/lib/format'
-import { AlertCircleIcon, MailIcon } from 'lucide-react'
+import { MailIcon } from 'lucide-react'
 
 export interface InviteAuthFormProps {
   email: string
@@ -118,20 +109,15 @@ export function InviteAuthForm({
   return (
     <>
       {authError ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertDescription>{authError}</AlertDescription>
-        </Alert>
+        <StatusAlert variant="destructive" description={authError} />
       ) : null}
 
       <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="invite-email">Email</FieldLabel>
+        <FormField id="invite-email" label="Email">
           <Input id="invite-email" type="email" value={email} disabled />
-        </Field>
+        </FormField>
 
-        <Field data-invalid={Boolean(fieldErrors.name) || undefined}>
-          <FieldLabel htmlFor="invite-name">Your name</FieldLabel>
+        <FormField id="invite-name" label="Your name" error={fieldErrors.name}>
           <Input
             id="invite-name"
             autoComplete="name"
@@ -140,10 +126,7 @@ export function InviteAuthForm({
             aria-invalid={Boolean(fieldErrors.name) || undefined}
             disabled={authPending !== null}
           />
-          {fieldErrors.name ? (
-            <FieldError>{fieldErrors.name}</FieldError>
-          ) : null}
-        </Field>
+        </FormField>
       </FieldGroup>
 
       <Tabs defaultValue="password">
@@ -159,8 +142,11 @@ export function InviteAuthForm({
         <TabsContent value="password" className="pt-4">
           <form onSubmit={(e) => void handlePasswordSignUp(e)} noValidate>
             <FieldGroup>
-              <Field data-invalid={Boolean(fieldErrors.password) || undefined}>
-                <FieldLabel htmlFor="invite-password">Password</FieldLabel>
+              <FormField
+                id="invite-password"
+                label="Password"
+                error={fieldErrors.password}
+              >
                 <PasswordInput
                   id="invite-password"
                   autoComplete="new-password"
@@ -169,50 +155,39 @@ export function InviteAuthForm({
                   aria-invalid={Boolean(fieldErrors.password) || undefined}
                   disabled={authPending !== null}
                 />
-                {fieldErrors.password ? (
-                  <FieldError>{fieldErrors.password}</FieldError>
-                ) : null}
-              </Field>
+              </FormField>
 
-              <Button
+              <LoadingButton
                 type="submit"
+                loading={authPending === 'password'}
                 disabled={authPending !== null}
                 className="w-full"
               >
-                {authPending === 'password' ? (
-                  <Spinner data-icon="inline-start" />
-                ) : null}
                 Create account and continue
-              </Button>
+              </LoadingButton>
             </FieldGroup>
           </form>
         </TabsContent>
 
         <TabsContent value="magic-link" className="pt-4">
           {magicLinkSent ? (
-            <Alert>
-              <MailIcon />
-              <AlertTitle>Check your email</AlertTitle>
-              <AlertDescription>
-                We sent a sign-in link to {email}. Open it to finish accepting
-                your invite.
-              </AlertDescription>
-            </Alert>
+            <StatusAlert
+              icon={<MailIcon />}
+              title="Check your email"
+              description={`We sent a sign-in link to ${email}. Open it to finish accepting your invite.`}
+            />
           ) : (
             <form onSubmit={(e) => void handleMagicLinkSignUp(e)} noValidate>
               <FieldGroup>
-                <Button
+                <LoadingButton
                   type="submit"
+                  loading={authPending === 'magic-link'}
                   disabled={authPending !== null}
+                  icon={<MailIcon data-icon="inline-start" />}
                   className="w-full"
                 >
-                  {authPending === 'magic-link' ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <MailIcon data-icon="inline-start" />
-                  )}
                   Send invite sign-in link
-                </Button>
+                </LoadingButton>
               </FieldGroup>
             </form>
           )}

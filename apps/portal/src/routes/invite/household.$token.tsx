@@ -1,12 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
-
-import { InvitePage, inviteSearch } from './-invite-page'
+import {
+  InviteRedemption,
+  inviteSearch,
+} from '#/components/invite/invite-redemption'
 
 function HouseholdInviteRoute() {
   const { token } = Route.useParams()
   const { error } = Route.useSearch()
   return (
-    <InvitePage
+    <InviteRedemption
       inviteRef={{ case: 'householdInviteToken', value: token }}
       invitePath={`/invite/household/${token}`}
       urlError={error}
