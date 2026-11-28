@@ -4,8 +4,6 @@ import {
   mapAuthError,
   useAuthClient,
 } from '@lumavault/ui/auth'
-import { Alert, AlertDescription } from '@lumavault/ui/components/ui/alert'
-import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardContent,
@@ -13,21 +11,16 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
+import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
 import { PasswordInput } from '@lumavault/ui/components/ui/custom/inputs/password-input'
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from '@lumavault/ui/components/ui/field'
+import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
+import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
-import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { unwrap } from '#/lib/auth-result'
 import { zodFieldErrors } from '#/lib/format'
-import { AlertCircleIcon } from 'lucide-react'
 import { toast } from 'sonner'
-
-import { unwrap } from './-auth-result'
 
 const LINKED_ACCOUNTS_QUERY_KEY = ['auth', 'linked-accounts'] as const
 
@@ -108,12 +101,10 @@ export function PasswordCard() {
         {linkedAccountsQuery.isPending ? (
           <Skeleton className="h-24 w-full" />
         ) : linkedAccountsQuery.error ? (
-          <Alert variant="destructive">
-            <AlertCircleIcon />
-            <AlertDescription>
-              {mapAuthError(linkedAccountsQuery.error)}
-            </AlertDescription>
-          </Alert>
+          <StatusAlert
+            variant="destructive"
+            description={mapAuthError(linkedAccountsQuery.error)}
+          />
         ) : !hasCredentialAccount ? (
           <p className="text-sm text-muted-foreground">
             This account signs in with magic links or passkeys and does not have
@@ -126,21 +117,18 @@ export function PasswordCard() {
             className="flex flex-col gap-4"
           >
             {changePasswordMutation.error ? (
-              <Alert variant="destructive">
-                <AlertCircleIcon />
-                <AlertDescription>
-                  {mapAuthError(changePasswordMutation.error)}
-                </AlertDescription>
-              </Alert>
+              <StatusAlert
+                variant="destructive"
+                description={mapAuthError(changePasswordMutation.error)}
+              />
             ) : null}
 
             <FieldGroup>
-              <Field
-                data-invalid={Boolean(pwErrors.currentPassword) || undefined}
+              <FormField
+                id="current-password"
+                label="Current password"
+                error={pwErrors.currentPassword}
               >
-                <FieldLabel htmlFor="current-password">
-                  Current password
-                </FieldLabel>
                 <PasswordInput
                   id="current-password"
                   autoComplete="current-password"
@@ -149,13 +137,13 @@ export function PasswordCard() {
                   aria-invalid={Boolean(pwErrors.currentPassword) || undefined}
                   disabled={isChangingPassword}
                 />
-                {pwErrors.currentPassword ? (
-                  <FieldError>{pwErrors.currentPassword}</FieldError>
-                ) : null}
-              </Field>
+              </FormField>
 
-              <Field data-invalid={Boolean(pwErrors.newPassword) || undefined}>
-                <FieldLabel htmlFor="new-password">New password</FieldLabel>
+              <FormField
+                id="new-password"
+                label="New password"
+                error={pwErrors.newPassword}
+              >
                 <PasswordInput
                   id="new-password"
                   autoComplete="new-password"
@@ -164,17 +152,13 @@ export function PasswordCard() {
                   aria-invalid={Boolean(pwErrors.newPassword) || undefined}
                   disabled={isChangingPassword}
                 />
-                {pwErrors.newPassword ? (
-                  <FieldError>{pwErrors.newPassword}</FieldError>
-                ) : null}
-              </Field>
+              </FormField>
 
-              <Field
-                data-invalid={Boolean(pwErrors.confirmPassword) || undefined}
+              <FormField
+                id="confirm-new-password"
+                label="Confirm new password"
+                error={pwErrors.confirmPassword}
               >
-                <FieldLabel htmlFor="confirm-new-password">
-                  Confirm new password
-                </FieldLabel>
                 <PasswordInput
                   id="confirm-new-password"
                   autoComplete="new-password"
@@ -183,18 +167,12 @@ export function PasswordCard() {
                   aria-invalid={Boolean(pwErrors.confirmPassword) || undefined}
                   disabled={isChangingPassword}
                 />
-                {pwErrors.confirmPassword ? (
-                  <FieldError>{pwErrors.confirmPassword}</FieldError>
-                ) : null}
-              </Field>
+              </FormField>
 
               <div>
-                <Button type="submit" disabled={isChangingPassword}>
-                  {isChangingPassword ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : null}
+                <LoadingButton type="submit" loading={isChangingPassword}>
                   Update password
-                </Button>
+                </LoadingButton>
               </div>
             </FieldGroup>
           </form>
