@@ -5,7 +5,7 @@ import {
   MAX_MEMBER_LIMIT,
   parseMemberLimit,
   parseStorageCapDraft,
-} from '#/routes/_portal/admin/-storage-cap'
+} from '#/lib/storage-cap'
 import { describe, expect, it } from 'vitest'
 
 describe('storage cap and member limit helpers', () => {

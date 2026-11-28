@@ -1,5 +1,6 @@
 import type { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Checkbox } from '@lumavault/ui/components/ui/checkbox'
+import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
 import {
   Field,
   FieldDescription,
@@ -18,14 +19,13 @@ import {
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
 import { appLabel } from '@lumavault/ui/household'
-
 import {
   ALL_APPS,
   MAX_MEMBER_LIMIT,
   toggleEnabledApp,
   type CapUnit,
   type StorageCapDraft,
-} from './-storage-cap'
+} from '#/lib/storage-cap'
 
 const UNIT_ITEMS = { B: 'B', MB: 'MB', GB: 'GB', TB: 'TB' } as const
 
@@ -132,10 +132,11 @@ export function AllowanceFields({
         {appsError ? <FieldError>{appsError}</FieldError> : null}
       </FieldSet>
 
-      <Field>
-        <FieldLabel htmlFor={`${idPrefix}-member-limit`}>
-          Member limit
-        </FieldLabel>
+      <FormField
+        id={`${idPrefix}-member-limit`}
+        label="Member limit"
+        error={memberLimitError}
+      >
         <Input
           id={`${idPrefix}-member-limit`}
           type="number"
@@ -144,8 +145,7 @@ export function AllowanceFields({
           value={memberLimit}
           onChange={(e) => onMemberLimitChange(e.target.value)}
         />
-        {memberLimitError ? <FieldError>{memberLimitError}</FieldError> : null}
-      </Field>
+      </FormField>
     </>
   )
 }

@@ -1,7 +1,7 @@
 import * as React from 'react'
-import { Button } from '@lumavault/ui/components/ui/button'
+import { Button } from '#components/ui/button'
 
-export function useCursorPagination() {
+function useCursorPagination() {
   // Stack of page tokens visited; the top is the current page and '' is the first page.
   const [stack, setStack] = React.useState<string[]>([''])
 
@@ -14,22 +14,27 @@ export function useCursorPagination() {
     setStack((prev) => [...prev, nextToken])
   }, [])
 
+  const reset = React.useCallback(() => {
+    setStack([''])
+  }, [])
+
   return {
     pageToken: stack.at(-1) ?? '',
     hasPrevious: stack.length > 1,
     goPrevious,
     goNext,
+    reset,
   }
 }
 
-export interface CursorPaginationProps {
+interface CursorPaginationProps {
   hasPrevious: boolean
   nextPageToken: string
   onPrevious: () => void
   onNext: (nextToken: string) => void
 }
 
-export function CursorPagination({
+function CursorPagination({
   hasPrevious,
   nextPageToken,
   onPrevious,
@@ -62,3 +67,6 @@ export function CursorPagination({
     </div>
   )
 }
+
+export { CursorPagination, useCursorPagination }
+export type { CursorPaginationProps }
