@@ -9,14 +9,19 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test:integration": "vitest run",
     "flows": "lumaflow run src/index.ts",
     "flows:ui": "lumaflow ui src/index.ts"
   },
   "dependencies": {
-    "@lumavault/lumaflow": "workspace:*"
+    "@lumavault/lumaflow": "workspace:*",
+    "pg": "^8.23.1",
+    "smtp-server": "^3.21.6"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
+    "@types/smtp-server": "^3.5.13",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   }
