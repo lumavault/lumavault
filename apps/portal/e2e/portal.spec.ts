@@ -86,7 +86,7 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     })
 
     await page.goto('/account')
-    await page.getByLabel('Device label (optional)').fill('Playwright Key')
+    await page.getByLabel('Passkey name').fill('Playwright Key')
     await page.getByRole('button', { name: 'Add passkey' }).click()
     await expect(page.getByText('Playwright Key')).toBeVisible()
 
@@ -106,7 +106,7 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     await expect(page).toHaveURL(/\/login/)
 
     await page.getByLabel('Email').fill(OWNER_EMAIL)
-    await page.locator('#login-password').fill(OWNER_PASSWORD)
+    await page.getByLabel('Password', { exact: true }).fill(OWNER_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(/\/$/)
 
@@ -116,7 +116,10 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     await expect(page).toHaveURL(/\/login/)
 
     await page.getByRole('tab', { name: 'Magic link' }).click()
-    await page.locator('#magic-email').fill(OWNER_EMAIL)
+    await page
+      .getByRole('tabpanel', { name: 'Magic link' })
+      .getByLabel('Email')
+      .fill(OWNER_EMAIL)
     await page.getByRole('button', { name: 'Send sign-in link' }).click()
     await expect(page.getByText('Check your email')).toBeVisible()
 
@@ -138,15 +141,16 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     // Sign in as Super-Admin.
     await page.goto('/login')
     await page.getByLabel('Email').fill(OWNER_EMAIL)
-    await page.locator('#login-password').fill(OWNER_PASSWORD)
+    await page.getByLabel('Password', { exact: true }).fill(OWNER_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(/\/$/)
 
     // Create household creation invite.
     await page.goto('/admin/invites')
     await page.getByRole('button', { name: 'New household invite' }).click()
-    await page.locator('#invite-create-email').fill(SECOND_HOUSEHOLD_EMAIL)
-    await page.locator('#invite-note').fill('E2E Friend')
+    const createDialog = page.getByRole('dialog')
+    await createDialog.getByLabel('Email').fill(SECOND_HOUSEHOLD_EMAIL)
+    await createDialog.getByLabel('Note (optional)').fill('E2E Friend')
     await page.getByRole('button', { name: 'Create invite' }).click()
 
     const inviteUrl = await page
@@ -160,13 +164,15 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     await friendPage.goto(inviteUrl)
     await expect(friendPage.getByText('Create your household')).toBeVisible()
 
-    await friendPage.locator('#invite-name').fill('Friend Owner')
-    await friendPage.locator('#invite-password').fill(SECOND_HOUSEHOLD_PASSWORD)
+    await friendPage.getByLabel('Your name').fill('Friend Owner')
+    await friendPage
+      .getByLabel('Password', { exact: true })
+      .fill(SECOND_HOUSEHOLD_PASSWORD)
     await friendPage
       .getByRole('button', { name: 'Create account and continue' })
       .click()
 
-    await friendPage.locator('#join-household-name').fill('Friend Home')
+    await friendPage.getByLabel('Household name').fill('Friend Home')
     await friendPage.getByRole('button', { name: 'Create household' }).click()
     await expect(friendPage).toHaveURL(/\/$/)
     await expect(
@@ -179,7 +185,7 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     const row = page.locator('tr', { hasText: 'Friend Home' })
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: 'Edit allowance' }).click()
-    await page.locator('#edit-member-limit').fill('6')
+    await page.getByRole('dialog').getByLabel('Member limit').fill('6')
     await page.getByRole('button', { name: 'Save changes' }).click()
     await expect(row).toContainText('1 / 6')
 
@@ -196,13 +202,15 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     // Sign in as Friend Owner.
     await page.goto('/login')
     await page.getByLabel('Email').fill(SECOND_HOUSEHOLD_EMAIL)
-    await page.locator('#login-password').fill(SECOND_HOUSEHOLD_PASSWORD)
+    await page
+      .getByLabel('Password', { exact: true })
+      .fill(SECOND_HOUSEHOLD_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(/\/$/)
 
     // Invite a member.
     await page.goto('/household')
-    await page.locator('#member-invite-email').fill(MEMBER_EMAIL)
+    await page.getByLabel('Email').fill(MEMBER_EMAIL)
     await page.getByRole('button', { name: 'Send invite' }).click()
 
     const memberInviteUrl = await page
@@ -215,8 +223,10 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     const memberPage = await memberContext.newPage()
     await memberPage.goto(memberInviteUrl)
     await expect(memberPage.getByText('Join Friend Home')).toBeVisible()
-    await memberPage.locator('#invite-name').fill('Household Member')
-    await memberPage.locator('#invite-password').fill(MEMBER_PASSWORD)
+    await memberPage.getByLabel('Your name').fill('Household Member')
+    await memberPage
+      .getByLabel('Password', { exact: true })
+      .fill(MEMBER_PASSWORD)
     await memberPage
       .getByRole('button', { name: 'Create account and continue' })
       .click()
