@@ -1,3 +1,4 @@
+import type { ArtSlotUpdate } from '#/data/cinema/art.js'
 import type { cinemaSeries } from '#/db/schemas/cinema.js'
 
 /** A series row in cinema.series. */
@@ -30,4 +31,34 @@ export interface PlayableSeriesSummary extends SeriesHeader {
   totalEpisodeCount: number
   createdAt: Date
   addedAt: Date
+}
+
+/** A series row whose stored poster or backdrop needs copying, replacing, or clearing. */
+export interface SeriesArtTarget {
+  id: string
+  createdAt: Date
+  posterPath: string | null
+  posterSyncedPath: string | null
+  posterObjectId: string | null
+  posterClaimActive: boolean
+  backdropPath: string | null
+  backdropSyncedPath: string | null
+  backdropObjectId: string | null
+  backdropClaimActive: boolean
+}
+
+/** Poster and backdrop updates written by updateSeriesArt. */
+export interface UpdateSeriesArtInput {
+  poster?: ArtSlotUpdate
+  backdrop?: ArtSlotUpdate
+}
+
+/** Result of updating stored art on a series row. */
+export interface UpdateSeriesArtResult {
+  series: SeriesRow
+  applied: {
+    poster: boolean
+    backdrop: boolean
+  }
+  replacedObjectIds: string[]
 }
