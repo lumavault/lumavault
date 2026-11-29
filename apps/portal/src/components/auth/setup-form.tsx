@@ -51,7 +51,7 @@ export function SetupForm({
   const [householdName, setHouseholdName] = React.useState('')
   const [fieldErrors, setFieldErrors] = React.useState<SetupFieldErrors>({})
 
-  async function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
 
     const parsed = setupSchema.safeParse({

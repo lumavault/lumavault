@@ -37,7 +37,7 @@ export function PasswordSignInForm({
   const emailId = `${idPrefix}-email`
   const passwordId = `${idPrefix}-password`
 
-  async function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const parsed = signInPasswordSchema.safeParse({ email, password })
     if (!parsed.success) {

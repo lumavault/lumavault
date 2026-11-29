@@ -30,6 +30,97 @@ export function inviteSearch(search: Record<string, unknown>) {
   }
 }
 
+interface InviteUnavailableCardProps {
+  message: string
+  isAuthenticated: boolean
+}
+
+function InviteUnavailableCard({
+  message,
+  isAuthenticated,
+}: InviteUnavailableCardProps) {
+  return (
+    <AuthCard
+      title="Invite unavailable"
+      description="This invite link cannot be used right now."
+      footer={
+        <Button
+          variant="outline"
+          nativeButton={false}
+          render={<Link to={isAuthenticated ? '/' : '/login'} />}
+        >
+          {isAuthenticated ? 'Go to Portal' : 'Go to sign in'}
+        </Button>
+      }
+    >
+      <StatusAlert variant="destructive" description={message} />
+    </AuthCard>
+  )
+}
+
+interface WrongAccountNoticeProps {
+  signedInEmail: string
+  inviteEmail: string
+  invitePath: string
+}
+
+function WrongAccountNotice({
+  signedInEmail,
+  inviteEmail,
+  invitePath,
+}: WrongAccountNoticeProps) {
+  const router = useRouter()
+  const signOutAuth = useSignOut()
+
+  async function handleSignOut() {
+    if (await signOutAuth.signOut()) {
+      await router.navigate({ to: '/login', search: { returnTo: invitePath } })
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <StatusAlert
+        variant="destructive"
+        title="Wrong account"
+        description={`You are signed in as ${signedInEmail}, but this invite is for ${inviteEmail}. Sign out and switch accounts to accept it.`}
+      />
+      {signOutAuth.error ? (
+        <StatusAlert variant="destructive" description={signOutAuth.error} />
+      ) : null}
+      <LoadingButton
+        variant="outline"
+        loading={signOutAuth.isPending}
+        icon={<LogOutIcon data-icon="inline-start" />}
+        onClick={() => void handleSignOut()}
+      >
+        Sign out and switch account
+      </LoadingButton>
+    </div>
+  )
+}
+
+interface AlreadyInHouseholdNoticeProps {
+  householdName: string
+}
+
+function AlreadyInHouseholdNotice({
+  householdName,
+}: AlreadyInHouseholdNoticeProps) {
+  return (
+    <div className="flex flex-col gap-4">
+      <StatusAlert
+        icon={<AlertCircleIcon />}
+        title="Already in a household"
+        description={`You already belong to ${householdName}. Moving between households is not supported yet.`}
+      />
+      <Button variant="outline" nativeButton={false} render={<Link to="/" />}>
+        Back to Portal
+      </Button>
+    </div>
+  )
+}
+
 export interface InviteRedemptionProps {
   inviteRef: InviteRef['invite']
   invitePath: string
@@ -44,7 +135,6 @@ export function InviteRedemption({
   const router = useRouter()
   const refreshViewer = useRefreshViewer()
   const viewer = useViewer()
-  const signOutAuth = useSignOut()
   const joinHousehold = useMutation(IamService.method.joinHousehold)
   const inviteQuery = useQuery(IamService.method.getInvite, {
     invite: { invite: inviteRef },
@@ -62,24 +152,10 @@ export function InviteRedemption({
 
   if (inviteErrorMessage || !inviteQuery.data) {
     return (
-      <AuthCard
-        title="Invite unavailable"
-        description="This invite link cannot be used right now."
-        footer={
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link to={viewer.isAuthenticated ? '/' : '/login'} />}
-          >
-            {viewer.isAuthenticated ? 'Go to Portal' : 'Go to sign in'}
-          </Button>
-        }
-      >
-        <StatusAlert
-          variant="destructive"
-          description={inviteErrorMessage ?? 'Invite not found.'}
-        />
-      </AuthCard>
+      <InviteUnavailableCard
+        message={inviteErrorMessage ?? 'Invite not found.'}
+        isAuthenticated={viewer.isAuthenticated}
+      />
     )
   }
 
@@ -107,14 +183,48 @@ export function InviteRedemption({
     }
   }
 
-  async function handleSignOut() {
-    if (await signOutAuth.signOut()) {
-      await router.navigate({ to: '/login', search: { returnTo: invitePath } })
-    }
-  }
-
   const emailMatches =
     viewer.user?.email.toLowerCase() === invite.email.toLowerCase()
+
+  function renderBody() {
+    if (!viewer.isAuthenticated) {
+      return (
+        <InviteAuthForm
+          email={invite.email}
+          invitePath={invitePath}
+          isNewHousehold={isNewHousehold}
+        />
+      )
+    }
+
+    if (!emailMatches) {
+      return (
+        <WrongAccountNotice
+          signedInEmail={viewer.user?.email ?? ''}
+          inviteEmail={invite.email}
+          invitePath={invitePath}
+        />
+      )
+    }
+
+    if (viewer.hasHousehold) {
+      return (
+        <AlreadyInHouseholdNotice
+          householdName={viewer.household?.name ?? ''}
+        />
+      )
+    }
+
+    return (
+      <InviteAcceptForm
+        isNewHousehold={isNewHousehold}
+        submitLabel={isNewHousehold ? 'Create household' : title}
+        isSubmitting={joinHousehold.isPending}
+        error={joinError}
+        onSubmit={handleJoin}
+      />
+    )
+  }
 
   return (
     <AuthCard
@@ -133,58 +243,7 @@ export function InviteRedemption({
         <StatusAlert variant="destructive" description={mappedUrlError} />
       ) : null}
 
-      {!viewer.isAuthenticated ? (
-        <InviteAuthForm
-          email={invite.email}
-          invitePath={invitePath}
-          isNewHousehold={isNewHousehold}
-        />
-      ) : !emailMatches ? (
-        <div className="flex flex-col gap-4">
-          <StatusAlert
-            variant="destructive"
-            title="Wrong account"
-            description={`You are signed in as ${viewer.user?.email ?? ''}, but this invite is for ${invite.email}. Sign out and switch accounts to accept it.`}
-          />
-          {signOutAuth.error ? (
-            <StatusAlert
-              variant="destructive"
-              description={signOutAuth.error}
-            />
-          ) : null}
-          <LoadingButton
-            variant="outline"
-            loading={signOutAuth.isPending}
-            icon={<LogOutIcon data-icon="inline-start" />}
-            onClick={() => void handleSignOut()}
-          >
-            Sign out and switch account
-          </LoadingButton>
-        </div>
-      ) : viewer.hasHousehold ? (
-        <div className="flex flex-col gap-4">
-          <StatusAlert
-            icon={<AlertCircleIcon />}
-            title="Already in a household"
-            description={`You already belong to ${viewer.household?.name ?? ''}. Moving between households is not supported yet.`}
-          />
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link to="/" />}
-          >
-            Back to Portal
-          </Button>
-        </div>
-      ) : (
-        <InviteAcceptForm
-          isNewHousehold={isNewHousehold}
-          submitLabel={isNewHousehold ? 'Create household' : title}
-          isSubmitting={joinHousehold.isPending}
-          error={joinError}
-          onSubmit={handleJoin}
-        />
-      )}
+      {renderBody()}
     </AuthCard>
   )
 }

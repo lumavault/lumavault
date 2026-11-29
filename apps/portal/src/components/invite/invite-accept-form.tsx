@@ -25,7 +25,7 @@ export function InviteAcceptForm({
     null,
   )
 
-  async function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (isNewHousehold && !householdName.trim()) {
       setHouseholdError('Enter a name for your household.')

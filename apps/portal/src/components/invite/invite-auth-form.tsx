@@ -51,7 +51,9 @@ export function InviteAuthForm({
   >(null)
   const [magicLinkSent, setMagicLinkSent] = React.useState(false)
 
-  async function handlePasswordSignUp(event: React.FormEvent) {
+  async function handlePasswordSignUp(
+    event: React.SubmitEvent<HTMLFormElement>,
+  ) {
     event.preventDefault()
     const parsed = signUpPasswordSchema.safeParse({ name, email, password })
     if (!parsed.success) {
@@ -79,7 +81,9 @@ export function InviteAuthForm({
     }
   }
 
-  async function handleMagicLinkSignUp(event: React.FormEvent) {
+  async function handleMagicLinkSignUp(
+    event: React.SubmitEvent<HTMLFormElement>,
+  ) {
     event.preventDefault()
     setAuthError(null)
     setMagicLinkSent(false)

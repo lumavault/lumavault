@@ -77,6 +77,7 @@ Each agent conversation works in its own git worktree, mapped to one Linear issu
    - Put app-specific components in feature-grouped subfolders under `src/components/<group>/` (for example `apps/portal/src/components/auth/login-form.tsx`, `apps/portal/src/components/household/storage-summary-card.tsx`, `apps/portal/src/components/home/app-card.tsx`).
    - Prefer customizing a general shared component directly (such as passing `icon`, `title`, and `description` to `EmptyState`) over creating thin single-use wrappers that only hardcode copy. Extract repeated cards, forms, and sections into their own focused components.
 5. **The user makes design decisions, not the agent.** Whenever work reaches a fork (API shape, error model, wire contract, file/module layout, dependency choice, default values, naming of public symbols, behavior the spec does not pin down), stop and ask a clarifying question with the concrete options and their trade-offs before writing code. Do not pick a default silently and move on, and do not invent wire contracts (HTTP response bodies, headers, error strings) that the Gateway or `proto/` does not already define.
+6. **Avoid deprecated APIs.** Check that new or edited code does not rely on deprecated symbols (for example `React.FormEvent`, replaced by `React.SubmitEvent<HTMLFormElement>`). Because `tsc --noEmit` does not report `@deprecated` JSDoc tags, verify symbol definitions in installed `.d.ts` files or run a deprecation check when unsure.
 
 ## 4. Writing Style (Docs, Issues, Comments)
 

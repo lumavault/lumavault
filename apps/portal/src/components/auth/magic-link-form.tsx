@@ -26,7 +26,7 @@ export function MagicLinkForm({
   const [email, setEmail] = React.useState('')
   const [fieldError, setFieldError] = React.useState<string | null>(null)
 
-  async function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const parsed = magicLinkSchema.safeParse({ email })
     if (!parsed.success) {
