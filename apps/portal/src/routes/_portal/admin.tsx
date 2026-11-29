@@ -10,7 +10,7 @@ function AdminLayoutRoute() {
       allowNoHousehold
       requireSuperAdmin
       forbiddenFallback={
-        <div className="flex max-w-lg flex-col gap-6">
+        <div className="mx-auto flex w-full max-w-lg flex-col gap-6">
           <EmptyState
             icon={<ShieldAlertIcon />}
             title="Super-Admin access required"
