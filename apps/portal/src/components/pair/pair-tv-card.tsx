@@ -8,15 +8,15 @@ import {
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
-import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { FieldDescription, FieldGroup } from '@lumavault/ui/components/ui/field'
+import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import {
   InputOTP,
   InputOTPGroup,
   InputOTPSeparator,
   InputOTPSlot,
 } from '@lumavault/ui/components/ui/input-otp'
+import { useAppForm } from '@lumavault/ui/form'
 import { CheckCircle2Icon } from 'lucide-react'
 
 export const PAIRING_CODE_LENGTH = 6
@@ -34,7 +34,7 @@ export interface PairTvCardProps {
   approvedDevice: string | null
   isSubmitting: boolean
   error: string | null
-  onSubmit: (code: string) => void
+  onSubmit: (code: string) => Promise<void> | void
   onCodeChange: () => void
   onReset: () => void
 }
@@ -49,20 +49,20 @@ export function PairTvCard({
   onCodeChange,
   onReset,
 }: PairTvCardProps) {
-  const [code, setCode] = React.useState(() =>
-    normalizePairingCode(initialCode),
-  )
+  const form = useAppForm({
+    defaultValues: {
+      code: normalizePairingCode(initialCode),
+    },
+    onSubmit: async ({ value }) => {
+      await onSubmit(value.code)
+    },
+  })
 
   React.useEffect(() => {
     if (approvedDevice) {
-      setCode('')
+      form.reset({ code: '' })
     }
-  }, [approvedDevice])
-
-  function handleSubmit(event: React.FormEvent) {
-    event.preventDefault()
-    onSubmit(code)
-  }
+  }, [approvedDevice, form])
 
   return (
     <Card>
@@ -83,56 +83,83 @@ export function PairTvCard({
             </Button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} noValidate>
-            <FieldGroup>
-              {error ? (
-                <StatusAlert variant="destructive" description={error} />
-              ) : null}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void form.handleSubmit()
+            }}
+            noValidate
+          >
+            <form.AppForm>
+              <FieldGroup>
+                {error ? (
+                  <StatusAlert variant="destructive" description={error} />
+                ) : null}
 
-              <FormField id="pairing-code" label="Pairing code">
-                <div className="flex justify-center py-2">
-                  <InputOTP
-                    id="pairing-code"
-                    maxLength={PAIRING_CODE_LENGTH}
-                    value={code}
-                    onChange={(value) => {
-                      onCodeChange()
-                      setCode(normalizePairingCode(value))
-                    }}
-                    pasteTransformer={normalizePairingCode}
-                    disabled={isSubmitting}
-                  >
-                    {[0, 3].map((start) => (
-                      <React.Fragment key={start}>
-                        {start > 0 ? <InputOTPSeparator /> : null}
-                        <InputOTPGroup>
-                          {[start, start + 1, start + 2].map((index) => (
-                            <InputOTPSlot
-                              key={index}
-                              index={index}
-                              className="size-10 font-mono text-base"
-                            />
-                          ))}
-                        </InputOTPGroup>
-                      </React.Fragment>
-                    ))}
-                  </InputOTP>
-                </div>
-                <FieldDescription>
-                  Spaces, dashes, and lowercase letters are handled
-                  automatically.
-                </FieldDescription>
-              </FormField>
+                <form.Field name="code">
+                  {(field) => {
+                    const inputId = `${field.form.formId}-${field.name}`
+                    return (
+                      <FormField
+                        id={inputId}
+                        label="Pairing code"
+                        description="Spaces, dashes, and lowercase letters are handled automatically."
+                        disabled={isSubmitting}
+                      >
+                        <div className="flex justify-center py-2">
+                          <InputOTP
+                            id={inputId}
+                            name={field.name}
+                            maxLength={PAIRING_CODE_LENGTH}
+                            value={field.state.value}
+                            onBlur={field.handleBlur}
+                            onChange={(value) => {
+                              onCodeChange()
+                              field.handleChange(normalizePairingCode(value))
+                            }}
+                            pasteTransformer={normalizePairingCode}
+                            disabled={isSubmitting}
+                          >
+                            {[0, 3].map((start) => (
+                              <React.Fragment key={start}>
+                                {start > 0 ? <InputOTPSeparator /> : null}
+                                <InputOTPGroup>
+                                  {[start, start + 1, start + 2].map(
+                                    (index) => (
+                                      <InputOTPSlot
+                                        key={index}
+                                        index={index}
+                                        className="size-10 font-mono text-base"
+                                      />
+                                    ),
+                                  )}
+                                </InputOTPGroup>
+                              </React.Fragment>
+                            ))}
+                          </InputOTP>
+                        </div>
+                      </FormField>
+                    )
+                  }}
+                </form.Field>
 
-              <LoadingButton
-                type="submit"
-                loading={isSubmitting}
-                disabled={code.length !== PAIRING_CODE_LENGTH}
-                className="w-full"
-              >
-                Approve Apple TV
-              </LoadingButton>
-            </FieldGroup>
+                <form.Subscribe
+                  selector={(state) =>
+                    state.values.code.length !== PAIRING_CODE_LENGTH
+                  }
+                >
+                  {(incomplete) => (
+                    <form.SubmitButton
+                      loading={isSubmitting}
+                      disabled={incomplete}
+                      className="w-full"
+                    >
+                      Approve Apple TV
+                    </form.SubmitButton>
+                  )}
+                </form.Subscribe>
+              </FieldGroup>
+            </form.AppForm>
           </form>
         )}
       </CardContent>
