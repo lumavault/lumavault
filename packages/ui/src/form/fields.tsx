@@ -13,7 +13,16 @@ import {
   FieldLabel,
 } from '#components/ui/field'
 import { Input } from '#components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '#components/ui/select'
 import { Textarea } from '#components/ui/textarea'
+import { cn } from '#lib/utils'
 
 import { useFieldContext } from './context'
 
@@ -233,5 +242,77 @@ export function CheckboxField({
         ) : null}
       </FieldContent>
     </Field>
+  )
+}
+
+export interface SelectFieldItem<T extends string | number = string> {
+  value: T
+  label: React.ReactNode
+}
+
+export interface SelectFieldProps<T extends string | number = string> {
+  id?: string
+  label: React.ReactNode
+  description?: React.ReactNode
+  placeholder?: string
+  items: ReadonlyArray<SelectFieldItem<T>>
+  disabled?: boolean
+  className?: string
+  fieldClassName?: string
+}
+
+export function SelectField<T extends string | number = string>({
+  id,
+  label,
+  description,
+  placeholder,
+  items,
+  disabled,
+  className,
+  fieldClassName,
+}: SelectFieldProps<T>) {
+  const field = useFieldContext<T>()
+  const inputId = id ?? `${field.form.formId}-${field.name}`
+  const isInvalid = field.state.meta.isTouched && !field.state.meta.isValid
+
+  return (
+    <FormField
+      id={inputId}
+      label={label}
+      description={description}
+      invalid={isInvalid}
+      errors={normalizeFieldErrors(field.state.meta.errors)}
+      disabled={disabled}
+      className={fieldClassName}
+    >
+      <Select
+        items={items}
+        value={field.state.value}
+        onValueChange={(value) => {
+          if (value !== null) {
+            field.handleChange(value)
+          }
+        }}
+        disabled={disabled}
+      >
+        <SelectTrigger
+          id={inputId}
+          aria-invalid={isInvalid || undefined}
+          onBlur={field.handleBlur}
+          className={cn('w-full', className)}
+        >
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {items.map((item) => (
+              <SelectItem key={String(item.value)} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </FormField>
   )
 }

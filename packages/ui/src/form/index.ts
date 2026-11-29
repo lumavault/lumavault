@@ -8,10 +8,13 @@ export {
 export {
   CheckboxField,
   PasswordField,
+  SelectField,
   TextareaField,
   TextField,
   type CheckboxFieldProps,
   type PasswordFieldProps,
+  type SelectFieldItem,
+  type SelectFieldProps,
   type TextareaFieldProps,
   type TextFieldProps,
 } from './fields'

@@ -11,19 +11,8 @@ import {
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { CopyLinkAlert } from '@lumavault/ui/components/ui/custom/copy-link-alert'
-import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
-import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
-import { Input } from '@lumavault/ui/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@lumavault/ui/components/ui/select'
 import {
   Table,
   TableBody,
@@ -32,13 +21,20 @@ import {
   TableHeader,
   TableRow,
 } from '@lumavault/ui/components/ui/table'
+import { useAppForm } from '@lumavault/ui/form'
 import { ASSIGNABLE_ROLE_ITEMS, roleLabel } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { formatDate, rpcErrorMessage } from '#/lib/format'
 import { AlertCircleIcon, MailPlusIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 
 import { useRefreshHousehold } from './use-refresh-household'
+
+const inviteMemberSchema = z.object({
+  email: emailSchema,
+  role: z.enum(Role),
+})
 
 export function HouseholdInvitesCard() {
   const membersQuery = useQuery(IamService.method.listMembers)
@@ -48,11 +44,6 @@ export function HouseholdInvitesCard() {
   const inviteMember = useMutation(IamService.method.inviteMember)
   const cancelInvite = useMutation(IamService.method.cancelMemberInvite)
 
-  const [inviteEmail, setInviteEmail] = React.useState('')
-  const [inviteRole, setInviteRole] = React.useState<Role>(Role.MEMBER)
-  const [inviteEmailError, setInviteEmailError] = React.useState<string | null>(
-    null,
-  )
   const [inviteError, setInviteError] = React.useState<string | null>(null)
   const [createdInviteUrl, setCreatedInviteUrl] = React.useState<string | null>(
     null,
@@ -61,33 +52,35 @@ export function HouseholdInvitesCard() {
   const noSeats = seatsRemaining === 0
   const formDisabled = inviteMember.isPending || noSeats
 
-  async function handleInviteSubmit(event: React.FormEvent) {
-    event.preventDefault()
-    setInviteError(null)
-    setCreatedInviteUrl(null)
-
-    const parsed = emailSchema.safeParse(inviteEmail)
-    if (!parsed.success) {
-      setInviteEmailError(
-        parsed.error.issues[0]?.message ?? 'Enter a valid email address.',
-      )
-      return
-    }
-    setInviteEmailError(null)
-
-    try {
-      const res = await inviteMember.mutateAsync({
-        email: parsed.data,
-        role: inviteRole,
-      })
-      setInviteEmail('')
-      setCreatedInviteUrl(res.inviteUrl)
-      await onRefresh()
-      toast.success('Member invite created and emailed.')
-    } catch (err) {
-      setInviteError(rpcErrorMessage(err, 'Could not create invite.'))
-    }
-  }
+  const form = useAppForm({
+    defaultValues: {
+      email: '',
+      role: Role.MEMBER as Role,
+    },
+    validators: {
+      onSubmit: inviteMemberSchema,
+    },
+    onSubmitInvalid: () => {
+      setInviteError(null)
+      setCreatedInviteUrl(null)
+    },
+    onSubmit: async ({ value }) => {
+      setInviteError(null)
+      setCreatedInviteUrl(null)
+      try {
+        const res = await inviteMember.mutateAsync({
+          email: value.email,
+          role: value.role,
+        })
+        form.reset({ email: '', role: value.role })
+        setCreatedInviteUrl(res.inviteUrl)
+        await onRefresh()
+        toast.success('Member invite created and emailed.')
+      } catch (err) {
+        setInviteError(rpcErrorMessage(err, 'Could not create invite.'))
+      }
+    },
+  })
 
   async function handleCancelInvite(inviteId: string) {
     setInviteError(null)
@@ -143,58 +136,47 @@ export function HouseholdInvitesCard() {
           />
         ) : null}
 
-        <form onSubmit={(e) => void handleInviteSubmit(e)} noValidate>
-          <FieldGroup className="sm:flex-row sm:items-end">
-            <FormField
-              id="member-invite-email"
-              label="Email"
-              error={inviteEmailError}
-              className="flex-1"
-            >
-              <Input
-                id="member-invite-email"
-                type="email"
-                placeholder="person@example.com"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                aria-invalid={Boolean(inviteEmailError) || undefined}
-                disabled={formDisabled}
-              />
-            </FormField>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void form.handleSubmit()
+          }}
+          noValidate
+        >
+          <form.AppForm>
+            <FieldGroup className="sm:flex-row sm:items-end">
+              <form.AppField name="email">
+                {(field) => (
+                  <field.TextField
+                    label="Email"
+                    type="email"
+                    placeholder="person@example.com"
+                    disabled={formDisabled}
+                    fieldClassName="flex-1"
+                  />
+                )}
+              </form.AppField>
 
-            <FormField id="member-invite-role" label="Role" className="sm:w-36">
-              <Select
-                items={ASSIGNABLE_ROLE_ITEMS}
-                value={inviteRole}
-                onValueChange={(v) => {
-                  if (v !== null) setInviteRole(v)
-                }}
-                disabled={formDisabled}
+              <form.AppField name="role">
+                {(field) => (
+                  <field.SelectField
+                    label="Role"
+                    items={ASSIGNABLE_ROLE_ITEMS}
+                    disabled={formDisabled}
+                    fieldClassName="sm:w-36"
+                  />
+                )}
+              </form.AppField>
+
+              <form.SubmitButton
+                loading={inviteMember.isPending}
+                disabled={noSeats}
+                icon={<MailPlusIcon data-icon="inline-start" />}
               >
-                <SelectTrigger id="member-invite-role" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {ASSIGNABLE_ROLE_ITEMS.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </FormField>
-
-            <LoadingButton
-              type="submit"
-              loading={inviteMember.isPending}
-              disabled={noSeats}
-              icon={<MailPlusIcon data-icon="inline-start" />}
-            >
-              Send invite
-            </LoadingButton>
-          </FieldGroup>
+                Send invite
+              </form.SubmitButton>
+            </FieldGroup>
+          </form.AppForm>
         </form>
 
         {pendingInvites.length > 0 ? (
