@@ -1,31 +1,24 @@
-import type { TmdbMediaKind, TmdbSearchResult } from '#/lib/tmdb/index.js'
+import type {
+  TmdbClient,
+  TmdbMediaKind,
+  TmdbMovieDetails,
+  TmdbSearchResult,
+  TmdbSeasonDetails,
+  TmdbSeriesDetails,
+} from '#/lib/tmdb/index.js'
 
-const MIN_RELEASE_YEAR = 1888
-const MAX_YEAR_LOOKAHEAD = 2
-const MIN_ARTICLE_RELAXED_LENGTH = 4
-
-const VIDEO_EXT_RE = /\.(mp4|mov|m4v|mkv|avi|webm)$/i
-const MULTI_EPISODE_RE =
-  /(?:^|[\s._\-\[(])s\d{1,2}[\s._-]*e\d{1,3}(?:[\s._-]*e\d{1,3}|-\d{1,3})(?=$|[\s._\-\])])/i
-const EPISODE_PATTERNS = [
-  /(?:^|[\s._\-\[(])s(\d{1,2})[\s._-]*e(\d{1,3})(?=$|[\s._\-\])])/i,
-  /(?:^|[\s._\-\[(])season[\s._-]*(\d{1,2})[\s._-]*episode[\s._-]*(\d{1,3})(?=$|[\s._\-\])])/i,
-  /(?:^|[\s._\-\[(])(\d{1,2})x(\d{2,3})(?=$|[\s._\-\])])/i,
-] as const
-const BRACKETED_YEAR_RE = /[\(\[](\d{4})[\)\]]/g
-const BARE_YEAR_RE = /(?:^|[\s._-])(\d{4})(?=$|[\s._\-\)\]])/g
-const RELEASE_TAG_RE =
-  /(?:^|[\s._\-\[(])(?:2160p|1080p|720p|480p|3840x2160|1920x1080|1280x720|4k|uhd|hdr10\+?|hdr|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|ddp5(?:\.1)?|dts|atmos|truehd|10bit|proper|repack|imax)(?=$|[\s._\-\])])/i
-
-export type ParsedMediaFilename =
-  | { kind: 'movie'; title: string; year: number | null }
-  | {
-      kind: 'episode'
-      title: string
-      year: number | null
-      seasonNumber: number
-      episodeNumber: number
-    }
+import {
+  BARE_YEAR_RE,
+  BRACKETED_YEAR_RE,
+  EPISODE_PATTERNS,
+  MAX_YEAR_LOOKAHEAD,
+  MIN_ARTICLE_RELAXED_LENGTH,
+  MIN_RELEASE_YEAR,
+  MULTI_EPISODE_RE,
+  RELEASE_TAG_RE,
+  VIDEO_EXT_RE,
+} from './constants.js'
+import type { ParsedMediaFilename, SweepTmdbCache } from './types.js'
 
 function cleanTitle(raw: string): string {
   return raw
@@ -180,4 +173,50 @@ export function pickConfidentCatalogHit(
     return singleMatch(relaxed)
   }
   return null
+}
+
+/** Scoped to a single sweep so batch-uploaded episodes of one show reuse TMDB responses. */
+export function createSweepTmdbCache(tmdb: TmdbClient): SweepTmdbCache {
+  const searches = new Map<string, TmdbSearchResult[]>()
+  const movies = new Map<number, TmdbMovieDetails | null>()
+  const series = new Map<number, TmdbSeriesDetails | null>()
+  const seasons = new Map<string, TmdbSeasonDetails | null>()
+
+  return {
+    async search(query: string, kind: TmdbMediaKind) {
+      const key = `${kind}:${query.toLowerCase()}`
+      const cached = searches.get(key)
+      if (cached) {
+        return cached
+      }
+      const res = await tmdb.search(query, kind)
+      searches.set(key, res)
+      return res
+    },
+    async getMovie(tmdbId: number) {
+      if (movies.has(tmdbId)) {
+        return movies.get(tmdbId)!
+      }
+      const res = await tmdb.getMovie(tmdbId)
+      movies.set(tmdbId, res)
+      return res
+    },
+    async getSeries(tmdbId: number) {
+      if (series.has(tmdbId)) {
+        return series.get(tmdbId)!
+      }
+      const res = await tmdb.getSeries(tmdbId)
+      series.set(tmdbId, res)
+      return res
+    },
+    async getSeason(tmdbSeriesId: number, seasonNumber: number) {
+      const key = `${tmdbSeriesId}:${seasonNumber}`
+      if (seasons.has(key)) {
+        return seasons.get(key)!
+      }
+      const res = await tmdb.getSeason(tmdbSeriesId, seasonNumber)
+      seasons.set(key, res)
+      return res
+    },
+  }
 }
