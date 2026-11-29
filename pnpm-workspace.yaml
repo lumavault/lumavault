@@ -5,5 +5,7 @@ packages:
   - packages/*
   - apps/*
   - apps/*/web
+  - tools/*
+  - e2e
 allowBuilds:
   esbuild: true
