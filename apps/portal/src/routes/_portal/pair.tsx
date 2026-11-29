@@ -38,7 +38,7 @@ function PairPage() {
   }
 
   return (
-    <div className="flex max-w-md flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-md flex-col gap-6">
       <PageHeader
         title="Pair Apple TV"
         description={`Enter the ${PAIRING_CODE_LENGTH}-character code shown on your TV.${household ? ` It will open in ${household.name}.` : ''}`}
