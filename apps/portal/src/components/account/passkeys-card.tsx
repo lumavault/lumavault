@@ -19,8 +19,13 @@ import { unwrap } from '#/lib/auth-result'
 import { formatDate } from '#/lib/format'
 import { KeyRoundIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 
 const PASSKEYS_QUERY_KEY = ['auth', 'passkeys'] as const
+
+const addPasskeySchema = z.object({
+  name: z.string().trim().min(1, 'Enter a name for this passkey.'),
+})
 
 export function PasskeysCard() {
   const queryClient = useQueryClient()
@@ -33,7 +38,7 @@ export function PasskeysCard() {
   })
 
   const addPasskeyMutation = useMutation({
-    mutationFn: async (input?: { name?: string }) =>
+    mutationFn: async (input: { name: string }) =>
       unwrap(await authClient.passkey.addPasskey(input)),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
@@ -55,11 +60,17 @@ export function PasskeysCard() {
 
   const form = useAppForm({
     defaultValues: { name: '' },
+    validators: {
+      onSubmit: addPasskeySchema,
+    },
+    onSubmitInvalid: () => {
+      addPasskeyMutation.reset()
+      deletePasskeyMutation.reset()
+    },
     onSubmit: async ({ value }) => {
       deletePasskeyMutation.reset()
-      const name = value.name.trim()
       try {
-        await addPasskeyMutation.mutateAsync(name ? { name } : undefined)
+        await addPasskeyMutation.mutateAsync({ name: value.name.trim() })
         form.reset()
         toast.success('Passkey registered.')
       } catch {
@@ -109,23 +120,24 @@ export function PasskeysCard() {
             noValidate
           >
             <form.AppForm>
-              <FieldGroup className="flex-row flex-wrap items-end gap-2">
+              <FieldGroup>
                 <form.AppField name="name">
                   {(field) => (
                     <field.TextField
-                      label="Device label (optional)"
+                      label="Passkey name"
                       placeholder="For example, MacBook Pro"
                       disabled={addPasskeyMutation.isPending}
-                      fieldClassName="min-w-48 flex-1"
+                      action={
+                        <form.SubmitButton
+                          loading={addPasskeyMutation.isPending}
+                          icon={<PlusIcon data-icon="inline-start" />}
+                        >
+                          Add passkey
+                        </form.SubmitButton>
+                      }
                     />
                   )}
                 </form.AppField>
-                <form.SubmitButton
-                  loading={addPasskeyMutation.isPending}
-                  icon={<PlusIcon data-icon="inline-start" />}
-                >
-                  Add passkey
-                </form.SubmitButton>
               </FieldGroup>
             </form.AppForm>
           </form>

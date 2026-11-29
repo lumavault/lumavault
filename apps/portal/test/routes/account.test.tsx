@@ -36,7 +36,7 @@ describe('Account route (/account)', () => {
 
     expect(await screen.findByText('MacBook Air')).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText('Device label (optional)'), {
+    fireEvent.change(screen.getByLabelText('Passkey name'), {
       target: { value: 'iPhone' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
@@ -89,6 +89,25 @@ describe('Account route (/account)', () => {
     expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
   })
 
+  it('requires a passkey name before starting registration', async () => {
+    const addPasskey = vi.fn()
+    const authClient = createFakeAuthClient({
+      passkey: {
+        listUserPasskeys: vi.fn(async () => ({ data: [] })),
+        addPasskey,
+        deletePasskey: vi.fn(),
+      },
+    })
+
+    renderPortal({ initialPath: '/account', authClient })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add passkey' }))
+    expect(
+      await screen.findByText('Enter a name for this passkey.'),
+    ).toBeInTheDocument()
+    expect(addPasskey).not.toHaveBeenCalled()
+  })
+
   it('maps a thrown network error when adding a passkey', async () => {
     const authClient = createFakeAuthClient({
       passkey: {
@@ -102,11 +121,42 @@ describe('Account route (/account)', () => {
 
     renderPortal({ initialPath: '/account', authClient })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add passkey' }))
+    fireEvent.change(await screen.findByLabelText('Passkey name'), {
+      target: { value: 'MacBook Pro' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
     expect(
       await screen.findByText(
         'Could not reach the server. Check your connection and try again.',
       ),
+    ).toBeInTheDocument()
+  })
+
+  it('shows a short error when the passkey prompt is cancelled', async () => {
+    const authClient = createFakeAuthClient({
+      passkey: {
+        listUserPasskeys: vi.fn(async () => ({ data: [] })),
+        addPasskey: vi.fn(async () => ({
+          data: null,
+          error: {
+            code: 'ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY',
+            message:
+              'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.',
+            status: 400,
+          },
+        })),
+        deletePasskey: vi.fn(),
+      },
+    })
+
+    renderPortal({ initialPath: '/account', authClient })
+
+    fireEvent.change(await screen.findByLabelText('Passkey name'), {
+      target: { value: 'MacBook Pro' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    expect(
+      await screen.findByText('Passkey prompt was cancelled.'),
     ).toBeInTheDocument()
   })
 

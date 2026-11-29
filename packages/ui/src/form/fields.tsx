@@ -39,6 +39,7 @@ export type TextFieldProps = Omit<
   label: React.ReactNode
   description?: React.ReactNode
   fieldClassName?: string
+  action?: React.ReactNode
 }
 
 export function TextField({
@@ -47,11 +48,25 @@ export function TextField({
   description,
   disabled,
   fieldClassName,
+  action,
   ...props
 }: TextFieldProps) {
   const field = useFieldContext<string>()
   const inputId = id ?? `${field.form.formId}-${field.name}`
   const isInvalid = field.state.meta.isTouched && !field.state.meta.isValid
+
+  const input = (
+    <Input
+      id={inputId}
+      name={field.name}
+      value={field.state.value}
+      onBlur={field.handleBlur}
+      onChange={(e) => field.handleChange(e.target.value)}
+      aria-invalid={isInvalid || undefined}
+      disabled={disabled}
+      {...props}
+    />
+  )
 
   return (
     <FormField
@@ -63,16 +78,14 @@ export function TextField({
       disabled={disabled}
       className={fieldClassName}
     >
-      <Input
-        id={inputId}
-        name={field.name}
-        value={field.state.value}
-        onBlur={field.handleBlur}
-        onChange={(e) => field.handleChange(e.target.value)}
-        aria-invalid={isInvalid || undefined}
-        disabled={disabled}
-        {...props}
-      />
+      {action ? (
+        <div className="flex flex-wrap items-center gap-2 text-foreground">
+          <div className="min-w-48 flex-1">{input}</div>
+          {action}
+        </div>
+      ) : (
+        input
+      )}
     </FormField>
   )
 }

@@ -95,6 +95,33 @@ describe('mapAuthError', () => {
     expect(mapAuthError({ code: 'AUTH_CANCELLED' })).toBe(
       'Passkey prompt was cancelled.',
     )
+    expect(
+      mapAuthError({
+        code: 'ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY',
+        message:
+          'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.',
+        status: 400,
+      }),
+    ).toBe('Passkey prompt was cancelled.')
+    expect(
+      mapAuthError({
+        code: 'ERROR_CEREMONY_ABORTED',
+        message: 'Registration cancelled',
+      }),
+    ).toBe('Passkey prompt was cancelled.')
+    expect(
+      mapAuthError(
+        new Error(
+          'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.',
+        ),
+      ),
+    ).toBe('Passkey prompt was cancelled.')
+    expect(
+      mapAuthError({
+        code: 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED',
+        message: 'Previously registered',
+      }),
+    ).toBe('This passkey is already registered on your account.')
   })
 
   it('does not treat server messages mentioning not allowed as a cancelled passkey', () => {
