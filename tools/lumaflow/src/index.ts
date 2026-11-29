@@ -1,6 +1,65 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+export {
+  attachVirtualAuthenticator,
+  captureBrowserState,
+  dehydrateOrigins,
+  hydrateOrigins,
+  restoreBrowserState,
+  rewriteBrowserStateOrigins,
+} from './fork/browser'
+export { DB_PREFIX, DEFAULT_STATE_DIR_NAME } from './fork/constants'
+export { cloneDir, writeJsonAtomic } from './fork/fs'
+export {
+  isPidAlive,
+  listCheckpointManifests,
+  pruneCheckpoints,
+  sweepOrphans,
+} from './fork/lease'
+export { createForkManager } from './fork/manager'
+export type { ForkManager, ForkManagerOptions } from './fork/manager'
+export {
+  cloneDatabase,
+  createDatabase,
+  databaseUrlForName,
+  drainDatabase,
+  dropDatabase,
+  generateDatabaseName,
+  listManagedDatabases,
+} from './fork/postgres'
+export {
+  allocatePorts,
+  spawnService,
+  stopServices,
+  waitForHttpOk,
+} from './fork/process'
+export type { SpawnServiceOptions } from './fork/process'
+export type {
+  BranchDatabase,
+  BranchRuntimeContext,
+  BrowserStateSnapshot,
+  CheckpointManifest,
+  DatabaseSpec,
+  HookFn,
+  LeaseKind,
+  LeaseRecord,
+  LoadedCheckpoint,
+  ManagedService,
+  PlaywrightStorageState,
+  PruneResult,
+  RestoreBrowserOptions,
+  RestoredBrowserSession,
+  RunningBranch,
+  SaveCheckpointOptions,
+  StackDefinition,
+  StartedStack,
+  SweepResult,
+  VirtualAuthenticatorCredential,
+  VirtualAuthenticatorHandle,
+  VirtualAuthenticatorSnapshot,
+} from './fork/types'
+
 export interface FlowTree {
   readonly flows: readonly unknown[]
 }

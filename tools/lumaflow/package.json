@@ -19,11 +19,13 @@
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "playwright": "^1.65.1",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   }

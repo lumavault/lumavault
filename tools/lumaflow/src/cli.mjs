@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 import 'tsx/esm'
 
 const { runCli } = await import('./index.ts')
