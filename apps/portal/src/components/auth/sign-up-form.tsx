@@ -7,22 +7,17 @@ import {
   useAuthConfig,
   useRefreshViewer,
 } from '@lumavault/ui/auth'
-import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
-import { PasswordInput } from '@lumavault/ui/components/ui/custom/inputs/password-input'
-import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
-import { Input } from '@lumavault/ui/components/ui/input'
 import { Separator } from '@lumavault/ui/components/ui/separator'
+import { useAppForm } from '@lumavault/ui/form'
 import { Link } from '@tanstack/react-router'
-import { zodFieldErrors } from '#/lib/format'
 
 import { AuthMethodTabs } from './auth-method-tabs'
 import { MagicLinkForm } from './magic-link-form'
 
 export interface SignUpFormProps {
   lockedEmail?: string
-  idPrefix?: string
   callbackPath?: string
   newUserCallbackPath?: string
   errorCallbackPath?: string
@@ -36,7 +31,6 @@ export interface SignUpFormProps {
 
 export function SignUpForm({
   lockedEmail,
-  idPrefix = 'signup',
   callbackPath = '/',
   newUserCallbackPath,
   errorCallbackPath,
@@ -51,14 +45,6 @@ export function SignUpForm({
   const authConfig = useAuthConfig()
   const refreshViewer = useRefreshViewer()
 
-  const [emailInput, setEmailInput] = React.useState('')
-  const [name, setName] = React.useState('')
-  const [password, setPassword] = React.useState('')
-  const [fieldErrors, setFieldErrors] = React.useState<{
-    email?: string
-    name?: string
-    password?: string
-  }>({})
   const [authError, setAuthError] = React.useState<string | null>(null)
   const [pendingAction, setPendingAction] = React.useState<
     'password' | 'magic-link' | null
@@ -66,50 +52,58 @@ export function SignUpForm({
   const [magicLinkSent, setMagicLinkSent] = React.useState(false)
 
   const isEmailLocked = lockedEmail !== undefined
-  const email = isEmailLocked ? lockedEmail : emailInput
-  const emailId = `${idPrefix}-email`
-  const nameId = `${idPrefix}-name`
-  const passwordId = `${idPrefix}-password`
 
-  async function handlePasswordSignUp(
-    event: React.SubmitEvent<HTMLFormElement>,
-  ) {
-    event.preventDefault()
-    const parsed = signUpPasswordSchema.safeParse({ name, email, password })
-    if (!parsed.success) {
-      setFieldErrors(
-        zodFieldErrors<'email' | 'name' | 'password'>(parsed.error),
-      )
-      return
-    }
-    setFieldErrors({})
-    setAuthError(null)
-    setPendingAction('password')
-    try {
-      const result = await authClient.signUp.email(parsed.data)
-      if (result.error) {
-        setAuthError(mapAuthError(result.error))
-        return
+  const form = useAppForm({
+    defaultValues: {
+      email: lockedEmail ?? '',
+      name: '',
+      password: '',
+    },
+    validators: {
+      onSubmit: signUpPasswordSchema,
+    },
+    onSubmit: async ({ value }) => {
+      setAuthError(null)
+      setPendingAction('password')
+      try {
+        const result = await authClient.signUp.email({
+          name: value.name.trim(),
+          email: value.email,
+          password: value.password,
+        })
+        if (result.error) {
+          setAuthError(mapAuthError(result.error))
+          return
+        }
+        await refreshViewer()
+        await onPasswordSuccess?.()
+      } catch (err) {
+        setAuthError(mapAuthError(err))
+      } finally {
+        setPendingAction(null)
       }
-      await refreshViewer()
-      await onPasswordSuccess?.()
-    } catch (err) {
-      setAuthError(mapAuthError(err))
-    } finally {
-      setPendingAction(null)
+    },
+  })
+
+  React.useEffect(() => {
+    if (lockedEmail !== undefined) {
+      form.setFieldValue('email', lockedEmail)
     }
-  }
+  }, [form, lockedEmail])
 
   async function handleMagicLinkSignUp(submittedEmail: string) {
     if (!isEmailLocked) {
       const parsed = magicLinkSchema.safeParse({ email: submittedEmail })
       if (!parsed.success) {
-        setFieldErrors({
-          email: parsed.error.issues[0]?.message ?? 'Enter a valid email.',
-        })
+        const message =
+          parsed.error.issues[0]?.message ?? 'Enter a valid email.'
+        form.setFieldMeta('email', (prev) => ({
+          ...prev,
+          isTouched: true,
+          errorMap: { ...prev.errorMap, onSubmit: message },
+        }))
         return
       }
-      setFieldErrors({})
     }
 
     setAuthError(null)
@@ -123,7 +117,7 @@ export function SignUpForm({
     try {
       const result = await authClient.signIn.magicLink({
         email: submittedEmail.trim(),
-        name: name.trim() || undefined,
+        name: form.state.values.name.trim() || undefined,
         callbackURL,
         ...(newUserCallbackPath
           ? { newUserCallbackURL: `${portalBase}${newUserCallbackPath}` }
@@ -143,87 +137,87 @@ export function SignUpForm({
   }
 
   return (
-    <>
+    <form.AppForm>
       {authError ? (
         <StatusAlert variant="destructive" description={authError} />
       ) : null}
 
       <FieldGroup>
-        <FormField id={emailId} label="Email" error={fieldErrors.email}>
-          <Input
-            id={emailId}
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={
-              isEmailLocked ? undefined : (e) => setEmailInput(e.target.value)
-            }
-            aria-invalid={Boolean(fieldErrors.email) || undefined}
-            disabled={isEmailLocked || pendingAction !== null}
-          />
-        </FormField>
+        <form.AppField name="email">
+          {(field) => (
+            <field.TextField
+              label="Email"
+              type="email"
+              autoComplete="email"
+              disabled={isEmailLocked || pendingAction !== null}
+            />
+          )}
+        </form.AppField>
 
-        <FormField id={nameId} label="Your name" error={fieldErrors.name}>
-          <Input
-            id={nameId}
-            autoComplete="name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            aria-invalid={Boolean(fieldErrors.name) || undefined}
-            disabled={pendingAction !== null}
-          />
-        </FormField>
+        <form.AppField name="name">
+          {(field) => (
+            <field.TextField
+              label="Your name"
+              autoComplete="name"
+              disabled={pendingAction !== null}
+            />
+          )}
+        </form.AppField>
       </FieldGroup>
 
       <AuthMethodTabs
         passwordLabel="Create password"
         passwordContent={
-          <form onSubmit={(e) => void handlePasswordSignUp(e)} noValidate>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void form.handleSubmit()
+            }}
+            noValidate
+          >
             <FieldGroup>
-              <FormField
-                id={passwordId}
-                label="Password"
-                error={fieldErrors.password}
-              >
-                <PasswordInput
-                  id={passwordId}
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  aria-invalid={Boolean(fieldErrors.password) || undefined}
-                  disabled={pendingAction !== null}
-                />
-              </FormField>
+              <form.AppField name="password">
+                {(field) => (
+                  <field.PasswordField
+                    label="Password"
+                    autoComplete="new-password"
+                    disabled={pendingAction !== null}
+                  />
+                )}
+              </form.AppField>
 
-              <LoadingButton
-                type="submit"
+              <form.SubmitButton
                 loading={pendingAction === 'password'}
                 disabled={pendingAction !== null}
                 className="w-full"
               >
                 {passwordSubmitLabel}
-              </LoadingButton>
+              </form.SubmitButton>
             </FieldGroup>
           </form>
         }
         magicLinkContent={
-          <MagicLinkForm
-            externalEmail={email}
-            disabled={pendingAction !== null}
-            isSubmitting={pendingAction === 'magic-link'}
-            sent={magicLinkSent}
-            submitLabel={magicLinkSubmitLabel}
-            sentDescription={magicLinkSentDescription}
-            onSubmit={handleMagicLinkSignUp}
-            onReset={
-              isEmailLocked
-                ? undefined
-                : () => {
-                    setMagicLinkSent(false)
-                    setAuthError(null)
-                  }
-            }
-          />
+          <form.Subscribe selector={(state) => state.values.email}>
+            {(currentEmail) => (
+              <MagicLinkForm
+                externalEmail={currentEmail}
+                disabled={pendingAction !== null}
+                isSubmitting={pendingAction === 'magic-link'}
+                sent={magicLinkSent}
+                submitLabel={magicLinkSubmitLabel}
+                sentDescription={magicLinkSentDescription}
+                onSubmit={handleMagicLinkSignUp}
+                onReset={
+                  isEmailLocked
+                    ? undefined
+                    : () => {
+                        setMagicLinkSent(false)
+                        setAuthError(null)
+                      }
+                }
+              />
+            )}
+          </form.Subscribe>
         }
       />
 
@@ -239,6 +233,6 @@ export function SignUpForm({
           {signInLinkLabel}
         </Link>
       </div>
-    </>
+    </form.AppForm>
   )
 }

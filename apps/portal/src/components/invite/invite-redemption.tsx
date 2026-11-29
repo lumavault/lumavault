@@ -191,7 +191,6 @@ export function InviteRedemption({
       return (
         <SignUpForm
           lockedEmail={invite.email}
-          idPrefix="invite"
           callbackPath={invitePath}
           newUserCallbackPath={isNewHousehold ? invitePath : '/'}
           errorCallbackPath={invitePath}

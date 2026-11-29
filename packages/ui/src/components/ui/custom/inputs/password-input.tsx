@@ -1,34 +1,38 @@
 import * as React from 'react'
-import { Button } from '#components/ui/button'
-import { Input } from '#components/ui/input'
-import { cn } from '#lib/utils'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '#components/ui/input-group'
 import { EyeIcon, EyeOffIcon } from 'lucide-react'
 
-type PasswordInputProps = Omit<React.ComponentProps<typeof Input>, 'type'>
+type PasswordInputProps = Omit<
+  React.ComponentProps<typeof InputGroupInput>,
+  'type'
+>
 
 function PasswordInput({ className, disabled, ...props }: PasswordInputProps) {
   const [visible, setVisible] = React.useState(false)
 
   return (
-    <div className="relative">
-      <Input
+    <InputGroup data-disabled={disabled || undefined} className={className}>
+      <InputGroupInput
         type={visible ? 'text' : 'password'}
         disabled={disabled}
-        className={cn('pr-7', className)}
         {...props}
       />
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        disabled={disabled}
-        className="text-muted-foreground hover:text-foreground absolute top-1/2 right-1 -translate-y-1/2"
-        onClick={() => setVisible((prev) => !prev)}
-        aria-label={visible ? 'Hide password' : 'Show password'}
-      >
-        {visible ? <EyeOffIcon /> : <EyeIcon />}
-      </Button>
-    </div>
+      <InputGroupAddon align="inline-end">
+        <InputGroupButton
+          size="icon-xs"
+          disabled={disabled}
+          onClick={() => setVisible((prev) => !prev)}
+          aria-label={visible ? 'Hide password' : 'Show password'}
+        >
+          {visible ? <EyeOffIcon /> : <EyeIcon />}
+        </InputGroupButton>
+      </InputGroupAddon>
+    </InputGroup>
   )
 }
 

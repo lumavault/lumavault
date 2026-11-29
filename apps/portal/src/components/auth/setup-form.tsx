@@ -1,12 +1,7 @@
-import * as React from 'react'
 import { signUpPasswordSchema } from '@lumavault/ui/auth'
-import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
-import { PasswordInput } from '@lumavault/ui/components/ui/custom/inputs/password-input'
-import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
-import { Input } from '@lumavault/ui/components/ui/input'
-import { zodFieldErrors } from '#/lib/format'
+import { useAppForm } from '@lumavault/ui/form'
 import { InfoIcon } from 'lucide-react'
 import { z } from 'zod'
 
@@ -19,10 +14,6 @@ const setupSchema = signUpPasswordSchema
     path: ['confirmPassword'],
     message: 'Passwords do not match.',
   })
-
-type SetupFieldErrors = Partial<
-  Record<keyof z.infer<typeof setupSchema>, string>
->
 
 export interface SetupFormValues {
   name: string
@@ -44,39 +35,26 @@ export function SetupForm({
   error,
   onSubmit,
 }: SetupFormProps) {
-  const [name, setName] = React.useState('')
-  const [email, setEmail] = React.useState('')
-  const [password, setPassword] = React.useState('')
-  const [confirmPassword, setConfirmPassword] = React.useState('')
-  const [householdName, setHouseholdName] = React.useState('')
-  const [fieldErrors, setFieldErrors] = React.useState<SetupFieldErrors>({})
-
-  async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-
-    const parsed = setupSchema.safeParse({
-      name,
-      email,
-      password,
-      confirmPassword,
-      householdName,
-    })
-
-    if (!parsed.success) {
-      setFieldErrors(
-        zodFieldErrors<keyof z.infer<typeof setupSchema>>(parsed.error),
-      )
-      return
-    }
-
-    setFieldErrors({})
-    await onSubmit({
-      name: parsed.data.name,
-      email: parsed.data.email,
-      password: parsed.data.password,
-      householdName: parsed.data.householdName,
-    })
-  }
+  const form = useAppForm({
+    defaultValues: {
+      name: '',
+      email: '',
+      password: '',
+      confirmPassword: '',
+      householdName: '',
+    },
+    validators: {
+      onSubmit: setupSchema,
+    },
+    onSubmit: async ({ value }) => {
+      await onSubmit({
+        name: value.name.trim(),
+        email: value.email,
+        password: value.password,
+        householdName: value.householdName.trim(),
+      })
+    },
+  })
 
   return (
     <>
@@ -90,84 +68,71 @@ export function SetupForm({
 
       {error ? <StatusAlert variant="destructive" description={error} /> : null}
 
-      <form onSubmit={(e) => void handleSubmit(e)} noValidate>
-        <FieldGroup>
-          <FormField id="setup-name" label="Your name" error={fieldErrors.name}>
-            <Input
-              id="setup-name"
-              autoComplete="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              aria-invalid={Boolean(fieldErrors.name) || undefined}
-              disabled={isSubmitting}
-            />
-          </FormField>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void form.handleSubmit()
+        }}
+        noValidate
+      >
+        <form.AppForm>
+          <FieldGroup>
+            <form.AppField name="name">
+              {(field) => (
+                <field.TextField
+                  label="Your name"
+                  autoComplete="name"
+                  disabled={isSubmitting}
+                />
+              )}
+            </form.AppField>
 
-          <FormField id="setup-email" label="Email" error={fieldErrors.email}>
-            <Input
-              id="setup-email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-invalid={Boolean(fieldErrors.email) || undefined}
-              disabled={isSubmitting}
-            />
-          </FormField>
+            <form.AppField name="email">
+              {(field) => (
+                <field.TextField
+                  label="Email"
+                  type="email"
+                  autoComplete="email"
+                  disabled={isSubmitting}
+                />
+              )}
+            </form.AppField>
 
-          <FormField
-            id="setup-password"
-            label="Password"
-            error={fieldErrors.password}
-          >
-            <PasswordInput
-              id="setup-password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-invalid={Boolean(fieldErrors.password) || undefined}
-              disabled={isSubmitting}
-            />
-          </FormField>
+            <form.AppField name="password">
+              {(field) => (
+                <field.PasswordField
+                  label="Password"
+                  autoComplete="new-password"
+                  disabled={isSubmitting}
+                />
+              )}
+            </form.AppField>
 
-          <FormField
-            id="setup-confirm-password"
-            label="Confirm password"
-            error={fieldErrors.confirmPassword}
-          >
-            <PasswordInput
-              id="setup-confirm-password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              aria-invalid={Boolean(fieldErrors.confirmPassword) || undefined}
-              disabled={isSubmitting}
-            />
-          </FormField>
+            <form.AppField name="confirmPassword">
+              {(field) => (
+                <field.PasswordField
+                  label="Confirm password"
+                  autoComplete="new-password"
+                  disabled={isSubmitting}
+                />
+              )}
+            </form.AppField>
 
-          <FormField
-            id="setup-household"
-            label="Household name"
-            error={fieldErrors.householdName}
-          >
-            <Input
-              id="setup-household"
-              placeholder="For example, Smith Family"
-              value={householdName}
-              onChange={(e) => setHouseholdName(e.target.value)}
-              aria-invalid={Boolean(fieldErrors.householdName) || undefined}
-              disabled={isSubmitting}
-            />
-          </FormField>
+            <form.AppField name="householdName">
+              {(field) => (
+                <field.TextField
+                  label="Household name"
+                  placeholder="For example, Smith Family"
+                  disabled={isSubmitting}
+                />
+              )}
+            </form.AppField>
 
-          <LoadingButton
-            type="submit"
-            loading={isSubmitting}
-            className="w-full"
-          >
-            Complete setup
-          </LoadingButton>
-        </FieldGroup>
+            <form.SubmitButton loading={isSubmitting} className="w-full">
+              Complete setup
+            </form.SubmitButton>
+          </FieldGroup>
+        </form.AppForm>
       </form>
     </>
   )

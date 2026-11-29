@@ -31,16 +31,3 @@ export function formatDate(
     year: 'numeric',
   })
 }
-
-export function zodFieldErrors<K extends string>(error: {
-  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>
-}): Partial<Record<K, string>> {
-  const next: Partial<Record<K, string>> = {}
-  for (const issue of error.issues) {
-    const key = issue.path[0] as K | undefined
-    if (key && !next[key]) {
-      next[key] = issue.message
-    }
-  }
-  return next
-}
