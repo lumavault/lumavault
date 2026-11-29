@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Starts the Storage Gateway, the API, and the Portal when the repo has one. Postgres and
-# Mailpit must already be running (docker compose up -d). Output is prefixed with each
-# service's name, and Ctrl-C stops everything. Any setting below can be overridden from the
+# Starts the Storage Gateway, the API, and the Portal and Cinema apps when the repo has them.
+# Postgres and Mailpit must already be running (docker compose up -d). Output is prefixed with
+# each service's name, and Ctrl-C stops everything. Any setting below can be overridden from the
 # environment or from a .env file at the repo root. The secrets are development values only.
 set -euo pipefail
 
@@ -18,6 +18,7 @@ fi
 : "${GATEWAY_PORT:=8080}"
 : "${PORT:=4000}"
 : "${PORTAL_PORT:=3000}"
+: "${CINEMA_PORT:=3002}"
 
 # Postgres from docker-compose.yml, with the same default credentials.
 : "${POSTGRES_USER:=lumavault}"
@@ -33,7 +34,7 @@ fi
 
 : "${LUMAVAULT_GATEWAY_URL:=http://localhost:${GATEWAY_PORT}}"
 : "${LUMAVAULT_PORTAL_URL:=http://localhost:${PORTAL_PORT}}"
-: "${LUMAVAULT_WEB_ORIGINS:=http://localhost:${PORTAL_PORT},http://localhost:3001,http://localhost:3002,http://localhost:3003}"
+: "${LUMAVAULT_WEB_ORIGINS:=http://localhost:${PORTAL_PORT},http://localhost:3001,http://localhost:${CINEMA_PORT},http://localhost:3003}"
 # Mailpit catches every email; read them at http://localhost:8025.
 : "${SMTP_URL:=smtp://localhost:1025}"
 
@@ -72,10 +73,16 @@ if [[ -f apps/portal/package.json ]]; then
   start portal env VITE_API_URL="http://localhost:${PORT}" VITE_PORTAL_URL="${LUMAVAULT_PORTAL_URL}" \
     pnpm --dir apps/portal exec vite --port "${PORTAL_PORT}" --strictPort
 fi
+if [[ -f apps/cinema/web/package.json ]]; then
+  start cinema env VITE_API_URL="http://localhost:${PORT}" VITE_PORTAL_URL="${LUMAVAULT_PORTAL_URL}" \
+    VITE_CINEMA_URL="http://localhost:${CINEMA_PORT}" \
+    pnpm --dir apps/cinema/web exec vite --port "${CINEMA_PORT}" --strictPort
+fi
 
 echo "Gateway  http://localhost:${GATEWAY_PORT}"
 echo "API      http://localhost:${PORT}"
 [[ -f apps/portal/package.json ]] && echo "Portal   ${LUMAVAULT_PORTAL_URL}"
+[[ -f apps/cinema/web/package.json ]] && echo "Cinema   http://localhost:${CINEMA_PORT}"
 echo "Mailpit  http://localhost:8025"
 
 # Stop everything as soon as any one service exits, so a crash is not hidden in the output.

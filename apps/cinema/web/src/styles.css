@@ -1,0 +1,58 @@
+@import '@lumavault/ui/globals.css';
+
+@source './';
+
+/* Cinema type scale: heavy, tightly tracked titles over quiet body text. */
+@theme {
+  --text-display: clamp(2.5rem, 1.6rem + 4vw, 4.75rem);
+  --text-display--line-height: 0.95;
+  --text-display--letter-spacing: -0.04em;
+  --text-display--font-weight: 800;
+  --text-headline: clamp(1.75rem, 1.4rem + 1.6vw, 2.5rem);
+  --text-headline--line-height: 1.05;
+  --text-headline--letter-spacing: -0.03em;
+  --text-headline--font-weight: 750;
+  --text-row: 1.25rem;
+  --text-row--line-height: 1.2;
+  --text-row--letter-spacing: -0.015em;
+  --text-row--font-weight: 650;
+  --color-scrim: var(--scrim);
+}
+
+/* Dark only. A blue-black base tinted toward the LumaVault teal accent. */
+.dark {
+  --background: oklch(0.135 0.012 230);
+  --foreground: oklch(0.96 0.005 220);
+  --card: oklch(0.185 0.014 228);
+  --card-foreground: oklch(0.96 0.005 220);
+  --popover: oklch(0.2 0.015 228);
+  --popover-foreground: oklch(0.96 0.005 220);
+  --primary: oklch(0.704 0.14 182.503);
+  --primary-foreground: oklch(0.2 0.04 195);
+  --secondary: oklch(0.96 0.005 220 / 14%);
+  --secondary-foreground: oklch(0.96 0.005 220);
+  --muted: oklch(0.23 0.014 228);
+  --muted-foreground: oklch(0.72 0.015 220);
+  --accent: oklch(0.26 0.016 228);
+  --accent-foreground: oklch(0.96 0.005 220);
+  --border: oklch(0.96 0.005 220 / 10%);
+  --input: oklch(0.96 0.005 220 / 15%);
+  --ring: oklch(0.704 0.14 182.503);
+  --scrim: oklch(0.135 0.012 230);
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  ::selection {
+    background: oklch(0.704 0.14 182.503 / 35%);
+  }
+}
