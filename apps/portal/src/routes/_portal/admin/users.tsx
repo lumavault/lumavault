@@ -17,6 +17,7 @@ import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Input } from '@lumavault/ui/components/ui/input'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { useAppForm } from '@lumavault/ui/form'
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import { UsersTable } from '#/components/admin/users-table'
@@ -26,9 +27,16 @@ import { SearchIcon, UsersIcon } from 'lucide-react'
 const PAGE_SIZE = 20
 
 function AdminUsersPage() {
-  const [searchInput, setSearchInput] = React.useState('')
   const [submittedQuery, setSubmittedQuery] = React.useState('')
   const pagination = useCursorPagination()
+
+  const searchForm = useAppForm({
+    defaultValues: { query: '' },
+    onSubmit: ({ value }) => {
+      setSubmittedQuery(value.query.trim())
+      pagination.reset()
+    },
+  })
 
   const usersQuery = useQuery(IamService.method.listUsers, {
     query: submittedQuery,
@@ -36,14 +44,8 @@ function AdminUsersPage() {
     pageToken: pagination.pageToken,
   })
 
-  function handleSearchSubmit(event: React.FormEvent) {
-    event.preventDefault()
-    setSubmittedQuery(searchInput.trim())
-    pagination.reset()
-  }
-
   function handleClearSearch() {
-    setSearchInput('')
+    searchForm.reset()
     setSubmittedQuery('')
     pagination.reset()
   }
@@ -67,16 +69,25 @@ function AdminUsersPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <form
-            onSubmit={handleSearchSubmit}
+            onSubmit={(e) => {
+              e.preventDefault()
+              void searchForm.handleSubmit()
+            }}
             className="flex flex-wrap items-center gap-2"
           >
-            <Input
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search by name or email"
-              aria-label="Search users"
-              className="max-w-sm"
-            />
+            <searchForm.Field name="query">
+              {(field) => (
+                <Input
+                  name={field.name}
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                  placeholder="Search by name or email"
+                  aria-label="Search users"
+                  className="max-w-sm"
+                />
+              )}
+            </searchForm.Field>
             <Button type="submit" variant="outline">
               <SearchIcon data-icon="inline-start" />
               Search
