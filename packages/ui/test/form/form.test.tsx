@@ -4,10 +4,16 @@ import { useAppForm } from '#form'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
+const ROLE_ITEMS = [
+  { value: 'member', label: 'Member' },
+  { value: 'admin', label: 'Admin' },
+] as const
+
 const sampleSchema = z.object({
   email: z.email('Enter a valid email.'),
   password: z.string().min(8, 'Password too short.'),
   bio: z.string().max(20, 'Bio too long.'),
+  role: z.enum(['member', 'admin']),
   accepted: z.boolean().refine((value) => value, 'Accept the terms.'),
 })
 
@@ -23,6 +29,7 @@ function SampleForm({
       email: '',
       password: '',
       bio: '',
+      role: 'member' as 'member' | 'admin',
       accepted: false,
     },
     validators: {
@@ -57,6 +64,16 @@ function SampleForm({
 
           <form.AppField name="bio">
             {(field) => <field.TextareaField label="Bio" disabled={disabled} />}
+          </form.AppField>
+
+          <form.AppField name="role">
+            {(field) => (
+              <field.SelectField
+                label="Role"
+                items={ROLE_ITEMS}
+                disabled={disabled}
+              />
+            )}
           </form.AppField>
 
           <form.AppField name="accepted">
@@ -107,6 +124,7 @@ describe('@lumavault/ui/form', () => {
         email: 'ada@example.com',
         password: 'password1234',
         bio: 'Hello',
+        role: 'member',
         accepted: true,
       })
     })

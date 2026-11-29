@@ -4,6 +4,7 @@ import { fieldContext, formContext } from './context'
 import {
   CheckboxField,
   PasswordField,
+  SelectField,
   TextareaField,
   TextField,
 } from './fields'
@@ -23,6 +24,7 @@ export const {
     PasswordField,
     TextareaField,
     CheckboxField,
+    SelectField,
   },
   formComponents: {
     SubmitButton,
