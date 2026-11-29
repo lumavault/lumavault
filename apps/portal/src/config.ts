@@ -7,19 +7,91 @@ export interface PortalConfig {
   allowedOrigins: string[]
 }
 
-const env = import.meta.env
-const portalUrl = env.VITE_PORTAL_URL?.trim() || 'http://localhost:3000'
-const photosUrl = env.VITE_PHOTOS_URL?.trim() || 'http://localhost:3001'
-const cinemaUrl = env.VITE_CINEMA_URL?.trim() || 'http://localhost:3002'
-const arcadeUrl = env.VITE_ARCADE_URL?.trim() || 'http://localhost:3003'
-
-export const portalConfig: PortalConfig = {
-  apiUrl: env.VITE_API_URL?.trim() || 'http://localhost:4000',
-  portalUrl,
-  appUrls: {
-    [App.PHOTOS]: photosUrl,
-    [App.CINEMA]: cinemaUrl,
-    [App.ARCADE]: arcadeUrl,
-  },
-  allowedOrigins: [portalUrl, photosUrl, cinemaUrl, arcadeUrl],
+export interface RuntimePortalConfig {
+  apiUrl?: string
+  portalUrl?: string
+  appUrls?: {
+    photos?: string
+    cinema?: string
+    arcade?: string
+  }
 }
+
+export interface PortalEnv {
+  readonly [key: string]: unknown
+  readonly VITE_API_URL?: string
+  readonly VITE_PORTAL_URL?: string
+  readonly VITE_PHOTOS_URL?: string
+  readonly VITE_CINEMA_URL?: string
+  readonly VITE_ARCADE_URL?: string
+}
+
+declare global {
+  var __LUMAVAULT_CONFIG__: RuntimePortalConfig | undefined
+}
+
+const DEFAULT_API_URL = 'http://localhost:4000'
+const DEFAULT_PORTAL_URL = 'http://localhost:3000'
+const DEFAULT_PHOTOS_URL = 'http://localhost:3001'
+const DEFAULT_CINEMA_URL = 'http://localhost:3002'
+const DEFAULT_ARCADE_URL = 'http://localhost:3003'
+
+function firstNonEmpty(
+  runtimeValue: string | undefined,
+  envValue: string | undefined,
+  fallback: string,
+): string {
+  const fromRuntime = runtimeValue?.trim()
+  if (fromRuntime) return fromRuntime
+  const fromEnv = envValue?.trim()
+  if (fromEnv) return fromEnv
+  return fallback
+}
+
+// Reads runtime-injected URLs first so one built dist bundle can serve any branch port.
+export function resolvePortalConfig(
+  runtime: RuntimePortalConfig | undefined,
+  env: PortalEnv,
+): PortalConfig {
+  const apiUrl = firstNonEmpty(
+    runtime?.apiUrl,
+    env.VITE_API_URL,
+    DEFAULT_API_URL,
+  )
+  const portalUrl = firstNonEmpty(
+    runtime?.portalUrl,
+    env.VITE_PORTAL_URL,
+    DEFAULT_PORTAL_URL,
+  )
+  const photosUrl = firstNonEmpty(
+    runtime?.appUrls?.photos,
+    env.VITE_PHOTOS_URL,
+    DEFAULT_PHOTOS_URL,
+  )
+  const cinemaUrl = firstNonEmpty(
+    runtime?.appUrls?.cinema,
+    env.VITE_CINEMA_URL,
+    DEFAULT_CINEMA_URL,
+  )
+  const arcadeUrl = firstNonEmpty(
+    runtime?.appUrls?.arcade,
+    env.VITE_ARCADE_URL,
+    DEFAULT_ARCADE_URL,
+  )
+
+  return {
+    apiUrl,
+    portalUrl,
+    appUrls: {
+      [App.PHOTOS]: photosUrl,
+      [App.CINEMA]: cinemaUrl,
+      [App.ARCADE]: arcadeUrl,
+    },
+    allowedOrigins: [portalUrl, photosUrl, cinemaUrl, arcadeUrl],
+  }
+}
+
+export const portalConfig: PortalConfig = resolvePortalConfig(
+  globalThis.__LUMAVAULT_CONFIG__,
+  import.meta.env,
+)
