@@ -12,7 +12,7 @@ function HouseholdPage() {
 
   if (!viewer.household) {
     return (
-      <div className="flex max-w-2xl flex-col gap-6">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
         <PageHeader
           title="Household"
           description="View storage usage and manage household members."
@@ -29,7 +29,7 @@ function HouseholdPage() {
   const capBytes = viewer.household.allowance?.storageCapBytes ?? 0n
 
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <PageHeader
         title={viewer.household.name}
         description="Storage quota, household members, and member invitations."
