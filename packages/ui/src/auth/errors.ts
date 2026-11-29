@@ -1,3 +1,7 @@
+const PASSKEY_CANCELLED_MESSAGE = 'Passkey prompt was cancelled.'
+const PASSKEY_ALREADY_REGISTERED_MESSAGE =
+  'This passkey is already registered on your account.'
+
 const CODE_MESSAGES: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: 'Invalid email or password.',
   INVALID_PASSWORD: 'The current password is incorrect.',
@@ -10,7 +14,13 @@ const CODE_MESSAGES: Record<string, string> = {
   TOKEN_EXPIRED: 'That sign-in link has expired. Request a new one.',
   PASSWORD_TOO_SHORT: 'Password is too short. Use at least 8 characters.',
   PASSWORD_TOO_LONG: 'Password is too long.',
-  AUTH_CANCELLED: 'Passkey prompt was cancelled.',
+  AUTH_CANCELLED: PASSKEY_CANCELLED_MESSAGE,
+  REGISTRATION_CANCELLED: PASSKEY_CANCELLED_MESSAGE,
+  ERROR_CEREMONY_ABORTED: PASSKEY_CANCELLED_MESSAGE,
+  // SimpleWebAuthn wraps browser NotAllowedError (cancel or timeout) in this code.
+  ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY: PASSKEY_CANCELLED_MESSAGE,
+  PREVIOUSLY_REGISTERED: PASSKEY_ALREADY_REGISTERED_MESSAGE,
+  ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED: PASSKEY_ALREADY_REGISTERED_MESSAGE,
   PASSKEY_NOT_FOUND: 'No matching passkey was found for this account.',
 }
 
@@ -34,12 +44,20 @@ export function mapAuthError(error: unknown): string {
   ).trim()
 
   if (name === 'NotAllowedError' || name === 'AbortError') {
-    return 'Passkey prompt was cancelled.'
+    return PASSKEY_CANCELLED_MESSAGE
   }
 
   const mapped = code ? CODE_MESSAGES[code] : undefined
   if (mapped) {
     return mapped
+  }
+
+  if (
+    msg
+      .toLowerCase()
+      .includes('the operation either timed out or was not allowed')
+  ) {
+    return PASSKEY_CANCELLED_MESSAGE
   }
 
   if (msg.toLowerCase().includes('sign-up is by invite only')) {
