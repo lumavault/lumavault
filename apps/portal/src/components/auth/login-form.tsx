@@ -10,14 +10,9 @@ import {
 import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Separator } from '@lumavault/ui/components/ui/separator'
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@lumavault/ui/components/ui/tabs'
 import { CheckCircle2Icon, KeyRoundIcon } from 'lucide-react'
 
+import { AuthMethodTabs } from './auth-method-tabs'
 import { MagicLinkForm } from './magic-link-form'
 import {
   PasswordSignInForm,
@@ -130,25 +125,15 @@ export function LoginForm({
         <StatusAlert variant="destructive" description={activeError} />
       ) : null}
 
-      <Tabs defaultValue="password">
-        <TabsList className="w-full">
-          <TabsTrigger value="password" className="flex-1">
-            Password
-          </TabsTrigger>
-          <TabsTrigger value="magic-link" className="flex-1">
-            Magic link
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="password" className="pt-4">
+      <AuthMethodTabs
+        passwordContent={
           <PasswordSignInForm
             disabled={pendingAction !== null}
             isSubmitting={pendingAction === 'password'}
             onSubmit={handlePasswordSubmit}
           />
-        </TabsContent>
-
-        <TabsContent value="magic-link" className="pt-4">
+        }
+        magicLinkContent={
           <MagicLinkForm
             disabled={pendingAction !== null}
             isSubmitting={pendingAction === 'magic-link'}
@@ -159,8 +144,8 @@ export function LoginForm({
               setSubmitError(null)
             }}
           />
-        </TabsContent>
-      </Tabs>
+        }
+      />
 
       <div className="relative flex items-center py-1">
         <Separator className="flex-1" />

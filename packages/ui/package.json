@@ -10,7 +10,8 @@
     "./lib/*": "./src/lib/*.ts",
     "./rpc": "./src/rpc/index.ts",
     "./household": "./src/household/index.ts",
-    "./auth": "./src/auth/index.ts"
+    "./auth": "./src/auth/index.ts",
+    "./form": "./src/form/index.ts"
   },
   "imports": {
     "#components/*": "./src/components/*.tsx",
@@ -22,6 +23,8 @@
     "#household/*": "./src/household/*.ts",
     "#auth": "./src/auth/index.ts",
     "#auth/*": "./src/auth/*.ts",
+    "#form": "./src/form/index.ts",
+    "#form/*": "./src/form/*.ts",
     "#test/*": "./test/*"
   },
   "scripts": {
@@ -42,10 +45,12 @@
     "@connectrpc/connect-web": "^2.3.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@lumavault/sdk": "workspace:*",
+    "@tanstack/react-form": "^1.33.6",
     "@tanstack/react-query": "^5.108.4",
     "better-auth": "^1.7.25",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cn": "^0.5.2",
     "input-otp": "^1.5.0",
     "lucide-react": "^1.66.0",
     "next-themes": "^0.4.6",

@@ -1,50 +1,65 @@
-import * as React from 'react'
 import { magicLinkSchema } from '@lumavault/ui/auth'
 import { Button } from '@lumavault/ui/components/ui/button'
-import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
-import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
-import { Input } from '@lumavault/ui/components/ui/input'
+import { useAppForm } from '@lumavault/ui/form'
 import { MailIcon } from 'lucide-react'
 
 export interface MagicLinkFormProps {
+  externalEmail?: string
   disabled?: boolean
   isSubmitting?: boolean
   sent: boolean
+  submitLabel?: string
+  sentDescription?: string
   onSubmit: (email: string) => Promise<void> | void
-  onReset: () => void
+  onReset?: () => void
 }
 
 export function MagicLinkForm({
+  externalEmail,
   disabled = false,
   isSubmitting = false,
   sent,
+  submitLabel = 'Send sign-in link',
+  sentDescription,
   onSubmit,
   onReset,
 }: MagicLinkFormProps) {
-  const [email, setEmail] = React.useState('')
-  const [fieldError, setFieldError] = React.useState<string | null>(null)
+  const usesExternalEmail = externalEmail !== undefined
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault()
-    const parsed = magicLinkSchema.safeParse({ email })
-    if (!parsed.success) {
-      setFieldError(parsed.error.issues[0]?.message ?? 'Enter a valid email.')
-      return
-    }
-    setFieldError(null)
-    await onSubmit(parsed.data.email)
-  }
+  const form = useAppForm({
+    defaultValues: {
+      email: '',
+    },
+    validators: usesExternalEmail ? undefined : { onSubmit: magicLinkSchema },
+    onSubmit: async ({ value }) => {
+      await onSubmit(usesExternalEmail ? externalEmail : value.email)
+    },
+  })
 
   if (sent) {
+    const activeEmail = usesExternalEmail
+      ? externalEmail
+      : form.state.values.email
+    const alert = (
+      <StatusAlert
+        icon={<MailIcon />}
+        title="Check your email"
+        description={
+          sentDescription ??
+          `We sent a one-time sign-in link to ${activeEmail}. Open it on this device to sign in.`
+        }
+      />
+    )
+
+    if (!onReset) {
+      return alert
+    }
+
     return (
       <div className="flex flex-col gap-3">
-        <StatusAlert
-          icon={<MailIcon />}
-          title="Check your email"
-          description={`We sent a one-time sign-in link to ${email}. Open it on this device to sign in.`}
-        />
+        {alert}
         <Button type="button" variant="outline" onClick={onReset}>
           Use a different email
         </Button>
@@ -53,30 +68,38 @@ export function MagicLinkForm({
   }
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} noValidate>
-      <FieldGroup>
-        <FormField id="magic-email" label="Email" error={fieldError}>
-          <Input
-            id="magic-email"
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            aria-invalid={Boolean(fieldError) || undefined}
-            disabled={disabled || isSubmitting}
-          />
-        </FormField>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        void form.handleSubmit()
+      }}
+      noValidate
+    >
+      <form.AppForm>
+        <FieldGroup>
+          {!usesExternalEmail ? (
+            <form.AppField name="email">
+              {(field) => (
+                <field.TextField
+                  label="Email"
+                  type="email"
+                  autoComplete="email"
+                  disabled={disabled || isSubmitting}
+                />
+              )}
+            </form.AppField>
+          ) : null}
 
-        <LoadingButton
-          type="submit"
-          loading={isSubmitting}
-          disabled={disabled}
-          icon={<MailIcon data-icon="inline-start" />}
-          className="w-full"
-        >
-          Send sign-in link
-        </LoadingButton>
-      </FieldGroup>
+          <form.SubmitButton
+            loading={isSubmitting}
+            disabled={disabled}
+            icon={<MailIcon data-icon="inline-start" />}
+            className="w-full"
+          >
+            {submitLabel}
+          </form.SubmitButton>
+        </FieldGroup>
+      </form.AppForm>
     </form>
   )
 }
