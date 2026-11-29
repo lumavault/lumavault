@@ -21,7 +21,11 @@ export function NotTurnedOn({ householdName }: NotTurnedOnProps) {
             ? 'Ask the person who runs your LumaVault server to turn on Cinema for your household. Your other apps are still in the Portal.'
             : 'Join a household from an invite in the Portal, then come back to watch.'}
         </p>
-        <Button size="lg" render={<a href={portalUrl} />}>
+        <Button
+          size="lg"
+          className="h-10 px-4 text-sm"
+          render={<a href={portalUrl} />}
+        >
           Go to the Portal
         </Button>
       </div>

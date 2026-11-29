@@ -5,9 +5,9 @@ import { Link } from '@tanstack/react-router'
 import { AccountMenu } from '#/layout/account-menu'
 import { SearchIcon } from 'lucide-react'
 
+// TanStack marks the current link with data-status=active.
 const NAV_LINK_CLASS =
-  'rounded-sm text-sm font-medium text-foreground/70 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-const NAV_ACTIVE_PROPS = { className: 'text-foreground' }
+  'rounded-sm text-sm font-medium text-foreground/70 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[status=active]:text-foreground'
 
 function useScrolled(): boolean {
   const [scrolled, setScrolled] = React.useState(false)
@@ -46,7 +46,6 @@ export function TopBar() {
             to="/"
             className={NAV_LINK_CLASS}
             activeOptions={{ exact: true, includeSearch: false }}
-            activeProps={NAV_ACTIVE_PROPS}
           >
             Home
           </Link>
@@ -54,7 +53,6 @@ export function TopBar() {
             to="/browse"
             search={{ tab: 'movies' }}
             className={NAV_LINK_CLASS}
-            activeProps={NAV_ACTIVE_PROPS}
           >
             Movies
           </Link>
@@ -62,7 +60,6 @@ export function TopBar() {
             to="/browse"
             search={{ tab: 'series' }}
             className={NAV_LINK_CLASS}
-            activeProps={NAV_ACTIVE_PROPS}
           >
             Series
           </Link>

@@ -5,7 +5,7 @@ function NotFoundPage() {
   return (
     <main className="flex min-h-svh flex-col items-start justify-center gap-5 px-6 sm:px-12">
       <h1 className="text-headline">This page isn't in the library</h1>
-      <Button size="lg" render={<Link to="/" />}>
+      <Button size="lg" className="h-10 px-4 text-sm" render={<Link to="/" />}>
         Back to Home
       </Button>
     </main>

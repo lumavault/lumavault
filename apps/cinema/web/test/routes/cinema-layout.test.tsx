@@ -81,6 +81,19 @@ describe('Cinema layout', () => {
     )
   })
 
+  it('marks only the current section as active', async () => {
+    renderCinema({ initialPath: '/browse?tab=series' })
+
+    const series = await screen.findByRole('link', { name: 'Series' })
+    await waitFor(() => expect(series).toHaveAttribute('data-status', 'active'))
+    expect(screen.getByRole('link', { name: 'Movies' })).not.toHaveAttribute(
+      'data-status',
+    )
+    expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute(
+      'data-status',
+    )
+  })
+
   it('turns the top bar solid once the page scrolls', async () => {
     renderCinema()
 
