@@ -18,11 +18,11 @@ import { roleLabel, useViewer } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { Link, useRouter } from '@tanstack/react-router'
 import { AuthCard } from '#/components/auth/auth-card'
+import { SignUpForm } from '#/components/auth/sign-up-form'
 import { formatDate, rpcErrorMessage } from '#/lib/format'
 import { AlertCircleIcon, LogOutIcon } from 'lucide-react'
 
 import { InviteAcceptForm } from './invite-accept-form'
-import { InviteAuthForm } from './invite-auth-form'
 
 export function inviteSearch(search: Record<string, unknown>) {
   return {
@@ -189,10 +189,24 @@ export function InviteRedemption({
   function renderBody() {
     if (!viewer.isAuthenticated) {
       return (
-        <InviteAuthForm
-          email={invite.email}
-          invitePath={invitePath}
-          isNewHousehold={isNewHousehold}
+        <SignUpForm
+          lockedEmail={invite.email}
+          idPrefix="invite"
+          callbackPath={invitePath}
+          newUserCallbackPath={isNewHousehold ? invitePath : '/'}
+          errorCallbackPath={invitePath}
+          signInReturnTo={invitePath}
+          signInLinkLabel="Sign in to accept"
+          magicLinkSubmitLabel="Send invite sign-in link"
+          magicLinkSentDescription={`We sent a sign-in link to ${invite.email}. Open it to finish accepting your invite.`}
+          onPasswordSuccess={
+            isNewHousehold
+              ? undefined
+              : async () => {
+                  // Sign-up joins the newest pending member invite for this email, which may not be this link.
+                  await router.navigate({ to: '/', replace: true })
+                }
+          }
         />
       )
     }

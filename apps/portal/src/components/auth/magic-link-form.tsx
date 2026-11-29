@@ -9,26 +9,39 @@ import { Input } from '@lumavault/ui/components/ui/input'
 import { MailIcon } from 'lucide-react'
 
 export interface MagicLinkFormProps {
+  externalEmail?: string
   disabled?: boolean
   isSubmitting?: boolean
   sent: boolean
+  submitLabel?: string
+  sentDescription?: string
   onSubmit: (email: string) => Promise<void> | void
-  onReset: () => void
+  onReset?: () => void
 }
 
 export function MagicLinkForm({
+  externalEmail,
   disabled = false,
   isSubmitting = false,
   sent,
+  submitLabel = 'Send sign-in link',
+  sentDescription,
   onSubmit,
   onReset,
 }: MagicLinkFormProps) {
-  const [email, setEmail] = React.useState('')
+  const [emailInput, setEmailInput] = React.useState('')
   const [fieldError, setFieldError] = React.useState<string | null>(null)
+
+  const usesExternalEmail = externalEmail !== undefined
+  const activeEmail = usesExternalEmail ? externalEmail : emailInput
 
   async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    const parsed = magicLinkSchema.safeParse({ email })
+    if (usesExternalEmail) {
+      await onSubmit(externalEmail)
+      return
+    }
+    const parsed = magicLinkSchema.safeParse({ email: emailInput })
     if (!parsed.success) {
       setFieldError(parsed.error.issues[0]?.message ?? 'Enter a valid email.')
       return
@@ -38,13 +51,24 @@ export function MagicLinkForm({
   }
 
   if (sent) {
+    const alert = (
+      <StatusAlert
+        icon={<MailIcon />}
+        title="Check your email"
+        description={
+          sentDescription ??
+          `We sent a one-time sign-in link to ${activeEmail}. Open it on this device to sign in.`
+        }
+      />
+    )
+
+    if (!onReset) {
+      return alert
+    }
+
     return (
       <div className="flex flex-col gap-3">
-        <StatusAlert
-          icon={<MailIcon />}
-          title="Check your email"
-          description={`We sent a one-time sign-in link to ${email}. Open it on this device to sign in.`}
-        />
+        {alert}
         <Button type="button" variant="outline" onClick={onReset}>
           Use a different email
         </Button>
@@ -55,17 +79,19 @@ export function MagicLinkForm({
   return (
     <form onSubmit={(e) => void handleSubmit(e)} noValidate>
       <FieldGroup>
-        <FormField id="magic-email" label="Email" error={fieldError}>
-          <Input
-            id="magic-email"
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            aria-invalid={Boolean(fieldError) || undefined}
-            disabled={disabled || isSubmitting}
-          />
-        </FormField>
+        {!usesExternalEmail ? (
+          <FormField id="magic-email" label="Email" error={fieldError}>
+            <Input
+              id="magic-email"
+              type="email"
+              autoComplete="email"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              aria-invalid={Boolean(fieldError) || undefined}
+              disabled={disabled || isSubmitting}
+            />
+          </FormField>
+        ) : null}
 
         <LoadingButton
           type="submit"
@@ -74,7 +100,7 @@ export function MagicLinkForm({
           icon={<MailIcon data-icon="inline-start" />}
           className="w-full"
         >
-          Send sign-in link
+          {submitLabel}
         </LoadingButton>
       </FieldGroup>
     </form>
