@@ -10,11 +10,10 @@ import {
 } from '@lumavault/ui/components/ui/card'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
-import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
-import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { Input } from '@lumavault/ui/components/ui/input'
+import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { useAppForm } from '@lumavault/ui/form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { unwrap } from '#/lib/auth-result'
 import { formatDate } from '#/lib/format'
@@ -49,11 +48,25 @@ export function PasskeysCard() {
     },
   })
 
-  const [passkeyName, setPasskeyName] = React.useState('')
   const [deleteTarget, setDeleteTarget] = React.useState<{
     id: string
     name?: string | null
   } | null>(null)
+
+  const form = useAppForm({
+    defaultValues: { name: '' },
+    onSubmit: async ({ value }) => {
+      deletePasskeyMutation.reset()
+      const name = value.name.trim()
+      try {
+        await addPasskeyMutation.mutateAsync(name ? { name } : undefined)
+        form.reset()
+        toast.success('Passkey registered.')
+      } catch {
+        // Error state is rendered from addPasskeyMutation.error.
+      }
+    },
+  })
 
   const passkeys = passkeysQuery.data ?? []
   const error =
@@ -61,18 +74,6 @@ export function PasskeysCard() {
     deletePasskeyMutation.error ??
     passkeysQuery.error
   const errorMessage = error ? mapAuthError(error) : null
-
-  function handleAddPasskey(event: React.FormEvent) {
-    event.preventDefault()
-    deletePasskeyMutation.reset()
-    const name = passkeyName.trim()
-    addPasskeyMutation.mutate(name ? { name } : undefined, {
-      onSuccess: () => {
-        setPasskeyName('')
-        toast.success('Passkey registered.')
-      },
-    })
-  }
 
   function handleConfirmDeletePasskey() {
     if (!deleteTarget) return
@@ -101,29 +102,32 @@ export function PasskeysCard() {
           ) : null}
 
           <form
-            onSubmit={handleAddPasskey}
-            className="flex flex-wrap items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void form.handleSubmit()
+            }}
+            noValidate
           >
-            <FormField
-              id="passkey-name"
-              label="Device label (optional)"
-              className="min-w-48 flex-1"
-            >
-              <Input
-                id="passkey-name"
-                placeholder="For example, MacBook Pro"
-                value={passkeyName}
-                onChange={(e) => setPasskeyName(e.target.value)}
-                disabled={addPasskeyMutation.isPending}
-              />
-            </FormField>
-            <LoadingButton
-              type="submit"
-              loading={addPasskeyMutation.isPending}
-              icon={<PlusIcon data-icon="inline-start" />}
-            >
-              Add passkey
-            </LoadingButton>
+            <form.AppForm>
+              <FieldGroup className="flex-row flex-wrap items-end gap-2">
+                <form.AppField name="name">
+                  {(field) => (
+                    <field.TextField
+                      label="Device label (optional)"
+                      placeholder="For example, MacBook Pro"
+                      disabled={addPasskeyMutation.isPending}
+                      fieldClassName="min-w-48 flex-1"
+                    />
+                  )}
+                </form.AppField>
+                <form.SubmitButton
+                  loading={addPasskeyMutation.isPending}
+                  icon={<PlusIcon data-icon="inline-start" />}
+                >
+                  Add passkey
+                </form.SubmitButton>
+              </FieldGroup>
+            </form.AppForm>
           </form>
 
           {passkeysQuery.isPending ? (

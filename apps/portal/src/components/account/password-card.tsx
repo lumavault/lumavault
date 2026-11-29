@@ -1,4 +1,3 @@
-import * as React from 'react'
 import {
   changePasswordSchema,
   mapAuthError,
@@ -11,20 +10,15 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
-import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
-import { PasswordInput } from '@lumavault/ui/components/ui/custom/inputs/password-input'
-import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { useAppForm } from '@lumavault/ui/form'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { unwrap } from '#/lib/auth-result'
-import { zodFieldErrors } from '#/lib/format'
 import { toast } from 'sonner'
 
 const LINKED_ACCOUNTS_QUERY_KEY = ['auth', 'linked-accounts'] as const
-
-type PasswordField = 'currentPassword' | 'newPassword' | 'confirmPassword'
 
 export function PasswordCard() {
   const authClient = useAuthClient()
@@ -47,46 +41,36 @@ export function PasswordCard() {
       ),
   })
 
-  const [currentPassword, setCurrentPassword] = React.useState('')
-  const [newPassword, setNewPassword] = React.useState('')
-  const [confirmPassword, setConfirmPassword] = React.useState('')
-  const [pwErrors, setPwErrors] = React.useState<
-    Partial<Record<PasswordField, string>>
-  >({})
+  const form = useAppForm({
+    defaultValues: {
+      currentPassword: '',
+      newPassword: '',
+      confirmPassword: '',
+    },
+    validators: {
+      onSubmit: changePasswordSchema,
+    },
+    onSubmitInvalid: () => {
+      changePasswordMutation.reset()
+    },
+    onSubmit: async ({ value }) => {
+      try {
+        await changePasswordMutation.mutateAsync({
+          currentPassword: value.currentPassword,
+          newPassword: value.newPassword,
+        })
+        form.reset()
+        toast.success('Password updated. Other devices were signed out.')
+      } catch {
+        // Error state is rendered from changePasswordMutation.error.
+      }
+    },
+  })
 
   const isChangingPassword = changePasswordMutation.isPending
   const hasCredentialAccount = (linkedAccountsQuery.data ?? []).some(
     (account) => account.providerId === 'credential',
   )
-
-  function handlePasswordSubmit(event: React.FormEvent) {
-    event.preventDefault()
-    const parsed = changePasswordSchema.safeParse({
-      currentPassword,
-      newPassword,
-      confirmPassword,
-    })
-    if (!parsed.success) {
-      changePasswordMutation.reset()
-      setPwErrors(zodFieldErrors<PasswordField>(parsed.error))
-      return
-    }
-    setPwErrors({})
-    changePasswordMutation.mutate(
-      {
-        currentPassword: parsed.data.currentPassword,
-        newPassword: parsed.data.newPassword,
-      },
-      {
-        onSuccess: () => {
-          setCurrentPassword('')
-          setNewPassword('')
-          setConfirmPassword('')
-          toast.success('Password updated. Other devices were signed out.')
-        },
-      },
-    )
-  }
 
   return (
     <Card>
@@ -112,7 +96,10 @@ export function PasswordCard() {
           </p>
         ) : (
           <form
-            onSubmit={handlePasswordSubmit}
+            onSubmit={(e) => {
+              e.preventDefault()
+              void form.handleSubmit()
+            }}
             noValidate
             className="flex flex-col gap-4"
           >
@@ -123,58 +110,45 @@ export function PasswordCard() {
               />
             ) : null}
 
-            <FieldGroup>
-              <FormField
-                id="current-password"
-                label="Current password"
-                error={pwErrors.currentPassword}
-              >
-                <PasswordInput
-                  id="current-password"
-                  autoComplete="current-password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  aria-invalid={Boolean(pwErrors.currentPassword) || undefined}
-                  disabled={isChangingPassword}
-                />
-              </FormField>
+            <form.AppForm>
+              <FieldGroup>
+                <form.AppField name="currentPassword">
+                  {(field) => (
+                    <field.PasswordField
+                      label="Current password"
+                      autoComplete="current-password"
+                      disabled={isChangingPassword}
+                    />
+                  )}
+                </form.AppField>
 
-              <FormField
-                id="new-password"
-                label="New password"
-                error={pwErrors.newPassword}
-              >
-                <PasswordInput
-                  id="new-password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  aria-invalid={Boolean(pwErrors.newPassword) || undefined}
-                  disabled={isChangingPassword}
-                />
-              </FormField>
+                <form.AppField name="newPassword">
+                  {(field) => (
+                    <field.PasswordField
+                      label="New password"
+                      autoComplete="new-password"
+                      disabled={isChangingPassword}
+                    />
+                  )}
+                </form.AppField>
 
-              <FormField
-                id="confirm-new-password"
-                label="Confirm new password"
-                error={pwErrors.confirmPassword}
-              >
-                <PasswordInput
-                  id="confirm-new-password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  aria-invalid={Boolean(pwErrors.confirmPassword) || undefined}
-                  disabled={isChangingPassword}
-                />
-              </FormField>
+                <form.AppField name="confirmPassword">
+                  {(field) => (
+                    <field.PasswordField
+                      label="Confirm new password"
+                      autoComplete="new-password"
+                      disabled={isChangingPassword}
+                    />
+                  )}
+                </form.AppField>
 
-              <div>
-                <LoadingButton type="submit" loading={isChangingPassword}>
-                  Update password
-                </LoadingButton>
-              </div>
-            </FieldGroup>
+                <div>
+                  <form.SubmitButton loading={isChangingPassword}>
+                    Update password
+                  </form.SubmitButton>
+                </div>
+              </FieldGroup>
+            </form.AppForm>
           </form>
         )}
       </CardContent>
