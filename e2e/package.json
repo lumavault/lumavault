@@ -1,0 +1,23 @@
+{
+  "name": "@lumavault/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*.ts",
+    "#test/*": "./test/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "flows": "lumaflow run src/index.ts",
+    "flows:ui": "lumaflow ui src/index.ts"
+  },
+  "dependencies": {
+    "@lumavault/lumaflow": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  }
+}

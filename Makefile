@@ -9,13 +9,13 @@ PROTO_STAMP := core/gen/.proto-stamp
 # pnpm writes this file on every successful install.
 JS_DEPS := node_modules/.modules.yaml
 JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
-	$(wildcard sdk/web/package.json packages/*/package.json apps/*/package.json apps/*/web/package.json)
+	$(wildcard sdk/web/package.json packages/*/package.json apps/*/package.json apps/*/web/package.json tools/*/package.json e2e/package.json)
 
 # Workspace packages import the SDK from its build output, so build it first.
 SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
-.PHONY: proto build test lint run dev clean \
+.PHONY: proto build test lint run dev flows flows-ui clean \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
 proto:
@@ -71,6 +71,14 @@ run: $(PROTO_STAMP)
 # The Gateway, the API, and the Portal. Start Postgres and Mailpit first with docker compose up -d.
 dev:
 	./scripts/dev.sh
+
+# Run LumaVault E2E flows locally. Install browser binaries once with:
+# pnpm --filter @lumavault/lumaflow exec playwright install chromium
+flows: $(PROTO_STAMP) $(SDK_BUILD)
+	$(PNPM) --filter @lumavault/e2e run flows
+
+flows-ui: $(PROTO_STAMP) $(SDK_BUILD)
+	$(PNPM) --filter @lumavault/e2e run flows:ui
 
 clean:
 	rm -rf bin/ core/gen/ sdk/web/src/gen/ sdk/web/dist/ sdk/swift/Sources/LumaVaultSDK/Gen/

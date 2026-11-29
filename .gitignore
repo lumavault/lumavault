@@ -28,6 +28,7 @@ dist/
 
 # Local runtime data & secrets
 .lumavault/
+.lumaflow/
 /data/
 .env*
 !.env.example
