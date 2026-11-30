@@ -4,8 +4,6 @@ export type BrowseTab = 'movies' | 'series'
 
 export interface BrowseSearch {
   tab: BrowseTab
-  // Set, even to an empty string, when people arrive from the search button.
-  q?: string
 }
 
 function BrowsePage() {
@@ -16,7 +14,6 @@ function BrowsePage() {
 export const Route = createFileRoute('/_cinema/_shell/browse')({
   validateSearch: (search: Record<string, unknown>): BrowseSearch => ({
     tab: search.tab === 'series' ? 'series' : 'movies',
-    ...(typeof search.q === 'string' ? { q: search.q } : {}),
   }),
   component: BrowsePage,
 })

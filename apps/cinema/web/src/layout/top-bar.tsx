@@ -1,9 +1,7 @@
 import * as React from 'react'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
 import { AccountMenu } from '#/layout/account-menu'
-import { SearchIcon } from 'lucide-react'
 
 // TanStack marks the current link with data-status=active.
 const NAV_LINK_CLASS =
@@ -64,15 +62,7 @@ export function TopBar() {
             Series
           </Link>
         </nav>
-        <div className="ml-auto flex items-center gap-1 sm:gap-2">
-          <Button
-            variant="ghost"
-            size="icon-lg"
-            aria-label="Search"
-            render={<Link to="/browse" search={{ tab: 'movies', q: '' }} />}
-          >
-            <SearchIcon className="size-5" />
-          </Button>
+        <div className="ml-auto flex items-center">
           <AccountMenu />
         </div>
       </div>

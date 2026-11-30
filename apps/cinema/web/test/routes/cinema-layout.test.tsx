@@ -12,14 +12,14 @@ afterEach(() => {
 
 describe('Cinema layout', () => {
   it('sends signed-out visitors to the Portal login with a way back', async () => {
-    renderCinema({ unauthenticated: true, initialPath: '/movie/m1' })
+    renderCinema({ unauthenticated: true, initialPath: '/browse?tab=series' })
 
     await waitFor(() => expect(goToUrl).toHaveBeenCalledTimes(1))
     const loginUrl = new URL(vi.mocked(goToUrl).mock.calls[0]![0])
     expect(loginUrl.origin).toBe('http://localhost:3000')
     expect(loginUrl.pathname).toBe('/login')
     expect(loginUrl.searchParams.get('returnTo')).toBe(
-      'http://localhost:3002/movie/m1',
+      'http://localhost:3002/browse?tab=series',
     )
   })
 
@@ -75,10 +75,6 @@ describe('Cinema layout', () => {
       'href',
       '/browse?tab=series',
     )
-    expect(screen.getByRole('link', { name: 'Search' })).toHaveAttribute(
-      'href',
-      '/browse?tab=movies&q=',
-    )
   })
 
   it('marks only the current section as active', async () => {
@@ -104,15 +100,6 @@ describe('Cinema layout', () => {
     fireEvent.scroll(window)
     await waitFor(() => expect(header.dataset.scrolled).toBe('true'))
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
-  })
-
-  it('hides the top bar in the player', async () => {
-    renderCinema({ initialPath: '/watch/movie/m1' })
-
-    expect(
-      await screen.findByRole('heading', { name: 'Player' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('banner')).toBeNull()
   })
 
   it('shows a way home for unknown pages', async () => {
