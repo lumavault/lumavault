@@ -6,6 +6,10 @@ import {
   type ServiceImpl,
 } from '@connectrpc/connect'
 import {
+  CinemaService,
+  GetHomeResponseSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
   App,
   GetViewerResponseSchema,
   IamService,
@@ -60,6 +64,7 @@ export interface RenderCinemaOptions {
   viewer?: GetViewerResponse
   unauthenticated?: boolean
   iamHandlers?: Partial<ServiceImpl<typeof IamService>>
+  cinemaHandlers?: Partial<ServiceImpl<typeof CinemaService>>
 }
 
 export function renderCinema(options: RenderCinemaOptions = {}) {
@@ -72,6 +77,10 @@ export function renderCinema(options: RenderCinemaOptions = {}) {
         return options.viewer ?? makeViewer()
       },
       ...options.iamHandlers,
+    })
+    service(CinemaService, {
+      getHome: () => create(GetHomeResponseSchema),
+      ...options.cinemaHandlers,
     })
   })
   const history = createMemoryHistory({
