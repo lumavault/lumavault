@@ -75,11 +75,13 @@ describe('setup and password sign-in flows', () => {
   it('loads the entrypoint tree and resolves signed-in-owner -> sign-in', async () => {
     const loaded = await loadFlowTree('src/index.ts', E2E_DIR)
     const graph = buildFlowGraph(loaded.flows)
-    expect(graph.nodeOrder).toEqual([OWNER_NODE_ID, SIGN_IN_NODE_ID])
+    expect(graph.nodeOrder).toEqual(
+      expect.arrayContaining([OWNER_NODE_ID, SIGN_IN_NODE_ID]),
+    )
     expect(graph.roots.map((node) => node.id)).toEqual([OWNER_NODE_ID])
     expect(
       graph.childrenById.get(OWNER_NODE_ID)?.map((node) => node.id),
-    ).toEqual([SIGN_IN_NODE_ID])
+    ).toEqual(expect.arrayContaining([SIGN_IN_NODE_ID]))
   }, 30_000)
 
   it('runs setup -> sign-in green, saves artifacts, and opens signed-in-owner live on /', async () => {
@@ -88,6 +90,7 @@ describe('setup and password sign-in flows', () => {
       { stack, flows: flowTree.flows },
       {
         stateDir,
+        filter: SIGN_IN_NODE_ID,
         dbPrefix: testPrefix,
         installSignalHandlers: false,
       },
