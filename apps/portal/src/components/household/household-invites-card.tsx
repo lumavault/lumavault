@@ -144,7 +144,7 @@ export function HouseholdInvitesCard() {
           noValidate
         >
           <form.AppForm>
-            <FieldGroup className="sm:flex-row sm:items-end">
+            <FieldGroup className="sm:flex-row sm:items-start">
               <form.AppField name="email">
                 {(field) => (
                   <field.TextField
@@ -168,13 +168,21 @@ export function HouseholdInvitesCard() {
                 )}
               </form.AppField>
 
-              <form.SubmitButton
-                loading={inviteMember.isPending}
-                disabled={noSeats}
-                icon={<MailPlusIcon data-icon="inline-start" />}
-              >
-                Send invite
-              </form.SubmitButton>
+              <div className="flex flex-col gap-2 sm:w-auto">
+                <span
+                  aria-hidden="true"
+                  className="hidden text-xs/relaxed leading-snug font-medium select-none sm:invisible sm:block"
+                >
+                  &nbsp;
+                </span>
+                <form.SubmitButton
+                  loading={inviteMember.isPending}
+                  disabled={noSeats}
+                  icon={<MailPlusIcon data-icon="inline-start" />}
+                >
+                  Send invite
+                </form.SubmitButton>
+              </div>
             </FieldGroup>
           </form.AppForm>
         </form>
