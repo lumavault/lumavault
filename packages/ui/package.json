@@ -11,7 +11,8 @@
     "./rpc": "./src/rpc/index.ts",
     "./household": "./src/household/index.ts",
     "./auth": "./src/auth/index.ts",
-    "./form": "./src/form/index.ts"
+    "./form": "./src/form/index.ts",
+    "./data-table": "./src/components/ui/custom/data-table/index.ts"
   },
   "imports": {
     "#components/*": "./src/components/*.tsx",
@@ -25,6 +26,7 @@
     "#auth/*": "./src/auth/*.ts",
     "#form": "./src/form/index.ts",
     "#form/*": "./src/form/*.ts",
+    "#data-table": "./src/components/ui/custom/data-table/index.ts",
     "#test/*": "./test/*"
   },
   "scripts": {
@@ -47,9 +49,11 @@
     "@lumavault/sdk": "workspace:*",
     "@tanstack/react-form": "^1.33.6",
     "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-table": "^9.3.1",
     "better-auth": "^1.7.25",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "cn": "^0.5.2",
     "input-otp": "^1.5.0",
     "lucide-react": "^1.66.0",

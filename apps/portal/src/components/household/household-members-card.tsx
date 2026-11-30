@@ -5,7 +5,6 @@ import {
   type Member,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
-import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardContent,
@@ -15,33 +14,14 @@ import {
 } from '@lumavault/ui/components/ui/card'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@lumavault/ui/components/ui/select'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@lumavault/ui/components/ui/table'
-import {
-  ASSIGNABLE_ROLE_ITEMS,
-  roleLabel,
-  useViewer,
-} from '@lumavault/ui/household'
+import { DataTable } from '@lumavault/ui/data-table'
+import { roleLabel, useViewer } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
-import { formatDate, rpcErrorMessage } from '#/lib/format'
-import { CrownIcon } from 'lucide-react'
+import { rpcErrorMessage } from '#/lib/format'
 import { toast } from 'sonner'
 
+import { createHouseholdMembersColumns } from './household-members-columns'
 import { useRefreshHousehold } from './use-refresh-household'
 
 export function HouseholdMembersCard() {
@@ -50,7 +30,13 @@ export function HouseholdMembersCard() {
   const onRefresh = useRefreshHousehold()
   const householdName = viewer.household?.name ?? ''
   const memberLimit = viewer.household?.allowance?.memberLimit ?? 0
-  const members = membersQuery.data?.members ?? []
+  const members = React.useMemo(
+    () =>
+      (membersQuery.data?.members ?? []).filter((member) =>
+        Boolean(member.user),
+      ),
+    [membersQuery.data?.members],
+  )
   const pendingCount = membersQuery.data?.pendingInvites.length ?? 0
   const updateRole = useMutation(IamService.method.updateMemberRole)
   const transferOwnership = useMutation(IamService.method.transferOwnership)
@@ -61,32 +47,55 @@ export function HouseholdMembersCard() {
   )
   const [selfDemoteOpen, setSelfDemoteOpen] = React.useState(false)
 
-  async function handleRoleChange(member: Member, nextRole: Role | null) {
-    if (!member.user || nextRole === null || nextRole === member.role) return
+  const handleRoleChange = React.useCallback(
+    async (member: Member, nextRole: Role | null) => {
+      if (!member.user || nextRole === null || nextRole === member.role) return
 
-    if (
-      member.user.id === viewer.user?.id &&
-      viewer.role === Role.ADMIN &&
-      nextRole === Role.MEMBER
-    ) {
-      setSelfDemoteOpen(true)
-      return
-    }
+      if (
+        member.user.id === viewer.user?.id &&
+        viewer.role === Role.ADMIN &&
+        nextRole === Role.MEMBER
+      ) {
+        setSelfDemoteOpen(true)
+        return
+      }
 
-    setActionError(null)
-    try {
-      await updateRole.mutateAsync({
-        userId: member.user.id,
-        role: nextRole,
-      })
-      await onRefresh()
-      toast.success(
-        `Updated ${member.user.name}'s role to ${roleLabel(nextRole)}.`,
-      )
-    } catch (err) {
-      setActionError(rpcErrorMessage(err, 'Could not update member role.'))
-    }
-  }
+      setActionError(null)
+      try {
+        await updateRole.mutateAsync({
+          userId: member.user.id,
+          role: nextRole,
+        })
+        await onRefresh()
+        toast.success(
+          `Updated ${member.user.name}'s role to ${roleLabel(nextRole)}.`,
+        )
+      } catch (err) {
+        setActionError(rpcErrorMessage(err, 'Could not update member role.'))
+      }
+    },
+    [viewer.user?.id, viewer.role, updateRole, onRefresh],
+  )
+
+  const columns = React.useMemo(
+    () =>
+      createHouseholdMembersColumns({
+        viewerUserId: viewer.user?.id,
+        isHouseholdAdmin: viewer.isHouseholdAdmin,
+        isHouseholdOwner: viewer.isHouseholdOwner,
+        isUpdatingRole: updateRole.isPending,
+        onRoleChange: (member, nextRole) =>
+          void handleRoleChange(member, nextRole),
+        onRequestTransfer: setTransferTarget,
+      }),
+    [
+      viewer.user?.id,
+      viewer.isHouseholdAdmin,
+      viewer.isHouseholdOwner,
+      updateRole.isPending,
+      handleRoleChange,
+    ],
+  )
 
   async function handleConfirmSelfDemote() {
     if (!viewer.user) return
@@ -156,95 +165,11 @@ export function HouseholdMembersCard() {
               )}
             />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Member</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Joined</TableHead>
-                  {viewer.isHouseholdOwner ? (
-                    <TableHead className="text-right">Ownership</TableHead>
-                  ) : null}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {members.map((member) => {
-                  const user = member.user
-                  if (!user) return null
-                  const isOwner = member.role === Role.OWNER
-                  const canEditRole = viewer.isHouseholdAdmin && !isOwner
-
-                  return (
-                    <TableRow key={user.id}>
-                      <TableCell>
-                        <div className="flex flex-col">
-                          <span className="font-medium">
-                            {user.name}
-                            {user.id === viewer.user?.id ? ' (you)' : ''}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {user.email}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {canEditRole ? (
-                          <Select
-                            items={ASSIGNABLE_ROLE_ITEMS}
-                            value={member.role}
-                            onValueChange={(val) =>
-                              void handleRoleChange(member, val)
-                            }
-                            disabled={updateRole.isPending}
-                          >
-                            <SelectTrigger
-                              size="sm"
-                              aria-label={`Role for ${user.name}`}
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                {ASSIGNABLE_ROLE_ITEMS.map((item) => (
-                                  <SelectItem
-                                    key={item.value}
-                                    value={item.value}
-                                  >
-                                    {item.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <Badge variant={isOwner ? 'default' : 'secondary'}>
-                            {roleLabel(member.role)}
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {formatDate(member.joinedAt)}
-                      </TableCell>
-                      {viewer.isHouseholdOwner ? (
-                        <TableCell className="text-right">
-                          {!isOwner ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setTransferTarget(member)}
-                            >
-                              <CrownIcon data-icon="inline-start" />
-                              Make Owner
-                            </Button>
-                          ) : null}
-                        </TableCell>
-                      ) : null}
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
+            <DataTable
+              columns={columns}
+              data={members}
+              getRowId={(row, index) => row.user?.id ?? String(index)}
+            />
           )}
         </CardContent>
       </Card>

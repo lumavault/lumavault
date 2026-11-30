@@ -12,13 +12,11 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
-import {
-  CursorPagination,
-  useCursorPagination,
-} from '@lumavault/ui/components/ui/custom/cursor-pagination'
+import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { DataTable } from '@lumavault/ui/data-table'
 import { useViewer, viewerQueryKey } from '@lumavault/ui/household'
 import {
   createConnectQueryKey,
@@ -31,7 +29,7 @@ import {
   EditAllowanceDialog,
   type AllowanceUpdatePayload,
 } from '#/components/admin/edit-allowance-dialog'
-import { HouseholdsTable } from '#/components/admin/households-table'
+import { createHouseholdsColumns } from '#/components/admin/households-columns'
 import { rpcErrorMessage } from '#/lib/format'
 import { toast } from 'sonner'
 
@@ -84,8 +82,25 @@ function AdminHouseholdsPage() {
     }
   }
 
-  const households = householdsQuery.data?.households ?? []
+  const households = React.useMemo(
+    () =>
+      (householdsQuery.data?.households ?? []).filter((item) =>
+        Boolean(item.household),
+      ),
+    [householdsQuery.data?.households],
+  )
   const nextPageToken = householdsQuery.data?.nextPageToken ?? ''
+
+  const columns = React.useMemo(
+    () =>
+      createHouseholdsColumns({
+        onEdit: (summary) => {
+          setFormError(null)
+          setEditing(summary)
+        },
+      }),
+    [],
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -117,20 +132,18 @@ function AdminHouseholdsPage() {
               )}
             />
           ) : (
-            <HouseholdsTable
-              households={households}
-              onEdit={(summary) => {
-                setFormError(null)
-                setEditing(summary)
+            <DataTable
+              columns={columns}
+              data={households}
+              getRowId={(row, index) => row.household?.id ?? String(index)}
+              cursorPagination={{
+                hasPrevious: pagination.hasPrevious,
+                nextPageToken,
+                onPrevious: pagination.goPrevious,
+                onNext: pagination.goNext,
               }}
             />
           )}
-          <CursorPagination
-            hasPrevious={pagination.hasPrevious}
-            nextPageToken={nextPageToken}
-            onPrevious={pagination.goPrevious}
-            onNext={pagination.goNext}
-          />
         </CardContent>
       </Card>
 

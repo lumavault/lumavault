@@ -2,7 +2,6 @@ import * as React from 'react'
 import { IamService, Role } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { emailSchema } from '@lumavault/ui/auth'
 import { Badge } from '@lumavault/ui/components/ui/badge'
-import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardContent,
@@ -13,22 +12,16 @@ import {
 import { CopyLinkAlert } from '@lumavault/ui/components/ui/custom/copy-link-alert'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@lumavault/ui/components/ui/table'
+import { DataTable } from '@lumavault/ui/data-table'
 import { useAppForm } from '@lumavault/ui/form'
-import { ASSIGNABLE_ROLE_ITEMS, roleLabel } from '@lumavault/ui/household'
+import { ASSIGNABLE_ROLE_ITEMS } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
-import { formatDate, rpcErrorMessage } from '#/lib/format'
-import { AlertCircleIcon, MailPlusIcon, XIcon } from 'lucide-react'
+import { rpcErrorMessage } from '#/lib/format'
+import { AlertCircleIcon, MailPlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { createPendingInvitesColumns } from './pending-invites-columns'
 import { useRefreshHousehold } from './use-refresh-household'
 
 const inviteMemberSchema = z.object({
@@ -39,7 +32,10 @@ const inviteMemberSchema = z.object({
 export function HouseholdInvitesCard() {
   const membersQuery = useQuery(IamService.method.listMembers)
   const onRefresh = useRefreshHousehold()
-  const pendingInvites = membersQuery.data?.pendingInvites ?? []
+  const pendingInvites = React.useMemo(
+    () => membersQuery.data?.pendingInvites ?? [],
+    [membersQuery.data?.pendingInvites],
+  )
   const seatsRemaining = membersQuery.data?.seatsRemaining
   const inviteMember = useMutation(IamService.method.inviteMember)
   const cancelInvite = useMutation(IamService.method.cancelMemberInvite)
@@ -82,16 +78,28 @@ export function HouseholdInvitesCard() {
     },
   })
 
-  async function handleCancelInvite(inviteId: string) {
-    setInviteError(null)
-    try {
-      await cancelInvite.mutateAsync({ inviteId })
-      await onRefresh()
-      toast.success('Invite cancelled.')
-    } catch (err) {
-      setInviteError(rpcErrorMessage(err, 'Could not cancel invite.'))
-    }
-  }
+  const handleCancelInvite = React.useCallback(
+    async (inviteId: string) => {
+      setInviteError(null)
+      try {
+        await cancelInvite.mutateAsync({ inviteId })
+        await onRefresh()
+        toast.success('Invite cancelled.')
+      } catch (err) {
+        setInviteError(rpcErrorMessage(err, 'Could not cancel invite.'))
+      }
+    },
+    [cancelInvite, onRefresh],
+  )
+
+  const pendingColumns = React.useMemo(
+    () =>
+      createPendingInvitesColumns({
+        isCancelling: cancelInvite.isPending,
+        onCancel: (inviteId) => void handleCancelInvite(inviteId),
+      }),
+    [cancelInvite.isPending, handleCancelInvite],
+  )
 
   return (
     <Card>
@@ -184,46 +192,11 @@ export function HouseholdInvitesCard() {
             <h3 className="text-xs font-medium text-muted-foreground">
               Pending invitations
             </h3>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Expires</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pendingInvites.map((invite) => (
-                  <TableRow key={invite.id}>
-                    <TableCell className="font-medium">
-                      {invite.email}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary">
-                        {roleLabel(invite.role)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {formatDate(invite.expiresAt)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={cancelInvite.isPending}
-                        onClick={() => void handleCancelInvite(invite.id)}
-                        aria-label={`Cancel invite for ${invite.email}`}
-                      >
-                        <XIcon data-icon="inline-start" />
-                        Cancel
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DataTable
+              columns={pendingColumns}
+              data={pendingInvites}
+              getRowId={(row) => row.id}
+            />
           </div>
         ) : null}
       </CardContent>

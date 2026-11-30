@@ -18,10 +18,11 @@ import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { DataTable } from '@lumavault/ui/data-table'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import { CreateInviteDialog } from '#/components/admin/create-invite-dialog'
-import { HouseholdInvitesTable } from '#/components/admin/household-invites-table'
+import { createHouseholdInvitesColumns } from '#/components/admin/household-invites-columns'
 import { rpcErrorMessage } from '#/lib/format'
 import { MailIcon, MailPlusIcon, PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -58,7 +59,15 @@ function AdminInvitesPage() {
     }
   }
 
-  const invites = invitesQuery.data?.invites ?? []
+  const invites = React.useMemo(
+    () => invitesQuery.data?.invites ?? [],
+    [invitesQuery.data?.invites],
+  )
+
+  const columns = React.useMemo(
+    () => createHouseholdInvitesColumns({ onRevoke: setRevokeTarget }),
+    [],
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -106,16 +115,18 @@ function AdminInvitesPage() {
                 'Could not load household invites.',
               )}
             />
-          ) : invites.length === 0 ? (
-            <EmptyState
-              icon={<MailIcon />}
-              title="No open household invites"
-              description="Create an invite to let a new person start their own household."
-            />
           ) : (
-            <HouseholdInvitesTable
-              invites={invites}
-              onRevoke={setRevokeTarget}
+            <DataTable
+              columns={columns}
+              data={invites}
+              getRowId={(row) => row.id}
+              emptyState={
+                <EmptyState
+                  icon={<MailIcon />}
+                  title="No open household invites"
+                  description="Create an invite to let a new person start their own household."
+                />
+              }
             />
           )}
         </CardContent>
