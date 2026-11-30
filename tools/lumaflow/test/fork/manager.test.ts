@@ -179,6 +179,9 @@ describe('fork manager lifecycle and process-group teardown', () => {
 
     await service.stop()
     expect(isPidAlive(service.child.pid!)).toBe(false)
-    expect(isPidAlive(grandchildPid)).toBe(false)
+    // stop() waits only for the group leader; the orphaned grandchild dies and is reaped by init a moment later.
+    await expect
+      .poll(() => isPidAlive(grandchildPid), { timeout: 2_000 })
+      .toBe(false)
   })
 })
