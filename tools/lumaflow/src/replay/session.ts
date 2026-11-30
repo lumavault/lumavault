@@ -12,7 +12,7 @@ import {
   resolveJumpTarget,
   resolveStepReplayTarget,
 } from './resolve'
-import { runStepsLoop } from './step-loop'
+import { formatReplayError, runStepsLoop } from './step-loop'
 import type {
   LiveBrowserHandle,
   LiveSession,
@@ -133,7 +133,11 @@ export async function openLiveSession<THandles = Record<string, unknown>>(
         : {}),
     })
 
-    options.onStateChange?.(controller.session.getState())
+    try {
+      options.onStateChange?.(controller.session.getState())
+    } catch {
+      // Isolate subscriber errors during startup.
+    }
     return controller.session
   } catch (err) {
     await cleanupFailedStartup({
@@ -223,7 +227,11 @@ export async function replayNodeFromParent<THandles = Record<string, unknown>>(
         : {}),
     })
 
-    options.onStateChange?.(controller.session.getState())
+    try {
+      options.onStateChange?.(controller.session.getState())
+    } catch {
+      // Isolate subscriber errors during startup.
+    }
 
     if (node.steps.length > 0) {
       void runStepsLoop({
@@ -235,6 +243,15 @@ export async function replayNodeFromParent<THandles = Record<string, unknown>>(
           controller.session.takeOver()
         },
         ...(options.onCapture ? { onCapture: options.onCapture } : {}),
+      }).catch((err) => {
+        if (!controller.isStopRequested()) {
+          controller.updateState({
+            status: 'error',
+            currentStep: null,
+            error: formatReplayError(err),
+          })
+          controller.markReady()
+        }
       })
     }
 

@@ -20,6 +20,7 @@ import {
   type StepHudState,
 } from '#/index'
 import { writeLatestRunPointer, writeRunManifest } from '#/runner/artifacts'
+import { buildStepHudInitScript, buildStepHudSyncScript } from '#/replay/hud'
 import type { RunManifest } from '#/runner/types'
 import type { BrowserContext, Page } from 'playwright'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -514,5 +515,58 @@ describe('live replay sessions', () => {
     await errorSession.stop()
     expect(harness2.closeCount()).toBe(1)
     expect(harness2.events).toContain('teardownBranch:branch-1')
+  })
+
+  it('builds a plain-JS HUD init script with zero __name helpers and isolates throwing onStateChange subscribers', async () => {
+    const initScript = buildStepHudInitScript()
+    const syncScript = buildStepHudSyncScript({
+      active: true,
+      stepName: 'step "quoted"',
+      seq: 1,
+    })
+
+    expect(initScript).not.toContain('__name')
+    expect(syncScript).not.toContain('__name')
+    expect(initScript).toContain("attachShadow({ mode: 'closed' })")
+    expect(initScript).toContain('aria-hidden')
+    expect(initScript).toContain('window !== window.top')
+    expect(initScript).toContain('el.style.cssText = css')
+    expect(() => new Function(initScript)).not.toThrow()
+    expect(() => new Function(syncScript)).not.toThrow()
+
+    const stateDir = makeTempDir()
+    const harness = createMockHarness()
+    const tree = defineFlowTree({
+      stack: dummyStack,
+      flows: [
+        {
+          id: 'child',
+          steps: [{ name: 'ok-step', run() {} }],
+        },
+      ],
+    })
+
+    const session = await replayNodeFromParent({
+      tree,
+      nodeId: 'child',
+      checkpointId: 'cp-parent',
+      slowMoMs: 0,
+      stateDir,
+      createForkManager: harness.createForkManager,
+      browserAdapter: harness.browserAdapter,
+      onStateChange() {
+        throw new Error('subscriber failure')
+      },
+    })
+
+    session.onStateChange(() => {
+      throw new Error('late subscriber failure')
+    })
+
+    const ready = await session.waitUntilReady()
+    expect(ready.status).toBe('ready')
+    await session.stop()
+    const closed = await session.waitUntilClosed()
+    expect(closed.status).toBe('stopped')
   })
 })

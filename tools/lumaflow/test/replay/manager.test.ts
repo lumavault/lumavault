@@ -169,4 +169,212 @@ describe('live session manager', () => {
       manager.openJumpSession({ checkpointId: 'cp-2' }),
     ).rejects.toThrow(/closed/)
   })
+
+  it('aborts in-flight openJumpSession and openStepReplaySession if close() is called mid-launch', async () => {
+    const stateDir = makeTempDir()
+    const events: string[] = []
+    let branchSeq = 0
+    let forkEnteredResolve!: () => void
+    const forkEntered = new Promise<void>((res) => {
+      forkEnteredResolve = res
+    })
+    let releaseForkResolve!: () => void
+    const releaseFork = new Promise<void>((res) => {
+      releaseForkResolve = res
+    })
+
+    const createForkManager = async (): Promise<
+      ForkManager<{ readonly id: number }>
+    > => ({
+      leaseId: 'session-race',
+      async initRootCheckpoint() {
+        throw new Error('unused')
+      },
+      async readCheckpoint(id) {
+        return {
+          manifest: {
+            id,
+            parentId: null,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            databases: {},
+            dirs: {},
+            hasBrowserState: false,
+          },
+        }
+      },
+      async fork(id) {
+        events.push(`fork.start:${id}`)
+        forkEnteredResolve()
+        await releaseFork
+        branchSeq += 1
+        const port = 4600 + branchSeq
+        events.push(`fork.done:b-${branchSeq}`)
+        return {
+          id: `b-${branchSeq}`,
+          parentCheckpointId: id,
+          ports: { portal: port },
+          origins: { portal: `http://localhost:${port}` },
+          databases: {},
+          dirs: {},
+          handles: { id: branchSeq },
+          addCleanup() {},
+          addBeforeCheckpoint() {},
+        }
+      },
+      async saveCheckpoint() {
+        throw new Error('unused')
+      },
+      async teardownBranch(branch) {
+        events.push(`teardownBranch:${branch.id}`)
+      },
+      async pruneSupersededCheckpoints() {
+        throw new Error('unused')
+      },
+      async close() {
+        events.push('forkManager.close')
+      },
+    })
+
+    const browserAdapter: ReplayBrowserAdapter = {
+      async launchSession(opts): Promise<LiveBrowserHandle> {
+        events.push('browser.launch')
+        const listeners = new Set<() => void>()
+        return {
+          context: {} as BrowserContext,
+          page: { url: () => opts.origins.portal ?? 'about:blank' } as Page,
+          currentUrl: opts.origins.portal ?? 'about:blank',
+          async attachVirtualAuthenticator() {
+            throw new Error('unused')
+          },
+          async setStepHud() {},
+          onUserClose(listener) {
+            listeners.add(listener)
+            return () => listeners.delete(listener)
+          },
+          async close() {
+            events.push('browser.close')
+          },
+        }
+      },
+    }
+
+    const manager = await createLiveSessionManager({
+      stack: dummyStack,
+      stateDir,
+      createForkManager,
+      browserAdapter,
+    })
+
+    const openJumpPromise = manager.openJumpSession({ checkpointId: 'cp-race' })
+    await forkEntered
+
+    const closePromise = manager.close()
+    releaseForkResolve()
+
+    await expect(openJumpPromise).rejects.toThrow(/closed/)
+    await closePromise
+
+    expect(manager.listSessions()).toEqual([])
+    expect(events).toContain('teardownBranch:b-1')
+    expect(events.indexOf('teardownBranch:b-1')).toBeLessThan(
+      events.indexOf('forkManager.close'),
+    )
+
+    // Also verify concurrent openStepReplaySession is aborted cleanly when close() wins.
+    let stepForkEnteredResolve!: () => void
+    const stepForkEntered = new Promise<void>((res) => {
+      stepForkEnteredResolve = res
+    })
+    let releaseStepForkResolve!: () => void
+    const releaseStepFork = new Promise<void>((res) => {
+      releaseStepForkResolve = res
+    })
+    const stepEvents: string[] = []
+    let stepExecuted = false
+
+    const manager2 = await createLiveSessionManager({
+      stack: dummyStack,
+      stateDir,
+      createForkManager: async () => ({
+        leaseId: 'session-race-step',
+        async initRootCheckpoint() {
+          throw new Error('unused')
+        },
+        async readCheckpoint(id) {
+          return {
+            manifest: {
+              id,
+              parentId: null,
+              createdAt: '2026-01-01T00:00:00.000Z',
+              databases: {},
+              dirs: {},
+              hasBrowserState: false,
+            },
+          }
+        },
+        async fork(id) {
+          stepForkEnteredResolve()
+          await releaseStepFork
+          return {
+            id: 'b-step',
+            parentCheckpointId: id,
+            ports: { portal: 4701 },
+            origins: { portal: 'http://localhost:4701' },
+            databases: {},
+            dirs: {},
+            handles: { id: 1 },
+            addCleanup() {},
+            addBeforeCheckpoint() {},
+          }
+        },
+        async saveCheckpoint() {
+          throw new Error('unused')
+        },
+        async teardownBranch(branch) {
+          stepEvents.push(`teardownBranch:${branch.id}`)
+        },
+        async pruneSupersededCheckpoints() {
+          throw new Error('unused')
+        },
+        async close() {
+          stepEvents.push('forkManager.close')
+        },
+      }),
+      browserAdapter,
+    })
+
+    const tree = defineFlowTree({
+      stack: dummyStack,
+      flows: [
+        {
+          id: 'node-a',
+          steps: [
+            {
+              name: 's1',
+              run() {
+                stepExecuted = true
+              },
+            },
+          ],
+        },
+      ],
+    })
+
+    const openStepPromise = manager2.openStepReplaySession({
+      tree,
+      nodeId: 'node-a',
+      checkpointId: 'cp-root',
+      slowMoMs: 0,
+    })
+    await stepForkEntered
+    const closePromise2 = manager2.close()
+    releaseStepForkResolve()
+
+    await expect(openStepPromise).rejects.toThrow(/closed/)
+    await closePromise2
+
+    expect(manager2.listSessions()).toEqual([])
+    expect(stepExecuted).toBe(false)
+    expect(stepEvents).toEqual(['teardownBranch:b-step', 'forkManager.close'])
+  })
 })

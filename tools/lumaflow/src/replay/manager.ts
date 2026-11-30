@@ -31,6 +31,7 @@ export async function createLiveSessionManager<
   })
 
   const sessions = new Map<string, LiveSession<THandles>>()
+  const inflightOpens = new Set<Promise<void>>()
   const changeListeners = new Set<(sessions: LiveSessionSnapshot[]) => void>()
   let closed = false
   let closePromise: Promise<void> | undefined
@@ -41,7 +42,11 @@ export async function createLiveSessionManager<
   const emitChange = () => {
     const snapshots = snapshotList()
     for (const listener of [...changeListeners]) {
-      listener(snapshots)
+      try {
+        listener(snapshots)
+      } catch {
+        // Isolate listener failures from session lifecycle updates.
+      }
     }
   }
 
@@ -69,59 +74,84 @@ export async function createLiveSessionManager<
     await Promise.allSettled(active.map((session) => session.stop()))
   }
 
+  const runTrackedOpen = async (
+    openFn: () => Promise<LiveSession<THandles>>,
+  ): Promise<LiveSession<THandles>> => {
+    assertOpen()
+    const launchPromise = (async () => {
+      const session = await openFn()
+      if (closed) {
+        await session.stop().catch(() => {})
+        throw new Error('live session manager is closed')
+      }
+      return trackSession(session)
+    })()
+
+    const tracked = launchPromise.then(
+      () => {},
+      () => {},
+    )
+    inflightOpens.add(tracked)
+    try {
+      return await launchPromise
+    } finally {
+      inflightOpens.delete(tracked)
+    }
+  }
+
   return {
-    async openJumpSession(
+    openJumpSession(
       params: OpenJumpSessionParams,
     ): Promise<LiveSession<THandles>> {
-      assertOpen()
       const headless = params.headless ?? options.headless
       const contextOptions = params.contextOptions ?? options.contextOptions
-      const session = await openLiveSession({
-        stack: options.stack,
-        stateDir,
-        forkManager,
-        ...(options.browserAdapter
-          ? { browserAdapter: options.browserAdapter }
-          : {}),
-        ...(params.checkpointId !== undefined
-          ? { checkpointId: params.checkpointId }
-          : {}),
-        ...(params.nodeId !== undefined ? { nodeId: params.nodeId } : {}),
-        ...(params.runId !== undefined ? { runId: params.runId } : {}),
-        ...(params.slowMoMs !== undefined ? { slowMoMs: params.slowMoMs } : {}),
-        ...(headless !== undefined ? { headless } : {}),
-        ...(contextOptions ? { contextOptions } : {}),
-      })
-      return trackSession(session)
+      return runTrackedOpen(() =>
+        openLiveSession({
+          stack: options.stack,
+          stateDir,
+          forkManager,
+          ...(options.browserAdapter
+            ? { browserAdapter: options.browserAdapter }
+            : {}),
+          ...(params.checkpointId !== undefined
+            ? { checkpointId: params.checkpointId }
+            : {}),
+          ...(params.nodeId !== undefined ? { nodeId: params.nodeId } : {}),
+          ...(params.runId !== undefined ? { runId: params.runId } : {}),
+          ...(params.slowMoMs !== undefined ? { slowMoMs: params.slowMoMs } : {}),
+          ...(headless !== undefined ? { headless } : {}),
+          ...(contextOptions ? { contextOptions } : {}),
+        }),
+      )
     },
 
-    async openStepReplaySession(
+    openStepReplaySession(
       params: OpenStepReplaySessionParams<THandles>,
     ): Promise<LiveSession<THandles>> {
-      assertOpen()
       const headless = params.headless ?? options.headless
       const overlay = params.overlay ?? options.overlay
       const slowMoMs = params.slowMoMs ?? options.defaultSlowMoMs
       const contextOptions = params.contextOptions ?? options.contextOptions
-      const session = await replayNodeFromParent({
-        tree: params.tree,
-        nodeId: params.nodeId,
-        stateDir,
-        forkManager,
-        ...(options.browserAdapter
-          ? { browserAdapter: options.browserAdapter }
-          : {}),
-        ...(params.checkpointId !== undefined
-          ? { checkpointId: params.checkpointId }
-          : {}),
-        ...(params.runId !== undefined ? { runId: params.runId } : {}),
-        ...(slowMoMs !== undefined ? { slowMoMs } : {}),
-        ...(headless !== undefined ? { headless } : {}),
-        ...(overlay !== undefined ? { overlay } : {}),
-        ...(contextOptions ? { contextOptions } : {}),
-        ...(params.onCapture ? { onCapture: params.onCapture } : {}),
-      })
-      return trackSession(session)
+      return runTrackedOpen(() =>
+        replayNodeFromParent({
+          tree: params.tree,
+          nodeId: params.nodeId,
+          stateDir,
+          forkManager,
+          ...(options.browserAdapter
+            ? { browserAdapter: options.browserAdapter }
+            : {}),
+          ...(params.checkpointId !== undefined
+            ? { checkpointId: params.checkpointId }
+            : {}),
+          ...(params.runId !== undefined ? { runId: params.runId } : {}),
+          ...(slowMoMs !== undefined ? { slowMoMs } : {}),
+          ...(headless !== undefined ? { headless } : {}),
+          ...(overlay !== undefined ? { overlay } : {}),
+          ...(contextOptions ? { contextOptions } : {}),
+          ...(params.onCapture ? { onCapture: params.onCapture } : {}),
+        }),
+      )
     },
 
     listSessions: snapshotList,
@@ -143,6 +173,8 @@ export async function createLiveSessionManager<
       if (!closePromise) {
         closePromise = (async () => {
           closed = true
+          // Drain in-flight opens before stopping sessions and deleting the session lease.
+          await Promise.allSettled([...inflightOpens])
           await stopAll()
           changeListeners.clear()
           await forkManager.close()

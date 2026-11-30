@@ -80,7 +80,11 @@ export function createSessionController<THandles>(
 
   const emit = () => {
     for (const listener of [...listeners]) {
-      listener(snapshot)
+      try {
+        listener(snapshot)
+      } catch {
+        // Isolate subscriber errors so state updates and teardown never abort.
+      }
     }
   }
 

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import {
   mkdtemp,
   readdir,
@@ -7,7 +8,7 @@ import {
 } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { branchesDir, leasesDir, pruneCheckpoints } from '#/fork/lease'
 import {
   createLiveBrowserAdapter,
@@ -590,4 +591,286 @@ describe('live replay engine Postgres and Chromium integration', () => {
     })
     expect(await listManagedDatabases(ADMIN_DB_URL, testPrefix)).toEqual([])
   }, 90_000)
+
+  it('renders and clicks the Take over HUD without __name errors under cli.mjs / tsx and handles strict CSP', async () => {
+    const stateDir = await makeTempDir()
+    const packageRoot = resolve(import.meta.dirname, '..', '..')
+    const cliPath = join(packageRoot, 'src', 'cli.mjs')
+    const indexTsPath = join(packageRoot, 'src', 'index.ts')
+    const entryPath = join(stateDir, 'hud-cli-flows.ts')
+
+    await writeFile(
+      entryPath,
+      `import { createServer } from 'node:http'
+import { defineFlowTree } from ${JSON.stringify(indexTsPath)}
+
+export default defineFlowTree({
+  stack: {
+    ports: ['portal'],
+    origins(ports) {
+      return { portal: 'http://localhost:' + ports.portal }
+    },
+    async start(ctx) {
+      const server = createServer((req, res) => {
+        if (req.url === '/csp') {
+          res.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'content-security-policy': "style-src 'self'",
+          })
+          res.end('<!doctype html><html><body><h1>Strict CSP</h1><button type="button">App</button></body></html>')
+          return
+        }
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.end('<!doctype html><html><body><h1>CLI HUD Page</h1><button type="button">App</button></body></html>')
+      })
+      await new Promise<void>((resolveListen, rejectListen) => {
+        server.once('error', rejectListen)
+        server.listen(ctx.ports.portal!, '127.0.0.1', () => {
+          server.removeListener('error', rejectListen)
+          resolveListen()
+        })
+      })
+      return {
+        services: [
+          {
+            name: 'hud-web',
+            stop: () => new Promise<void>((resolveClose) => { server.close(() => resolveClose()) }),
+          },
+        ],
+        handles: { portalUrl: ctx.origins.portal! },
+      }
+    },
+  },
+  flows: [
+    {
+      id: 'parent',
+      steps: [
+        {
+          name: 'open page',
+          async run({ page, branch }) {
+            await page.goto(branch.handles.portalUrl + '/account')
+            await page.waitForSelector('h1')
+          },
+        },
+      ],
+    },
+    {
+      id: 'child',
+      parent: 'parent',
+      steps: [
+        {
+          name: 'verify and click hud',
+          async run({ page }) {
+            const pageErrors: string[] = []
+            page.on('pageerror', (err) => {
+              pageErrors.push(err.message)
+              console.error('HUD_PAGEERROR:' + err.message)
+            })
+            let hudCount = 0
+            for (let i = 0; i < 40; i++) {
+              hudCount = await page.locator('[data-lumaflow-replay-hud]').count()
+              if (hudCount === 1) break
+              await new Promise((r) => setTimeout(r, 50))
+            }
+            if (hudCount !== 1) {
+              throw new Error('expected HUD count 1, got ' + hudCount)
+            }
+            const ownKeys = await page.evaluate('Object.getOwnPropertyNames(window)') as string[]
+            if (ownKeys.includes('__name') || ownKeys.includes('__lumaflowReplayHudSync')) {
+              throw new Error('unexpected global pollution: ' + ownKeys.join(','))
+            }
+            const box = await page.locator('[data-lumaflow-replay-hud]').boundingBox()
+            if (!box || box.width < 50 || box.height < 15) {
+              throw new Error('invalid HUD bounding box: ' + JSON.stringify(box))
+            }
+            if (pageErrors.length > 0) {
+              throw new Error('unexpected pageerrors: ' + pageErrors.join('; '))
+            }
+            console.log('HUD_MOUNTED_CLEANLY')
+            await page.mouse.click(box.x + box.width - 28, box.y + box.height / 2)
+            await new Promise((r) => setTimeout(r, 250))
+          },
+        },
+        {
+          name: 'skipped after hud click',
+          run() {
+            console.log('STEP2_EXECUTED_UNEXPECTEDLY')
+          },
+        },
+      ],
+    },
+  ],
+})
+`,
+      'utf8',
+    )
+
+    const runCliChild = (
+      args: readonly string[],
+      onStdoutLine?: (text: string, child: ReturnType<typeof spawn>) => void,
+    ) =>
+      new Promise<{ code: number | null; stdout: string; stderr: string }>(
+        (resolveProc, rejectProc) => {
+          const child = spawn(process.execPath, [cliPath, ...args], {
+            cwd: packageRoot,
+            env: { ...process.env, LUMAFLOW_HEADLESS: '1' },
+            stdio: ['pipe', 'pipe', 'pipe'],
+          })
+          let stdout = ''
+          let stderr = ''
+          child.stdout?.on('data', (chunk: Buffer) => {
+            stdout += chunk.toString('utf8')
+            onStdoutLine?.(stdout, child)
+          })
+          child.stderr?.on('data', (chunk: Buffer) => {
+            stderr += chunk.toString('utf8')
+          })
+          child.once('error', rejectProc)
+          child.once('exit', (code) => {
+            resolveProc({ code, stdout, stderr })
+          })
+        },
+      )
+
+    const runRes = await runCliChild([
+      'run',
+      entryPath,
+      '--filter',
+      'parent',
+      '--state-dir',
+      stateDir,
+    ])
+    expect(runRes.code, runRes.stderr).toBe(0)
+
+    let quitSent = false
+    const replayRes = await runCliChild(
+      [
+        'replay',
+        entryPath,
+        'child',
+        '--mode',
+        'step',
+        '--slow-mo',
+        '0',
+        '--state-dir',
+        stateDir,
+      ],
+      (out, child) => {
+        if (
+          !quitSent &&
+          out.includes('lumaflow: handed over to browser for manual control')
+        ) {
+          quitSent = true
+          child.stdin?.write('q\n')
+        }
+      },
+    )
+
+    expect(replayRes.code, replayRes.stderr).toBe(0)
+    expect(replayRes.stderr).not.toContain('HUD_PAGEERROR')
+    expect(replayRes.stderr).not.toContain('__name')
+    expect(replayRes.stdout).toContain('HUD_MOUNTED_CLEANLY')
+    expect(replayRes.stdout).toContain(
+      'lumaflow: handed over to browser for manual control',
+    )
+    expect(replayRes.stdout).not.toContain('STEP2_EXECUTED_UNEXPECTEDLY')
+    expect(await readdir(leasesDir(stateDir))).toEqual([])
+    expect(await readdir(branchesDir(stateDir))).toEqual([])
+
+    // Also verify strict CSP (style-src 'self') never causes pageerrors and HUD mounts + clears cleanly.
+    const cspErrors: string[] = []
+    let cspHudCountDuringStep = 0
+    const cspTree = defineFlowTree({
+      stack: {
+        ports: ['portal'],
+        origins: (ports) => ({ portal: `http://localhost:${ports.portal}` }),
+        async start(ctx) {
+          const server = createServer((_req, res) => {
+            res.writeHead(200, {
+              'content-type': 'text/html; charset=utf-8',
+              'content-security-policy': "style-src 'self'",
+            })
+            res.end(
+              '<!doctype html><html><body><h1>Strict CSP</h1></body></html>',
+            )
+          })
+          await new Promise<void>((resListen, rejListen) => {
+            server.once('error', rejListen)
+            server.listen(ctx.ports.portal!, '127.0.0.1', () => {
+              server.removeListener('error', rejListen)
+              resListen()
+            })
+          })
+          return {
+            services: [
+              {
+                name: 'csp-web',
+                stop: () =>
+                  new Promise<void>((resClose) => {
+                    server.close(() => resClose())
+                  }),
+              },
+            ],
+            handles: { portalUrl: ctx.origins.portal! },
+          }
+        },
+      },
+      flows: [
+        {
+          id: 'csp-node',
+          steps: [
+            {
+              name: 'check csp hud',
+              async run({ page, branch }) {
+                page.on('pageerror', (err) => cspErrors.push(err.message))
+                await page.goto(`${branch.handles.portalUrl}/csp`)
+                await expect
+                  .poll(() =>
+                    page.locator('[data-lumaflow-replay-hud]').count(),
+                  )
+                  .toBe(1)
+                cspHudCountDuringStep = await page
+                  .locator('[data-lumaflow-replay-hud]')
+                  .count()
+              },
+            },
+          ],
+        },
+      ],
+    })
+
+    const cspInit = await (
+      await import('#/index')
+    ).createForkManager({
+      stateDir,
+      stack: cspTree.stack!,
+      leaseKind: 'session',
+      sweepOnStart: false,
+      installSignalHandlers: false,
+    })
+    const cspRoot = await cspInit.initRootCheckpoint('csp-root')
+    await cspInit.close()
+
+    const cspSpy = createSpyBrowserAdapter()
+    const cspSession = await replayNodeFromParent({
+      tree: cspTree,
+      nodeId: 'csp-node',
+      checkpointId: cspRoot.id,
+      stateDir,
+      slowMoMs: 0,
+      browserAdapter: cspSpy.adapter,
+    })
+    const cspReady = await cspSession.waitUntilReady()
+    expect(cspReady.status).toBe('ready')
+    expect(cspHudCountDuringStep).toBe(1)
+    expect(cspErrors).toEqual([])
+    expect(
+      await cspSpy.handles[0]!.page
+        .locator('[data-lumaflow-replay-hud]')
+        .count(),
+    ).toBe(0)
+    await cspSession.stop()
+    expect(await readdir(leasesDir(stateDir))).toEqual([])
+    expect(await readdir(branchesDir(stateDir))).toEqual([])
+  }, 60_000)
 })
