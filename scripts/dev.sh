@@ -70,7 +70,7 @@ trap "exit 130" INT TERM
 start gateway go run ./core/cmd/lumavault -addr ":${GATEWAY_PORT}"
 start api pnpm --dir apps/api dev
 if [[ -f apps/portal/package.json ]]; then
-  start portal env VITE_API_URL="http://localhost:${PORT}" VITE_PORTAL_URL="${LUMAVAULT_PORTAL_URL}" \
+  start portal env VITE_API_URL="http://localhost:${PORT}" VITE_GATEWAY_URL="${LUMAVAULT_GATEWAY_URL}" VITE_PORTAL_URL="${LUMAVAULT_PORTAL_URL}" \
     pnpm --dir apps/portal exec vite --port "${PORTAL_PORT}" --strictPort
 fi
 if [[ -f apps/cinema/web/package.json ]]; then
