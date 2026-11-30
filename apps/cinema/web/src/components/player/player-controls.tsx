@@ -166,7 +166,11 @@ function SpeedMenu({
             }}
           >
             {PLAYBACK_RATES.map((option) => (
-              <DropdownMenuRadioItem key={option} value={String(option)}>
+              <DropdownMenuRadioItem
+                key={option}
+                value={String(option)}
+                closeOnClick
+              >
                 {option === 1 ? 'Normal' : `${option}x`}
               </DropdownMenuRadioItem>
             ))}

@@ -110,6 +110,7 @@ describe('Player controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Playback speed' }))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: '1.5x' }))
     expect(video.playbackRate).toBe(1.5)
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
   })
 
   it('answers the keyboard shortcuts', async () => {
