@@ -1,0 +1,55 @@
+import { fireEvent } from '@testing-library/react'
+import { vi } from 'vitest'
+
+// jsdom has no media playback, so tests drive the video element by hand.
+export function stubMediaPlayback() {
+  const play = vi
+    .spyOn(HTMLMediaElement.prototype, 'play')
+    .mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  return { play }
+}
+
+export interface FakeVideoOptions {
+  durationSeconds?: number
+  videoWidth?: number
+}
+
+// Gives the element a duration, size, and settable time, then fires loadedmetadata.
+export function loadVideo(
+  video: HTMLVideoElement,
+  { durationSeconds = 7200, videoWidth = 3840 }: FakeVideoOptions = {},
+) {
+  let currentTime = 0
+  Object.defineProperty(video, 'duration', {
+    configurable: true,
+    get: () => durationSeconds,
+  })
+  Object.defineProperty(video, 'videoWidth', {
+    configurable: true,
+    get: () => videoWidth,
+  })
+  Object.defineProperty(video, 'currentTime', {
+    configurable: true,
+    get: () => currentTime,
+    set: (value: number) => {
+      currentTime = value
+    },
+  })
+  fireEvent.loadedMetadata(video)
+}
+
+// Moves playback to a time and fires timeupdate, as the browser would while playing.
+export function playTo(video: HTMLVideoElement, seconds: number) {
+  video.currentTime = seconds
+  fireEvent.timeUpdate(video)
+}
+
+export function failVideo(video: HTMLVideoElement, code: number) {
+  Object.defineProperty(video, 'error', {
+    configurable: true,
+    get: () => ({ code }),
+  })
+  fireEvent.error(video)
+}
