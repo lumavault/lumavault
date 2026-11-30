@@ -43,7 +43,7 @@ convert() {
 
   local video audio
   video=$(codecs v:0 "$in")
-  audio=$(codecs a "$in" | sort -u | paste -sd, -)
+  audio=$(codecs a "$in" | paste -sd, -)
 
   local args=(-map 0:v:0)
   case $video in
@@ -55,17 +55,23 @@ convert() {
       ;;
     *) args+=(-c:v libx264 -crf 20 -preset slow -pix_fmt yuv420p) ;;
   esac
-  # The trailing ? keeps files without audio working.
+  # The trailing ? keeps files without audio working. Each track is decided on its own so
+  # an AAC track is never re-encoded just because another track needs it.
   args+=(-map '0:a?')
-  if [[ -z $audio || $audio == aac ]]; then
-    args+=(-c:a copy)
-  else
-    args+=(-c:a aac -b:a 192k)
-  fi
+  local i=0 codec
+  for codec in ${audio//,/ }; do
+    if [[ $codec == aac ]]; then
+      args+=("-c:a:$i" copy)
+    else
+      args+=("-c:a:$i" aac "-b:a:$i" 192k)
+    fi
+    i=$((i + 1))
+  done
 
   echo "$in: video=$video audio=${audio:-none} -> ${args[*]}"
   # Explicit returns, since the caller's || turns off set -e inside this function.
-  ffmpeg -hide_banner -nostdin -n -i "$in" "${args[@]}" -movflags +faststart "$out" || return 1
+  ffmpeg -hide_banner -nostdin -loglevel error -stats -n -i "$in" "${args[@]}" \
+    -movflags +faststart "$out" || return 1
   echo "wrote $out"
 }
 
