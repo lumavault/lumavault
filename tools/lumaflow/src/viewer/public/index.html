@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LumaFlow Contact-Sheet Viewer</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-badge">LumaFlow</span>
+        <h1>Contact-Sheet Viewer</h1>
+      </div>
+
+      <div class="topbar-controls">
+        <label class="run-picker">
+          <span>Run</span>
+          <select id="run-select" aria-label="Select run"></select>
+        </label>
+        <div id="run-summary" class="run-summary" aria-label="Run summary"></div>
+        <button id="refresh-btn" type="button" class="btn btn-secondary">
+          Refresh
+        </button>
+        <span id="sse-status" class="sse-pill sse-connecting">
+          Connecting...
+        </span>
+      </div>
+    </header>
+
+    <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+    <main class="workspace">
+      <section id="flow-tree-panel" class="panel panel-tree" aria-label="Flow tree">
+        <div class="panel-header">
+          <h2>Flow Tree</h2>
+        </div>
+        <div id="flow-tree-list" class="panel-body"></div>
+      </section>
+
+      <section id="node-detail-panel" class="panel panel-detail" aria-label="Node detail">
+        <div class="panel-header">
+          <h2>Node Detail</h2>
+        </div>
+        <div id="node-detail-content" class="panel-body"></div>
+      </section>
+
+      <aside id="sessions-panel" class="panel panel-sessions" aria-label="Active live sessions">
+        <div class="panel-header">
+          <h2>Active Live Sessions</h2>
+        </div>
+        <div id="sessions-list" class="panel-body"></div>
+      </aside>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

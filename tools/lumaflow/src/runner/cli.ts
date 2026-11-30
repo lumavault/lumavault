@@ -3,6 +3,8 @@ import { pathToFileURL } from 'node:url'
 
 import { DEFAULT_STATE_DIR_NAME } from '../fork/constants'
 import { runReplayCommand, type ReplayCliOptions } from '../replay/cli'
+import { runUiCommand } from '../viewer/cli'
+import type { UiCliOptions } from '../viewer/types'
 import { runFlowTree } from './execute'
 import type { FlowTree, RunFlowTreeOptions, RunFlowTreeResult } from './types'
 
@@ -18,7 +20,7 @@ export interface ParsedRunArgs {
   readonly stateDir?: string
 }
 
-export interface RunCliOptions extends ReplayCliOptions {
+export interface RunCliOptions extends ReplayCliOptions, UiCliOptions {
   readonly runFlowTree?: (
     tree: FlowTree,
     options?: RunFlowTreeOptions,
@@ -203,19 +205,10 @@ export async function runCli(
   }
 
   if (command === 'ui') {
-    const entryPath = rest[0]
-    if (!entryPath) {
-      io.stderr(USAGE)
-      return 1
-    }
-    try {
-      await loadFlowTree(entryPath, cwd)
-    } catch (err) {
-      io.stderr(err instanceof Error ? err.message : String(err))
-      return 1
-    }
-    io.stderr('lumaflow ui is not implemented yet')
-    return 1
+    return runUiCommand(rest, io, cwd, {
+      ...options,
+      loadFlowTree: options.loadFlowTree ?? loadFlowTree,
+    })
   }
 
   let parsed: ParsedRunArgs
