@@ -138,3 +138,33 @@ export type {
   StepRunResult,
   StepStatus,
 } from './runner/types'
+export { openBrowserUrl, parseUiArgs, runUiCommand } from './viewer/cli'
+export {
+  DEFAULT_VIEWER_HOST,
+  DEFAULT_VIEWER_PORT,
+  VIEWER_USAGE,
+} from './viewer/constants'
+export { resolveRunArtifactPath, resolveSafeChildPath } from './viewer/files'
+export {
+  listRuns,
+  readLatestRunView,
+  readNodeA11ySnapshot,
+  readRunView,
+} from './viewer/runs'
+export { startViewerServer } from './viewer/server'
+export { createTraceRegistry, launchPlaywrightTrace } from './viewer/trace'
+export type {
+  BrowserOpener,
+  ParsedUiArgs,
+  TraceLauncher,
+  TraceProcessHandle,
+  TraceRegistry,
+  UiCliOptions,
+  ViewerNodeCapabilities,
+  ViewerRunPayload,
+  ViewerRunSummary,
+  ViewerRunSummaryCounts,
+  ViewerServer,
+  ViewerServerOptions,
+  ViewerTreeNode,
+} from './viewer/types'
