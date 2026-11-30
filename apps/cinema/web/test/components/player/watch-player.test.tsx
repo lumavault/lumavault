@@ -1,15 +1,14 @@
-import { create } from '@bufbuild/protobuf'
-import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
-  GetPlaybackResponseSchema,
   NoPlayableSourceErrorSchema,
-  ReportProgressResponseSchema,
-  type GetPlaybackRequest,
   type ReportProgressRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { renderCinema } from '#test/support/render-cinema'
+import {
+  findVideo,
+  playbackResponse,
+  renderPlayer,
+} from '#test/support/render-player'
 import {
   failVideo,
   loadVideo,
@@ -19,51 +18,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
-
-const HOUR_MS = 60 * 60 * 1000
-
-function playbackResponse(
-  options: { url?: string; expiresInMs?: number; resumeMs?: bigint } = {},
-) {
-  return create(GetPlaybackResponseSchema, {
-    sources: [
-      {
-        url:
-          options.url ?? 'http://localhost:8080/v1/objects/o1/stream?token=a',
-        mimeType: 'video/mp4',
-        expiresAt: timestampFromDate(
-          new Date(Date.now() + (options.expiresInMs ?? 6 * HOUR_MS)),
-        ),
-      },
-    ],
-    resumePositionMs: options.resumeMs ?? 0n,
-  })
-}
-
-function renderPlayer(
-  getPlayback: (req: GetPlaybackRequest) => unknown,
-  initialPath = '/watch/movie/m1',
-) {
-  const reports: ReportProgressRequest[] = []
-  const getPlaybackSpy = vi.fn(getPlayback)
-  const rendered = renderCinema({
-    initialPath,
-    cinemaHandlers: {
-      getPlayback: getPlaybackSpy as never,
-      reportProgress: (req) => {
-        reports.push(req)
-        return create(ReportProgressResponseSchema, {})
-      },
-    },
-  })
-  return { ...rendered, reports, getPlayback: getPlaybackSpy }
-}
-
-async function findVideo() {
-  const main = await screen.findByRole('main')
-  await waitFor(() => expect(main.querySelector('video')).not.toBeNull())
-  return main.querySelector('video')!
-}
 
 function reported(reports: ReportProgressRequest[]) {
   return reports.map((r) => ({

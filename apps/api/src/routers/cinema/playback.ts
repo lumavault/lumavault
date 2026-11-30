@@ -1,32 +1,85 @@
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import {
+  CinemaService,
+  type GetPlaybackResponseSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  getEpisodeSeriesId,
+  getPlayableEpisodesBySeriesId,
+} from '#/data/cinema/episode/get-episode.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
+import { getPlayableMovieById } from '#/data/cinema/movie/get-movie.js'
+import { getPlayableSeriesById } from '#/data/cinema/series/get-series.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
+import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
+import type { DbOrTx } from '#/db/index.js'
 import type { ApiModule } from '#/server/modules.js'
 
 import {
+  createArtUrlSigner,
   createMediaUrlSigner,
   downloadToWire,
+  episodeToWire,
+  movieToWire,
   noDownloadableFileError,
   noPlayableSourceError,
   playableRefFromWire,
   playbackSourceToWire,
   requireCinemaAccess,
   resumePositionFromProgress,
+  seriesSummaryToWire,
   targetNotFoundError,
+  type ArtUrlSigner,
 } from './convert.js'
+
+type PlayingInfo = Pick<
+  MessageInitShape<typeof GetPlaybackResponseSchema>,
+  'movie' | 'series' | 'episode' | 'nextEpisode'
+>
+
+// Describes what is playing for the player's title, and which episode comes next.
+async function getPlayingInfo(
+  db: DbOrTx,
+  target: WatchProgressTarget,
+  userId: string,
+  artUrl: ArtUrlSigner,
+): Promise<PlayingInfo> {
+  if (target.kind === 'movie') {
+    const movie = await getPlayableMovieById(db, target.id, userId)
+    return { movie: movie ? movieToWire(movie, artUrl) : undefined }
+  }
+  const seriesId = await getEpisodeSeriesId(db, target.id)
+  if (!seriesId) {
+    return {}
+  }
+  const [series, episodes] = await Promise.all([
+    getPlayableSeriesById(db, seriesId, userId),
+    getPlayableEpisodesBySeriesId(db, seriesId, userId),
+  ])
+  const index = episodes.findIndex((episode) => episode.id === target.id)
+  const episode = episodes[index]
+  const next = index >= 0 ? episodes[index + 1] : undefined
+  return {
+    series: series ? seriesSummaryToWire(series, artUrl) : undefined,
+    episode: episode ? episodeToWire(episode, artUrl) : undefined,
+    nextEpisode: next ? episodeToWire(next, artUrl) : undefined,
+  }
+}
 
 export const module: ApiModule = {
   name: 'cinema-playback',
   rpc(router, ctx) {
     const signMediaUrl = createMediaUrlSigner(ctx)
+    const artUrl = createArtUrlSigner(ctx)
 
     router.rpc(CinemaService.method.getPlayback, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = playableRefFromWire(req.target)
 
-      const [lookup, progress] = await Promise.all([
+      const [lookup, progress, playing] = await Promise.all([
         getOriginalMediaFileByTarget(ctx.db, target),
         getWatchProgress(ctx.db, viewer.userId, target),
+        getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
       ])
       if (lookup.status === 'missing_target') {
         throw targetNotFoundError(target)
@@ -41,6 +94,7 @@ export const module: ApiModule = {
         sources: [playbackSourceToWire(lookup.source.file, signed)],
         resumePositionMs: resumePositionFromProgress(progress),
         durationMs: progress?.durationMs ?? 0n,
+        ...playing,
       }
     })
 

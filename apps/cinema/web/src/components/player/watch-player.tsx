@@ -3,13 +3,17 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
+  type GetPlaybackResponse,
   type PlayableRef,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
+import { useNavigate } from '@tanstack/react-router'
+import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
 import { Player, type ProgressReport } from './player'
+import type { NowPlaying } from './player-controls'
 import { PlayerMessage } from './player-message'
 
 export type WatchTarget = Exclude<PlayableRef['target'], { case: undefined }>
@@ -20,6 +24,21 @@ function isNoPlayableSource(error: unknown): boolean {
     error.code === Code.FailedPrecondition &&
     error.findDetails(NoPlayableSourceErrorSchema).length > 0
   )
+}
+
+// Movie title, or series title with the episode code and name.
+function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
+  if (playback.movie) {
+    return { title: playback.movie.title }
+  }
+  const { series, episode } = playback
+  if (!series || !episode) {
+    return undefined
+  }
+  return {
+    title: series.title,
+    detail: `${episodeCode(episode.seasonNumber, episode.episodeNumber)} ${episode.title}`,
+  }
 }
 
 function NoSourceMessage() {
@@ -43,6 +62,7 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
   const { mutate: reportProgress } = useMutation(
     CinemaService.method.reportProgress,
   )
+  const navigate = useNavigate()
 
   if (playback.isPending) {
     return <FullScreenSpinner className="bg-black" />
@@ -64,6 +84,8 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     return <NoSourceMessage />
   }
 
+  const nextEpisode = playback.data.nextEpisode
+
   const refreshSource = async () => {
     const result = await playback.refetch()
     const fresh = result.data?.sources[0]
@@ -81,6 +103,19 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
         reportProgress({ target: { target }, ...report })
       }
       onRefreshSource={refreshSource}
+      nowPlaying={nowPlayingOf(playback.data)}
+      nextEpisode={nextEpisode}
+      onPlayNext={
+        nextEpisode
+          ? () =>
+              // Replaces the entry so Back leaves the player instead of returning to the last episode.
+              void navigate({
+                to: '/watch/episode/$episodeId',
+                params: { episodeId: nextEpisode.id },
+                replace: true,
+              })
+          : undefined
+      }
     />
   )
 }

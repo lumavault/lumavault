@@ -53,3 +53,12 @@ export function failVideo(video: HTMLVideoElement, code: number) {
   })
   fireEvent.error(video)
 }
+
+// Flips the paused flag the way the browser does, then fires the matching event.
+export function setPlaying(video: HTMLVideoElement, playing: boolean) {
+  Object.defineProperty(video, 'paused', {
+    configurable: true,
+    get: () => !playing,
+  })
+  fireEvent(video, new Event(playing ? 'play' : 'pause'))
+}

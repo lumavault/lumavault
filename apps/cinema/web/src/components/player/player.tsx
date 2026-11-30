@@ -1,14 +1,30 @@
 import * as React from 'react'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import type { PlaybackSource } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import type {
+  Episode,
+  PlaybackSource,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
+import { cn } from '@lumavault/ui/lib/utils'
 
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROGRESS_REPORT_INTERVAL_MS,
 } from './constants'
-import { PlayerBackButton, PlayerMessage } from './player-message'
+import {
+  toggleFullscreen,
+  togglePlay,
+  usePlayerShortcuts,
+} from './media-actions'
+import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
+import {
+  PlayerControls,
+  useControlsVisibility,
+  type NowPlaying,
+} from './player-controls'
+import { PlayerMessage } from './player-message'
+import { useMediaState } from './use-media-state'
 
 export interface ProgressReport {
   positionMs: bigint
@@ -21,9 +37,18 @@ interface PlayerProps {
   onReportProgress: (report: ProgressReport) => void
   // Asks the server for a fresh stream link, rejecting when none is available.
   onRefreshSource: () => Promise<PlaybackSource>
+  nowPlaying?: NowPlaying
+  nextEpisode?: Episode
+  onPlayNext?: () => void
 }
 
 type PlayerFailure = 'unsupported' | 'failed'
+
+interface ViewerSettings {
+  volume: number
+  muted: boolean
+  rate: number
+}
 
 interface Position {
   positionMs: number
@@ -42,8 +67,18 @@ export function Player({
   resumePositionMs,
   onReportProgress,
   onRefreshSource,
+  nowPlaying,
+  nextEpisode,
+  onPlayNext,
 }: PlayerProps) {
-  const videoRef = React.useRef<HTMLVideoElement>(null)
+  const videoRef = React.useRef<HTMLVideoElement | null>(null)
+  const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
+  const attachVideo = React.useCallback((element: HTMLVideoElement | null) => {
+    videoRef.current = element
+    setVideo(element)
+  }, [])
+  // Volume, mute, and speed carry over when a new stream link reloads the video.
+  const settingsRef = React.useRef<ViewerSettings | null>(null)
   const [source, setSource] = React.useState(initialSource)
   // Bumped on every reload so the video element starts over, even with the same link.
   const [attempt, setAttempt] = React.useState(0)
@@ -97,8 +132,24 @@ export function Player({
     }
   }, [capture, report])
 
+  const state = useMediaState(video)
+  const controls = useControlsVisibility(state.paused)
+  usePlayerShortcuts(video, controls.poke)
+  const next = nextEpisode && onPlayNext ? nextEpisode : undefined
+  const nextPrompt = useNextEpisodePrompt(state, next !== undefined, () =>
+    onPlayNext?.(),
+  )
+
   const reload = async () => {
     readyRef.current = false
+    const current = videoRef.current
+    if (current) {
+      settingsRef.current = {
+        volume: current.volume,
+        muted: current.muted,
+        rate: current.playbackRate,
+      }
+    }
     if (positionRef.current) {
       startAtSecondsRef.current = positionRef.current.positionMs / 1000
     }
@@ -127,12 +178,17 @@ export function Player({
     if (startAtSecondsRef.current > 0) {
       video.currentTime = startAtSecondsRef.current
     }
+    if (settingsRef.current) {
+      video.volume = settingsRef.current.volume
+      video.muted = settingsRef.current.muted
+      video.playbackRate = settingsRef.current.rate
+    }
     readyRef.current = true
     // The link works again, so a later expiry may refresh it once more.
     refreshedRef.current = false
     capture(video)
     if (wantsPlayRef.current) {
-      // The browser may block autoplay; the native controls still offer play.
+      // The browser may block autoplay; the play button still works.
       video.play().catch(() => {})
     }
   }
@@ -166,17 +222,28 @@ export function Player({
     )
   }
 
+  const heading = nowPlaying
+    ? [nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' ')
+    : 'Player'
+
   return (
-    <main className="relative h-svh w-full overflow-hidden bg-black">
-      <h1 className="sr-only">Player</h1>
+    <main
+      className={cn(
+        'relative h-svh w-full overflow-hidden bg-black',
+        !controls.visible && 'cursor-none',
+      )}
+      onPointerMove={controls.poke}
+    >
+      <h1 className="sr-only">{heading}</h1>
       <video
         key={attempt}
-        ref={videoRef}
+        ref={attachVideo}
         src={source.url}
-        controls
         playsInline
         preload="auto"
         className="size-full object-contain"
+        onClick={(event) => togglePlay(event.currentTarget)}
+        onDoubleClick={toggleFullscreen}
         onLoadedMetadata={handleLoadedMetadata}
         onTimeUpdate={(event) => capture(event.currentTarget)}
         onPlay={() => {
@@ -189,10 +256,31 @@ export function Player({
         }}
         onError={handleError}
       />
-      <PlayerBackButton className="absolute top-4 left-4" />
-      {recovering ? (
+      {recovering || (state.waiting && !state.paused) ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <Spinner className="size-8 text-white" />
+          <Spinner className="size-10 text-white" />
+        </div>
+      ) : null}
+      {video ? (
+        <PlayerControls
+          video={video}
+          state={state}
+          src={source.url}
+          nowPlaying={nowPlaying}
+          visible={controls.visible}
+          onHoverChange={controls.setHovering}
+          onMenuOpenChange={controls.setMenuOpen}
+          onPlayNext={next ? onPlayNext : undefined}
+        />
+      ) : null}
+      {next && nextPrompt.show ? (
+        <div className="absolute right-6 bottom-32">
+          <NextEpisodeCard
+            episode={next}
+            secondsLeft={nextPrompt.secondsLeft}
+            onPlay={() => onPlayNext?.()}
+            onDismiss={nextPrompt.dismiss}
+          />
         </div>
       ) : null}
     </main>

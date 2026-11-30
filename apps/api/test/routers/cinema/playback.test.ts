@@ -707,4 +707,59 @@ describe('resume position and duration', () => {
     expect(finished.resumePositionMs).toBe(0n)
     expect(finished.durationMs).toBe(2_800_000n)
   })
+
+  it('describes the movie being played', async () => {
+    const movie = await insertMovie({ title: 'Dune' })
+    await attachClaimedFile({ movieId: movie.id })
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+    expect(playback.movie?.id).toBe(movie.id)
+    expect(playback.movie?.title).toBe('Dune')
+    expect(playback.series).toBeUndefined()
+    expect(playback.episode).toBeUndefined()
+    expect(playback.nextEpisode).toBeUndefined()
+  })
+
+  it('describes the episode, its series, and the next playable episode', async () => {
+    const { series, episode: first } = await insertEpisode({ title: 'Kassa' })
+    const addEpisode = async (
+      seasonNumber: number,
+      episodeNumber: number,
+      title: string,
+    ) => {
+      const [row] = await database.db
+        .insert(cinemaEpisodes)
+        .values({
+          seriesId: series.id,
+          tmdbId: uniqueTmdbId(),
+          seasonNumber,
+          episodeNumber,
+          title,
+        })
+        .returning()
+      return row!
+    }
+    const second = await addEpisode(1, 2, 'That Would Be Me')
+    const unplayable = await addEpisode(1, 3, 'Reckoning')
+    const seasonTwo = await addEpisode(2, 1, 'One Year Later')
+    for (const ep of [first, second, seasonTwo]) {
+      await attachClaimedFile({ episodeId: ep.id })
+    }
+    const client = cinemaClient(alice.headers)
+
+    const playing = await client.getPlayback({ target: episodeRef(second.id) })
+    expect(playing.movie).toBeUndefined()
+    expect(playing.series?.title).toBe('Andor')
+    expect(playing.episode?.id).toBe(second.id)
+    expect(playing.episode?.title).toBe('That Would Be Me')
+    // Episodes without a file are skipped.
+    expect(playing.nextEpisode?.id).toBe(seasonTwo.id)
+    expect(playing.nextEpisode?.id).not.toBe(unplayable.id)
+
+    const last = await client.getPlayback({ target: episodeRef(seasonTwo.id) })
+    expect(last.episode?.seasonNumber).toBe(2)
+    expect(last.nextEpisode).toBeUndefined()
+  })
 })

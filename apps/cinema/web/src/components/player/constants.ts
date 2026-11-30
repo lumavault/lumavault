@@ -26,3 +26,14 @@ export const CONTAINER_PROBES: Record<string, string> = {
 // MediaError codes meaning the browser cannot decode the file, rather than failing to fetch it.
 export const MEDIA_ERR_DECODE = 3
 export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4
+
+// Controls fade out after this long without pointer movement while playing.
+export const CONTROLS_HIDE_DELAY_MS = 3_000
+
+export const SEEK_STEP_SECONDS = 10
+export const VOLUME_STEP = 0.1
+export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
+
+// The next episode card appears this close to the end and plays it after the countdown.
+export const NEXT_EPISODE_PROMPT_SECONDS = 30
+export const NEXT_EPISODE_COUNTDOWN_SECONDS = 10
