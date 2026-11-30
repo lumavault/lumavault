@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
-
 import { DEFAULT_STATE_DIR_NAME } from '#/fork/constants'
 import { createForkManager, type ForkManager } from '#/fork/manager'
 import type { RunningBranch, StackDefinition } from '#/fork/types'
+
 import { createLiveBrowserAdapter } from './browser'
 import { DEFAULT_REPLAY_SLOW_MO_MS } from './constants'
 import { createSessionController } from './controller'
@@ -210,6 +210,7 @@ export async function replayNodeFromParent<THandles = Record<string, unknown>>(
       overlay: overlayEnabled,
     })
 
+    const startPaused = options.manual === true && node.steps.length > 0
     const controller = createSessionController({
       sessionId: `live-${randomBytes(6).toString('hex')}`,
       mode: 'step',
@@ -217,7 +218,10 @@ export async function replayNodeFromParent<THandles = Record<string, unknown>>(
       parentCheckpointId,
       nodeId: node.id,
       totalSteps: node.steps.length,
-      initialStatus: node.steps.length === 0 ? 'ready' : 'stepping',
+      initialStatus:
+        node.steps.length === 0 ? 'ready' : startPaused ? 'paused' : 'stepping',
+      initialNextStep: startPaused ? (node.steps[0]?.name ?? null) : null,
+      manual: startPaused,
       branch,
       browserHandle,
       forkManager,
@@ -239,6 +243,15 @@ export async function replayNodeFromParent<THandles = Record<string, unknown>>(
         browserHandle,
         overlayEnabled,
         controller,
+        onPauseFromHud: () => {
+          controller.session.pause()
+        },
+        onNextStepFromHud: () => {
+          controller.session.nextStep()
+        },
+        onPlayRestFromHud: () => {
+          controller.session.playRest()
+        },
         onTakeOverFromHud: () => {
           controller.session.takeOver()
         },
@@ -248,6 +261,8 @@ export async function replayNodeFromParent<THandles = Record<string, unknown>>(
           controller.updateState({
             status: 'error',
             currentStep: null,
+            nextStep: null,
+            pausePending: false,
             error: formatReplayError(err),
           })
           controller.markReady()

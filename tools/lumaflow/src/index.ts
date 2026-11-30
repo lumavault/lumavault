@@ -86,16 +86,9 @@ export {
   createLiveBrowserAdapter,
   resolveHeadlessOption,
 } from './replay/browser'
-export {
-  parseReplayArgs,
-  REPLAY_USAGE,
-  runReplayCommand,
-} from './replay/cli'
+export { parseReplayArgs, REPLAY_USAGE, runReplayCommand } from './replay/cli'
 export type { ReplayCliOptions } from './replay/cli'
-export {
-  DEFAULT_REPLAY_SLOW_MO_MS,
-  REPLAY_MODES,
-} from './replay/constants'
+export { DEFAULT_REPLAY_SLOW_MO_MS, REPLAY_MODES } from './replay/constants'
 export { createLiveSessionManager } from './replay/manager'
 export {
   resolveInitialNavigationUrl,
@@ -122,6 +115,7 @@ export type {
   ReplayBrowserLaunchOptions,
   ReplayMode,
   ReplayNodeFromParentOptions,
+  StepHudPhase,
   StepHudState,
 } from './replay/types'
 export type {

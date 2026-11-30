@@ -50,12 +50,19 @@ class FakeStdin extends EventEmitter {
 function createFakeSession(
   mode: 'jump' | 'step',
   onStop?: () => void,
+  initialStatus?: 'stepping' | 'paused' | 'ready',
 ): {
   session: LiveSession
   finish: (finalStatus?: 'stopped' | 'error') => void
+  pauseCalls: () => number
+  nextStepCalls: () => number
+  playRestCalls: () => number
   takeOverCalls: () => number
   stopCalls: () => number
 } {
+  let pauseCount = 0
+  let nextStepCount = 0
+  let playRestCount = 0
   let takeOverCount = 0
   let stopCount = 0
   let resolveClosed!: (s: LiveSessionSnapshot) => void
@@ -63,12 +70,16 @@ function createFakeSession(
     resolveClosed = res
   })
 
+  const resolvedStatus =
+    initialStatus ?? (mode === 'step' ? 'stepping' : 'ready')
   let state: LiveSessionSnapshot = {
     sessionId: 'live-test-1',
     mode,
-    status: mode === 'step' ? 'stepping' : 'ready',
+    status: resolvedStatus,
     checkpointId: 'cp-1',
-    currentStep: mode === 'step' ? 'step-1' : null,
+    currentStep: resolvedStatus === 'stepping' ? 'step-1' : null,
+    nextStep: resolvedStatus === 'paused' ? 'step-1' : null,
+    pausePending: false,
     completedSteps: [],
     totalSteps: mode === 'step' ? 2 : 0,
     origins: { portal: 'http://localhost:4301' },
@@ -99,6 +110,18 @@ function createFakeSession(
     portalUrl: state.portalUrl,
     getState: () => state,
     onStateChange: () => () => {},
+    pause() {
+      pauseCount += 1
+      return mode === 'step'
+    },
+    nextStep() {
+      nextStepCount += 1
+      return mode === 'step'
+    },
+    playRest() {
+      playRestCount += 1
+      return mode === 'step'
+    },
     takeOver() {
       takeOverCount += 1
       return mode === 'step'
@@ -115,6 +138,9 @@ function createFakeSession(
   return {
     session,
     finish,
+    pauseCalls: () => pauseCount,
+    nextStepCalls: () => nextStepCount,
+    playRestCalls: () => playRestCount,
     takeOverCalls: () => takeOverCount,
     stopCalls: () => stopCount,
   }
@@ -158,6 +184,7 @@ describe('lumaflow CLI replay subcommand', () => {
         '--run=20260101T000000Z-abc123',
         '--slow-mo',
         '0',
+        '--manual',
       ]),
     ).toEqual({
       entryPath: 'flows.ts',
@@ -165,6 +192,7 @@ describe('lumaflow CLI replay subcommand', () => {
       mode: 'step',
       runId: '20260101T000000Z-abc123',
       slowMoMs: 0,
+      manual: true,
     })
   })
 
@@ -174,18 +202,24 @@ describe('lumaflow CLI replay subcommand', () => {
     expect(() => parseReplayArgs(['flows.ts', '--mode', 'step'])).toThrow(
       /step mode requires/,
     )
+    expect(() => parseReplayArgs(['flows.ts', 'a', '--manual'])).toThrow(
+      /--manual requires --mode step/,
+    )
     expect(() =>
-      parseReplayArgs(['flows.ts', 'a', 'b']),
-    ).toThrow(/unexpected argument/)
-    expect(() =>
-      parseReplayArgs(['flows.ts', 'a', '--mode', 'fast']),
-    ).toThrow(/--mode must be jump or step/)
-    expect(() =>
-      parseReplayArgs(['flows.ts', 'a', '--slow-mo', '-1']),
-    ).toThrow(/non-negative integer/)
-    expect(() =>
-      parseReplayArgs(['flows.ts', 'a', '--unknown']),
-    ).toThrow(/unknown option/)
+      parseReplayArgs(['flows.ts', 'a', '--mode', 'step', '--manual=1']),
+    ).toThrow(/does not take a value/)
+    expect(() => parseReplayArgs(['flows.ts', 'a', 'b'])).toThrow(
+      /unexpected argument/,
+    )
+    expect(() => parseReplayArgs(['flows.ts', 'a', '--mode', 'fast'])).toThrow(
+      /--mode must be jump or step/,
+    )
+    expect(() => parseReplayArgs(['flows.ts', 'a', '--slow-mo', '-1'])).toThrow(
+      /non-negative integer/,
+    )
+    expect(() => parseReplayArgs(['flows.ts', 'a', '--unknown'])).toThrow(
+      /unknown option/,
+    )
   })
 
   it('dispatches jump and step replay commands and wires stdin takeOver/stop controls', async () => {
@@ -241,13 +275,45 @@ describe('lumaflow CLI replay subcommand', () => {
     )
 
     await new Promise((r) => setTimeout(r, 20))
+    stepStdin.emit('data', 'p\n')
+    stepStdin.emit('data', 'n\n')
+    stepStdin.emit('data', 'r\n')
     stepStdin.emit('data', 't\n')
     stepStdin.emit('data', '\n')
+    expect(stepFake.pauseCalls()).toBe(1)
+    expect(stepFake.nextStepCalls()).toBe(1)
+    expect(stepFake.playRestCalls()).toBe(1)
     expect(stepFake.takeOverCalls()).toBe(2)
     stepFake.finish('error')
     expect(await stepPromise).toBe(1)
     expect(stepOpts?.nodeId).toBe('root')
     expect(stepOpts?.slowMoMs).toBe(250)
+
+    let manualOpts: ReplayNodeFromParentOptions | undefined
+    const manualFake = createFakeSession('step', undefined, 'paused')
+    const manualIo = captureIo()
+    const manualStdin = new FakeStdin()
+    const manualPromise = runCli(
+      ['replay', entry, 'root', '--mode', 'step', '--manual'],
+      manualIo.io,
+      dir,
+      {
+        installSignalHandlers: false,
+        stdin: manualStdin as unknown as NodeJS.ReadableStream,
+        replayNodeFromParent: async (opts) => {
+          manualOpts = opts
+          return manualFake.session
+        },
+      },
+    )
+
+    await new Promise((r) => setTimeout(r, 20))
+    manualStdin.emit('data', '\n')
+    expect(manualFake.nextStepCalls()).toBe(1)
+    expect(manualFake.takeOverCalls()).toBe(0)
+    manualStdin.emit('data', 'q\n')
+    expect(await manualPromise).toBe(0)
+    expect(manualOpts?.manual).toBe(true)
   })
 
   it('exits 1 when the flow tree omits stack', async () => {

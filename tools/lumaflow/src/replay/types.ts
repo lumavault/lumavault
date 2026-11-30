@@ -1,5 +1,3 @@
-import type { BrowserContext, BrowserContextOptions, Page } from 'playwright'
-
 import type { ForkManager, ForkManagerOptions } from '#/fork/manager'
 import type {
   LoadedCheckpoint,
@@ -7,21 +5,21 @@ import type {
   StackDefinition,
   VirtualAuthenticatorHandle,
 } from '#/fork/types'
-import type {
-  CaptureArtifacts,
-  FlowTree,
-  StepRunResult,
-} from '#/runner/types'
+import type { CaptureArtifacts, FlowTree, StepRunResult } from '#/runner/types'
+import type { BrowserContext, BrowserContextOptions, Page } from 'playwright'
 
 export type ReplayMode = 'jump' | 'step'
 
 export type LiveSessionStatus =
   | 'starting'
   | 'stepping'
+  | 'paused'
   | 'handed-over'
   | 'ready'
   | 'stopped'
   | 'error'
+
+export type StepHudPhase = 'stepping' | 'pausing' | 'paused'
 
 export interface LiveSessionSnapshot {
   readonly sessionId: string
@@ -31,6 +29,8 @@ export interface LiveSessionSnapshot {
   readonly checkpointId: string
   readonly parentCheckpointId?: string
   readonly currentStep: string | null
+  readonly nextStep?: string | null
+  readonly pausePending?: boolean
   readonly completedSteps: readonly StepRunResult[]
   readonly totalSteps: number
   readonly origins: Readonly<Record<string, string>>
@@ -43,7 +43,13 @@ export interface LiveSessionSnapshot {
 
 export interface StepHudState {
   readonly active: boolean
+  readonly phase?: StepHudPhase
   readonly stepName: string | null
+  readonly stepIndex?: number
+  readonly totalSteps?: number
+  readonly onPause?: () => void
+  readonly onNextStep?: () => void
+  readonly onPlayRest?: () => void
   readonly onTakeOver?: () => void
 }
 
@@ -72,9 +78,7 @@ export interface ReplayBrowserLaunchOptions {
 }
 
 export interface ReplayBrowserAdapter {
-  launchSession(
-    options: ReplayBrowserLaunchOptions,
-  ): Promise<LiveBrowserHandle>
+  launchSession(options: ReplayBrowserLaunchOptions): Promise<LiveBrowserHandle>
 }
 
 export interface OpenLiveSessionOptions<THandles = Record<string, unknown>> {
@@ -105,6 +109,7 @@ export interface ReplayNodeFromParentOptions<
   readonly checkpointId?: string
   readonly runId?: string
   readonly slowMoMs?: number
+  readonly manual?: boolean
   readonly headless?: boolean
   readonly overlay?: boolean
   readonly contextOptions?: BrowserContextOptions
@@ -127,15 +132,16 @@ export interface LiveSession<THandles = Record<string, unknown>> {
   readonly portalUrl?: string
   getState(): LiveSessionSnapshot
   onStateChange(listener: (snapshot: LiveSessionSnapshot) => void): () => void
+  pause(): boolean
+  nextStep(): boolean
+  playRest(): boolean
   takeOver(): boolean
   stop(): Promise<void>
   waitUntilReady(): Promise<LiveSessionSnapshot>
   waitUntilClosed(): Promise<LiveSessionSnapshot>
 }
 
-export interface LiveSessionManagerOptions<
-  THandles = Record<string, unknown>,
-> {
+export interface LiveSessionManagerOptions<THandles = Record<string, unknown>> {
   readonly stack: StackDefinition<THandles>
   readonly stateDir?: string
   readonly sweepOnStart?: boolean
@@ -167,6 +173,7 @@ export interface OpenStepReplaySessionParams<
   readonly checkpointId?: string
   readonly runId?: string
   readonly slowMoMs?: number
+  readonly manual?: boolean
   readonly headless?: boolean
   readonly overlay?: boolean
   readonly contextOptions?: BrowserContextOptions
@@ -182,6 +189,9 @@ export interface LiveSessionManager<THandles = Record<string, unknown>> {
   ): Promise<LiveSession<THandles>>
   listSessions(): LiveSessionSnapshot[]
   getSession(sessionId: string): LiveSession<THandles> | undefined
+  pause(sessionId: string): boolean
+  nextStep(sessionId: string): boolean
+  playRest(sessionId: string): boolean
   takeOver(sessionId: string): boolean
   stop(sessionId: string): Promise<void>
   stopAll(): Promise<void>
@@ -196,5 +206,6 @@ export interface ParsedReplayArgs {
   readonly checkpointId?: string
   readonly runId?: string
   readonly slowMoMs?: number
+  readonly manual?: boolean
   readonly stateDir?: string
 }

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
-
 import { DEFAULT_STATE_DIR_NAME } from '#/fork/constants'
 import { createForkManager } from '#/fork/manager'
+
 import { openLiveSession, replayNodeFromParent } from './session'
 import type {
   LiveSession,
@@ -50,7 +50,9 @@ export async function createLiveSessionManager<
     }
   }
 
-  const trackSession = (session: LiveSession<THandles>): LiveSession<THandles> => {
+  const trackSession = (
+    session: LiveSession<THandles>,
+  ): LiveSession<THandles> => {
     sessions.set(session.sessionId, session)
     const unsubscribe = session.onStateChange((snapshot) => {
       if (snapshot.status === 'stopped') {
@@ -118,7 +120,9 @@ export async function createLiveSessionManager<
             : {}),
           ...(params.nodeId !== undefined ? { nodeId: params.nodeId } : {}),
           ...(params.runId !== undefined ? { runId: params.runId } : {}),
-          ...(params.slowMoMs !== undefined ? { slowMoMs: params.slowMoMs } : {}),
+          ...(params.slowMoMs !== undefined
+            ? { slowMoMs: params.slowMoMs }
+            : {}),
           ...(headless !== undefined ? { headless } : {}),
           ...(contextOptions ? { contextOptions } : {}),
         }),
@@ -146,6 +150,7 @@ export async function createLiveSessionManager<
             : {}),
           ...(params.runId !== undefined ? { runId: params.runId } : {}),
           ...(slowMoMs !== undefined ? { slowMoMs } : {}),
+          ...(params.manual !== undefined ? { manual: params.manual } : {}),
           ...(headless !== undefined ? { headless } : {}),
           ...(overlay !== undefined ? { overlay } : {}),
           ...(contextOptions ? { contextOptions } : {}),
@@ -156,6 +161,9 @@ export async function createLiveSessionManager<
 
     listSessions: snapshotList,
     getSession: (sessionId) => sessions.get(sessionId),
+    pause: (sessionId) => sessions.get(sessionId)?.pause() ?? false,
+    nextStep: (sessionId) => sessions.get(sessionId)?.nextStep() ?? false,
+    playRest: (sessionId) => sessions.get(sessionId)?.playRest() ?? false,
     takeOver: (sessionId) => sessions.get(sessionId)?.takeOver() ?? false,
     async stop(sessionId: string): Promise<void> {
       const session = sessions.get(sessionId)

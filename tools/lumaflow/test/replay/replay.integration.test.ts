@@ -1,11 +1,5 @@
 import { spawn } from 'node:child_process'
-import {
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -260,11 +254,7 @@ describe('live replay engine Postgres and Chromium integration', () => {
                   branch.handles.dbUrl,
                   "insert into items (label) values ('parent-row')",
                 )
-                await writeFile(
-                  branch.handles.stateFile,
-                  'parent-disk',
-                  'utf8',
-                )
+                await writeFile(branch.handles.stateFile, 'parent-disk', 'utf8')
                 await page.goto(`${branch.handles.portalUrl}/setup`)
                 await page.waitForSelector('h1')
                 await page.evaluate(async () => {
@@ -487,6 +477,47 @@ describe('live replay engine Postgres and Chromium integration', () => {
     const closedFromWindow = await stepSession.waitUntilClosed()
     expect(closedFromWindow.status).toBe('stopped')
 
+    // Scenario 2b: Manual step-through pauses between named steps with isolated HUD and completes via playRest().
+    liveRunMode = false
+    executedChildSteps.length = 0
+    const manualSpy = createSpyBrowserAdapter()
+    const manualSession = await replayNodeFromParent({
+      tree,
+      nodeId: 'child',
+      checkpointId: parentCheckpointId,
+      stateDir,
+      slowMoMs: 0,
+      manual: true,
+      dbPrefix: testPrefix,
+      browserAdapter: manualSpy.adapter,
+    })
+
+    const manualHandle = manualSpy.handles[0]!
+    expect(manualSession.getState().status).toBe('paused')
+    expect(manualSession.getState().nextStep).toBe('first replay step')
+    await expect
+      .poll(() =>
+        manualHandle.page.locator('[data-lumaflow-replay-hud]').count(),
+      )
+      .toBe(1)
+    // Closed-shadow HUD buttons must stay invisible to app role queries while paused.
+    expect(await manualHandle.page.getByRole('button').count()).toBe(1)
+    expect(executedChildSteps).toEqual([])
+
+    expect(manualSession.nextStep()).toBe(true)
+    await expect.poll(() => manualSession.getState().status).toBe('paused')
+    expect(manualSession.getState().nextStep).toBe('second replay step')
+    expect(executedChildSteps).toEqual(['first'])
+
+    expect(manualSession.playRest()).toBe(true)
+    const manualReady = await manualSession.waitUntilReady()
+    expect(manualReady.status).toBe('ready')
+    expect(executedChildSteps).toEqual(['first', 'second', 'third'])
+    expect(
+      await manualHandle.page.locator('[data-lumaflow-replay-hud]').count(),
+    ).toBe(0)
+    await manualSession.stop()
+
     // Scenario 3: Step failure keeps browser and branch open in error state until stop().
     const errorSpy = createSpyBrowserAdapter()
     const errorSession = await replayNodeFromParent({
@@ -502,7 +533,9 @@ describe('live replay engine Postgres and Chromium integration', () => {
     expect(errReady.status).toBe('error')
     expect(errReady.error).toContain('intentional replay failure')
     expect(
-      await errorSpy.handles[0]!.page.locator('[data-lumaflow-replay-hud]').count(),
+      await errorSpy.handles[0]!.page.locator(
+        '[data-lumaflow-replay-hud]',
+      ).count(),
     ).toBe(0)
     expect(
       await queryRows<{ label: string }>(
@@ -865,9 +898,9 @@ export default defineFlowTree({
     expect(cspHudCountDuringStep).toBe(1)
     expect(cspErrors).toEqual([])
     expect(
-      await cspSpy.handles[0]!.page
-        .locator('[data-lumaflow-replay-hud]')
-        .count(),
+      await cspSpy.handles[0]!.page.locator(
+        '[data-lumaflow-replay-hud]',
+      ).count(),
     ).toBe(0)
     await cspSession.stop()
     expect(await readdir(leasesDir(stateDir))).toEqual([])

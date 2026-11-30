@@ -19,8 +19,8 @@ import {
   type ReplayBrowserLaunchOptions,
   type StepHudState,
 } from '#/index'
-import { writeLatestRunPointer, writeRunManifest } from '#/runner/artifacts'
 import { buildStepHudInitScript, buildStepHudSyncScript } from '#/replay/hud'
+import { writeLatestRunPointer, writeRunManifest } from '#/runner/artifacts'
 import type { RunManifest } from '#/runner/types'
 import type { BrowserContext, Page } from 'playwright'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -79,7 +79,8 @@ function createMockHarness(options?: {
   readonly snapshot?: LoadedCheckpoint['browserState']
 }): MockHarness {
   const events: string[] = []
-  const createdManagerOptions: ForkManagerOptions<{ readonly tag: string }>[] = []
+  const createdManagerOptions: ForkManagerOptions<{ readonly tag: string }>[] =
+    []
   const forkCalls: Array<{ id: string; leaseParent?: boolean }> = []
   const launchCalls: ReplayBrowserLaunchOptions[] = []
   const hudUpdates: StepHudState[] = []
@@ -109,7 +110,10 @@ function createMockHarness(options?: {
       }
     },
     async fork(id, forkOpts) {
-      forkCalls.push({ id, ...(forkOpts?.leaseParent ? { leaseParent: true } : {}) })
+      forkCalls.push({
+        id,
+        ...(forkOpts?.leaseParent ? { leaseParent: true } : {}),
+      })
       events.push(`fork:${id}`)
       if (options?.forkError) throw options.forkError
       branchSeq += 1
@@ -521,7 +525,10 @@ describe('live replay sessions', () => {
     const initScript = buildStepHudInitScript()
     const syncScript = buildStepHudSyncScript({
       active: true,
+      phase: 'paused',
       stepName: 'step "quoted"',
+      stepIndex: 1,
+      totalSteps: 3,
       seq: 1,
     })
 
@@ -568,5 +575,162 @@ describe('live replay sessions', () => {
     await session.stop()
     const closed = await session.waitUntilClosed()
     expect(closed.status).toBe('stopped')
+  })
+
+  it('supports manual step-through with nextStep, playRest, mid-replay pause, takeOver while paused, and stop while paused', async () => {
+    const stateDir = makeTempDir()
+    const harness = createMockHarness()
+    const executed: string[] = []
+    const step2Entered = createDeferred()
+    const releaseStep2 = createDeferred()
+
+    const tree = defineFlowTree({
+      stack: dummyStack,
+      flows: [
+        {
+          id: 'manual-node',
+          steps: [
+            {
+              name: 'first',
+              run() {
+                executed.push('first')
+              },
+            },
+            {
+              name: 'second',
+              async run() {
+                executed.push('second')
+                step2Entered.resolve()
+                await releaseStep2.promise
+              },
+            },
+            {
+              name: 'third',
+              run() {
+                executed.push('third')
+              },
+            },
+          ],
+        },
+      ],
+    })
+
+    const session = await replayNodeFromParent({
+      tree,
+      nodeId: 'manual-node',
+      checkpointId: 'cp-parent',
+      slowMoMs: 0,
+      manual: true,
+      stateDir,
+      forkManager: harness.manager,
+      browserAdapter: harness.browserAdapter,
+    })
+
+    expect(session.getState().status).toBe('paused')
+    expect(session.getState().nextStep).toBe('first')
+    expect(session.pause()).toBe(false)
+    expect(executed).toEqual([])
+
+    // Advance step 1 manually, then confirm it pauses before step 2.
+    expect(session.nextStep()).toBe(true)
+    expect(session.nextStep()).toBe(false)
+    await expect.poll(() => session.getState().status).toBe('paused')
+    expect(executed).toEqual(['first'])
+    expect(session.getState().nextStep).toBe('second')
+    expect(harness.hudUpdates.at(-1)?.phase).toBe('paused')
+
+    // Advance step 2 manually, then resume auto playback while step 2 is running.
+    expect(session.nextStep()).toBe(true)
+    await step2Entered.promise
+    expect(session.getState().status).toBe('stepping')
+    expect(session.getState().pausePending).toBe(true)
+    expect(session.playRest()).toBe(true)
+    expect(session.getState().pausePending).toBe(false)
+    releaseStep2.resolve()
+
+    const ready = await session.waitUntilReady()
+    expect(ready.status).toBe('ready')
+    expect(ready.nextStep).toBeNull()
+    expect(executed).toEqual(['first', 'second', 'third'])
+    await session.stop()
+
+    // Auto replay: pause mid-step 1, pause before step 2, then take over while paused.
+    const harness2 = createMockHarness()
+    const autoStep1Entered = createDeferred()
+    const autoReleaseStep1 = createDeferred()
+    const autoExecuted: string[] = []
+    const autoTree = defineFlowTree({
+      stack: dummyStack,
+      flows: [
+        {
+          id: 'auto-pause-node',
+          steps: [
+            {
+              name: 's1',
+              async run() {
+                autoExecuted.push('s1')
+                autoStep1Entered.resolve()
+                await autoReleaseStep1.promise
+              },
+            },
+            {
+              name: 's2',
+              run() {
+                autoExecuted.push('s2')
+              },
+            },
+          ],
+        },
+      ],
+    })
+
+    const autoSession = await replayNodeFromParent({
+      tree: autoTree,
+      nodeId: 'auto-pause-node',
+      checkpointId: 'cp-parent',
+      slowMoMs: 0,
+      stateDir,
+      forkManager: harness2.manager,
+      browserAdapter: harness2.browserAdapter,
+    })
+
+    await autoStep1Entered.promise
+    expect(autoSession.pause()).toBe(true)
+    expect(autoSession.pause()).toBe(false)
+    expect(autoSession.getState().pausePending).toBe(true)
+    autoReleaseStep1.resolve()
+
+    await expect.poll(() => autoSession.getState().status).toBe('paused')
+    expect(autoSession.getState().nextStep).toBe('s2')
+    expect(autoExecuted).toEqual(['s1'])
+
+    // Take over while paused immediately marks remaining steps skipped and hands over.
+    expect(autoSession.takeOver()).toBe(true)
+    const handedOver = await autoSession.waitUntilReady()
+    expect(handedOver.status).toBe('handed-over')
+    expect(handedOver.nextStep).toBeNull()
+    expect(handedOver.completedSteps.map((s) => [s.name, s.status])).toEqual([
+      ['s1', 'passed'],
+      ['s2', 'skipped'],
+    ])
+    await autoSession.stop()
+
+    // Stop while paused cleanly releases the gate and tears down.
+    const harness3 = createMockHarness()
+    const stopPausedSession = await replayNodeFromParent({
+      tree: autoTree,
+      nodeId: 'auto-pause-node',
+      checkpointId: 'cp-parent',
+      slowMoMs: 0,
+      manual: true,
+      stateDir,
+      forkManager: harness3.manager,
+      browserAdapter: harness3.browserAdapter,
+    })
+    expect(stopPausedSession.getState().status).toBe('paused')
+    await stopPausedSession.stop()
+    const stopped = await stopPausedSession.waitUntilClosed()
+    expect(stopped.status).toBe('stopped')
+    expect(harness3.closeCount()).toBe(1)
   })
 })

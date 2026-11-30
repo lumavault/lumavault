@@ -135,18 +135,32 @@ describe('live session manager', () => {
     const s1 = await manager.openJumpSession({ checkpointId: 'cp-1' })
     const tree = defineFlowTree({
       stack: dummyStack,
-      flows: [{ id: 'node-a', steps: [{ name: 's1', run() {} }] }],
+      flows: [
+        {
+          id: 'node-a',
+          steps: [
+            { name: 's1', run() {} },
+            { name: 's2', run() {} },
+          ],
+        },
+      ],
     })
     const s2 = await manager.openStepReplaySession({
       tree,
       nodeId: 'node-a',
       checkpointId: 'cp-root',
       slowMoMs: 0,
+      manual: true,
     })
 
     expect(createdOptions).toHaveLength(1)
     expect(manager.listSessions()).toHaveLength(2)
     expect(manager.getSession(s1.sessionId)).toBe(s1)
+    expect(s2.getState().status).toBe('paused')
+    expect(manager.nextStep(s2.sessionId)).toBe(true)
+    await expect.poll(() => s2.getState().status).toBe('paused')
+    expect(s2.getState().nextStep).toBe('s2')
+    expect(manager.playRest(s2.sessionId)).toBe(true)
 
     // Closing session 1 via user window close tears down its branch without closing ForkManager.
     userClosers[0]?.()

@@ -1,11 +1,11 @@
 import { resolve } from 'node:path'
-
 import { assertCheckpointId } from '#/fork/checkpoint'
 import { DEFAULT_STATE_DIR_NAME } from '#/fork/constants'
 import { assertRunId } from '#/runner/artifacts'
 import type { CliIo } from '#/runner/cli'
 import { assertNodeId } from '#/runner/graph'
 import type { FlowTree } from '#/runner/types'
+
 import { REPLAY_MODES } from './constants'
 import { openLiveSession, replayNodeFromParent } from './session'
 import type {
@@ -18,13 +18,10 @@ import type {
 } from './types'
 
 export const REPLAY_USAGE =
-  'usage: lumaflow replay <entry-file> [nodeId] [--mode jump|step] [--checkpoint <id>] [--run <runId>] [--slow-mo <ms>] [--state-dir <dir>]'
+  'usage: lumaflow replay <entry-file> [nodeId] [--mode jump|step] [--checkpoint <id>] [--run <runId>] [--slow-mo <ms>] [--manual] [--state-dir <dir>]'
 
 export interface ReplayCliOptions {
-  readonly loadFlowTree?: (
-    entryPath: string,
-    cwd?: string,
-  ) => Promise<FlowTree>
+  readonly loadFlowTree?: (entryPath: string, cwd?: string) => Promise<FlowTree>
   readonly openLiveSession?: (
     options: OpenLiveSessionOptions,
   ) => Promise<LiveSession>
@@ -66,6 +63,7 @@ export function parseReplayArgs(args: readonly string[]): ParsedReplayArgs {
   let checkpointId: string | undefined
   let runId: string | undefined
   let slowMoMs: number | undefined
+  let manual: boolean | undefined
   let stateDir: string | undefined
 
   for (let i = 0; i < args.length; i++) {
@@ -92,9 +90,7 @@ export function parseReplayArgs(args: readonly string[]): ParsedReplayArgs {
       const parsed = readFlagValue(args, i, flag, inlineValue)
       i = parsed.nextIndex
       if (!isReplayMode(parsed.value)) {
-        throw new Error(
-          `--mode must be jump or step, got ${parsed.value}`,
-        )
+        throw new Error(`--mode must be jump or step, got ${parsed.value}`)
       }
       mode = parsed.value
       continue
@@ -128,6 +124,14 @@ export function parseReplayArgs(args: readonly string[]): ParsedReplayArgs {
       continue
     }
 
+    if (flag === '--manual') {
+      if (inlineValue !== undefined) {
+        throw new Error('--manual does not take a value')
+      }
+      manual = true
+      continue
+    }
+
     if (flag === '--state-dir') {
       const parsed = readFlagValue(args, i, flag, inlineValue)
       i = parsed.nextIndex
@@ -146,14 +150,16 @@ export function parseReplayArgs(args: readonly string[]): ParsedReplayArgs {
     assertNodeId(target)
   }
 
+  if (manual && mode !== 'step') {
+    throw new Error('--manual requires --mode step')
+  }
+
   if (mode === 'step' && !target) {
     throw new Error(`${REPLAY_USAGE} (step mode requires <nodeId>)`)
   }
 
   if (mode === 'jump' && !target && !checkpointId) {
-    throw new Error(
-      `${REPLAY_USAGE} (provide <nodeId> or --checkpoint <id>)`,
-    )
+    throw new Error(`${REPLAY_USAGE} (provide <nodeId> or --checkpoint <id>)`)
   }
 
   return {
@@ -163,6 +169,7 @@ export function parseReplayArgs(args: readonly string[]): ParsedReplayArgs {
     ...(checkpointId !== undefined ? { checkpointId } : {}),
     ...(runId !== undefined ? { runId } : {}),
     ...(slowMoMs !== undefined ? { slowMoMs } : {}),
+    ...(manual !== undefined ? { manual } : {}),
     ...(stateDir !== undefined ? { stateDir } : {}),
   }
 }
@@ -199,6 +206,7 @@ export async function runReplayCommand(
   const stateDir = resolve(cwd, parsed.stateDir ?? DEFAULT_STATE_DIR_NAME)
   let hadError = false
   let lastLoggedStep = ''
+  let lastLoggedPaused = ''
   let lastLoggedStatus = ''
 
   const onStateChange = (snapshot: LiveSessionSnapshot) => {
@@ -208,6 +216,15 @@ export async function runReplayCommand(
     if (snapshot.currentStep && snapshot.currentStep !== lastLoggedStep) {
       lastLoggedStep = snapshot.currentStep
       io.stdout(`  STEP  ${snapshot.currentStep}`)
+    }
+    if (snapshot.status === 'paused' && snapshot.nextStep) {
+      const pausedKey = `${snapshot.completedSteps.length}:${snapshot.nextStep}`
+      if (pausedKey !== lastLoggedPaused) {
+        lastLoggedPaused = pausedKey
+        io.stdout(
+          `  WAIT  ${snapshot.nextStep} (${snapshot.completedSteps.length + 1}/${snapshot.totalSteps})`,
+        )
+      }
     }
     if (snapshot.status !== lastLoggedStatus) {
       lastLoggedStatus = snapshot.status
@@ -250,6 +267,7 @@ export async function runReplayCommand(
             ...(parsed.slowMoMs !== undefined
               ? { slowMoMs: parsed.slowMoMs }
               : {}),
+            ...(parsed.manual !== undefined ? { manual: parsed.manual } : {}),
             onStateChange,
           })
 
@@ -259,7 +277,7 @@ export async function runReplayCommand(
     )
     if (initial.mode === 'step') {
       io.stdout(
-        "Press 't' or Enter to take over between steps; 'q' or Ctrl+C to stop.",
+        "Controls: 'n' next step, 'p' pause, 'r' play rest, 't' take over, 'q' or Ctrl+C to stop.",
       )
     } else {
       io.stdout("Press 'q' or Ctrl+C, or close the browser window, to stop.")
@@ -283,11 +301,21 @@ export async function runReplayCommand(
           void session.stop().catch(() => {})
           return
         }
-        if (
-          parsed.mode === 'step' &&
-          (normalized === 't' || (normalized === '' && /[\r\n]/.test(text)))
-        ) {
+        if (parsed.mode !== 'step') return
+        if (normalized === 'n') {
+          session.nextStep()
+        } else if (normalized === 'p') {
+          session.pause()
+        } else if (normalized === 'r') {
+          session.playRest()
+        } else if (normalized === 't') {
           session.takeOver()
+        } else if (normalized === '' && /[\r\n]/.test(text)) {
+          if (session.getState().status === 'paused') {
+            session.nextStep()
+          } else {
+            session.takeOver()
+          }
         }
       }
       stdin.on('data', onStdinData)

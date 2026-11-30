@@ -6,7 +6,14 @@ import type {
   StepContext,
   StepRunResult,
 } from '#/runner/types'
-import type { LiveBrowserHandle, LiveSessionSnapshot } from './types'
+
+import type {
+  LiveBrowserHandle,
+  LiveSessionSnapshot,
+  StepHudPhase,
+} from './types'
+
+export type StepGateDecision = 'step' | 'play' | 'take-over' | 'stop'
 
 export function formatReplayError(err: unknown): string {
   if (err instanceof AggregateError) {
@@ -28,8 +35,15 @@ export function safePageUrl(browserHandle: LiveBrowserHandle): string | null {
 }
 
 export interface StepLoopController<THandles> {
+  getState(): LiveSessionSnapshot
   isStopRequested(): boolean
   isTakeOverRequested(): boolean
+  isPaused(): boolean
+  enterPauseGate(
+    stepName: string,
+    currentUrl: string | null,
+  ): Promise<StepGateDecision>
+  setPausePendingListener(listener?: (pausePending: boolean) => void): void
   setLazyAuthenticator(handle: VirtualAuthenticatorHandle): void
   updateState(patch: Partial<LiveSessionSnapshot>): LiveSessionSnapshot
   markReady(): void
@@ -41,6 +55,9 @@ export async function runStepsLoop<THandles>(params: {
   readonly browserHandle: LiveBrowserHandle
   readonly overlayEnabled: boolean
   readonly controller: StepLoopController<THandles>
+  readonly onPauseFromHud: () => void
+  readonly onNextStepFromHud: () => void
+  readonly onPlayRestFromHud: () => void
   readonly onTakeOverFromHud: () => void
   readonly onCapture?: (capture: CaptureArtifacts) => void
 }): Promise<void> {
@@ -49,6 +66,8 @@ export async function runStepsLoop<THandles>(params: {
   let captureIndex = 0
   let authenticator = browserHandle.authenticator
   let authenticatorPromise: Promise<VirtualAuthenticatorHandle> | undefined
+  let activeStep: { readonly name: string; readonly index: number } | null =
+    null
 
   const stepCtx: StepContext<THandles> = {
     page: browserHandle.page,
@@ -91,6 +110,27 @@ export async function runStepsLoop<THandles>(params: {
     },
   }
 
+  const pushHud = async (
+    phase: StepHudPhase,
+    stepName: string,
+    stepIndex: number,
+  ) => {
+    if (!params.overlayEnabled) return
+    await browserHandle
+      .setStepHud({
+        active: true,
+        phase,
+        stepName,
+        stepIndex,
+        totalSteps: node.steps.length,
+        onPause: params.onPauseFromHud,
+        onNextStep: params.onNextStepFromHud,
+        onPlayRest: params.onPlayRestFromHud,
+        onTakeOver: params.onTakeOverFromHud,
+      })
+      .catch(() => {})
+  }
+
   const clearHud = async () => {
     if (!params.overlayEnabled) return
     await browserHandle
@@ -98,7 +138,18 @@ export async function runStepsLoop<THandles>(params: {
       .catch(() => {})
   }
 
+  controller.setPausePendingListener((pausePending) => {
+    if (!activeStep || !params.overlayEnabled) return
+    if (controller.isStopRequested() || controller.isTakeOverRequested()) return
+    const phase: StepHudPhase =
+      pausePending && activeStep.index < node.steps.length
+        ? 'pausing'
+        : 'stepping'
+    void pushHud(phase, activeStep.name, activeStep.index)
+  })
+
   const handOverRemaining = async (fromIndex: number) => {
+    controller.setPausePendingListener(undefined)
     for (let j = fromIndex; j < node.steps.length; j++) {
       const rem = node.steps[j]
       if (!rem) continue
@@ -109,103 +160,143 @@ export async function runStepsLoop<THandles>(params: {
     controller.updateState({
       status: 'handed-over',
       currentStep: null,
+      nextStep: null,
+      pausePending: false,
       completedSteps: [...completedSteps],
       currentUrl: safePageUrl(browserHandle),
     })
     controller.markReady()
   }
 
-  for (let i = 0; i < node.steps.length; i++) {
-    if (controller.isStopRequested()) return
-    if (controller.isTakeOverRequested()) {
-      await handOverRemaining(i)
-      return
-    }
-
-    const step = node.steps[i]
-    if (!step) continue
-
-    controller.updateState({
-      status: 'stepping',
-      currentStep: step.name,
-      currentUrl: safePageUrl(browserHandle),
-    })
-
-    if (params.overlayEnabled) {
-      await browserHandle
-        .setStepHud({
-          active: true,
-          stepName: step.name,
-          onTakeOver: params.onTakeOverFromHud,
-        })
-        .catch(() => {})
-    }
-
-    if (controller.isStopRequested()) return
-    if (controller.isTakeOverRequested()) {
-      await handOverRemaining(i)
-      return
-    }
-
-    const stepStart = performance.now()
-    try {
-      await step.run(stepCtx)
-    } catch (err) {
+  try {
+    for (let i = 0; i < node.steps.length; i++) {
       if (controller.isStopRequested()) return
-      const errorMessage = formatReplayError(err)
-      completedSteps.push({
-        name: step.name,
-        status: 'failed',
-        durationMs: Math.max(0, Math.round(performance.now() - stepStart)),
-        error: errorMessage,
-      })
-      for (let j = i + 1; j < node.steps.length; j++) {
-        const rem = node.steps[j]
-        if (!rem) continue
-        completedSteps.push({
-          name: rem.name,
-          status: 'skipped',
-          durationMs: 0,
+      if (controller.isTakeOverRequested()) {
+        await handOverRemaining(i)
+        return
+      }
+
+      const step = node.steps[i]
+      if (!step) continue
+
+      if (controller.isPaused()) {
+        const gatePromise = controller.enterPauseGate(
+          step.name,
+          safePageUrl(browserHandle),
+        )
+        let gateSettled = false
+        void gatePromise.then(() => {
+          gateSettled = true
+        })
+        if (!gateSettled) {
+          await pushHud('paused', step.name, i + 1)
+        }
+        const decision = await gatePromise
+        if (decision === 'stop' || controller.isStopRequested()) return
+        if (decision === 'take-over' || controller.isTakeOverRequested()) {
+          await handOverRemaining(i)
+          return
+        }
+      }
+
+      const hasMoreSteps = i < node.steps.length - 1
+      const pausePending = controller.isPaused() && hasMoreSteps
+      const stepUrl = safePageUrl(browserHandle)
+      const current = controller.getState()
+      if (
+        current.status !== 'stepping' ||
+        current.currentStep !== step.name ||
+        current.nextStep !== null ||
+        current.pausePending !== pausePending ||
+        current.currentUrl !== stepUrl
+      ) {
+        controller.updateState({
+          status: 'stepping',
+          currentStep: step.name,
+          nextStep: null,
+          pausePending,
+          currentUrl: stepUrl,
         })
       }
-      await clearHud()
+
+      activeStep = { name: step.name, index: i + 1 }
+      await pushHud(pausePending ? 'pausing' : 'stepping', step.name, i + 1)
+
       if (controller.isStopRequested()) return
-      // Keep the browser and branch open in error state so the developer can inspect DevTools.
+      if (controller.isTakeOverRequested()) {
+        await handOverRemaining(i)
+        return
+      }
+
+      const stepStart = performance.now()
+      try {
+        await step.run(stepCtx)
+      } catch (err) {
+        activeStep = null
+        if (controller.isStopRequested()) return
+        const errorMessage = formatReplayError(err)
+        completedSteps.push({
+          name: step.name,
+          status: 'failed',
+          durationMs: Math.max(0, Math.round(performance.now() - stepStart)),
+          error: errorMessage,
+        })
+        for (let j = i + 1; j < node.steps.length; j++) {
+          const rem = node.steps[j]
+          if (!rem) continue
+          completedSteps.push({
+            name: rem.name,
+            status: 'skipped',
+            durationMs: 0,
+          })
+        }
+        await clearHud()
+        if (controller.isStopRequested()) return
+        // Keep the browser and branch open in error state so the developer can inspect DevTools.
+        controller.updateState({
+          status: 'error',
+          currentStep: null,
+          nextStep: null,
+          pausePending: false,
+          completedSteps: [...completedSteps],
+          currentUrl: safePageUrl(browserHandle),
+          error: errorMessage,
+        })
+        controller.markReady()
+        return
+      } finally {
+        activeStep = null
+      }
+
+      if (controller.isStopRequested()) return
+      completedSteps.push({
+        name: step.name,
+        status: 'passed',
+        durationMs: Math.max(0, Math.round(performance.now() - stepStart)),
+      })
       controller.updateState({
-        status: 'error',
-        currentStep: null,
         completedSteps: [...completedSteps],
         currentUrl: safePageUrl(browserHandle),
-        error: errorMessage,
       })
-      controller.markReady()
-      return
+
+      if (controller.isTakeOverRequested()) {
+        await handOverRemaining(i + 1)
+        return
+      }
     }
 
+    await clearHud()
     if (controller.isStopRequested()) return
-    completedSteps.push({
-      name: step.name,
-      status: 'passed',
-      durationMs: Math.max(0, Math.round(performance.now() - stepStart)),
-    })
     controller.updateState({
+      status: 'ready',
+      currentStep: null,
+      nextStep: null,
+      pausePending: false,
       completedSteps: [...completedSteps],
       currentUrl: safePageUrl(browserHandle),
     })
-
-    if (controller.isTakeOverRequested()) {
-      await handOverRemaining(i + 1)
-      return
-    }
+    controller.markReady()
+  } finally {
+    controller.setPausePendingListener(undefined)
   }
-
-  await clearHud()
-  if (controller.isStopRequested()) return
-  controller.updateState({
-    status: 'ready',
-    currentStep: null,
-    completedSteps: [...completedSteps],
-    currentUrl: safePageUrl(browserHandle),
-  })
-  controller.markReady()
 }
