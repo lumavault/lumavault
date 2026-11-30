@@ -9,12 +9,12 @@ import {
   useRefreshViewer,
   useSignOut,
 } from '@lumavault/ui/auth'
-import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
+import { RoleBadge } from '@lumavault/ui/components/ui/custom/role-badge'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { roleLabel, useViewer } from '@lumavault/ui/household'
+import { useViewer } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { Link, useRouter } from '@tanstack/react-router'
 import { AuthCard } from '#/components/auth/auth-card'
@@ -242,7 +242,7 @@ export function InviteRedemption({
   return (
     <AuthCard
       title={title}
-      headerAction={<Badge variant="secondary">{roleLabel(invite.role)}</Badge>}
+      headerAction={<RoleBadge role={invite.role} />}
       description={
         <>
           {invite.inviterName

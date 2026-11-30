@@ -4,7 +4,6 @@ import {
   Role,
   type Member,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
@@ -14,6 +13,7 @@ import {
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
+import { RoleBadge } from '@lumavault/ui/components/ui/custom/role-badge'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import {
   Select,
@@ -134,7 +134,7 @@ export function HouseholdMembersCard() {
                 {pendingCount > 0 ? ` (${pendingCount} pending)` : ''}
               </CardDescription>
             </div>
-            <Badge variant="outline">{roleLabel(viewer.role)}</Badge>
+            <RoleBadge role={viewer.role} />
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -217,9 +217,7 @@ export function HouseholdMembersCard() {
                             </SelectContent>
                           </Select>
                         ) : (
-                          <Badge variant={isOwner ? 'default' : 'secondary'}>
-                            {roleLabel(member.role)}
-                          </Badge>
+                          <RoleBadge role={member.role} />
                         )}
                       </TableCell>
                       <TableCell className="text-muted-foreground">

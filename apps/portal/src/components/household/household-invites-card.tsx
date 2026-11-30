@@ -11,6 +11,7 @@ import {
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { CopyLinkAlert } from '@lumavault/ui/components/ui/custom/copy-link-alert'
+import { RoleBadge } from '@lumavault/ui/components/ui/custom/role-badge'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import {
@@ -22,7 +23,7 @@ import {
   TableRow,
 } from '@lumavault/ui/components/ui/table'
 import { useAppForm } from '@lumavault/ui/form'
-import { ASSIGNABLE_ROLE_ITEMS, roleLabel } from '@lumavault/ui/household'
+import { ASSIGNABLE_ROLE_ITEMS } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { formatDate, rpcErrorMessage } from '#/lib/format'
 import { AlertCircleIcon, MailPlusIcon, XIcon } from 'lucide-react'
@@ -200,9 +201,7 @@ export function HouseholdInvitesCard() {
                       {invite.email}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="secondary">
-                        {roleLabel(invite.role)}
-                      </Badge>
+                      <RoleBadge role={invite.role} />
                     </TableCell>
                     <TableCell className="text-muted-foreground">
                       {formatDate(invite.expiresAt)}

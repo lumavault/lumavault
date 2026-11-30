@@ -7,7 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
-import { roleLabel } from '@lumavault/ui/household'
+import { RoleBadge } from '@lumavault/ui/components/ui/custom/role-badge'
 
 export interface ProfileCardProps {
   name?: string
@@ -47,9 +47,7 @@ export function ProfileCard({
             <span className="font-medium">
               {householdName ?? 'No household'}
             </span>
-            {householdName ? (
-              <Badge variant="secondary">{roleLabel(role)}</Badge>
-            ) : null}
+            {householdName ? <RoleBadge role={role} /> : null}
             {isSuperAdmin ? <Badge>Super-Admin</Badge> : null}
           </div>
         </div>
