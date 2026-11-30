@@ -82,6 +82,48 @@ export { defineFlow, defineFlowTree } from './runner/define'
 export { runFlowTree } from './runner/execute'
 export { assertNodeId, buildFlowGraph } from './runner/graph'
 export { createPlaywrightBrowserAdapter } from './runner/node'
+export {
+  createLiveBrowserAdapter,
+  resolveHeadlessOption,
+} from './replay/browser'
+export {
+  parseReplayArgs,
+  REPLAY_USAGE,
+  runReplayCommand,
+} from './replay/cli'
+export type { ReplayCliOptions } from './replay/cli'
+export {
+  DEFAULT_REPLAY_SLOW_MO_MS,
+  REPLAY_MODES,
+} from './replay/constants'
+export { createLiveSessionManager } from './replay/manager'
+export {
+  resolveInitialNavigationUrl,
+  resolveJumpTarget,
+  resolveStepReplayTarget,
+} from './replay/resolve'
+export type {
+  ResolvedJumpTarget,
+  ResolvedStepReplayTarget,
+} from './replay/resolve'
+export { openLiveSession, replayNodeFromParent } from './replay/session'
+export type {
+  LiveBrowserHandle,
+  LiveSession,
+  LiveSessionManager,
+  LiveSessionManagerOptions,
+  LiveSessionSnapshot,
+  LiveSessionStatus,
+  OpenJumpSessionParams,
+  OpenLiveSessionOptions,
+  OpenStepReplaySessionParams,
+  ParsedReplayArgs,
+  ReplayBrowserAdapter,
+  ReplayBrowserLaunchOptions,
+  ReplayMode,
+  ReplayNodeFromParentOptions,
+  StepHudState,
+} from './replay/types'
 export type {
   BrowserSessionHandle,
   CaptureArtifacts,
