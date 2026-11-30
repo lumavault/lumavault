@@ -1,5 +1,10 @@
 import { artifactUrl } from '/api.js'
-import { createEl, formatDuration, statusBadge } from '/state.js'
+import {
+  createEl,
+  formatDuration,
+  REPLAY_SPEED_OPTIONS,
+  statusBadge,
+} from '/state.js'
 
 function buildScreenshotCard(label, runId, relPath, altText) {
   const figure = createEl('figure', { className: 'shot-card' })
@@ -30,8 +35,13 @@ function buildActionReasons(node, selectedCaptureSlug) {
     reasons.push(
       'Open live here is disabled on mid-flow captures because mid-flow captures do not create checkpoints. Switch to Node End to open live here.',
     )
-  } else if (!node.capabilities.canOpenLive && node.capabilities.openLiveDisabledReason) {
-    reasons.push(`Open live here disabled: ${node.capabilities.openLiveDisabledReason}.`)
+  } else if (
+    !node.capabilities.canOpenLive &&
+    node.capabilities.openLiveDisabledReason
+  ) {
+    reasons.push(
+      `Open live here disabled: ${node.capabilities.openLiveDisabledReason}.`,
+    )
   }
   if (
     !node.capabilities.canReplayFromParent &&
@@ -41,8 +51,13 @@ function buildActionReasons(node, selectedCaptureSlug) {
       `Replay from parent disabled: ${node.capabilities.replayFromParentDisabledReason}.`,
     )
   }
-  if (!node.capabilities.canShowTrace && node.capabilities.showTraceDisabledReason) {
-    reasons.push(`Open Trace disabled: ${node.capabilities.showTraceDisabledReason}.`)
+  if (
+    !node.capabilities.canShowTrace &&
+    node.capabilities.showTraceDisabledReason
+  ) {
+    reasons.push(
+      `Open Trace disabled: ${node.capabilities.showTraceDisabledReason}.`,
+    )
   }
   return reasons
 }
@@ -100,6 +115,40 @@ export function renderNodeDetail(container, state, handlers) {
   stepBtn.disabled = isBusy || !node.capabilities.canReplayFromParent
   stepBtn.addEventListener('click', () => handlers.onReplayFromParent(node.id))
 
+  const manualBtn = createEl('button', {
+    className: 'btn btn-secondary',
+    text: 'Step manually',
+    attrs: { type: 'button', 'data-action': 'step-manual' },
+  })
+  manualBtn.disabled = isBusy || !node.capabilities.canReplayFromParent
+  manualBtn.addEventListener('click', () => handlers.onStepManually(node.id))
+
+  const speedLabel = createEl('label', { className: 'speed-picker' })
+  speedLabel.append(createEl('span', { text: 'Speed' }))
+  const speedSelect = createEl('select', {
+    attrs: {
+      'aria-label': 'Replay step speed',
+      'data-control': 'replay-speed',
+    },
+  })
+  for (const option of REPLAY_SPEED_OPTIONS) {
+    speedSelect.append(
+      createEl('option', {
+        text: option.label,
+        attrs: { value: String(option.value) },
+      }),
+    )
+  }
+  speedSelect.value = String(state.replaySlowMoMs)
+  speedSelect.disabled = isBusy || !node.capabilities.canReplayFromParent
+  speedSelect.addEventListener('change', () => {
+    const parsed = Number(speedSelect.value)
+    if (Number.isInteger(parsed) && parsed >= 0) {
+      handlers.onChangeReplaySpeed(parsed)
+    }
+  })
+  speedLabel.append(speedSelect)
+
   const traceBtn = createEl('button', {
     className: 'btn btn-secondary',
     text: 'Open Trace',
@@ -108,7 +157,7 @@ export function renderNodeDetail(container, state, handlers) {
   traceBtn.disabled = isBusy || !node.capabilities.canShowTrace
   traceBtn.addEventListener('click', () => handlers.onOpenTrace(node.id))
 
-  actionBar.append(jumpBtn, stepBtn, traceBtn)
+  actionBar.append(jumpBtn, stepBtn, manualBtn, speedLabel, traceBtn)
   fragment.append(actionBar)
 
   const reasons = buildActionReasons(node, state.selectedCaptureSlug)
@@ -134,7 +183,9 @@ export function renderNodeDetail(container, state, handlers) {
   }
 
   const shotsSection = createEl('div', { className: 'detail-section' })
-  shotsSection.append(createEl('h3', { text: 'Screenshots & Mid-Flow Captures' }))
+  shotsSection.append(
+    createEl('h3', { text: 'Screenshots & Mid-Flow Captures' }),
+  )
 
   const switcher = createEl('div', {
     className: 'capture-switcher',
@@ -154,15 +205,18 @@ export function renderNodeDetail(container, state, handlers) {
       text: capture.label,
       attrs: { type: 'button', 'data-capture-slug': capture.slug },
     })
-    capBtn.addEventListener('click', () => handlers.onSelectCapture(capture.slug))
+    capBtn.addEventListener('click', () =>
+      handlers.onSelectCapture(capture.slug),
+    )
     switcher.append(capBtn)
   }
   shotsSection.append(switcher)
 
   const activeCapture =
     state.selectedCaptureSlug !== null
-      ? node.captures.find((item) => item.slug === state.selectedCaptureSlug) ??
-        null
+      ? (node.captures.find(
+          (item) => item.slug === state.selectedCaptureSlug,
+        ) ?? null)
       : null
 
   if (activeCapture) {
@@ -227,9 +281,7 @@ export function renderNodeDetail(container, state, handlers) {
       )
       li.append(row)
       if (step.error) {
-        li.append(
-          createEl('div', { className: 'error-box', text: step.error }),
-        )
+        li.append(createEl('div', { className: 'error-box', text: step.error }))
       }
       stepList.append(li)
     })

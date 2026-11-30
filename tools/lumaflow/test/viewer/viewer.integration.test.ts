@@ -102,13 +102,17 @@ function createZeroDbStack(): StackDefinition<{ readonly portalUrl: string }> {
 function createSpyAdapter(): {
   readonly adapter: ReplayBrowserAdapter
   readonly handles: LiveBrowserHandle[]
+  readonly launchSlowMos: Array<number | undefined>
 } {
   const inner = createLiveBrowserAdapter({ headless: true })
   const handles: LiveBrowserHandle[] = []
+  const launchSlowMos: Array<number | undefined> = []
   return {
     handles,
+    launchSlowMos,
     adapter: {
       async launchSession(opts) {
+        launchSlowMos.push(opts.slowMoMs)
         const handle = await inner.launchSession(opts)
         handles.push(handle)
         return handle
@@ -238,7 +242,9 @@ describe('contact-sheet viewer Chromium E2E integration', () => {
     const pageErrors: string[] = []
 
     try {
-      const uiPage = await uiBrowser.newPage()
+      const uiPage = await uiBrowser.newPage({
+        viewport: { width: 1280, height: 720 },
+      })
       uiPage.on('pageerror', (err) => pageErrors.push(err.message))
       await uiPage.goto(viewerServer.url)
 
@@ -246,6 +252,64 @@ describe('contact-sheet viewer Chromium E2E integration', () => {
       await uiPage.locator('#run-summary').getByText('2 passed').waitFor()
       await uiPage.locator('#run-summary').getByText('1 failed').waitFor()
       await uiPage.locator('#run-summary').getByText('1 skipped').waitFor()
+
+      // Verify independent 3-pane scroll styles on desktop viewports.
+      const scrollStyles = await uiPage.evaluate(() => {
+        const bodyStyle = getComputedStyle(document.body)
+        const treeStyle = getComputedStyle(
+          document.getElementById('flow-tree-list')!,
+        )
+        const detailStyle = getComputedStyle(
+          document.getElementById('node-detail-content')!,
+        )
+        const sessionsStyle = getComputedStyle(
+          document.getElementById('sessions-list')!,
+        )
+        return {
+          bodyOverflowY: bodyStyle.overflowY,
+          treeOverflowY: treeStyle.overflowY,
+          detailOverflowY: detailStyle.overflowY,
+          sessionsOverflowY: sessionsStyle.overflowY,
+        }
+      })
+      expect(scrollStyles).toEqual({
+        bodyOverflowY: 'hidden',
+        treeOverflowY: 'auto',
+        detailOverflowY: 'auto',
+        sessionsOverflowY: 'auto',
+      })
+
+      // Scrolling the left flow tree must not move the center detail pane or outer window.
+      await uiPage.setViewportSize({ width: 1280, height: 420 })
+      const scrollIsolation = await uiPage.evaluate(() => {
+        const tree = document.getElementById('flow-tree-list')!
+        const detail = document.getElementById('node-detail-content')!
+        tree.scrollTop = 120
+        return {
+          treeScrollable: tree.scrollHeight > tree.clientHeight,
+          treeScrollTop: tree.scrollTop,
+          detailScrollTop: detail.scrollTop,
+          windowScrollY: window.scrollY,
+        }
+      })
+      expect(scrollIsolation.treeScrollable).toBe(true)
+      expect(scrollIsolation.treeScrollTop).toBeGreaterThan(0)
+      expect(scrollIsolation.detailScrollTop).toBe(0)
+      expect(scrollIsolation.windowScrollY).toBe(0)
+
+      // Narrow viewports fall back to stacked single-page scrolling.
+      await uiPage.setViewportSize({ width: 900, height: 600 })
+      const narrowStyles = await uiPage.evaluate(() => ({
+        bodyOverflowY: getComputedStyle(document.body).overflowY,
+        treeOverflowY: getComputedStyle(
+          document.getElementById('flow-tree-list')!,
+        ).overflowY,
+      }))
+      expect(narrowStyles).toEqual({
+        bodyOverflowY: 'auto',
+        treeOverflowY: 'visible',
+      })
+      await uiPage.setViewportSize({ width: 1280, height: 720 })
 
       const parentCard = uiPage.locator('[data-node-id="parent"]')
       await parentCard.waitFor()
@@ -302,11 +366,16 @@ describe('contact-sheet viewer Chromium E2E integration', () => {
 
       // Replay child from parent -> stepping -> Take over via UI -> handed-over -> Stop.
       await uiPage.locator('[data-node-id="child"]').click()
+      await uiPage.locator('[data-control="replay-speed"]').selectOption('250')
       await uiPage.locator('[data-action="replay-parent"]').click()
       await step1Reached
+      expect(spy.launchSlowMos.at(-1)).toBe(250)
 
       const sessionsPanel = uiPage.locator('#sessions-list')
       await sessionsPanel.getByText('stepping').waitFor()
+      expect(
+        await sessionsPanel.locator('[data-action="pause"]').isVisible(),
+      ).toBe(true)
       const takeOverBtn = sessionsPanel.locator('[data-action="take-over"]')
       expect(await takeOverBtn.isDisabled()).toBe(false)
 
@@ -320,13 +389,30 @@ describe('contact-sheet viewer Chromium E2E integration', () => {
       await sessionsPanel.locator('[data-action="stop"]').click()
       await sessionsPanel.getByText('No active live sessions.').waitFor()
 
+      // Step manually with 0ms speed -> Next step -> paused before step 2 -> Play rest -> ready -> Stop.
+      gateLiveStep1 = false
+      await uiPage.locator('[data-control="replay-speed"]').selectOption('0')
+      await uiPage.locator('[data-action="step-manual"]').click()
+      await sessionsPanel.getByText('paused').waitFor()
+      expect(spy.launchSlowMos.at(-1)).toBe(0)
+      await sessionsPanel.getByText('next: visit child step 1').waitFor()
+
+      await sessionsPanel.locator('[data-action="next-step"]').click()
+      await sessionsPanel.getByText('next: child step 2').waitFor()
+
+      await sessionsPanel.locator('[data-action="play-rest"]').click()
+      await sessionsPanel.getByText('ready').waitFor()
+
+      await sessionsPanel.locator('[data-action="stop"]').click()
+      await sessionsPanel.getByText('No active live sessions.').waitFor()
+
       // Open live here on parent -> direct browser window close updates SSE panel automatically.
       await parentCard.click()
       await openLiveBtn.click()
       await sessionsPanel.getByText('ready').waitFor()
-      expect(await sessionsPanel.locator('[data-action="take-over"]').isDisabled()).toBe(
-        true,
-      )
+      expect(
+        await sessionsPanel.locator('[data-action="take-over"]').isDisabled(),
+      ).toBe(true)
 
       const jumpHandle = spy.handles[spy.handles.length - 1]!
       await jumpHandle.page.close()

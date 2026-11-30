@@ -3,7 +3,10 @@ import {
   fetchNodeA11y,
   fetchRun,
   fetchRuns,
+  nextStepSession,
   openNodeTrace,
+  pauseSession,
+  playRestSession,
   startJumpSession,
   startStepSession,
   stopSession,
@@ -35,7 +38,10 @@ function setBanner(message, isError = false) {
 
 function renderTopBar() {
   if (state.runs.length === 0) {
-    const opt = createEl('option', { text: 'No runs available', attrs: { value: '' } })
+    const opt = createEl('option', {
+      text: 'No runs available',
+      attrs: { value: '' },
+    })
     runSelectEl.replaceChildren(opt)
     runSelectEl.disabled = true
   } else {
@@ -95,19 +101,38 @@ function renderTopBar() {
   }
 }
 
-function renderPanels() {
-  renderTopBar()
+function renderTree() {
+  const prevScrollTop = treeListEl.scrollTop
   renderFlowTree(treeListEl, state, selectNode)
+  treeListEl.scrollTop = prevScrollTop
+}
+
+function renderDetail() {
   renderNodeDetail(detailContentEl, state, {
     onSelectCapture: selectCapture,
     onOpenLive: handleOpenLive,
     onReplayFromParent: handleReplayFromParent,
+    onStepManually: handleStepManually,
+    onChangeReplaySpeed: handleChangeReplaySpeed,
     onOpenTrace: handleOpenTrace,
   })
+}
+
+function renderSessions() {
   renderSessionsPanel(sessionsListEl, state, {
+    onPause: handlePause,
+    onNextStep: handleNextStep,
+    onPlayRest: handlePlayRest,
     onTakeOver: handleTakeOver,
     onStop: handleStop,
   })
+}
+
+function renderPanels() {
+  renderTopBar()
+  renderTree()
+  renderDetail()
+  renderSessions()
 }
 
 async function loadSelectedA11y() {
@@ -139,7 +164,7 @@ async function loadSelectedA11y() {
   state.a11yLoading = true
   state.a11yError = null
   state.a11ySnapshot = undefined
-  renderPanels()
+  renderDetail()
 
   try {
     const data = await fetchNodeA11y(
@@ -155,7 +180,7 @@ async function loadSelectedA11y() {
   } finally {
     if (requestId === a11yRequestId) {
       state.a11yLoading = false
-      renderPanels()
+      renderDetail()
     }
   }
 }
@@ -164,11 +189,7 @@ function applyRunPayload(payload) {
   state.runPayload = payload
   state.selectedRunId = payload ? payload.runId : null
   state.selectedCaptureSlug = null
-  if (
-    payload &&
-    state.selectedNodeId &&
-    payload.nodes[state.selectedNodeId]
-  ) {
+  if (payload && state.selectedNodeId && payload.nodes[state.selectedNodeId]) {
     // Keep current node selection across refreshes when it still exists.
   } else {
     state.selectedNodeId =
@@ -181,28 +202,36 @@ function applyRunPayload(payload) {
 function selectNode(nodeId) {
   state.selectedNodeId = nodeId
   state.selectedCaptureSlug = null
-  renderPanels()
+  renderTree()
+  renderDetail()
+  detailContentEl.scrollTop = 0
   void loadSelectedA11y()
 }
 
 function selectCapture(captureSlug) {
   state.selectedCaptureSlug = captureSlug
-  renderPanels()
+  renderDetail()
   void loadSelectedA11y()
+}
+
+function handleChangeReplaySpeed(slowMoMs) {
+  state.replaySlowMoMs = slowMoMs
 }
 
 async function runWithActionLock(label, fn) {
   if (state.pendingAction) return
   state.pendingAction = label
   setBanner(label, false)
-  renderPanels()
+  renderDetail()
+  renderSessions()
   try {
     await fn()
   } catch (err) {
     setBanner(err instanceof Error ? err.message : String(err), true)
   } finally {
     state.pendingAction = null
-    renderPanels()
+    renderDetail()
+    renderSessions()
   }
 }
 
@@ -219,17 +248,65 @@ async function handleReplayFromParent(nodeId) {
   const run = state.runPayload
   if (!run) return
   await runWithActionLock(`Replaying ${nodeId} from parent...`, async () => {
-    const res = await startStepSession({ runId: run.runId, nodeId })
+    const res = await startStepSession({
+      runId: run.runId,
+      nodeId,
+      slowMoMs: state.replaySlowMoMs,
+    })
     setBanner(`Step replay ${res.session.sessionId} started.`, false)
   })
+}
+
+async function handleStepManually(nodeId) {
+  const run = state.runPayload
+  if (!run) return
+  await runWithActionLock(
+    `Opening manual replay for ${nodeId}...`,
+    async () => {
+      const res = await startStepSession({
+        runId: run.runId,
+        nodeId,
+        slowMoMs: state.replaySlowMoMs,
+        manual: true,
+      })
+      setBanner(
+        `Manual replay ${res.session.sessionId} paused before first step.`,
+        false,
+      )
+    },
+  )
 }
 
 async function handleOpenTrace(nodeId) {
   const run = state.runPayload
   if (!run) return
-  await runWithActionLock(`Launching Playwright Trace for ${nodeId}...`, async () => {
-    await openNodeTrace(run.runId, nodeId)
-    setBanner(`Launched Playwright Trace viewer for ${nodeId}.`, false)
+  await runWithActionLock(
+    `Launching Playwright Trace for ${nodeId}...`,
+    async () => {
+      await openNodeTrace(run.runId, nodeId)
+      setBanner(`Launched Playwright Trace viewer for ${nodeId}.`, false)
+    },
+  )
+}
+
+async function handlePause(sessionId) {
+  await runWithActionLock(`Pausing ${sessionId}...`, async () => {
+    await pauseSession(sessionId)
+    setBanner(`Pause requested for session ${sessionId}.`, false)
+  })
+}
+
+async function handleNextStep(sessionId) {
+  await runWithActionLock(`Advancing ${sessionId}...`, async () => {
+    await nextStepSession(sessionId)
+    setBanner(`Running next step for session ${sessionId}.`, false)
+  })
+}
+
+async function handlePlayRest(sessionId) {
+  await runWithActionLock(`Resuming ${sessionId}...`, async () => {
+    await playRestSession(sessionId)
+    setBanner(`Resumed automatic replay for session ${sessionId}.`, false)
   })
 }
 
@@ -286,7 +363,7 @@ refreshBtnEl.addEventListener('click', () => {
 subscribeSessionEvents({
   onSessions(sessions) {
     state.sessions = sessions
-    renderPanels()
+    renderSessions()
   },
   onStatus(status) {
     state.sseStatus = status

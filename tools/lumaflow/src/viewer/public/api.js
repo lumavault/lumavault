@@ -77,6 +77,27 @@ export function startStepSession(body) {
   })
 }
 
+export function pauseSession(sessionId) {
+  return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/pause`, {
+    method: 'POST',
+    body: '{}',
+  })
+}
+
+export function nextStepSession(sessionId) {
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/next-step`,
+    { method: 'POST', body: '{}' },
+  )
+}
+
+export function playRestSession(sessionId) {
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/play-rest`,
+    { method: 'POST', body: '{}' },
+  )
+}
+
 export function takeOverSession(sessionId) {
   return requestJson(
     `/api/sessions/${encodeURIComponent(sessionId)}/take-over`,

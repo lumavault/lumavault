@@ -1,3 +1,13 @@
+export const DEFAULT_REPLAY_SLOW_MO_MS = 500
+
+export const REPLAY_SPEED_OPTIONS = [
+  { label: '0ms (Instant)', value: 0 },
+  { label: '250ms', value: 250 },
+  { label: '500ms', value: 500 },
+  { label: '1s', value: 1000 },
+  { label: '2s', value: 2000 },
+]
+
 export function createViewerState() {
   return {
     runs: [],
@@ -6,6 +16,7 @@ export function createViewerState() {
     runPayload: null,
     selectedNodeId: null,
     selectedCaptureSlug: null,
+    replaySlowMoMs: DEFAULT_REPLAY_SLOW_MO_MS,
     a11yLoading: false,
     a11yError: null,
     a11ySnapshot: undefined,

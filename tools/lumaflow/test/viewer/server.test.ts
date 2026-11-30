@@ -41,6 +41,11 @@ function createFakeManager(): {
   manager: LiveSessionManager
   emitUserClose: (sessionId: string) => void
   closedCount: () => number
+  stepOpenCalls: () => Array<{
+    readonly nodeId: string
+    readonly slowMoMs?: number
+    readonly manual?: boolean
+  }>
 } {
   const sessions = new Map<
     string,
@@ -50,6 +55,11 @@ function createFakeManager(): {
     }
   >()
   const listeners = new Set<(list: LiveSessionSnapshot[]) => void>()
+  const recordedStepOpens: Array<{
+    readonly nodeId: string
+    readonly slowMoMs?: number
+    readonly manual?: boolean
+  }> = []
   let seq = 0
   let closeCalls = 0
 
@@ -58,6 +68,116 @@ function createFakeManager(): {
   const notify = () => {
     const snap = listSnapshots()
     for (const fn of [...listeners]) fn(snap)
+  }
+
+  const pauseEntry = (sessionId: string): boolean => {
+    const entry = sessions.get(sessionId)
+    if (
+      !entry ||
+      entry.snapshot.mode !== 'step' ||
+      entry.snapshot.status !== 'stepping' ||
+      entry.snapshot.pausePending
+    ) {
+      return false
+    }
+    entry.update({ pausePending: true })
+    return true
+  }
+
+  const nextStepEntry = (sessionId: string): boolean => {
+    const entry = sessions.get(sessionId)
+    if (
+      !entry ||
+      entry.snapshot.mode !== 'step' ||
+      entry.snapshot.status !== 'paused'
+    ) {
+      return false
+    }
+    entry.update({
+      status: 'stepping',
+      currentStep: entry.snapshot.nextStep ?? 'step-1',
+      nextStep: null,
+      pausePending: true,
+    })
+    return true
+  }
+
+  const playRestEntry = (sessionId: string): boolean => {
+    const entry = sessions.get(sessionId)
+    if (!entry || entry.snapshot.mode !== 'step') {
+      return false
+    }
+    if (entry.snapshot.status === 'paused') {
+      entry.update({
+        status: 'stepping',
+        currentStep: entry.snapshot.nextStep ?? 'step-1',
+        nextStep: null,
+        pausePending: false,
+      })
+      return true
+    }
+    if (entry.snapshot.status === 'stepping' && entry.snapshot.pausePending) {
+      entry.update({ pausePending: false })
+      return true
+    }
+    return false
+  }
+
+  const takeOverEntry = (sessionId: string): boolean => {
+    const entry = sessions.get(sessionId)
+    if (
+      !entry ||
+      entry.snapshot.mode !== 'step' ||
+      (entry.snapshot.status !== 'stepping' &&
+        entry.snapshot.status !== 'paused')
+    ) {
+      return false
+    }
+    entry.update({
+      status: 'handed-over',
+      currentStep: null,
+      nextStep: null,
+      pausePending: false,
+    })
+    return true
+  }
+
+  const buildSessionHandle = (sessionId: string): LiveSession => {
+    const entry = sessions.get(sessionId)!
+    return {
+      sessionId,
+      ...(entry.snapshot.nodeId ? { nodeId: entry.snapshot.nodeId } : {}),
+      mode: entry.snapshot.mode,
+      branch: {
+        id: `b-${sessionId}`,
+        parentCheckpointId: entry.snapshot.checkpointId,
+        ports: { portal: 4501 },
+        origins: entry.snapshot.origins,
+        databases: {},
+        dirs: {},
+        handles: {},
+        addCleanup() {},
+        addBeforeCheckpoint() {},
+      },
+      portalUrl: entry.snapshot.portalUrl,
+      getState: () => entry.snapshot,
+      onStateChange: () => () => {},
+      pause: () => pauseEntry(sessionId),
+      nextStep: () => nextStepEntry(sessionId),
+      playRest: () => playRestEntry(sessionId),
+      takeOver: () => takeOverEntry(sessionId),
+      async stop() {
+        entry.update({
+          status: 'stopped',
+          currentStep: null,
+          nextStep: null,
+          pausePending: false,
+          stoppedAt: '2026-01-01T00:05:00.000Z',
+        })
+      },
+      waitUntilReady: async () => entry.snapshot,
+      waitUntilClosed: async () => entry.snapshot,
+    }
   }
 
   const makeSession = (initial: LiveSessionSnapshot): LiveSession => {
@@ -73,48 +193,7 @@ function createFakeManager(): {
     }
     sessions.set(initial.sessionId, entry)
     notify()
-
-    return {
-      sessionId: initial.sessionId,
-      ...(initial.nodeId ? { nodeId: initial.nodeId } : {}),
-      mode: initial.mode,
-      branch: {
-        id: `b-${initial.sessionId}`,
-        parentCheckpointId: initial.checkpointId,
-        ports: { portal: 4501 },
-        origins: initial.origins,
-        databases: {},
-        dirs: {},
-        handles: {},
-        addCleanup() {},
-        addBeforeCheckpoint() {},
-      },
-      portalUrl: initial.portalUrl,
-      getState: () => entry.snapshot,
-      onStateChange: () => () => {},
-      takeOver() {
-        if (
-          entry.snapshot.mode !== 'step' ||
-          entry.snapshot.status !== 'stepping'
-        ) {
-          return false
-        }
-        entry.update({
-          status: 'handed-over',
-          currentStep: null,
-        })
-        return true
-      },
-      async stop() {
-        entry.update({
-          status: 'stopped',
-          currentStep: null,
-          stoppedAt: '2026-01-01T00:05:00.000Z',
-        })
-      },
-      waitUntilReady: async () => entry.snapshot,
-      waitUntilClosed: async () => entry.snapshot,
-    }
+    return buildSessionHandle(initial.sessionId)
   }
 
   const manager: LiveSessionManager = {
@@ -127,6 +206,8 @@ function createFakeManager(): {
         status: 'ready',
         checkpointId: params.checkpointId ?? 'run-1--node--root',
         currentStep: null,
+        nextStep: null,
+        pausePending: false,
         completedSteps: [],
         totalSteps: 0,
         origins: { portal: 'http://localhost:4501' },
@@ -136,15 +217,23 @@ function createFakeManager(): {
       })
     },
     async openStepReplaySession(params) {
+      recordedStepOpens.push({
+        nodeId: params.nodeId,
+        ...(params.slowMoMs !== undefined ? { slowMoMs: params.slowMoMs } : {}),
+        ...(params.manual !== undefined ? { manual: params.manual } : {}),
+      })
       const id = `live-${++seq}`
+      const isManual = params.manual === true
       return makeSession({
         sessionId: id,
         nodeId: params.nodeId,
         mode: 'step',
-        status: 'stepping',
+        status: isManual ? 'paused' : 'stepping',
         checkpointId: params.checkpointId ?? 'run-1--node--root',
         parentCheckpointId: params.checkpointId ?? 'run-1--node--root',
-        currentStep: 'step-1',
+        currentStep: isManual ? null : 'step-1',
+        nextStep: isManual ? 'step-1' : null,
+        pausePending: false,
         completedSteps: [],
         totalSteps: 2,
         origins: { portal: 'http://localhost:4502' },
@@ -155,65 +244,21 @@ function createFakeManager(): {
     },
     listSessions: listSnapshots,
     getSession(sessionId) {
-      const entry = sessions.get(sessionId)
-      if (!entry) return undefined
-      return {
-        sessionId,
-        ...(entry.snapshot.nodeId ? { nodeId: entry.snapshot.nodeId } : {}),
-        mode: entry.snapshot.mode,
-        branch: {
-          id: `b-${sessionId}`,
-          parentCheckpointId: entry.snapshot.checkpointId,
-          ports: {},
-          origins: entry.snapshot.origins,
-          databases: {},
-          dirs: {},
-          handles: {},
-          addCleanup() {},
-          addBeforeCheckpoint() {},
-        },
-        portalUrl: entry.snapshot.portalUrl,
-        getState: () => entry.snapshot,
-        onStateChange: () => () => {},
-        takeOver() {
-          if (
-            entry.snapshot.mode !== 'step' ||
-            entry.snapshot.status !== 'stepping'
-          ) {
-            return false
-          }
-          entry.update({ status: 'handed-over', currentStep: null })
-          return true
-        },
-        async stop() {
-          entry.update({
-            status: 'stopped',
-            currentStep: null,
-            stoppedAt: '2026-01-01T00:05:00.000Z',
-          })
-        },
-        waitUntilReady: async () => entry.snapshot,
-        waitUntilClosed: async () => entry.snapshot,
-      }
+      if (!sessions.has(sessionId)) return undefined
+      return buildSessionHandle(sessionId)
     },
-    takeOver(sessionId) {
-      const entry = sessions.get(sessionId)
-      if (
-        !entry ||
-        entry.snapshot.mode !== 'step' ||
-        entry.snapshot.status !== 'stepping'
-      ) {
-        return false
-      }
-      entry.update({ status: 'handed-over', currentStep: null })
-      return true
-    },
+    pause: pauseEntry,
+    nextStep: nextStepEntry,
+    playRest: playRestEntry,
+    takeOver: takeOverEntry,
     async stop(sessionId) {
       const entry = sessions.get(sessionId)
       if (!entry) return
       entry.update({
         status: 'stopped',
         currentStep: null,
+        nextStep: null,
+        pausePending: false,
         stoppedAt: '2026-01-01T00:05:00.000Z',
       })
     },
@@ -241,10 +286,13 @@ function createFakeManager(): {
       entry.update({
         status: 'stopped',
         currentStep: null,
+        nextStep: null,
+        pausePending: false,
         stoppedAt: '2026-01-01T00:06:00.000Z',
       })
     },
     closedCount: () => closeCalls,
+    stepOpenCalls: () => [...recordedStepOpens],
   }
 }
 
@@ -288,7 +336,9 @@ async function openSseStream(url: string): Promise<{
           .find((line) => line.startsWith('data: '))
         if (dataLine) {
           events.push(
-            JSON.parse(dataLine.slice('data: '.length)) as LiveSessionSnapshot[],
+            JSON.parse(
+              dataLine.slice('data: '.length),
+            ) as LiveSessionSnapshot[],
           )
           while (waiters.length > 0) {
             waiters.shift()?.()
@@ -488,9 +538,9 @@ describe('viewer HTTP server, API routes, SSE stream, and security', () => {
 
       const runsRes = await fetch(`${server.url}/api/runs`)
       expect(runsRes.status).toBe(200)
-      expect(((await runsRes.json()) as { latestRunId: string }).latestRunId).toBe(
-        runId,
-      )
+      expect(
+        ((await runsRes.json()) as { latestRunId: string }).latestRunId,
+      ).toBe(runId)
 
       const shotRes = await fetch(
         `${server.url}/api/runs/${runId}/artifacts/nodes/root/viewport.png`,
@@ -544,6 +594,86 @@ describe('viewer HTTP server, API routes, SSE stream, and security', () => {
       fake.emitUserClose(stepJson.session.sessionId)
       const afterUserClose = await sse.waitForCount(4)
       expect(afterUserClose[3]).toEqual([])
+
+      // Start manual step replay with explicit slowMoMs and test pause / next-step / play-rest routes.
+      const manualRes = await fetch(`${server.url}/api/sessions/step`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          runId,
+          nodeId: 'child',
+          slowMoMs: 1000,
+          manual: true,
+        }),
+      })
+      expect(manualRes.status).toBe(201)
+      const manualJson = (await manualRes.json()) as {
+        session: LiveSessionSnapshot
+      }
+      expect(manualJson.session.status).toBe('paused')
+      expect(manualJson.session.nextStep).toBe('step-1')
+      expect(fake.stepOpenCalls().at(-1)).toEqual({
+        nodeId: 'child',
+        slowMoMs: 1000,
+        manual: true,
+      })
+
+      const pauseWhilePaused = await fetch(
+        `${server.url}/api/sessions/${manualJson.session.sessionId}/pause`,
+        { method: 'POST' },
+      )
+      expect(pauseWhilePaused.status).toBe(409)
+
+      const nextStepRes = await fetch(
+        `${server.url}/api/sessions/${manualJson.session.sessionId}/next-step`,
+        { method: 'POST' },
+      )
+      expect(nextStepRes.status).toBe(200)
+      const nextStepJson = (await nextStepRes.json()) as {
+        session: LiveSessionSnapshot
+      }
+      expect(nextStepJson.session.status).toBe('stepping')
+      expect(nextStepJson.session.pausePending).toBe(true)
+
+      const nextWhileStepping = await fetch(
+        `${server.url}/api/sessions/${manualJson.session.sessionId}/next-step`,
+        { method: 'POST' },
+      )
+      expect(nextWhileStepping.status).toBe(409)
+
+      const playRestRes = await fetch(
+        `${server.url}/api/sessions/${manualJson.session.sessionId}/play-rest`,
+        { method: 'POST' },
+      )
+      expect(playRestRes.status).toBe(200)
+      const playRestJson = (await playRestRes.json()) as {
+        session: LiveSessionSnapshot
+      }
+      expect(playRestJson.session.pausePending).toBe(false)
+
+      const duplicatePlayRest = await fetch(
+        `${server.url}/api/sessions/${manualJson.session.sessionId}/play-rest`,
+        { method: 'POST' },
+      )
+      expect(duplicatePlayRest.status).toBe(409)
+
+      const pauseSteppingRes = await fetch(
+        `${server.url}/api/sessions/${manualJson.session.sessionId}/pause`,
+        { method: 'POST' },
+      )
+      expect(pauseSteppingRes.status).toBe(200)
+
+      await fetch(
+        `${server.url}/api/sessions/${manualJson.session.sessionId}/stop`,
+        { method: 'POST' },
+      )
+
+      const badManualRes = await fetch(`${server.url}/api/sessions/step`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ runId, nodeId: 'child', manual: 'yes' }),
+      })
+      expect(badManualRes.status).toBe(400)
 
       // Reject 0-step replay and invalid payloads.
       const zeroStepRes = await fetch(`${server.url}/api/sessions/step`, {

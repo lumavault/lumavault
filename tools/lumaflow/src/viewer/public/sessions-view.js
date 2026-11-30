@@ -42,10 +42,22 @@ export function renderSessionsPanel(container, state, handlers) {
     )
     card.append(head)
 
-    const progress =
-      session.mode === 'step'
-        ? `Steps: ${session.completedSteps.length} / ${session.totalSteps}${session.currentStep ? ` (current: ${session.currentStep})` : ''}`
-        : `Checkpoint: ${session.checkpointId}`
+    let progress
+    if (session.mode === 'step') {
+      const counts = `Steps: ${session.completedSteps.length} / ${session.totalSteps}`
+      if (session.status === 'paused') {
+        progress = session.nextStep
+          ? `${counts} (next: ${session.nextStep})`
+          : `${counts} (paused)`
+      } else if (session.currentStep) {
+        const suffix = session.pausePending ? ' - pausing after step' : ''
+        progress = `${counts} (current: ${session.currentStep}${suffix})`
+      } else {
+        progress = counts
+      }
+    } else {
+      progress = `Checkpoint: ${session.checkpointId}`
+    }
     card.append(createEl('div', { className: 'session-meta', text: progress }))
 
     if (isSafeHttpUrl(session.portalUrl)) {
@@ -69,9 +81,67 @@ export function renderSessionsPanel(container, state, handlers) {
 
     const actions = createEl('div', { className: 'session-actions' })
     const isBusy = state.pendingAction !== null
+    const isStep = session.mode === 'step'
+    const isPaused = isStep && session.status === 'paused'
+    const isStepping = isStep && session.status === 'stepping'
+    const canPause =
+      isStepping &&
+      !session.pausePending &&
+      session.completedSteps.length + 1 < session.totalSteps
+
+    if (isPaused) {
+      const nextStepBtn = createEl('button', {
+        className: 'btn btn-primary',
+        text: 'Next step',
+        attrs: {
+          type: 'button',
+          'data-action': 'next-step',
+          'data-session-id': session.sessionId,
+        },
+      })
+      nextStepBtn.disabled = isBusy
+      nextStepBtn.addEventListener('click', () =>
+        handlers.onNextStep(session.sessionId),
+      )
+      actions.append(nextStepBtn)
+    }
+
+    if (canPause) {
+      const pauseBtn = createEl('button', {
+        className: 'btn btn-secondary',
+        text: 'Pause',
+        attrs: {
+          type: 'button',
+          'data-action': 'pause',
+          'data-session-id': session.sessionId,
+        },
+      })
+      pauseBtn.disabled = isBusy
+      pauseBtn.addEventListener('click', () =>
+        handlers.onPause(session.sessionId),
+      )
+      actions.append(pauseBtn)
+    }
+
+    if (isPaused || (isStepping && session.pausePending)) {
+      const playRestBtn = createEl('button', {
+        className: 'btn btn-secondary',
+        text: 'Play rest',
+        attrs: {
+          type: 'button',
+          'data-action': 'play-rest',
+          'data-session-id': session.sessionId,
+        },
+      })
+      playRestBtn.disabled = isBusy
+      playRestBtn.addEventListener('click', () =>
+        handlers.onPlayRest(session.sessionId),
+      )
+      actions.append(playRestBtn)
+    }
 
     const takeOverBtn = createEl('button', {
-      className: 'btn btn-primary',
+      className: isPaused ? 'btn btn-secondary' : 'btn btn-primary',
       text: 'Take over',
       attrs: {
         type: 'button',
@@ -79,8 +149,7 @@ export function renderSessionsPanel(container, state, handlers) {
         'data-session-id': session.sessionId,
       },
     })
-    takeOverBtn.disabled =
-      isBusy || !(session.mode === 'step' && session.status === 'stepping')
+    takeOverBtn.disabled = isBusy || !(isStepping || isPaused)
     takeOverBtn.addEventListener('click', () =>
       handlers.onTakeOver(session.sessionId),
     )

@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-
 import { assertCheckpointId, readCheckpoint } from '#/fork/checkpoint'
 import { resolveJumpTarget, resolveStepReplayTarget } from '#/replay/resolve'
 import type { LiveSessionManager } from '#/replay/types'
 import { assertRunId } from '#/runner/artifacts'
 import { assertNodeId } from '#/runner/graph'
 import type { FlowTree } from '#/runner/types'
+
 import { MAX_JSON_BODY_BYTES } from './constants'
 import { sendJson, ViewerPathError } from './files'
 
@@ -94,11 +94,25 @@ function parseOptionalString(
   return value
 }
 
-function parseOptionalSlowMo(body: Record<string, unknown>): number | undefined {
+function parseOptionalSlowMo(
+  body: Record<string, unknown>,
+): number | undefined {
   const value = body.slowMoMs
   if (value === undefined) return undefined
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
     throw new HttpRouteError('slowMoMs must be a non-negative integer', 400)
+  }
+  return value
+}
+
+function parseOptionalBoolean(
+  body: Record<string, unknown>,
+  key: string,
+): boolean | undefined {
+  const value = body[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') {
+    throw new HttpRouteError(`${key} must be a boolean`, 400)
   }
   return value
 }
@@ -190,6 +204,7 @@ export async function handleSessionRoutes<THandles>(params: {
     const nodeId = parseOptionalString(body, 'nodeId')
     const checkpointId = parseOptionalString(body, 'checkpointId')
     const slowMoMs = parseOptionalSlowMo(body)
+    const manual = parseOptionalBoolean(body, 'manual')
     if (!nodeId) {
       throw new HttpRouteError('nodeId is required for step replay', 400)
     }
@@ -228,6 +243,7 @@ export async function handleSessionRoutes<THandles>(params: {
       ...(checkpointId !== undefined ? { checkpointId } : {}),
       ...(runId !== undefined ? { runId } : {}),
       ...(slowMoMs !== undefined ? { slowMoMs } : {}),
+      ...(manual !== undefined ? { manual } : {}),
     })
     sendJson(res, 201, { session: session.getState() })
     return true
@@ -246,11 +262,47 @@ export async function handleSessionRoutes<THandles>(params: {
     if (!session) {
       throw new HttpRouteError(`session not found: ${sessionId}`, 404)
     }
+    if (action === 'pause') {
+      const ok = sessionManager!.pause(sessionId)
+      if (!ok) {
+        sendJson(res, 409, {
+          error: 'session cannot be paused right now',
+          session: session.getState(),
+        })
+        return true
+      }
+      sendJson(res, 200, { ok: true, session: session.getState() })
+      return true
+    }
+    if (action === 'next-step') {
+      const ok = sessionManager!.nextStep(sessionId)
+      if (!ok) {
+        sendJson(res, 409, {
+          error: 'session is not currently paused',
+          session: session.getState(),
+        })
+        return true
+      }
+      sendJson(res, 200, { ok: true, session: session.getState() })
+      return true
+    }
+    if (action === 'play-rest') {
+      const ok = sessionManager!.playRest(sessionId)
+      if (!ok) {
+        sendJson(res, 409, {
+          error: 'session is not currently paused or pausing',
+          session: session.getState(),
+        })
+        return true
+      }
+      sendJson(res, 200, { ok: true, session: session.getState() })
+      return true
+    }
     if (action === 'take-over') {
       const ok = sessionManager!.takeOver(sessionId)
       if (!ok) {
         sendJson(res, 409, {
-          error: 'session is not currently stepping',
+          error: 'session is not currently stepping or paused',
           session: session.getState(),
         })
         return true
