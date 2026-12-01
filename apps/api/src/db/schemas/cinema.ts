@@ -199,40 +199,6 @@ export const cinemaMediaFiles = cinemaSchema.table(
   ],
 )
 
-// Subtitle tracks
-
-// One row per WebVTT subtitle object attached to a media file, pulled from the original upload
-// or a subtitle file shipped beside it. Language is the tag the source gave, usually ISO 639-2
-// (eng), or null when it had none. Callers release the objects before deleting the media file.
-export const cinemaSubtitleTracks = cinemaSchema.table(
-  'subtitle_tracks',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    mediaFileId: uuid('media_file_id')
-      .notNull()
-      .references(() => cinemaMediaFiles.id, { onDelete: 'cascade' }),
-    objectId: text('object_id')
-      .notNull()
-      .unique()
-      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
-    language: text('language'),
-    label: text('label').notNull().default(''),
-    isDefault: boolean('is_default').notNull().default(false),
-    isForced: boolean('is_forced').notNull().default(false),
-    position: integer('position').notNull(),
-    addedAt: timestamp('added_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (t) => [
-    check('subtitle_tracks_position_nonnegative', sql`${t.position} >= 0`),
-    uniqueIndex('subtitle_tracks_media_file_position_unique').on(
-      t.mediaFileId,
-      t.position,
-    ),
-  ],
-)
-
 // Watch progress
 
 // Per-user playback state attached to a movie or episode rather than a file, so replacing a

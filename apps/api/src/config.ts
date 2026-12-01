@@ -44,7 +44,6 @@ function schema(isTest: boolean) {
     LUMAVAULT_MAIL_FROM: optional,
     LUMAVAULT_TRUST_PROXY: z.enum(['true', 'false']).default('false'),
     TMDB_API_KEY: optional,
-    LUMAVAULT_INGEST_DIR: optional,
   })
 }
 
@@ -69,8 +68,6 @@ export interface Config {
   trustProxy: boolean
   /** Optional TMDB API key or read access token for Cinema catalog lookups. */
   tmdbApiKey?: string
-  /** Folder the Cinema ingest worker watches for new video files. Unset turns the worker off. */
-  ingestDir?: string
 }
 
 /** Reads and checks config from the environment. Throws one error listing every problem. */
@@ -100,6 +97,5 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mailFrom: e.LUMAVAULT_MAIL_FROM ?? DEFAULT_MAIL_FROM,
     trustProxy: e.LUMAVAULT_TRUST_PROXY === 'true',
     tmdbApiKey: e.TMDB_API_KEY,
-    ingestDir: e.LUMAVAULT_INGEST_DIR,
   }
 }

@@ -1,8 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
-import { openAsBlob } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { Code, ConnectError, LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { signReadTicket, signUploadTicket } from '#/auth/tickets.js'
 import {
@@ -169,29 +165,6 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     await storage.delete(first.id)
     expect(await storage.stat(first.id)).toBeNull()
     expect(await storage.stat(second.id)).toEqual(second)
-  })
-
-  it('streams a multi-chunk file from disk when given a Blob', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'lv-blob-upload-'))
-    try {
-      const bytes = randomBytes(9 * 1024 * 1024)
-      const path = join(dir, 'movie.mp4')
-      await writeFile(path, bytes)
-
-      const stored = await storage.upload({
-        bytes: await openAsBlob(path),
-        namespace: Namespace.CINEMA,
-        filename: 'movie.mp4',
-        mimeType: 'video/mp4',
-      })
-      expect(stored.sizeBytes).toBe(BigInt(bytes.byteLength))
-      expect(stored.sha256Digest).toBe(sha(bytes))
-      expect(await storage.readHead(stored.id, 16)).toEqual(
-        new Uint8Array(bytes.subarray(0, 16)),
-      )
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
   })
 
   it('rejects empty uploads or missing metadata', async () => {

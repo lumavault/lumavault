@@ -33,7 +33,7 @@ export interface FinishedUpload {
 
 export interface StoreServerObjectInput {
   app: IamApp
-  bytes: Uint8Array | Blob
+  bytes: Uint8Array
   filename: string
   mimeType: string
 }

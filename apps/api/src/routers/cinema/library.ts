@@ -7,7 +7,6 @@ import {
   getMediaFileByObjectId,
   getMediaFilePage,
 } from '#/data/cinema/media-file/get-media-file.js'
-import { getSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle-track/get-subtitle-track.js'
 import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-reservation.js'
 import { isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
@@ -144,13 +143,6 @@ export const module: ApiModule = {
       }
 
       // Release before deleting the row so a failed Gateway delete stays retryable.
-      const subtitles = await getSubtitleTracksByMediaFileId(
-        ctx.db,
-        mediaFileId,
-      )
-      for (const track of subtitles) {
-        await releaseObject(ctx, track.objectId)
-      }
       await releaseObject(ctx, existing.file.objectId)
       await deleteMediaFile(ctx.db, mediaFileId)
       return {}
