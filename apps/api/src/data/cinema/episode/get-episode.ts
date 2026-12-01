@@ -1,6 +1,15 @@
+import { artSlotNeedsSync } from '#/data/cinema/art.js'
 import { getSeriesHeadersByIds } from '#/data/cinema/series/get-series.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
-import { activeClaimOn, asDate, big, uuid } from '#/data/sql.js'
+import {
+  activeClaimOn,
+  asDate,
+  big,
+  keysetAfterTz,
+  keysetOrder,
+  uuid,
+  type PageCursor,
+} from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
@@ -22,7 +31,11 @@ import {
 } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import type { ContinueWatchingEpisodeRow, PlayableEpisode } from './types.js'
+import type {
+  ContinueWatchingEpisodeRow,
+  EpisodeArtTarget,
+  PlayableEpisode,
+} from './types.js'
 
 const stillClaim = alias(iamObjectClaims, 'episode_still_claim')
 
@@ -263,4 +276,49 @@ export async function getEpisodeSeriesId(
     .limit(1)
     .catch(noRowsOnBadUuid)
   return row?.seriesId ?? null
+}
+
+/** Keyset-paged episodes whose still needs copying, replacing, or clearing. */
+export async function getEpisodesNeedingArt(
+  db: DbOrTx,
+  options: { after?: PageCursor; limit: number },
+): Promise<EpisodeArtTarget[]> {
+  const rows = await db
+    .select({
+      episode: cinemaEpisodes,
+      stillClaim: { objectId: stillClaim.objectId },
+    })
+    .from(cinemaEpisodes)
+    .leftJoin(
+      stillClaim,
+      activeClaimOn(stillClaim, cinemaEpisodes.stillObjectId),
+    )
+    .where(
+      and(
+        artSlotNeedsSync(
+          cinemaEpisodes.stillPath,
+          cinemaEpisodes.stillSyncedPath,
+          cinemaEpisodes.stillObjectId,
+          stillClaim.objectId,
+        ),
+        options.after
+          ? keysetAfterTz(
+              cinemaEpisodes.createdAt,
+              cinemaEpisodes.id,
+              options.after,
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(...keysetOrder(cinemaEpisodes.createdAt, cinemaEpisodes.id))
+    .limit(options.limit)
+
+  return rows.map((row) => ({
+    id: row.episode.id,
+    createdAt: row.episode.createdAt,
+    stillPath: row.episode.stillPath,
+    stillSyncedPath: row.episode.stillSyncedPath,
+    stillObjectId: row.episode.stillObjectId,
+    stillClaimActive: row.stillClaim !== null,
+  }))
 }
