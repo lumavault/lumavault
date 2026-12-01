@@ -18,7 +18,11 @@ afterEach(async () => {
 })
 
 function fakeDeps(
-  overrides: { uploadError?: Error; superAdmin?: boolean } = {},
+  overrides: {
+    uploadError?: Error
+    superAdmin?: boolean
+    shortBy?: bigint
+  } = {},
 ) {
   const calls: string[] = []
   const deps = {
@@ -60,7 +64,10 @@ function fakeDeps(
         options.onProgress?.({ phase: 'hashing', percentage: 100 })
         options.onProgress?.({ phase: 'uploading', percentage: 50 })
         if (overrides.uploadError) throw overrides.uploadError
-        return { id: 'obj-1' }
+        return {
+          id: 'obj-1',
+          sizeBytes: BigInt(blob.size) - (overrides.shortBy ?? 0n),
+        }
       },
     },
   }
@@ -92,6 +99,15 @@ describe('createLibrary', () => {
     await expect(
       createLibrary(deps).addVideo(mp4, 'Movie.mp4'),
     ).rejects.toThrow('gateway down')
+    expect(calls.at(-1)).toBe('cancelUpload res-1')
+  })
+
+  it('refuses to add a video whose stored size differs from the file', async () => {
+    const { calls, deps } = fakeDeps({ shortBy: 2n ** 32n })
+    await expect(
+      createLibrary(deps).addVideo(mp4, 'Movie.mp4'),
+    ).rejects.toThrow('keeping the source to retry')
+    expect(calls.some((c) => c.startsWith('addMediaFile'))).toBe(false)
     expect(calls.at(-1)).toBe('cancelUpload res-1')
   })
 
