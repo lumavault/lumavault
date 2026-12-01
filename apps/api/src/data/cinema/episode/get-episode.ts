@@ -250,3 +250,17 @@ export async function getContinueWatchingEpisodes(
   })
   return results.slice(0, options.limit)
 }
+
+/** The series an episode belongs to, or null when the episode does not exist. */
+export async function getEpisodeSeriesId(
+  db: DbOrTx,
+  episodeId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ seriesId: cinemaEpisodes.seriesId })
+    .from(cinemaEpisodes)
+    .where(eq(cinemaEpisodes.id, uuid(episodeId)))
+    .limit(1)
+    .catch(noRowsOnBadUuid)
+  return row?.seriesId ?? null
+}

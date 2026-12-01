@@ -1,14 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { WatchPlayer } from '#/components/player/watch-player'
 
 function WatchEpisodePage() {
+  const { episodeId } = Route.useParams()
   return (
-    <main className="min-h-svh bg-black">
-      <h1 className="sr-only">Player</h1>
-    </main>
+    <WatchPlayer
+      key={episodeId}
+      target={{ case: 'episodeId', value: episodeId }}
+    />
   )
 }
 
-// Placeholder so links type-check until LUM-136 builds the player.
+// Outside the shell, so the player takes the whole screen with no top bar.
 export const Route = createFileRoute('/_cinema/watch/episode/$episodeId')({
   component: WatchEpisodePage,
 })

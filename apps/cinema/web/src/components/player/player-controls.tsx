@@ -1,0 +1,284 @@
+import * as React from 'react'
+import { Button } from '@lumavault/ui/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@lumavault/ui/components/ui/dropdown-menu'
+import { cn } from '@lumavault/ui/lib/utils'
+import {
+  GaugeIcon,
+  MaximizeIcon,
+  MinimizeIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  RotateCwIcon,
+  SkipForwardIcon,
+  Volume1Icon,
+  Volume2Icon,
+  VolumeXIcon,
+} from 'lucide-react'
+
+import { CONTROLS_HIDE_DELAY_MS, PLAYBACK_RATES } from './constants'
+import {
+  seekBy,
+  seekTo,
+  setVolume,
+  toggleFullscreen,
+  toggleMute,
+  togglePlay,
+} from './media-actions'
+import { PlayerBackButton } from './player-message'
+import { SeekBar } from './seek-bar'
+import type { MediaState } from './use-media-state'
+
+export interface NowPlaying {
+  title: string
+  detail?: string
+}
+
+// Shows controls on activity and hides them after a quiet spell, unless something holds them open.
+export function useControlsVisibility(paused: boolean) {
+  const [active, setActive] = React.useState(true)
+  const [hovering, setHovering] = React.useState(false)
+  const [menuOpen, setMenuOpen] = React.useState(false)
+  const timerRef = React.useRef<number | undefined>(undefined)
+
+  const poke = React.useCallback(() => {
+    setActive(true)
+    window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(
+      () => setActive(false),
+      CONTROLS_HIDE_DELAY_MS,
+    )
+  }, [])
+
+  React.useEffect(() => {
+    poke()
+    return () => window.clearTimeout(timerRef.current)
+  }, [poke])
+
+  return {
+    visible: active || paused || hovering || menuOpen,
+    poke,
+    setHovering,
+    setMenuOpen,
+  }
+}
+
+function ControlButton({
+  className,
+  ...props
+}: React.ComponentProps<typeof Button>) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      className={cn(
+        'size-11 text-white hover:bg-white/10 hover:text-white [&_svg:not([class*=size-])]:size-6',
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+
+function SkipButton({
+  direction,
+  video,
+}: {
+  direction: 1 | -1
+  video: HTMLVideoElement
+}) {
+  const Icon = direction === 1 ? RotateCwIcon : RotateCcwIcon
+  return (
+    <ControlButton
+      aria-label={direction === 1 ? 'Forward 10 seconds' : 'Back 10 seconds'}
+      onClick={() => seekBy(video, direction)}
+      className="relative"
+    >
+      <Icon />
+      <span className="absolute text-[0.55rem] font-bold">10</span>
+    </ControlButton>
+  )
+}
+
+function VolumeControl({
+  video,
+  state,
+}: {
+  video: HTMLVideoElement
+  state: MediaState
+}) {
+  const level = state.muted ? 0 : state.volume
+  const Icon =
+    level === 0 ? VolumeXIcon : level < 0.5 ? Volume1Icon : Volume2Icon
+  return (
+    <div className="group/volume flex items-center">
+      <ControlButton
+        aria-label={level === 0 ? 'Unmute' : 'Mute'}
+        onClick={() => toggleMute(video)}
+      >
+        <Icon />
+      </ControlButton>
+      <input
+        type="range"
+        aria-label="Volume"
+        min={0}
+        max={1}
+        step={0.05}
+        value={level}
+        onChange={(event) => setVolume(video, Number(event.target.value))}
+        className="w-0 accent-primary opacity-0 transition-all group-focus-within/volume:w-24 group-focus-within/volume:opacity-100 group-hover/volume:w-24 group-hover/volume:opacity-100"
+      />
+    </div>
+  )
+}
+
+function SpeedMenu({
+  video,
+  rate,
+  onOpenChange,
+}: {
+  video: HTMLVideoElement
+  rate: number
+  onOpenChange: (open: boolean) => void
+}) {
+  return (
+    <DropdownMenu onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger
+        render={<ControlButton aria-label="Playback speed" />}
+      >
+        <GaugeIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="min-w-32">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Speed</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={String(rate)}
+            onValueChange={(value) => {
+              video.playbackRate = Number(value)
+            }}
+          >
+            {PLAYBACK_RATES.map((option) => (
+              <DropdownMenuRadioItem
+                key={option}
+                value={String(option)}
+                closeOnClick
+              >
+                {option === 1 ? 'Normal' : `${option}x`}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+interface PlayerControlsProps {
+  video: HTMLVideoElement
+  state: MediaState
+  src: string
+  nowPlaying: NowPlaying | undefined
+  visible: boolean
+  onHoverChange: (hovering: boolean) => void
+  onMenuOpenChange: (open: boolean) => void
+  onPlayNext: (() => void) | undefined
+}
+
+// Netflix-style overlay: Back on top, scrubber and buttons along the bottom, fading when idle.
+export function PlayerControls({
+  video,
+  state,
+  src,
+  nowPlaying,
+  visible,
+  onHoverChange,
+  onMenuOpenChange,
+  onPlayNext,
+}: PlayerControlsProps) {
+  const playing = !state.paused && !state.ended
+  return (
+    <div
+      data-visible={visible}
+      className={cn(
+        'pointer-events-none absolute inset-0 flex flex-col justify-between transition-opacity duration-300',
+        visible ? 'opacity-100' : 'opacity-0',
+      )}
+    >
+      <div
+        className={cn(
+          'flex items-center bg-gradient-to-b from-black/70 to-transparent p-4',
+          visible && 'pointer-events-auto',
+        )}
+      >
+        <PlayerBackButton />
+      </div>
+      <div
+        className={cn(
+          'flex flex-col gap-2 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-6 pt-16 pb-4',
+          visible && 'pointer-events-auto',
+        )}
+        onPointerEnter={() => onHoverChange(true)}
+        onPointerLeave={() => onHoverChange(false)}
+      >
+        <SeekBar
+          src={src}
+          currentTime={state.currentTime}
+          duration={state.duration}
+          bufferedEnd={state.bufferedEnd}
+          onSeek={(seconds) => seekTo(video, seconds)}
+        />
+        <div className="flex items-center gap-1">
+          <ControlButton
+            aria-label={playing ? 'Pause' : 'Play'}
+            onClick={() => togglePlay(video)}
+          >
+            {playing ? (
+              <PauseIcon className="fill-current" />
+            ) : (
+              <PlayIcon className="fill-current" />
+            )}
+          </ControlButton>
+          <SkipButton direction={-1} video={video} />
+          <SkipButton direction={1} video={video} />
+          <VolumeControl video={video} state={state} />
+          <p className="min-w-0 flex-1 truncate px-4 text-center text-base">
+            {nowPlaying ? (
+              <>
+                <span className="font-semibold">{nowPlaying.title}</span>
+                {nowPlaying.detail ? (
+                  <span className="ml-3 text-white/70">
+                    {nowPlaying.detail}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </p>
+          {onPlayNext ? (
+            <ControlButton aria-label="Next episode" onClick={onPlayNext}>
+              <SkipForwardIcon className="fill-current" />
+            </ControlButton>
+          ) : null}
+          <SpeedMenu
+            video={video}
+            rate={state.rate}
+            onOpenChange={onMenuOpenChange}
+          />
+          <ControlButton
+            aria-label={state.fullscreen ? 'Exit full screen' : 'Full screen'}
+            onClick={toggleFullscreen}
+          >
+            {state.fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
+          </ControlButton>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,121 @@
+import * as React from 'react'
+import { Code, ConnectError } from '@connectrpc/connect'
+import {
+  CinemaService,
+  NoPlayableSourceErrorSchema,
+  type GetPlaybackResponse,
+  type PlayableRef,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
+import { useMutation, useQuery } from '@lumavault/ui/rpc'
+import { useNavigate } from '@tanstack/react-router'
+import { episodeCode } from '#/lib/format'
+
+import { detectPlaybackCapabilities } from './capabilities'
+import { Player, type ProgressReport } from './player'
+import type { NowPlaying } from './player-controls'
+import { PlayerMessage } from './player-message'
+
+export type WatchTarget = Exclude<PlayableRef['target'], { case: undefined }>
+
+function isNoPlayableSource(error: unknown): boolean {
+  return (
+    error instanceof ConnectError &&
+    error.code === Code.FailedPrecondition &&
+    error.findDetails(NoPlayableSourceErrorSchema).length > 0
+  )
+}
+
+// Movie title, or series title with the episode code and name.
+function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
+  if (playback.movie) {
+    return { title: playback.movie.title }
+  }
+  const { series, episode } = playback
+  if (!series || !episode) {
+    return undefined
+  }
+  return {
+    title: series.title,
+    detail: `${episodeCode(episode.seasonNumber, episode.episodeNumber)} ${episode.title}`,
+  }
+}
+
+function NoSourceMessage() {
+  return <PlayerMessage title="This title isn't available to play yet." />
+}
+
+// Loads stream links for a movie or episode and plays them, saving progress as it goes.
+export function WatchPlayer({ target }: { target: WatchTarget }) {
+  const [capabilities] = React.useState(detectPlaybackCapabilities)
+  const playback = useQuery(
+    CinemaService.method.getPlayback,
+    { target: { target }, capabilities },
+    {
+      // Links and the resume position must be fresh on every visit and change only on request.
+      staleTime: Infinity,
+      gcTime: 0,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    },
+  )
+  const { mutate: reportProgress } = useMutation(
+    CinemaService.method.reportProgress,
+  )
+  const navigate = useNavigate()
+
+  if (playback.isPending) {
+    return <FullScreenSpinner className="bg-black" />
+  }
+  if (playback.isError) {
+    if (isNoPlayableSource(playback.error)) {
+      return <NoSourceMessage />
+    }
+    return (
+      <PlayerMessage
+        title="Something went wrong playing this title."
+        onRetry={() => void playback.refetch()}
+      />
+    )
+  }
+
+  const source = playback.data.sources[0]
+  if (!source) {
+    return <NoSourceMessage />
+  }
+
+  const nextEpisode = playback.data.nextEpisode
+
+  const refreshSource = async () => {
+    const result = await playback.refetch()
+    const fresh = result.data?.sources[0]
+    if (result.isError || !fresh) {
+      throw result.error ?? new Error('no playback source')
+    }
+    return fresh
+  }
+
+  return (
+    <Player
+      initialSource={source}
+      resumePositionMs={playback.data.resumePositionMs}
+      onReportProgress={(report: ProgressReport) =>
+        reportProgress({ target: { target }, ...report })
+      }
+      onRefreshSource={refreshSource}
+      nowPlaying={nowPlayingOf(playback.data)}
+      nextEpisode={nextEpisode}
+      onPlayNext={
+        nextEpisode
+          ? () =>
+              // Replaces the entry so Back leaves the player instead of returning to the last episode.
+              void navigate({
+                to: '/watch/episode/$episodeId',
+                params: { episodeId: nextEpisode.id },
+                replace: true,
+              })
+          : undefined
+      }
+    />
+  )
+}

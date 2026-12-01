@@ -301,6 +301,13 @@ message GetPlaybackResponse {
   uint64 resume_position_ms = 2;
   // Last reported duration in milliseconds, or zero when unknown.
   uint64 duration_ms = 3;
+  // What is playing, for the player's title. Set when the target is a movie.
+  Movie movie = 4;
+  // Set with episode when the target is an episode.
+  SeriesSummary series = 5;
+  Episode episode = 6;
+  // Next playable episode in the same series, unset for movies and the final episode.
+  Episode next_episode = 7;
 }
 
 message GetDownloadRequest {
