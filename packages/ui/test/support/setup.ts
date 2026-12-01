@@ -23,3 +23,16 @@ if (!window.matchMedia) {
     })),
   })
 }
+
+// jsdom does not implement ResizeObserver or scrollIntoView, which cmdk uses.
+if (!globalThis.ResizeObserver) {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}
+
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}

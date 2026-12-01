@@ -8,19 +8,17 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
-import {
-  CursorPagination,
-  useCursorPagination,
-} from '@lumavault/ui/components/ui/custom/cursor-pagination'
+import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Input } from '@lumavault/ui/components/ui/input'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { DataTable } from '@lumavault/ui/data-table'
 import { useAppForm } from '@lumavault/ui/form'
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
-import { UsersTable } from '#/components/admin/users-table'
+import { usersColumns } from '#/components/admin/users-columns'
 import { rpcErrorMessage } from '#/lib/format'
 import { SearchIcon, UsersIcon } from 'lucide-react'
 
@@ -50,7 +48,10 @@ function AdminUsersPage() {
     pagination.reset()
   }
 
-  const users = usersQuery.data?.users ?? []
+  const users = React.useMemo(
+    () => usersQuery.data?.users ?? [],
+    [usersQuery.data?.users],
+  )
   const nextPageToken = usersQuery.data?.nextPageToken ?? ''
 
   return (
@@ -112,26 +113,30 @@ function AdminUsersPage() {
                 'Could not load users.',
               )}
             />
-          ) : users.length === 0 ? (
-            <EmptyState
-              icon={<UsersIcon />}
-              title="No matching users"
-              description={
-                submittedQuery
-                  ? `No accounts matched "${submittedQuery}".`
-                  : 'No user accounts exist yet.'
-              }
-            />
           ) : (
-            <UsersTable users={users} />
+            <DataTable
+              columns={usersColumns}
+              data={users}
+              getRowId={(row) => row.id}
+              emptyState={
+                <EmptyState
+                  icon={<UsersIcon />}
+                  title="No matching users"
+                  description={
+                    submittedQuery
+                      ? `No accounts matched "${submittedQuery}".`
+                      : 'No user accounts exist yet.'
+                  }
+                />
+              }
+              cursorPagination={{
+                hasPrevious: pagination.hasPrevious,
+                nextPageToken,
+                onPrevious: pagination.goPrevious,
+                onNext: pagination.goNext,
+              }}
+            />
           )}
-
-          <CursorPagination
-            hasPrevious={pagination.hasPrevious}
-            nextPageToken={nextPageToken}
-            onPrevious={pagination.goPrevious}
-            onNext={pagination.goNext}
-          />
         </CardContent>
       </Card>
     </div>
