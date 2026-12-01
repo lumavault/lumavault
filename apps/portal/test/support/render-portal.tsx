@@ -5,6 +5,7 @@ import {
   createRouterTransport,
   type ServiceImpl,
 } from '@connectrpc/connect'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   App,
   GetSetupStatusResponseSchema,
@@ -46,6 +47,7 @@ export const DEFAULT_TEST_VIEWER = create(GetViewerResponseSchema, {
 
 export function createFakeIamTransport(
   handlers?: Partial<ServiceImpl<typeof IamService>>,
+  cinemaHandlers?: Partial<ServiceImpl<typeof CinemaService>>,
 ) {
   return createRouterTransport(({ service }) => {
     service(IamService, {
@@ -57,18 +59,23 @@ export function createFakeIamTransport(
       getViewer: () => DEFAULT_TEST_VIEWER,
       ...handlers,
     })
+    service(CinemaService, cinemaHandlers ?? {})
   })
 }
 
 export function createUnauthenticatedIamTransport(
   handlers?: Partial<ServiceImpl<typeof IamService>>,
+  cinemaHandlers?: Partial<ServiceImpl<typeof CinemaService>>,
 ) {
-  return createFakeIamTransport({
-    getViewer: () => {
-      throw new ConnectError('sign in required', Code.Unauthenticated)
+  return createFakeIamTransport(
+    {
+      getViewer: () => {
+        throw new ConnectError('sign in required', Code.Unauthenticated)
+      },
+      ...handlers,
     },
-    ...handlers,
-  })
+    cinemaHandlers,
+  )
 }
 
 export function createFakeAuthClient(
@@ -102,14 +109,18 @@ export function createFakeAuthClient(
 export interface RenderPortalOptions {
   initialPath?: string
   iamHandlers?: Partial<ServiceImpl<typeof IamService>>
+  cinemaHandlers?: Partial<ServiceImpl<typeof CinemaService>>
   unauthenticated?: boolean
   authClient?: AuthClient
 }
 
 export function renderPortal(options: RenderPortalOptions = {}) {
   const transport = options.unauthenticated
-    ? createUnauthenticatedIamTransport(options.iamHandlers)
-    : createFakeIamTransport(options.iamHandlers)
+    ? createUnauthenticatedIamTransport(
+        options.iamHandlers,
+        options.cinemaHandlers,
+      )
+    : createFakeIamTransport(options.iamHandlers, options.cinemaHandlers)
   const queryClient = createQueryClient()
   const authClient = options.authClient ?? createFakeAuthClient()
   const history = createMemoryHistory({

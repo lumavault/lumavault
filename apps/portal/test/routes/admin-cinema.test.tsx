@@ -1,0 +1,314 @@
+import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
+import type { UploadOptions } from '@lumavault/sdk'
+import {
+  AddMediaFileResponseSchema,
+  ListMediaFilesResponseSchema,
+  MediaContainer,
+  MediaFileFilter,
+  type ListMediaFilesRequest,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  App,
+  CancelUploadResponseSchema,
+  PrepareUploadResponseSchema,
+  type CancelUploadRequest,
+  type PrepareUploadRequest,
+} from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import { Namespace } from '@lumavault/sdk/gen/lumavault/v1/storage_pb'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderPortal } from '#test/support/render-portal'
+import { superAdminViewer } from '#test/support/viewers'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { uploadMock } = vi.hoisted(() => ({ uploadMock: vi.fn() }))
+
+vi.mock('@lumavault/sdk', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@lumavault/sdk')>()
+  return {
+    ...actual,
+    LumaVaultClient: class {
+      upload = uploadMock
+    },
+  }
+})
+
+const GIB = 1024n ** 3n
+
+const LIBRARY = create(ListMediaFilesResponseSchema, {
+  files: [
+    {
+      id: 'file-1',
+      objectId: 'obj-1',
+      filename: 'dune.mov',
+      sizeBytes: 8n * GIB,
+      container: MediaContainer.MOV,
+      match: {
+        case: 'movie',
+        value: { movieId: 'm-1', tmdbId: 1, title: 'Dune', releaseYear: 2021 },
+      },
+    },
+    {
+      id: 'file-2',
+      objectId: 'obj-2',
+      filename: 'the-bear-1x02.mp4',
+      sizeBytes: 1536n * 1024n * 1024n,
+      container: MediaContainer.MP4,
+      match: {
+        case: 'episode',
+        value: {
+          seriesId: 's-1',
+          episodeId: 'e-1',
+          tmdbSeriesId: 2,
+          seriesTitle: 'The Bear',
+          seasonNumber: 1,
+          episodeNumber: 2,
+          episodeTitle: 'Hands',
+        },
+      },
+    },
+    {
+      id: 'file-3',
+      objectId: 'obj-3',
+      filename: 'home-movie.mp4',
+      sizeBytes: 512n * 1024n * 1024n,
+      container: MediaContainer.MP4,
+    },
+  ],
+})
+
+function video(name: string, body = 'video-bytes') {
+  return new File([body], name, { type: 'video/mp4' })
+}
+
+interface Calls {
+  prepare: PrepareUploadRequest[]
+  cancel: CancelUploadRequest[]
+  list: ListMediaFilesRequest[]
+}
+
+function renderCinema(
+  options: { addMediaFile?: () => never } = {},
+): Calls & ReturnType<typeof renderPortal> {
+  const calls: Calls = { prepare: [], cancel: [], list: [] }
+  const rendered = renderPortal({
+    initialPath: '/admin/cinema',
+    iamHandlers: {
+      getViewer: () => superAdminViewer(),
+      prepareUpload: (req) => {
+        calls.prepare.push(req)
+        return create(PrepareUploadResponseSchema, {
+          reservationId: `res-${calls.prepare.length}`,
+          uploadTicket: `ticket-${calls.prepare.length}`,
+        })
+      },
+      cancelUpload: (req) => {
+        calls.cancel.push(req)
+        return create(CancelUploadResponseSchema, {})
+      },
+    },
+    cinemaHandlers: {
+      listMediaFiles: (req) => {
+        calls.list.push(req)
+        return LIBRARY
+      },
+      addMediaFile:
+        options.addMediaFile ??
+        ((req) =>
+          create(AddMediaFileResponseSchema, {
+            file: { id: 'file-new', objectId: req.objectId },
+          })),
+    },
+  })
+  return { ...calls, ...rendered }
+}
+
+async function openUploadDialog() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload files' }))
+  return screen.findByRole('dialog', { name: 'Upload to the Cinema library' })
+}
+
+function pickFiles(files: File[]) {
+  fireEvent.change(screen.getByLabelText('Choose video files'), {
+    target: { files },
+  })
+}
+
+beforeEach(() => {
+  uploadMock.mockReset()
+})
+
+describe('Super-Admin Cinema library route (/admin/cinema)', () => {
+  it('hides the section and its nav entry from non-Super-Admins', async () => {
+    const listMediaFiles = vi.fn()
+    renderPortal({
+      initialPath: '/admin/cinema',
+      cinemaHandlers: { listMediaFiles },
+    })
+
+    expect(
+      await screen.findByText('Super-Admin access required'),
+    ).toBeInTheDocument()
+    expect(listMediaFiles).not.toHaveBeenCalled()
+    expect(
+      document.querySelector('a[href="/admin/cinema"]'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('lists library files with size and match status and filters them', async () => {
+    const { list } = renderCinema()
+
+    expect(await screen.findByText('dune.mov')).toBeInTheDocument()
+    expect(screen.getByText('8 GB')).toBeInTheDocument()
+    expect(screen.getByText('Dune (2021)')).toBeInTheDocument()
+    expect(screen.getByText('The Bear S01E02')).toBeInTheDocument()
+    expect(screen.getByText('1.5 GB')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('row', { name: /home-movie\.mp4/ })).getByText(
+        'Unmatched',
+      ),
+    ).toBeInTheDocument()
+    expect(document.querySelector('a[href="/admin/cinema"]')).toHaveTextContent(
+      'Cinema',
+    )
+    expect(list[0]?.filter).toBe(MediaFileFilter.ALL)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Unmatched' }))
+    await waitFor(() =>
+      expect(list.at(-1)?.filter).toBe(MediaFileFilter.UNMATCHED),
+    )
+    fireEvent.click(screen.getByRole('tab', { name: 'Matched' }))
+    await waitFor(() =>
+      expect(list.at(-1)?.filter).toBe(MediaFileFilter.MATCHED),
+    )
+  })
+
+  it('refuses files that are not MP4 or MOV before uploading', async () => {
+    const { prepare } = renderCinema()
+    const dialog = await openUploadDialog()
+
+    fireEvent.drop(within(dialog).getByTestId('cinema-drop-zone'), {
+      dataTransfer: { files: [video('clip.mkv')] },
+    })
+
+    expect(
+      await screen.findByText('clip.mkv is not an MP4 or MOV file.'),
+    ).toBeInTheDocument()
+    expect(prepare).toHaveLength(0)
+    expect(uploadMock).not.toHaveBeenCalled()
+  })
+
+  it('uploads with a shared library ticket, shows progress, and adds the file', async () => {
+    let finishUpload: (value: { id: string }) => void = () => undefined
+    uploadMock.mockImplementation(
+      (_file: File, options: UploadOptions) =>
+        new Promise((resolve) => {
+          options.onProgress?.({
+            phase: 'uploading',
+            loaded: 5,
+            total: 10,
+            percentage: 50,
+          })
+          finishUpload = resolve
+        }),
+    )
+    const { prepare, list } = renderCinema()
+    await openUploadDialog()
+
+    pickFiles([video('Movie.MP4')])
+
+    expect(
+      await screen.findAllByText('Uploading 5 B of 11 B, 50%'),
+    ).not.toHaveLength(0)
+    expect(prepare[0]).toMatchObject({
+      app: App.CINEMA,
+      sizeBytes: 11n,
+      sharedLibrary: true,
+    })
+    expect(uploadMock.mock.calls[0]?.[1]).toMatchObject({
+      namespace: Namespace.CINEMA,
+      ticket: 'ticket-1',
+    })
+
+    const listCallsBefore = list.length
+    finishUpload({ id: 'obj-new' })
+
+    expect(
+      await screen.findByText('Movie.MP4 was added to the library.'),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(list.length).toBeGreaterThan(listCallsBefore))
+  })
+
+  it('shows the server error and releases the reservation when adding fails', async () => {
+    uploadMock.mockResolvedValue({ id: 'obj-bad' })
+    const { cancel } = renderCinema({
+      addMediaFile: () => {
+        throw new ConnectError(
+          'file is not an MP4 or MOV video',
+          Code.InvalidArgument,
+        )
+      },
+    })
+    await openUploadDialog()
+
+    pickFiles([video('fake.mp4')])
+
+    expect(
+      await screen.findByText('Could not upload fake.mp4.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('file is not an MP4 or MOV video'),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(cancel[0]?.reservationId).toBe('res-1'))
+  })
+
+  it('queues files one at a time and lets the current upload be stopped after confirming', async () => {
+    uploadMock.mockImplementation(
+      (_file: File, options: UploadOptions) =>
+        new Promise((_resolve, reject) => {
+          options.signal?.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          )
+        }),
+    )
+    const { prepare, cancel } = renderCinema()
+    const dialog = await openUploadDialog()
+
+    pickFiles([video('first.mp4'), video('second.mov'), video('third.mp4')])
+
+    expect(
+      await within(dialog).findByRole('button', {
+        name: 'Stop uploading first.mp4',
+      }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText('2 uploads queued')).toBeInTheDocument()
+
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: 'Remove third.mp4 from the queue',
+      }),
+    )
+    expect(await screen.findByText('1 upload queued')).toBeInTheDocument()
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Stop uploading first.mp4' }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop upload' }))
+
+    expect(
+      await screen.findByText('Stopped uploading first.mp4.'),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(cancel[0]?.reservationId).toBe('res-1'))
+
+    const stopSecond = await within(dialog).findByRole('button', {
+      name: 'Stop uploading second.mov',
+    })
+    expect(prepare).toHaveLength(2)
+    fireEvent.click(stopSecond)
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop upload' }))
+    expect(
+      await screen.findByText('Stopped uploading second.mov.'),
+    ).toBeInTheDocument()
+    expect(uploadMock).toHaveBeenCalledTimes(2)
+  })
+})

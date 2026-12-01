@@ -11,6 +11,7 @@ describe('resolvePortalConfig', () => {
   it('falls back to localhost defaults when runtime config and env vars are empty', () => {
     expect(resolvePortalConfig(undefined, {})).toEqual({
       apiUrl: 'http://localhost:4000',
+      gatewayUrl: 'http://localhost:8080',
       portalUrl: 'http://localhost:3000',
       appUrls: {
         [App.PHOTOS]: 'http://localhost:3001',
@@ -30,6 +31,7 @@ describe('resolvePortalConfig', () => {
     expect(
       resolvePortalConfig(undefined, {
         VITE_API_URL: 'https://api.example.com',
+        VITE_GATEWAY_URL: 'https://gateway.example.com',
         VITE_PORTAL_URL: 'https://portal.example.com',
         VITE_PHOTOS_URL: 'https://photos.example.com',
         VITE_CINEMA_URL: 'https://cinema.example.com',
@@ -37,6 +39,7 @@ describe('resolvePortalConfig', () => {
       }),
     ).toEqual({
       apiUrl: 'https://api.example.com',
+      gatewayUrl: 'https://gateway.example.com',
       portalUrl: 'https://portal.example.com',
       appUrls: {
         [App.PHOTOS]: 'https://photos.example.com',
@@ -57,6 +60,7 @@ describe('resolvePortalConfig', () => {
       resolvePortalConfig(
         {
           apiUrl: ' http://localhost:5100 ',
+          gatewayUrl: 'http://localhost:5180',
           portalUrl: 'http://localhost:5200',
           appUrls: {
             photos: 'http://localhost:5201',
@@ -64,6 +68,7 @@ describe('resolvePortalConfig', () => {
         },
         {
           VITE_API_URL: 'https://api.example.com',
+          VITE_GATEWAY_URL: 'https://gateway.example.com',
           VITE_PORTAL_URL: 'https://portal.example.com',
           VITE_PHOTOS_URL: 'https://photos.example.com',
           VITE_CINEMA_URL: 'https://cinema.example.com',
@@ -71,6 +76,7 @@ describe('resolvePortalConfig', () => {
       ),
     ).toEqual({
       apiUrl: 'http://localhost:5100',
+      gatewayUrl: 'http://localhost:5180',
       portalUrl: 'http://localhost:5200',
       appUrls: {
         [App.PHOTOS]: 'http://localhost:5201',
