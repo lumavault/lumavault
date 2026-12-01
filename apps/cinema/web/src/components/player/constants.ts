@@ -37,3 +37,6 @@ export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 // The next episode card appears this close to the end and plays it after the countdown.
 export const NEXT_EPISODE_PROMPT_SECONDS = 30
 export const NEXT_EPISODE_COUNTDOWN_SECONDS = 10
+
+// Phones and tablets, where the browser's own video controls replace the custom ones.
+export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)'

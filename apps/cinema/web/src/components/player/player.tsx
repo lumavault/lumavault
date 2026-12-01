@@ -6,11 +6,13 @@ import type {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { cn } from '@lumavault/ui/lib/utils'
+import { useMediaQuery } from '#/lib/media-query'
 
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROGRESS_REPORT_INTERVAL_MS,
+  TOUCH_ONLY_QUERY,
 } from './constants'
 import {
   toggleFullscreen,
@@ -23,7 +25,7 @@ import {
   useControlsVisibility,
   type NowPlaying,
 } from './player-controls'
-import { PlayerMessage } from './player-message'
+import { PlayerBackButton, PlayerMessage } from './player-message'
 import { useMediaState } from './use-media-state'
 
 export interface ProgressReport {
@@ -133,6 +135,8 @@ export function Player({
   }, [capture, report])
 
   const state = useMediaState(video)
+  // Touch screens use the browser's controls, which handle taps and full screen natively.
+  const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
   usePlayerShortcuts(video, controls.poke)
   const next = nextEpisode && onPlayNext ? nextEpisode : undefined
@@ -230,9 +234,9 @@ export function Player({
     <main
       className={cn(
         'relative h-svh w-full overflow-hidden bg-black',
-        !controls.visible && 'cursor-none',
+        !nativeControls && !controls.visible && 'cursor-none',
       )}
-      onPointerMove={controls.poke}
+      onPointerMove={nativeControls ? undefined : controls.poke}
     >
       <h1 className="sr-only">{heading}</h1>
       <video
@@ -240,10 +244,15 @@ export function Player({
         ref={attachVideo}
         src={source.url}
         playsInline
+        controls={nativeControls}
         preload="auto"
         className="size-full object-contain"
-        onClick={(event) => togglePlay(event.currentTarget)}
-        onDoubleClick={toggleFullscreen}
+        onClick={
+          nativeControls
+            ? undefined
+            : (event) => togglePlay(event.currentTarget)
+        }
+        onDoubleClick={nativeControls ? undefined : toggleFullscreen}
         onLoadedMetadata={handleLoadedMetadata}
         onTimeUpdate={(event) => capture(event.currentTarget)}
         onPlay={() => {
@@ -261,7 +270,9 @@ export function Player({
           <Spinner className="size-10 text-white" />
         </div>
       ) : null}
-      {video ? (
+      {nativeControls ? (
+        <PlayerBackButton className="absolute top-4 left-4 bg-black/40" />
+      ) : video ? (
         <PlayerControls
           video={video}
           state={state}
