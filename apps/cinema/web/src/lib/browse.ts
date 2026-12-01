@@ -7,9 +7,6 @@ export interface BrowseSearch {
 
 export const BROWSE_PAGE_SIZE = 30
 
-// Wait for a pause in typing so each keystroke does not become a search request.
-export const SEARCH_DEBOUNCE_MS = 300
-
 export function parseBrowseSearch(
   search: Record<string, unknown>,
 ): BrowseSearch {

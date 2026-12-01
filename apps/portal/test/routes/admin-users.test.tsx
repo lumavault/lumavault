@@ -57,11 +57,10 @@ describe('Super-Admin users route (/admin/users)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
     expect(await screen.findByText('Second Page User')).toBeInTheDocument()
 
-    // Search resets pagination and filters.
+    // Typing searches once it pauses, which resets pagination and filters.
     fireEvent.change(screen.getByLabelText('Search users'), {
       target: { value: 'maya' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
 
     expect(await screen.findByText('Maya Patel')).toBeInTheDocument()
     await waitFor(() => {

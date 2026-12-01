@@ -84,7 +84,6 @@ export function MatchDialog({ file, onClose }: MatchDialogProps) {
 
         {step.step === 'search' ? (
           <SearchStep
-            initialQuery={startQuery}
             query={query}
             onQueryChange={setQuery}
             selected={selected}

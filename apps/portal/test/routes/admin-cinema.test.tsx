@@ -183,7 +183,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     )
   })
 
-  it('searches filenames on the server and selects rows', async () => {
+  it('searches filenames on the server as you type and selects rows', async () => {
     const { list } = renderCinema()
 
     expect(await screen.findByText('dune.mov')).toBeInTheDocument()
@@ -193,10 +193,10 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
       screen.getByRole('searchbox', { name: 'Search by filename' }),
       { target: { value: ' dune ' } },
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    // Searches once typing pauses, with no button press.
     await waitFor(() => expect(list.at(-1)?.query).toBe('dune'))
     expect(list.at(-1)?.pageToken).toBe('')
-    expect(screen.getByRole('searchbox')).toHaveValue('dune')
+    expect(screen.getByRole('searchbox')).toHaveValue(' dune ')
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.getByRole('searchbox')).toHaveValue('')
@@ -212,7 +212,8 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     fireEvent.change(screen.getByRole('searchbox'), {
       target: { value: 'bear' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    // Enter searches right away.
+    fireEvent.submit(screen.getByRole('searchbox').closest('form')!)
     expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
   })
 

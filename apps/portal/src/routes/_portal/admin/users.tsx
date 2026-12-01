@@ -15,12 +15,12 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Input } from '@lumavault/ui/components/ui/input'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
-import { useAppForm } from '@lumavault/ui/form'
+import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import { usersColumns } from '#/components/admin/users-columns'
 import { rpcErrorMessage } from '#/lib/format'
-import { SearchIcon, UsersIcon } from 'lucide-react'
+import { UsersIcon } from 'lucide-react'
 
 const PAGE_SIZE = 20
 
@@ -28,25 +28,21 @@ function AdminUsersPage() {
   const [submittedQuery, setSubmittedQuery] = React.useState('')
   const pagination = useCursorPagination()
 
-  const searchForm = useAppForm({
-    defaultValues: { query: '' },
-    onSubmit: ({ value }) => {
-      setSubmittedQuery(value.query.trim())
-      pagination.reset()
-    },
-  })
-
-  const usersQuery = useQuery(IamService.method.listUsers, {
-    query: submittedQuery,
-    pageSize: PAGE_SIZE,
-    pageToken: pagination.pageToken,
-  })
-
-  function handleClearSearch() {
-    searchForm.reset()
-    setSubmittedQuery('')
+  const search = useDebouncedSearch(submittedQuery, (query) => {
+    setSubmittedQuery(query)
     pagination.reset()
-  }
+  })
+
+  const usersQuery = useQuery(
+    IamService.method.listUsers,
+    {
+      query: submittedQuery,
+      pageSize: PAGE_SIZE,
+      pageToken: pagination.pageToken,
+    },
+    // Keeps the last results on screen while the next search loads, so typing does not flash a skeleton.
+    { placeholderData: (previous) => previous },
+  )
 
   const users = React.useMemo(
     () => usersQuery.data?.users ?? [],
@@ -72,29 +68,20 @@ function AdminUsersPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              void searchForm.handleSubmit()
+              search.submit()
             }}
             className="flex flex-wrap items-center gap-2"
           >
-            <searchForm.Field name="query">
-              {(field) => (
-                <Input
-                  name={field.name}
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(e) => field.handleChange(e.target.value)}
-                  placeholder="Search by name or email"
-                  aria-label="Search users"
-                  className="max-w-sm"
-                />
-              )}
-            </searchForm.Field>
-            <Button type="submit" variant="outline">
-              <SearchIcon data-icon="inline-start" />
-              Search
-            </Button>
-            {submittedQuery ? (
-              <Button type="button" variant="ghost" onClick={handleClearSearch}>
+            <Input
+              type="search"
+              value={search.draft}
+              onChange={(e) => search.setDraft(e.target.value)}
+              placeholder="Search by name or email"
+              aria-label="Search users"
+              className="max-w-sm"
+            />
+            {search.draft ? (
+              <Button type="button" variant="ghost" onClick={search.clear}>
                 Clear
               </Button>
             ) : null}
