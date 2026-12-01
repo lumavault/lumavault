@@ -23,6 +23,18 @@ describe('Cinema layout', () => {
     )
   })
 
+  it('sends the viewer to the Portal login after signing out', async () => {
+    const { authClient } = renderCinema()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Account' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+
+    await waitFor(() =>
+      expect(goToUrl).toHaveBeenCalledWith('http://localhost:3000/login'),
+    )
+    expect(authClient.signOut).toHaveBeenCalledTimes(1)
+  })
+
   it('explains when Cinema is not turned on for the household', async () => {
     renderCinema({ viewer: makeViewer({ enabledApps: [App.PHOTOS] }) })
 
