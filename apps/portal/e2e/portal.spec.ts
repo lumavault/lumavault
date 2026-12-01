@@ -4,7 +4,7 @@ import {
   PairingStatus,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { createRpcTransport } from '@lumavault/ui/rpc'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 const API_URL = 'http://localhost:4000'
 const MAILPIT_URL = 'http://localhost:8025'
@@ -49,6 +49,13 @@ async function waitForEmailLink(
   return link
 }
 
+// Sign out lives in the user menu in the sidebar footer, whose trigger shows the viewer's email.
+async function signOut(page: Page, email: string) {
+  await page.getByRole('button', { name: email }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login/)
+}
+
 test.describe.serial('LumaVault Portal end-to-end', () => {
   test('completes first-run setup and signs in with password, magic link, and passkey', async ({
     page,
@@ -62,7 +69,9 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
 
     await page.getByLabel('Your name').fill('Server Owner')
     await page.getByLabel('Email').fill(OWNER_EMAIL)
-    await page.getByLabel('Password', { exact: true }).fill(OWNER_PASSWORD)
+    await page
+      .getByRole('textbox', { name: 'Password', exact: true })
+      .fill(OWNER_PASSWORD)
     await page.getByLabel('Confirm password').fill(OWNER_PASSWORD)
     await page.getByLabel('Household name').fill('Owner Home')
     await page.getByRole('button', { name: 'Complete setup' }).click()
@@ -91,8 +100,7 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     await expect(page.getByText('Playwright Key')).toBeVisible()
 
     // 3. Sign out and sign back in with passkey.
-    await page.getByRole('button', { name: 'Sign out' }).click()
-    await expect(page).toHaveURL(/\/login/)
+    await signOut(page, OWNER_EMAIL)
 
     await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
     await expect(page).toHaveURL(/\/$/)
@@ -102,18 +110,18 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
 
     // 4. Sign out and sign back in with password.
     await page.goto('/account')
-    await page.getByRole('button', { name: 'Sign out' }).click()
-    await expect(page).toHaveURL(/\/login/)
+    await signOut(page, OWNER_EMAIL)
 
     await page.getByLabel('Email').fill(OWNER_EMAIL)
-    await page.getByLabel('Password', { exact: true }).fill(OWNER_PASSWORD)
+    await page
+      .getByRole('textbox', { name: 'Password', exact: true })
+      .fill(OWNER_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(/\/$/)
 
     // 5. Sign out and sign back in with magic link fetched from Mailpit.
     await page.goto('/account')
-    await page.getByRole('button', { name: 'Sign out' }).click()
-    await expect(page).toHaveURL(/\/login/)
+    await signOut(page, OWNER_EMAIL)
 
     await page.getByRole('tab', { name: 'Magic link' }).click()
     await page
@@ -141,7 +149,9 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     // Sign in as Super-Admin.
     await page.goto('/login')
     await page.getByLabel('Email').fill(OWNER_EMAIL)
-    await page.getByLabel('Password', { exact: true }).fill(OWNER_PASSWORD)
+    await page
+      .getByRole('textbox', { name: 'Password', exact: true })
+      .fill(OWNER_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(/\/$/)
 
@@ -166,7 +176,7 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
 
     await friendPage.getByLabel('Your name').fill('Friend Owner')
     await friendPage
-      .getByLabel('Password', { exact: true })
+      .getByRole('textbox', { name: 'Password', exact: true })
       .fill(SECOND_HOUSEHOLD_PASSWORD)
     await friendPage
       .getByRole('button', { name: 'Create account and continue' })
@@ -203,7 +213,7 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     await page.goto('/login')
     await page.getByLabel('Email').fill(SECOND_HOUSEHOLD_EMAIL)
     await page
-      .getByLabel('Password', { exact: true })
+      .getByRole('textbox', { name: 'Password', exact: true })
       .fill(SECOND_HOUSEHOLD_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(/\/$/)
@@ -225,7 +235,7 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     await expect(memberPage.getByText('Join Friend Home')).toBeVisible()
     await memberPage.getByLabel('Your name').fill('Household Member')
     await memberPage
-      .getByLabel('Password', { exact: true })
+      .getByRole('textbox', { name: 'Password', exact: true })
       .fill(MEMBER_PASSWORD)
     await memberPage
       .getByRole('button', { name: 'Create account and continue' })
