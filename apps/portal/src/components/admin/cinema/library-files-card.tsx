@@ -15,6 +15,7 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
 import { DataTable } from '@lumavault/ui/data-table'
+import { DeleteFileDialog } from '#/components/admin/cinema/delete-file-dialog'
 import { MatchDialog } from '#/components/admin/cinema/match-dialog'
 import { createMediaFilesColumns } from '#/components/admin/cinema/media-files-columns'
 import { FilmIcon } from 'lucide-react'
@@ -51,8 +52,13 @@ export function LibraryFilesCard({
   onNext,
 }: LibraryFilesCardProps) {
   const [matchFile, setMatchFile] = React.useState<MediaFile | null>(null)
+  const [deleteFile, setDeleteFile] = React.useState<MediaFile | null>(null)
   const columns = React.useMemo(
-    () => createMediaFilesColumns({ onMatch: setMatchFile }),
+    () =>
+      createMediaFilesColumns({
+        onMatch: setMatchFile,
+        onDelete: setDeleteFile,
+      }),
     [],
   )
 
@@ -111,6 +117,7 @@ export function LibraryFilesCard({
           onClose={() => setMatchFile(null)}
         />
       ) : null}
+      <DeleteFileDialog file={deleteFile} onClose={() => setDeleteFile(null)} />
     </Card>
   )
 }
