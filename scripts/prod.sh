@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Builds LumaVault for a public domain and serves it through Caddy with automatic HTTPS.
+# Builds LumaVault for a public domain and serves it through a Cloudflare Tunnel and Caddy.
 # Each service gets a subdomain of LUMAVAULT_DOMAIN (see deploy/caddy/Caddyfile and
 # docs/CUSTOM_DOMAIN.md). Postgres and Mailpit must already be running (docker compose up -d).
-# Set LUMAVAULT_DOMAIN and the three secrets in .env at the repo root. Pass "build" to only
-# build, without starting anything.
+# Set LUMAVAULT_DOMAIN and the three secrets in .env at the repo root.
+#   prod.sh tunnel   creates the tunnel and its DNS records, once
+#   prod.sh build    builds without starting anything
+#   prod.sh          builds and serves
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -13,9 +15,25 @@ load_env
 
 : "${LUMAVAULT_DOMAIN:?set LUMAVAULT_DOMAIN in .env, for example example.com}"
 
-# Ports on this machine. Only Caddy is reachable from outside, on 80 and 443.
+# Ports on this machine. The tunnel reaches Caddy, and Caddy reaches the rest.
 : "${GATEWAY_PORT:=8080}"
 : "${PORT:=4000}"
+: "${CADDY_PORT:=8090}"
+: "${LUMAVAULT_TUNNEL:=lumavault}"
+SUBDOMAINS=(portal cinema api storage)
+
+if [[ "${1:-}" == "tunnel" ]]; then
+  trap - EXIT
+  command -v cloudflared >/dev/null || { echo "install cloudflared with brew install cloudflared" >&2; exit 1; }
+  # Opens a browser to pick the domain, unless this machine is already signed in.
+  [[ -f "${HOME}/.cloudflared/cert.pem" ]] || cloudflared tunnel login
+  cloudflared tunnel info "${LUMAVAULT_TUNNEL}" >/dev/null 2>&1 || cloudflared tunnel create "${LUMAVAULT_TUNNEL}"
+  for sub in "${SUBDOMAINS[@]}"; do
+    cloudflared tunnel route dns --overwrite-dns "${LUMAVAULT_TUNNEL}" "${sub}.${LUMAVAULT_DOMAIN}"
+  done
+  echo "Tunnel ${LUMAVAULT_TUNNEL} is ready; run make prod"
+  exit 0
+fi
 
 : "${POSTGRES_USER:=lumavault}"
 : "${POSTGRES_PASSWORD:=lumavault}"
@@ -31,12 +49,12 @@ load_env
 : "${LUMAVAULT_WEB_ORIGINS:=${LUMAVAULT_PORTAL_URL},${LUMAVAULT_CINEMA_URL}}"
 # Shares the sign-in cookie across every subdomain.
 : "${LUMAVAULT_COOKIE_DOMAIN:=${LUMAVAULT_DOMAIN}}"
-# Caddy adds the client address to X-Forwarded-For.
+# Caddy passes Cloudflare's visitor address in X-Forwarded-For.
 : "${LUMAVAULT_TRUST_PROXY:=true}"
 # Mailpit by default, so sign-in emails land at http://localhost:8025 on this machine.
 : "${SMTP_URL:=smtp://localhost:1025}"
 
-export LUMAVAULT_DOMAIN GATEWAY_PORT PORT DATABASE_URL LUMAVAULT_PORTAL_URL LUMAVAULT_API_URL \
+export LUMAVAULT_DOMAIN GATEWAY_PORT PORT CADDY_PORT DATABASE_URL LUMAVAULT_PORTAL_URL LUMAVAULT_API_URL \
   LUMAVAULT_GATEWAY_URL LUMAVAULT_WEB_ORIGINS LUMAVAULT_COOKIE_DOMAIN LUMAVAULT_TRUST_PROXY \
   SMTP_URL
 
@@ -64,15 +82,18 @@ fi
 : "${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env (openssl rand -hex 32)}"
 export LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AUTH_SECRET
 
-if ! command -v caddy >/dev/null; then
-  echo "caddy not found; install it with brew install caddy" >&2
-  exit 1
-fi
+for tool in caddy cloudflared; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "$tool not found; install it with brew install $tool" >&2
+    exit 1
+  fi
+done
 
-# Caddy is the only public front door, so the Gateway listens on localhost alone.
+# The tunnel is the only way in from outside, so the Gateway listens on localhost alone.
 start gateway bin/lumavault -addr "127.0.0.1:${GATEWAY_PORT}"
 start api pnpm --dir apps/api start
 start caddy caddy run --config deploy/caddy/Caddyfile --adapter caddyfile
+start tunnel cloudflared tunnel --no-autoupdate run --url "http://localhost:${CADDY_PORT}" "${LUMAVAULT_TUNNEL}"
 
 echo "Portal   ${LUMAVAULT_PORTAL_URL}"
 echo "Cinema   ${LUMAVAULT_CINEMA_URL}"

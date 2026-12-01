@@ -1,7 +1,12 @@
-# Serves LumaVault on one subdomain per service of LUMAVAULT_DOMAIN, with automatic HTTPS.
-# Run from the repo root (scripts/prod.sh does), since the SPA roots below are relative paths.
-# Caddy sets no request body limit and no read or write timeout by default, so 64 MiB chunk
-# uploads and hours-long video streams pass through untouched. Only those defaults matter here.
+# Routes each subdomain of LUMAVAULT_DOMAIN to the right service. A Cloudflare Tunnel delivers
+# every visitor here over plain HTTP, and Cloudflare handles HTTPS, so Caddy listens on
+# localhost only and needs no open router ports. Run from the repo root (scripts/prod.sh does),
+# since the SPA roots below are relative paths. Caddy sets no request body limit and no read or
+# write timeout by default, so 64 MiB chunk uploads and long video streams pass through.
+{
+	http_port {$CADDY_PORT:8090}
+	default_bind 127.0.0.1
+}
 
 (spa) {
 	root * {args[0]}
@@ -13,24 +18,27 @@
 	file_server
 }
 
-portal.{$LUMAVAULT_DOMAIN} {
+(upstream) {
+	reverse_proxy {args[0]} {
+		# Cloudflare names the real visitor; without this every request looks like localhost.
+		header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		# Flushing at once keeps Connect streams and video range responses live.
+		flush_interval -1
+	}
+}
+
+http://portal.{$LUMAVAULT_DOMAIN} {
 	import spa apps/portal/dist
 }
 
-cinema.{$LUMAVAULT_DOMAIN} {
+http://cinema.{$LUMAVAULT_DOMAIN} {
 	import spa apps/cinema/web/dist
 }
 
-api.{$LUMAVAULT_DOMAIN} {
-	# Flushing at once keeps Connect server streams live instead of buffered.
-	reverse_proxy localhost:{$PORT:4000} {
-		flush_interval -1
-	}
+http://api.{$LUMAVAULT_DOMAIN} {
+	import upstream localhost:{$PORT:4000}
 }
 
-storage.{$LUMAVAULT_DOMAIN} {
-	# Video range responses go straight to the player as the Gateway writes them.
-	reverse_proxy localhost:{$GATEWAY_PORT:8080} {
-		flush_interval -1
-	}
+http://storage.{$LUMAVAULT_DOMAIN} {
+	import upstream localhost:{$GATEWAY_PORT:8080}
 }
