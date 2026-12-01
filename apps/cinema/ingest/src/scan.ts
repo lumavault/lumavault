@@ -70,11 +70,20 @@ export function isSettled(
   now: number,
   settleMs: number,
 ): boolean {
-  return release.files.every(
-    (f) =>
-      !PARTIAL_EXTENSIONS.has(extname(f.path).toLowerCase()) &&
-      now - f.mtimeMs >= settleMs,
-  )
+  return readyAt(release, settleMs) <= now
+}
+
+/**
+ * When a release will have gone settleMs without changes, or Infinity while it still holds a
+ * partial download.
+ */
+export function readyAt(release: IngestRelease, settleMs: number): number {
+  let latest = 0
+  for (const f of release.files) {
+    if (PARTIAL_EXTENSIONS.has(extname(f.path).toLowerCase())) return Infinity
+    latest = Math.max(latest, f.mtimeMs)
+  }
+  return latest + settleMs
 }
 
 export function isIngestableVideo(path: string): boolean {

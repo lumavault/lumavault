@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runIngestSweep } from '#/sweep.js'
-import type { Library } from '#/types.js'
+import type { IngestEvent, Library } from '#/types.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 class FakeLibrary implements Library {
@@ -89,9 +89,9 @@ const options = (
   settleMs: 0,
   // File times carry sub-millisecond precision, so keep the clock clearly ahead of them.
   now: () => Date.now() + 1_000,
-  skipPaths: new Set<string>(),
-  onVideoFailed: () => {},
-  log: () => {},
+  retryAt: new Map<string, number>(),
+  onVideoFailed: () => 0,
+  onEvent: () => {},
   ...overrides,
 })
 
@@ -118,12 +118,34 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
     await writeFile(join(release, 'Some.Movie.2020.1080p.fr.srt'), SRT)
     await writeFile(join(release, 'release.nfo'), 'info')
 
+    const events: IngestEvent[] = []
     const summary = await runIngestSweep(
       library,
       root,
-      options({ subtitleDir }),
+      options({ subtitleDir, onEvent: (e) => events.push(e) }),
     )
     expect(summary).toEqual({ ingested: 1, failed: 0, removed: 1 })
+
+    const steps = events.flatMap((e) => (e.type === 'step' ? [e] : []))
+    expect([...new Set(steps.map((e) => e.step))]).toEqual([
+      'probing',
+      'converting',
+      'subtitles',
+    ])
+    expect(steps.filter((e) => e.step === 'converting').at(-1)?.percent).toBe(
+      100,
+    )
+    expect(events[0]).toMatchObject({
+      type: 'scan',
+      releases: [
+        { name: 'Some.Movie.2020.1080p', videos: [{ retryAt: null }] },
+      ],
+    })
+    expect(events.at(-1)).toEqual({
+      type: 'removed',
+      release: 'Some.Movie.2020.1080p',
+      hadVideos: true,
+    })
     expect(await readdir(root)).toEqual([])
 
     const [mediaFileId, video] = [...library.videos][0]!
@@ -182,13 +204,28 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
     library.failWith = new Error('api down')
     const failed: string[] = []
 
+    const events: IngestEvent[] = []
+
     const summary = await runIngestSweep(
       library,
       root,
-      options({ subtitleDir, onVideoFailed: (path) => failed.push(path) }),
+      options({
+        subtitleDir,
+        onVideoFailed: (path) => {
+          failed.push(path)
+          return 42
+        },
+        onEvent: (e) => events.push(e),
+      }),
     )
     expect(summary).toEqual({ ingested: 0, failed: 1, removed: 0 })
     expect(failed).toEqual([video])
+    expect(events.at(-1)).toEqual({
+      type: 'failed',
+      video,
+      message: 'api down',
+      retryAt: 42,
+    })
     expect(await readdir(root)).toEqual(['Broken.2021.mkv'])
     expect(await readdir(subtitleDir)).toEqual([])
   })

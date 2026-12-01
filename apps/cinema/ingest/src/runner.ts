@@ -6,17 +6,16 @@ import {
   INGEST_SETTLE_MS,
 } from './constants.js'
 import { runIngestSweep } from './sweep.js'
-import type { Library } from './types.js'
+import type { IngestEvent, Library } from './types.js'
 
 export interface RunnerOptions {
   ingestDir: string
   subtitleDir: string
   signal: AbortSignal
+  onEvent: (event: IngestEvent) => void
   intervalMs?: number
   settleMs?: number
   failureRetryMs?: number
-  log?: (message: string) => void
-  logError?: (message: string, err: unknown) => void
 }
 
 /**
@@ -31,43 +30,44 @@ export async function runIngest(
   const intervalMs = options.intervalMs ?? INGEST_INTERVAL_MS
   const settleMs = options.settleMs ?? INGEST_SETTLE_MS
   const failureRetryMs = options.failureRetryMs ?? INGEST_FAILURE_RETRY_MS
-  const log = options.log ?? ((m: string) => console.log(m))
-  const logError =
-    options.logError ?? ((m: string, err: unknown) => console.error(m, err))
-  const { signal } = options
+  const { signal, onEvent } = options
 
   const email = await library.checkSuperAdmin(signal)
   await mkdir(options.ingestDir, { recursive: true })
   await mkdir(options.subtitleDir, { recursive: true })
-  log(`watching ${options.ingestDir} as ${email}`)
+  onEvent({ type: 'ready', email, ingestDir: options.ingestDir })
 
-  const failedUntil = new Map<string, number>()
+  const retryAt = new Map<string, number>()
   while (!signal.aborted) {
     try {
       await library.checkSuperAdmin(signal)
       const now = Date.now()
-      for (const [path, until] of failedUntil) {
-        if (until <= now) failedUntil.delete(path)
+      for (const [path, at] of retryAt) {
+        if (at <= now) retryAt.delete(path)
       }
-      const summary = await runIngestSweep(library, options.ingestDir, {
+      await runIngestSweep(library, options.ingestDir, {
         subtitleDir: options.subtitleDir,
         settleMs,
         now: Date.now,
-        skipPaths: new Set(failedUntil.keys()),
-        onVideoFailed: (path, err) => {
-          failedUntil.set(path, Date.now() + failureRetryMs)
-          logError(`could not ingest ${path}, retrying later`, err)
+        retryAt,
+        onVideoFailed: (path) => {
+          const at = Date.now() + failureRetryMs
+          retryAt.set(path, at)
+          return at
         },
-        log,
+        onEvent,
         signal,
       })
-      if (summary.ingested + summary.failed + summary.removed > 0) {
-        log(
-          `pass done: ${summary.ingested} ingested, ${summary.failed} failed, ${summary.removed} removed`,
-        )
-      }
     } catch (err) {
-      if (!signal.aborted) logError('ingest pass failed', err)
+      if (!signal.aborted) {
+        onEvent({
+          type: 'error',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    if (!signal.aborted) {
+      onEvent({ type: 'idle', nextScanAt: Date.now() + intervalMs })
     }
     await sleep(intervalMs, signal)
   }

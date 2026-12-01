@@ -34,4 +34,15 @@ Then run:
 pnpm --filter @lumavault/cinema-ingest start
 ```
 
-Ctrl-C stops it after the current step and cancels any upload in progress.
+In a terminal it shows a live view:
+
+- Every release in the folder: still downloading, waiting for changes to stop (with a countdown), queued, being worked on, or failed (with its error and when it retries).
+- For the video being worked on, its current step, with a progress bar while converting, hashing, and uploading.
+- The last few events, and who it is signed in as.
+
+Press `q` or Ctrl-C to quit. The bottom line says what quitting cancels:
+
+- A conversion or upload in progress is stopped. The video stays in the folder and starts over next time.
+- If the video is already being added to the library, that call finishes first, which takes a moment.
+
+When the output is not a terminal, for example piped to a file or run by a service manager, it prints plain log lines instead.

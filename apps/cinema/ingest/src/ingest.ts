@@ -5,16 +5,23 @@ import { SUBTITLE_MANIFEST_NAME } from './constants.js'
 import {
   convertToMp4,
   isTextSubtitle,
-  probeStreams,
+  probeMedia,
   writeWebVtt,
 } from './ffmpeg.js'
-import type { Library, PreparedSubtitle, VideoPlan } from './types.js'
+import type {
+  Library,
+  PreparedSubtitle,
+  VideoPlan,
+  VideoStep,
+} from './types.js'
 
 export interface IngestVideoOptions {
   /** Empty scratch folder for the converted files. */
   workDir: string
   subtitleDir: string
   signal?: AbortSignal
+  /** Percent is 0 to 100, or null for a step that cannot measure it. */
+  onStep?: (step: VideoStep, percent: number | null) => void
 }
 
 /**
@@ -27,14 +34,24 @@ export async function ingestVideo(
   options: IngestVideoOptions,
 ): Promise<string> {
   const { workDir, signal } = options
+  const onStep = options.onStep ?? (() => {})
   const stem = basename(video.path, extname(video.path))
-  const streams = await probeStreams(video.path, signal)
+  onStep('probing', null)
+  const media = await probeMedia(video.path, signal)
 
   const mp4Path = join(workDir, `${stem}.mp4`)
-  await convertToMp4(video.path, mp4Path, streams, signal)
+  onStep('converting', media.durationSeconds ? 0 : null)
+  await convertToMp4(video.path, mp4Path, media, {
+    signal,
+    onPercent: (percent) => onStep('converting', percent),
+  })
 
   const subtitles: PreparedSubtitle[] = []
-  for (const stream of streams.filter(isTextSubtitle)) {
+  const textStreams = media.streams.filter(isTextSubtitle)
+  if (textStreams.length + video.sidecars.length > 0) {
+    onStep('subtitles', null)
+  }
+  for (const stream of textStreams) {
     const vttPath = join(workDir, `${subtitles.length}.vtt`)
     await writeWebVtt(video.path, stream.index, vttPath, signal)
     subtitles.push({
@@ -57,7 +74,10 @@ export async function ingestVideo(
     })
   }
 
-  const mediaFileId = await library.addVideo(mp4Path, `${stem}.mp4`, signal)
+  const mediaFileId = await library.addVideo(mp4Path, `${stem}.mp4`, {
+    signal,
+    onProgress: onStep,
+  })
   if (subtitles.length > 0) {
     await archiveSubtitles(options.subtitleDir, mediaFileId, subtitles)
   }
