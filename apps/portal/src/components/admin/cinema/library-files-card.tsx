@@ -9,12 +9,12 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
-import { CursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
-import { MediaFilesTable } from '#/components/admin/cinema/media-files-table'
+import { DataTable } from '@lumavault/ui/data-table'
+import { mediaFilesColumns } from '#/components/admin/cinema/media-files-columns'
 import { FilmIcon } from 'lucide-react'
 
 export const LIBRARY_FILTERS = {
@@ -76,20 +76,25 @@ export function LibraryFilesCard({
           </div>
         ) : errorMessage ? (
           <StatusAlert variant="destructive" description={errorMessage} />
-        ) : files.length === 0 ? (
-          <EmptyState
-            icon={<FilmIcon />}
-            title={LIBRARY_FILTERS[filter].empty}
-          />
         ) : (
-          <MediaFilesTable files={files} />
+          <DataTable
+            columns={mediaFilesColumns}
+            data={files}
+            getRowId={(row) => row.id}
+            emptyState={
+              <EmptyState
+                icon={<FilmIcon />}
+                title={LIBRARY_FILTERS[filter].empty}
+              />
+            }
+            cursorPagination={{
+              hasPrevious,
+              nextPageToken,
+              onPrevious,
+              onNext,
+            }}
+          />
         )}
-        <CursorPagination
-          hasPrevious={hasPrevious}
-          nextPageToken={nextPageToken}
-          onPrevious={onPrevious}
-          onNext={onNext}
-        />
       </CardContent>
     </Card>
   )
