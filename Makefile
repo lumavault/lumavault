@@ -15,7 +15,7 @@ JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
 SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
-.PHONY: proto build test lint run dev flows flows-ui clean \
+.PHONY: proto build test lint run dev prod prod-build flows flows-ui clean \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
 proto:
@@ -71,6 +71,13 @@ run: $(PROTO_STAMP)
 # The Gateway, the API, and the Portal. Start Postgres and Mailpit first with docker compose up -d.
 dev:
 	./scripts/dev.sh
+
+# Build for LUMAVAULT_DOMAIN and serve it through Caddy. See docs/CUSTOM_DOMAIN.md.
+prod:
+	./scripts/prod.sh
+
+prod-build:
+	./scripts/prod.sh build
 
 # Run LumaVault E2E flows locally. Install browser binaries once with:
 # pnpm --filter @lumavault/lumaflow exec playwright install chromium

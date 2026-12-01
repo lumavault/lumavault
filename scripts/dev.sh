@@ -6,13 +6,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-
-if [[ -f .env ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source .env
-  set +a
-fi
+# shellcheck source=scripts/services.sh
+source scripts/services.sh
+load_env
 
 # Ports.
 : "${GATEWAY_PORT:=8080}"
@@ -44,29 +40,6 @@ export DATABASE_URL PORT LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AU
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
 make core/gen/.proto-stamp node_modules/.modules.yaml sdk/web/dist/index.js
 
-# Each service runs in its own process group, so stopping it also stops what it started
-# (go run's binary, tsx watch, vite).
-set -m
-pids=()
-
-start() {
-  local name=$1
-  shift
-  ("$@" 2>&1 | awk -v prefix="[$name] " '{ print prefix $0; fflush() }') &
-  pids+=($!)
-}
-
-stop_all() {
-  trap - EXIT
-  for pid in "${pids[@]}"; do
-    kill -- "-$pid" 2>/dev/null || true
-  done
-  wait 2>/dev/null || true
-  echo "Stopped"
-}
-trap stop_all EXIT
-trap "exit 130" INT TERM
-
 start gateway go run ./core/cmd/lumavault -addr ":${GATEWAY_PORT}"
 start api pnpm --dir apps/api dev
 if [[ -f apps/portal/package.json ]]; then
@@ -85,13 +58,4 @@ echo "API      http://localhost:${PORT}"
 [[ -f apps/cinema/web/package.json ]] && echo "Cinema   http://localhost:${CINEMA_PORT}"
 echo "Mailpit  http://localhost:8025"
 
-# Stop everything as soon as any one service exits, so a crash is not hidden in the output.
-while true; do
-  for pid in "${pids[@]}"; do
-    if ! kill -0 "$pid" 2>/dev/null; then
-      echo "A service exited; stopping the rest"
-      exit 1
-    fi
-  done
-  sleep 1
-done
+wait_for_services
