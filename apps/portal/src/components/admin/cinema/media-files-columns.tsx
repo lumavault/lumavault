@@ -14,7 +14,7 @@ import {
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { episodeCode } from '#/components/admin/cinema/match-target'
 import { formatDate } from '#/lib/format'
-import { LinkIcon, MoreHorizontalIcon } from 'lucide-react'
+import { LinkIcon, MoreHorizontalIcon, Trash2Icon } from 'lucide-react'
 
 function MatchStatus({ file }: { file: MediaFile }) {
   switch (file.match.case) {
@@ -49,6 +49,7 @@ function MatchStatus({ file }: { file: MediaFile }) {
 
 export interface MediaFileActions {
   onMatch: (file: MediaFile) => void
+  onDelete: (file: MediaFile) => void
 }
 
 function FileActionsMenu({
@@ -76,6 +77,13 @@ function FileActionsMenu({
         <DropdownMenuItem onClick={() => actions.onMatch(file)}>
           <LinkIcon />
           Match…
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => actions.onDelete(file)}
+        >
+          <Trash2Icon />
+          Delete…
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
