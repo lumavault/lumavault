@@ -1,3 +1,4 @@
+import * as React from 'react'
 import {
   MediaFileFilter,
   type MediaFile,
@@ -14,7 +15,8 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
 import { DataTable } from '@lumavault/ui/data-table'
-import { mediaFilesColumns } from '#/components/admin/cinema/media-files-columns'
+import { MatchDialog } from '#/components/admin/cinema/match-dialog'
+import { createMediaFilesColumns } from '#/components/admin/cinema/media-files-columns'
 import { FilmIcon } from 'lucide-react'
 
 export const LIBRARY_FILTERS = {
@@ -48,6 +50,12 @@ export function LibraryFilesCard({
   onPrevious,
   onNext,
 }: LibraryFilesCardProps) {
+  const [matchFile, setMatchFile] = React.useState<MediaFile | null>(null)
+  const columns = React.useMemo(
+    () => createMediaFilesColumns({ onMatch: setMatchFile }),
+    [],
+  )
+
   return (
     <Card>
       <CardHeader>
@@ -78,7 +86,7 @@ export function LibraryFilesCard({
           <StatusAlert variant="destructive" description={errorMessage} />
         ) : (
           <DataTable
-            columns={mediaFilesColumns}
+            columns={columns}
             data={files}
             getRowId={(row) => row.id}
             emptyState={
@@ -96,6 +104,13 @@ export function LibraryFilesCard({
           />
         )}
       </CardContent>
+      {matchFile ? (
+        <MatchDialog
+          key={matchFile.id}
+          file={matchFile}
+          onClose={() => setMatchFile(null)}
+        />
+      ) : null}
     </Card>
   )
 }
