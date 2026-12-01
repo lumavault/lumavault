@@ -17,7 +17,7 @@ import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
-import { useViewer, viewerQueryKey } from '@lumavault/ui/household'
+import { useViewer } from '@lumavault/ui/household'
 import {
   createConnectQueryKey,
   useMutation,
@@ -30,6 +30,7 @@ import {
   type AllowanceUpdatePayload,
 } from '#/components/admin/edit-allowance-dialog'
 import { createHouseholdsColumns } from '#/components/admin/households-columns'
+import { useRefreshHousehold } from '#/components/household/use-refresh-household'
 import { rpcErrorMessage } from '#/lib/format'
 import { toast } from 'sonner'
 
@@ -39,6 +40,7 @@ function AdminHouseholdsPage() {
   const viewer = useViewer()
   const queryClient = useQueryClient()
   const pagination = useCursorPagination()
+  const refreshOwnHousehold = useRefreshHousehold()
 
   const householdsQuery = useQuery(IamService.method.listHouseholds, {
     pageSize: PAGE_SIZE,
@@ -71,7 +73,7 @@ function AdminHouseholdsPage() {
         }),
       })
       if (payload.householdId === viewer.household?.id) {
-        await queryClient.invalidateQueries({ queryKey: viewerQueryKey() })
+        await refreshOwnHousehold()
       }
       toast.success(`Updated allowance for ${payload.householdName}.`)
       setEditing(null)
