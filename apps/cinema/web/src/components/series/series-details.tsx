@@ -1,0 +1,95 @@
+import * as React from 'react'
+import type { Series } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@lumavault/ui/components/ui/select'
+import { EpisodeList } from '#/components/series/episode-list'
+import { PlayButton } from '#/components/title/title-buttons'
+import { TitleHeader } from '#/components/title/title-header'
+import { episodeCode } from '#/lib/format'
+import { nextEpisode, seasonLabel, sortedSeasons } from '#/lib/series'
+
+export function SeriesDetails({ series }: { series: Series }) {
+  const seasons = sortedSeasons(series)
+  const next = nextEpisode(series)
+  const [seasonNumber, setSeasonNumber] = React.useState(
+    next?.episode.seasonNumber ?? seasons[0]?.seasonNumber ?? 1,
+  )
+  const season =
+    seasons.find((candidate) => candidate.seasonNumber === seasonNumber) ??
+    seasons[0]
+  const seasonItems = Object.fromEntries(
+    seasons.map((candidate) => [
+      String(candidate.seasonNumber),
+      seasonLabel(candidate.seasonNumber),
+    ]),
+  )
+  const episodes = series.totalEpisodeCount
+
+  return (
+    <>
+      <TitleHeader
+        title={series.title}
+        overview={series.overview}
+        meta={[
+          series.firstAirYear ? String(series.firstAirYear) : '',
+          episodes ? `${episodes} episode${episodes === 1 ? '' : 's'}` : '',
+        ].filter(Boolean)}
+        posterUrl={series.posterUrl}
+        backdropUrl={series.backdropUrl}
+        actions={
+          next ? (
+            <PlayButton
+              playable={{ case: 'episodeId', value: next.episode.id }}
+            >
+              {next.resume ? 'Resume' : 'Play'}{' '}
+              {episodeCode(
+                next.episode.seasonNumber,
+                next.episode.episodeNumber,
+              )}
+            </PlayButton>
+          ) : null
+        }
+      />
+
+      {season ? (
+        <section
+          aria-label="Seasons"
+          className="flex max-w-5xl flex-col gap-2 px-4 pb-16 sm:px-8 lg:px-12"
+        >
+          {seasons.length > 1 ? (
+            <Select
+              items={seasonItems}
+              value={String(season.seasonNumber)}
+              onValueChange={(value) => setSeasonNumber(Number(value))}
+            >
+              <SelectTrigger aria-label="Season" className="h-10 w-44 text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {seasons.map((candidate) => (
+                    <SelectItem
+                      key={candidate.seasonNumber}
+                      value={String(candidate.seasonNumber)}
+                    >
+                      {seasonLabel(candidate.seasonNumber)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          ) : (
+            <h2 className="text-row">{seasonLabel(season.seasonNumber)}</h2>
+          )}
+          <EpisodeList episodes={season.episodes} />
+        </section>
+      ) : null}
+    </>
+  )
+}

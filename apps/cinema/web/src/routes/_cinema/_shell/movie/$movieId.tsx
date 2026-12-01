@@ -1,10 +1,40 @@
+import { Code, ConnectError } from '@connectrpc/connect'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  FullScreenError,
+  FullScreenSpinner,
+} from '@lumavault/ui/components/ui/custom/page-states'
+import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
+import { MovieDetails } from '#/components/movie/movie-details'
+import { NotInLibrary } from '#/layout/not-in-library'
 
 function MoviePage() {
-  return <h1 className="sr-only">Movie</h1>
+  const { movieId } = Route.useParams()
+  const movieQuery = useQuery(CinemaService.method.getMovie, { movieId })
+
+  if (movieQuery.isPending) {
+    return <FullScreenSpinner />
+  }
+  if (movieQuery.isError) {
+    if (ConnectError.from(movieQuery.error).code === Code.NotFound) {
+      return <NotInLibrary message="This movie isn't in the library" />
+    }
+    return (
+      <FullScreenError
+        message="Couldn't load this movie."
+        retryLabel="Try again"
+        onRetry={() => void movieQuery.refetch()}
+      />
+    )
+  }
+  const movie = movieQuery.data.movie
+  if (!movie) {
+    return <NotInLibrary message="This movie isn't in the library" />
+  }
+  return <MovieDetails movie={movie} />
 }
 
-// Placeholder so links type-check until LUM-134 builds this page.
 export const Route = createFileRoute('/_cinema/_shell/movie/$movieId')({
   component: MoviePage,
 })

@@ -14,3 +14,8 @@ export function progressFraction(progress: WatchProgress | undefined): number {
   }
   return Math.min(1, Math.max(0, Number(progress.positionMs) / duration))
 }
+
+// Resume only makes sense part way through something not yet finished.
+export function canResume(progress: WatchProgress | undefined): boolean {
+  return Boolean(progress && !progress.finished && progress.positionMs > 0n)
+}

@@ -3,25 +3,19 @@ import type {
   CatalogItem,
   ContinueWatchingItem,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { buttonVariants } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
 import { PlayLink } from '#/components/title/play-link'
 import { TitleArt } from '#/components/title/title-art'
+import {
+  PLAY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from '#/components/title/title-buttons'
 import { formatRuntime } from '#/lib/format'
 import { usePrefersReducedMotion } from '#/lib/motion'
 import { InfoIcon, PlayIcon } from 'lucide-react'
 
 const ROTATE_MS = 8000
-
-// Real links styled as buttons, so screen readers announce them as navigation.
-const PLAY_CLASS = buttonVariants({
-  className: 'h-11 gap-2 px-5 text-sm font-semibold',
-})
-const INFO_CLASS = buttonVariants({
-  variant: 'secondary',
-  className: 'h-11 gap-2 px-5 text-sm font-semibold',
-})
 
 interface HeroCarouselProps {
   heroes: CatalogItem[]
@@ -112,11 +106,15 @@ function HeroActions({
       <>
         <PlayLink
           playable={{ case: 'movieId', value: movieId }}
-          className={PLAY_CLASS}
+          className={PLAY_BUTTON_CLASS}
         >
           {play}
         </PlayLink>
-        <Link to="/movie/$movieId" params={{ movieId }} className={INFO_CLASS}>
+        <Link
+          to="/movie/$movieId"
+          params={{ movieId }}
+          className={SECONDARY_BUTTON_CLASS}
+        >
           {moreInfo}
         </Link>
       </>
@@ -131,7 +129,7 @@ function HeroActions({
         {episodeId ? (
           <PlayLink
             playable={{ case: 'episodeId', value: episodeId }}
-            className={PLAY_CLASS}
+            className={PLAY_BUTTON_CLASS}
           >
             {play}
           </PlayLink>
@@ -139,7 +137,7 @@ function HeroActions({
           <Link
             to="/series/$seriesId"
             params={{ seriesId }}
-            className={PLAY_CLASS}
+            className={PLAY_BUTTON_CLASS}
           >
             {play}
           </Link>
@@ -147,7 +145,7 @@ function HeroActions({
         <Link
           to="/series/$seriesId"
           params={{ seriesId }}
-          className={INFO_CLASS}
+          className={SECONDARY_BUTTON_CLASS}
         >
           {moreInfo}
         </Link>
