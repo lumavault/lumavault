@@ -1,6 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { EpisodeSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { TOUCH_ONLY_QUERY } from '#/components/player/constants'
 import { makeMovie, makeSeries } from '#test/support/cinema-data'
 import {
   findVideo,
@@ -236,5 +237,52 @@ describe('Player controls', () => {
     await openMovie()
 
     expect(screen.queryByRole('button', { name: 'Next episode' })).toBeNull()
+  })
+
+  it('pauses on a click with a mouse, using its own controls', async () => {
+    const { video } = await openMovie()
+    setPlaying(video, true)
+
+    expect(video).not.toHaveAttribute('controls')
+    fireEvent.click(video)
+    expect(pause).toHaveBeenCalled()
+  })
+})
+
+describe('Player controls on touch screens', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query === TOUCH_ONLY_QUERY,
+          media: query,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }) as unknown as MediaQueryList,
+    )
+  })
+
+  it('uses the browser controls, so a tap never pauses', async () => {
+    const { video } = await openMovie()
+    setPlaying(video, true)
+
+    expect(video).toHaveAttribute('controls')
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Full screen' })).toBeNull()
+    fireEvent.click(video)
+    expect(pause).not.toHaveBeenCalled()
+  })
+
+  it('keeps Back and the next episode card', async () => {
+    const { router } = renderPlayer(episodePlayback, '/watch/episode/e2')
+    const video = await findVideo()
+    loadVideo(video, { durationSeconds: 2700 })
+
+    expect(screen.getByRole('button', { name: 'Back' })).toBeVisible()
+    playTo(video, 2680)
+    fireEvent.click(screen.getByRole('button', { name: 'Play now' }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/watch/episode/e3'),
+    )
   })
 })
