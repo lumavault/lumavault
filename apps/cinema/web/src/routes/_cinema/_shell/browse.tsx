@@ -1,10 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-
-export type BrowseTab = 'movies' | 'series'
-
-export interface BrowseSearch {
-  tab: BrowseTab
-}
+import type { BrowseSearch } from '#/lib/browse'
 
 function BrowsePage() {
   const { tab } = Route.useSearch()

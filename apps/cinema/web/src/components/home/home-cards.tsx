@@ -8,8 +8,8 @@ import { Link } from '@tanstack/react-router'
 import { PlayLink, type PlayTarget } from '#/components/title/play-link'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
+import type { BrowseTab } from '#/lib/browse'
 import { episodeCode } from '#/lib/format'
-import type { BrowseTab } from '#/routes/_cinema/_shell/browse'
 import { ChevronRightIcon } from 'lucide-react'
 
 const CARD_LINK_CLASS =
