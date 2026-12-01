@@ -1,5 +1,6 @@
 export {
   createConnectQueryKey,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useTransport,
