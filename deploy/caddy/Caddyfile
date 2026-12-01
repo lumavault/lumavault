@@ -1,0 +1,36 @@
+# Serves LumaVault on one subdomain per service of LUMAVAULT_DOMAIN, with automatic HTTPS.
+# Run from the repo root (scripts/prod.sh does), since the SPA roots below are relative paths.
+# Caddy sets no request body limit and no read or write timeout by default, so 64 MiB chunk
+# uploads and hours-long video streams pass through untouched. Only those defaults matter here.
+
+(spa) {
+	root * {args[0]}
+	encode zstd gzip
+	# Vite fingerprints everything under assets/, so it can be cached forever.
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	try_files {path} /index.html
+	file_server
+}
+
+portal.{$LUMAVAULT_DOMAIN} {
+	import spa apps/portal/dist
+}
+
+cinema.{$LUMAVAULT_DOMAIN} {
+	import spa apps/cinema/web/dist
+}
+
+api.{$LUMAVAULT_DOMAIN} {
+	# Flushing at once keeps Connect server streams live instead of buffered.
+	reverse_proxy localhost:{$PORT:4000} {
+		flush_interval -1
+	}
+}
+
+storage.{$LUMAVAULT_DOMAIN} {
+	# Video range responses go straight to the player as the Gateway writes them.
+	reverse_proxy localhost:{$GATEWAY_PORT:8080} {
+		flush_interval -1
+	}
+}
