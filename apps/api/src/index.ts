@@ -38,7 +38,7 @@ const auth = createAuth({
 })
 
 const gateway = createStorageGateway({
-  baseUrl: config.gatewayUrl,
+  baseUrl: config.gatewayInternalUrl,
   serviceKey: config.serviceKey,
 })
 const tmdb = createTmdbClient({ apiKey: config.tmdbApiKey })

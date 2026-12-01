@@ -84,9 +84,9 @@ Keep the Mac awake while serving, for example with `caffeinate -s make prod`.
 
 ## Notes
 
-The API reaches the Gateway through its public address, `https://storage.<your domain>`, since
-that is also the address it signs into browser links. That traffic makes a round trip through
-Cloudflare.
+The API signs browser links with the public storage address, but makes its own Gateway calls on
+`http://127.0.0.1:8080` (`LUMAVAULT_GATEWAY_INTERNAL_URL`). Those calls never leave the machine,
+so they keep working when a network filter or an outage blocks the domain from home.
 
 Passkeys are tied to the Portal's hostname, so passkeys created on `localhost` do not carry over.
 Sign in with an email link first and add a new passkey.

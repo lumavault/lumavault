@@ -32,6 +32,7 @@ function schema(isTest: boolean) {
     PORT: z.coerce.number().int().min(0).max(65535).default(DEFAULT_PORT),
     DATABASE_URL: z.url(),
     LUMAVAULT_GATEWAY_URL: z.url(),
+    LUMAVAULT_GATEWAY_INTERNAL_URL: z.url().optional(),
     LUMAVAULT_TICKET_SECRET: secret(isTest),
     LUMAVAULT_SERVICE_KEY: secret(isTest),
     BETTER_AUTH_SECRET: secret(isTest),
@@ -50,7 +51,13 @@ function schema(isTest: boolean) {
 export interface Config {
   port: number
   databaseUrl: string
+  /** Public Gateway address. Signed stream and download links for browsers point here. */
   gatewayUrl: string
+  /**
+   * Address the API uses for its own Gateway calls, such as localhost when both run on one
+   * machine. Defaults to gatewayUrl.
+   */
+  gatewayInternalUrl: string
   ticketSecret: string
   serviceKey: string
   authSecret: string
@@ -85,6 +92,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port: e.PORT,
     databaseUrl: e.DATABASE_URL,
     gatewayUrl: e.LUMAVAULT_GATEWAY_URL,
+    gatewayInternalUrl:
+      e.LUMAVAULT_GATEWAY_INTERNAL_URL ?? e.LUMAVAULT_GATEWAY_URL,
     ticketSecret: e.LUMAVAULT_TICKET_SECRET,
     serviceKey: e.LUMAVAULT_SERVICE_KEY,
     authSecret: e.BETTER_AUTH_SECRET,
