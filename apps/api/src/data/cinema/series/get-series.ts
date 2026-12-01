@@ -1,3 +1,4 @@
+import { artSlotNeedsSync } from '#/data/cinema/art.js'
 import {
   activeClaimOn,
   asDate,
@@ -16,10 +17,14 @@ import {
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, desc, eq, ilike, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import type { PlayableSeriesSummary, SeriesHeader } from './types.js'
+import type {
+  PlayableSeriesSummary,
+  SeriesArtTarget,
+  SeriesHeader,
+} from './types.js'
 
 const posterClaim = alias(iamObjectClaims, 'series_poster_claim')
 const backdropClaim = alias(iamObjectClaims, 'series_backdrop_claim')
@@ -185,4 +190,66 @@ export async function getRecentlyAddedSeries(
     .orderBy(desc(stats.addedAt), desc(cinemaSeries.id))
     .limit(options.limit)
   return rows.map(toPlayableSeriesSummary)
+}
+
+/** Keyset-paged series whose poster or backdrop needs copying, replacing, or clearing. */
+export async function getSeriesNeedingArt(
+  db: DbOrTx,
+  options: { after?: PageCursor; limit: number },
+): Promise<SeriesArtTarget[]> {
+  const rows = await db
+    .select({
+      series: cinemaSeries,
+      posterClaim: { objectId: posterClaim.objectId },
+      backdropClaim: { objectId: backdropClaim.objectId },
+    })
+    .from(cinemaSeries)
+    .leftJoin(
+      posterClaim,
+      activeClaimOn(posterClaim, cinemaSeries.posterObjectId),
+    )
+    .leftJoin(
+      backdropClaim,
+      activeClaimOn(backdropClaim, cinemaSeries.backdropObjectId),
+    )
+    .where(
+      and(
+        or(
+          artSlotNeedsSync(
+            cinemaSeries.posterPath,
+            cinemaSeries.posterSyncedPath,
+            cinemaSeries.posterObjectId,
+            posterClaim.objectId,
+          ),
+          artSlotNeedsSync(
+            cinemaSeries.backdropPath,
+            cinemaSeries.backdropSyncedPath,
+            cinemaSeries.backdropObjectId,
+            backdropClaim.objectId,
+          ),
+        ),
+        options.after
+          ? keysetAfterTz(
+              cinemaSeries.createdAt,
+              cinemaSeries.id,
+              options.after,
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(...keysetOrder(cinemaSeries.createdAt, cinemaSeries.id))
+    .limit(options.limit)
+
+  return rows.map((row) => ({
+    id: row.series.id,
+    createdAt: row.series.createdAt,
+    posterPath: row.series.posterPath,
+    posterSyncedPath: row.series.posterSyncedPath,
+    posterObjectId: row.series.posterObjectId,
+    posterClaimActive: row.posterClaim !== null,
+    backdropPath: row.series.backdropPath,
+    backdropSyncedPath: row.series.backdropSyncedPath,
+    backdropObjectId: row.series.backdropObjectId,
+    backdropClaimActive: row.backdropClaim !== null,
+  }))
 }

@@ -45,6 +45,8 @@ export const cinemaMovies = cinemaSchema.table(
     runtimeMinutes: integer('runtime_minutes'),
     posterPath: text('poster_path'),
     backdropPath: text('backdrop_path'),
+    posterSyncedPath: text('poster_synced_path'),
+    backdropSyncedPath: text('backdrop_synced_path'),
     posterObjectId: text('poster_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
@@ -86,6 +88,8 @@ export const cinemaSeries = cinemaSchema.table(
     firstAirYear: integer('first_air_year'),
     posterPath: text('poster_path'),
     backdropPath: text('backdrop_path'),
+    posterSyncedPath: text('poster_synced_path'),
+    backdropSyncedPath: text('backdrop_synced_path'),
     posterObjectId: text('poster_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
@@ -128,6 +132,7 @@ export const cinemaEpisodes = cinemaSchema.table(
     runtimeMinutes: integer('runtime_minutes'),
     airDate: date('air_date', { mode: 'string' }),
     stillPath: text('still_path'),
+    stillSyncedPath: text('still_synced_path'),
     stillObjectId: text('still_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
