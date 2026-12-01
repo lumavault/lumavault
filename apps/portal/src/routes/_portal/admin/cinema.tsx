@@ -1,28 +1,11 @@
 import * as React from 'react'
 import { createClient } from '@connectrpc/connect'
 import { LumaVaultClient } from '@lumavault/sdk'
-import {
-  CinemaService,
-  MediaFileFilter,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@lumavault/ui/components/ui/card'
-import {
-  CursorPagination,
-  useCursorPagination,
-} from '@lumavault/ui/components/ui/custom/cursor-pagination'
-import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
+import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
-import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
 import {
   createConnectQueryKey,
   useQuery,
@@ -30,27 +13,22 @@ import {
   useTransport,
 } from '@lumavault/ui/rpc'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { portalConfig } from '#/config'
-import { rpcErrorMessage } from '#/lib/format'
-import { FilmIcon, UploadIcon } from 'lucide-react'
-
-import { MediaFilesTable } from './-media-files-table'
-import { UploadDialog } from './-upload-dialog'
+import {
+  LIBRARY_FILTERS,
+  LibraryFilesCard,
+  type LibraryFilterKey,
+} from '#/components/admin/cinema/library-files-card'
+import { UploadDialog } from '#/components/admin/cinema/upload-dialog'
 import {
   cinemaUploads,
   useCinemaUploads,
   type UploadDeps,
-} from './-upload-queue'
+} from '#/components/admin/cinema/upload-queue'
+import { portalConfig } from '#/config'
+import { rpcErrorMessage } from '#/lib/format'
+import { UploadIcon } from 'lucide-react'
 
 const PAGE_SIZE = 25
-
-const FILTERS = {
-  all: { value: MediaFileFilter.ALL, empty: 'No files in the library yet.' },
-  matched: { value: MediaFileFilter.MATCHED, empty: 'No matched files.' },
-  unmatched: { value: MediaFileFilter.UNMATCHED, empty: 'No unmatched files.' },
-} as const
-
-type FilterKey = keyof typeof FILTERS
 
 interface CinemaSearch {
   uploads?: boolean
@@ -64,10 +42,10 @@ function AdminCinemaPage() {
   const queryClient = useQueryClient()
   const pagination = useCursorPagination()
   const uploads = useCinemaUploads()
-  const [filter, setFilter] = React.useState<FilterKey>('all')
+  const [filter, setFilter] = React.useState<LibraryFilterKey>('all')
 
   const filesQuery = useQuery(CinemaService.method.listMediaFiles, {
-    filter: FILTERS[filter].value,
+    filter: LIBRARY_FILTERS[filter].value,
     pageSize: PAGE_SIZE,
     pageToken: pagination.pageToken,
   })
@@ -97,8 +75,6 @@ function AdminCinemaPage() {
     void navigate({ search: open ? { uploads: true } : {}, replace: true })
   }
 
-  const files = filesQuery.data?.files ?? []
-
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -112,55 +88,24 @@ function AdminCinemaPage() {
         }
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Library files</CardTitle>
-          <CardDescription>
-            New uploads start unmatched until they are linked to a movie or
-            episode.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <Tabs
-            value={filter}
-            onValueChange={(value) => {
-              setFilter(value as FilterKey)
-              pagination.reset()
-            }}
-          >
-            <TabsList>
-              <TabsTrigger value="all">All</TabsTrigger>
-              <TabsTrigger value="matched">Matched</TabsTrigger>
-              <TabsTrigger value="unmatched">Unmatched</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {filesQuery.isPending ? (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : filesQuery.error ? (
-            <StatusAlert
-              variant="destructive"
-              description={rpcErrorMessage(
-                filesQuery.error,
-                'Could not load library files.',
-              )}
-            />
-          ) : files.length === 0 ? (
-            <EmptyState icon={<FilmIcon />} title={FILTERS[filter].empty} />
-          ) : (
-            <MediaFilesTable files={files} />
-          )}
-          <CursorPagination
-            hasPrevious={pagination.hasPrevious}
-            nextPageToken={filesQuery.data?.nextPageToken ?? ''}
-            onPrevious={pagination.goPrevious}
-            onNext={pagination.goNext}
-          />
-        </CardContent>
-      </Card>
+      <LibraryFilesCard
+        filter={filter}
+        onFilterChange={(next) => {
+          setFilter(next)
+          pagination.reset()
+        }}
+        files={filesQuery.data?.files ?? []}
+        isPending={filesQuery.isPending}
+        errorMessage={
+          filesQuery.error
+            ? rpcErrorMessage(filesQuery.error, 'Could not load library files.')
+            : undefined
+        }
+        hasPrevious={pagination.hasPrevious}
+        nextPageToken={filesQuery.data?.nextPageToken ?? ''}
+        onPrevious={pagination.goPrevious}
+        onNext={pagination.goNext}
+      />
 
       <UploadDialog
         open={dialogOpen === true}

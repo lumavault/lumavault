@@ -11,15 +11,14 @@ import {
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { cn } from '@lumavault/ui/lib/utils'
-import { UploadIcon, XIcon } from 'lucide-react'
-
 import {
   ACCEPT_ATTRIBUTE,
   phaseLabel,
   progressValue,
   type UploadItem,
   type UploadQueueState,
-} from './-upload-queue'
+} from '#/components/admin/cinema/upload-queue'
+import { UploadIcon, XIcon } from 'lucide-react'
 
 export interface UploadDialogProps {
   open: boolean

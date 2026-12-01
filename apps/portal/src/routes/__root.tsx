@@ -2,7 +2,6 @@ import * as React from 'react'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import {
   FullScreenError,
-  FullScreenMessage,
   FullScreenSpinner,
 } from '@lumavault/ui/components/ui/custom/page-states'
 import { Toaster } from '@lumavault/ui/components/ui/sonner'
@@ -13,6 +12,7 @@ import {
   useLocation,
   useRouter,
 } from '@tanstack/react-router'
+import { NotFoundPage } from '#/layout/not-found-page'
 import { rpcErrorMessage } from '#/lib/format'
 
 function RootComponent() {
@@ -58,10 +58,6 @@ function RootComponent() {
       <Toaster />
     </>
   )
-}
-
-function NotFoundPage() {
-  return <FullScreenMessage>Page not found.</FullScreenMessage>
 }
 
 export const Route = createRootRoute({
