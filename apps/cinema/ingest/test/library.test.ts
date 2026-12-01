@@ -50,9 +50,15 @@ function fakeDeps(
     storage: {
       async upload(
         blob: Blob,
-        options: { ticket?: string; filename?: string },
+        options: {
+          ticket?: string
+          filename?: string
+          onProgress?: (p: { phase: string; percentage: number }) => void
+        },
       ) {
         calls.push(`upload ${blob.size} ${options.ticket} ${options.filename}`)
+        options.onProgress?.({ phase: 'hashing', percentage: 100 })
+        options.onProgress?.({ phase: 'uploading', percentage: 50 })
         if (overrides.uploadError) throw overrides.uploadError
         return { id: 'obj-1' }
       },
@@ -70,6 +76,15 @@ describe('createLibrary', () => {
       'upload 1234 ticket-1 Movie.mp4',
       'addMediaFile res-1 obj-1',
     ])
+  })
+
+  it('reports hashing, uploading, and finishing progress', async () => {
+    const { deps } = fakeDeps()
+    const seen: string[] = []
+    await createLibrary(deps).addVideo(mp4, 'Movie.mp4', {
+      onProgress: (step, percent) => seen.push(`${step} ${percent}`),
+    })
+    expect(seen).toEqual(['hashing 100', 'uploading 50', 'finishing null'])
   })
 
   it('cancels the reservation when the upload fails', async () => {

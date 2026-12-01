@@ -14,6 +14,13 @@ export interface ProbedStream {
   isAttachedPicture: boolean
 }
 
+/** What ffprobe says about a media file. */
+export interface ProbedMedia {
+  /** Null when the container gives no duration, so progress cannot be measured. */
+  durationSeconds: number | null
+  streams: ProbedStream[]
+}
+
 /** A file found under the ingest folder. */
 export interface IngestFile {
   path: string
@@ -61,6 +68,12 @@ export interface PreparedSubtitle {
   isForced: boolean
 }
 
+/**
+ * Steps of adding a video to the library. Finishing is the AddMediaFile call, which runs to the
+ * end even when the tool is stopping.
+ */
+export type UploadStep = 'hashing' | 'uploading' | 'finishing'
+
 /** The shared Cinema library, reached as a Super-Admin through the public API. */
 export interface Library {
   /**
@@ -75,6 +88,33 @@ export interface Library {
   addVideo(
     path: string,
     filename: string,
-    signal?: AbortSignal,
+    options?: {
+      signal?: AbortSignal
+      /** Percent is 0 to 100, or null for a step that cannot measure it. */
+      onProgress?: (step: UploadStep, percent: number | null) => void
+    },
   ): Promise<string>
 }
+
+/** What a video is doing right now. */
+export type VideoStep = 'probing' | 'converting' | 'subtitles' | UploadStep
+
+/** A release as seen by one scan, for progress display. */
+export interface ScannedRelease {
+  /** Folder or file name at the top of the ingest folder. */
+  name: string
+  /** When it counts as settled; Infinity while a partial download is in it. */
+  readyAt: number
+  videos: { path: string; name: string; retryAt: number | null }[]
+}
+
+/** Everything the ingest tool reports while it runs, in order. */
+export type IngestEvent =
+  | { type: 'ready'; email: string; ingestDir: string }
+  | { type: 'scan'; at: number; releases: ScannedRelease[] }
+  | { type: 'step'; video: string; step: VideoStep; percent: number | null }
+  | { type: 'ingested'; video: string; mediaFileId: string }
+  | { type: 'failed'; video: string; message: string; retryAt: number }
+  | { type: 'removed'; release: string; hadVideos: boolean }
+  | { type: 'idle'; nextScanAt: number }
+  | { type: 'error'; message: string }

@@ -70,6 +70,9 @@ export const AAC_MAX_CHANNELS = 6
 // ffprobe and ffmpeg write little to stdout, but subtitle dumps can be large.
 export const FFMPEG_MAX_BUFFER_BYTES = 64 * 1024 * 1024
 
+// Keep this much of ffmpeg's error output to explain a failed conversion.
+export const FFMPEG_STDERR_TAIL_CHARS = 2_000
+
 // Where the API mounts its Connect services.
 export const RPC_PREFIX = '/api/rpc'
 

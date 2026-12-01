@@ -1,20 +1,27 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { INGEST_WORK_DIR_PREFIX } from './constants.js'
 import { ingestVideo } from './ingest.js'
-import { isSettled, listReleases } from './scan.js'
-import type { IngestSweepSummary, Library } from './types.js'
+import { listReleases, readyAt } from './scan.js'
+import type {
+  IngestEvent,
+  IngestRelease,
+  IngestSweepSummary,
+  Library,
+  ScannedRelease,
+} from './types.js'
 
 export interface IngestSweepOptions {
   subtitleDir: string
   settleMs: number
   now: () => number
-  /** Videos to skip this pass because they failed recently. */
-  skipPaths: ReadonlySet<string>
-  onVideoFailed: (path: string, err: unknown) => void
-  log: (message: string) => void
+  /** Videos that failed recently, with when they may be tried again. */
+  retryAt: ReadonlyMap<string, number>
+  /** Called when a video fails. Returns when to try it again. */
+  onVideoFailed: (path: string, err: unknown) => number
+  onEvent: (event: IngestEvent) => void
   signal?: AbortSignal
 }
 
@@ -28,24 +35,26 @@ export async function runIngestSweep(
   ingestDir: string,
   options: IngestSweepOptions,
 ): Promise<IngestSweepSummary> {
+  const { onEvent, signal } = options
   const summary: IngestSweepSummary = { ingested: 0, failed: 0, removed: 0 }
   const releases = await listReleases(ingestDir)
+  onEvent({
+    type: 'scan',
+    at: options.now(),
+    releases: releases.map((r) => scanned(r, options)),
+  })
 
   for (const release of releases) {
-    if (options.signal?.aborted) {
+    if (signal?.aborted) {
       break
     }
-    if (!isSettled(release, options.now(), options.settleMs)) {
+    if (readyAt(release, options.settleMs) > options.now()) {
       continue
     }
 
     let pending = 0
     for (const video of release.videos) {
-      if (options.signal?.aborted) {
-        pending += 1
-        continue
-      }
-      if (options.skipPaths.has(video.path)) {
+      if (signal?.aborted || options.retryAt.has(video.path)) {
         pending += 1
         continue
       }
@@ -54,17 +63,25 @@ export async function runIngestSweep(
         const mediaFileId = await ingestVideo(library, video, {
           workDir,
           subtitleDir: options.subtitleDir,
-          signal: options.signal,
+          signal,
+          onStep: (step, percent) =>
+            onEvent({ type: 'step', video: video.path, step, percent }),
         })
         summary.ingested += 1
-        options.log(`ingested ${video.path} as media file ${mediaFileId}`)
+        onEvent({ type: 'ingested', video: video.path, mediaFileId })
         // Delete right away so a later failure in the same release never re-ingests it.
         await removePaths([video.path, ...video.sidecars.map((s) => s.path)])
       } catch (err) {
         pending += 1
-        if (!options.signal?.aborted) {
+        if (!signal?.aborted) {
           summary.failed += 1
-          options.onVideoFailed(video.path, err)
+          const retryAt = options.onVideoFailed(video.path, err)
+          onEvent({
+            type: 'failed',
+            video: video.path,
+            message: err instanceof Error ? err.message : String(err),
+            retryAt,
+          })
         }
       } finally {
         await rm(workDir, { recursive: true, force: true })
@@ -74,14 +91,33 @@ export async function runIngestSweep(
     if (pending === 0) {
       await removePaths(release.paths)
       summary.removed += 1
-      if (release.videos.length === 0) {
-        options.log(
-          `removed ${release.paths.join(', ')} with nothing to ingest`,
-        )
-      }
+      onEvent({
+        type: 'removed',
+        release: releaseName(release),
+        hadVideos: release.videos.length > 0,
+      })
     }
   }
   return summary
+}
+
+function scanned(
+  release: IngestRelease,
+  options: Pick<IngestSweepOptions, 'settleMs' | 'retryAt'>,
+): ScannedRelease {
+  return {
+    name: releaseName(release),
+    readyAt: readyAt(release, options.settleMs),
+    videos: release.videos.map((v) => ({
+      path: v.path,
+      name: basename(v.path),
+      retryAt: options.retryAt.get(v.path) ?? null,
+    })),
+  }
+}
+
+function releaseName(release: IngestRelease): string {
+  return basename(release.paths[0] ?? '')
 }
 
 async function removePaths(paths: string[]): Promise<void> {

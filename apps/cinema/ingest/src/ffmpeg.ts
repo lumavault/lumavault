@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import {
@@ -9,11 +9,12 @@ import {
   BROWSER_H264_PIXEL_FORMATS,
   BROWSER_VIDEO_CODECS,
   FFMPEG_MAX_BUFFER_BYTES,
+  FFMPEG_STDERR_TAIL_CHARS,
   H264_CRF,
   H264_PRESET,
   TEXT_SUBTITLE_CODECS,
 } from './constants.js'
-import type { ProbedStream } from './types.js'
+import type { ProbedMedia, ProbedStream } from './types.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -39,18 +40,30 @@ async function run(
   return stdout
 }
 
-/** Lists a media file's streams with the fields the ingest worker needs. */
-export async function probeStreams(
+/** Reads a media file's duration and streams with the fields the ingest tool needs. */
+export async function probeMedia(
   path: string,
   signal?: AbortSignal,
-): Promise<ProbedStream[]> {
+): Promise<ProbedMedia> {
   const out = await run(
     'ffprobe',
-    ['-v', 'error', '-print_format', 'json', '-show_streams', path],
+    [
+      '-v',
+      'error',
+      '-print_format',
+      'json',
+      '-show_format',
+      '-show_streams',
+      path,
+    ],
     signal,
   )
-  const parsed = JSON.parse(out) as { streams?: RawStream[] }
-  return (parsed.streams ?? []).map((s) => {
+  const parsed = JSON.parse(out) as {
+    format?: { duration?: string }
+    streams?: RawStream[]
+  }
+  const duration = Number(parsed.format?.duration)
+  const streams = (parsed.streams ?? []).map((s): ProbedStream => {
     const tags = lowerKeys(s.tags ?? {})
     return {
       index: s.index,
@@ -65,6 +78,11 @@ export async function probeStreams(
       isAttachedPicture: s.disposition?.attached_pic === 1,
     }
   })
+  return {
+    durationSeconds:
+      Number.isFinite(duration) && duration > 0 ? duration : null,
+    streams,
+  }
 }
 
 /** Whether a probed video stream plays in browsers when copied into MP4 unchanged. */
@@ -149,18 +167,60 @@ export function mp4Args(
   return args
 }
 
-/** Converts a media file to a browser-playable MP4. Throws when it has no video stream. */
+/**
+ * Converts a media file to a browser-playable MP4, reporting percent done when the duration
+ * is known. Throws when it has no video stream.
+ */
 export async function convertToMp4(
   src: string,
   dest: string,
-  streams: ProbedStream[],
-  signal?: AbortSignal,
+  media: ProbedMedia,
+  options: { signal?: AbortSignal; onPercent?: (percent: number) => void } = {},
 ): Promise<void> {
-  const args = mp4Args(src, dest, streams)
+  const args = mp4Args(src, dest, media.streams)
   if (!args) {
     throw new Error(`${src} has no video stream`)
   }
-  await run('ffmpeg', args, signal)
+  // Machine-readable progress goes to stdout as key=value lines.
+  const withProgress = ['-progress', 'pipe:1', '-nostats', ...args]
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn('ffmpeg', withProgress, {
+      signal: options.signal,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stderr = ''
+    let pending = ''
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      pending += chunk
+      const lines = pending.split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        const percent = progressPercent(line, media.durationSeconds)
+        if (percent !== null) options.onPercent?.(percent)
+      }
+    })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-FFMPEG_STDERR_TAIL_CHARS)
+    })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) resolve()
+      else
+        reject(new Error(`ffmpeg exited with code ${code}: ${stderr.trim()}`))
+    })
+  })
+}
+
+/** Percent done from one ffmpeg progress line, or null when the line says nothing about it. */
+export function progressPercent(
+  line: string,
+  durationSeconds: number | null,
+): number | null {
+  if (line.trim() === 'progress=end') return 100
+  const match = /^out_time_us=(\d+)$/.exec(line.trim())
+  if (!match || !durationSeconds) return null
+  const percent = (Number(match[1]) / 1e6 / durationSeconds) * 100
+  return Math.min(100, Math.max(0, percent))
 }
 
 /** Writes one stream of a media file, or a whole subtitle file when index is null, as WebVTT. */

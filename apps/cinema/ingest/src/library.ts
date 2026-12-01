@@ -38,7 +38,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       return user.email
     },
 
-    async addVideo(path, filename, signal) {
+    async addVideo(path, filename, { signal, onProgress } = {}) {
       const file = await openAsBlob(path, { type: MP4_MIME_TYPE })
       const prepared = await deps.iam.prepareUpload(
         { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
@@ -51,7 +51,9 @@ export function createLibrary(deps: LibraryDeps): Library {
           filename,
           mimeType: MP4_MIME_TYPE,
           signal,
+          onProgress: (p) => onProgress?.(p.phase, p.percentage),
         })
+        onProgress?.('finishing', null)
         // No signal: once the object exists, finishing beats leaving an unclaimed object behind.
         const res = await deps.cinema.addMediaFile({
           reservationId: prepared.reservationId,
