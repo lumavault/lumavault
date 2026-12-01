@@ -1,8 +1,9 @@
 # Serving LumaVault on your own domain
 
-These steps put a home LumaVault server on the internet under a domain you own, using Caddy as the
-front door. Caddy gets free HTTPS certificates from Let's Encrypt on its own and forwards each
-subdomain to the right service on this machine.
+These steps put a home LumaVault server on the internet under a domain you own. A free Cloudflare
+Tunnel carries visitors to this machine, so you never open ports on your router, and it keeps
+working behind a VPN or a changing home IP. Cloudflare handles HTTPS. On this machine, Caddy sends
+each subdomain to the right service.
 
 | Subdomain               | Serves                                         |
 | :---------------------- | :--------------------------------------------- |
@@ -14,33 +15,23 @@ subdomain to the right service on this machine.
 The Storage Gateway must be public too: browsers stream video and download files from it
 directly, using short-lived signed links that the API hands out.
 
-## 1. DNS
+Cloudflare's free plan terms discourage serving lots of video through it. Light, personal use is
+usually fine; heavy streaming may get flagged.
 
-At your DNS provider, add an A record for each of the four subdomains, pointing at your home's
-public IP address (search "what is my IP"). If your provider supports it, a single wildcard
-record `*.<your domain>` works as well.
+## 1. Move your domain's DNS to Cloudflare
 
-If your home IP changes from time to time, use your DNS provider's dynamic DNS client or API to
-keep the records current.
+1. Create a free account at https://dash.cloudflare.com and choose "Add a domain".
+2. Pick the Free plan. Cloudflare shows two nameservers.
+3. At the company you bought the domain from, replace its nameservers with those two.
+4. Wait until Cloudflare emails that the domain is active. This is often minutes, sometimes hours.
 
-## 2. Router
-
-Forward TCP ports 80 and 443 from your router to this machine's local IP address. Caddy needs
-port 80 to prove to Let's Encrypt that you own the domain, and port 443 for HTTPS. Do not forward
-4000, 8080, or 5432.
-
-Some internet providers block ports 80 and 443 or put homes behind a shared IP (often called
-CGNAT). If certificates never arrive, check with your provider.
-
-## 3. Install Caddy
+## 2. Install the tools
 
 ```bash
-brew install caddy
+brew install caddy cloudflared
 ```
 
-If macOS asks whether Caddy may accept incoming connections, allow it.
-
-## 4. Settings
+## 3. Settings
 
 Add these to `.env` at the repo root. Generate each secret with `openssl rand -hex 32`.
 
@@ -52,7 +43,7 @@ BETTER_AUTH_SECRET=...
 ```
 
 Everything else is derived from the domain: the public URLs of each app, the sign-in cookie
-shared across subdomains, and trusting Caddy's forwarded client address. Any of them can still be
+shared across subdomains, and trusting the forwarded visitor address. Any of them can still be
 overridden in `.env` (see `scripts/prod.sh`).
 
 If you have not finished first-time setup yet, also set `LUMAVAULT_ADMIN_EMAIL` to your email,
@@ -64,6 +55,15 @@ Optional settings:
 - `SMTP_URL` sends sign-in emails through a real mail server. Without it, they go to Mailpit,
   which you can read at http://localhost:8025 on this machine.
 - `TMDB_API_KEY` turns on Cinema catalog lookups.
+
+## 4. Create the tunnel, once
+
+```bash
+make prod-tunnel
+```
+
+A browser opens: sign in to Cloudflare and pick your domain. The command then creates a tunnel
+named `lumavault` and the four subdomain records pointing at it. Running it again is harmless.
 
 ## 5. Run
 
@@ -77,23 +77,16 @@ docker compose up -d
 make prod
 ```
 
-The first start can take a minute while Caddy fetches certificates. Then open
-`https://portal.<your domain>`. Ctrl-C stops everything. `make prod-build` builds without
+Open `https://portal.<your domain>`. Ctrl-C stops everything. `make prod-build` builds without
 starting anything.
 
 Keep the Mac awake while serving, for example with `caffeinate -s make prod`.
 
-## Troubleshooting
+## Notes
 
-The API talks to the Gateway through its public address, `https://storage.<your domain>`, since
-that is also the address it signs into browser links. Some routers cannot route a request from
-inside the home network back to the home's own public IP (a feature called NAT loopback or
-hairpinning). If uploads or media lookups fail with connection errors while browsing works, add
-this line to `/etc/hosts` on the server so the request stays on the machine:
-
-```
-127.0.0.1 storage.example.com
-```
+The API reaches the Gateway through its public address, `https://storage.<your domain>`, since
+that is also the address it signs into browser links. That traffic makes a round trip through
+Cloudflare.
 
 Passkeys are tied to the Portal's hostname, so passkeys created on `localhost` do not carry over.
 Sign in with an email link first and add a new passkey.
