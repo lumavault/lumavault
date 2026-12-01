@@ -20,12 +20,20 @@ const ART_HOVER_CLASS =
 
 const POSTER_WIDTH_CLASS = 'w-36 sm:w-40 2xl:w-50'
 
-export function MovieCard({ movie }: { movie: Movie }) {
+// Width defaults to the fixed row size; grids pass their own so cards fill a column.
+interface PosterCardProps {
+  widthClassName?: string
+}
+
+export function MovieCard({
+  movie,
+  widthClassName = POSTER_WIDTH_CLASS,
+}: PosterCardProps & { movie: Movie }) {
   return (
     <PlayLink
       playable={{ case: 'movieId', value: movie.id }}
       aria-label={`Play ${movie.title}`}
-      className={`${CARD_LINK_CLASS} ${POSTER_WIDTH_CLASS}`}
+      className={`${CARD_LINK_CLASS} ${widthClassName}`}
     >
       <TitleArt
         title={movie.title}
@@ -37,13 +45,16 @@ export function MovieCard({ movie }: { movie: Movie }) {
   )
 }
 
-export function SeriesCard({ series }: { series: SeriesSummary }) {
+export function SeriesCard({
+  series,
+  widthClassName = POSTER_WIDTH_CLASS,
+}: PosterCardProps & { series: SeriesSummary }) {
   return (
     <Link
       to="/series/$seriesId"
       params={{ seriesId: series.id }}
       aria-label={series.title}
-      className={`${CARD_LINK_CLASS} ${POSTER_WIDTH_CLASS}`}
+      className={`${CARD_LINK_CLASS} ${widthClassName}`}
     >
       <TitleArt
         title={series.title}
