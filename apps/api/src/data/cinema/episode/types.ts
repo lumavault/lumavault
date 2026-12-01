@@ -1,3 +1,4 @@
+import type { ArtSlotUpdate } from '#/data/cinema/art.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
 import type { cinemaEpisodes } from '#/db/schemas/cinema.js'
 
@@ -44,4 +45,28 @@ export interface ContinueWatchingEpisodeRow {
   progress: WatchProgressRow | null
   /** Activity timestamp used to order Continue Watching across movies and series. */
   activityAt: Date
+}
+
+/** An episode row whose stored still needs copying, replacing, or clearing. */
+export interface EpisodeArtTarget {
+  id: string
+  createdAt: Date
+  stillPath: string | null
+  stillSyncedPath: string | null
+  stillObjectId: string | null
+  stillClaimActive: boolean
+}
+
+/** Episode still update written by updateEpisodeArt. */
+export interface UpdateEpisodeArtInput {
+  still?: ArtSlotUpdate
+}
+
+/** Result of updating stored still art on an episode row. */
+export interface UpdateEpisodeArtResult {
+  episode: EpisodeRow
+  applied: {
+    still: boolean
+  }
+  replacedObjectIds: string[]
 }

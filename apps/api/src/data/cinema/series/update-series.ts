@@ -1,0 +1,80 @@
+import { resolveArtSlotUpdate } from '#/data/cinema/art.js'
+import { uuid } from '#/data/sql.js'
+import { noRowsOnBadUuid } from '#/db/errors.js'
+import type { DbOrTx } from '#/db/index.js'
+import { cinemaSeries } from '#/db/schemas/cinema.js'
+import { eq } from 'drizzle-orm'
+
+import type { UpdateSeriesArtInput, UpdateSeriesArtResult } from './types.js'
+
+/**
+ * Locks a series row and updates its stored poster or backdrop object IDs and synced paths.
+ * Returns any prior art object IDs that were replaced or cleared so the caller can release
+ * them after the transaction commits, or null when the series does not exist.
+ */
+export async function updateSeriesArt(
+  db: DbOrTx,
+  seriesId: string,
+  input: UpdateSeriesArtInput,
+): Promise<UpdateSeriesArtResult | null> {
+  const [current] = await db
+    .select()
+    .from(cinemaSeries)
+    .where(eq(cinemaSeries.id, uuid(seriesId)))
+    .for('update')
+    .catch(noRowsOnBadUuid)
+  if (!current) {
+    return null
+  }
+
+  const poster = resolveArtSlotUpdate(
+    {
+      path: current.posterPath,
+      syncedPath: current.posterSyncedPath,
+      objectId: current.posterObjectId,
+    },
+    input.poster,
+  )
+  const backdrop = resolveArtSlotUpdate(
+    {
+      path: current.backdropPath,
+      syncedPath: current.backdropSyncedPath,
+      objectId: current.backdropObjectId,
+    },
+    input.backdrop,
+  )
+
+  const replaced = new Set<string>()
+  if (poster.replacedObjectId) {
+    replaced.add(poster.replacedObjectId)
+  }
+  if (backdrop.replacedObjectId) {
+    replaced.add(backdrop.replacedObjectId)
+  }
+
+  if (!poster.changed && !backdrop.changed) {
+    return {
+      series: current,
+      applied: { poster: poster.applied, backdrop: backdrop.applied },
+      replacedObjectIds: [...replaced],
+    }
+  }
+
+  const [updated] = await db
+    .update(cinemaSeries)
+    .set({
+      posterObjectId: poster.nextObjectId,
+      posterSyncedPath: poster.nextSyncedPath,
+      backdropObjectId: backdrop.nextObjectId,
+      backdropSyncedPath: backdrop.nextSyncedPath,
+      updatedAt: new Date(),
+    })
+    .where(eq(cinemaSeries.id, current.id))
+    .returning()
+
+  return {
+    series: updated!,
+    applied: { poster: poster.applied, backdrop: backdrop.applied },
+    replacedObjectIds: [...replaced],
+  }
+}

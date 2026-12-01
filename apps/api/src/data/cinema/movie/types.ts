@@ -1,3 +1,4 @@
+import type { ArtSlotUpdate } from '#/data/cinema/art.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
 import type { cinemaMovies } from '#/db/schemas/cinema.js'
 
@@ -34,4 +35,34 @@ export interface PlayableMovie {
 export interface ContinueWatchingMovie {
   movie: PlayableMovie
   progress: WatchProgressRow
+}
+
+/** A movie row whose stored poster or backdrop needs copying, replacing, or clearing. */
+export interface MovieArtTarget {
+  id: string
+  createdAt: Date
+  posterPath: string | null
+  posterSyncedPath: string | null
+  posterObjectId: string | null
+  posterClaimActive: boolean
+  backdropPath: string | null
+  backdropSyncedPath: string | null
+  backdropObjectId: string | null
+  backdropClaimActive: boolean
+}
+
+/** Poster and backdrop updates written by updateMovieArt. */
+export interface UpdateMovieArtInput {
+  poster?: ArtSlotUpdate
+  backdrop?: ArtSlotUpdate
+}
+
+/** Result of updating stored art on a movie row. */
+export interface UpdateMovieArtResult {
+  movie: MovieRow
+  applied: {
+    poster: boolean
+    backdrop: boolean
+  }
+  replacedObjectIds: string[]
 }

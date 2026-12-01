@@ -1,3 +1,4 @@
+import { artSlotNeedsSync } from '#/data/cinema/art.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
 import {
   activeClaimOn,
@@ -17,10 +18,14 @@ import {
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, desc, eq, gt, ilike, isNotNull, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, ilike, isNotNull, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import type { ContinueWatchingMovie, PlayableMovie } from './types.js'
+import type {
+  ContinueWatchingMovie,
+  MovieArtTarget,
+  PlayableMovie,
+} from './types.js'
 
 const posterClaim = alias(iamObjectClaims, 'movie_poster_claim')
 const backdropClaim = alias(iamObjectClaims, 'movie_backdrop_claim')
@@ -168,4 +173,66 @@ export async function getContinueWatchingMovies(
     const movie = toPlayableMovie(row)
     return movie.progress ? [{ movie, progress: movie.progress }] : []
   })
+}
+
+/** Keyset-paged movies whose poster or backdrop needs copying, replacing, or clearing. */
+export async function getMoviesNeedingArt(
+  db: DbOrTx,
+  options: { after?: PageCursor; limit: number },
+): Promise<MovieArtTarget[]> {
+  const rows = await db
+    .select({
+      movie: cinemaMovies,
+      posterClaim: { objectId: posterClaim.objectId },
+      backdropClaim: { objectId: backdropClaim.objectId },
+    })
+    .from(cinemaMovies)
+    .leftJoin(
+      posterClaim,
+      activeClaimOn(posterClaim, cinemaMovies.posterObjectId),
+    )
+    .leftJoin(
+      backdropClaim,
+      activeClaimOn(backdropClaim, cinemaMovies.backdropObjectId),
+    )
+    .where(
+      and(
+        or(
+          artSlotNeedsSync(
+            cinemaMovies.posterPath,
+            cinemaMovies.posterSyncedPath,
+            cinemaMovies.posterObjectId,
+            posterClaim.objectId,
+          ),
+          artSlotNeedsSync(
+            cinemaMovies.backdropPath,
+            cinemaMovies.backdropSyncedPath,
+            cinemaMovies.backdropObjectId,
+            backdropClaim.objectId,
+          ),
+        ),
+        options.after
+          ? keysetAfterTz(
+              cinemaMovies.createdAt,
+              cinemaMovies.id,
+              options.after,
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(...keysetOrder(cinemaMovies.createdAt, cinemaMovies.id))
+    .limit(options.limit)
+
+  return rows.map((row) => ({
+    id: row.movie.id,
+    createdAt: row.movie.createdAt,
+    posterPath: row.movie.posterPath,
+    posterSyncedPath: row.movie.posterSyncedPath,
+    posterObjectId: row.movie.posterObjectId,
+    posterClaimActive: row.posterClaim !== null,
+    backdropPath: row.movie.backdropPath,
+    backdropSyncedPath: row.movie.backdropSyncedPath,
+    backdropObjectId: row.movie.backdropObjectId,
+    backdropClaimActive: row.backdropClaim !== null,
+  }))
 }
