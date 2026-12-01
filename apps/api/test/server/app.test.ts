@@ -262,6 +262,19 @@ describe('loadConfig', () => {
     )
   })
 
+  it('uses the public Gateway URL for its own calls unless an internal one is set', () => {
+    expect(loadConfig(testEnv).gatewayInternalUrl).toBe(
+      loadConfig(testEnv).gatewayUrl,
+    )
+    const split = loadConfig({
+      ...testEnv,
+      LUMAVAULT_GATEWAY_URL: 'https://storage.example.com',
+      LUMAVAULT_GATEWAY_INTERNAL_URL: 'http://localhost:8080',
+    })
+    expect(split.gatewayUrl).toBe('https://storage.example.com')
+    expect(split.gatewayInternalUrl).toBe('http://localhost:8080')
+  })
+
   it('requires the database and gateway URLs', () => {
     expect(() => loadConfig({ NODE_ENV: 'test' })).toThrow(
       /DATABASE_URL[\s\S]*LUMAVAULT_GATEWAY_URL/,

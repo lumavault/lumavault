@@ -82,7 +82,7 @@ export function createTestContext(
   const gateway =
     options.gateway ??
     createStorageGateway({
-      baseUrl: config.gatewayUrl,
+      baseUrl: config.gatewayInternalUrl,
       serviceKey: config.serviceKey,
     })
   const tmdb = options.tmdb ?? createTmdbClient({ apiKey: config.tmdbApiKey })
