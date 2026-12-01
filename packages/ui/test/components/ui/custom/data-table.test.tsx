@@ -272,4 +272,69 @@ describe('DataTable', () => {
     fireEvent.click(screen.getByLabelText('Select Alice'))
     expect(screen.getByTestId('selected-count')).toHaveTextContent('1')
   })
+
+  it('submits a trimmed server search, keeps the submitted text, and clears it', () => {
+    function Harness({ onQuery }: { onQuery: (query: string) => void }) {
+      const [query, setQuery] = React.useState('')
+      return (
+        <DataTable
+          columns={baseColumns}
+          data={SAMPLE_DATA}
+          serverSearch={{
+            query,
+            onQueryChange: (next) => {
+              onQuery(next)
+              setQuery(next)
+            },
+            placeholder: 'Search by name',
+          }}
+        />
+      )
+    }
+    const onQuery = vi.fn()
+    render(<Harness onQuery={onQuery} />)
+
+    expect(
+      screen.queryByRole('button', { name: 'Clear' }),
+    ).not.toBeInTheDocument()
+    const input = screen.getByRole('searchbox', { name: 'Search by name' })
+    fireEvent.change(input, { target: { value: '  alice ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+
+    expect(onQuery).toHaveBeenLastCalledWith('alice')
+    // Rows come from the server, so the table itself does not filter them.
+    expect(screen.getByText('Charlie')).toBeInTheDocument()
+    expect(screen.getByRole('searchbox')).toHaveValue('alice')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(onQuery).toHaveBeenLastCalledWith('')
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+  })
+
+  it('adds a checkbox column that selects single rows or the whole page', () => {
+    render(
+      <DataTable
+        columns={baseColumns}
+        data={SAMPLE_DATA}
+        getRowId={(row) => row.id}
+        enableRowSelection
+      />,
+    )
+
+    const rowBoxes = screen.getAllByRole('checkbox', { name: 'Select row' })
+    expect(rowBoxes).toHaveLength(3)
+    expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
+
+    fireEvent.click(rowBoxes[1]!)
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+
+    const selectAll = screen.getByRole('checkbox', {
+      name: 'Select all rows on this page',
+    })
+    fireEvent.click(selectAll)
+    expect(screen.getByText('3 selected')).toBeInTheDocument()
+
+    fireEvent.click(selectAll)
+    expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
+  })
 })

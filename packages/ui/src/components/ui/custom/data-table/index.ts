@@ -39,6 +39,7 @@ export {
   type DataTableInstance,
   type DataTableRow,
 } from './features'
+export type { DataTableServerSearchProps } from './server-search'
 export {
   DataTablePagination,
   type DataTablePaginationProps,

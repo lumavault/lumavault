@@ -795,6 +795,46 @@ describe('ListMediaFiles', () => {
     expect(viaGet.files.map((f) => f.id)).toEqual([f2.id, f4.id, f5.id])
   })
 
+  it('searches filenames case-insensitively, takes wildcards literally, and pages through results', async () => {
+    const t0 = new Date('2026-01-01T00:00:00.000Z')
+    const dune1 = await addSample('Dune.2021.mp4', 100n, t0)
+    const dune2 = await addSample(
+      'dune.part.two.mp4',
+      200n,
+      new Date('2026-01-01T00:00:01.000Z'),
+    )
+    const percent = await addSample(
+      '100%_real.mp4',
+      300n,
+      new Date('2026-01-01T00:00:02.000Z'),
+    )
+    await addSample('severance.mp4', 400n, new Date('2026-01-01T00:00:03.000Z'))
+
+    const client = cinemaClient(app, superAdmin.headers)
+
+    const first = await client.listMediaFiles({ query: '  DUNE ', pageSize: 1 })
+    expect(first.files.map((f) => f.id)).toEqual([dune1.id])
+    const second = await client.listMediaFiles({
+      query: 'dune',
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    })
+    expect(second.files.map((f) => f.id)).toEqual([dune2.id])
+    expect(second.nextPageToken).toBe('')
+
+    const literal = await client.listMediaFiles({ query: '%_' })
+    expect(literal.files.map((f) => f.id)).toEqual([percent.id])
+
+    const none = await client.listMediaFiles({
+      query: 'dune',
+      filter: MediaFileFilter.MATCHED,
+    })
+    expect(none.files).toEqual([])
+
+    const blank = await client.listMediaFiles({ query: '   ' })
+    expect(blank.files).toHaveLength(4)
+  })
+
   it('rejects invalid page tokens, negative page size, and unknown filter values', async () => {
     const client = cinemaClient(app, superAdmin.headers)
     const nonUuidToken = Buffer.from(

@@ -70,7 +70,7 @@ service CinemaService {
   // INVALID_ARGUMENT and UnsupportedMediaFormatError after deleting the object.
   rpc AddMediaFile(AddMediaFileRequest) returns (AddMediaFileResponse);
 
-  // Lists library media files with an optional match-status filter and cursor pagination.
+  // Lists library media files with an optional match-status filter, filename search, and cursor pagination.
   rpc ListMediaFiles(ListMediaFilesRequest) returns (ListMediaFilesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -412,6 +412,8 @@ message ListMediaFilesRequest {
   MediaFileFilter filter = 1;
   int32 page_size = 2;
   string page_token = 3;
+  // Matches filenames containing this text, case-insensitively. Empty lists every file.
+  string query = 4;
 }
 
 message ListMediaFilesResponse {
