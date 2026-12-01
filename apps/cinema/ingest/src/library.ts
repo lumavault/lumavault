@@ -1,4 +1,3 @@
-import { openAsBlob } from 'node:fs'
 import {
   createClient,
   type Client,
@@ -11,6 +10,7 @@ import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 
 import type { IngestConfig } from './config.js'
 import { MP4_MIME_TYPE, RPC_PREFIX } from './constants.js'
+import { FileRangeBlob } from './file-blob.js'
 import type { Library } from './types.js'
 
 export interface LibraryDeps {
@@ -39,7 +39,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     },
 
     async addVideo(path, filename, { signal, onProgress } = {}) {
-      const file = await openAsBlob(path, { type: MP4_MIME_TYPE })
+      const file = new FileRangeBlob(path, MP4_MIME_TYPE)
       const prepared = await deps.iam.prepareUpload(
         { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
         { signal },
@@ -53,6 +53,12 @@ export function createLibrary(deps: LibraryDeps): Library {
           signal,
           onProgress: (p) => onProgress?.(p.phase, p.percentage),
         })
+        // A short object would play only partway and seeking past its end would jump to the end.
+        if (object.sizeBytes !== BigInt(file.size)) {
+          throw new Error(
+            `stored ${object.sizeBytes} bytes of ${file.size}; keeping the source to retry`,
+          )
+        }
         onProgress?.('finishing', null)
         // No signal: once the object exists, finishing beats leaving an unclaimed object behind.
         const res = await deps.cinema.addMediaFile({
