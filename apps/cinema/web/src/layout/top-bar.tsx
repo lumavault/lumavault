@@ -2,6 +2,7 @@ import * as React from 'react'
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
 import { AccountMenu } from '#/layout/account-menu'
+import { TopBarSearch } from '#/layout/top-bar-search'
 
 // TanStack marks the current link with data-status=active.
 const NAV_LINK_CLASS =
@@ -62,7 +63,8 @@ export function TopBar() {
             Series
           </Link>
         </nav>
-        <div className="ml-auto flex items-center">
+        <div className="ml-auto flex items-center gap-2 sm:gap-4">
+          <TopBarSearch />
           <AccountMenu />
         </div>
       </div>
