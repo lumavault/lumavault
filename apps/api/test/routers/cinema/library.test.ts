@@ -19,6 +19,8 @@ import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
+import { createSubtitleTracks } from '#/data/cinema/subtitle-track/create-subtitle-track.js'
+import { getSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle-track/get-subtitle-track.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -30,6 +32,7 @@ import {
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import { MAX_PAGE_SIZE } from '#/lib/constants.js'
 import {
+  byteSize,
   createStorageGateway,
   type StorageGateway,
   type StoredObject,
@@ -38,7 +41,12 @@ import {
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
-import { APP_NAMESPACE, signObjectReadTicket } from '#/services/quotas/index.js'
+import {
+  APP_NAMESPACE,
+  signObjectReadTicket,
+  storeServerObject,
+} from '#/services/quotas/index.js'
+import { toBytes } from '#test/support/bytes.js'
 import {
   createTestContext,
   signUp,
@@ -115,12 +123,12 @@ class FakeGateway implements StorageGateway {
     const stored: StoredObject = {
       id,
       namespace: input.namespace,
-      sizeBytes: BigInt(input.bytes.byteLength),
+      sizeBytes: BigInt(byteSize(input.bytes)),
       sha256Digest: '0'.repeat(64),
       mimeType: input.mimeType,
       filename: input.filename,
     }
-    this.objects.set(id, { stored, data: input.bytes })
+    this.objects.set(id, { stored, data: await toBytes(input.bytes) })
     return stored
   }
 
@@ -855,6 +863,44 @@ describe('DeleteMediaFile', () => {
       .from(iamHouseholds)
       .where(eq(iamHouseholds.householdId, householdId))
     expect(hh?.usedBytes).toBe(0n)
+  })
+
+  it('releases the subtitle objects of a deleted file', async () => {
+    const file = await addMp4('with-subtitles.mp4')
+    const subtitle = await storeServerObject(
+      { db: database.db, gateway },
+      {
+        app: 'cinema',
+        bytes: new TextEncoder().encode('WEBVTT\n'),
+        filename: 'with-subtitles.0.eng.vtt',
+        mimeType: 'text/vtt',
+      },
+    )
+    await createSubtitleTracks(database.db, [
+      {
+        mediaFileId: file.id,
+        objectId: subtitle.objectId,
+        language: 'eng',
+        label: '',
+        isDefault: true,
+        isForced: false,
+        position: 0,
+      },
+    ])
+
+    await cinemaClient(app, superAdmin.headers).deleteMediaFile({
+      mediaFileId: file.id,
+    })
+
+    expect(gateway.deleted).toContain(subtitle.objectId)
+    const [claim] = await database.db
+      .select()
+      .from(iamObjectClaims)
+      .where(eq(iamObjectClaims.objectId, subtitle.objectId))
+    expect(claim?.releasedAt).toBeInstanceOf(Date)
+    expect(await getSubtitleTracksByMediaFileId(database.db, file.id)).toEqual(
+      [],
+    )
   })
 
   it('succeeds when deleting an already-deleted or unknown file ID and rejects bad IDs', async () => {

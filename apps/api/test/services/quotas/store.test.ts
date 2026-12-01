@@ -5,6 +5,7 @@ import { organization } from '#/db/schemas/auth.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import {
+  byteSize,
   createStorageGateway,
   type StorageGateway,
   type StoredObject,
@@ -17,6 +18,7 @@ import {
   signObjectReadTicket,
   storeServerObject,
 } from '#/services/quotas/index.js'
+import { toBytes } from '#test/support/bytes.js'
 import { createTestContext, TEST_ENV } from '#test/support/context.js'
 import {
   createTestDatabase,
@@ -58,8 +60,8 @@ class FakeGateway implements StorageGateway {
     const stored: StoredObject = {
       id,
       namespace: input.namespace,
-      sizeBytes: BigInt(input.bytes.byteLength),
-      sha256Digest: sha(input.bytes),
+      sizeBytes: BigInt(byteSize(input.bytes)),
+      sha256Digest: sha(await toBytes(input.bytes)),
       mimeType: input.mimeType,
       filename: input.filename,
     }

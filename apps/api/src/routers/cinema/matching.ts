@@ -178,7 +178,11 @@ export const module: ApiModule = {
         }
         const details = await getMediaFileById(tx, mediaFileId)
         return details
-          ? { details, replacedObjectId: linked.replacedObjectId }
+          ? {
+              details,
+              replacedObjectId: linked.replacedObjectId,
+              replacedSubtitleObjectIds: linked.replacedSubtitleObjectIds,
+            }
           : null
       })
 
@@ -190,6 +194,9 @@ export const module: ApiModule = {
       // points at a deleted Gateway object.
       if (outcome.replacedObjectId) {
         await releaseObject(ctx, outcome.replacedObjectId)
+      }
+      for (const objectId of outcome.replacedSubtitleObjectIds) {
+        await releaseObject(ctx, objectId)
       }
 
       return {

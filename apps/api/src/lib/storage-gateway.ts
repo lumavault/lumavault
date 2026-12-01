@@ -19,9 +19,10 @@ export interface StoredObject {
   filename: string
 }
 
-/** Input for uploading a small server-held file as one Gateway object. */
+/** Input for uploading a server-held file as one Gateway object. */
 export interface UploadObjectInput {
-  bytes: Uint8Array
+  /** A Blob, such as one from fs.openAsBlob, streams from disk instead of sitting in memory. */
+  bytes: Uint8Array | Blob
   /** Storage Namespace enum value. */
   namespace: number
   filename: string
@@ -40,7 +41,7 @@ export interface StorageGateway {
    * is empty. Null when the Gateway has no such object. The bytes are not hash-checked.
    */
   readHead(objectId: string, maxBytes: number): Promise<Uint8Array | null>
-  /** Uploads a byte buffer as a new object with the service key. */
+  /** Uploads bytes or a Blob as a new object with the service key. */
   upload(input: UploadObjectInput): Promise<StoredObject>
   /** Deletes an object's manifest. Deleting an object that is already gone succeeds. */
   delete(objectId: string): Promise<void>
@@ -85,7 +86,7 @@ export function createStorageGateway(options: {
     async upload(input) {
       const filename = input.filename.trim()
       const mimeType = input.mimeType.trim()
-      if (input.bytes.byteLength === 0) {
+      if (byteSize(input.bytes) === 0) {
         throw new ConnectError(
           'empty files cannot be uploaded',
           Code.InvalidArgument,
@@ -117,6 +118,11 @@ export function createStorageGateway(options: {
       await client.update(objectId, { thumbnailChunkHash: chunkSha256 })
     },
   }
+}
+
+/** The length of an upload body, whichever form it takes. */
+export function byteSize(bytes: Uint8Array | Blob): number {
+  return bytes instanceof Blob ? bytes.size : bytes.byteLength
 }
 
 function toStored(o: ObjectMetadata): StoredObject {

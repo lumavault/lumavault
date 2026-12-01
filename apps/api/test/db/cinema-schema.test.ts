@@ -525,6 +525,7 @@ describe('db push', () => {
         'media_files',
         'movies',
         'series',
+        'subtitle_tracks',
         'watch_progress',
       ])
     } finally {

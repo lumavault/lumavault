@@ -7,10 +7,11 @@ import {
   iamObjectClaims,
   iamUploadReservations,
 } from '#/db/schemas/iam.js'
-import type {
-  StorageGateway,
-  StoredObject,
-  UploadObjectInput,
+import {
+  byteSize,
+  type StorageGateway,
+  type StoredObject,
+  type UploadObjectInput,
 } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
@@ -62,7 +63,7 @@ class FakeGateway implements StorageGateway {
     const stored: StoredObject = {
       id,
       namespace: input.namespace,
-      sizeBytes: BigInt(input.bytes.byteLength),
+      sizeBytes: BigInt(byteSize(input.bytes)),
       sha256Digest: '0'.repeat(64),
       mimeType: input.mimeType,
       filename: input.filename,
