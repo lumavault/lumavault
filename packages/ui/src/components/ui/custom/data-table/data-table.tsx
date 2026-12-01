@@ -40,6 +40,11 @@ import {
 } from './faceted-filter'
 import { dataTableFeatures, type DataTableColumnDef } from './features'
 import { DataTablePagination } from './pagination'
+import { createDataTableSelectColumn } from './select-column'
+import {
+  DataTableServerSearch,
+  type DataTableServerSearchProps,
+} from './server-search'
 
 export interface DataTableFilterInformation {
   columnId: string
@@ -73,12 +78,14 @@ export interface DataTableProps<TData extends RowData> {
   defaultSortingState?: SortingState
   initialColumnVisibility?: ColumnVisibilityState
   filterInformation?: readonly DataTableFilterInformation[]
+  serverSearch?: DataTableServerSearchProps
   facetedFilterInformation?:
     | DataTableFacetedFilterInformation
     | readonly DataTableFacetedFilterInformation[]
   showVisibilityControls?: boolean
   toolbarStart?: React.ReactNode
   actionButton?: React.ReactNode
+  enableRowSelection?: boolean
   rowSelection?: RowSelectionState
   onRowSelectionChange?: OnChangeFn<RowSelectionState>
   activeRowInformation?: DataTableActiveRowInformation<TData>
@@ -103,10 +110,12 @@ export function DataTable<TData extends RowData>({
   defaultSortingState,
   initialColumnVisibility,
   filterInformation,
+  serverSearch,
   facetedFilterInformation,
   showVisibilityControls = false,
   toolbarStart,
   actionButton,
+  enableRowSelection = false,
   rowSelection: controlledRowSelection,
   onRowSelectionChange: controlledOnRowSelectionChange,
   activeRowInformation,
@@ -162,10 +171,18 @@ export function DataTable<TData extends RowData>({
   const onRowSelectionChange =
     controlledOnRowSelectionChange ?? setInternalRowSelection
 
+  const tableColumns = React.useMemo(
+    () =>
+      enableRowSelection
+        ? [createDataTableSelectColumn<TData>(), ...columns]
+        : columns,
+    [enableRowSelection, columns],
+  )
+
   const table = useTable({
     features: dataTableFeatures,
     data: data as TData[],
-    columns: columns as ReadonlyArray<DataTableColumnDef<TData, unknown>>,
+    columns: tableColumns as ReadonlyArray<DataTableColumnDef<TData, unknown>>,
     getRowId,
     manualPagination: clientPagination === null,
     onSortingChange: setSorting,
@@ -202,12 +219,17 @@ export function DataTable<TData extends RowData>({
   )
 
   const hasToolbarStart =
-    Boolean(toolbarStart) || Boolean(filterInformation?.length)
+    Boolean(toolbarStart) ||
+    Boolean(serverSearch) ||
+    Boolean(filterInformation?.length)
   const hasToolbarEnd =
     facetedFilters.length > 0 || showVisibilityControls || Boolean(actionButton)
   const hasToolbar = hasToolbarStart || hasToolbarEnd
 
   const rows = table.getRowModel().rows
+  const selectedCount = enableRowSelection
+    ? Object.keys(rowSelection).length
+    : 0
   const showCustomEmpty = data.length === 0 && Boolean(emptyState)
   const visibleColumnCount = Math.max(table.getVisibleLeafColumns().length, 1)
 
@@ -222,6 +244,9 @@ export function DataTable<TData extends RowData>({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-1 flex-wrap items-center gap-2">
             {toolbarStart}
+            {serverSearch ? (
+              <DataTableServerSearch key={serverSearch.query} {...serverSearch} />
+            ) : null}
             {filterInformation && filterInformation.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
                 {filterInformation.length > 1 && currentFilter ? (
@@ -364,6 +389,12 @@ export function DataTable<TData extends RowData>({
           </Table>
         </div>
       )}
+
+      {selectedCount > 0 ? (
+        <p className="px-1 text-xs text-muted-foreground" aria-live="polite">
+          {selectedCount} selected
+        </p>
+      ) : null}
 
       {clientPagination !== null && !showCustomEmpty ? (
         <DataTablePagination

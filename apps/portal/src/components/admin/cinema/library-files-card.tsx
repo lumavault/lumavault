@@ -14,11 +14,12 @@ import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
-import { DataTable } from '@lumavault/ui/data-table'
+import { Button } from '@lumavault/ui/components/ui/button'
+import { DataTable, type RowSelectionState } from '@lumavault/ui/data-table'
 import { DeleteFileDialog } from '#/components/admin/cinema/delete-file-dialog'
 import { MatchDialog } from '#/components/admin/cinema/match-dialog'
 import { createMediaFilesColumns } from '#/components/admin/cinema/media-files-columns'
-import { FilmIcon } from 'lucide-react'
+import { FilmIcon, Trash2Icon } from 'lucide-react'
 
 export const LIBRARY_FILTERS = {
   all: { value: MediaFileFilter.ALL, empty: 'No files in the library yet.' },
@@ -31,6 +32,8 @@ export type LibraryFilterKey = keyof typeof LIBRARY_FILTERS
 interface LibraryFilesCardProps {
   filter: LibraryFilterKey
   onFilterChange: (filter: LibraryFilterKey) => void
+  query: string
+  onQueryChange: (query: string) => void
   files: MediaFile[]
   isPending: boolean
   errorMessage: string | undefined
@@ -43,6 +46,8 @@ interface LibraryFilesCardProps {
 export function LibraryFilesCard({
   filter,
   onFilterChange,
+  query,
+  onQueryChange,
   files,
   isPending,
   errorMessage,
@@ -52,15 +57,36 @@ export function LibraryFilesCard({
   onNext,
 }: LibraryFilesCardProps) {
   const [matchFile, setMatchFile] = React.useState<MediaFile | null>(null)
-  const [deleteFile, setDeleteFile] = React.useState<MediaFile | null>(null)
+  const [deleteFiles, setDeleteFiles] = React.useState<MediaFile[]>([])
+  const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
   const columns = React.useMemo(
     () =>
       createMediaFilesColumns({
         onMatch: setMatchFile,
-        onDelete: setDeleteFile,
+        onDelete: (file) => setDeleteFiles([file]),
       }),
     [],
   )
+  const selectedFiles = files.filter((file) => rowSelection[file.id])
+
+  // Selection covers only the rows on screen, so it clears whenever the rows change.
+  function clearingSelection<A extends unknown[]>(fn: (...args: A) => void) {
+    return (...args: A) => {
+      setRowSelection({})
+      fn(...args)
+    }
+  }
+
+  function handleDeleted(ids: string[]) {
+    setDeleteFiles((current) =>
+      current.filter((file) => !ids.includes(file.id)),
+    )
+    setRowSelection((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([id]) => !ids.includes(id)),
+      ),
+    )
+  }
 
   return (
     <Card>
@@ -74,7 +100,9 @@ export function LibraryFilesCard({
       <CardContent className="flex flex-col gap-4">
         <Tabs
           value={filter}
-          onValueChange={(value) => onFilterChange(value as LibraryFilterKey)}
+          onValueChange={clearingSelection((value) =>
+            onFilterChange(value as LibraryFilterKey),
+          )}
         >
           <TabsList>
             <TabsTrigger value="all">All</TabsTrigger>
@@ -95,17 +123,42 @@ export function LibraryFilesCard({
             columns={columns}
             data={files}
             getRowId={(row) => row.id}
+            enableRowSelection
+            rowSelection={rowSelection}
+            onRowSelectionChange={setRowSelection}
+            serverSearch={{
+              query,
+              onQueryChange: clearingSelection(onQueryChange),
+              placeholder: 'Search by filename',
+            }}
+            actionButton={
+              selectedFiles.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setDeleteFiles(selectedFiles)}
+                >
+                  <Trash2Icon data-icon="inline-start" />
+                  Delete selected
+                </Button>
+              ) : null
+            }
             emptyState={
               <EmptyState
                 icon={<FilmIcon />}
-                title={LIBRARY_FILTERS[filter].empty}
+                title={
+                  query
+                    ? 'No files match this search.'
+                    : LIBRARY_FILTERS[filter].empty
+                }
               />
             }
             cursorPagination={{
               hasPrevious,
               nextPageToken,
-              onPrevious,
-              onNext,
+              onPrevious: clearingSelection(onPrevious),
+              onNext: clearingSelection(onNext),
             }}
           />
         )}
@@ -117,7 +170,11 @@ export function LibraryFilesCard({
           onClose={() => setMatchFile(null)}
         />
       ) : null}
-      <DeleteFileDialog file={deleteFile} onClose={() => setDeleteFile(null)} />
+      <DeleteFileDialog
+        files={deleteFiles}
+        onDeleted={handleDeleted}
+        onClose={() => setDeleteFiles([])}
+      />
     </Card>
   )
 }

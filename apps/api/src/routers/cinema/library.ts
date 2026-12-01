@@ -117,13 +117,14 @@ export const module: ApiModule = {
     router.rpc(CinemaService.method.listMediaFiles, async (req, call) => {
       await requireSuperAdmin(call, ctx)
       const filter = mediaFileFilterFromWire(req.filter)
+      const query = req.query.trim() || undefined
       const { rows, nextPageToken } = await paged(
         req,
         (after, limit) => {
           if (after) {
             parseInput(uuidSchema, after.id, 'page_token is not valid')
           }
-          return getMediaFilePage(ctx.db, { filter, after, limit })
+          return getMediaFilePage(ctx.db, { filter, query, after, limit })
         },
         (d) => ({ createdAt: d.file.addedAt, id: d.file.id }),
       )

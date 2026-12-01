@@ -183,6 +183,39 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     )
   })
 
+  it('searches filenames on the server and selects rows', async () => {
+    const { list } = renderCinema()
+
+    expect(await screen.findByText('dune.mov')).toBeInTheDocument()
+    expect(list[0]?.query).toBe('')
+
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'Search by filename' }),
+      { target: { value: ' dune ' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() => expect(list.at(-1)?.query).toBe('dune'))
+    expect(list.at(-1)?.pageToken).toBe('')
+    expect(screen.getByRole('searchbox')).toHaveValue('dune')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+    expect(
+      screen.queryByRole('button', { name: 'Clear' }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Select all rows on this page' }),
+    )
+    expect(screen.getByText('3 selected')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('searchbox'), {
+      target: { value: 'bear' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
+  })
+
   it('refuses files that are not MP4 or MOV before uploading', async () => {
     const { prepare } = renderCinema()
     const dialog = await openUploadDialog()

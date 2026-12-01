@@ -2,6 +2,7 @@ import {
   activeClaimOn,
   keysetAfterTz,
   keysetOrder,
+  likeContains,
   uuid,
   type PageCursor,
 } from '#/data/sql.js'
@@ -14,7 +15,7 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, eq, isNotNull, isNull, or, type SQL } from 'drizzle-orm'
+import { and, eq, ilike, isNotNull, isNull, or, type SQL } from 'drizzle-orm'
 
 import type {
   MediaFileDetails,
@@ -81,11 +82,12 @@ export async function getMediaFileByObjectId(
   return row ?? null
 }
 
-/** A page of library media files ordered by added_at then ID, optionally filtered by match status. */
+/** A page of library media files ordered by added_at then ID, optionally filtered by match status and filename. */
 export async function getMediaFilePage(
   db: DbOrTx,
   page: {
     filter: MediaFileFilterMode
+    query?: string
     after?: PageCursor
     limit: number
   },
@@ -94,6 +96,9 @@ export async function getMediaFilePage(
     .where(
       and(
         filterCondition(page.filter),
+        page.query
+          ? ilike(cinemaMediaFiles.filename, likeContains(page.query))
+          : undefined,
         page.after
           ? keysetAfterTz(
               cinemaMediaFiles.addedAt,

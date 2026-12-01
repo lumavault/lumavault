@@ -43,12 +43,19 @@ function AdminCinemaPage() {
   const pagination = useCursorPagination()
   const uploads = useCinemaUploads()
   const [filter, setFilter] = React.useState<LibraryFilterKey>('all')
+  const [query, setQuery] = React.useState('')
 
-  const filesQuery = useQuery(CinemaService.method.listMediaFiles, {
-    filter: LIBRARY_FILTERS[filter].value,
-    pageSize: PAGE_SIZE,
-    pageToken: pagination.pageToken,
-  })
+  const filesQuery = useQuery(
+    CinemaService.method.listMediaFiles,
+    {
+      filter: LIBRARY_FILTERS[filter].value,
+      query,
+      pageSize: PAGE_SIZE,
+      pageToken: pagination.pageToken,
+    },
+    // Keeps the table, and its search box, on screen while the next page or search loads.
+    { placeholderData: (previous) => previous },
+  )
 
   const deps = React.useMemo<UploadDeps>(
     () => ({
@@ -92,6 +99,11 @@ function AdminCinemaPage() {
         filter={filter}
         onFilterChange={(next) => {
           setFilter(next)
+          pagination.reset()
+        }}
+        query={query}
+        onQueryChange={(next) => {
+          setQuery(next)
           pagination.reset()
         }}
         files={filesQuery.data?.files ?? []}
