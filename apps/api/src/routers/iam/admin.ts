@@ -27,7 +27,7 @@ import { paged } from '#/lib/paging.js'
 import { hashSecret, newSecret } from '#/lib/secrets.js'
 import { emailSchema, uuidSchema } from '#/lib/validation.js'
 import { HOUSEHOLD_INVITE_PATH } from '#/routes.js'
-import type { ApiModule } from '#/server/modules.js'
+import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import {
   getHouseholdSummaries,
   getHouseholdView,
@@ -40,6 +40,8 @@ import {
   householdViewToWire,
   required,
   userToWire,
+  workerRunToWire,
+  workerToWire,
 } from './convert.js'
 
 // Allowance fields, by their update_mask path.
@@ -119,6 +121,12 @@ async function householdWire(db: DbOrTx, household: Household) {
     throw new ConnectError('household not found', Code.NotFound)
   }
   return householdViewToWire(view)
+}
+
+function requireDevTools(ctx: Pick<ModuleContext, 'config'>): void {
+  if (!ctx.config.devTools) {
+    throw new ConnectError('dev tools are disabled', Code.FailedPrecondition)
+  }
 }
 
 // Every call here is for the server owner only. Writes go straight to Postgres in one
@@ -249,6 +257,25 @@ export const module: ApiModule = {
         (u) => ({ createdAt: u.createdAt, id: u.id }),
       )
       return { users: rows.map(userToWire), nextPageToken }
+    })
+
+    router.rpc(IamService.method.listWorkers, async (_req, call) => {
+      await requireSuperAdmin(call, ctx)
+      requireDevTools(ctx)
+      return { workers: ctx.workers.list().map(workerToWire) }
+    })
+
+    router.rpc(IamService.method.runWorker, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      requireDevTools(ctx)
+      const workerId = required(req.workerId, 'worker_id')
+      const { worker, run } = await ctx.workers.run(ctx, workerId, {
+        ignoreGracePeriod: req.ignoreGracePeriod,
+      })
+      return {
+        worker: workerToWire(worker),
+        run: workerRunToWire(run),
+      }
     })
   },
 }

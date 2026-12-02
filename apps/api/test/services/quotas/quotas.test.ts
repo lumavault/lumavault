@@ -77,6 +77,10 @@ class FakeGateway implements StorageGateway {
   }
 
   async setThumbnail() {}
+
+  async runGarbageCollection() {
+    return 0
+  }
 }
 
 let database: TestDatabase

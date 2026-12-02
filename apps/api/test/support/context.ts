@@ -15,6 +15,10 @@ import {
 import { createTmdbClient, type TmdbClient } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { requestKey } from '#/server/request.js'
+import {
+  createWorkerRegistry,
+  type WorkerRegistry,
+} from '#/services/workers/index.js'
 import type { TestDatabase } from '#test/support/db.js'
 
 export const TEST_WEB_ORIGIN = 'http://localhost:3000'
@@ -69,6 +73,7 @@ export function createTestContext(
     tmdb?: TmdbClient
     addons?: AddonClient
     apps?: AppDataHooks[]
+    workers?: WorkerRegistry
   } = {},
 ): ModuleContext {
   const config = loadConfig({ ...TEST_ENV, ...options.env })
@@ -102,6 +107,7 @@ export function createTestContext(
     tmdb,
     addons: options.addons ?? createAddonClient(),
     apps: options.apps ?? [],
+    workers: options.workers ?? createWorkerRegistry([]),
   }
 }
 
