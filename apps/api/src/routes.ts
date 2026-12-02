@@ -4,6 +4,9 @@
 export const HEALTH_PATH = '/healthz'
 export const RPC_PREFIX = '/api/rpc'
 
+// Cinema catalog posters and backdrops, proxied from TMDB so clients never load TMDB links.
+export const CINEMA_CATALOG_IMAGE_PATH = '/api/cinema/catalog-images'
+
 // Better Auth is mounted under this path.
 export const AUTH_BASE_PATH = '/api/auth'
 

@@ -9,6 +9,8 @@ export const movieSearchItemSchema = z.object({
   title: z.string(),
   overview: z.string().nullish(),
   release_date: z.string().nullish(),
+  poster_path: z.string().nullish(),
+  backdrop_path: z.string().nullish(),
 })
 
 export const tvSearchItemSchema = z.object({
@@ -16,6 +18,8 @@ export const tvSearchItemSchema = z.object({
   name: z.string(),
   overview: z.string().nullish(),
   first_air_date: z.string().nullish(),
+  poster_path: z.string().nullish(),
+  backdrop_path: z.string().nullish(),
 })
 
 export const movieDetailsSchema = z.object({

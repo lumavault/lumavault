@@ -150,6 +150,26 @@ export async function getPlayableSeriesById(
   return row ? toPlayableSeriesSummary(row) : null
 }
 
+/** Library series IDs keyed by TMDB ID, for only the given series with at least one playable episode. */
+export async function getPlayableSeriesIdsByTmdbIds(
+  db: DbOrTx,
+  tmdbIds: number[],
+): Promise<Map<number, string>> {
+  if (tmdbIds.length === 0) {
+    return new Map()
+  }
+  const rows = await db
+    .selectDistinct({ id: cinemaSeries.id, tmdbId: cinemaSeries.tmdbId })
+    .from(cinemaSeries)
+    .innerJoin(cinemaEpisodes, eq(cinemaEpisodes.seriesId, cinemaSeries.id))
+    .innerJoin(
+      cinemaMediaFiles,
+      eq(cinemaMediaFiles.episodeId, cinemaEpisodes.id),
+    )
+    .where(inArray(cinemaSeries.tmdbId, tmdbIds))
+  return new Map(rows.map((row) => [row.tmdbId, row.id]))
+}
+
 /** A cursor-paged slice of playable series ordered by creation time and ID, with optional title search. */
 export async function getPlayableSeriesPage(
   db: DbOrTx,

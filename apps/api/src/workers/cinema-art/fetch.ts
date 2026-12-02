@@ -199,7 +199,8 @@ async function readBoundedBytes(
   return bytes
 }
 
-async function fetchImageAtSize(
+/** Fetches one TMDB image at a given TMDB size tier, with no fallback size. */
+export async function fetchTmdbImageAtSize(
   kind: ArtKind,
   size: string,
   path: string,
@@ -290,14 +291,14 @@ export async function fetchTmdbImage(
   const primarySize: string = TMDB_ART_SIZES[kind]
   const fallbackSize: string = TMDB_ART_FALLBACK_SIZES[kind]
   try {
-    return await fetchImageAtSize(kind, primarySize, path, options)
+    return await fetchTmdbImageAtSize(kind, primarySize, path, options)
   } catch (err) {
     if (
       err instanceof ArtFetchError &&
       err.reason === 'too_large' &&
       fallbackSize !== primarySize
     ) {
-      return fetchImageAtSize(kind, fallbackSize, path, options)
+      return fetchTmdbImageAtSize(kind, fallbackSize, path, options)
     }
     throw err
   }

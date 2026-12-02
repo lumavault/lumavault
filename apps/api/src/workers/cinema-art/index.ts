@@ -29,6 +29,7 @@ export {
   ArtFetchError,
   buildTmdbImageUrl,
   fetchTmdbImage,
+  fetchTmdbImageAtSize,
   type ArtFetchErrorReason,
   type ArtKind,
   type FetchedArtImage,

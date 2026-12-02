@@ -18,7 +18,17 @@ import {
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, desc, eq, gt, ilike, isNotNull, or, sql } from 'drizzle-orm'
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  ilike,
+  inArray,
+  isNotNull,
+  or,
+  sql,
+} from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type {
@@ -108,6 +118,22 @@ export async function getPlayableMovieById(
     .limit(1)
     .catch(noRowsOnBadUuid)
   return row ? toPlayableMovie(row) : null
+}
+
+/** Library movie IDs keyed by TMDB ID, for only the given movies that have a playable file. */
+export async function getPlayableMovieIdsByTmdbIds(
+  db: DbOrTx,
+  tmdbIds: number[],
+): Promise<Map<number, string>> {
+  if (tmdbIds.length === 0) {
+    return new Map()
+  }
+  const rows = await db
+    .selectDistinct({ id: cinemaMovies.id, tmdbId: cinemaMovies.tmdbId })
+    .from(cinemaMovies)
+    .innerJoin(cinemaMediaFiles, eq(cinemaMediaFiles.movieId, cinemaMovies.id))
+    .where(inArray(cinemaMovies.tmdbId, tmdbIds))
+  return new Map(rows.map((row) => [row.tmdbId, row.id]))
 }
 
 /** A cursor-paged slice of playable movies ordered by creation time and ID, with optional title search. */
