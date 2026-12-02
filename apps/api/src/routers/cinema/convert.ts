@@ -73,6 +73,7 @@ import {
 import type { ModuleContext } from '#/server/modules.js'
 import { z } from 'zod'
 
+import type { CatalogImageUrlSigner } from './catalog-images.js'
 import { FINISH_THRESHOLD_PERCENT, PERCENT_SCALE } from './constants.js'
 
 export type ArtUrlSigner = (objectId: string | null) => string
@@ -588,9 +589,14 @@ export function catalogKindToWire(kind: TmdbMediaKind): CatalogKind {
   return CATALOG_KIND_TO_WIRE[kind]
 }
 
-/** A TMDB search hit as a metadata-only CatalogSearchResult wire message. */
+/**
+ * A TMDB search hit as a CatalogSearchResult, with its library ID when the title is playable in
+ * the library and image links that point at the API image proxy.
+ */
 export function catalogSearchResultToWire(
   result: TmdbSearchResult,
+  libraryId: string | undefined,
+  imageUrl: CatalogImageUrlSigner,
 ): MessageInitShape<typeof CatalogSearchResultSchema> {
   return {
     tmdbId: result.tmdbId,
@@ -598,6 +604,10 @@ export function catalogSearchResultToWire(
     title: result.title,
     overview: result.overview,
     releaseYear: result.releaseYear ?? 0,
+    inLibrary: libraryId !== undefined,
+    libraryId: libraryId ?? '',
+    posterUrl: imageUrl('poster', result.posterPath),
+    backdropUrl: imageUrl('backdrop', result.backdropPath),
   }
 }
 

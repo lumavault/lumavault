@@ -126,6 +126,8 @@ function toMovieSearchResult(
     title: item.title,
     overview: item.overview ?? '',
     releaseYear: parseYear(item.release_date),
+    posterPath: parseRelativePath(item.poster_path),
+    backdropPath: parseRelativePath(item.backdrop_path),
   }
 }
 
@@ -138,6 +140,8 @@ function toSeriesSearchResult(
     title: item.name,
     overview: item.overview ?? '',
     releaseYear: parseYear(item.first_air_date),
+    posterPath: parseRelativePath(item.poster_path),
+    backdropPath: parseRelativePath(item.backdrop_path),
   }
 }
 

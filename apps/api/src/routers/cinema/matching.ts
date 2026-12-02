@@ -4,7 +4,9 @@ import { upsertEpisode } from '#/data/cinema/episode/upsert-episode.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
 import type { MediaFileMatchTarget } from '#/data/cinema/media-file/types.js'
 import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
+import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { upsertMovie } from '#/data/cinema/movie/upsert-movie.js'
+import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
 import { upsertSeries } from '#/data/cinema/series/upsert-series.js'
 import type { DbOrTx } from '#/db/index.js'
 import { requireSuperAdmin } from '#/guards.js'
@@ -13,6 +15,7 @@ import {
   type TmdbClient,
   type TmdbEpisodeDetails,
   type TmdbMovieDetails,
+  type TmdbSearchResult,
   type TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
 import {
@@ -24,6 +27,7 @@ import {
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import { releaseObject } from '#/services/quotas/index.js'
 
+import { createCatalogImageUrlSigner } from './catalog-images.js'
 import {
   catalogKindFromWire,
   catalogSearchResultToWire,
@@ -31,6 +35,7 @@ import {
   catalogSeriesToWire,
   matchTargetFromWire,
   mediaFileToWire,
+  requireCinemaAccess,
   withCatalogErrors,
   type CatalogMatchTarget,
 } from './convert.js'
@@ -92,6 +97,20 @@ async function fetchCatalogTarget(
   }
 }
 
+/** Library IDs of search hits that are playable in the library, keyed by kind and TMDB ID. */
+async function libraryIdsFor(
+  db: DbOrTx,
+  results: TmdbSearchResult[],
+): Promise<(result: TmdbSearchResult) => string | undefined> {
+  const tmdbIdsOf = (kind: TmdbSearchResult['kind']) =>
+    results.filter((r) => r.kind === kind).map((r) => r.tmdbId)
+  const [movies, series] = await Promise.all([
+    getPlayableMovieIdsByTmdbIds(db, tmdbIdsOf('movie')),
+    getPlayableSeriesIdsByTmdbIds(db, tmdbIdsOf('series')),
+  ])
+  return (r) => (r.kind === 'movie' ? movies : series).get(r.tmdbId)
+}
+
 async function upsertCatalogTarget(
   tx: DbOrTx,
   fetched: FetchedCatalogTarget,
@@ -118,14 +137,21 @@ async function upsertCatalogTarget(
 export const module: ApiModule = {
   name: 'cinema-matching',
   rpc(router, ctx) {
+    const imageUrl = createCatalogImageUrlSigner(ctx)
+
     router.rpc(CinemaService.method.searchCatalog, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
+      await requireCinemaAccess(call, ctx)
       const kind = catalogKindFromWire(req.kind)
       const tmdb = resolveTmdb(ctx)
       const results = await withCatalogErrors(() =>
         tmdb.search(req.query, kind),
       )
-      return { results: results.map(catalogSearchResultToWire) }
+      const libraryId = await libraryIdsFor(ctx.db, results)
+      return {
+        results: results.map((r) =>
+          catalogSearchResultToWire(r, libraryId(r), imageUrl),
+        ),
+      }
     })
 
     router.rpc(CinemaService.method.getCatalogSeries, async (req, call) => {

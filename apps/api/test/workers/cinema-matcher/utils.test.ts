@@ -144,6 +144,8 @@ describe('pickConfidentCatalogHit', () => {
       title: 'Dune',
       overview: '',
       releaseYear: 2021,
+      posterPath: null,
+      backdropPath: null,
     },
     {
       tmdbId: 841,
@@ -151,6 +153,8 @@ describe('pickConfidentCatalogHit', () => {
       title: 'Dune',
       overview: '',
       releaseYear: 1984,
+      posterPath: null,
+      backdropPath: null,
     },
     {
       tmdbId: 693134,
@@ -158,6 +162,8 @@ describe('pickConfidentCatalogHit', () => {
       title: 'Dune: Part Two',
       overview: '',
       releaseYear: 2024,
+      posterPath: null,
+      backdropPath: null,
     },
   ]
 
@@ -200,6 +206,8 @@ describe('pickConfidentCatalogHit', () => {
         title: 'The Matrix',
         overview: '',
         releaseYear: 1999,
+        posterPath: null,
+        backdropPath: null,
       },
     ]
     expect(
@@ -217,6 +225,8 @@ describe('pickConfidentCatalogHit', () => {
         title: "Schindler's List",
         overview: '',
         releaseYear: 1993,
+        posterPath: null,
+        backdropPath: null,
       },
     ]
     expect(

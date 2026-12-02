@@ -5,3 +5,25 @@ export const HOME_ROW_LIMIT = 20
 // Playback position ratio at or above which a title counts as finished.
 export const FINISH_THRESHOLD_PERCENT = 95n
 export const PERCENT_SCALE = 100n
+
+// Fixed TMDB size tier per catalog image slot served by the image proxy. Clients cannot pick one.
+export const CATALOG_IMAGE_SIZES = {
+  poster: 'w500',
+  backdrop: 'w1280',
+} as const
+
+// Largest single image the proxy will fetch and hold.
+export const CATALOG_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+
+// In-memory proxy cache lifetime per image and total size across all cached images.
+export const CATALOG_IMAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+export const CATALOG_IMAGE_CACHE_MAX_BYTES = 100 * 1024 * 1024
+
+// Proxied image links never change for a given TMDB path, so browsers may keep them for a week.
+export const CATALOG_IMAGE_CACHE_CONTROL = 'public, max-age=604800, immutable'
+
+// Prefix mixed into image link signatures so they can never be confused with Gateway tickets.
+export const CATALOG_IMAGE_SIGNATURE_CONTEXT = 'lumavault-cinema-catalog-image'
+
+// Query parameter carrying an image link's signature.
+export const CATALOG_IMAGE_SIGNATURE_PARAM = 'sig'

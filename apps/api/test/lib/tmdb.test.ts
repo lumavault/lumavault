@@ -169,6 +169,8 @@ describe('createTmdbClient search', () => {
             title: 'The Matrix',
             overview: 'A hacker learns the truth.',
             release_date: '1999-03-31',
+            poster_path: '/matrix-poster.jpg',
+            backdrop_path: '/matrix-backdrop.jpg',
           },
           {
             id: 999,
@@ -188,6 +190,8 @@ describe('createTmdbClient search', () => {
         title: 'The Matrix',
         overview: 'A hacker learns the truth.',
         releaseYear: 1999,
+        posterPath: '/matrix-poster.jpg',
+        backdropPath: '/matrix-backdrop.jpg',
       },
       {
         tmdbId: 999,
@@ -195,6 +199,8 @@ describe('createTmdbClient search', () => {
         title: 'Untitled Sequel',
         overview: '',
         releaseYear: null,
+        posterPath: null,
+        backdropPath: null,
       },
     ])
   })
@@ -210,6 +216,8 @@ describe('createTmdbClient search', () => {
             name: 'Breaking Bad',
             overview: 'A chemistry teacher turns to crime.',
             first_air_date: '2008-01-20',
+            poster_path: '/bb-poster.jpg',
+            backdrop_path: null,
           },
         ],
       })
@@ -223,6 +231,8 @@ describe('createTmdbClient search', () => {
         title: 'Breaking Bad',
         overview: 'A chemistry teacher turns to crime.',
         releaseYear: 2008,
+        posterPath: '/bb-poster.jpg',
+        backdropPath: null,
       },
     ])
   })
@@ -263,6 +273,8 @@ describe('createTmdbClient search', () => {
         title: 'The Matrix',
         overview: 'A hacker learns the truth.',
         releaseYear: 1999,
+        posterPath: null,
+        backdropPath: null,
       },
       {
         tmdbId: 1396,
@@ -270,6 +282,8 @@ describe('createTmdbClient search', () => {
         title: 'Breaking Bad',
         overview: 'Chemistry teacher.',
         releaseYear: 2008,
+        posterPath: null,
+        backdropPath: null,
       },
     ])
   })

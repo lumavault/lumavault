@@ -39,7 +39,7 @@ import type {
   UploadObjectInput,
 } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
-import { RPC_PREFIX } from '#/routes.js'
+import { CINEMA_CATALOG_IMAGE_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { APP_NAMESPACE } from '#/services/quotas/index.js'
@@ -168,6 +168,7 @@ let superAdmin: TestUser
 let homelessSuperAdmin: TestUser
 let householdOwner: TestUser
 let householdMember: TestUser
+let viewerWithoutHousehold: TestUser
 
 function defaultTmdbHandler(
   req: RecordedTmdbRequest,
@@ -396,6 +397,7 @@ beforeAll(async () => {
   homelessSuperAdmin = await signUp(ctx, 'homeless-super@example.com')
   householdOwner = await signUp(ctx, 'owner@example.com')
   householdMember = await signUp(ctx, 'member@example.com')
+  viewerWithoutHousehold = await signUp(ctx, 'no-household@example.com')
 
   await database.db
     .update(user)
@@ -450,11 +452,14 @@ afterAll(async () => {
 })
 
 describe('Super-Admin access', () => {
+  const searchCall: [
+    string,
+    (client: Client<typeof CinemaService>) => Promise<unknown>,
+  ] = ['SearchCatalog', (c) => c.searchCatalog({ query: 'dune' })]
   const calls: [
     string,
     (client: Client<typeof CinemaService>) => Promise<unknown>,
   ][] = [
-    ['SearchCatalog', (c) => c.searchCatalog({ query: 'dune' })],
     ['GetCatalogSeries', (c) => c.getCatalogSeries({ tmdbSeriesId: 95396 })],
     [
       'GetCatalogSeason',
@@ -470,8 +475,18 @@ describe('Super-Admin access', () => {
     ],
   ]
 
-  it.each(calls)('%s rejects unauthenticated callers', async (_name, call) => {
-    expect(await codeOf(call(cinemaClient(app)))).toBe(Code.Unauthenticated)
+  it.each([searchCall, ...calls])(
+    '%s rejects unauthenticated callers',
+    async (_name, call) => {
+      expect(await codeOf(call(cinemaClient(app)))).toBe(Code.Unauthenticated)
+    },
+  )
+
+  it('SearchCatalog refuses a signed-in user without a household', async () => {
+    const [, call] = searchCall
+    expect(
+      await codeOf(call(cinemaClient(app, viewerWithoutHousehold.headers))),
+    ).toBe(Code.FailedPrecondition)
   })
 
   it.each(calls)(
@@ -530,8 +545,8 @@ describe('SearchCatalog, GetCatalogSeries, and GetCatalogSeason', () => {
         releaseYear: 2021,
       }),
     ])
-    expect(JSON.stringify(movies)).not.toContain('should-not-leak')
     expect(JSON.stringify(movies)).not.toContain('tmdb.org')
+    expect(JSON.stringify(movies)).not.toContain(tmdbBaseUrl)
 
     const series = await getClient.searchCatalog({
       query: 'severance',
@@ -544,7 +559,7 @@ describe('SearchCatalog, GetCatalogSeries, and GetCatalogSeason', () => {
       title: 'Severance',
       releaseYear: 2022,
     })
-    expect(JSON.stringify(series)).not.toContain('tv-secret')
+    expect(JSON.stringify(series)).not.toContain(tmdbBaseUrl)
 
     const multi = await client.searchCatalog({
       query: 'dune',
@@ -650,6 +665,100 @@ describe('SearchCatalog, GetCatalogSeries, and GetCatalogSeason', () => {
         client.getCatalogSeason({ tmdbSeriesId: 95396, seasonNumber: 99 }),
       ),
     ).toBe(Code.NotFound)
+  })
+})
+
+describe('SearchCatalog for viewers', () => {
+  const imageLinkPrefix = (slot: string) =>
+    `${ctx.config.apiUrl}${CINEMA_CATALOG_IMAGE_PATH}/${slot}/`
+
+  it('gives a household Member results with poster links that point at the API', async () => {
+    const res = await cinemaClient(app, householdMember.headers).searchCatalog({
+      query: 'dune',
+      kind: CatalogKind.MOVIE,
+    })
+
+    expect(res.results).toHaveLength(2)
+    const [first, second] = res.results
+    expect(first!.posterUrl).toMatch(
+      new RegExp(`^${imageLinkPrefix('poster')}should-not-leak\\.jpg\\?sig=`),
+    )
+    expect(first!.backdropUrl).toBe('')
+    expect(second!.posterUrl.startsWith(imageLinkPrefix('poster'))).toBe(true)
+    expect(JSON.stringify(res)).not.toContain('tmdb.org')
+
+    const image = await app.request(new URL(first!.posterUrl).pathname)
+    expect(image.status).toBe(403)
+  })
+
+  it('marks playable library titles with their library IDs and leaves others unmarked', async () => {
+    const admin = cinemaClient(app, superAdmin.headers)
+    const movieFile = await seedUnmatchedFile('Dune.Part.Two.2024.mp4')
+    await admin.matchMediaFile({
+      mediaFileId: movieFile.id,
+      target: { case: 'tmdbMovieId', value: 693134 },
+    })
+    const episodeFile = await seedUnmatchedFile('Severance.S01E01.mp4')
+    await admin.matchMediaFile({
+      mediaFileId: episodeFile.id,
+      target: {
+        case: 'episode',
+        value: { tmdbSeriesId: 95396, seasonNumber: 1, episodeNumber: 1 },
+      },
+    })
+    const [movie] = await database.db.select().from(cinemaMovies)
+    const [series] = await database.db.select().from(cinemaSeries)
+
+    const viewer = cinemaClient(app, householdMember.headers)
+    const multi = await viewer.searchCatalog({ query: 'dune' })
+    expect(
+      multi.results.map((r) => [r.tmdbId, r.inLibrary, r.libraryId]),
+    ).toEqual([
+      [693134, true, movie!.id],
+      [95396, true, series!.id],
+    ])
+
+    const movies = await viewer.searchCatalog({
+      query: 'dune',
+      kind: CatalogKind.MOVIE,
+    })
+    expect(
+      movies.results.map((r) => [r.tmdbId, r.inLibrary, r.libraryId]),
+    ).toEqual([
+      [693134, true, movie!.id],
+      [438631, false, ''],
+    ])
+  })
+
+  it('stops marking a title once all of its files are deleted', async () => {
+    const admin = cinemaClient(app, superAdmin.headers)
+    const movieFile = await seedUnmatchedFile('Dune.Part.Two.2024.mp4')
+    await admin.matchMediaFile({
+      mediaFileId: movieFile.id,
+      target: { case: 'tmdbMovieId', value: 693134 },
+    })
+    const episodeFile = await seedUnmatchedFile('Severance.S01E01.mp4')
+    await admin.matchMediaFile({
+      mediaFileId: episodeFile.id,
+      target: {
+        case: 'episode',
+        value: { tmdbSeriesId: 95396, seasonNumber: 1, episodeNumber: 1 },
+      },
+    })
+
+    await database.db.delete(cinemaMediaFiles)
+    expect(await database.db.select().from(cinemaMovies)).toHaveLength(1)
+    expect(await database.db.select().from(cinemaEpisodes)).toHaveLength(1)
+
+    const res = await cinemaClient(app, householdMember.headers).searchCatalog({
+      query: 'dune',
+    })
+    expect(
+      res.results.map((r) => [r.tmdbId, r.inLibrary, r.libraryId]),
+    ).toEqual([
+      [693134, false, ''],
+      [95396, false, ''],
+    ])
   })
 })
 

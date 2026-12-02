@@ -29,6 +29,9 @@ export interface TmdbSearchResult {
   overview: string
   /** Release year for movies, or first air year for series. Null when unknown. */
   releaseYear: number | null
+  /** Relative TMDB image paths, never sent to clients as TMDB links. */
+  posterPath: string | null
+  backdropPath: string | null
 }
 
 export interface TmdbMovieDetails {
