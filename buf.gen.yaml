@@ -12,3 +12,4 @@ plugins:
     out: sdk/web/src/gen
     opt:
       - target=ts
+      - import_extension=js
