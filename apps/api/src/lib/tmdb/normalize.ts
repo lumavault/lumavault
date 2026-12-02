@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 
 import {
+  externalIdsSchema,
   movieDetailsSchema,
   movieSearchItemSchema,
   searchEnvelopeSchema,
@@ -18,6 +19,7 @@ import {
 } from './types.js'
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const IMDB_ID_RE = /^tt\d+$/
 const YEAR_PREFIX_RE = /^(\d{4})/
 
 export function normalizeSearchResults(
@@ -106,6 +108,13 @@ export function normalizeSeasonDetails(
       stillPath: parseRelativePath(ep.still_path),
     })),
   }
+}
+
+// TMDB sends null or an empty string when a title has no IMDb ID.
+export function normalizeImdbId(body: unknown): string | null {
+  const ids = parseOrUnavailable(externalIdsSchema, body)
+  const imdbId = ids.imdb_id?.trim() ?? ''
+  return IMDB_ID_RE.test(imdbId) ? imdbId : null
 }
 
 function toMovieSearchResult(

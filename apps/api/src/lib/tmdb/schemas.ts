@@ -59,3 +59,7 @@ export const seasonDetailsSchema = z.object({
   season_number: z.number().int().nonnegative().optional(),
   episodes: z.array(episodeDetailsSchema).default([]),
 })
+
+export const externalIdsSchema = z.object({
+  imdb_id: z.string().nullish(),
+})

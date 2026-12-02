@@ -89,6 +89,10 @@ export interface TmdbClient {
     tmdbSeriesId: number,
     seasonNumber: number,
   ): Promise<TmdbSeasonDetails | null>
+  /** Fetches a movie's IMDb ID (tt followed by digits), or null when it has none or TMDB reports 404. Cached in memory. */
+  getMovieImdbId(tmdbId: number): Promise<string | null>
+  /** Fetches a TV series' IMDb ID (tt followed by digits), or null when it has none or TMDB reports 404. Cached in memory. */
+  getSeriesImdbId(tmdbSeriesId: number): Promise<string | null>
 }
 
 export interface TmdbClientOptions {
