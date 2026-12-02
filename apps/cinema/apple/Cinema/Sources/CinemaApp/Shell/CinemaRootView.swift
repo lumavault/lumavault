@@ -87,7 +87,9 @@ private struct CinemaMainShellView: View {
         TabView(selection: $router.selectedTab) {
             NavigationStack(path: $router.homePath) {
                 CinemaHomeView(client: client, router: router)
+                    #if !os(iOS)
                     .toolbar { accountToolbarItem }
+                    #endif
                     .navigationDestination(for: CinemaDetailRoute.self) { route in
                         detailDestination(for: route)
                     }
@@ -99,7 +101,9 @@ private struct CinemaMainShellView: View {
 
             NavigationStack(path: $router.browsePath) {
                 CinemaBrowseView(client: client, router: router)
+                    #if !os(iOS)
                     .toolbar { accountToolbarItem }
+                    #endif
                     .navigationDestination(for: CinemaDetailRoute.self) { route in
                         detailDestination(for: route)
                     }
@@ -152,6 +156,7 @@ private struct CinemaMainShellView: View {
         #endif
     }
 
+    #if !os(iOS)
     @ToolbarContentBuilder
     private var accountToolbarItem: some ToolbarContent {
         ToolbarItem(placement: .automatic) {
@@ -164,6 +169,7 @@ private struct CinemaMainShellView: View {
             .accessibilityLabel("Account")
         }
     }
+    #endif
 
     @ViewBuilder
     private func detailDestination(for route: CinemaDetailRoute) -> some View {

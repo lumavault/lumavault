@@ -7,6 +7,8 @@ public struct CinemaMovieDetailView: View {
     public let router: CinemaRouter
 
     @State private var viewModel: MovieDetailViewModel
+    @State private var isScrolledPastHero = false
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     public init(movieID: String, client: any CinemaLibraryClient, router: CinemaRouter) {
@@ -46,7 +48,7 @@ public struct CinemaMovieDetailView: View {
 
             case .loaded(let movie):
                 GeometryReader { proxy in
-                    let safeTop = proxy.safeAreaInsets.top
+                    let safeTop = proxy.safeAreaInsets.top + headerBarHeight
                     let safeLeading = proxy.safeAreaInsets.leading
                     let safeTrailing = proxy.safeAreaInsets.trailing
                     let fullWidth = proxy.size.width + safeLeading + safeTrailing
@@ -134,8 +136,15 @@ public struct CinemaMovieDetailView: View {
                             .padding(.bottom, 40)
                         }
                         .frame(width: fullWidth, alignment: .leading)
+                        .reportHeroScrollOffset(coordinateSpace: "cinemaMovieDetailScroll")
                     }
                     .ignoresSafeArea(edges: [.top, .horizontal])
+                    .trackHeroScrollHeader(
+                        hasHero: true,
+                        threshold: max(backdropContentHeight - 100, 80),
+                        coordinateSpace: "cinemaMovieDetailScroll",
+                        isScrolledPastHero: $isScrolledPastHero
+                    )
                     .refreshable {
                         await viewModel.refresh()
                     }
@@ -143,8 +152,16 @@ public struct CinemaMovieDetailView: View {
             }
         }
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+            CinemaStickyHeaderBar(
+                title: headerTitle,
+                isBackgroundVisible: shouldShowHeader,
+                onBackTap: { dismiss() }
+            )
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        #else
+        .navigationTitle(headerTitle)
         #endif
         .task {
             await viewModel.loadIfNeeded()
@@ -152,6 +169,36 @@ public struct CinemaMovieDetailView: View {
         .onChange(of: router.playbackRevision) { _, _ in
             Task { await viewModel.refresh() }
         }
+    }
+
+    private var headerTitle: String {
+        if case .loaded(let movie) = viewModel.state {
+            return movie.title
+        }
+        return ""
+    }
+
+    private var shouldShowHeader: Bool {
+        switch viewModel.state {
+        case .loading:
+            return false
+        case .loaded:
+            return isScrolledPastHero
+        case .notFound, .error:
+            return true
+        }
+    }
+
+    private var backdropContentHeight: CGFloat {
+        isRegularWidth ? 360 : 280
+    }
+
+    private var headerBarHeight: CGFloat {
+        #if os(iOS)
+        CinemaStickyHeaderBar.barHeight
+        #else
+        0
+        #endif
     }
 
     private var isRegularWidth: Bool {
