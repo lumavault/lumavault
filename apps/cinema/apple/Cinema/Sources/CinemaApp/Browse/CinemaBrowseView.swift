@@ -26,6 +26,14 @@ public struct CinemaBrowseView: View {
             CinemaTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                #if os(iOS)
+                CinemaStickyHeaderBar(
+                    title: "Browse",
+                    isBackgroundVisible: true,
+                    onAccountTap: { router.isAccountPresented = true }
+                )
+                #endif
+
                 #if !os(tvOS)
                 searchBar
                     .padding(.horizontal, horizontalPadding)
@@ -51,11 +59,10 @@ public struct CinemaBrowseView: View {
                 contentBody
             }
         }
-        #if !os(tvOS)
-        .navigationTitle("Browse")
-        #endif
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
+        #elseif !os(tvOS)
+        .navigationTitle("Browse")
         #endif
         .onChange(of: searchText) { _, newValue in
             viewModel.updateSearch(newValue)
@@ -317,6 +324,7 @@ public struct CinemaBrowseView: View {
                 footerView
                     .padding(.bottom, 32)
             }
+            .hideTopScrollEdgeEffect()
             #if os(tvOS)
             .scrollClipDisabled()
             #else
@@ -407,6 +415,7 @@ private struct BrowseSkeletonGrid: View {
             .padding(.horizontal, horizontalPadding)
             .padding(.top, 8)
         }
+        .hideTopScrollEdgeEffect()
         .redacted(reason: .placeholder)
     }
 }

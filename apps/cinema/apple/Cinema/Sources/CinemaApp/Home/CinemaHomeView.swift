@@ -45,7 +45,7 @@ public struct CinemaHomeView: View {
 
             case .loaded(let content):
                 GeometryReader { proxy in
-                    let safeTop = proxy.safeAreaInsets.top
+                    let safeTop = proxy.safeAreaInsets.top + headerBarHeight
                     let safeLeading = proxy.safeAreaInsets.leading
                     let safeTrailing = proxy.safeAreaInsets.trailing
                     let fullWidth = proxy.size.width + safeLeading + safeTrailing
@@ -118,19 +118,19 @@ public struct CinemaHomeView: View {
                             }
                         }
                         .frame(width: fullWidth, alignment: .leading)
+                        .padding(.top, content.heroes.isEmpty ? safeTop + 16 : 0)
                         .padding(.bottom, 36)
                         #if !os(tvOS)
-                        .modifier(HomeScrollOffsetReporter())
+                        .reportHeroScrollOffset(coordinateSpace: "cinemaHomeScroll")
                         #endif
                     }
                     .ignoresSafeArea(edges: [.top, .horizontal])
                     #if !os(tvOS)
-                    .modifier(
-                        HomeScrollHeaderTracker(
-                            hasHeroes: !content.heroes.isEmpty,
-                            threshold: max(computedHeroHeight - safeTop - 140, 80),
-                            isScrolledPastHero: $isScrolledPastHero
-                        )
+                    .trackHeroScrollHeader(
+                        hasHero: !content.heroes.isEmpty,
+                        threshold: max(computedHeroHeight - safeTop - 140, 80),
+                        coordinateSpace: "cinemaHomeScroll",
+                        isScrolledPastHero: $isScrolledPastHero
                     )
                     .refreshable {
                         await viewModel.refresh()
@@ -139,28 +139,17 @@ public struct CinemaHomeView: View {
                 }
             }
         }
-        #if !os(tvOS)
-        .overlay(alignment: .top) {
-            // Sits on the top safe-area edge and extends upward behind the navigation bar so the
-            // bar stays completely transparent over the hero and fades in smoothly on scroll.
-            Rectangle()
-                .fill(CinemaTheme.border)
-                .frame(height: 0.5)
-                .background(
-                    CinemaTheme.background.opacity(0.94)
-                        .ignoresSafeArea(edges: .top)
-                )
-                .opacity(shouldShowNavBar ? 1 : 0)
-                .allowsHitTesting(false)
-        }
-        .navigationTitle("")
-        #endif
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            homeTitleToolbarItem
+        .overlay(alignment: .top) {
+            CinemaStickyHeaderBar(
+                title: "Cinema",
+                isBackgroundVisible: shouldShowNavBar,
+                onAccountTap: { router.isAccountPresented = true }
+            )
         }
-        .modifier(TransparentNavigationBarModifier())
+        .toolbar(.hidden, for: .navigationBar)
+        #elseif !os(tvOS)
+        .navigationTitle("Cinema")
         #endif
         .task {
             await viewModel.loadIfNeeded()
@@ -170,28 +159,13 @@ public struct CinemaHomeView: View {
         }
     }
 
-    #if os(iOS)
-    @ToolbarContentBuilder
-    private var homeTitleToolbarItem: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .principal) {
-                homeTitleLabel
-            }
-            .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .principal) {
-                homeTitleLabel
-            }
-        }
+    private var headerBarHeight: CGFloat {
+        #if os(iOS)
+        CinemaStickyHeaderBar.barHeight
+        #else
+        0
+        #endif
     }
-
-    private var homeTitleLabel: some View {
-        Text("Cinema")
-            .font(.headline.weight(.bold))
-            .foregroundStyle(CinemaTheme.foreground)
-            .opacity(shouldShowNavBar ? 1 : 0)
-    }
-    #endif
 
     private var shouldShowNavBar: Bool {
         switch viewModel.state {
@@ -766,99 +740,10 @@ private struct HomeSkeletonView: View {
             }
         }
         .ignoresSafeArea(edges: .top)
-        .modifier(TopScrollEdgeEffectHiddenModifier())
+        .hideTopScrollEdgeEffect()
         .redacted(reason: .placeholder)
     }
 }
-
-private struct TransparentNavigationBarModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if #available(iOS 18.0, *) {
-            content.toolbarBackgroundVisibility(.hidden, for: .navigationBar)
-        } else {
-            content.toolbarBackground(.hidden, for: .navigationBar)
-        }
-        #else
-        content
-        #endif
-    }
-}
-
-private struct TopScrollEdgeEffectHiddenModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
-}
-
-#if !os(tvOS)
-private struct HomeScrollOffsetReporter: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, macOS 15.0, *) {
-            content
-        } else {
-            content.background(
-                GeometryReader { contentProxy in
-                    Color.clear.preference(
-                        key: HomeScrollOffsetKey.self,
-                        value: -contentProxy.frame(in: .named("cinemaHomeScroll")).minY
-                    )
-                }
-            )
-        }
-    }
-}
-
-private struct HomeScrollHeaderTracker: ViewModifier {
-    let hasHeroes: Bool
-    let threshold: CGFloat
-    @Binding var isScrolledPastHero: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, macOS 15.0, *) {
-            content
-                .modifier(TopScrollEdgeEffectHiddenModifier())
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    let offset = geometry.contentOffset.y + geometry.contentInsets.top
-                    return !hasHeroes || offset > threshold
-                } action: { _, scrolled in
-                    if scrolled != isScrolledPastHero {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            isScrolledPastHero = scrolled
-                        }
-                    }
-                }
-        } else {
-            content
-                .coordinateSpace(name: "cinemaHomeScroll")
-                .onPreferenceChange(HomeScrollOffsetKey.self) { offset in
-                    let scrolled = !hasHeroes || offset > threshold
-                    if scrolled != isScrolledPastHero {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            isScrolledPastHero = scrolled
-                        }
-                    }
-                }
-        }
-    }
-}
-
-private struct HomeScrollOffsetKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-#endif
 
 private struct HomeMessageView: View {
     let icon: String
