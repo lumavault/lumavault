@@ -522,9 +522,11 @@ describe('migrations', () => {
         order by table_name
       `)
       expect(res.rows.map((r) => r.table_name)).toEqual([
+        'download_jobs',
         'episodes',
         'media_files',
         'movies',
+        'requests',
         'series',
         'sources',
         'watch_progress',

@@ -6,9 +6,9 @@ import "google/protobuf/timestamp.proto";
 import "lumavault/cinema/v1/cinema.proto";
 
 // CinemaSourcesService manages source add-ons, outside web services that say where a title
-// is available, and tells viewers whether a title can be requested. Viewer replies never
-// carry source names, stream titles, links, or transport. This file is left out of Swift
-// generation because the Apple app is a library player only.
+// is available, lets viewers request titles, and hands download jobs to the downloader.
+// Viewer replies never carry source names, stream titles, links, or transport. This file is
+// left out of Swift generation because the Apple app is a library player only.
 service CinemaSourcesService {
   // Viewer. Requires Cinema access.
 
@@ -40,6 +40,56 @@ service CinemaSourcesService {
   rpc ListCandidates(ListCandidatesRequest) returns (ListCandidatesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+
+  // Requests. Viewer, requires Cinema access.
+
+  // Requests a movie, an episode, or every episode of a season. Joins the title's active
+  // download job or starts one. Fails with ALREADY_EXISTS when the title is in the library.
+  rpc RequestTitle(RequestTitleRequest) returns (RequestTitleResponse);
+
+  // Returns the request status of each given movie or episode, in the same order.
+  rpc GetRequestStatuses(GetRequestStatusesRequest) returns (GetRequestStatusesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Lists the seasons of a catalog series with their episodes, so a viewer can request one.
+  rpc ListCatalogSeasons(ListCatalogSeasonsRequest) returns (ListCatalogSeasonsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Download jobs. Restricted to Super-Admins.
+
+  // Lists download jobs, newest first.
+  rpc ListDownloadJobs(ListDownloadJobsRequest) returns (ListDownloadJobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Cancels a queued or downloading job. Cancelling an already-cancelled job succeeds. A job
+  // that is ready or unavailable fails with FAILED_PRECONDITION.
+  rpc CancelDownloadJob(CancelDownloadJobRequest) returns (CancelDownloadJobResponse);
+
+  // Downloader. Accepts any Super-Admin session or API key. Every call after a claim names
+  // the job and its lease token; a stale token means the downloader must stop that job.
+
+  // Claims the highest-priority queued job with a lease and returns the candidate to try.
+  // Returns no task when the queue is empty.
+  rpc ClaimDownloadJob(ClaimDownloadJobRequest) returns (ClaimDownloadJobResponse);
+
+  // Records progress and renews the lease. The reply says when the job was cancelled or the
+  // lease lost, so the downloader stops and deletes its temp files.
+  rpc ReportDownloadProgress(ReportDownloadProgressRequest) returns (ReportDownloadProgressResponse);
+
+  // Returns a Gateway upload ticket for the job's finished file. The stored file records no
+  // uploader.
+  rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
+
+  // Adds the uploaded file to the library, linked to the requested movie or episode, and
+  // marks the job ready.
+  rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
+
+  // Records a failed candidate. Returns the next candidate under the same lease, or no task
+  // when the job has used its attempts and is now unavailable.
+  rpc FailDownloadJob(FailDownloadJobRequest) returns (FailDownloadJobResponse);
 }
 
 // A movie or episode identified by its catalog IDs, as SearchCatalog returns them.
@@ -126,4 +176,205 @@ message ListCandidatesRequest {
 
 message ListCandidatesResponse {
   repeated SourceCandidate candidates = 1;
+}
+
+// A season of a catalog series, as GetCatalogSeries lists them.
+message CatalogSeasonRef {
+  int32 tmdb_series_id = 1;
+  uint32 season_number = 2;
+}
+
+// What a viewer can request: a movie, an episode, or a whole season.
+message RequestTarget {
+  oneof target {
+    int32 tmdb_movie_id = 1;
+    CatalogEpisodeRef episode = 2;
+    CatalogSeasonRef season = 3;
+  }
+}
+
+// The only words a viewer sees about a request.
+enum RequestStatus {
+  REQUEST_STATUS_UNSPECIFIED = 0;
+  REQUEST_STATUS_NOT_REQUESTED = 1;
+  // Waiting for a downloader.
+  REQUEST_STATUS_REQUESTED = 2;
+  // Being downloaded and converted.
+  REQUEST_STATUS_PREPARING = 3;
+  // In the library.
+  REQUEST_STATUS_READY = 4;
+  // No copy could be stored, or the download was cancelled. The title can be requested again.
+  REQUEST_STATUS_UNAVAILABLE = 5;
+}
+
+enum RequestPriority {
+  REQUEST_PRIORITY_UNSPECIFIED = 0;
+  REQUEST_PRIORITY_HIGH = 1;
+  REQUEST_PRIORITY_MEDIUM = 2;
+  REQUEST_PRIORITY_LOW = 3;
+}
+
+enum DownloadJobStatus {
+  DOWNLOAD_JOB_STATUS_UNSPECIFIED = 0;
+  DOWNLOAD_JOB_STATUS_QUEUED = 1;
+  DOWNLOAD_JOB_STATUS_DOWNLOADING = 2;
+  DOWNLOAD_JOB_STATUS_READY = 3;
+  DOWNLOAD_JOB_STATUS_UNAVAILABLE = 4;
+  DOWNLOAD_JOB_STATUS_CANCELLED = 5;
+}
+
+message TitleRequestStatus {
+  SourceTarget target = 1;
+  RequestStatus status = 2;
+}
+
+message RequestTitleRequest {
+  RequestTarget target = 1;
+}
+
+message RequestTitleResponse {
+  // One entry per requested movie or episode; a season lists every episode.
+  repeated TitleRequestStatus titles = 1;
+}
+
+message GetRequestStatusesRequest {
+  repeated SourceTarget targets = 1;
+}
+
+message GetRequestStatusesResponse {
+  repeated TitleRequestStatus titles = 1;
+}
+
+message ListCatalogSeasonsRequest {
+  int32 tmdb_series_id = 1;
+}
+
+message ListCatalogSeasonsResponse {
+  repeated CatalogSeason seasons = 1;
+}
+
+message CatalogSeason {
+  CatalogSeasonSummary summary = 1;
+  repeated CatalogEpisodeSummary episodes = 2;
+}
+
+// A download job as the Super-Admin sees it. Never sent to viewers.
+message DownloadJob {
+  string id = 1;
+  SourceTarget target = 2;
+  // Title saved when the job was requested, for display.
+  string display_title = 3;
+  RequestPriority priority = 4;
+  DownloadJobStatus status = 5;
+  // Chosen candidates in ranked order, empty until chosen.
+  repeated SourceCandidate candidates = 6;
+  // Failed candidates so far.
+  uint32 attempts = 7;
+  uint64 downloaded_bytes = 8;
+  // Unset until the downloader knows the size.
+  optional uint64 total_bytes = 9;
+  // Error from the last failure, empty when none.
+  string error = 10;
+  // Library media file the job produced, empty until ready.
+  string media_file_id = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+message ListDownloadJobsRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListDownloadJobsResponse {
+  repeated DownloadJob jobs = 1;
+  string next_page_token = 2;
+}
+
+message CancelDownloadJobRequest {
+  string job_id = 1;
+}
+
+message CancelDownloadJobResponse {
+  DownloadJob job = 1;
+}
+
+// Where to fetch a BitTorrent candidate.
+message TorrentLocation {
+  // Hex-encoded SHA-1 info hash.
+  string info_hash = 1;
+  // File to fetch within the torrent, unset to pick the largest video file.
+  optional uint32 file_index = 2;
+  repeated string trackers = 3;
+}
+
+message DownloadLocation {
+  oneof location {
+    string https_url = 1;
+    TorrentLocation torrent = 2;
+  }
+}
+
+// One candidate for the downloader to fetch under a lease.
+message DownloadTask {
+  string job_id = 1;
+  string lease_token = 2;
+  google.protobuf.Timestamp lease_expires_at = 3;
+  SourceTarget target = 4;
+  DownloadLocation location = 5;
+  // Size the source reported, unset when it did not say.
+  optional uint64 size_bytes = 6;
+}
+
+message ClaimDownloadJobRequest {}
+
+message ClaimDownloadJobResponse {
+  // Unset when no job is queued.
+  DownloadTask task = 1;
+}
+
+message ReportDownloadProgressRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  uint64 downloaded_bytes = 3;
+  optional uint64 total_bytes = 4;
+}
+
+message ReportDownloadProgressResponse {
+  google.protobuf.Timestamp lease_expires_at = 1;
+  // True when the job was cancelled or its lease lost; the downloader must stop.
+  bool cancelled = 2;
+}
+
+message PrepareDownloadUploadRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  uint64 size_bytes = 3;
+}
+
+message PrepareDownloadUploadResponse {
+  // Storage ticket for HasChunks, chunk uploads, and CommitObject on the Gateway.
+  string upload_ticket = 1;
+}
+
+message FinishDownloadJobRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  // Object ID returned by StorageService.CommitObject.
+  string object_id = 3;
+}
+
+message FinishDownloadJobResponse {
+  string media_file_id = 1;
+}
+
+message FailDownloadJobRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  string error = 3;
+}
+
+message FailDownloadJobResponse {
+  // Next candidate under the same lease, unset when the job is now unavailable.
+  DownloadTask next = 1;
 }
