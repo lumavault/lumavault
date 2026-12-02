@@ -7,6 +7,7 @@ public struct CinemaBrowseView: View {
 
     @State private var viewModel: CinemaBrowseViewModel
     @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     public init(client: any CinemaLibraryClient, router: CinemaRouter) {
@@ -25,6 +26,11 @@ public struct CinemaBrowseView: View {
             CinemaTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                searchBar
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
+
                 Picker("Library section", selection: $router.browseSegment) {
                     ForEach(BrowseSegment.allCases, id: \.self) { segment in
                         Text(segment.rawValue).tag(segment)
@@ -32,7 +38,7 @@ public struct CinemaBrowseView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, 12)
+                .padding(.vertical, 8)
 
                 contentBody
             }
@@ -41,10 +47,6 @@ public struct CinemaBrowseView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .searchable(
-            text: $searchText,
-            prompt: router.browseSegment == .movies ? "Search movies in library" : "Search series in library"
-        )
         .onChange(of: searchText) { _, newValue in
             viewModel.updateSearch(newValue)
         }
@@ -54,6 +56,67 @@ public struct CinemaBrowseView: View {
         .task {
             await viewModel.loadIfNeeded()
         }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(CinemaTheme.mutedForeground)
+
+                TextField(
+                    "",
+                    text: $searchText,
+                    prompt: Text(
+                        router.browseSegment == .movies
+                            ? "Search movies in library"
+                            : "Search series in library"
+                    )
+                    .foregroundStyle(CinemaTheme.mutedForeground)
+                )
+                .focused($isSearchFocused)
+                .foregroundStyle(CinemaTheme.foreground)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .onSubmit {
+                    isSearchFocused = false
+                }
+
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                        viewModel.updateSearch("")
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(CinemaTheme.mutedForeground)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(CinemaTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(isSearchFocused ? CinemaTheme.accent.opacity(0.75) : CinemaTheme.border, lineWidth: 1)
+            )
+
+            if isSearchFocused || !searchText.isEmpty {
+                Button("Cancel") {
+                    searchText = ""
+                    viewModel.updateSearch("")
+                    isSearchFocused = false
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(CinemaTheme.accent)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: isSearchFocused || !searchText.isEmpty)
     }
 
     @ViewBuilder
@@ -79,6 +142,7 @@ public struct CinemaBrowseView: View {
                 ) {
                     searchText = ""
                     viewModel.updateSearch("")
+                    isSearchFocused = false
                 }
             } else {
                 BrowseMessageView(
@@ -135,6 +199,7 @@ public struct CinemaBrowseView: View {
                 footerView
                     .padding(.bottom, 32)
             }
+            .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await viewModel.reload()
             }
@@ -174,6 +239,7 @@ public struct CinemaBrowseView: View {
     }
 
     private func open(_ route: CinemaDetailRoute) {
+        isSearchFocused = false
         switch route {
         case .movie(let id):
             router.openMovie(id)
