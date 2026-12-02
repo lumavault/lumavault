@@ -40,3 +40,6 @@ export const NEXT_EPISODE_COUNTDOWN_SECONDS = 10
 
 // Phones and tablets, where the browser's own video controls replace the custom ones.
 export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)'
+
+// Browser-local storage key for the viewer's subtitle language and toggle state.
+export const SUBTITLE_PREF_STORAGE_KEY = 'lumavault.cinema.subtitles'
