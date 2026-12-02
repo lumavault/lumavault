@@ -562,4 +562,44 @@ describe('cinema-matcher worker', () => {
     // No further sweeps ran after stop() resolved.
     expect(tmdbRequests.length).toBe(requestsAtStop)
   })
+
+  it('clears the uncertain-file backoff when runOnce bypasses it', async () => {
+    const file = await seedUnmatchedFile('Dune.Part.Two.2024.mp4')
+    tmdbHandler = (_req, res) => {
+      sendJson(res, 200, { results: [] })
+    }
+
+    const matcher = createCinemaMatcher(ctx, {
+      now: FIXED_NOW,
+      onError: () => {},
+    })
+
+    // First sweep finds no hit and puts the file in the 15-minute uncertain backoff.
+    expect(await matcher.runOnce()).toEqual({
+      matched: 0,
+      skipped: 1,
+      stoppedByCatalogError: false,
+    })
+    const requestsAfterFirst = tmdbRequests.length
+    expect(requestsAfterFirst).toBeGreaterThan(0)
+
+    // Even after TMDB starts returning the match, a normal pass skips the backed-off file.
+    tmdbHandler = defaultTmdbHandler
+    expect(await matcher.runOnce()).toEqual({
+      matched: 0,
+      skipped: 1,
+      stoppedByCatalogError: false,
+    })
+    expect(tmdbRequests.length).toBe(requestsAfterFirst)
+
+    // An on-demand pass with bypassUncertainBackoff retries and matches immediately.
+    expect(await matcher.runOnce({ bypassUncertainBackoff: true })).toEqual({
+      matched: 1,
+      skipped: 0,
+      stoppedByCatalogError: false,
+    })
+    expect((await getMediaFileById(database.db, file.id))?.movie?.tmdbId).toBe(
+      693134,
+    )
+  })
 })
