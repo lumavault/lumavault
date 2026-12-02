@@ -6,6 +6,7 @@ import {
 } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { loadConfig } from '#/config.js'
+import { IMDB_ID_CACHE_TTL_MS } from '#/lib/tmdb/constants.js'
 import {
   createTmdbClient,
   TmdbError,
@@ -451,6 +452,131 @@ describe('createTmdbClient details', () => {
     expect(await client.getSeries(-1)).toBeNull()
     expect(await client.getSeason(1396, -1)).toBeNull()
     expect(requests).toHaveLength(3)
+  })
+})
+
+describe('createTmdbClient IMDb ID lookup', () => {
+  it('resolves a movie and a series to their IMDb IDs', async () => {
+    handler = (req, res) => {
+      if (req.path === '/3/movie/603/external_ids') {
+        sendJson(res, 200, { id: 603, imdb_id: 'tt0133093' })
+      } else if (req.path === '/3/tv/1396/external_ids') {
+        sendJson(res, 200, { id: 1396, imdb_id: 'tt0903747', tvdb_id: 81189 })
+      } else {
+        sendJson(res, 404, { status_code: 34 })
+      }
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    expect(await client.getMovieImdbId(603)).toBe('tt0133093')
+    expect(await client.getSeriesImdbId(1396)).toBe('tt0903747')
+    expect(requests.map((r) => r.path)).toEqual([
+      '/3/movie/603/external_ids',
+      '/3/tv/1396/external_ids',
+    ])
+  })
+
+  it('returns null for missing, empty, or malformed IMDb IDs and for 404s', async () => {
+    handler = (req, res) => {
+      const bodies: Record<string, unknown> = {
+        '/3/movie/1/external_ids': { id: 1, imdb_id: null },
+        '/3/movie/2/external_ids': { id: 2, imdb_id: '' },
+        '/3/movie/3/external_ids': { id: 3 },
+        '/3/tv/4/external_ids': { id: 4, imdb_id: 'nm0000206' },
+      }
+      const body = bodies[req.path]
+      if (body) {
+        sendJson(res, 200, body)
+      } else {
+        sendJson(res, 404, { status_code: 34 })
+      }
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    expect(await client.getMovieImdbId(1)).toBeNull()
+    expect(await client.getMovieImdbId(2)).toBeNull()
+    expect(await client.getMovieImdbId(3)).toBeNull()
+    expect(await client.getSeriesImdbId(4)).toBeNull()
+    expect(await client.getSeriesImdbId(999999)).toBeNull()
+    expect(requests).toHaveLength(5)
+
+    expect(await client.getMovieImdbId(0)).toBeNull()
+    expect(await client.getSeriesImdbId(-1)).toBeNull()
+    expect(requests).toHaveLength(5)
+  })
+
+  it('serves repeat lookups from the cache, including titles with no IMDb ID', async () => {
+    handler = (req, res) => {
+      if (req.path === '/3/movie/603/external_ids') {
+        sendJson(res, 200, { id: 603, imdb_id: 'tt0133093' })
+      } else {
+        sendJson(res, 200, { id: 1396, imdb_id: null })
+      }
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    expect(await client.getMovieImdbId(603)).toBe('tt0133093')
+    expect(await client.getMovieImdbId(603)).toBe('tt0133093')
+    expect(await client.getSeriesImdbId(1396)).toBeNull()
+    expect(await client.getSeriesImdbId(1396)).toBeNull()
+    expect(requests).toHaveLength(2)
+  })
+
+  it('keeps movie and series IDs apart in the cache', async () => {
+    handler = (req, res) => {
+      sendJson(res, 200, {
+        imdb_id: req.path.startsWith('/3/movie/') ? 'tt0000001' : 'tt0000002',
+      })
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    expect(await client.getMovieImdbId(7)).toBe('tt0000001')
+    expect(await client.getSeriesImdbId(7)).toBe('tt0000002')
+    expect(requests).toHaveLength(2)
+  })
+
+  it('looks the title up again once the cached entry expires', async () => {
+    let clock = 1_000
+    handler = (_req, res) => {
+      sendJson(res, 200, { imdb_id: 'tt0133093' })
+    }
+
+    const client = createTmdbClient({
+      apiKey: API_KEY,
+      baseUrl,
+      now: () => clock,
+    })
+    await client.getMovieImdbId(603)
+    clock += IMDB_ID_CACHE_TTL_MS - 1
+    await client.getMovieImdbId(603)
+    expect(requests).toHaveLength(1)
+
+    clock += 1
+    await client.getMovieImdbId(603)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('does not cache failed lookups', async () => {
+    let attempts = 0
+    handler = (_req, res) => {
+      attempts += 1
+      if (attempts === 1) {
+        sendJson(res, 500, { status_message: 'boom' })
+      } else {
+        sendJson(res, 200, { imdb_id: 'tt0133093' })
+      }
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    await expectTmdbError(client.getMovieImdbId(603), 'unavailable')
+    expect(await client.getMovieImdbId(603)).toBe('tt0133093')
+  })
+
+  it('reports not_configured without an API key', async () => {
+    const client = createTmdbClient({ baseUrl })
+    await expectTmdbError(client.getMovieImdbId(603), 'not_configured')
+    await expectTmdbError(client.getSeriesImdbId(1396), 'not_configured')
+    expect(requests).toHaveLength(0)
   })
 })
 

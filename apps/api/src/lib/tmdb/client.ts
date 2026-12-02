@@ -1,7 +1,10 @@
 import { retryHttp } from '#/lib/retry.js'
 import { isBearerToken } from '#/lib/secrets.js'
 
+import { TtlCache } from './cache.js'
+import { IMDB_ID_CACHE_MAX_ENTRIES, IMDB_ID_CACHE_TTL_MS } from './constants.js'
 import {
+  normalizeImdbId,
   normalizeMovieDetails,
   normalizeSearchResults,
   normalizeSeasonDetails,
@@ -27,6 +30,11 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
     sleep: options.sleep,
     now: options.now,
   }
+  const imdbIds = new TtlCache<string, string | null>(
+    IMDB_ID_CACHE_TTL_MS,
+    IMDB_ID_CACHE_MAX_ENTRIES,
+    options.now,
+  )
 
   function requireApiKey(): string {
     if (!apiKey) {
@@ -112,6 +120,29 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
     }
   }
 
+  async function lookupImdbId(
+    pathPrefix: '/movie' | '/tv',
+    tmdbId: number,
+  ): Promise<string | null> {
+    requireApiKey()
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+      return null
+    }
+    const cacheKey = `${pathPrefix}/${tmdbId}`
+    const cached = imdbIds.get(cacheKey)
+    if (cached) {
+      return cached.value
+    }
+    const body = await requestJson(
+      `${pathPrefix}/${tmdbId}/external_ids`,
+      {},
+      true,
+    )
+    const imdbId = body === null ? null : normalizeImdbId(body)
+    imdbIds.set(cacheKey, imdbId)
+    return imdbId
+  }
+
   return {
     async search(query, kind) {
       requireApiKey()
@@ -177,6 +208,14 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
         return null
       }
       return normalizeSeasonDetails(tmdbSeriesId, seasonNumber, body)
+    },
+
+    getMovieImdbId(tmdbId) {
+      return lookupImdbId('/movie', tmdbId)
+    },
+
+    getSeriesImdbId(tmdbSeriesId) {
+      return lookupImdbId('/tv', tmdbSeriesId)
     },
   }
 }
