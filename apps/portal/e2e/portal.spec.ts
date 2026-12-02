@@ -201,7 +201,6 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
 
     await page.goto('/admin/users')
     await page.getByLabel('Search users').fill('friend@example.com')
-    await page.getByRole('button', { name: 'Search' }).click()
     await expect(page.getByText('Friend Owner')).toBeVisible()
   })
 
