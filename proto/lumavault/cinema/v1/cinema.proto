@@ -76,8 +76,8 @@ service CinemaService {
   }
 
   // Searches the external metadata catalog (TMDB in v1) for movies, TV series, or both.
-  // Returns metadata only, never external image URLs. Fails with CatalogError detail if the
-  // metadata source is unconfigured, rate-limited, or unavailable.
+  // Image links point at the API image proxy, never at third-party URLs. Fails with
+  // CatalogError detail if the metadata source is unconfigured, rate-limited, or unavailable.
   rpc SearchCatalog(SearchCatalogRequest) returns (SearchCatalogResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -434,6 +434,13 @@ message CatalogSearchResult {
   string overview = 4;
   // Release year for movies, or first air year for series. Zero when unknown.
   uint32 release_year = 5;
+  // True when the title is already in the shared library.
+  bool in_library = 6;
+  // Library movie or series ID when in_library is true, otherwise empty.
+  string library_id = 7;
+  // Poster and backdrop links served through the API image proxy, empty when the title has none.
+  string poster_url = 8;
+  string backdrop_url = 9;
 }
 
 message SearchCatalogRequest {

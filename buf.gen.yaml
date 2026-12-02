@@ -1,5 +1,5 @@
-# TypeScript and Swift stubs for every proto. Go stubs come from buf.gen.go.yaml, which is
-# limited to proto/lumavault/v1.
+# TypeScript stubs for every proto. Swift stubs come from buf.gen.swift.yaml, and Go stubs
+# from buf.gen.go.yaml, which is limited to proto/lumavault/v1.
 version: v2
 managed:
   enabled: true
@@ -12,13 +12,3 @@ plugins:
     out: sdk/web/src/gen
     opt:
       - target=ts
-
-  # Swift Protobuf & Connect-Swift client stubs
-  - remote: buf.build/apple/swift
-    out: sdk/swift/Sources/LumaVaultSDK/Gen
-    opt:
-      - Visibility=Public
-  - remote: buf.build/connectrpc/swift
-    out: sdk/swift/Sources/LumaVaultSDK/Gen
-    opt:
-      - Visibility=Public
