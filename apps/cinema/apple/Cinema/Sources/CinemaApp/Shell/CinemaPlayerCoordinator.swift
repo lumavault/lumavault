@@ -11,8 +11,8 @@ public final class CinemaPlayerCoordinator {
     public var isFullScreenPresented = false
     public var isPictureInPictureActive = false
 
-    // Retained by the shell so AVPlayer and AVPlayerViewController stay alive during PiP.
-    public var retainedPlaybackObject: AnyObject?
+    // Retained by the shell so AVPlayer and PiP stay alive during fullScreenCover dismissal.
+    @ObservationIgnored public var retainedPlaybackObject: AnyObject?
     private var pendingPiPRestoreCompletion: ((Bool) -> Void)?
     private weak var router: CinemaRouter?
 
