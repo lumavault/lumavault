@@ -43,6 +43,7 @@ build: $(PROTO_STAMP) $(SDK_BUILD)
 	go build -o bin/lumavault ./core/cmd/lumavault
 	$(PNPM) -r --if-present run build
 	swift build
+	swift build --package-path packages/apple
 
 lint: lint-go lint-js lint-swift
 
@@ -55,6 +56,7 @@ lint-js: $(SDK_BUILD)
 
 lint-swift: $(PROTO_STAMP)
 	swift build
+	swift build --package-path packages/apple
 
 test: test-go test-js test-swift
 
@@ -66,6 +68,7 @@ test-js: $(SDK_BUILD)
 
 test-swift: $(PROTO_STAMP)
 	swift test
+	swift test --package-path packages/apple
 
 # Verifies the compiled API loads every module under plain Node ESM (same loader as make prod).
 check-api-dist: $(SDK_BUILD)
