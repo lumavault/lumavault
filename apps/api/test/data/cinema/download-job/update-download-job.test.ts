@@ -1,0 +1,171 @@
+import { randomUUID } from 'node:crypto'
+import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import type {
+  DownloadJobRow,
+  NewDownloadJob,
+} from '#/data/cinema/download-job/types.js'
+import {
+  claimNextDownloadJob,
+  raiseDownloadJobPriority,
+  updateLeasedDownloadJob,
+} from '#/data/cinema/download-job/update-download-job.js'
+import {
+  cinemaDownloadJobs,
+  type StoredCandidate,
+} from '#/db/schemas/cinema/requests.js'
+import {
+  createTestDatabase,
+  pushAllSchemas,
+  type TestDatabase,
+} from '#test/support/db.js'
+import { eq } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+const CANDIDATES: StoredCandidate[] = [
+  {
+    sourceId: randomUUID(),
+    sourceName: 'Good',
+    streamTitle: 'Movie 1080p',
+    transport: 'https',
+    httpsUrl: 'https://cdn.example/movie.mp4',
+  },
+]
+const LEASE_EXPIRES_AT = new Date('2030-01-01T00:00:00Z')
+
+let database: TestDatabase
+let nextMovieId = 1
+
+async function queue(
+  priority: NewDownloadJob['priority'],
+  options: { withCandidates?: boolean } = {},
+): Promise<DownloadJobRow> {
+  const row = await createDownloadJobIfNoneActive(database.db, {
+    target: { kind: 'movie', tmdbMovieId: nextMovieId++ },
+    displayTitle: 'Movie',
+    priority,
+  })
+  if (options.withCandidates === false) {
+    return row!
+  }
+  const [updated] = await database.db
+    .update(cinemaDownloadJobs)
+    .set({ candidates: CANDIDATES })
+    .where(eq(cinemaDownloadJobs.id, row!.id))
+    .returning()
+  return updated!
+}
+
+beforeAll(async () => {
+  database = await createTestDatabase()
+  await pushAllSchemas(database)
+})
+
+afterAll(async () => {
+  await database?.drop()
+})
+
+beforeEach(async () => {
+  await database.db.delete(cinemaDownloadJobs)
+})
+
+describe('createDownloadJobIfNoneActive', () => {
+  it('returns null while the title has an active job', async () => {
+    const target = { kind: 'movie' as const, tmdbMovieId: 77 }
+    const input = { target, displayTitle: 'Movie', priority: 'low' as const }
+    expect(
+      await createDownloadJobIfNoneActive(database.db, input),
+    ).not.toBeNull()
+    expect(await createDownloadJobIfNoneActive(database.db, input)).toBeNull()
+  })
+})
+
+describe('raiseDownloadJobPriority', () => {
+  it('raises but never lowers', async () => {
+    const job = await queue('low')
+    await raiseDownloadJobPriority(database.db, job.id, 'medium')
+    await raiseDownloadJobPriority(database.db, job.id, 'low')
+    const [row] = await database.db.select().from(cinemaDownloadJobs)
+    expect(row!.priority).toBe('medium')
+  })
+})
+
+describe('claimNextDownloadJob', () => {
+  it('hands out the highest priority first, then the oldest, skipping jobs without candidates', async () => {
+    await queue('high', { withCandidates: false })
+    const oldLow = await queue('low')
+    const medium = await queue('medium')
+    await queue('low')
+
+    const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    expect(first?.id).toBe(medium.id)
+    expect(second?.id).toBe(oldLow.id)
+    expect(first).toMatchObject({
+      status: 'downloading',
+      leaseExpiresAt: LEASE_EXPIRES_AT,
+    })
+    expect(first?.leaseToken).toBeTruthy()
+  })
+
+  it('never gives the same job to two concurrent claims', async () => {
+    await queue('high')
+    await queue('high')
+    const claims = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        claimNextDownloadJob(database.db, LEASE_EXPIRES_AT),
+      ),
+    )
+    const ids = claims.flatMap((c) => (c ? [c.id] : []))
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+  })
+
+  it('returns null when nothing is waiting', async () => {
+    expect(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)).toBeNull()
+  })
+})
+
+describe('updateLeasedDownloadJob', () => {
+  it('records progress only for the current lease holder', async () => {
+    await queue('high')
+    const claimed = (await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))!
+
+    const updated = await updateLeasedDownloadJob(
+      database.db,
+      { jobId: claimed.id, leaseToken: claimed.leaseToken! },
+      { downloadedBytes: 500n, totalBytes: 1000n },
+    )
+    expect(updated).toMatchObject({ downloadedBytes: 500n, totalBytes: 1000n })
+
+    expect(
+      await updateLeasedDownloadJob(
+        database.db,
+        { jobId: claimed.id, leaseToken: randomUUID() },
+        { downloadedBytes: 900n },
+      ),
+    ).toBeNull()
+    expect(
+      await updateLeasedDownloadJob(
+        database.db,
+        { jobId: 'not-a-uuid', leaseToken: 'nope' },
+        { downloadedBytes: 900n },
+      ),
+    ).toBeNull()
+  })
+
+  it('refuses a job that was cancelled under the lease', async () => {
+    await queue('high')
+    const claimed = (await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))!
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'cancelled' })
+      .where(eq(cinemaDownloadJobs.id, claimed.id))
+    expect(
+      await updateLeasedDownloadJob(
+        database.db,
+        { jobId: claimed.id, leaseToken: claimed.leaseToken! },
+        { status: 'ready' },
+      ),
+    ).toBeNull()
+  })
+})

@@ -1,0 +1,562 @@
+import { randomUUID } from 'node:crypto'
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Client,
+} from '@connectrpc/connect'
+import { createConnectTransport } from '@connectrpc/connect-web'
+import {
+  CinemaSourcesService,
+  RequestStatus,
+  type RequestTarget,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import type { RequestTargetSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
+import { createMember } from '#/data/auth/member/create-member.js'
+import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import { createHousehold } from '#/data/iam/household/create-household.js'
+import {
+  cinemaEpisodes,
+  cinemaMediaFiles,
+  cinemaMovies,
+  cinemaSeries,
+} from '#/db/schemas/cinema.js'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import { iamObjectClaims } from '#/db/schemas/iam.js'
+import {
+  createTmdbClient,
+  type TmdbEpisodeDetails,
+  type TmdbSeasonDetails,
+} from '#/lib/tmdb/index.js'
+import { RPC_PREFIX } from '#/routes.js'
+import { createApp } from '#/server/app.js'
+import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  createTestContext,
+  signUp,
+  type TestUser,
+} from '#test/support/context.js'
+import {
+  createTestDatabase,
+  pushAllSchemas,
+  type TestDatabase,
+} from '#test/support/db.js'
+import { asc, eq, isNotNull } from 'drizzle-orm'
+import type { Hono } from 'hono'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+const MOVIE_TMDB_ID = 603
+const SERIES_TMDB_ID = 1396
+const AIRED = '2008-01-20'
+const UNAIRED = '2999-01-01'
+
+// Season 1 has three aired episodes; season 2 has two aired and one unaired.
+const SEASONS: Record<number, string[]> = {
+  1: [AIRED, AIRED, AIRED],
+  2: [AIRED, AIRED, UNAIRED],
+}
+
+let database: TestDatabase
+let ctx: ModuleContext
+let app: Hono
+let alice: TestUser
+let bob: TestUser
+let outsider: TestUser
+
+function episodes(seasonNumber: number): TmdbEpisodeDetails[] {
+  return (SEASONS[seasonNumber] ?? []).map((airDate, i) => ({
+    tmdbId: seasonNumber * 100 + i + 1,
+    episodeNumber: i + 1,
+    title: `Episode ${i + 1}`,
+    overview: '',
+    airDate,
+    runtimeMinutes: 45,
+    stillPath: null,
+  }))
+}
+
+function sourcesClient(headers: Headers): Client<typeof CinemaSourcesService> {
+  return createClient(
+    CinemaSourcesService,
+    createConnectTransport({
+      baseUrl: `http://api.test${RPC_PREFIX}`,
+      fetch: async (input, init) => app.request(new Request(input, init)),
+      interceptors: [
+        (next) => (req) => {
+          headers.forEach((value, key) => req.header.set(key, value))
+          return next(req)
+        },
+      ],
+    }),
+  )
+}
+
+async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
+  try {
+    await promise
+    return 'ok'
+  } catch (err) {
+    return ConnectError.from(err).code
+  }
+}
+
+async function makeCinemaViewer(email: string): Promise<TestUser> {
+  const account = await signUp(ctx, email)
+  const org = await createOrganization(ctx.db, {
+    name: `${email} household`,
+    createdAt: new Date(),
+  })
+  await createMember(ctx.db, {
+    organizationId: org.id,
+    userId: account.id,
+    role: HOUSEHOLD_OWNER_ROLE,
+    createdAt: new Date(),
+  })
+  await createHousehold(ctx.db, {
+    householdId: org.id,
+    storageCapBytes: 10n * 2n ** 30n,
+    enabledApps: ['cinema'],
+    memberLimit: 5,
+  })
+  return account
+}
+
+const movieTarget: MessageInitShape<typeof RequestTargetSchema> = {
+  target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID },
+}
+
+function episodeTarget(
+  seasonNumber: number,
+  episodeNumber: number,
+): MessageInitShape<typeof RequestTargetSchema> {
+  return {
+    target: {
+      case: 'episode',
+      value: { tmdbSeriesId: SERIES_TMDB_ID, seasonNumber, episodeNumber },
+    },
+  }
+}
+
+function seasonTarget(
+  seasonNumber: number,
+): MessageInitShape<typeof RequestTargetSchema> {
+  return {
+    target: {
+      case: 'season',
+      value: { tmdbSeriesId: SERIES_TMDB_ID, seasonNumber },
+    },
+  }
+}
+
+function request(user: TestUser, target: RequestTarget | object) {
+  return sourcesClient(user.headers).requestTitle({
+    target: target as RequestTarget,
+  })
+}
+
+// Active episode jobs as "S<season>E<episode>" mapped to their priority.
+async function episodeJobPriorities(): Promise<Record<string, string>> {
+  const rows = await ctx.db
+    .select()
+    .from(cinemaDownloadJobs)
+    .where(isNotNull(cinemaDownloadJobs.tmdbSeriesId))
+  return Object.fromEntries(
+    rows.map((r) => [`S${r.seasonNumber}E${r.episodeNumber}`, r.priority]),
+  )
+}
+
+async function addFile(target: { movieId?: string; episodeId?: string }) {
+  const objectId = `obj-${randomUUID()}`
+  await ctx.db
+    .insert(iamObjectClaims)
+    .values({ objectId, app: 'cinema', bytes: 1024n })
+  await ctx.db.insert(cinemaMediaFiles).values({
+    objectId,
+    filename: 'video.mp4',
+    container: 'mp4',
+    movieId: target.movieId ?? null,
+    episodeId: target.episodeId ?? null,
+  })
+}
+
+async function addMovieToLibrary(): Promise<void> {
+  const [movie] = await ctx.db
+    .insert(cinemaMovies)
+    .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
+    .returning()
+  await addFile({ movieId: movie!.id })
+}
+
+async function addEpisodeToLibrary(
+  seasonNumber: number,
+  episodeNumber: number,
+): Promise<void> {
+  const [series] = await ctx.db
+    .insert(cinemaSeries)
+    .values({ tmdbId: SERIES_TMDB_ID, title: 'Breaking Bad', overview: '' })
+    .onConflictDoUpdate({
+      target: cinemaSeries.tmdbId,
+      set: { title: 'Breaking Bad' },
+    })
+    .returning()
+  const [episode] = await ctx.db
+    .insert(cinemaEpisodes)
+    .values({
+      seriesId: series!.id,
+      tmdbId: seasonNumber * 100 + episodeNumber,
+      seasonNumber,
+      episodeNumber,
+      title: `Episode ${episodeNumber}`,
+      overview: '',
+    })
+    .returning()
+  await addFile({ episodeId: episode!.id })
+}
+
+beforeAll(async () => {
+  const tmdb = {
+    ...createTmdbClient({ apiKey: 'unused' }),
+    async getMovie(id: number) {
+      return id === MOVIE_TMDB_ID
+        ? {
+            tmdbId: id,
+            title: 'The Matrix',
+            overview: '',
+            releaseYear: 1999,
+            runtimeMinutes: 136,
+            posterPath: null,
+            backdropPath: null,
+          }
+        : null
+    },
+    async getSeries(id: number) {
+      return id === SERIES_TMDB_ID
+        ? {
+            tmdbId: id,
+            title: 'Breaking Bad',
+            overview: '',
+            firstAirYear: 2008,
+            posterPath: null,
+            backdropPath: null,
+            seasons: Object.keys(SEASONS)
+              .map(Number)
+              .reverse()
+              .map((n) => ({
+                seasonNumber: n,
+                name: `Season ${n}`,
+                episodeCount: SEASONS[n]!.length,
+                airDate: AIRED,
+              })),
+          }
+        : null
+    },
+    async getSeason(
+      id: number,
+      seasonNumber: number,
+    ): Promise<TmdbSeasonDetails | null> {
+      return id === SERIES_TMDB_ID && SEASONS[seasonNumber]
+        ? {
+            tmdbSeriesId: id,
+            seasonNumber,
+            episodes: episodes(seasonNumber).reverse(),
+          }
+        : null
+    },
+  }
+
+  database = await createTestDatabase()
+  await pushAllSchemas(database)
+  ctx = createTestContext(database, { tmdb })
+  app = createApp(ctx, await loadModules())
+
+  alice = await makeCinemaViewer('alice@example.com')
+  bob = await makeCinemaViewer('bob@example.com')
+  outsider = await signUp(ctx, 'outsider@example.com')
+})
+
+afterAll(async () => {
+  await database?.drop()
+})
+
+beforeEach(async () => {
+  await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaMediaFiles)
+  await ctx.db.delete(cinemaEpisodes)
+  await ctx.db.delete(cinemaSeries)
+  await ctx.db.delete(cinemaMovies)
+})
+
+describe('RequestTitle', () => {
+  it('lets two viewers requesting the same movie share one job', async () => {
+    const first = await request(alice, movieTarget)
+    const second = await request(bob, movieTarget)
+
+    expect(first.titles.map((t) => t.status)).toEqual([RequestStatus.REQUESTED])
+    expect(second.titles.map((t) => t.status)).toEqual([
+      RequestStatus.REQUESTED,
+    ])
+    const jobs = await ctx.db.select().from(cinemaDownloadJobs)
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0]).toMatchObject({
+      tmdbMovieId: MOVIE_TMDB_ID,
+      displayTitle: 'The Matrix',
+      priority: 'high',
+      status: 'queued',
+    })
+    const requests = await ctx.db.select().from(cinemaRequests)
+    expect(requests.map((r) => r.userId).sort()).toEqual(
+      [alice.id, bob.id].sort(),
+    )
+    expect(new Set(requests.map((r) => r.jobId))).toEqual(
+      new Set([jobs[0]!.id]),
+    )
+  })
+
+  it('shares one job when two viewers request the same movie at once', async () => {
+    await Promise.all([request(alice, movieTarget), request(bob, movieTarget)])
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(1)
+    expect(await ctx.db.select().from(cinemaRequests)).toHaveLength(2)
+  })
+
+  it('keeps one request per viewer when asked twice', async () => {
+    await request(alice, movieTarget)
+    await request(alice, movieTarget)
+    expect(await ctx.db.select().from(cinemaRequests)).toHaveLength(1)
+  })
+
+  it('queues an episode high and the next episode medium', async () => {
+    const res = await request(alice, episodeTarget(1, 2))
+    expect(res.titles.map((t) => t.target?.target.value)).toMatchObject([
+      { seasonNumber: 1, episodeNumber: 2 },
+      { seasonNumber: 1, episodeNumber: 3 },
+    ])
+    expect(await episodeJobPriorities()).toEqual({
+      S1E2: 'high',
+      S1E3: 'medium',
+    })
+    const [job] = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.episodeNumber, 2))
+    expect(job!.displayTitle).toBe('Breaking Bad S01E02')
+  })
+
+  it('crosses into the next season after a season finale', async () => {
+    await request(alice, episodeTarget(1, 3))
+    expect(await episodeJobPriorities()).toEqual({
+      S1E3: 'high',
+      S2E1: 'medium',
+    })
+  })
+
+  it('does not queue a next episode that has not aired', async () => {
+    await request(alice, episodeTarget(2, 2))
+    expect(await episodeJobPriorities()).toEqual({ S2E2: 'high' })
+  })
+
+  it('still queues an unaired episode asked for directly', async () => {
+    await request(alice, episodeTarget(2, 3))
+    expect(await episodeJobPriorities()).toEqual({ S2E3: 'high' })
+  })
+
+  it('queues a season low, with the first episode high and the second medium', async () => {
+    const res = await request(alice, seasonTarget(1))
+    expect(res.titles).toHaveLength(3)
+    expect(await episodeJobPriorities()).toEqual({
+      S1E1: 'high',
+      S1E2: 'medium',
+      S1E3: 'low',
+    })
+  })
+
+  it('leaves unaired episodes out of a season request', async () => {
+    await request(alice, seasonTarget(2))
+    expect(await episodeJobPriorities()).toEqual({
+      S2E1: 'high',
+      S2E2: 'medium',
+    })
+  })
+
+  it('gives a shared job the highest priority among its requests', async () => {
+    await request(alice, seasonTarget(1))
+    await request(bob, episodeTarget(1, 3))
+    expect(await episodeJobPriorities()).toMatchObject({ S1E3: 'high' })
+
+    // A later low request never lowers a job.
+    await request(bob, seasonTarget(1))
+    expect(await episodeJobPriorities()).toMatchObject({
+      S1E1: 'high',
+      S1E2: 'medium',
+      S1E3: 'high',
+    })
+  })
+
+  it("raises a viewer's own request when they ask again at a higher priority", async () => {
+    await request(alice, seasonTarget(1))
+    await request(alice, episodeTarget(1, 3))
+    const [job] = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.episodeNumber, 3))
+    const rows = await ctx.db
+      .select()
+      .from(cinemaRequests)
+      .where(eq(cinemaRequests.jobId, job!.id))
+    expect(rows.map((r) => r.priority)).toEqual(['high'])
+  })
+
+  it('starts a new job when the last one was unavailable', async () => {
+    await request(alice, movieTarget)
+    await ctx.db.update(cinemaDownloadJobs).set({ status: 'unavailable' })
+    await request(bob, movieTarget)
+    const jobs = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .orderBy(asc(cinemaDownloadJobs.createdAt))
+    expect(jobs.map((j) => j.status)).toEqual(['unavailable', 'queued'])
+  })
+
+  it('refuses a movie already in the library', async () => {
+    await addMovieToLibrary()
+    expect(await codeOf(request(alice, movieTarget))).toBe(Code.AlreadyExists)
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('refuses an episode already in the library', async () => {
+    await addEpisodeToLibrary(1, 2)
+    expect(await codeOf(request(alice, episodeTarget(1, 2)))).toBe(
+      Code.AlreadyExists,
+    )
+  })
+
+  it('skips in-library episodes when queuing the next one or a season', async () => {
+    await addEpisodeToLibrary(1, 1)
+    await addEpisodeToLibrary(1, 3)
+    await request(alice, episodeTarget(1, 2))
+    expect(await episodeJobPriorities()).toEqual({ S1E2: 'high' })
+
+    await ctx.db.delete(cinemaDownloadJobs)
+    await request(alice, seasonTarget(1))
+    expect(await episodeJobPriorities()).toEqual({ S1E2: 'high' })
+  })
+
+  it('refuses a season whose aired episodes are all in the library', async () => {
+    await addEpisodeToLibrary(2, 1)
+    await addEpisodeToLibrary(2, 2)
+    expect(await codeOf(request(alice, seasonTarget(2)))).toBe(
+      Code.AlreadyExists,
+    )
+  })
+
+  it('reports unknown titles as not found', async () => {
+    expect(
+      await codeOf(
+        request(alice, { target: { case: 'tmdbMovieId', value: 999 } }),
+      ),
+    ).toBe(Code.NotFound)
+    expect(await codeOf(request(alice, episodeTarget(1, 9)))).toBe(
+      Code.NotFound,
+    )
+    expect(await codeOf(request(alice, seasonTarget(7)))).toBe(Code.NotFound)
+  })
+
+  it('rejects a missing target and callers without a household', async () => {
+    expect(await codeOf(request(alice, {}))).toBe(Code.InvalidArgument)
+    expect(await codeOf(request(outsider, movieTarget))).toBe(
+      Code.FailedPrecondition,
+    )
+  })
+})
+
+describe('GetRequestStatuses', () => {
+  it("reports each title's status in order, shared across viewers", async () => {
+    await request(alice, episodeTarget(1, 1))
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'downloading' })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 2))
+    await addEpisodeToLibrary(2, 1)
+    await request(alice, movieTarget)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'cancelled' })
+      .where(eq(cinemaDownloadJobs.tmdbMovieId, MOVIE_TMDB_ID))
+
+    const ep = (seasonNumber: number, episodeNumber: number) => ({
+      target: {
+        case: 'episode' as const,
+        value: { tmdbSeriesId: SERIES_TMDB_ID, seasonNumber, episodeNumber },
+      },
+    })
+    const res = await sourcesClient(bob.headers).getRequestStatuses({
+      targets: [
+        ep(1, 1),
+        ep(1, 2),
+        ep(1, 3),
+        ep(2, 1),
+        { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
+      ],
+    })
+    expect(res.titles.map((t) => t.status)).toEqual([
+      RequestStatus.REQUESTED,
+      RequestStatus.PREPARING,
+      RequestStatus.NOT_REQUESTED,
+      RequestStatus.READY,
+      RequestStatus.UNAVAILABLE,
+    ])
+    expect(res.titles[3]!.target?.target.value).toMatchObject({
+      seasonNumber: 2,
+      episodeNumber: 1,
+    })
+  })
+
+  it('reads a newer request over an older unavailable job', async () => {
+    await request(alice, movieTarget)
+    await ctx.db.update(cinemaDownloadJobs).set({ status: 'unavailable' })
+    await request(alice, movieTarget)
+    const res = await sourcesClient(alice.headers).getRequestStatuses({
+      targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+    })
+    expect(res.titles.map((t) => t.status)).toEqual([RequestStatus.REQUESTED])
+  })
+
+  it('treats a ready job whose file is gone as not requested', async () => {
+    await request(alice, movieTarget)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'ready' })
+      .where(eq(cinemaDownloadJobs.tmdbMovieId, MOVIE_TMDB_ID))
+    const res = await sourcesClient(alice.headers).getRequestStatuses({
+      targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+    })
+    expect(res.titles.map((t) => t.status)).toEqual([
+      RequestStatus.NOT_REQUESTED,
+    ])
+  })
+})
+
+describe('ListCatalogSeasons', () => {
+  it('lists seasons in order with their episodes', async () => {
+    const res = await sourcesClient(alice.headers).listCatalogSeasons({
+      tmdbSeriesId: SERIES_TMDB_ID,
+    })
+    expect(res.seasons.map((s) => s.summary?.seasonNumber)).toEqual([1, 2])
+    expect(res.seasons[1]!.episodes.map((e) => e.episodeNumber)).toEqual([
+      1, 2, 3,
+    ])
+    expect(res.seasons[1]!.episodes[2]!.airDate).toBe(UNAIRED)
+  })
+
+  it('reports an unknown series as not found', async () => {
+    expect(
+      await codeOf(
+        sourcesClient(alice.headers).listCatalogSeasons({ tmdbSeriesId: 42 }),
+      ),
+    ).toBe(Code.NotFound)
+  })
+})
