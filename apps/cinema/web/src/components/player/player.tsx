@@ -3,11 +3,13 @@ import { timestampDate } from '@bufbuild/protobuf/wkt'
 import type {
   Episode,
   PlaybackSource,
+  SubtitleTrack,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { cn } from '@lumavault/ui/lib/utils'
 import { useMediaQuery } from '#/lib/media-query'
 
+import { CaptionOverlay } from './caption-overlay'
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
@@ -29,18 +31,25 @@ import {
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
 import { useMediaState } from './use-media-state'
+import { useSubtitles } from './use-subtitles'
 
 export interface ProgressReport {
   positionMs: bigint
   durationMs: bigint
 }
 
+export interface RefreshedPlayback {
+  source: PlaybackSource
+  subtitles: SubtitleTrack[]
+}
+
 interface PlayerProps {
   initialSource: PlaybackSource
+  initialSubtitles: SubtitleTrack[]
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
-  // Asks the server for a fresh stream link, rejecting when none is available.
-  onRefreshSource: () => Promise<PlaybackSource>
+  // Asks the server for fresh stream and subtitle links, rejecting when none is available.
+  onRefreshPlayback: () => Promise<RefreshedPlayback>
   nowPlaying?: NowPlaying
   nextEpisode?: Episode
   onPlayNext?: () => void
@@ -68,9 +77,10 @@ function hasExpired(source: PlaybackSource): boolean {
 
 export function Player({
   initialSource,
+  initialSubtitles,
   resumePositionMs,
   onReportProgress,
-  onRefreshSource,
+  onRefreshPlayback,
   nowPlaying,
   nextEpisode,
   onPlayNext,
@@ -140,7 +150,24 @@ export function Player({
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
-  usePlayerShortcuts(video, controls.poke)
+  const refreshSubtitleTracks = React.useCallback(async () => {
+    const fresh = await onRefreshPlayback()
+    return fresh.subtitles
+  }, [onRefreshPlayback])
+  const subtitles = useSubtitles({
+    initialTracks: initialSubtitles,
+    nativeControls,
+    video,
+    currentTime: state.currentTime,
+    onRefreshSubtitles: refreshSubtitleTracks,
+  })
+  usePlayerShortcuts(
+    video,
+    controls.poke,
+    !nativeControls && subtitles.tracks.length > 0
+      ? subtitles.toggle
+      : undefined,
+  )
   const next = nextEpisode && onPlayNext ? nextEpisode : undefined
   const nextPrompt = useNextEpisodePrompt(state, next !== undefined, () =>
     onPlayNext?.(),
@@ -162,8 +189,9 @@ export function Player({
     setFailure(null)
     setRecovering(true)
     try {
-      const fresh = await onRefreshSource()
-      setSource(fresh)
+      const fresh = await onRefreshPlayback()
+      setSource(fresh.source)
+      subtitles.replaceTracks(fresh.subtitles)
       setAttempt((value) => value + 1)
     } catch {
       setFailure('failed')
@@ -268,7 +296,27 @@ export function Player({
           report()
         }}
         onError={handleError}
-      />
+      >
+        {nativeControls
+          ? subtitles.nativeTracks.map((track) => (
+              <track
+                key={track.id}
+                data-track-id={track.id}
+                kind="subtitles"
+                src={track.src}
+                srcLang={track.srcLang}
+                label={track.label}
+                default={track.isDefault}
+              />
+            ))
+          : null}
+      </video>
+      {!nativeControls ? (
+        <CaptionOverlay
+          cues={subtitles.activeCues}
+          controlsVisible={controls.visible}
+        />
+      ) : null}
       {recovering || (state.waiting && !state.paused) ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <Spinner className="size-10 text-white" />
@@ -295,6 +343,9 @@ export function Player({
           onHoverChange={controls.setHovering}
           onMenuOpenChange={controls.setMenuOpen}
           onPlayNext={next ? onPlayNext : undefined}
+          subtitleTracks={subtitles.tracks}
+          activeSubtitleTrackId={subtitles.activeTrackId}
+          onSelectSubtitleTrack={subtitles.selectTrack}
         />
       ) : null}
       {next && nextPrompt.show ? (

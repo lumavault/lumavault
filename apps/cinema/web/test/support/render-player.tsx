@@ -1,19 +1,46 @@
-import { create } from '@bufbuild/protobuf'
+import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import {
   GetPlaybackResponseSchema,
   ReportProgressResponseSchema,
+  SubtitleTrackSchema,
   type Episode,
   type GetPlaybackRequest,
   type Movie,
   type ReportProgressRequest,
   type SeriesSummary,
+  type SubtitleTrack,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { screen, waitFor } from '@testing-library/react'
 import { renderCinema } from '#test/support/render-cinema'
 import { expect, vi } from 'vitest'
 
 const HOUR_MS = 60 * 60 * 1000
+
+export function makeSubtitleTrack(
+  options: {
+    id?: string
+    language?: string
+    label?: string
+    isDefault?: boolean
+    isForced?: boolean
+    url?: string
+    expiresInMs?: number
+  } = {},
+): SubtitleTrack {
+  const id = options.id ?? 'sub-1'
+  return create(SubtitleTrackSchema, {
+    id,
+    language: options.language ?? 'en',
+    label: options.label ?? '',
+    isDefault: options.isDefault ?? false,
+    isForced: options.isForced ?? false,
+    url: options.url ?? `http://localhost:8080/v1/objects/${id}/stream?token=s`,
+    expiresAt: timestampFromDate(
+      new Date(Date.now() + (options.expiresInMs ?? 6 * HOUR_MS)),
+    ),
+  })
+}
 
 export function playbackResponse(
   options: {
@@ -24,6 +51,7 @@ export function playbackResponse(
     series?: SeriesSummary
     episode?: Episode
     nextEpisode?: Episode
+    subtitles?: Array<MessageInitShape<typeof SubtitleTrackSchema>>
   } = {},
 ) {
   const { url, expiresInMs, resumeMs, ...rest } = options

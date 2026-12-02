@@ -1,4 +1,5 @@
 import * as React from 'react'
+import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
   DropdownMenu,
@@ -37,6 +38,7 @@ import {
 } from './media-actions'
 import { PlayerBackButton } from './player-message'
 import { SeekBar } from './seek-bar'
+import { SubtitleMenu } from './subtitle-menu'
 import type { MediaState } from './use-media-state'
 
 export interface NowPlaying {
@@ -213,6 +215,9 @@ interface PlayerControlsProps {
   onHoverChange: (hovering: boolean) => void
   onMenuOpenChange: (open: boolean) => void
   onPlayNext: (() => void) | undefined
+  subtitleTracks: readonly SubtitleTrack[]
+  activeSubtitleTrackId: string | null
+  onSelectSubtitleTrack: (trackId: string | null) => void
 }
 
 // Netflix-style overlay: Back on top, scrubber and buttons along the bottom, fading when idle.
@@ -225,6 +230,9 @@ export function PlayerControls({
   onHoverChange,
   onMenuOpenChange,
   onPlayNext,
+  subtitleTracks,
+  activeSubtitleTrackId,
+  onSelectSubtitleTrack,
 }: PlayerControlsProps) {
   const playing = !state.paused && !state.ended
   return (
@@ -289,6 +297,12 @@ export function PlayerControls({
               <SkipForwardIcon className="fill-current" />
             </ControlButton>
           ) : null}
+          <SubtitleMenu
+            tracks={subtitleTracks}
+            activeTrackId={activeSubtitleTrackId}
+            onSelectTrack={onSelectSubtitleTrack}
+            onOpenChange={onMenuOpenChange}
+          />
           <SpeedMenu
             video={video}
             rate={state.rate}
