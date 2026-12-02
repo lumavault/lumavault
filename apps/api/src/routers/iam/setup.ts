@@ -47,6 +47,7 @@ export const module: ApiModule = {
       return {
         needsSetup: !settings?.setupCompletedAt,
         adminEmailRequired: Boolean(ctx.config.adminEmail),
+        portalUrl: ctx.config.portalUrl,
       }
     })
 

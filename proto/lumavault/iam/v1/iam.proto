@@ -95,8 +95,8 @@ service IamService {
   // device secret that only the Apple TV keeps.
   rpc StartPairing(StartPairingRequest) returns (StartPairingResponse);
 
-  // Called by a signed-in user on their phone to approve the code shown on the Apple TV.
-  // The Apple TV opens in the approver's household.
+  // Called by a signed-in user to approve the code shown on a device being paired.
+  // Household members pair into their household; a Super-Admin without one may also approve.
   rpc ApprovePairing(ApprovePairingRequest) returns (ApprovePairingResponse);
 
   // Polled by the Apple TV. Returns the bearer session token exactly once after approval.
@@ -173,6 +173,8 @@ message GetSetupStatusResponse {
   bool needs_setup = 1;
   // True when the server only accepts one preset admin email for setup.
   bool admin_email_required = 2;
+  // Public URL of the LumaVault Portal for this server.
+  string portal_url = 3;
 }
 
 message CompleteSetupRequest {

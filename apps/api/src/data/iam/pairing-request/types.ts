@@ -9,8 +9,8 @@ export type NewPairingRequest = Pick<
   'code' | 'deviceSecretHash' | 'deviceName' | 'requesterIp' | 'expiresAt'
 >
 
-/** Who approved a pairing, and the household the Apple TV opens in. */
+/** Who approved a pairing, and the household it opens in when the approver has one. */
 export interface PairingApproval {
   approvedBy: string
-  householdId: string
+  householdId: string | null
 }

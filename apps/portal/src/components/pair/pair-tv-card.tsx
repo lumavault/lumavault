@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Button } from '@lumavault/ui/components/ui/button'
+import { Button, buttonVariants } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardContent,
@@ -21,6 +21,32 @@ import { CheckCircle2Icon } from 'lucide-react'
 
 export const PAIRING_CODE_LENGTH = 6
 
+export interface AppReturnTarget {
+  label: string
+  url: string
+}
+
+// Fixed allowlist of native LumaVault apps that can return from Portal pairing.
+const APP_RETURN_TARGETS: Record<string, AppReturnTarget> = {
+  cinema: {
+    label: 'LumaVault Cinema',
+    url: 'lumavault-cinema://paired',
+  },
+}
+
+export function resolveAppReturnTarget(
+  app: string | undefined,
+): AppReturnTarget | null {
+  if (!app) {
+    return null
+  }
+  const key = app.trim().toLowerCase()
+  if (!Object.hasOwn(APP_RETURN_TARGETS, key)) {
+    return null
+  }
+  return APP_RETURN_TARGETS[key] ?? null
+}
+
 export function normalizePairingCode(raw: string): string {
   return raw
     .toUpperCase()
@@ -29,8 +55,9 @@ export function normalizePairingCode(raw: string): string {
 }
 
 export interface PairTvCardProps {
-  householdName: string
+  householdName: string | null
   initialCode?: string
+  returnTarget?: AppReturnTarget | null
   approvedDevice: string | null
   isSubmitting: boolean
   error: string | null
@@ -42,6 +69,7 @@ export interface PairTvCardProps {
 export function PairTvCard({
   householdName,
   initialCode = '',
+  returnTarget = null,
   approvedDevice,
   isSubmitting,
   error,
@@ -64,23 +92,43 @@ export function PairTvCard({
     }
   }, [approvedDevice, form])
 
+  const cardTitle = returnTarget
+    ? `Approve ${returnTarget.label}`
+    : 'Approve TV sign-in'
+  const cardDescription = householdName
+    ? `Household: ${householdName}`
+    : 'Server Super-Admin'
+  const approvedTitle = returnTarget ? 'Device signed in' : 'TV signed in'
+  const approvedDescription = householdName
+    ? `${approvedDevice} is now signed in to ${householdName}.`
+    : `${approvedDevice} is now signed in.`
+  const submitLabel = returnTarget
+    ? `Approve ${returnTarget.label}`
+    : 'Approve Apple TV'
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Approve TV sign-in</CardTitle>
-        <CardDescription>Household: {householdName}</CardDescription>
+        <CardTitle>{cardTitle}</CardTitle>
+        <CardDescription>{cardDescription}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {approvedDevice ? (
           <div className="flex flex-col gap-4">
             <StatusAlert
               icon={<CheckCircle2Icon />}
-              title="TV signed in"
-              description={`${approvedDevice} is now signed in to ${householdName}.`}
+              title={approvedTitle}
+              description={approvedDescription}
             />
-            <Button type="button" variant="outline" onClick={onReset}>
-              Pair another Apple TV
-            </Button>
+            {returnTarget ? (
+              <a href={returnTarget.url} className={buttonVariants()}>
+                Return to {returnTarget.label}
+              </a>
+            ) : (
+              <Button type="button" variant="outline" onClick={onReset}>
+                Pair another Apple TV
+              </Button>
+            )}
           </div>
         ) : (
           <form
@@ -154,7 +202,7 @@ export function PairTvCard({
                       disabled={incomplete}
                       className="w-full"
                     >
-                      Approve Apple TV
+                      {submitLabel}
                     </form.SubmitButton>
                   )}
                 </form.Subscribe>

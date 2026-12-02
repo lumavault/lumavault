@@ -14,7 +14,7 @@ import {
   recordFailedPairingAttempt,
 } from '#/data/iam/pairing-request/update-pairing-request.js'
 import { isUniqueViolation } from '#/db/errors.js'
-import { requireHouseholdMember } from '#/guards.js'
+import { requireSignedIn } from '#/guards.js'
 import {
   PAIRING_APPROVALS_PER_WINDOW,
   PAIRING_CODE_ALPHABET,
@@ -30,6 +30,7 @@ import {
 } from '#/iam/constants.js'
 import { RateLimiter } from '#/lib/rate-limit.js'
 import { hashSecret, newSecret } from '#/lib/secrets.js'
+import { requestContext } from '#/server/context.js'
 import type { ApiModule } from '#/server/modules.js'
 import { clientIpKey } from '#/server/request.js'
 
@@ -115,16 +116,26 @@ export const module: ApiModule = {
       )
     })
 
-    // A user is in at most one household, so the Apple TV always opens in the approver's.
+    // Household members pair into their household; a Super-Admin without one can also pair.
     router.rpc(IamService.method.approvePairing, async (req, call) => {
-      const { viewer, household } = await requireHouseholdMember(call, ctx)
+      const viewer = await requireSignedIn(call, ctx)
+      const { household } = await requestContext(call.values, ctx)
+      if (!household && !viewer.isSuperAdmin) {
+        throw new ConnectError(
+          'you are not in a household',
+          Code.FailedPrecondition,
+        )
+      }
       if (!approvals.allow(viewer.userId)) {
         throw tooMany()
       }
       const approved = await approvePairingRequestByCode(
         ctx.db,
         normalizeCode(required(req.code, 'code')),
-        { approvedBy: viewer.userId, householdId: household.householdId },
+        {
+          approvedBy: viewer.userId,
+          householdId: household?.householdId ?? null,
+        },
         new Date(),
       )
       if (!approved) {

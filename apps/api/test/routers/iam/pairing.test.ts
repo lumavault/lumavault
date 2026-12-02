@@ -1,6 +1,8 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { PairingStatus } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
+import { user } from '#/db/schemas/auth.js'
 import { iamHouseholds, iamPairingRequests } from '#/db/schemas/iam.js'
 import {
   PAIRING_APPROVALS_PER_WINDOW,
@@ -145,7 +147,7 @@ describe('Apple TV pairing', () => {
     ])
   })
 
-  it('requires the approver to be in a household', async () => {
+  it('requires the approver to be in a household unless Super-Admin', async () => {
     const { code } = await tv().startPairing({ deviceName: 'Kitchen' })
     expect(
       await codeOf(iamClient(app, loner.headers).approvePairing({ code })),
@@ -153,6 +155,35 @@ describe('Apple TV pairing', () => {
     expect(await codeOf(tv().approvePairing({ code }))).toBe(
       Code.Unauthenticated,
     )
+
+    const soloAdmin = await signUp(ctx, 'solo-admin@example.com')
+    await database.db
+      .update(user)
+      .set({ role: SUPER_ADMIN_ROLE })
+      .where(eq(user.id, soloAdmin.id))
+
+    const device = tv()
+    const started = await device.startPairing({ deviceName: 'iPhone' })
+    expect(
+      (
+        await iamClient(app, soloAdmin.headers).approvePairing({
+          code: started.code,
+        })
+      ).deviceName,
+    ).toBe('iPhone')
+
+    const approved = await device.pollPairing({
+      pairingId: started.pairingId,
+      deviceSecret: started.deviceSecret,
+    })
+    expect(approved.status).toBe(PairingStatus.APPROVED)
+    const viewer = await iamClient(
+      app,
+      new Headers({ authorization: `Bearer ${approved.sessionToken}` }),
+    ).getViewer({})
+    expect(viewer.user?.id).toBe(soloAdmin.id)
+    expect(viewer.user?.isSuperAdmin).toBe(true)
+    expect(viewer.household).toBeUndefined()
   })
 
   it('refuses expired codes and reports them expired to the Apple TV', async () => {
