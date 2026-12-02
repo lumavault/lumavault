@@ -1,23 +1,279 @@
 import CinemaCore
 import SwiftUI
 
-// Feature stub replaced in M4.5 (LUM-172).
 public struct CinemaMovieDetailView: View {
     public let movieID: String
     public let client: any CinemaLibraryClient
     public let router: CinemaRouter
 
+    @State private var viewModel: MovieDetailViewModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
     public init(movieID: String, client: any CinemaLibraryClient, router: CinemaRouter) {
         self.movieID = movieID
         self.client = client
         self.router = router
+        _viewModel = State(initialValue: MovieDetailViewModel(movieID: movieID, client: client))
     }
 
     public var body: some View {
         ZStack {
             CinemaTheme.background.ignoresSafeArea()
-            ProgressView("Loading movie...")
-                .tint(CinemaTheme.accent)
+
+            switch viewModel.state {
+            case .loading:
+                ProgressView("Loading movie...")
+                    .tint(CinemaTheme.accent)
+
+            case .notFound:
+                DetailStatusView(
+                    icon: "film",
+                    title: "Movie not in library",
+                    subtitle: "This movie is no longer available in the Cinema library.",
+                    actionTitle: nil,
+                    action: nil
+                )
+
+            case .error(let message):
+                DetailStatusView(
+                    icon: "exclamationmark.triangle",
+                    title: "Could not load movie",
+                    subtitle: message,
+                    actionTitle: "Try again"
+                ) {
+                    Task { await viewModel.loadIfNeeded() }
+                }
+
+            case .loaded(let movie):
+                GeometryReader { proxy in
+                    let safeTop = proxy.safeAreaInsets.top
+                    let safeLeading = proxy.safeAreaInsets.leading
+                    let safeTrailing = proxy.safeAreaInsets.trailing
+                    let fullWidth = proxy.size.width + safeLeading + safeTrailing
+                    let horizontalPadding: CGFloat = isRegularWidth ? 32 : 20
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 24) {
+                            DetailBackdropHeader(
+                                backdropURL: movie.heroBackdropURL,
+                                posterURL: movie.posterURL,
+                                title: movie.title,
+                                meta: movie.meta,
+                                isWatched: movie.isWatched,
+                                width: fullWidth,
+                                safeTop: safeTop,
+                                safeLeading: safeLeading,
+                                safeTrailing: safeTrailing,
+                                isRegularWidth: isRegularWidth
+                            )
+
+                            VStack(alignment: .leading, spacing: 16) {
+                                if movie.isResumable {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        WatchProgressBar(fraction: movie.progressFraction)
+                                        if let progress = movie.progress {
+                                            Text("Resume at \(CinemaFormatting.timestamp(milliseconds: progress.positionMs))")
+                                                .font(.caption)
+                                                .foregroundStyle(CinemaTheme.mutedForeground)
+                                        }
+                                    }
+                                }
+
+                                HStack(spacing: 12) {
+                                    Button {
+                                        router.play(.movie(id: movie.id))
+                                    } label: {
+                                        Label(movie.isResumable ? "Resume" : "Play", systemImage: "play.fill")
+                                            .frame(maxWidth: isRegularWidth ? nil : .infinity, minHeight: 22)
+                                    }
+                                    .buttonStyle(CinemaPrimaryButtonStyle())
+
+                                    Menu {
+                                        Button {
+                                            Task { await viewModel.toggleWatched() }
+                                        } label: {
+                                            Label(
+                                                movie.isWatched ? "Mark Unwatched" : "Mark Watched",
+                                                systemImage: movie.isWatched ? "arrow.uturn.backward" : "checkmark.circle"
+                                            )
+                                        }
+                                        .disabled(viewModel.isUpdatingWatched)
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .font(.headline.weight(.semibold))
+                                            .foregroundStyle(CinemaTheme.foreground)
+                                            .frame(width: 46, height: 46)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .fill(CinemaTheme.secondarySurface)
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .stroke(CinemaTheme.border, lineWidth: 1)
+                                            )
+                                    }
+                                    .accessibilityLabel("More options")
+                                }
+
+                                if let actionError = viewModel.actionError {
+                                    Text(actionError)
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.red.opacity(0.92))
+                                }
+
+                                if !movie.overview.isEmpty {
+                                    Text(movie.overview)
+                                        .font(.body)
+                                        .foregroundStyle(CinemaTheme.foreground.opacity(0.88))
+                                        .lineSpacing(4)
+                                        .frame(maxWidth: 720, alignment: .leading)
+                                }
+                            }
+                            .padding(.leading, safeLeading + horizontalPadding)
+                            .padding(.trailing, safeTrailing + horizontalPadding)
+                            .padding(.bottom, 40)
+                        }
+                        .frame(width: fullWidth, alignment: .leading)
+                    }
+                    .ignoresSafeArea(edges: [.top, .horizontal])
+                    .refreshable {
+                        await viewModel.refresh()
+                    }
+                }
+            }
         }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        #endif
+        .task {
+            await viewModel.loadIfNeeded()
+        }
+        .onChange(of: router.playbackRevision) { _, _ in
+            Task { await viewModel.refresh() }
+        }
+    }
+
+    private var isRegularWidth: Bool {
+        sizeClass == .regular
+    }
+}
+
+struct DetailBackdropHeader: View {
+    let backdropURL: String
+    let posterURL: String
+    let title: String
+    let meta: [String]
+    var isWatched: Bool = false
+    let width: CGFloat
+    let safeTop: CGFloat
+    let safeLeading: CGFloat
+    let safeTrailing: CGFloat
+    let isRegularWidth: Bool
+
+    private var headerHeight: CGFloat {
+        (isRegularWidth ? 360 : 280) + safeTop
+    }
+
+    private var horizontalPadding: CGFloat {
+        isRegularWidth ? 32 : 20
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            SignedArtView(
+                urlString: backdropURL,
+                title: title,
+                decorative: true
+            )
+            .frame(width: width, height: headerHeight)
+
+            LinearGradient(
+                stops: [
+                    .init(color: CinemaTheme.background.opacity(0.6), location: 0),
+                    .init(color: .clear, location: 0.34),
+                    .init(color: CinemaTheme.background.opacity(0.55), location: 0.65),
+                    .init(color: CinemaTheme.background, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            HStack(alignment: .bottom, spacing: 18) {
+                SignedArtView(
+                    urlString: posterURL,
+                    title: title,
+                    aspectRatio: 2 / 3
+                )
+                .frame(width: isRegularWidth ? 130 : 96, height: isRegularWidth ? 195 : 144)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(CinemaTheme.border, lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title)
+                        .font(isRegularWidth ? .largeTitle.weight(.heavy) : .title2.weight(.heavy))
+                        .foregroundStyle(CinemaTheme.foreground)
+                        .lineLimit(3)
+
+                    if !meta.isEmpty || isWatched {
+                        HStack(spacing: 8) {
+                            if !meta.isEmpty {
+                                Text(meta.joined(separator: " • "))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(CinemaTheme.mutedForeground)
+                            }
+                            if isWatched {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                    Text("Watched")
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CinemaTheme.accent)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, safeTop + 20)
+            .padding(.leading, safeLeading + horizontalPadding)
+            .padding(.trailing, safeTrailing + horizontalPadding)
+            .padding(.bottom, 12)
+        }
+        .frame(width: width, height: headerHeight)
+        .clipped()
+    }
+}
+
+struct DetailStatusView: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let actionTitle: String?
+    let action: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 40))
+                .foregroundStyle(CinemaTheme.accent)
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(CinemaTheme.foreground)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(CinemaTheme.mutedForeground)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(CinemaPrimaryButtonStyle())
+                    .padding(.top, 4)
+            }
+        }
+        .padding(24)
     }
 }
