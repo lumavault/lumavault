@@ -1,18 +1,31 @@
+import * as React from 'react'
 import type { CatalogSearchResult } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { RequestStatus as Status } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Link, Navigate } from '@tanstack/react-router'
+import { CatalogSeasons } from '#/components/sources/catalog-seasons'
 import {
   useCachedCatalogResult,
   type DiscoverKind,
 } from '#/components/sources/discover'
+import { RequestControl } from '#/components/sources/request-control'
+import {
+  movieTarget,
+  useRefreshWhenReady,
+  useRequestStatuses,
+  useRequestTitle,
+} from '#/components/sources/use-request-status'
 import {
   useRequestable,
   type Requestable,
 } from '#/components/sources/use-requestable'
-import { SECONDARY_BUTTON_CLASS } from '#/components/title/title-buttons'
+import {
+  PLAY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
-import { ArrowLeftIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { ArrowLeftIcon, LibraryIcon, SearchIcon } from 'lucide-react'
 
 const STATUS_TEXT: Record<Requestable, string> = {
   checking: 'Checking if this can be requested…',
@@ -37,7 +50,32 @@ function RequestStatus({ requestable }: { requestable: Requestable }) {
   )
 }
 
-// Details for a title that is not in the library yet. Requesting ships later, so the button stays off.
+// Request button and status for a movie. Ready opens its library page once the search reloads.
+function MovieRequest({ tmdbId }: { tmdbId: number }) {
+  const requestable = useRequestable('movie', tmdbId)
+  const target = movieTarget(tmdbId)
+  const statuses = useRequestStatuses([target])
+  const status = statuses.statusOf(target)
+  const { request, isPending } = useRequestTitle()
+  useRefreshWhenReady(statuses.anyReady)
+
+  return (
+    <>
+      <RequestControl
+        status={status}
+        disabled={isPending || requestable !== 'yes'}
+        onRequest={() => request({ case: 'tmdbMovieId', value: tmdbId })}
+      />
+      {status === Status.NOT_REQUESTED ? (
+        <div className="order-last basis-full">
+          <RequestStatus requestable={requestable} />
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+// Details for a title that is not in the library yet. A series lists its episodes to request.
 function DiscoverTitle({
   result,
   kind,
@@ -47,38 +85,45 @@ function DiscoverTitle({
   kind: DiscoverKind
   query: string
 }) {
-  const requestable = useRequestable(kind, result.tmdbId)
-
   return (
-    <TitleHeader
-      title={result.title}
-      overview={result.overview}
-      meta={[
-        result.releaseYear ? String(result.releaseYear) : '',
-        kind === 'movie' ? 'Movie' : 'Series',
-      ].filter(Boolean)}
-      posterUrl={result.posterUrl}
-      backdropUrl={result.backdropUrl}
-      actions={
-        <>
-          <Button disabled className="h-11 gap-2 px-5 text-sm font-semibold">
-            <PlusIcon className="size-4" />
-            Request
-          </Button>
-          <Link
-            to="/discover"
-            search={query ? { q: query } : {}}
-            className={SECONDARY_BUTTON_CLASS}
-          >
-            <ArrowLeftIcon className="size-4" />
-            Back to results
-          </Link>
-          <div className="basis-full">
-            <RequestStatus requestable={requestable} />
-          </div>
-        </>
-      }
-    />
+    <>
+      <TitleHeader
+        title={result.title}
+        overview={result.overview}
+        meta={[
+          result.releaseYear ? String(result.releaseYear) : '',
+          kind === 'movie' ? 'Movie' : 'Series',
+        ].filter(Boolean)}
+        posterUrl={result.posterUrl}
+        backdropUrl={result.backdropUrl}
+        actions={
+          <>
+            {kind === 'movie' ? <MovieRequest tmdbId={result.tmdbId} /> : null}
+            {kind === 'series' && result.inLibrary && result.libraryId ? (
+              <Link
+                to="/series/$seriesId"
+                params={{ seriesId: result.libraryId }}
+                className={PLAY_BUTTON_CLASS}
+              >
+                <LibraryIcon className="size-4" />
+                Open in library
+              </Link>
+            ) : null}
+            <Link
+              to="/discover"
+              search={query ? { q: query } : {}}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              <ArrowLeftIcon className="size-4" />
+              Back to results
+            </Link>
+          </>
+        }
+      />
+      {kind === 'series' ? (
+        <CatalogSeasons tmdbSeriesId={result.tmdbId} />
+      ) : null}
+    </>
   )
 }
 
@@ -93,6 +138,8 @@ export function CachedDiscoverTitle({
   query: string
 }) {
   const result = useCachedCatalogResult(kind, tmdbId)
+  // A series that reaches the library while open stays here, so its other episodes stay in view.
+  const [openedInLibrary] = React.useState(() => Boolean(result?.inLibrary))
 
   if (!result) {
     return (
@@ -113,6 +160,9 @@ export function CachedDiscoverTitle({
     )
   }
   if (result.inLibrary && result.libraryId) {
+    if (kind === 'series' && !openedInLibrary) {
+      return <DiscoverTitle result={result} kind={kind} query={query} />
+    }
     return kind === 'movie' ? (
       <Navigate
         to="/movie/$movieId"

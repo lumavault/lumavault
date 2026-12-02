@@ -1,3 +1,4 @@
+import * as React from 'react'
 import {
   CatalogKind,
   CinemaService,
@@ -36,6 +37,23 @@ export function discoverKind(kind: CatalogKind): DiscoverKind | null {
   }
 }
 
+function searchCatalogKey() {
+  return createConnectQueryKey({
+    schema: CinemaService.method.searchCatalog,
+    cardinality: 'finite',
+  })
+}
+
+// Reloads every cached search, so a title that reached the library gets its library ID.
+export function useRefreshCatalogResults(): () => Promise<void> {
+  const queryClient = useQueryClient()
+  return React.useCallback(
+    () =>
+      queryClient.refetchQueries({ queryKey: searchCatalogKey(), type: 'all' }),
+    [queryClient],
+  )
+}
+
 // There is no viewer RPC that loads one catalog title, so the title page reads it back from
 // the searches already cached. A cold load finds nothing and the page asks for a new search.
 export function useCachedCatalogResult(
@@ -43,20 +61,24 @@ export function useCachedCatalogResult(
   tmdbId: number,
 ): CatalogSearchResult | undefined {
   const queryClient = useQueryClient()
-  const cached = queryClient.getQueriesData<SearchCatalogResponse>({
-    queryKey: createConnectQueryKey({
-      schema: CinemaService.method.searchCatalog,
-      cardinality: 'finite',
-    }),
-  })
-  for (const [, response] of cached) {
-    const match = response?.results.find(
-      (result) =>
-        result.tmdbId === tmdbId && discoverKind(result.kind) === kind,
-    )
-    if (match) {
-      return match
+  const findCached = () => {
+    const cached = queryClient.getQueriesData<SearchCatalogResponse>({
+      queryKey: searchCatalogKey(),
+    })
+    for (const [, response] of cached) {
+      const match = response?.results.find(
+        (result) =>
+          result.tmdbId === tmdbId && discoverKind(result.kind) === kind,
+      )
+      if (match) {
+        return match
+      }
     }
+    return undefined
   }
-  return undefined
+  // Follows the cache, so a refreshed search that now has the title in the library shows here.
+  return React.useSyncExternalStore(
+    (onChange) => queryClient.getQueryCache().subscribe(onChange),
+    findCached,
+  )
 }

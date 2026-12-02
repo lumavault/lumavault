@@ -1,0 +1,131 @@
+import * as React from 'react'
+import { create, type MessageInitShape } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
+import {
+  CinemaSourcesService,
+  RequestStatus,
+  RequestTargetSchema,
+  SourceTargetSchema,
+  type SourceTarget,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@lumavault/ui/rpc'
+import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
+import { useRefreshCatalogResults } from '#/components/sources/discover'
+import { toast } from 'sonner'
+
+export function movieTarget(tmdbMovieId: number): SourceTarget {
+  return create(SourceTargetSchema, {
+    target: { case: 'tmdbMovieId', value: tmdbMovieId },
+  })
+}
+
+export function episodeTarget(
+  tmdbSeriesId: number,
+  seasonNumber: number,
+  episodeNumber: number,
+): SourceTarget {
+  return create(SourceTargetSchema, {
+    target: {
+      case: 'episode',
+      value: { tmdbSeriesId, seasonNumber, episodeNumber },
+    },
+  })
+}
+
+function targetKey(target: SourceTarget | undefined): string {
+  switch (target?.target.case) {
+    case 'tmdbMovieId':
+      return `movie:${target.target.value}`
+    case 'episode': {
+      const { tmdbSeriesId, seasonNumber, episodeNumber } = target.target.value
+      return `episode:${tmdbSeriesId}:${seasonNumber}:${episodeNumber}`
+    }
+    default:
+      return ''
+  }
+}
+
+function isActive(status: RequestStatus): boolean {
+  return (
+    status === RequestStatus.REQUESTED || status === RequestStatus.PREPARING
+  )
+}
+
+export interface RequestStatuses {
+  // Undefined while the first answer loads or after it failed.
+  statusOf: (target: SourceTarget) => RequestStatus | undefined
+  anyReady: boolean
+}
+
+// Loads the status of each target, and keeps refreshing while any of them is on its way.
+export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
+  const query = useQuery(
+    CinemaSourcesService.method.getRequestStatuses,
+    { targets },
+    {
+      enabled: targets.length > 0,
+      refetchInterval: (current) =>
+        current.state.data?.titles.some((title) => isActive(title.status))
+          ? REQUEST_STATUS_REFRESH_MS
+          : false,
+    },
+  )
+  const byKey = new Map(
+    (query.data?.titles ?? []).map((title) => [
+      targetKey(title.target),
+      title.status,
+    ]),
+  )
+  return {
+    statusOf: (target) => byKey.get(targetKey(target)),
+    anyReady: [...byKey.values()].includes(RequestStatus.READY),
+  }
+}
+
+// Requests a movie, an episode, or a season, then reloads the statuses on the page.
+export function useRequestTitle() {
+  const queryClient = useQueryClient()
+  const refreshCatalogResults = useRefreshCatalogResults()
+  const mutation = useMutation(CinemaSourcesService.method.requestTitle, {
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaSourcesService.method.getRequestStatuses,
+          cardinality: 'finite',
+        }),
+      }),
+    onError: (error) => {
+      // The title reached the library meanwhile, so reload it to open its library page.
+      if (ConnectError.from(error).code === Code.AlreadyExists) {
+        void refreshCatalogResults()
+        return
+      }
+      toast.error("Couldn't request this title.")
+    },
+  })
+
+  return {
+    request: (
+      target: NonNullable<
+        MessageInitShape<typeof RequestTargetSchema>['target']
+      >,
+    ) => mutation.mutate({ target: { target } }),
+    isPending: mutation.isPending,
+  }
+}
+
+// Once something on the page is Ready, its title is in the library: reload the cached searches
+// so the page can open it as a library title.
+export function useRefreshWhenReady(anyReady: boolean) {
+  const refreshCatalogResults = useRefreshCatalogResults()
+  React.useEffect(() => {
+    if (anyReady) {
+      void refreshCatalogResults()
+    }
+  }, [anyReady, refreshCatalogResults])
+}
