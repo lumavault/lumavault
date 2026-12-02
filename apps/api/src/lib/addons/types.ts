@@ -29,9 +29,16 @@ export interface AddonManifest {
   streamKinds: AddonMediaKind[]
 }
 
+/** What to ask for. The title is the movie or series name, used to check each stream. */
 export type AddonStreamTarget =
-  | { kind: 'movie'; imdbId: string }
-  | { kind: 'series'; imdbId: string; season: number; episode: number }
+  | { kind: 'movie'; imdbId: string; title: string }
+  | {
+      kind: 'series'
+      imdbId: string
+      title: string
+      season: number
+      episode: number
+    }
 
 export type AddonCandidateSource =
   | { kind: 'url'; url: string }
@@ -42,7 +49,28 @@ export type AddonCandidateSource =
       trackers: string[]
     }
 
-export type AddonResolution = '2160p' | '1080p' | '720p' | '480p'
+export type AddonResolution =
+  | '4320p'
+  | '2160p'
+  | '1440p'
+  | '1080p'
+  | '720p'
+  | '576p'
+  | '540p'
+  | '480p'
+  | '400p'
+  | '360p'
+/** Where a release came from. Cam, TeleSync, TeleCine, and screener are pre-release copies. */
+export type AddonReleaseType =
+  | 'cam'
+  | 'telesync'
+  | 'telecine'
+  | 'screener'
+  | 'remux'
+  | 'bluray'
+  | 'web'
+  | 'hdtv'
+  | 'dvd'
 export type AddonVideoCodec = 'av1' | 'hevc' | 'h264'
 export type AddonHdr = 'dolby_vision' | 'hdr10plus' | 'hdr10' | 'hdr'
 
@@ -52,7 +80,18 @@ export interface AddonCandidate {
   /** Raw stream name and title text from the add-on, for the Portal. */
   label: string
   filename: string | null
+  /** Always null for pre-release copies, whatever the name claims. */
   resolution: AddonResolution | null
+  releaseType: AddonReleaseType | null
+  /** Upscaled from a lower resolution, so the resolution overstates the real detail. */
+  upscaled: boolean
+  is3d: boolean
+  /** Spoken languages as ISO 639-1 codes, from flags and language words. */
+  languages: string[]
+  /** Marked Multi Audio or Dual Audio, with more audio tracks than the flags may show. */
+  multiAudio: boolean
+  /** Whether the stream names the requested title. False for another film in a pack. */
+  titleMatch: boolean
   videoCodec: AddonVideoCodec | null
   hdr: AddonHdr | null
   sizeBytes: number | null

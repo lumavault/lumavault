@@ -186,6 +186,7 @@ describe('getStreams', () => {
       {
         kind: 'movie',
         imdbId: 'tt0133093',
+        title: 'The Matrix',
       },
     )
     expect(candidates).toEqual([
@@ -200,6 +201,12 @@ describe('getStreams', () => {
           'Fake\n4k HDR\nThe.Matrix.1999.2160p.UHD.BluRay.x265.DV\n👤 42 💾 18.5 GB',
         filename: null,
         resolution: '2160p',
+        releaseType: 'bluray',
+        upscaled: false,
+        is3d: false,
+        languages: [],
+        multiAudio: false,
+        titleMatch: true,
         videoCodec: 'hevc',
         hdr: 'dolby_vision',
         sizeBytes: Math.round(18.5 * 1024 ** 3),
@@ -210,6 +217,12 @@ describe('getStreams', () => {
         label: 'Fake Direct\nThe Matrix 1080p WEB',
         filename: 'matrix.mp4',
         resolution: '1080p',
+        releaseType: 'web',
+        upscaled: false,
+        is3d: false,
+        languages: [],
+        multiAudio: false,
+        titleMatch: true,
         videoCodec: null,
         hdr: null,
         sizeBytes: 2_000_000_000,
@@ -237,6 +250,7 @@ describe('getStreams', () => {
       {
         kind: 'series',
         imdbId: 'tt0903747',
+        title: 'Breaking Bad',
         season: 1,
         episode: 2,
       },
@@ -253,6 +267,12 @@ describe('getStreams', () => {
           'Fake 720p\nBreaking.Bad.S01E02.720p.HDTV.x264 seeders: 7 350 MB',
         filename: null,
         resolution: '720p',
+        releaseType: 'hdtv',
+        upscaled: false,
+        is3d: false,
+        languages: [],
+        multiAudio: false,
+        titleMatch: true,
         videoCodec: 'h264',
         hdr: null,
         sizeBytes: 350 * 1024 ** 2,
@@ -261,16 +281,60 @@ describe('getStreams', () => {
     ])
   })
 
+  it('never reads a cam copy as HD and flags another film from a pack', async () => {
+    handler = (_path, res) => {
+      sendJson(res, 200, {
+        streams: [
+          {
+            name: 'Torrentio\nCAM',
+            title:
+              'Gladiator.II.2024.1080p.HDCAM.x264-SUNSCREEN\n👤 310 💾 2.4 GB ⚙️ 1337x\n🇬🇧',
+            infoHash: '1111111111111111111111111111111111111111',
+          },
+          {
+            name: 'Torrentio\n1080p',
+            title:
+              'Gladiator Collection 2000-2024 1080p BluRay\nGladiator.2000.EXTENDED.1080p.BluRay.x264.mkv\n👤 25 💾 3.2 GB',
+            infoHash: '2222222222222222222222222222222222222222',
+            fileIdx: 0,
+            behaviorHints: {
+              filename: 'Gladiator.2000.EXTENDED.1080p.BluRay.x264.mkv',
+            },
+          },
+        ],
+      })
+    }
+
+    const candidates = await client().getStreams(
+      `${origin}/cfg/manifest.json`,
+      { kind: 'movie', imdbId: 'tt9218128', title: 'Gladiator II' },
+    )
+    expect(candidates).toMatchObject([
+      {
+        resolution: null,
+        releaseType: 'cam',
+        languages: ['en'],
+        titleMatch: true,
+      },
+      { resolution: '1080p', releaseType: 'bluray', titleMatch: false },
+    ])
+  })
+
   it('refuses a bad IMDb ID or episode without calling the add-on', async () => {
     const url = `${origin}/cfg/manifest.json`
     await expectAddonError(
-      client().getStreams(url, { kind: 'movie', imdbId: '../tt1' }),
+      client().getStreams(url, {
+        kind: 'movie',
+        imdbId: '../tt1',
+        title: 'X',
+      }),
       'invalid',
     )
     await expectAddonError(
       client().getStreams(url, {
         kind: 'series',
         imdbId: 'tt1',
+        title: 'X',
         season: 1,
         episode: 0,
       }),

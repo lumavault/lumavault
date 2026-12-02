@@ -25,7 +25,7 @@ export interface SourceStreams {
 
 /**
  * Asks every enabled source in parallel and records each one's health. A slow or broken
- * source counts as offering nothing. A title without an IMDb ID asks no source.
+ * source counts as offering nothing. A title without an IMDb ID or a TMDB entry asks no source.
  */
 export async function fetchSourceStreams(
   ctx: ModuleContext,
@@ -41,24 +41,34 @@ export async function fetchSourceStreams(
   )
 }
 
+// Looks up the IMDb ID add-ons need and the TMDB name used to check each stream's title.
 async function toStreamTarget(
   ctx: ModuleContext,
   target: CatalogMatchTarget,
 ): Promise<AddonStreamTarget | null> {
   const tmdb = ctx.tmdb ?? createTmdbClient({ apiKey: ctx.config.tmdbApiKey })
   if (target.kind === 'movie') {
-    const imdbId = await withCatalogErrors(() =>
-      tmdb.getMovieImdbId(target.tmdbMovieId),
+    const [imdbId, movie] = await withCatalogErrors(() =>
+      Promise.all([
+        tmdb.getMovieImdbId(target.tmdbMovieId),
+        tmdb.getMovie(target.tmdbMovieId),
+      ]),
     )
-    return imdbId ? { kind: 'movie', imdbId } : null
+    return imdbId && movie
+      ? { kind: 'movie', imdbId, title: movie.title }
+      : null
   }
-  const imdbId = await withCatalogErrors(() =>
-    tmdb.getSeriesImdbId(target.tmdbSeriesId),
+  const [imdbId, series] = await withCatalogErrors(() =>
+    Promise.all([
+      tmdb.getSeriesImdbId(target.tmdbSeriesId),
+      tmdb.getSeries(target.tmdbSeriesId),
+    ]),
   )
-  return imdbId
+  return imdbId && series
     ? {
         kind: 'series',
         imdbId,
+        title: series.title,
         season: target.seasonNumber,
         episode: target.episodeNumber,
       }
