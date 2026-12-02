@@ -359,4 +359,58 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     ).toBeInTheDocument()
     expect(uploadMock).toHaveBeenCalledTimes(2)
   })
+
+  it('opens the upload dialog from the uploading toast Manage action without scrolling to top', async () => {
+    let finishUpload: (value: { id: string }) => void = () => undefined
+    uploadMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = resolve
+        }),
+    )
+    const scrollToSpy = vi
+      .spyOn(window, 'scrollTo')
+      .mockImplementation(() => undefined)
+    try {
+      renderCinema()
+      const dialog = await openUploadDialog()
+
+      pickFiles([video('Movie.MP4')])
+      expect(await screen.findByText('Uploading Movie.MP4')).toBeInTheDocument()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', {
+            name: 'Upload to the Cinema library',
+          }),
+        ).not.toBeInTheDocument(),
+      )
+
+      scrollToSpy.mockClear()
+      const uploadingToast = screen
+        .getByText('Uploading Movie.MP4')
+        .closest('[data-sonner-toast]')
+      expect(uploadingToast).not.toBeNull()
+      fireEvent.click(
+        within(uploadingToast as HTMLElement).getByRole('button', {
+          name: 'Manage',
+        }),
+      )
+
+      expect(
+        await screen.findByRole('dialog', {
+          name: 'Upload to the Cinema library',
+        }),
+      ).toBeInTheDocument()
+      expect(scrollToSpy).not.toHaveBeenCalled()
+
+      finishUpload({ id: 'obj-new' })
+      expect(
+        await screen.findByText('Movie.MP4 was added to the library.'),
+      ).toBeInTheDocument()
+    } finally {
+      scrollToSpy.mockRestore()
+    }
+  })
 })

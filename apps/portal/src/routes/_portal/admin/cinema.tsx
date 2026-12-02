@@ -77,13 +77,18 @@ function AdminCinemaPage() {
         void router.navigate({
           to: '/admin/cinema',
           search: { uploads: true },
+          resetScroll: false,
         }),
     }),
     [transport, queryClient, router],
   )
 
   function setDialogOpen(open: boolean) {
-    void navigate({ search: open ? { uploads: true } : {}, replace: true })
+    void navigate({
+      search: open ? { uploads: true } : {},
+      replace: true,
+      resetScroll: false,
+    })
   }
 
   return (
