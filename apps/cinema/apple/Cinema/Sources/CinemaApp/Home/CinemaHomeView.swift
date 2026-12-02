@@ -6,6 +6,7 @@ public struct CinemaHomeView: View {
     public let router: CinemaRouter
 
     @State private var viewModel: CinemaHomeViewModel
+    @State private var isScrolledPastHero = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     public init(client: any CinemaLibraryClient, router: CinemaRouter) {
@@ -114,8 +115,26 @@ public struct CinemaHomeView: View {
                         }
                         .frame(width: fullWidth, alignment: .leading)
                         .padding(.bottom, 36)
+                        .background(
+                            GeometryReader { contentProxy in
+                                Color.clear.preference(
+                                    key: HomeScrollOffsetKey.self,
+                                    value: -contentProxy.frame(in: .named("cinemaHomeScroll")).minY
+                                )
+                            }
+                        )
                     }
+                    .coordinateSpace(name: "cinemaHomeScroll")
                     .ignoresSafeArea(edges: [.top, .horizontal])
+                    .onPreferenceChange(HomeScrollOffsetKey.self) { offset in
+                        let threshold = max(computedHeroHeight - safeTop - 140, 80)
+                        let scrolled = content.heroes.isEmpty || offset > threshold
+                        if scrolled != isScrolledPastHero {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isScrolledPastHero = scrolled
+                            }
+                        }
+                    }
                     .refreshable {
                         await viewModel.refresh()
                     }
@@ -125,13 +144,36 @@ public struct CinemaHomeView: View {
         .navigationTitle("Cinema")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("Cinema")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(CinemaTheme.foreground)
+                    .opacity(shouldShowNavBar ? 1 : 0)
+            }
+        }
+        .toolbarBackground(
+            shouldShowNavBar ? .visible : .hidden,
+            for: .navigationBar
+        )
+        .toolbarBackground(CinemaTheme.background.opacity(0.92), for: .navigationBar)
         #endif
         .task {
             await viewModel.loadIfNeeded()
         }
         .onChange(of: router.playbackRevision) { _, _ in
             Task { await viewModel.refresh() }
+        }
+    }
+
+    private var shouldShowNavBar: Bool {
+        switch viewModel.state {
+        case .loading:
+            return false
+        case .loaded(let content) where !content.heroes.isEmpty:
+            return isScrolledPastHero
+        case .empty, .error, .loaded:
+            return true
         }
     }
 
@@ -262,18 +304,18 @@ private struct HeroSlideCardView: View {
             )
             .frame(width: width, height: height)
 
-            // Top scrim keeps the navigation title readable over bright backdrops.
+            // Subtle top scrim keeps status bar icons readable while letting the hero show through.
             VStack(spacing: 0) {
                 LinearGradient(
                     colors: [
-                        CinemaTheme.background.opacity(0.72),
-                        CinemaTheme.background.opacity(0.28),
+                        CinemaTheme.background.opacity(0.45),
+                        CinemaTheme.background.opacity(0.14),
                         .clear,
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: max(safeTop + 72, 120))
+                .frame(height: max(safeTop + 44, 90))
                 Spacer(minLength: 0)
             }
             .frame(width: width, height: height)
@@ -524,6 +566,14 @@ private struct HomeSkeletonView: View {
         }
         .ignoresSafeArea(edges: .top)
         .redacted(reason: .placeholder)
+    }
+}
+
+private struct HomeScrollOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 
