@@ -1,12 +1,19 @@
+import AVKit
 import CinemaCore
+import LumaVaultSDK
 import SwiftUI
 
-// Feature stub replaced in M4.7 (LUM-174).
 public struct CinemaPlayerView: View {
     public let target: PlaybackTarget
     public let client: any CinemaLibraryClient
     public let coordinator: CinemaPlayerCoordinator
     public let onDismiss: () -> Void
+
+    @State private var sessionModel: CinemaPlayerSessionModel
+    #if os(iOS)
+    @State private var host: AVPlayerHostController?
+    #endif
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(
         target: PlaybackTarget,
@@ -18,13 +25,294 @@ public struct CinemaPlayerView: View {
         self.client = client
         self.coordinator = coordinator
         self.onDismiss = onDismiss
+
+        #if os(iOS)
+        if let existing = coordinator.retainedPlaybackObject as? AVPlayerHostController,
+           existing.model.target == target {
+            _sessionModel = State(initialValue: existing.model)
+            _host = State(initialValue: existing)
+        } else {
+            let previous = coordinator.retainedPlaybackObject as? AVPlayerHostController
+            let model = CinemaPlayerSessionModel(target: target, client: client)
+            let created = AVPlayerHostController(model: model, coordinator: coordinator)
+            coordinator.retainedPlaybackObject = created
+            _sessionModel = State(initialValue: model)
+            _host = State(initialValue: created)
+            if let previous {
+                Task { @MainActor in
+                    await previous.teardown()
+                }
+            }
+        }
+        #else
+        _sessionModel = State(initialValue: CinemaPlayerSessionModel(target: target, client: client))
+        #endif
     }
 
     public var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            switch sessionModel.state {
+            case .loading:
+                loadingOverlay
+
+            case .ready(let stream), .recovering(let stream):
+                activePlayerLayer(stream: stream, recovering: isRecovering)
+
+            case .failed(let failure):
+                failureOverlay(failure)
+            }
+        }
+        .preferredColorScheme(.dark)
+        #if os(iOS)
+        .statusBarHidden(true)
+        #endif
+        .onAppear {
+            coordinator.completePendingPictureInPictureRestoreIfNeeded()
+        }
+        .onDisappear {
+            // When dismissed by Apple's built-in close button or swipe down (not Picture-in-Picture),
+            // flush progress and tear down the player cleanly.
+            if !coordinator.isPictureInPictureActive {
+                Task {
+                    #if os(iOS)
+                    await host?.teardown()
+                    #else
+                    await sessionModel.handleDismiss()
+                    #endif
+                    onDismiss()
+                }
+            }
+        }
+        .task {
+            if case .loading = sessionModel.state {
+                await sessionModel.load()
+            }
+            #if os(iOS)
+            if let stream = sessionModel.currentStream {
+                host?.applyStreamIfNeeded(stream)
+            }
+            #endif
+        }
+        .onChange(of: sessionModel.currentStream) { _, stream in
+            #if os(iOS)
+            if let stream {
+                host?.applyStreamIfNeeded(stream)
+            }
+            #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                Task { await sessionModel.handleEnterBackground() }
+            }
+        }
+    }
+
+    private var isRecovering: Bool {
+        if case .recovering = sessionModel.state {
+            return true
+        }
+        return false
+    }
+
+    @ViewBuilder
+    private func activePlayerLayer(stream: ActivePlaybackStream, recovering: Bool) -> some View {
+        ZStack {
+            #if os(iOS)
+            if let host {
+                AVPlayerControllerRepresentable(controller: host.controller)
+                    .ignoresSafeArea()
+            }
+            #else
+            VideoPlayer(player: AVPlayer(url: stream.url))
+                .ignoresSafeArea()
+            #endif
+
+            if recovering {
+                ProgressView("Refreshing stream...")
+                    .padding(16)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+        }
+        // Rely on AVPlayerViewController's native close button instead of duplicating one.
+        // Only the Next Episode prompt sits above the player, strictly within its own bounds.
+        .overlay(alignment: .bottomTrailing) {
+            if let prompt = sessionModel.nextEpisodePrompt {
+                NextEpisodeOverlayCard(
+                    episode: prompt.episode,
+                    secondsRemaining: prompt.secondsRemaining,
+                    onPlayNow: {
+                        Task { await sessionModel.playNextEpisode() }
+                    },
+                    onDismiss: {
+                        sessionModel.dismissNextEpisodePrompt()
+                    }
+                )
+                .padding(.trailing, 20)
+                .padding(.bottom, 72)
+            }
+        }
+    }
+
+    private var loadingOverlay: some View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
-            Button("Close", action: onDismiss)
-                .padding()
+            ProgressView()
+                .tint(CinemaTheme.accent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button(action: closePlayer) {
+                Image(systemName: "xmark")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.black.opacity(0.55), in: Circle())
+            }
+            .padding(.top, 16)
+            .padding(.leading, 16)
+            .accessibilityLabel("Close player")
         }
+    }
+
+    private func failureOverlay(_ failure: PlayerFailureKind) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: failureIcon(failure))
+                .font(.system(size: 42))
+                .foregroundStyle(CinemaTheme.accent)
+
+            Text(failureTitle(failure))
+                .font(.title3.weight(.bold))
+                .foregroundStyle(CinemaTheme.foreground)
+                .multilineTextAlignment(.center)
+
+            if let subtitle = failureSubtitle(failure) {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(CinemaTheme.mutedForeground)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 340)
+            }
+
+            HStack(spacing: 12) {
+                if case .network = failure {
+                    Button("Try again") {
+                        Task { await sessionModel.retry() }
+                    }
+                    .buttonStyle(CinemaPrimaryButtonStyle())
+                }
+
+                Button("Close", action: closePlayer)
+                    .buttonStyle(CinemaSecondaryButtonStyle())
+            }
+            .padding(.top, 4)
+        }
+        .padding(24)
+    }
+
+    private func closePlayer() {
+        Task {
+            #if os(iOS)
+            await host?.teardown()
+            #else
+            await sessionModel.handleDismiss()
+            #endif
+            onDismiss()
+        }
+    }
+
+    private func failureIcon(_ failure: PlayerFailureKind) -> String {
+        switch failure {
+        case .noPlayableSource:
+            return "film"
+        case .unsupportedFormat:
+            return "exclamationmark.triangle"
+        case .network:
+            return "wifi.exclamationmark"
+        }
+    }
+
+    private func failureTitle(_ failure: PlayerFailureKind) -> String {
+        switch failure {
+        case .noPlayableSource:
+            return "This title is not available to play yet."
+        case .unsupportedFormat:
+            return "This device cannot play this video format."
+        case .network:
+            return "Something went wrong playing this title."
+        }
+    }
+
+    private func failureSubtitle(_ failure: PlayerFailureKind) -> String? {
+        switch failure {
+        case .noPlayableSource:
+            return nil
+        case .unsupportedFormat:
+            return "The video or audio codec in this file is not supported by AVPlayer on this device."
+        case .network(let message):
+            return message
+        }
+    }
+}
+
+private struct NextEpisodeOverlayCard: View {
+    let episode: Lumavault_Cinema_V1_Episode
+    let secondsRemaining: Int
+    let onPlayNow: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Next Episode in \(secondsRemaining)s")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(CinemaTheme.accent)
+                Spacer()
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(CinemaTheme.mutedForeground)
+                        .frame(width: 24, height: 24)
+                }
+                .accessibilityLabel("Dismiss next episode")
+            }
+
+            HStack(spacing: 12) {
+                SignedArtView(
+                    urlString: episode.stillURL,
+                    title: CinemaFormatting.episodeCode(
+                        season: episode.seasonNumber,
+                        episode: episode.episodeNumber
+                    ),
+                    aspectRatio: 16 / 9
+                )
+                .frame(width: 96, height: 54)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CinemaTheme.mutedForeground)
+                    Text(episode.title.isEmpty ? "Episode \(episode.episodeNumber)" : episode.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(CinemaTheme.foreground)
+                        .lineLimit(2)
+                }
+            }
+
+            Button(action: onPlayNow) {
+                Label("Play Next", systemImage: "play.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(CinemaPrimaryButtonStyle())
+        }
+        .padding(14)
+        .frame(maxWidth: 310)
+        .background(CinemaTheme.card.opacity(0.95), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(CinemaTheme.border, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
     }
 }
