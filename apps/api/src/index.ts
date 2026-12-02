@@ -6,6 +6,7 @@ import { migrateAll } from '#/db/migrate.js'
 import * as authTables from '#/db/schemas/auth.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
+import { createAddonClient } from '#/lib/addons/index.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
 import { createApp } from '#/server/app.js'
@@ -56,6 +57,7 @@ const ctx: ModuleContext = {
   email,
   gateway,
   tmdb,
+  addons: createAddonClient(),
   apps: appDataHooks(modules),
 }
 const app = createApp(ctx, modules)

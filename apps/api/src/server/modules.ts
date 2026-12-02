@@ -7,6 +7,7 @@ import { MODULE_DIRS } from '#/constants.js'
 import type { Db } from '#/db/index.js'
 import type { EmailService } from '#/email/emails.js'
 import type { AppDataHooks } from '#/iam/app-data.js'
+import type { AddonClient } from '#/lib/addons/index.js'
 import type { StorageGateway } from '#/lib/storage-gateway.js'
 import type { TmdbClient } from '#/lib/tmdb/index.js'
 import type { Hono } from 'hono'
@@ -15,7 +16,7 @@ import { listSourceFiles } from './source-files.js'
 
 /**
  * What every module gets: config, the database, Better Auth, email, the Storage Gateway,
- * optional TMDB client, and the data hooks of every media app module.
+ * optional TMDB client, the source add-on client, and the data hooks of every media app module.
  */
 export interface ModuleContext {
   config: Config
@@ -24,6 +25,7 @@ export interface ModuleContext {
   email: EmailService
   gateway: StorageGateway
   tmdb?: TmdbClient
+  addons: AddonClient
   apps: AppDataHooks[]
 }
 
