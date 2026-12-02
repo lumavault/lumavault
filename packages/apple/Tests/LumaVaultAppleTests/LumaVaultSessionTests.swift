@@ -124,6 +124,89 @@ struct LumaVaultSessionTests {
         #expect(viewer.hasAccess(to: .photos) == false)
     }
 
+    @Test @MainActor func startsDeviceCodePairingWithoutBrowserAndPollsUntilApproved() async throws {
+        let store = InMemorySessionStore()
+        let presenter = FakeWebAuthPresenter()
+        let pollAttempts = LockedCounter()
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            switch request.url?.path {
+            case "/api/rpc/lumavault.iam.v1.IamService/GetSetupStatus":
+                var res = Lumavault_Iam_V1_GetSetupStatusResponse()
+                res.needsSetup = false
+                res.portalURL = "https://portal.example.com"
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/StartPairing":
+                var res = Lumavault_Iam_V1_StartPairingResponse()
+                res.pairingID = "pair-tv-1"
+                res.code = "TV78XY"
+                res.deviceSecret = "tv-secret"
+                res.expiresAt = Google_Protobuf_Timestamp(date: Date().addingTimeInterval(600))
+                res.pollIntervalSeconds = 3
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/PollPairing":
+                let attempt = pollAttempts.increment()
+                var res = Lumavault_Iam_V1_PollPairingResponse()
+                if attempt == 1 {
+                    res.status = .pending
+                } else {
+                    res.status = .approved
+                    res.sessionToken = "tv-bearer-tok"
+                }
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/GetViewer":
+                var res = Lumavault_Iam_V1_GetViewerResponse()
+                res.user.id = "u-tv"
+                res.user.email = "tv@example.com"
+                res.household.id = "h-1"
+                res.household.name = "Living Room"
+                res.household.allowance.enabledApps = [.cinema]
+                res.role = .member
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            default:
+                return StubResponse(status: 404)
+            }
+        }
+        defer { stub.cleanup() }
+
+        let suite = "com.lumavault.tests.tvpair.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: store,
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: presenter
+        )
+
+        await session.connect(serverAddress: "example.com")
+        await session.startDevicePairing(deviceName: "Living Room Apple TV")
+
+        #expect(presenter.startedURLs.isEmpty)
+        #expect(session.pendingPairingPollInterval == 3)
+        if case .signingIn(_, let code) = session.state {
+            #expect(code == "TV78XY")
+        } else {
+            Issue.record("Expected signingIn state after startDevicePairing")
+        }
+
+        await session.pollPendingPairing()
+        if case .signingIn(_, let code) = session.state {
+            #expect(code == "TV78XY")
+        } else {
+            Issue.record("Expected pending poll to stay in signingIn state")
+        }
+
+        await session.pollPendingPairing()
+        #expect(try store.loadSession()?.sessionToken == "tv-bearer-tok")
+        #expect(session.currentViewer?.user.email == "tv@example.com")
+    }
+
     @Test @MainActor func magicLinkDeepLinkCancelsAuthSheetAndCompletesPersistedPairing() async throws {
         let pending = PendingPairing(
             pairingID: "pair-magic",

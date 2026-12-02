@@ -51,7 +51,11 @@ public struct CinemaSeriesDetailView: View {
                     let safeLeading = proxy.safeAreaInsets.leading
                     let safeTrailing = proxy.safeAreaInsets.trailing
                     let fullWidth = proxy.size.width + safeLeading + safeTrailing
+                    #if os(tvOS)
+                    let horizontalPadding: CGFloat = 60
+                    #else
                     let horizontalPadding: CGFloat = isRegularWidth ? 32 : 20
+                    #endif
 
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 24) {
@@ -80,9 +84,11 @@ public struct CinemaSeriesDetailView: View {
                                             "\(next.isResume ? "Resume" : "Play") \(code)",
                                             systemImage: "play.fill"
                                         )
+                                        #if !os(tvOS)
                                         .frame(maxWidth: isRegularWidth ? nil : .infinity)
+                                        #endif
                                     }
-                                    .buttonStyle(CinemaPrimaryButtonStyle())
+                                    .cinemaPrimaryButton()
                                 }
 
                                 if !series.overview.isEmpty {
@@ -103,6 +109,7 @@ public struct CinemaSeriesDetailView: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         seasonHeader(seasons: series.seasons, activeSeason: season)
 
+                                        #if !os(tvOS)
                                         LazyVStack(spacing: 0) {
                                             ForEach(Array(season.episodes.enumerated()), id: \.element.id) { index, episode in
                                                 EpisodeRow(
@@ -121,19 +128,48 @@ public struct CinemaSeriesDetailView: View {
                                                 }
                                             }
                                         }
+                                        #endif
                                     }
                                 }
                             }
                             .padding(.leading, safeLeading + horizontalPadding)
                             .padding(.trailing, safeTrailing + horizontalPadding)
+                            #if !os(tvOS)
                             .padding(.bottom, 40)
+                            #endif
+
+                            #if os(tvOS)
+                            if let season = viewModel.activeSeason {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    LazyHStack(alignment: .top, spacing: 44) {
+                                        ForEach(season.episodes, id: \.id) { episode in
+                                            TVEpisodeCard(
+                                                episode: episode,
+                                                isUpdatingWatched: viewModel.updatingEpisodeIDs.contains(episode.id),
+                                                onPlay: { router.play(.episode(id: episode.id)) },
+                                                onToggleWatched: {
+                                                    Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
+                                                }
+                                            )
+                                        }
+                                    }
+                                    .padding(.vertical, 24)
+                                }
+                                .scrollClipDisabled()
+                                .contentMargins(.leading, safeLeading + horizontalPadding, for: .scrollContent)
+                                .contentMargins(.trailing, safeTrailing + horizontalPadding, for: .scrollContent)
+                                .padding(.bottom, 60)
+                            }
+                            #endif
                         }
                         .frame(width: fullWidth, alignment: .leading)
                     }
                     .ignoresSafeArea(edges: [.top, .horizontal])
+                    #if !os(tvOS)
                     .refreshable {
                         await viewModel.refresh()
                     }
+                    #endif
                 }
             }
         }
@@ -156,6 +192,25 @@ public struct CinemaSeriesDetailView: View {
     ) -> some View {
         HStack {
             if seasons.count > 1 {
+                #if os(tvOS)
+                Menu {
+                    ForEach(seasons, id: \.seasonNumber) { candidate in
+                        Button {
+                            viewModel.selectSeason(candidate.seasonNumber)
+                        } label: {
+                            if candidate.seasonNumber == activeSeason.seasonNumber {
+                                Label(SeriesOrdering.seasonLabel(candidate.seasonNumber), systemImage: "checkmark")
+                            } else {
+                                Text(SeriesOrdering.seasonLabel(candidate.seasonNumber))
+                            }
+                        }
+                    }
+                } label: {
+                    Label(SeriesOrdering.seasonLabel(activeSeason.seasonNumber), systemImage: "chevron.up.chevron.down")
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+                #else
                 Menu {
                     ForEach(seasons, id: \.seasonNumber) { candidate in
                         Button {
@@ -185,6 +240,7 @@ public struct CinemaSeriesDetailView: View {
                             .stroke(CinemaTheme.border, lineWidth: 1)
                     )
                 }
+                #endif
             } else {
                 Text(SeriesOrdering.seasonLabel(activeSeason.seasonNumber))
                     .font(.title3.weight(.bold))
@@ -196,10 +252,129 @@ public struct CinemaSeriesDetailView: View {
     }
 
     private var isRegularWidth: Bool {
-        sizeClass == .regular
+        #if os(tvOS)
+        return true
+        #else
+        return sizeClass == .regular
+        #endif
     }
 }
 
+#if os(tvOS)
+private struct TVEpisodeCard: View {
+    let episode: Lumavault_Cinema_V1_Episode
+    let isUpdatingWatched: Bool
+    let onPlay: () -> Void
+    let onToggleWatched: () -> Void
+
+    private let stillWidth: CGFloat = 440
+    private var stillHeight: CGFloat { stillWidth * 9 / 16 }
+
+    private var progress: Lumavault_Cinema_V1_WatchProgress? {
+        episode.hasProgress ? episode.progress : nil
+    }
+
+    private var isWatched: Bool {
+        progress?.finished == true
+    }
+
+    private var isResumable: Bool {
+        CinemaFormatting.canResume(progress)
+    }
+
+    private var progressFraction: Double {
+        CinemaFormatting.progressFraction(for: progress)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button(action: onPlay) {
+                ZStack(alignment: .bottomLeading) {
+                    SignedArtView(
+                        urlString: episode.stillURL,
+                        title: CinemaFormatting.episodeCode(
+                            season: episode.seasonNumber,
+                            episode: episode.episodeNumber
+                        ),
+                        aspectRatio: 16 / 9
+                    )
+                    .frame(width: stillWidth, height: stillHeight)
+
+                    if progressFraction > 0 && !isWatched {
+                        LinearGradient(
+                            colors: [.clear, Color.black.opacity(0.72)],
+                            startPoint: .center,
+                            endPoint: .bottom
+                        )
+                        WatchProgressBar(fraction: progressFraction)
+                            .padding(14)
+                    }
+
+                    if isWatched {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(CinemaTheme.accent)
+                                    .padding(6)
+                                    .background(.ultraThinMaterial, in: Circle())
+                            }
+                            Spacer()
+                        }
+                        .padding(12)
+                    }
+                }
+                .frame(width: stillWidth, height: stillHeight)
+            }
+            .buttonStyle(.card)
+            .contextMenu {
+                Button(action: onPlay) {
+                    Label(isResumable ? "Resume" : "Play", systemImage: "play.fill")
+                }
+
+                Button(action: onToggleWatched) {
+                    Label(
+                        isWatched ? "Mark as Unwatched" : "Mark as Watched",
+                        systemImage: isWatched ? "circle" : "checkmark.circle"
+                    )
+                }
+                .disabled(isUpdatingWatched)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("EPISODE \(episode.episodeNumber)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(CinemaTheme.mutedForeground)
+
+                Text(episode.title.isEmpty ? "Episode \(episode.episodeNumber)" : episode.title)
+                    .font(.headline)
+                    .foregroundStyle(CinemaTheme.foreground)
+                    .lineLimit(1)
+
+                let meta = [
+                    CinemaFormatting.runtime(minutes: episode.runtimeMinutes),
+                    episode.airDate,
+                ].filter { !$0.isEmpty }
+                if !meta.isEmpty {
+                    Text(meta.joined(separator: " • "))
+                        .font(.caption)
+                        .foregroundStyle(CinemaTheme.mutedForeground)
+                        .lineLimit(1)
+                }
+
+                if !episode.overview.isEmpty {
+                    Text(episode.overview)
+                        .font(.caption)
+                        .foregroundStyle(CinemaTheme.mutedForeground)
+                        .lineLimit(3)
+                }
+            }
+            .frame(width: stillWidth, alignment: .leading)
+        }
+    }
+}
+#else
 private struct EpisodeRow: View {
     let episode: Lumavault_Cinema_V1_Episode
     let isRegularWidth: Bool
@@ -350,3 +525,4 @@ private struct EpisodeRow: View {
         )
     }
 }
+#endif

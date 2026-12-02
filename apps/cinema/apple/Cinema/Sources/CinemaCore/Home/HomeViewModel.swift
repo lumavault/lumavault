@@ -47,6 +47,7 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
     public let artURL: String
     public let progressFraction: Double
     public let target: PlaybackTarget
+    public let detailRoute: CinemaDetailRoute?
 
     public init(
         id: String,
@@ -54,7 +55,8 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
         subtitle: String,
         artURL: String,
         progressFraction: Double,
-        target: PlaybackTarget
+        target: PlaybackTarget,
+        detailRoute: CinemaDetailRoute? = nil
     ) {
         self.id = id
         self.title = title
@@ -62,6 +64,7 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
         self.artURL = artURL
         self.progressFraction = progressFraction
         self.target = target
+        self.detailRoute = detailRoute
     }
 }
 
@@ -221,7 +224,8 @@ public final class CinemaHomeViewModel {
                     subtitle: subtitle,
                     artURL: artURL,
                     progressFraction: fraction,
-                    target: .movie(id: movie.id)
+                    target: .movie(id: movie.id),
+                    detailRoute: .movie(id: movie.id)
                 )
 
             case .episode(let cwEpisode):
@@ -243,7 +247,8 @@ public final class CinemaHomeViewModel {
                     subtitle: subtitle,
                     artURL: artURL,
                     progressFraction: fraction,
-                    target: .episode(id: episode.id)
+                    target: .episode(id: episode.id),
+                    detailRoute: cwEpisode.seriesID.isEmpty ? nil : .series(id: cwEpisode.seriesID)
                 )
 
             case nil:

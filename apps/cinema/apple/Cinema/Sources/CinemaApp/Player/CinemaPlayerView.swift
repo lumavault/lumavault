@@ -12,6 +12,8 @@ public struct CinemaPlayerView: View {
     @State private var sessionModel: CinemaPlayerSessionModel
     #if os(iOS)
     @State private var host: AVPlayerHostController?
+    #elseif os(tvOS)
+    @State private var tvHost: TVPlayerHostController?
     #endif
     @Environment(\.scenePhase) private var scenePhase
 
@@ -43,6 +45,12 @@ public struct CinemaPlayerView: View {
                 }
             }
         }
+        #elseif os(tvOS)
+        let model = CinemaPlayerSessionModel(target: target, client: client)
+        let created = TVPlayerHostController(model: model, coordinator: coordinator)
+        coordinator.retainedPlaybackObject = created
+        _sessionModel = State(initialValue: model)
+        _tvHost = State(initialValue: created)
         #else
         _sessionModel = State(initialValue: CinemaPlayerSessionModel(target: target, client: client))
         #endif
@@ -77,6 +85,8 @@ public struct CinemaPlayerView: View {
                 Task {
                     #if os(iOS)
                     await host?.teardown()
+                    #elseif os(tvOS)
+                    await tvHost?.teardown()
                     #else
                     await sessionModel.handleDismiss()
                     #endif
@@ -84,6 +94,11 @@ public struct CinemaPlayerView: View {
                 }
             }
         }
+        #if os(tvOS)
+        .onExitCommand {
+            closePlayer()
+        }
+        #endif
         .task {
             #if os(iOS)
             // Configure the audio session off the main thread in parallel with getPlayback so
@@ -113,12 +128,20 @@ public struct CinemaPlayerView: View {
             if let stream = sessionModel.currentStream {
                 ensureHost().applyStreamIfNeeded(stream)
             }
+            #elseif os(tvOS)
+            if let stream = sessionModel.currentStream {
+                tvHost?.applyStreamIfNeeded(stream)
+            }
             #endif
         }
         .onChange(of: sessionModel.currentStream) { _, stream in
             #if os(iOS)
             if let stream {
                 ensureHost().applyStreamIfNeeded(stream)
+            }
+            #elseif os(tvOS)
+            if let stream {
+                tvHost?.applyStreamIfNeeded(stream)
             }
             #endif
         }
@@ -142,6 +165,11 @@ public struct CinemaPlayerView: View {
             #if os(iOS)
             if let host {
                 AVPlayerControllerRepresentable(host: host)
+                    .ignoresSafeArea()
+            }
+            #elseif os(tvOS)
+            if let tvHost {
+                TVPlayerControllerRepresentable(controller: tvHost.controller)
                     .ignoresSafeArea()
             }
             #else
@@ -170,8 +198,13 @@ public struct CinemaPlayerView: View {
                         sessionModel.dismissNextEpisodePrompt()
                     }
                 )
+                #if os(tvOS)
+                .padding(.trailing, 60)
+                .padding(.bottom, 60)
+                #else
                 .padding(.trailing, 20)
                 .padding(.bottom, 72)
+                #endif
             }
         }
     }
@@ -182,6 +215,7 @@ public struct CinemaPlayerView: View {
             ProgressView()
                 .tint(CinemaTheme.accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if !os(tvOS)
             Button(action: closePlayer) {
                 Image(systemName: "xmark")
                     .font(.headline.weight(.semibold))
@@ -192,6 +226,7 @@ public struct CinemaPlayerView: View {
             .padding(.top, 16)
             .padding(.leading, 16)
             .accessibilityLabel("Close player")
+            #endif
         }
     }
 
@@ -214,16 +249,16 @@ public struct CinemaPlayerView: View {
                     .frame(maxWidth: 340)
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 16) {
                 if case .network = failure {
                     Button("Try again") {
                         Task { await sessionModel.retry() }
                     }
-                    .buttonStyle(CinemaPrimaryButtonStyle())
+                    .cinemaPrimaryButton()
                 }
 
                 Button("Close", action: closePlayer)
-                    .buttonStyle(CinemaSecondaryButtonStyle())
+                    .cinemaSecondaryButton()
             }
             .padding(.top, 4)
         }
@@ -246,6 +281,8 @@ public struct CinemaPlayerView: View {
         Task {
             #if os(iOS)
             await host?.teardown()
+            #elseif os(tvOS)
+            await tvHost?.teardown()
             #else
             await sessionModel.handleDismiss()
             #endif
@@ -300,6 +337,7 @@ private struct NextEpisodeOverlayCard: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(CinemaTheme.accent)
                 Spacer()
+                #if !os(tvOS)
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
@@ -307,6 +345,7 @@ private struct NextEpisodeOverlayCard: View {
                         .frame(width: 24, height: 24)
                 }
                 .accessibilityLabel("Dismiss next episode")
+                #endif
             }
 
             HStack(spacing: 12) {
@@ -332,14 +371,31 @@ private struct NextEpisodeOverlayCard: View {
                 }
             }
 
+            #if os(tvOS)
+            HStack(spacing: 16) {
+                Button(action: onPlayNow) {
+                    Label("Play Next", systemImage: "play.fill")
+                }
+                .cinemaPrimaryButton()
+
+                Button("Dismiss", action: onDismiss)
+                    .cinemaSecondaryButton()
+            }
+            #else
             Button(action: onPlayNow) {
                 Label("Play Next", systemImage: "play.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(CinemaPrimaryButtonStyle())
+            #endif
         }
+        #if os(tvOS)
+        .padding(24)
+        .frame(maxWidth: 460)
+        #else
         .padding(14)
         .frame(maxWidth: 310)
+        #endif
         .background(CinemaTheme.card.opacity(0.95), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)

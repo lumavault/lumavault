@@ -73,7 +73,8 @@ public struct CinemaHomeView: View {
                                     safeLeading: safeLeading,
                                     safeTrailing: safeTrailing,
                                     isRegularWidth: isRegularWidth,
-                                    onSelect: { router.play($0.target) }
+                                    onSelect: { router.play($0.target) },
+                                    onOpenDetails: handleRoute
                                 )
                             }
 
@@ -85,7 +86,8 @@ public struct CinemaHomeView: View {
                                     safeTrailing: safeTrailing,
                                     isRegularWidth: isRegularWidth,
                                     seeAllAction: nil,
-                                    onSelect: { handleRoute($0.route) }
+                                    onSelect: { handleRoute($0.route) },
+                                    onPlayMovie: { router.play(.movie(id: $0)) }
                                 )
                             }
 
@@ -97,7 +99,8 @@ public struct CinemaHomeView: View {
                                     safeTrailing: safeTrailing,
                                     isRegularWidth: isRegularWidth,
                                     seeAllAction: { router.openBrowse(.movies) },
-                                    onSelect: { handleRoute($0.route) }
+                                    onSelect: { handleRoute($0.route) },
+                                    onPlayMovie: { router.play(.movie(id: $0)) }
                                 )
                             }
 
@@ -109,15 +112,19 @@ public struct CinemaHomeView: View {
                                     safeTrailing: safeTrailing,
                                     isRegularWidth: isRegularWidth,
                                     seeAllAction: { router.openBrowse(.series) },
-                                    onSelect: { handleRoute($0.route) }
+                                    onSelect: { handleRoute($0.route) },
+                                    onPlayMovie: { router.play(.movie(id: $0)) }
                                 )
                             }
                         }
                         .frame(width: fullWidth, alignment: .leading)
                         .padding(.bottom, 36)
+                        #if !os(tvOS)
                         .modifier(HomeScrollOffsetReporter())
+                        #endif
                     }
                     .ignoresSafeArea(edges: [.top, .horizontal])
+                    #if !os(tvOS)
                     .modifier(
                         HomeScrollHeaderTracker(
                             hasHeroes: !content.heroes.isEmpty,
@@ -128,9 +135,11 @@ public struct CinemaHomeView: View {
                     .refreshable {
                         await viewModel.refresh()
                     }
+                    #endif
                 }
             }
         }
+        #if !os(tvOS)
         .overlay(alignment: .top) {
             // Sits on the top safe-area edge and extends upward behind the navigation bar so the
             // bar stays completely transparent over the hero and fades in smoothly on scroll.
@@ -145,6 +154,7 @@ public struct CinemaHomeView: View {
                 .allowsHitTesting(false)
         }
         .navigationTitle("")
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -195,13 +205,22 @@ public struct CinemaHomeView: View {
     }
 
     private var isRegularWidth: Bool {
-        sizeClass == .regular
+        #if os(tvOS)
+        return true
+        #else
+        return sizeClass == .regular
+        #endif
     }
 
     private func heroHeight(for viewportSize: CGSize, safeTop: CGFloat) -> CGFloat {
+        #if os(tvOS)
+        let contentHeight = min(max(viewportSize.height * 0.58, 420), 600)
+        return contentHeight + safeTop
+        #else
         let maxContentHeight: CGFloat = isRegularWidth ? 460 : 380
         let contentHeight = min(max(viewportSize.height * 0.62, 260), maxContentHeight)
         return contentHeight + safeTop
+        #endif
     }
 
     private func handleHeroAction(_ action: HeroPrimaryAction) {
@@ -239,6 +258,23 @@ private struct HeroCarouselView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
+            #if os(tvOS)
+            if heroes.indices.contains(currentIndex) {
+                HeroSlideCardView(
+                    hero: heroes[currentIndex],
+                    width: width,
+                    height: height,
+                    safeTop: safeTop,
+                    safeLeading: safeLeading,
+                    safeTrailing: safeTrailing,
+                    isRegularWidth: isRegularWidth,
+                    onPrimaryAction: onPrimaryAction,
+                    onMoreInfo: onMoreInfo
+                )
+                .id(heroes[currentIndex].id)
+                .transition(.opacity)
+            }
+            #else
             TabView(selection: $currentIndex) {
                 ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
                     HeroSlideCardView(
@@ -260,10 +296,16 @@ private struct HeroCarouselView: View {
             #endif
             .ignoresSafeArea(edges: [.top, .horizontal])
             .frame(width: width, height: height)
+            #endif
 
             if heroes.count > 1 {
                 HStack(spacing: 6) {
                     ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
+                        #if os(tvOS)
+                        Capsule()
+                            .fill(index == currentIndex ? CinemaTheme.accent : Color.white.opacity(0.38))
+                            .frame(width: index == currentIndex ? 28 : 10, height: 5)
+                        #else
                         Button {
                             withAnimation(.easeInOut(duration: 0.25)) {
                                 currentIndex = index
@@ -274,6 +316,7 @@ private struct HeroCarouselView: View {
                                 .frame(width: index == currentIndex ? 24 : 8, height: 4)
                         }
                         .accessibilityLabel("Show \(hero.title)")
+                        #endif
                     }
                 }
                 .padding(.leading, safeLeading)
@@ -309,7 +352,11 @@ private struct HeroSlideCardView: View {
     let onMoreInfo: (CinemaDetailRoute) -> Void
 
     private var horizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 20
+        #if os(tvOS)
+        return 60
+        #else
+        return isRegularWidth ? 32 : 20
+        #endif
     }
 
     var body: some View {
@@ -355,20 +402,20 @@ private struct HeroSlideCardView: View {
                         .frame(maxWidth: 540, alignment: .leading)
                 }
 
-                HStack(spacing: 12) {
+                HStack(spacing: 16) {
                     Button {
                         onPrimaryAction(hero.primaryAction)
                     } label: {
                         Label(hero.isResume ? "Resume" : "Play", systemImage: "play.fill")
                     }
-                    .buttonStyle(CinemaPrimaryButtonStyle())
+                    .cinemaPrimaryButton()
 
                     Button {
                         onMoreInfo(hero.infoRoute)
                     } label: {
                         Label("More Info", systemImage: "info.circle")
                     }
-                    .buttonStyle(CinemaSecondaryButtonStyle())
+                    .cinemaSecondaryButton()
                 }
                 .padding(.top, 4)
             }
@@ -389,13 +436,30 @@ private struct ContinueWatchingRowView: View {
     let safeTrailing: CGFloat
     let isRegularWidth: Bool
     let onSelect: (ContinueWatchingCard) -> Void
+    let onOpenDetails: (CinemaDetailRoute) -> Void
 
     private var cardWidth: CGFloat {
-        isRegularWidth ? 290 : 230
+        #if os(tvOS)
+        return 420
+        #else
+        return isRegularWidth ? 290 : 230
+        #endif
+    }
+
+    private var cardSpacing: CGFloat {
+        #if os(tvOS)
+        return 40
+        #else
+        return 14
+        #endif
     }
 
     private var horizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 20
+        #if os(tvOS)
+        return 60
+        #else
+        return isRegularWidth ? 32 : 20
+        #endif
     }
 
     var body: some View {
@@ -407,8 +471,64 @@ private struct ContinueWatchingRowView: View {
                 .padding(.trailing, safeTrailing + horizontalPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(alignment: .top, spacing: cardSpacing) {
                     ForEach(items) { item in
+                        #if os(tvOS)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button {
+                                onSelect(item)
+                            } label: {
+                                ZStack(alignment: .bottomLeading) {
+                                    SignedArtView(
+                                        urlString: item.artURL,
+                                        title: item.title,
+                                        aspectRatio: 16 / 9
+                                    )
+                                    .frame(width: cardWidth, height: cardWidth * 9 / 16)
+
+                                    LinearGradient(
+                                        colors: [.clear, Color.black.opacity(0.75)],
+                                        startPoint: .center,
+                                        endPoint: .bottom
+                                    )
+
+                                    WatchProgressBar(fraction: item.progressFraction)
+                                        .padding(14)
+                                }
+                                .frame(width: cardWidth, height: cardWidth * 9 / 16)
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu {
+                                Button {
+                                    onSelect(item)
+                                } label: {
+                                    Label("Resume", systemImage: "play.fill")
+                                }
+                                if let route = item.detailRoute {
+                                    Button {
+                                        onOpenDetails(route)
+                                    } label: {
+                                        Label("View Details", systemImage: "info.circle")
+                                    }
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title)
+                                    .font(.headline)
+                                    .foregroundStyle(CinemaTheme.foreground)
+                                    .lineLimit(1)
+
+                                if !item.subtitle.isEmpty {
+                                    Text(item.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(CinemaTheme.mutedForeground)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: cardWidth, alignment: .leading)
+                        }
+                        #else
                         Button {
                             onSelect(item)
                         } label: {
@@ -453,9 +573,16 @@ private struct ContinueWatchingRowView: View {
                             .frame(width: cardWidth, alignment: .leading)
                         }
                         .buttonStyle(.plain)
+                        #endif
                     }
                 }
+                #if os(tvOS)
+                .padding(.vertical, 24)
+                #endif
             }
+            #if os(tvOS)
+            .scrollClipDisabled()
+            #endif
             .contentMargins(.leading, safeLeading + horizontalPadding, for: .scrollContent)
             .contentMargins(.trailing, safeTrailing + horizontalPadding, for: .scrollContent)
         }
@@ -470,13 +597,30 @@ private struct PosterRowView: View {
     let isRegularWidth: Bool
     let seeAllAction: (() -> Void)?
     let onSelect: (HomePosterCard) -> Void
+    let onPlayMovie: (String) -> Void
 
     private var posterWidth: CGFloat {
-        isRegularWidth ? 168 : 132
+        #if os(tvOS)
+        return 240
+        #else
+        return isRegularWidth ? 168 : 132
+        #endif
+    }
+
+    private var posterSpacing: CGFloat {
+        #if os(tvOS)
+        return 40
+        #else
+        return 14
+        #endif
     }
 
     private var horizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 20
+        #if os(tvOS)
+        return 60
+        #else
+        return isRegularWidth ? 32 : 20
+        #endif
     }
 
     var body: some View {
@@ -487,17 +631,66 @@ private struct PosterRowView: View {
                     .foregroundStyle(CinemaTheme.foreground)
                 Spacer()
                 if let seeAllAction {
+                    #if os(tvOS)
+                    Button("See All", action: seeAllAction)
+                        .cinemaSecondaryButton()
+                    #else
                     Button("See all", action: seeAllAction)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(CinemaTheme.accent)
+                    #endif
                 }
             }
             .padding(.leading, safeLeading + horizontalPadding)
             .padding(.trailing, safeTrailing + horizontalPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(alignment: .top, spacing: posterSpacing) {
                     ForEach(items) { item in
+                        #if os(tvOS)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button {
+                                onSelect(item)
+                            } label: {
+                                SignedArtView(
+                                    urlString: item.posterURL,
+                                    title: item.title,
+                                    aspectRatio: 2 / 3
+                                )
+                                .frame(width: posterWidth, height: posterWidth * 1.5)
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu {
+                                if case .movie(let movieID) = item.route {
+                                    Button {
+                                        onPlayMovie(movieID)
+                                    } label: {
+                                        Label("Play", systemImage: "play.fill")
+                                    }
+                                }
+                                Button {
+                                    onSelect(item)
+                                } label: {
+                                    Label("View Details", systemImage: "info.circle")
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title)
+                                    .font(.headline)
+                                    .foregroundStyle(CinemaTheme.foreground)
+                                    .lineLimit(1)
+
+                                if !item.subtitle.isEmpty {
+                                    Text(item.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(CinemaTheme.mutedForeground)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: posterWidth, alignment: .leading)
+                        }
+                        #else
                         Button {
                             onSelect(item)
                         } label: {
@@ -529,9 +722,16 @@ private struct PosterRowView: View {
                             .frame(width: posterWidth, alignment: .leading)
                         }
                         .buttonStyle(.plain)
+                        #endif
                     }
                 }
+                #if os(tvOS)
+                .padding(.vertical, 24)
+                #endif
             }
+            #if os(tvOS)
+            .scrollClipDisabled()
+            #endif
             .contentMargins(.leading, safeLeading + horizontalPadding, for: .scrollContent)
             .contentMargins(.trailing, safeTrailing + horizontalPadding, for: .scrollContent)
         }
@@ -599,6 +799,7 @@ private struct TopScrollEdgeEffectHiddenModifier: ViewModifier {
     }
 }
 
+#if !os(tvOS)
 private struct HomeScrollOffsetReporter: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, macOS 15.0, *) {
@@ -657,6 +858,7 @@ private struct HomeScrollOffsetKey: PreferenceKey {
         value = nextValue()
     }
 }
+#endif
 
 private struct HomeMessageView: View {
     let icon: String
@@ -666,6 +868,16 @@ private struct HomeMessageView: View {
     let action: () -> Void
 
     var body: some View {
+        #if os(tvOS)
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            Text(subtitle)
+        } actions: {
+            Button(actionTitle, action: action)
+                .cinemaPrimaryButton()
+        }
+        #else
         VStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 40))
@@ -683,5 +895,6 @@ private struct HomeMessageView: View {
                 .padding(.top, 4)
         }
         .padding(24)
+        #endif
     }
 }

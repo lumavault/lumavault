@@ -1,4 +1,6 @@
+#if !os(tvOS)
 import AuthenticationServices
+#endif
 import Foundation
 
 #if canImport(UIKit)
@@ -18,6 +20,20 @@ public protocol PortalWebAuthPresenter: AnyObject {
     func cancelActiveSession()
 }
 
+// Fallback presenter for platforms without a system browser (such as tvOS), where sign-in uses
+// code-based device pairing instead of an interactive Safari sheet.
+@MainActor
+public final class NoOpPortalWebAuthPresenter: PortalWebAuthPresenter {
+    public init() {}
+
+    public func start(url: URL, callbackScheme: String) async throws -> WebAuthOutcome {
+        .cancelled
+    }
+
+    public func cancelActiveSession() {}
+}
+
+#if !os(tvOS)
 // Presents Apple's system Safari sign-in sheet so WebAuthn passkeys and iCloud Keychain
 // autofill work on any self-hosted LumaVault domain without per-domain entitlements.
 @MainActor
@@ -103,3 +119,4 @@ extension ASWebAuthSessionPresenter: ASWebAuthenticationPresentationContextProvi
         #endif
     }
 }
+#endif
