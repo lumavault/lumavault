@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import {
   Code,
   ConnectError,
@@ -7,13 +8,21 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { LumaVaultClient, Namespace } from '@lumavault/sdk'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CinemaService,
+  MediaFileFilter,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 
-import type { IngestConfig } from './config.js'
-import { MP4_MIME_TYPE, RPC_PREFIX, VTT_MIME_TYPE } from './constants.js'
+import type { LibraryConfig } from './config.js'
+import {
+  LIST_MEDIA_FILES_PAGE_SIZE,
+  MP4_MIME_TYPE,
+  RPC_PREFIX,
+  VTT_MIME_TYPE,
+} from './constants.js'
 import { FileRangeBlob } from './file-blob.js'
-import type { Library } from './types.js'
+import type { Library, ListedMediaFile, PreparedAudioTrack } from './types.js'
 
 export interface LibraryDeps {
   iam: Pick<
@@ -22,9 +31,89 @@ export interface LibraryDeps {
   >
   cinema: Pick<
     Client<typeof CinemaService>,
-    'addMediaFile' | 'addSubtitleTrack' | 'listSubtitleTracks'
+    | 'addMediaFile'
+    | 'addSubtitleTrack'
+    | 'getMediaFileStream'
+    | 'listMediaFiles'
+    | 'listSubtitleTracks'
+    | 'updateMediaFileAudio'
   >
   storage: Pick<LumaVaultClient, 'upload'>
+}
+
+interface WireAudioTrackInput {
+  streamIndex: number
+  language: string
+  label: string
+  codec: string
+  channels: number
+  isDefault: boolean
+  objectId: string
+  reservationId: string
+}
+
+async function uploadAudioRenditions(
+  deps: LibraryDeps,
+  audioTracks: readonly PreparedAudioTrack[],
+  fallbackPrefix: string,
+  reservationsToCancel: string[],
+  signal?: AbortSignal,
+): Promise<WireAudioTrackInput[]> {
+  const wireAudioTracks: WireAudioTrackInput[] = []
+  for (const track of audioTracks) {
+    let objectId = ''
+    let reservationId = ''
+    if (track.renditionPath) {
+      const audioFile = new FileRangeBlob(track.renditionPath, MP4_MIME_TYPE)
+      const audioPrepared = await deps.iam.prepareUpload(
+        {
+          app: App.CINEMA,
+          sizeBytes: BigInt(audioFile.size),
+          sharedLibrary: true,
+        },
+        { signal },
+      )
+      reservationsToCancel.push(audioPrepared.reservationId)
+      const audioObject = await deps.storage.upload(audioFile, {
+        namespace: Namespace.CINEMA,
+        ticket: audioPrepared.uploadTicket,
+        filename:
+          track.renditionFilename ??
+          `${fallbackPrefix}.audio.${track.streamIndex}.mp4`,
+        mimeType: MP4_MIME_TYPE,
+        signal,
+      })
+      if (audioObject.sizeBytes !== BigInt(audioFile.size)) {
+        throw new Error(
+          `stored ${audioObject.sizeBytes} bytes of ${audioFile.size} for audio stream ${track.streamIndex}; keeping the source to retry`,
+        )
+      }
+      objectId = audioObject.id
+      reservationId = audioPrepared.reservationId
+    }
+    wireAudioTracks.push({
+      streamIndex: track.streamIndex,
+      language: track.language,
+      label: track.label,
+      codec: track.codec,
+      channels: track.channels,
+      isDefault: track.isDefault,
+      objectId,
+      reservationId,
+    })
+  }
+  return wireAudioTracks
+}
+
+async function cancelReservationsBestEffort(
+  deps: LibraryDeps,
+  reservationIds: readonly string[],
+): Promise<void> {
+  await Promise.all(
+    reservationIds.map((reservationId) =>
+      deps.iam.cancelUpload({ reservationId }).catch(() => {}),
+    ),
+  )
 }
 
 /**
@@ -66,49 +155,13 @@ export function createLibrary(deps: LibraryDeps): Library {
           )
         }
 
-        const wireAudioTracks = []
-        for (const track of audioTracks ?? []) {
-          let objectId = ''
-          if (track.renditionPath) {
-            const audioFile = new FileRangeBlob(
-              track.renditionPath,
-              MP4_MIME_TYPE,
-            )
-            const audioPrepared = await deps.iam.prepareUpload(
-              {
-                app: App.CINEMA,
-                sizeBytes: BigInt(audioFile.size),
-                sharedLibrary: true,
-              },
-              { signal },
-            )
-            reservationsToCancel.push(audioPrepared.reservationId)
-            const audioObject = await deps.storage.upload(audioFile, {
-              namespace: Namespace.CINEMA,
-              ticket: audioPrepared.uploadTicket,
-              filename:
-                track.renditionFilename ??
-                `${filename}.audio.${track.streamIndex}.mp4`,
-              mimeType: MP4_MIME_TYPE,
-              signal,
-            })
-            if (audioObject.sizeBytes !== BigInt(audioFile.size)) {
-              throw new Error(
-                `stored ${audioObject.sizeBytes} bytes of ${audioFile.size} for audio stream ${track.streamIndex}; keeping the source to retry`,
-              )
-            }
-            objectId = audioObject.id
-          }
-          wireAudioTracks.push({
-            streamIndex: track.streamIndex,
-            language: track.language,
-            label: track.label,
-            codec: track.codec,
-            channels: track.channels,
-            isDefault: track.isDefault,
-            objectId,
-          })
-        }
+        const wireAudioTracks = await uploadAudioRenditions(
+          deps,
+          audioTracks ?? [],
+          filename,
+          reservationsToCancel,
+          signal,
+        )
 
         onProgress?.('finishing', null)
         // No signal: once the object exists, finishing beats leaving an unclaimed object behind.
@@ -122,11 +175,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         }
         return res.file.id
       } catch (err) {
-        await Promise.all(
-          reservationsToCancel.map((reservationId) =>
-            deps.iam.cancelUpload({ reservationId }).catch(() => {}),
-          ),
-        )
+        await cancelReservationsBestEffort(deps, reservationsToCancel)
         throw err
       }
     },
@@ -180,9 +229,100 @@ export function createLibrary(deps: LibraryDeps): Library {
         }
         return res.track.id
       } catch (err) {
-        await deps.iam
-          .cancelUpload({ reservationId: prepared.reservationId })
-          .catch(() => {})
+        await cancelReservationsBestEffort(deps, [prepared.reservationId])
+        throw err
+      }
+    },
+
+    async listMediaFiles({ signal } = {}) {
+      const files: ListedMediaFile[] = []
+      let pageToken = ''
+      do {
+        const page = await deps.cinema.listMediaFiles(
+          {
+            filter: MediaFileFilter.ALL,
+            pageSize: LIST_MEDIA_FILES_PAGE_SIZE,
+            pageToken,
+          },
+          { signal },
+        )
+        for (const file of page.files) {
+          files.push({
+            id: file.id,
+            objectId: file.objectId,
+            filename: file.filename,
+            sizeBytes: file.sizeBytes,
+          })
+        }
+        pageToken = page.nextPageToken
+      } while (pageToken)
+      return files
+    },
+
+    async getMediaFileStream(mediaFileId, signal) {
+      const res = await deps.cinema.getMediaFileStream(
+        { mediaFileId },
+        { signal },
+      )
+      return {
+        url: res.url,
+        audioTracks: res.audioTracks,
+      }
+    },
+
+    async updateMediaFileAudio(input, { signal } = {}) {
+      const reservationsToCancel: string[] = []
+      try {
+        let reservationId = ''
+        let objectId = ''
+        if (input.videoPath) {
+          const file = new FileRangeBlob(input.videoPath, MP4_MIME_TYPE)
+          const prepared = await deps.iam.prepareUpload(
+            {
+              app: App.CINEMA,
+              sizeBytes: BigInt(file.size),
+              sharedLibrary: true,
+            },
+            { signal },
+          )
+          reservationsToCancel.push(prepared.reservationId)
+          const videoFilename = input.videoFilename ?? basename(input.videoPath)
+          const object = await deps.storage.upload(file, {
+            namespace: Namespace.CINEMA,
+            ticket: prepared.uploadTicket,
+            filename: videoFilename,
+            mimeType: MP4_MIME_TYPE,
+            signal,
+          })
+          if (object.sizeBytes !== BigInt(file.size)) {
+            throw new Error(
+              `stored ${object.sizeBytes} bytes of ${file.size} for replacement video`,
+            )
+          }
+          reservationId = prepared.reservationId
+          objectId = object.id
+        }
+
+        const wireAudioTracks = await uploadAudioRenditions(
+          deps,
+          input.audioTracks,
+          input.videoFilename ?? input.mediaFileId,
+          reservationsToCancel,
+          signal,
+        )
+
+        // No signal: once replacement objects exist, finishing beats leaving them unclaimed.
+        const res = await deps.cinema.updateMediaFileAudio({
+          mediaFileId: input.mediaFileId,
+          reservationId,
+          objectId,
+          audioTracks: wireAudioTracks,
+        })
+        if (!res.file) {
+          throw new Error('UpdateMediaFileAudio returned no file')
+        }
+      } catch (err) {
+        await cancelReservationsBestEffort(deps, reservationsToCancel)
         throw err
       }
     },
@@ -190,7 +330,7 @@ export function createLibrary(deps: LibraryDeps): Library {
 }
 
 /** A Library that signs every API call with the configured bearer token. */
-export function createLibraryFromConfig(config: IngestConfig): Library {
+export function createLibraryFromConfig(config: LibraryConfig): Library {
   const bearer: Interceptor = (next) => (req) => {
     req.header.set('Authorization', `Bearer ${config.token}`)
     return next(req)

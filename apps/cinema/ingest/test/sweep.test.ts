@@ -73,6 +73,13 @@ class FakeLibrary implements Library {
     })
     return randomUUID()
   }
+  async listMediaFiles() {
+    return []
+  }
+  async getMediaFileStream() {
+    return { url: '', audioTracks: [] }
+  }
+  async updateMediaFileAudio() {}
 }
 
 function hasFfmpeg(): boolean {

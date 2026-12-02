@@ -100,6 +100,15 @@ service CinemaService {
   // succeeds. Titles with no remaining files disappear from browse while keeping progress.
   rpc DeleteMediaFile(DeleteMediaFileRequest) returns (DeleteMediaFileResponse);
 
+  // Returns a short-lived signed stream URL and recorded audio tracks for one media file.
+  rpc GetMediaFileStream(GetMediaFileStreamRequest) returns (GetMediaFileStreamResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Replaces a media file's recorded audio tracks in place, optionally swapping its stored
+  // video object while preserving its ID, catalog match, and subtitle tracks.
+  rpc UpdateMediaFileAudio(UpdateMediaFileAudioRequest) returns (UpdateMediaFileAudioResponse);
+
   // Finishes a shared-library Cinema upload reservation, verifies the stored object is valid
   // WebVTT with MIME type text/vtt, and attaches it as a subtitle track on a media file.
   rpc AddSubtitleTrack(AddSubtitleTrackRequest) returns (AddSubtitleTrackResponse);
@@ -452,6 +461,8 @@ message AudioTrackInput {
   bool is_default = 6;
   // Optional claimed object ID for an extracted audio rendition.
   string object_id = 7;
+  // Optional reservation ID from IamService.PrepareUpload for a newly uploaded audio rendition.
+  string reservation_id = 8;
 }
 
 message AddMediaFileRequest {
@@ -579,6 +590,34 @@ message DeleteMediaFileRequest {
 }
 
 message DeleteMediaFileResponse {}
+
+message GetMediaFileStreamRequest {
+  string media_file_id = 1;
+}
+
+message GetMediaFileStreamResponse {
+  // Storage Gateway stream URL supporting HTTP 206 byte-range requests, with a short-lived
+  // read ticket minted by CinemaService embedded in the token query parameter.
+  string url = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  repeated AudioTrack audio_tracks = 3;
+}
+
+message UpdateMediaFileAudioRequest {
+  string media_file_id = 1;
+  // Optional reservation ID from IamService.PrepareUpload when swapping the video object.
+  // Must be paired with object_id.
+  string reservation_id = 2;
+  // Optional object ID returned by StorageService.CommitObject when swapping the video object.
+  // Must be paired with reservation_id.
+  string object_id = 3;
+  repeated AudioTrackInput audio_tracks = 4;
+}
+
+message UpdateMediaFileAudioResponse {
+  MediaFile file = 1;
+  repeated AudioTrack audio_tracks = 2;
+}
 
 message AddSubtitleTrackRequest {
   string media_file_id = 1;

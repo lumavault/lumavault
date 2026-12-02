@@ -9,8 +9,13 @@ export const INGEST_SETTLE_MS = 2 * 60_000
 export const INGEST_FAILURE_RETRY_MS = 60 * 60_000
 
 // Prefix for the scratch folder that holds converted files until they are uploaded.
-
 export const INGEST_WORK_DIR_PREFIX = 'lumavault-ingest-'
+
+// Prefix for the per-file scratch folder used while backfilling audio tracks.
+export const BACKFILL_WORK_DIR_PREFIX = 'lumavault-backfill-'
+
+// Page size requested when paginating ListMediaFiles during backfill.
+export const LIST_MEDIA_FILES_PAGE_SIZE = 100
 
 export const VIDEO_EXTENSIONS = new Set([
   '.mkv',

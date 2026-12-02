@@ -36,6 +36,7 @@ import {
   audioRenditionArgs,
   extractAudioTracks,
   mp4Args,
+  remuxFmp4Args,
   sanitizeAudioLanguage,
 } from '#/ffmpeg.js'
 import type { ProbedMedia, ProbedStream } from '#/types.js'
@@ -76,6 +77,42 @@ describe('mp4Args', () => {
     expect(args).not.toBeNull()
     const movflagsIndex = args!.indexOf('-movflags')
     expect(args![movflagsIndex + 1]).toBe(FRAGMENTED_MP4_MOVFLAGS)
+  })
+})
+
+describe('remuxFmp4Args', () => {
+  it('copies browser-playable video and audio streams into a fragmented MP4', () => {
+    const args = remuxFmp4Args('source.mp4', 'remuxed.mp4', [
+      stream({ index: 0, type: 'video', codec: 'h264', pixelFormat: 'yuv420p' }),
+      stream({ index: 1, type: 'audio', codec: 'aac', language: 'tur' }),
+      stream({ index: 2, type: 'audio', codec: 'aac', language: 'eng' }),
+    ])
+    expect(args).not.toBeNull()
+    expect(args).toContain('-c:v')
+    expect(args![args!.indexOf('-c:v') + 1]).toBe('copy')
+    expect(args![args!.indexOf('-c:a:0') + 1]).toBe('copy')
+    expect(args![args!.indexOf('-c:a:1') + 1]).toBe('copy')
+    expect(args![args!.indexOf('-movflags') + 1]).toBe(FRAGMENTED_MP4_MOVFLAGS)
+  })
+
+  it('re-encodes non-browser audio streams while still producing a fragmented MP4', () => {
+    const args = remuxFmp4Args('source.mp4', 'remuxed.mp4', [
+      stream({ index: 0, type: 'video', codec: 'hevc' }),
+      stream({ index: 1, type: 'audio', codec: 'ac3', channels: 6 }),
+    ])
+    expect(args).not.toBeNull()
+    expect(args![args!.indexOf('-c:v') + 1]).toBe('copy')
+    expect(args![args!.indexOf('-tag:v') + 1]).toBe('hvc1')
+    expect(args![args!.indexOf('-c:a:0') + 1]).toBe('aac')
+    expect(args![args!.indexOf('-movflags') + 1]).toBe(FRAGMENTED_MP4_MOVFLAGS)
+  })
+
+  it('returns null when there is no video stream', () => {
+    expect(
+      remuxFmp4Args('audio-only.mp4', 'out.mp4', [
+        stream({ index: 0, type: 'audio', codec: 'aac' }),
+      ]),
+    ).toBeNull()
   })
 })
 

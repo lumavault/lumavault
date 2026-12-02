@@ -70,7 +70,8 @@ export async function probeMedia(
   const duration = Number(parsed.format?.duration)
   const streams = (parsed.streams ?? []).map((s): ProbedStream => {
     const tags = lowerKeys(s.tags ?? {})
-    const rawTitle = tags.title?.trim() ?? ''
+    // MKV stores stream titles in title; MP4 stores them in the udta name tag.
+    const rawTitle = tags.title?.trim() || tags.name?.trim() || ''
     return {
       index: s.index,
       type: s.codec_type ?? '',
@@ -110,15 +111,11 @@ export function isTextSubtitle(stream: ProbedStream): boolean {
   return stream.type === 'subtitle' && TEXT_SUBTITLE_CODECS.has(stream.codec)
 }
 
-/**
- * ffmpeg arguments that write the first real video stream and every audio stream to a
- * faststart MP4, copying what browsers play and re-encoding the rest. Subtitles, fonts, and
- * cover art are left out. Null when the file has no video stream.
- */
-export function mp4Args(
+function buildMp4Args(
   src: string,
   dest: string,
   streams: ProbedStream[],
+  movflags: string,
 ): string[] | null {
   const video = streams.find((s) => s.type === 'video' && !s.isAttachedPicture)
   if (!video) {
@@ -172,10 +169,46 @@ export function mp4Args(
     args.push('-disposition:a:0', 'default')
   }
 
-  const movflags =
-    audio.length >= 2 ? FRAGMENTED_MP4_MOVFLAGS : '+faststart'
   args.push('-movflags', movflags, '-f', 'mp4', dest)
   return args
+}
+
+/**
+ * ffmpeg arguments that write the first real video stream and every audio stream to a
+ * faststart MP4 (or fragmented MP4 when multiple audio streams are kept), copying what
+ * browsers play and re-encoding the rest. Subtitles, fonts, and cover art are left out.
+ * Null when the file has no video stream.
+ */
+export function mp4Args(
+  src: string,
+  dest: string,
+  streams: ProbedStream[],
+): string[] | null {
+  const audioCount = streams.filter((s) => s.type === 'audio').length
+  const movflags =
+    audioCount >= 2 ? FRAGMENTED_MP4_MOVFLAGS : '+faststart'
+  return buildMp4Args(src, dest, streams, movflags)
+}
+
+/**
+ * ffmpeg arguments that remux an existing media file into a fragmented MP4 for HLS audio
+ * track selection, copying browser-playable codecs and re-encoding any others.
+ * Null when the file has no video stream.
+ */
+export function remuxFmp4Args(
+  src: string,
+  dest: string,
+  streams: ProbedStream[],
+): string[] | null {
+  return buildMp4Args(src, dest, streams, FRAGMENTED_MP4_MOVFLAGS)
+}
+
+/** Runs ffmpeg with the given argument list. */
+export async function runFfmpeg(
+  args: string[],
+  signal?: AbortSignal,
+): Promise<void> {
+  await run('ffmpeg', args, signal)
 }
 
 /**

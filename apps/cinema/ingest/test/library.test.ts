@@ -23,15 +23,27 @@ function fakeDeps(
     uploadError?: Error
     addSubtitleError?: Error
     listSubtitlesError?: Error
+    updateAudioError?: Error
     uploadErrorOnCall?: number
     superAdmin?: boolean
     shortBy?: bigint
+    mediaFilePages?: {
+      files: {
+        id: string
+        objectId: string
+        filename: string
+        sizeBytes: bigint
+      }[]
+      nextPageToken: string
+    }[]
   } = {},
 ) {
   const calls: string[] = []
   let reserveSeq = 0
   let uploadSeq = 0
+  let listPageIndex = 0
   let lastAddMediaFileReq: unknown = null
+  let lastUpdateMediaFileAudioReq: unknown = null
   const deps = {
     iam: {
       async getViewer() {
@@ -65,6 +77,44 @@ function fakeDeps(
         lastAddMediaFileReq = req
         calls.push(`addMediaFile ${req.reservationId} ${req.objectId}`)
         return { file: { id: 'media-1' } }
+      },
+      async listMediaFiles(req: { pageToken?: string; pageSize?: number }) {
+        calls.push(`listMediaFiles token=${req.pageToken ?? ''}`)
+        const page = overrides.mediaFilePages?.[listPageIndex++] ?? {
+          files: [],
+          nextPageToken: '',
+        }
+        return page
+      },
+      async getMediaFileStream(req: { mediaFileId: string }) {
+        calls.push(`getMediaFileStream ${req.mediaFileId}`)
+        return {
+          url: `https://gw.test/stream/${req.mediaFileId}?token=abc`,
+          audioTracks: [
+            {
+              id: 'track-1',
+              streamIndex: 1,
+              language: 'en',
+              label: 'English',
+              codec: 'aac',
+              channels: 2,
+              isDefault: true,
+            },
+          ],
+        }
+      },
+      async updateMediaFileAudio(req: {
+        mediaFileId: string
+        reservationId: string
+        objectId: string
+        audioTracks?: unknown[]
+      }) {
+        lastUpdateMediaFileAudioReq = req
+        calls.push(
+          `updateMediaFileAudio ${req.mediaFileId} ${req.reservationId} ${req.objectId}`,
+        )
+        if (overrides.updateAudioError) throw overrides.updateAudioError
+        return { file: { id: req.mediaFileId }, audioTracks: [] }
       },
       async listSubtitleTracks(req: { mediaFileId: string }) {
         calls.push(`listSubtitleTracks ${req.mediaFileId}`)
@@ -120,6 +170,7 @@ function fakeDeps(
   return {
     calls,
     getLastAddMediaFileReq: () => lastAddMediaFileReq,
+    getLastUpdateMediaFileAudioReq: () => lastUpdateMediaFileAudioReq,
     deps: deps as unknown as LibraryDeps,
   }
 }
@@ -297,6 +348,7 @@ describe('createLibrary', () => {
           channels: 2,
           isDefault: true,
           objectId: 'obj-2',
+          reservationId: 'res-2',
         },
         {
           streamIndex: 2,
@@ -306,6 +358,7 @@ describe('createLibrary', () => {
           channels: 6,
           isDefault: false,
           objectId: 'obj-3',
+          reservationId: 'res-3',
         },
       ],
     })
@@ -339,5 +392,163 @@ describe('createLibrary', () => {
 
     expect(calls).toContain('cancelUpload res-1')
     expect(calls).toContain('cancelUpload res-2')
+  })
+
+  it('paginates ListMediaFiles until nextPageToken is empty', async () => {
+    const { calls, deps } = fakeDeps({
+      mediaFilePages: [
+        {
+          files: [
+            {
+              id: 'm1',
+              objectId: 'o1',
+              filename: 'One.mp4',
+              sizeBytes: 100n,
+            },
+          ],
+          nextPageToken: 'page-2',
+        },
+        {
+          files: [
+            {
+              id: 'm2',
+              objectId: 'o2',
+              filename: 'Two.mp4',
+              sizeBytes: 200n,
+            },
+          ],
+          nextPageToken: '',
+        },
+      ],
+    })
+
+    const files = await createLibrary(deps).listMediaFiles()
+    expect(files).toEqual([
+      { id: 'm1', objectId: 'o1', filename: 'One.mp4', sizeBytes: 100n },
+      { id: 'm2', objectId: 'o2', filename: 'Two.mp4', sizeBytes: 200n },
+    ])
+    expect(calls).toEqual([
+      'listMediaFiles token=',
+      'listMediaFiles token=page-2',
+    ])
+  })
+
+  it('returns stream URL and recorded audio tracks from getMediaFileStream', async () => {
+    const { calls, deps } = fakeDeps()
+    const stream = await createLibrary(deps).getMediaFileStream('media-9')
+    expect(stream.url).toBe('https://gw.test/stream/media-9?token=abc')
+    expect(stream.audioTracks).toHaveLength(1)
+    expect(calls).toEqual(['getMediaFileStream media-9'])
+  })
+
+  it('updates audio metadata without uploading when videoPath and renditions are omitted', async () => {
+    const { calls, getLastUpdateMediaFileAudioReq, deps } = fakeDeps()
+    await createLibrary(deps).updateMediaFileAudio({
+      mediaFileId: 'media-1',
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+        },
+      ],
+    })
+
+    expect(calls).toEqual(['updateMediaFileAudio media-1  '])
+    expect(getLastUpdateMediaFileAudioReq()).toEqual({
+      mediaFileId: 'media-1',
+      reservationId: '',
+      objectId: '',
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          objectId: '',
+          reservationId: '',
+        },
+      ],
+    })
+  })
+
+  it('uploads replacement video and audio renditions for updateMediaFileAudio and cancels all reservations on failure', async () => {
+    const audio1 = join(dir, 'movie.audio.1.mp4')
+    await writeFile(audio1, new Uint8Array(256))
+
+    const ok = fakeDeps()
+    await createLibrary(ok.deps).updateMediaFileAudio({
+      mediaFileId: 'media-1',
+      videoPath: mp4,
+      videoFilename: 'Movie.mp4',
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'tr',
+          label: 'Turkish',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          renditionPath: audio1,
+          renditionFilename: 'Movie.audio.1.mp4',
+        },
+      ],
+    })
+
+    expect(ok.calls).toEqual([
+      'prepareUpload 1234 shared=true',
+      'upload 1234 ticket-1 Movie.mp4 mime=video/mp4',
+      'prepareUpload 256 shared=true',
+      'upload 256 ticket-2 Movie.audio.1.mp4 mime=video/mp4',
+      'updateMediaFileAudio media-1 res-1 obj-1',
+    ])
+    expect(ok.getLastUpdateMediaFileAudioReq()).toEqual({
+      mediaFileId: 'media-1',
+      reservationId: 'res-1',
+      objectId: 'obj-1',
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'tr',
+          label: 'Turkish',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          objectId: 'obj-2',
+          reservationId: 'res-2',
+        },
+      ],
+    })
+
+    const failing = fakeDeps({
+      updateAudioError: new Error('rpc failed'),
+    })
+    await expect(
+      createLibrary(failing.deps).updateMediaFileAudio({
+        mediaFileId: 'media-1',
+        videoPath: mp4,
+        videoFilename: 'Movie.mp4',
+        audioTracks: [
+          {
+            streamIndex: 1,
+            language: 'tr',
+            label: 'Turkish',
+            codec: 'aac',
+            channels: 2,
+            isDefault: true,
+            renditionPath: audio1,
+            renditionFilename: 'Movie.audio.1.mp4',
+          },
+        ],
+      }),
+    ).rejects.toThrow('rpc failed')
+
+    expect(failing.calls).toContain('cancelUpload res-1')
+    expect(failing.calls).toContain('cancelUpload res-2')
   })
 })

@@ -19,6 +19,18 @@ export async function listAudioTracksByMediaFileId(
     .catch(noRowsOnBadUuid)
 }
 
+/** An audio track row by its Storage Gateway rendition object ID, or null when unattached. */
+export async function getAudioTrackByObjectId(
+  db: DbOrTx,
+  objectId: string,
+): Promise<AudioTrackRow | null> {
+  const [row] = await db
+    .select()
+    .from(cinemaAudioTracks)
+    .where(eq(cinemaAudioTracks.objectId, objectId))
+  return row ?? null
+}
+
 /** Collects non-null audio rendition object IDs for the given media file IDs. */
 export async function listAudioTrackObjectIdsByMediaFileIds(
   db: DbOrTx,

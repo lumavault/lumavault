@@ -35,21 +35,6 @@ export interface SidecarSubtitle {
   isForced: boolean
 }
 
-/** Audio stream metadata extracted from a converted MP4, ready for AddMediaFile. */
-export interface AudioTrackMetadata {
-  streamIndex: number
-  language: string
-  label: string
-  codec: string
-  channels: number
-  isDefault: boolean
-}
-
-/** AudioTrackMetadata with an optional extracted fMP4 rendition path for multi-audio videos. */
-export interface AudioTrackUpload extends AudioTrackMetadata {
-  renditionPath?: string
-}
-
 /** A video to ingest and the sidecar subtitle files that belong to it. */
 export interface VideoPlan {
   path: string
@@ -94,21 +79,6 @@ export interface AddSubtitleInput {
   isForced: boolean
 }
 
-/** Audio stream metadata extracted from a converted MP4, ready for AddMediaFile. */
-export interface AudioTrackMetadata {
-  streamIndex: number
-  language: string
-  label: string
-  codec: string
-  channels: number
-  isDefault: boolean
-}
-
-/** AudioTrackMetadata with an optional extracted fMP4 rendition path for multi-audio videos. */
-export interface AudioTrackUpload extends AudioTrackMetadata {
-  renditionPath?: string
-}
-
 /** An audio stream from the converted MP4, with an optional extracted fMP4 rendition. */
 export interface PreparedAudioTrack {
   streamIndex: number
@@ -120,6 +90,48 @@ export interface PreparedAudioTrack {
   isDefault: boolean
   renditionPath?: string
   renditionFilename?: string
+}
+
+/** Summary of a media file in the shared library, returned by ListMediaFiles. */
+export interface ListedMediaFile {
+  id: string
+  objectId: string
+  filename: string
+  sizeBytes: bigint
+}
+
+/** One audio track already recorded on a media file in the library. */
+export interface RecordedAudioTrack {
+  id: string
+  streamIndex: number
+  language: string
+  label: string
+  codec: string
+  channels: number
+  isDefault: boolean
+}
+
+/** Signed Storage Gateway stream URL and recorded audio tracks for one media file. */
+export interface MediaFileStream {
+  url: string
+  audioTracks: RecordedAudioTrack[]
+}
+
+/** Input for updating a media file's audio tracks and optionally swapping its video object. */
+export interface UpdateMediaFileAudioInput {
+  mediaFileId: string
+  videoPath?: string
+  videoFilename?: string
+  audioTracks: PreparedAudioTrack[]
+}
+
+/** Totals reported at the end of a backfill-audio run. */
+export interface BackfillAudioSummary {
+  scanned: number
+  skipped: number
+  recordedSingle: number
+  remuxedMulti: number
+  failed: number
 }
 
 /**
@@ -162,6 +174,21 @@ export interface Library {
     input: AddSubtitleInput,
     options?: { signal?: AbortSignal },
   ): Promise<string>
+  /** Lists every media file in the shared library by paginating ListMediaFiles. */
+  listMediaFiles(options?: { signal?: AbortSignal }): Promise<ListedMediaFile[]>
+  /** Returns a short-lived signed stream URL and current audio tracks for one media file. */
+  getMediaFileStream(
+    mediaFileId: string,
+    signal?: AbortSignal,
+  ): Promise<MediaFileStream>
+  /**
+   * Replaces a media file's recorded audio tracks in place, uploading a replacement video and
+   * any extracted audio renditions first. Cancels all upload reservations on failure.
+   */
+  updateMediaFileAudio(
+    input: UpdateMediaFileAudioInput,
+    options?: { signal?: AbortSignal },
+  ): Promise<void>
 }
 
 /** What a video is doing right now. */
