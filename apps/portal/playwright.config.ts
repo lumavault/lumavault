@@ -22,7 +22,9 @@ export default defineConfig({
   // Both servers inherit process.env, so the API settings come from CI or the local shell.
   webServer: [
     {
-      command: 'pnpm --dir ../api run dev',
+      command: process.env.CI
+        ? 'pnpm --dir ../api start'
+        : 'pnpm --dir ../api run dev',
       url: 'http://localhost:4000/healthz',
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,

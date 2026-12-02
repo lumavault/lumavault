@@ -15,7 +15,7 @@ JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
 SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
-.PHONY: proto build test lint run dev prod prod-build prod-tunnel flows flows-ui clean \
+.PHONY: proto build test lint ci check-api-dist run dev prod prod-build prod-tunnel flows flows-ui clean \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
 proto:
@@ -66,6 +66,19 @@ test-js: $(SDK_BUILD)
 
 test-swift: $(PROTO_STAMP)
 	swift test
+
+# Verifies the compiled API loads every module under plain Node ESM (same loader as make prod).
+check-api-dist: $(SDK_BUILD)
+	$(PNPM) --filter @lumavault/api run build
+	node --conditions=@lumavault/dist --input-type=module -e "import { loadModules } from './apps/api/dist/server/modules.js'; const mods = await loadModules(); if (mods.length === 0) throw new Error('no modules loaded');"
+
+# Runs the local equivalent of CI's test and swift jobs (needs Postgres from docker compose up -d).
+ci:
+	$(MAKE) proto
+	$(MAKE) lint
+	$(MAKE) test
+	$(MAKE) build
+	$(MAKE) check-api-dist
 
 run: $(PROTO_STAMP)
 	go run ./core/cmd/lumavault

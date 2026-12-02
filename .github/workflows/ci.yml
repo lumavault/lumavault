@@ -67,6 +67,9 @@ jobs:
           go build -o bin/lumavault ./core/cmd/lumavault
           pnpm -r --if-present run build
 
+      - name: Verify compiled API loads in Node ESM
+        run: make check-api-dist
+
   portal-e2e:
     name: Portal End-to-End (Playwright)
     runs-on: ubuntu-latest
@@ -120,8 +123,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build SDK
-        run: pnpm --filter @lumavault/sdk run build
+      - name: Build SDK and API
+        run: |
+          pnpm --filter @lumavault/sdk run build
+          pnpm --filter @lumavault/api run build
 
       # Apply every schema's migrations and confirm tables exist before starting Portal E2E.
       - name: Apply database migrations
