@@ -14,14 +14,22 @@ Each agent conversation works in its own git worktree, mapped to one Linear issu
 2. Run review subagents on it (for example `/ponytail-audit`). Post one `[AGENT]` comment per finding on the doc, quoting the line it refers to and the proposed change.
 3. The user reviews the draft and the findings in one pass, leaving inline comments.
 4. Address the comments: `list_comments`, reply in-thread to every thread whose latest comment does not start with `[AGENT]`, and update the doc. Repeat until the user approves.
-5. For scoping docs, create the issues (`save_issue`) only after approval. Never create issues before that, except idea issues (below).
+5. For scoping docs, create the issues (`save_issue`) only after approval. Never create issues before that, except unscoped backlog stubs (below).
 
-**Ideas and future features:** record any feature that is not ready for scoping as an idea issue, so it is not forgotten. Linear is the only place ideas live, not `docs/`, TODO comments, or chat.
+**Labels and priorities:** classify backlog work with one label from the `Type` group and a priority (`Urgent` for active blockers, `High` for missing table-stakes or security/leak gaps, `Medium` for near-term roadmap work, `Low` for nice-to-haves).
 
-- Create it in the matching project's Backlog with the `idea` label. Check `list_issues` first to avoid duplicates.
+- `Feature`: new user-facing or admin capability.
+- `Improvement`: UX polish, performance, or SDK parity on an existing feature.
+- `Cleanup`: code refactoring, tech debt, or removing hardcoded plumbing.
+- `Hardening`: security, abuse or leak prevention, observability, or CI/test contract safety.
+- `Bug`: broken behavior or regression.
+
+**Unscoped backlog stubs:** record any future work that is not ready for scoping in Linear so it is not forgotten, never in `docs/`, TODO comments, or chat.
+
+- Create it in the matching project's Backlog with its `Type` label, the `needs-scoping` label, and a priority. Check `list_issues` first to avoid duplicates. Do not use the retired `idea` label.
 - A title and one or two sentences are enough. Skip the issue template.
-- When a milestone finishes, review that project's idea issues with the user: promote, keep, or cancel each one.
-- To promote an idea, write a scoping doc for it. After approval, turn the idea issue into the real issue (drop the label, fill in the template) or close it as a duplicate of the new issues.
+- When a milestone finishes, review that project's `needs-scoping` issues with the user: promote, reprioritize, keep, or cancel each one.
+- To promote a stub, write a scoping doc for it. After approval, turn it into a scoped issue (drop `needs-scoping`, keep its `Type` label, fill in the template) or close it as a duplicate of the new issues.
 
 **Comment prefix:** every comment or reply an agent posts in Linear starts with `[AGENT] `. User comments have no prefix.
 
