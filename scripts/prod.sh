@@ -55,10 +55,12 @@ fi
 : "${LUMAVAULT_TRUST_PROXY:=true}"
 # Mailpit by default, so sign-in emails land at http://localhost:8025 on this machine.
 : "${SMTP_URL:=smtp://localhost:1025}"
+# Dev tools stay off in production even if .env enables them for local development.
+LUMAVAULT_DEV_TOOLS=false
 
 export LUMAVAULT_DOMAIN GATEWAY_PORT PORT CADDY_PORT DATABASE_URL LUMAVAULT_PORTAL_URL LUMAVAULT_API_URL \
   LUMAVAULT_GATEWAY_URL LUMAVAULT_GATEWAY_INTERNAL_URL LUMAVAULT_WEB_ORIGINS LUMAVAULT_COOKIE_DOMAIN LUMAVAULT_TRUST_PROXY \
-  SMTP_URL
+  SMTP_URL LUMAVAULT_DEV_TOOLS
 
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
 make core/gen/.proto-stamp node_modules/.modules.yaml sdk/web/dist/index.js
@@ -68,7 +70,7 @@ go build -o bin/lumavault ./core/cmd/lumavault
 pnpm --dir apps/api run build
 # Vite bakes these URLs into each bundle at build time.
 VITE_API_URL="${LUMAVAULT_API_URL}" VITE_PORTAL_URL="${LUMAVAULT_PORTAL_URL}" \
-  VITE_CINEMA_URL="${LUMAVAULT_CINEMA_URL}" pnpm --dir apps/portal run build
+  VITE_CINEMA_URL="${LUMAVAULT_CINEMA_URL}" VITE_DEV_TOOLS=false pnpm --dir apps/portal run build
 VITE_API_URL="${LUMAVAULT_API_URL}" VITE_PORTAL_URL="${LUMAVAULT_PORTAL_URL}" \
   VITE_CINEMA_URL="${LUMAVAULT_CINEMA_URL}" pnpm --dir apps/cinema/web run build
 
