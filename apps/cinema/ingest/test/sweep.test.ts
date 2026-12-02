@@ -11,12 +11,18 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runIngestSweep } from '#/sweep.js'
-import type { IngestEvent, Library } from '#/types.js'
+import type { AddSubtitleInput, IngestEvent, Library } from '#/types.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+interface RecordedSubtitle extends Omit<AddSubtitleInput, 'vttPath'> {
+  vtt: string
+}
 
 class FakeLibrary implements Library {
   videos = new Map<string, { filename: string; data: Buffer }>()
+  subtitles: RecordedSubtitle[] = []
   failWith: Error | null = null
+  onAddSubtitle?: (input: AddSubtitleInput) => Promise<void> | void
 
   async checkSuperAdmin(): Promise<string> {
     return 'admin@example.com'
@@ -26,6 +32,22 @@ class FakeLibrary implements Library {
     const id = randomUUID()
     this.videos.set(id, { filename, data: await readFile(path) })
     return id
+  }
+  async hasMediaFile(mediaFileId: string): Promise<boolean> {
+    return this.videos.has(mediaFileId)
+  }
+  async addSubtitle(input: AddSubtitleInput): Promise<string> {
+    await this.onAddSubtitle?.(input)
+    this.subtitles.push({
+      mediaFileId: input.mediaFileId,
+      filename: input.filename,
+      language: input.language,
+      label: input.label,
+      isDefault: input.isDefault,
+      isForced: input.isForced,
+      vtt: await readFile(input.vttPath, 'utf8'),
+    })
+    return randomUUID()
   }
 }
 
@@ -111,7 +133,7 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
     await rm(subtitleDir, { recursive: true, force: true })
   })
 
-  it('converts a release to MP4, archives its subtitles, and empties the folder', async () => {
+  it('converts a release to MP4, uploads its subtitles directly, and leaves no archive behind', async () => {
     const release = join(root, 'Some.Movie.2020.1080p')
     await mkdir(release)
     await makeMkv(release, 'Some.Movie.2020.1080p.mkv')
@@ -131,6 +153,7 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
       'probing',
       'converting',
       'subtitles',
+      'uploading-subtitles',
     ])
     expect(steps.filter((e) => e.step === 'converting').at(-1)?.percent).toBe(
       100,
@@ -147,6 +170,7 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
       hadVideos: true,
     })
     expect(await readdir(root)).toEqual([])
+    expect(await readdir(subtitleDir)).toEqual([])
 
     const [mediaFileId, video] = [...library.videos][0]!
     expect(video.filename).toBe('Some.Movie.2020.1080p.mp4')
@@ -167,36 +191,56 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
     ).streams.map((s: { codec_name: string }) => s.codec_name)
     expect(streams).toEqual(['h264', 'aac'])
 
-    const archive = join(subtitleDir, mediaFileId)
-    expect((await readdir(archive)).sort()).toEqual([
-      '0.eng.vtt',
-      '1.fr.vtt',
-      'tracks.json',
+    expect(library.subtitles).toHaveLength(2)
+    expect(library.subtitles.map(({ vtt: _vtt, ...meta }) => meta)).toEqual([
+      {
+        mediaFileId,
+        filename: '0.en.vtt',
+        language: 'en',
+        label: 'English',
+        isDefault: false,
+        isForced: false,
+      },
+      {
+        mediaFileId,
+        filename: '1.fr.vtt',
+        language: 'fr',
+        label: '',
+        isDefault: false,
+        isForced: false,
+      },
     ])
-    expect(
-      JSON.parse(await readFile(join(archive, 'tracks.json'), 'utf8')),
-    ).toEqual({
-      mediaFileId,
-      tracks: [
-        {
-          file: '0.eng.vtt',
-          language: 'eng',
-          label: 'English',
-          isDefault: false,
-          isForced: false,
-        },
-        {
-          file: '1.fr.vtt',
-          language: 'fr',
-          label: '',
-          isDefault: false,
-          isForced: false,
-        },
-      ],
-    })
-    const vtt = await readFile(join(archive, '0.eng.vtt'), 'utf8')
-    expect(vtt).toMatch(/^WEBVTT/)
-    expect(vtt).toContain('Hello there')
+    expect(library.subtitles[0]?.vtt).toMatch(/^WEBVTT/)
+    expect(library.subtitles[0]?.vtt).toContain('Hello there')
+  })
+
+  it('archives remaining subtitles and still removes the source video on abort after AddMediaFile', async () => {
+    const release = join(root, 'Abort.2020')
+    await mkdir(release)
+    await makeMkv(release, 'Abort.2020.mkv')
+    await writeFile(join(release, 'Abort.2020.fr.srt'), SRT)
+
+    const controller = new AbortController()
+    library.onAddSubtitle = () => {
+      controller.abort()
+    }
+
+    const summary = await runIngestSweep(
+      library,
+      root,
+      options({ subtitleDir, signal: controller.signal }),
+    )
+    expect(summary).toEqual({ ingested: 1, failed: 0, removed: 1 })
+    expect(await readdir(root)).toEqual([])
+    expect(library.subtitles).toHaveLength(1)
+    expect(library.subtitles[0]?.language).toBe('en')
+
+    const [mediaFileId] = [...library.videos.keys()]
+    const archive = join(subtitleDir, mediaFileId!)
+    const manifest = JSON.parse(
+      await readFile(join(archive, 'tracks.json'), 'utf8'),
+    ) as { tracks: { language: string | null }[] }
+    expect(manifest.tracks.map((t) => t.language)).toEqual(['fr'])
   })
 
   it('keeps the source and archives nothing when adding to the library fails', async () => {

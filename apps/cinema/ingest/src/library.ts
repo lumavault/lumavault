@@ -1,4 +1,6 @@
 import {
+  Code,
+  ConnectError,
   createClient,
   type Client,
   type Interceptor,
@@ -9,7 +11,7 @@ import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 
 import type { IngestConfig } from './config.js'
-import { MP4_MIME_TYPE, RPC_PREFIX } from './constants.js'
+import { MP4_MIME_TYPE, RPC_PREFIX, VTT_MIME_TYPE } from './constants.js'
 import { FileRangeBlob } from './file-blob.js'
 import type { Library } from './types.js'
 
@@ -18,7 +20,10 @@ export interface LibraryDeps {
     Client<typeof IamService>,
     'getViewer' | 'prepareUpload' | 'cancelUpload'
   >
-  cinema: Pick<Client<typeof CinemaService>, 'addMediaFile'>
+  cinema: Pick<
+    Client<typeof CinemaService>,
+    'addMediaFile' | 'addSubtitleTrack' | 'listSubtitleTracks'
+  >
   storage: Pick<LumaVaultClient, 'upload'>
 }
 
@@ -69,6 +74,62 @@ export function createLibrary(deps: LibraryDeps): Library {
           throw new Error('AddMediaFile returned no file')
         }
         return res.file.id
+      } catch (err) {
+        await deps.iam
+          .cancelUpload({ reservationId: prepared.reservationId })
+          .catch(() => {})
+        throw err
+      }
+    },
+
+    async hasMediaFile(mediaFileId, signal) {
+      try {
+        await deps.cinema.listSubtitleTracks({ mediaFileId }, { signal })
+        return true
+      } catch (err) {
+        if (err instanceof ConnectError && err.code === Code.NotFound) {
+          return false
+        }
+        throw err
+      }
+    },
+
+    async addSubtitle(input, { signal } = {}) {
+      const file = new FileRangeBlob(input.vttPath, VTT_MIME_TYPE)
+      if (file.size === 0) {
+        throw new ConnectError('subtitle file is empty', Code.InvalidArgument)
+      }
+      const prepared = await deps.iam.prepareUpload(
+        { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
+        { signal },
+      )
+      try {
+        const object = await deps.storage.upload(file, {
+          namespace: Namespace.CINEMA,
+          ticket: prepared.uploadTicket,
+          filename: input.filename,
+          mimeType: VTT_MIME_TYPE,
+          signal,
+        })
+        if (object.sizeBytes !== BigInt(file.size)) {
+          throw new Error(
+            `stored ${object.sizeBytes} bytes of ${file.size} for subtitle ${input.filename}`,
+          )
+        }
+        // No signal: once the object exists, finishing beats leaving an unclaimed object behind.
+        const res = await deps.cinema.addSubtitleTrack({
+          mediaFileId: input.mediaFileId,
+          reservationId: prepared.reservationId,
+          objectId: object.id,
+          language: input.language ?? '',
+          label: input.label,
+          isDefault: input.isDefault,
+          isForced: input.isForced,
+        })
+        if (!res.track) {
+          throw new Error('AddSubtitleTrack returned no track')
+        }
+        return res.track.id
       } catch (err) {
         await deps.iam
           .cancelUpload({ reservationId: prepared.reservationId })

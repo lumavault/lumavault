@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { createLibrary, type LibraryDeps } from '#/library.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -20,6 +21,8 @@ afterEach(async () => {
 function fakeDeps(
   overrides: {
     uploadError?: Error
+    addSubtitleError?: Error
+    listSubtitlesError?: Error
     superAdmin?: boolean
     shortBy?: bigint
   } = {},
@@ -50,6 +53,26 @@ function fakeDeps(
         calls.push(`addMediaFile ${req.reservationId} ${req.objectId}`)
         return { file: { id: 'media-1' } }
       },
+      async listSubtitleTracks(req: { mediaFileId: string }) {
+        calls.push(`listSubtitleTracks ${req.mediaFileId}`)
+        if (overrides.listSubtitlesError) throw overrides.listSubtitlesError
+        return { tracks: [] }
+      },
+      async addSubtitleTrack(req: {
+        mediaFileId: string
+        reservationId: string
+        objectId: string
+        language: string
+        label: string
+        isDefault: boolean
+        isForced: boolean
+      }) {
+        calls.push(
+          `addSubtitleTrack ${req.mediaFileId} ${req.reservationId} ${req.objectId} lang=${req.language} label=${req.label} default=${req.isDefault} forced=${req.isForced}`,
+        )
+        if (overrides.addSubtitleError) throw overrides.addSubtitleError
+        return { track: { id: 'sub-1' } }
+      },
     },
     storage: {
       async upload(
@@ -57,10 +80,13 @@ function fakeDeps(
         options: {
           ticket?: string
           filename?: string
+          mimeType?: string
           onProgress?: (p: { phase: string; percentage: number }) => void
         },
       ) {
-        calls.push(`upload ${blob.size} ${options.ticket} ${options.filename}`)
+        calls.push(
+          `upload ${blob.size} ${options.ticket} ${options.filename} mime=${options.mimeType}`,
+        )
         options.onProgress?.({ phase: 'hashing', percentage: 100 })
         options.onProgress?.({ phase: 'uploading', percentage: 50 })
         if (overrides.uploadError) throw overrides.uploadError
@@ -80,7 +106,7 @@ describe('createLibrary', () => {
     expect(await createLibrary(deps).addVideo(mp4, 'Movie.mp4')).toBe('media-1')
     expect(calls).toEqual([
       'prepareUpload 1234 shared=true',
-      'upload 1234 ticket-1 Movie.mp4',
+      'upload 1234 ticket-1 Movie.mp4 mime=video/mp4',
       'addMediaFile res-1 obj-1',
     ])
   })
@@ -118,5 +144,78 @@ describe('createLibrary', () => {
     await expect(
       createLibrary(fakeDeps({ superAdmin: false }).deps).checkSuperAdmin(),
     ).rejects.toThrow('not a Super-Admin')
+  })
+
+  it('uploads a WebVTT subtitle with explicit text/vtt MIME type and cancels on failure', async () => {
+    const vtt = join(dir, '0.en.vtt')
+    await writeFile(vtt, 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n')
+    const { calls, deps } = fakeDeps()
+
+    expect(
+      await createLibrary(deps).addSubtitle({
+        mediaFileId: 'media-1',
+        vttPath: vtt,
+        filename: '0.en.vtt',
+        language: 'en',
+        label: 'English',
+        isDefault: true,
+        isForced: false,
+      }),
+    ).toBe('sub-1')
+    expect(calls).toEqual([
+      'prepareUpload 41 shared=true',
+      'upload 41 ticket-1 0.en.vtt mime=text/vtt',
+      'addSubtitleTrack media-1 res-1 obj-1 lang=en label=English default=true forced=false',
+    ])
+
+    const emptyVtt = join(dir, 'empty.vtt')
+    await writeFile(emptyVtt, '')
+    await expect(
+      createLibrary(deps).addSubtitle({
+        mediaFileId: 'media-1',
+        vttPath: emptyVtt,
+        filename: 'empty.vtt',
+        language: null,
+        label: '',
+        isDefault: false,
+        isForced: false,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument })
+
+    const failing = fakeDeps({
+      addSubtitleError: new ConnectError('bad vtt', Code.InvalidArgument),
+    })
+    await expect(
+      createLibrary(failing.deps).addSubtitle({
+        mediaFileId: 'media-1',
+        vttPath: vtt,
+        filename: '0.en.vtt',
+        language: 'en',
+        label: '',
+        isDefault: false,
+        isForced: false,
+      }),
+    ).rejects.toThrow('bad vtt')
+    expect(failing.calls.at(-1)).toBe('cancelUpload res-1')
+  })
+
+  it('distinguishes NotFound from transient errors in hasMediaFile', async () => {
+    expect(await createLibrary(fakeDeps().deps).hasMediaFile('media-1')).toBe(
+      true,
+    )
+    expect(
+      await createLibrary(
+        fakeDeps({
+          listSubtitlesError: new ConnectError('missing', Code.NotFound),
+        }).deps,
+      ).hasMediaFile('media-1'),
+    ).toBe(false)
+    await expect(
+      createLibrary(
+        fakeDeps({
+          listSubtitlesError: new ConnectError('down', Code.Unavailable),
+        }).deps,
+      ).hasMediaFile('media-1'),
+    ).rejects.toThrow('down')
   })
 })

@@ -59,9 +59,20 @@ export interface IngestSweepSummary {
   removed: number
 }
 
-/** A text subtitle track converted to WebVTT, waiting to be archived. */
+/** A text subtitle track converted to WebVTT, ready to upload or archive. */
 export interface PreparedSubtitle {
   vttPath: string
+  language: string | null
+  label: string
+  isDefault: boolean
+  isForced: boolean
+}
+
+/** Input for uploading one WebVTT subtitle track to an existing media file. */
+export interface AddSubtitleInput {
+  mediaFileId: string
+  vttPath: string
+  filename: string
   language: string | null
   label: string
   isDefault: boolean
@@ -94,10 +105,24 @@ export interface Library {
       onProgress?: (step: UploadStep, percent: number | null) => void
     },
   ): Promise<string>
+  /**
+   * Returns true when the media file exists on the server, false when ListSubtitleTracks
+   * returns NotFound, and rethrows any other error.
+   */
+  hasMediaFile(mediaFileId: string, signal?: AbortSignal): Promise<boolean>
+  /**
+   * Uploads one WebVTT file as a subtitle track on an existing media file and returns the new
+   * subtitle track ID. Cancels the upload reservation if any step fails.
+   */
+  addSubtitle(
+    input: AddSubtitleInput,
+    options?: { signal?: AbortSignal },
+  ): Promise<string>
 }
 
 /** What a video is doing right now. */
-export type VideoStep = 'probing' | 'converting' | 'subtitles' | UploadStep
+export type VideoStep =
+  'probing' | 'converting' | 'subtitles' | UploadStep | 'uploading-subtitles'
 
 /** A release as seen by one scan, for progress display. */
 export interface ScannedRelease {
@@ -116,5 +141,7 @@ export type IngestEvent =
   | { type: 'ingested'; video: string; mediaFileId: string }
   | { type: 'failed'; video: string; message: string; retryAt: number }
   | { type: 'removed'; release: string; hadVideos: boolean }
+  | { type: 'subtitles-imported'; mediaFileId: string; count: number }
+  | { type: 'subtitle-warning'; message: string }
   | { type: 'idle'; nextScanAt: number }
   | { type: 'error'; message: string }
