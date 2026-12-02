@@ -98,6 +98,12 @@ export interface AddonCandidate {
   seeders: number | null
 }
 
+/** What the picker knows about the requested title. */
+export interface CandidateContext {
+  /** The title's original language as an ISO 639-1 code, or null when unknown. */
+  originalLanguage: string | null
+}
+
 /** Resolves a hostname to every address it points at. Tests swap this to fake DNS. */
 export type AddonResolver = (
   hostname: string,

@@ -2,10 +2,16 @@ import { retryHttp } from '#/lib/retry.js'
 import { isBearerToken } from '#/lib/secrets.js'
 
 import { TtlCache } from './cache.js'
-import { IMDB_ID_CACHE_MAX_ENTRIES, IMDB_ID_CACHE_TTL_MS } from './constants.js'
+import {
+  IMDB_ID_CACHE_MAX_ENTRIES,
+  IMDB_ID_CACHE_TTL_MS,
+  ORIGINAL_LANGUAGE_CACHE_MAX_ENTRIES,
+  ORIGINAL_LANGUAGE_CACHE_TTL_MS,
+} from './constants.js'
 import {
   normalizeImdbId,
   normalizeMovieDetails,
+  normalizeOriginalLanguage,
   normalizeSearchResults,
   normalizeSeasonDetails,
   normalizeSeriesDetails,
@@ -33,6 +39,11 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
   const imdbIds = new TtlCache<string, string | null>(
     IMDB_ID_CACHE_TTL_MS,
     IMDB_ID_CACHE_MAX_ENTRIES,
+    options.now,
+  )
+  const originalLanguages = new TtlCache<string, string | null>(
+    ORIGINAL_LANGUAGE_CACHE_TTL_MS,
+    ORIGINAL_LANGUAGE_CACHE_MAX_ENTRIES,
     options.now,
   )
 
@@ -120,27 +131,25 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
     }
   }
 
-  async function lookupImdbId(
-    pathPrefix: '/movie' | '/tv',
+  // Fetches one value for a title through a cache; a 404 is cached as null, failures are not.
+  async function cachedLookup(
+    cache: TtlCache<string, string | null>,
+    path: string,
     tmdbId: number,
+    normalize: (body: unknown) => string | null,
   ): Promise<string | null> {
     requireApiKey()
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
       return null
     }
-    const cacheKey = `${pathPrefix}/${tmdbId}`
-    const cached = imdbIds.get(cacheKey)
+    const cached = cache.get(path)
     if (cached) {
       return cached.value
     }
-    const body = await requestJson(
-      `${pathPrefix}/${tmdbId}/external_ids`,
-      {},
-      true,
-    )
-    const imdbId = body === null ? null : normalizeImdbId(body)
-    imdbIds.set(cacheKey, imdbId)
-    return imdbId
+    const body = await requestJson(path, {}, true)
+    const value = body === null ? null : normalize(body)
+    cache.set(path, value)
+    return value
   }
 
   return {
@@ -211,11 +220,39 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
     },
 
     getMovieImdbId(tmdbId) {
-      return lookupImdbId('/movie', tmdbId)
+      return cachedLookup(
+        imdbIds,
+        `/movie/${tmdbId}/external_ids`,
+        tmdbId,
+        normalizeImdbId,
+      )
     },
 
     getSeriesImdbId(tmdbSeriesId) {
-      return lookupImdbId('/tv', tmdbSeriesId)
+      return cachedLookup(
+        imdbIds,
+        `/tv/${tmdbSeriesId}/external_ids`,
+        tmdbSeriesId,
+        normalizeImdbId,
+      )
+    },
+
+    getMovieOriginalLanguage(tmdbId) {
+      return cachedLookup(
+        originalLanguages,
+        `/movie/${tmdbId}`,
+        tmdbId,
+        normalizeOriginalLanguage,
+      )
+    },
+
+    getSeriesOriginalLanguage(tmdbSeriesId) {
+      return cachedLookup(
+        originalLanguages,
+        `/tv/${tmdbSeriesId}`,
+        tmdbSeriesId,
+        normalizeOriginalLanguage,
+      )
     },
   }
 }
