@@ -221,9 +221,15 @@ public final class LumaVaultSession {
         } catch let error as ServerAddressError {
             errorMessage = error.errorDescription
         } catch let error as ConnectError {
-            errorMessage = error.message ?? "Could not reach that LumaVault server."
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not reach that server. Make sure it is running and check the address."
+            )
         } catch {
-            errorMessage = "Could not reach that LumaVault server."
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not reach that server. Make sure it is running and check the address."
+            )
         }
     }
 
@@ -265,10 +271,16 @@ public final class LumaVaultSession {
                 await pollPendingPairing()
             }
         } catch let error as ConnectError {
-            errorMessage = error.message ?? "Could not start sign-in."
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not start sign-in. Make sure the server is running and try again."
+            )
             state = .signedOut(server)
         } catch {
-            errorMessage = "Could not open Portal sign-in."
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not open Portal sign-in."
+            )
             state = .signedOut(server)
         }
     }
@@ -315,9 +327,15 @@ public final class LumaVaultSession {
                 }
             }
         } catch let error as ConnectError {
-            errorMessage = error.message ?? "Could not finish sign-in."
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not finish sign-in. Make sure the server is running and try again."
+            )
         } catch {
-            errorMessage = "Could not finish sign-in."
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not finish sign-in."
+            )
         }
     }
 
@@ -403,7 +421,10 @@ public final class LumaVaultSession {
             if error.code == .unauthenticated {
                 handleUnauthenticated(rejectedToken: session.sessionToken)
             } else {
-                let message = error.message ?? "Could not reach your LumaVault server."
+                let message = UserFacingError.message(
+                    for: error,
+                    fallback: "Could not reach the server. Make sure it is running and check the address."
+                )
                 errorMessage = message
                 state = .connectionError(session, message: message)
             }
