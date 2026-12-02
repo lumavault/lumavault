@@ -6,6 +6,7 @@ public struct CinemaRootView: View {
     @Bindable var session: LumaVaultSession
     @State private var router = CinemaRouter()
     @State private var playerCoordinator = CinemaPlayerCoordinator()
+    @State private var clientCache = CinemaClientCache()
     @Environment(\.scenePhase) private var scenePhase
 
     public init(session: LumaVaultSession) {
@@ -44,9 +45,10 @@ public struct CinemaRootView: View {
                 ConnectionErrorView(message: message, session: session)
 
             case .signedIn(let storedSession, let viewer):
-                if CinemaAccess.canWatch(viewer), let rawClient = session.makeCinemaClient() {
+                if CinemaAccess.canWatch(viewer),
+                   let client = clientCache.client(for: storedSession, session: session) {
                     CinemaMainShellView(
-                        client: ConnectCinemaLibraryClient(client: rawClient),
+                        client: client,
                         storedSession: storedSession,
                         viewer: viewer,
                         session: session,
@@ -171,5 +173,29 @@ private struct CinemaMainShellView: View {
         case .series(let id):
             CinemaSeriesDetailView(seriesID: id, client: client, router: router)
         }
+    }
+}
+
+// Reuses one ConnectCinemaLibraryClient and its underlying URLSession per signed-in session
+// so RPCs like getPlayback share the warm HTTP/2 and TLS connection instead of re-handshaking.
+@MainActor
+private final class CinemaClientCache {
+    private var cachedSession: StoredSession?
+    private var cachedClient: (any CinemaLibraryClient)?
+
+    func client(
+        for storedSession: StoredSession,
+        session: LumaVaultSession
+    ) -> (any CinemaLibraryClient)? {
+        if cachedSession == storedSession, let cachedClient {
+            return cachedClient
+        }
+        guard let rawClient = session.makeCinemaClient() else {
+            return nil
+        }
+        let created = ConnectCinemaLibraryClient(client: rawClient)
+        cachedSession = storedSession
+        cachedClient = created
+        return created
     }
 }

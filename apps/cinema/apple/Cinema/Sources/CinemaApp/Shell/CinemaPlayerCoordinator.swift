@@ -25,6 +25,9 @@ public final class CinemaPlayerCoordinator {
     }
 
     public func start(target newTarget: PlaybackTarget) {
+        if target == newTarget && isFullScreenPresented {
+            return
+        }
         if target != newTarget {
             retainedPlaybackObject = nil
             isPictureInPictureActive = false
