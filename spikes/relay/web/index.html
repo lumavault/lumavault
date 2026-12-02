@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay Spike</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --have: #34c759; --buf: #0a84ff; --head: #ff3b30; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #f5f5f7; --muted: #98989d; --line: #3a3a3c; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; max-width: 960px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; }
+  legend { color: var(--muted); }
+  label { display: inline-flex; gap: 4px; align-items: center; margin-right: 12px; }
+  input[type=text] { width: 100%; box-sizing: border-box; font: inherit; padding: 4px; }
+  select, button, input { font: inherit; }
+  video { width: 100%; background: #000; border-radius: 8px; }
+  .bar { position: relative; height: 14px; background: var(--line); border-radius: 3px; margin: 4px 0 10px; overflow: hidden; }
+  .bar span { position: absolute; top: 0; bottom: 0; }
+  .bar .head { width: 2px; background: var(--head); }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 2px 8px 2px 0; vertical-align: top; }
+  td:first-child { color: var(--muted); white-space: nowrap; width: 1%; }
+  pre { max-height: 200px; overflow: auto; font-size: 12px; background: color-mix(in srgb, var(--line) 30%, transparent); padding: 8px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>Relay spike test page</h1>
+
+<fieldset>
+  <legend>Source</legend>
+  <select id="preset" style="width:100%"></select>
+  <p><input id="src" type="text" placeholder="magnet link, .torrent URL or path, or HTTP(S) URL"></p>
+  <label><input type="radio" name="mode" value="direct" checked> Direct (HTTP 206)</label>
+  <label><input type="radio" name="mode" value="rewrap"> Rewrap to fragmented MP4 (Go relay only)</label>
+  <label><input type="checkbox" id="aac"> Re-encode audio to AAC</label>
+  <p><button id="open">Open and play</button> <span id="relay"></span></p>
+</fieldset>
+
+<video id="v" controls playsinline muted></video>
+
+<fieldset>
+  <legend>Seek</legend>
+  <label>to <input id="seekTo" type="number" min="0" step="10" value="600" style="width:6em"> s</label>
+  <button id="seekBtn">Seek</button>
+  <button data-frac="0.25">25%</button> <button data-frac="0.5">50%</button> <button data-frac="0.8">80%</button>
+</fieldset>
+
+<div>Relay has (green) and play position (red)</div>
+<div class="bar" id="haveBar"></div>
+<div>Browser buffered (blue)</div>
+<div class="bar" id="bufBar"></div>
+
+<table>
+  <tr><td>Position</td><td id="pos">-</td></tr>
+  <tr><td>Relay</td><td id="stat">-</td></tr>
+  <tr><td>Buffered</td><td id="buf">-</td></tr>
+  <tr><td>Open</td><td id="mOpen">-</td></tr>
+  <tr><td>First frame</td><td id="mFirst">-</td></tr>
+  <tr><td>Last seek</td><td id="mSeek">-</td></tr>
+  <tr><td>Stalls</td><td id="mStall">-</td></tr>
+</table>
+<pre id="log"></pre>
+
+<script>
+// Presets use only legally free Blender open movies. The MKV preset expects
+// slowserve on 127.0.0.1:8799 serving a local remux (see README).
+const PRESETS = [
+  ['Sintel, .torrent URL (webtorrent.io)', 'https://webtorrent.io/torrents/sintel.torrent'],
+  ['Sintel, magnet', 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969&tr=udp%3A%2F%2Ftracker.empire-js.us%3A1337&tr=udp%3A%2F%2Ftracker.leechers-paradise.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=wss%3A%2F%2Ftracker.btorrent.xyz&tr=wss%3A%2F%2Ftracker.fastcast.nz&tr=wss%3A%2F%2Ftracker.openwebtorrent.com&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel.torrent'],
+  ['Sintel 2K, HTTPS MP4 (archive.org, 296 MiB)', 'https://archive.org/download/Sintel/sintel-2048-surround.mp4'],
+  ['Big Buck Bunny 720p, HTTPS MP4 (archive.org, 59 MiB)', 'https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4'],
+  ['Sintel 2K, local MKV via slowserve', 'http://127.0.0.1:8799/sintel-2048-surround.mkv'],
+  ['Sintel 2K, local MP4 via slowserve', 'http://127.0.0.1:8799/sintel-2048-surround.mp4'],
+]
+const $ = id => document.getElementById(id)
+const v = $('v')
+const preset = $('preset')
+for (const [label, url] of PRESETS) preset.add(new Option(label, url))
+preset.onchange = () => { $('src').value = preset.value }
+$('src').value = preset.value
+$('relay').textContent = 'Relay: ' + location.origin
+
+// Metrics are also exposed on window.metrics so a script can read them.
+const m = window.metrics = { open: null, firstFrame: null, seeks: [], stalls: [] }
+let info = null
+let offset = 0
+let t0 = 0
+let seekStart = 0
+let stallStart = 0
+let poll = null
+
+function log (msg) {
+  const line = `${(performance.now() / 1000).toFixed(2)}s ${msg}`
+  $('log').textContent = line + '\n' + $('log').textContent
+}
+const mode = () => document.querySelector('input[name=mode]:checked').value
+const fmtB = n => (n / 1048576).toFixed(1) + ' MiB'
+
+$('open').onclick = async () => {
+  clearInterval(poll)
+  Object.assign(m, { open: null, firstFrame: null, seeks: [], stalls: [] })
+  const tOpen = performance.now()
+  const res = await fetch('/open?src=' + encodeURIComponent($('src').value))
+  if (!res.ok) { log('open failed: ' + await res.text()); return }
+  info = await res.json()
+  m.open = Math.round(performance.now() - tOpen)
+  $('mOpen').textContent = m.open + ' ms (metadata and file size)'
+  log(`opened ${info.name} (${fmtB(info.size)})`)
+  poll = setInterval(refresh, 500)
+  load(0)
+}
+
+function load (at) {
+  t0 = performance.now()
+  seekStart = 0
+  if (mode() === 'rewrap') {
+    if (!info.rewrapUrl) { log('this relay has no rewrap endpoint'); return }
+    offset = at
+    const q = new URLSearchParams({ t: at })
+    if ($('aac').checked) q.set('audio', 'aac')
+    v.src = info.rewrapUrl + '?' + q
+    if (at > 0) seekStart = t0
+  } else {
+    offset = 0
+    if (!v.src.endsWith(info.streamUrl)) v.src = info.streamUrl
+    if (at > 0) { seekStart = performance.now(); v.currentTime = at }
+  }
+  v.play().catch(e => log('play: ' + e.message))
+}
+
+function seek (to) {
+  if (!info) return
+  log(`seek to ${to.toFixed(0)}s`)
+  if (mode() === 'rewrap') return load(to)
+  seekStart = performance.now()
+  v.currentTime = to
+}
+$('seekBtn').onclick = () => seek(Number($('seekTo').value))
+document.querySelectorAll('[data-frac]').forEach(b => {
+  b.onclick = () => seek((v.duration && isFinite(v.duration) ? v.duration : 888) * Number(b.dataset.frac))
+})
+
+v.addEventListener('seeking', () => { if (!seekStart) seekStart = performance.now() })
+v.addEventListener('playing', () => {
+  const now = performance.now()
+  if (m.firstFrame === null) {
+    m.firstFrame = Math.round(now - t0)
+    $('mFirst').textContent = m.firstFrame + ' ms from setting src to playing'
+    log('first frame')
+  }
+  if (seekStart) {
+    const ms = Math.round(now - seekStart)
+    m.seeks.push({ to: Math.round(offset + v.currentTime), ms })
+    $('mSeek').textContent = `${ms} ms to playing at ${Math.round(offset + v.currentTime)}s`
+    log(`seek done in ${ms} ms`)
+    seekStart = 0
+  }
+  if (stallStart) {
+    m.stalls.push(Math.round(now - stallStart))
+    stallStart = 0
+  }
+  $('mStall').textContent = `${m.stalls.length} stalls, ${m.stalls.reduce((a, b) => a + b, 0)} ms total`
+})
+v.addEventListener('waiting', () => { if (!seekStart && m.firstFrame !== null) stallStart = performance.now(); log('waiting') })
+v.addEventListener('error', () => log('video error: ' + (v.error && v.error.message)))
+
+async function refresh () {
+  if (!info) return
+  const s = await (await fetch(info.statusUrl)).json()
+  $('stat').textContent = `${s.kind}, ${fmtB(s.downloaded)} of ${fmtB(s.size)}, ${fmtB(s.rateBps)}/s, ${s.peers} peers, temp ${s.dir}`
+  drawBar($('haveBar'), s.have.map(([a, b]) => [a / s.size, b / s.size]), 'var(--have)')
+  const dur = mode() === 'rewrap' ? 888 : v.duration
+  const pos = offset + v.currentTime
+  $('pos').textContent = `${pos.toFixed(1)}s of ${isFinite(dur) ? dur.toFixed(0) : '?'}s`
+  if (isFinite(dur) && dur > 0) {
+    $('haveBar').insertAdjacentHTML('beforeend', `<span class="head" style="left:${(pos / dur * 100).toFixed(2)}%"></span>`)
+    const ranges = []
+    for (let i = 0; i < v.buffered.length; i++) ranges.push([(offset + v.buffered.start(i)) / dur, (offset + v.buffered.end(i)) / dur])
+    drawBar($('bufBar'), ranges, 'var(--buf)')
+    $('buf').textContent = ranges.map(([a, b]) => `${(a * dur).toFixed(0)}-${(b * dur).toFixed(0)}s`).join(', ') || 'none'
+  }
+}
+
+function drawBar (el, ranges, color) {
+  el.innerHTML = ranges.map(([a, b]) => `<span style="left:${(a * 100).toFixed(2)}%;width:${Math.max((b - a) * 100, 0.2).toFixed(2)}%;background:${color}"></span>`).join('')
+}
+</script>
+</body>
+</html>

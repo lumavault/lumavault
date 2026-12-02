@@ -1,0 +1,12 @@
+{
+  "name": "relay-spike-node",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node relay.mjs"
+  },
+  "dependencies": {
+    "parse-torrent": "^11.0.24",
+    "webtorrent": "^3.0.21"
+  }
+}
