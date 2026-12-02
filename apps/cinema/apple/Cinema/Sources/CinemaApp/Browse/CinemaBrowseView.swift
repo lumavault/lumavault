@@ -1,22 +1,234 @@
 import CinemaCore
 import SwiftUI
 
-// Feature stub replaced in M4.6 (LUM-173).
 public struct CinemaBrowseView: View {
     public let client: any CinemaLibraryClient
-    public let router: CinemaRouter
+    @Bindable public var router: CinemaRouter
+
+    @State private var viewModel: CinemaBrowseViewModel
+    @State private var searchText = ""
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     public init(client: any CinemaLibraryClient, router: CinemaRouter) {
         self.client = client
         self.router = router
+        _viewModel = State(
+            initialValue: CinemaBrowseViewModel(
+                client: client,
+                initialSegment: router.browseSegment
+            )
+        )
     }
 
     public var body: some View {
         ZStack {
             CinemaTheme.background.ignoresSafeArea()
-            ProgressView("Loading Library...")
-                .tint(CinemaTheme.accent)
+
+            VStack(spacing: 0) {
+                Picker("Library section", selection: $router.browseSegment) {
+                    ForEach(BrowseSegment.allCases, id: \.self) { segment in
+                        Text(segment.rawValue).tag(segment)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, 12)
+
+                contentBody
+            }
         }
         .navigationTitle("Browse")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .searchable(
+            text: $searchText,
+            prompt: router.browseSegment == .movies ? "Search movies in library" : "Search series in library"
+        )
+        .onChange(of: searchText) { _, newValue in
+            viewModel.updateSearch(newValue)
+        }
+        .onChange(of: router.browseSegment) { _, newSegment in
+            Task { await viewModel.setSegment(newSegment) }
+        }
+        .task {
+            await viewModel.loadIfNeeded()
+        }
+    }
+
+    @ViewBuilder
+    private var contentBody: some View {
+        if viewModel.isLoadingInitial && viewModel.items.isEmpty {
+            BrowseSkeletonGrid(columns: gridColumns, horizontalPadding: horizontalPadding)
+        } else if let error = viewModel.errorMessage, viewModel.items.isEmpty {
+            BrowseMessageView(
+                icon: "exclamationmark.triangle",
+                title: "Could not load library",
+                subtitle: error,
+                actionTitle: "Try again"
+            ) {
+                Task { await viewModel.reload() }
+            }
+        } else if viewModel.items.isEmpty {
+            if !viewModel.trimmedQuery.isEmpty {
+                BrowseMessageView(
+                    icon: "magnifyingglass",
+                    title: "No matches found",
+                    subtitle: "No \(router.browseSegment.rawValue.lowercased()) in your library match \"\(viewModel.trimmedQuery)\".",
+                    actionTitle: "Clear search"
+                ) {
+                    searchText = ""
+                    viewModel.updateSearch("")
+                }
+            } else {
+                BrowseMessageView(
+                    icon: router.browseSegment == .movies ? "film" : "tv",
+                    title: "No \(router.browseSegment.rawValue.lowercased()) yet",
+                    subtitle: "Titles added to your LumaVault Cinema library will appear here.",
+                    actionTitle: "Refresh"
+                ) {
+                    Task { await viewModel.reload() }
+                }
+            }
+        } else {
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: gridColumns, spacing: 18) {
+                    ForEach(viewModel.items) { card in
+                        Button {
+                            open(card.route)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                SignedArtView(
+                                    urlString: card.posterURL,
+                                    title: card.title,
+                                    aspectRatio: 2 / 3
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(CinemaTheme.border, lineWidth: 1)
+                                )
+
+                                Text(card.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(CinemaTheme.foreground)
+                                    .lineLimit(1)
+
+                                if !card.subtitle.isEmpty {
+                                    Text(card.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(CinemaTheme.mutedForeground)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .onAppear {
+                            Task { await viewModel.loadMoreIfNeeded(currentItemID: card.id) }
+                        }
+                    }
+                }
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+
+                footerView
+                    .padding(.bottom, 32)
+            }
+            .refreshable {
+                await viewModel.reload()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var footerView: some View {
+        if viewModel.isLoadingMore {
+            ProgressView()
+                .tint(CinemaTheme.accent)
+                .padding(.vertical, 12)
+        } else if let loadMoreError = viewModel.loadMoreError {
+            VStack(spacing: 10) {
+                Text(loadMoreError)
+                    .font(.footnote)
+                    .foregroundStyle(CinemaTheme.mutedForeground)
+                Button("Retry") {
+                    Task { await viewModel.loadMore() }
+                }
+                .buttonStyle(CinemaSecondaryButtonStyle())
+            }
+            .padding(.vertical, 12)
+        }
+    }
+
+    private var isRegularWidth: Bool {
+        sizeClass == .regular
+    }
+
+    private var horizontalPadding: CGFloat {
+        isRegularWidth ? 32 : 16
+    }
+
+    private var gridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: isRegularWidth ? 160 : 110, maximum: 220), spacing: 14)]
+    }
+
+    private func open(_ route: CinemaDetailRoute) {
+        switch route {
+        case .movie(let id):
+            router.openMovie(id)
+        case .series(let id):
+            router.openSeries(id)
+        }
+    }
+}
+
+private struct BrowseSkeletonGrid: View {
+    let columns: [GridItem]
+    let horizontalPadding: CGFloat
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVGrid(columns: columns, spacing: 18) {
+                ForEach(0..<12, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(CinemaTheme.card)
+                        .aspectRatio(2 / 3, contentMode: .fit)
+                }
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.top, 8)
+        }
+        .redacted(reason: .placeholder)
+    }
+}
+
+private struct BrowseMessageView: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let actionTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        Spacer()
+        VStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 38))
+                .foregroundStyle(CinemaTheme.accent)
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(CinemaTheme.foreground)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(CinemaTheme.mutedForeground)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            Button(actionTitle, action: action)
+                .buttonStyle(CinemaPrimaryButtonStyle())
+                .padding(.top, 4)
+        }
+        .padding(24)
+        Spacer()
     }
 }
