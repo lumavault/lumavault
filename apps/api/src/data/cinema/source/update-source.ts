@@ -20,3 +20,15 @@ export async function setSourceEnabled(
     .catch(noRowsOnBadUuid)
   return row ?? null
 }
+
+/** Records when a source was last asked for streams and the error it gave, null on success. */
+export async function recordSourceCheck(
+  db: DbOrTx,
+  sourceId: string,
+  check: { checkedAt: Date; error: string | null },
+): Promise<void> {
+  await db
+    .update(cinemaSources)
+    .set({ lastCheckedAt: check.checkedAt, lastError: check.error })
+    .where(eq(cinemaSources.id, uuid(sourceId)))
+}

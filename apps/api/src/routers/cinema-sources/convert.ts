@@ -3,9 +3,24 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
-import type { SourceSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  SourceTransport,
+  type SourceCandidateSchema,
+  type SourceSchema,
+  type SourceTarget,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { SourceRow } from '#/data/cinema/source/types.js'
-import { AddonError, type AddonErrorReason } from '#/lib/addons/index.js'
+import {
+  AddonError,
+  type AddonCandidate,
+  type AddonErrorReason,
+} from '#/lib/addons/index.js'
+import {
+  matchTargetFromWire,
+  type CatalogMatchTarget,
+} from '#/routers/cinema/convert.js'
+
+import { RESOLUTION_HEIGHTS } from './constants.js'
 
 // A link the add-on refuses or cannot serve needs fixing; a slow or down add-on may recover.
 const ADDON_ERROR_CODES: Record<AddonErrorReason, Code> = {
@@ -47,5 +62,34 @@ export async function withAddonErrors<T>(fn: () => Promise<T>): Promise<T> {
       throw new ConnectError(err.message, ADDON_ERROR_CODES[err.reason])
     }
     throw err
+  }
+}
+
+/** Validates a SourceTarget into a movie or episode catalog target. */
+export function sourceTargetFromWire(
+  target: SourceTarget | undefined,
+): CatalogMatchTarget {
+  return matchTargetFromWire(target?.target ?? { case: undefined })
+}
+
+/** One add-on stream as a SourceCandidate message, for Super-Admins only. */
+export function candidateToWire(
+  source: SourceRow,
+  candidate: AddonCandidate,
+): MessageInitShape<typeof SourceCandidateSchema> {
+  return {
+    sourceId: source.id,
+    sourceName: source.name,
+    streamTitle: candidate.label,
+    transport:
+      candidate.source.kind === 'url'
+        ? SourceTransport.HTTPS
+        : SourceTransport.BITTORRENT,
+    resolutionHeight: candidate.resolution
+      ? RESOLUTION_HEIGHTS[candidate.resolution]
+      : undefined,
+    sizeBytes:
+      candidate.sizeBytes === null ? undefined : BigInt(candidate.sizeBytes),
+    seeders: candidate.seeders ?? undefined,
   }
 }

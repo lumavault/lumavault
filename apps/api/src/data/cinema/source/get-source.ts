@@ -23,3 +23,12 @@ export async function listSources(db: DbOrTx): Promise<SourceRow[]> {
     .from(cinemaSources)
     .orderBy(asc(cinemaSources.createdAt), asc(cinemaSources.id))
 }
+
+/** Every enabled source, oldest first. */
+export async function listEnabledSources(db: DbOrTx): Promise<SourceRow[]> {
+  return db
+    .select()
+    .from(cinemaSources)
+    .where(eq(cinemaSources.enabled, true))
+    .orderBy(asc(cinemaSources.createdAt), asc(cinemaSources.id))
+}
