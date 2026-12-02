@@ -1,6 +1,7 @@
 import { signInPasswordSchema } from '@lumavault/ui/auth'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
+import { Link } from '@tanstack/react-router'
 
 export interface PasswordSignInValues {
   email: string
@@ -63,6 +64,15 @@ export function PasswordSignInForm({
               />
             )}
           </form.AppField>
+
+          <div className="flex justify-end">
+            <Link
+              to="/forgot-password"
+              className="text-xs text-muted-foreground underline-offset-4 hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
 
           <form.SubmitButton
             loading={isSubmitting}

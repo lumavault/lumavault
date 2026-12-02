@@ -230,4 +230,16 @@ describe('Login route (/login)', () => {
     expect(await screen.findByText('Check your email')).toBeInTheDocument()
     expect(screen.queryByText(/sign-in link has expired/i)).toBeNull()
   })
+
+  it('links to /forgot-password and shows the password-reset notice', async () => {
+    renderPortal({
+      initialPath: '/login?notice=password-reset',
+      unauthenticated: true,
+    })
+
+    expect(await screen.findByText('Password updated')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Forgot password?' }),
+    ).toHaveAttribute('href', '/forgot-password')
+  })
 })

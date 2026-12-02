@@ -14,10 +14,15 @@ import MemberInviteEmail, {
   memberInviteSubject,
   type MemberInviteEmailProps,
 } from './templates/member-invite.js'
+import ResetPasswordEmail, {
+  resetPasswordSubject,
+  type ResetPasswordEmailProps,
+} from './templates/reset-password.js'
 
 /** Every email the API sends. Routers and Better Auth call these, never the mailer directly. */
 export interface EmailService {
   sendMagicLink(to: string, props: MagicLinkEmailProps): Promise<void>
+  sendResetPassword(to: string, props: ResetPasswordEmailProps): Promise<void>
   sendMemberInvite(to: string, props: MemberInviteEmailProps): Promise<void>
   sendHouseholdInvite(
     to: string,
@@ -31,6 +36,13 @@ export function createEmailService(mailer: Mailer): EmailService {
       const email = await renderEmail(
         magicLinkSubject(),
         createElement(MagicLinkEmail, props),
+      )
+      await mailer.send({ ...email, to, link: props.url })
+    },
+    async sendResetPassword(to, props) {
+      const email = await renderEmail(
+        resetPasswordSubject(),
+        createElement(ResetPasswordEmail, props),
       )
       await mailer.send({ ...email, to, link: props.url })
     },
