@@ -17,10 +17,12 @@ import {
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
+import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
@@ -38,7 +40,11 @@ import {
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
-import { APP_NAMESPACE, signObjectReadTicket } from '#/services/quotas/index.js'
+import {
+  APP_NAMESPACE,
+  signObjectReadTicket,
+  storeServerObject,
+} from '#/services/quotas/index.js'
 import {
   createTestContext,
   signUp,
@@ -603,6 +609,181 @@ describe('AddMediaFile', () => {
       ),
     ).toBe(Code.AlreadyExists)
   })
+
+  it('stores normalized audio tracks and optional claimed rendition objects', async () => {
+    const upload = await prepareSharedCinemaUpload(
+      superAdmin,
+      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
+      { filename: 'multi-audio.mp4', sizeBytes: 2_000n },
+    )
+    const rendition = await storeServerObject(
+      { db: database.db, gateway },
+      {
+        app: 'cinema',
+        filename: 'track-fre.m4a',
+        mimeType: 'audio/mp4',
+        bytes: new Uint8Array([1, 2, 3, 4]),
+      },
+    )
+
+    const client = cinemaClient(app, superAdmin.headers)
+    const res = await client.addMediaFile({
+      ...upload,
+      audioTracks: [
+        {
+          streamIndex: 2,
+          language: 'fre',
+          label: ' French 5.1 ',
+          codec: ' ac3 ',
+          channels: 6,
+          isDefault: false,
+          objectId: rendition.objectId,
+        },
+        {
+          streamIndex: 0,
+          language: 'eng',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+        },
+        {
+          streamIndex: 3,
+          language: 'und',
+          label: 'Commentary',
+          codec: 'aac',
+          channels: 2,
+          isDefault: false,
+        },
+        {
+          streamIndex: 4,
+          language: 'pt-br',
+          label: 'Portuguese',
+          codec: 'aac',
+          channels: 2,
+          isDefault: false,
+        },
+      ],
+    })
+
+    const tracks = await listAudioTracksByMediaFileId(database.db, res.file!.id)
+    expect(tracks).toHaveLength(4)
+    expect(
+      tracks.map((t) => ({
+        streamIndex: t.streamIndex,
+        language: t.language,
+        label: t.label,
+        codec: t.codec,
+        channels: t.channels,
+        isDefault: t.isDefault,
+        objectId: t.objectId,
+      })),
+    ).toEqual([
+      {
+        streamIndex: 0,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+        objectId: null,
+      },
+      {
+        streamIndex: 2,
+        language: 'fr',
+        label: 'French 5.1',
+        codec: 'ac3',
+        channels: 6,
+        isDefault: false,
+        objectId: rendition.objectId,
+      },
+      {
+        streamIndex: 3,
+        language: null,
+        label: 'Commentary',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+        objectId: null,
+      },
+      {
+        streamIndex: 4,
+        language: 'pt-BR',
+        label: 'Portuguese',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+        objectId: null,
+      },
+    ])
+  })
+
+  it('rejects malformed language, duplicate streamIndex, and non-positive channels after releasing uploaded objects', async () => {
+    const client = cinemaClient(app, superAdmin.headers)
+    const mp4 = ftypBytes('isom', ['isom', 'mp41'], 512)
+
+    // Malformed language code releases main object and any audio rendition object.
+    const badLangUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'bad-lang.mp4',
+    })
+    const rendition = await storeServerObject(
+      { db: database.db, gateway },
+      {
+        app: 'cinema',
+        filename: 'rendition.m4a',
+        mimeType: 'audio/mp4',
+        bytes: new Uint8Array([1, 2, 3]),
+      },
+    )
+    expect(
+      await codeOf(
+        client.addMediaFile({
+          ...badLangUpload,
+          audioTracks: [
+            {
+              streamIndex: 0,
+              language: 'not_a_tag!',
+              channels: 2,
+              objectId: rendition.objectId,
+            },
+          ],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(gateway.objects.has(badLangUpload.objectId)).toBe(false)
+    expect(gateway.objects.has(rendition.objectId)).toBe(false)
+
+    // Duplicate streamIndex releases uploaded object.
+    const dupIndexUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'dup-index.mp4',
+    })
+    expect(
+      await codeOf(
+        client.addMediaFile({
+          ...dupIndexUpload,
+          audioTracks: [
+            { streamIndex: 1, language: 'en', channels: 2 },
+            { streamIndex: 1, language: 'es', channels: 2 },
+          ],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(gateway.objects.has(dupIndexUpload.objectId)).toBe(false)
+
+    // Non-positive channels releases uploaded object.
+    const zeroChanUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'zero-chan.mp4',
+    })
+    expect(
+      await codeOf(
+        client.addMediaFile({
+          ...zeroChanUpload,
+          audioTracks: [{ streamIndex: 0, language: 'en', channels: 0 }],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(gateway.objects.has(zeroChanUpload.objectId)).toBe(false)
+  })
 })
 
 describe('ListMediaFiles', () => {
@@ -919,6 +1100,65 @@ describe('DeleteMediaFile', () => {
       await codeOf(client.deleteMediaFile({ mediaFileId: 'not-a-uuid' })),
     ).toBe(Code.InvalidArgument)
     expect(await deleteMediaFile(database.db, 'not-a-uuid')).toBeNull()
+  })
+
+  it('releases audio rendition objects and cascades audio_tracks rows on delete', async () => {
+    const upload = await prepareSharedCinemaUpload(
+      superAdmin,
+      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
+      { filename: 'with-audio.mp4', sizeBytes: 1024n },
+    )
+    const rendition = await storeServerObject(
+      { db: database.db, gateway },
+      {
+        app: 'cinema',
+        filename: 'audio-es.m4a',
+        mimeType: 'audio/mp4',
+        bytes: new Uint8Array([9, 8, 7]),
+      },
+    )
+
+    const client = cinemaClient(app, superAdmin.headers)
+    const added = await client.addMediaFile({
+      ...upload,
+      audioTracks: [
+        {
+          streamIndex: 0,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+        },
+        {
+          streamIndex: 1,
+          language: 'es',
+          label: 'Spanish',
+          codec: 'aac',
+          channels: 2,
+          isDefault: false,
+          objectId: rendition.objectId,
+        },
+      ],
+    })
+
+    await client.deleteMediaFile({ mediaFileId: added.file!.id })
+
+    expect(gateway.deleted).toContain(added.file!.objectId)
+    expect(gateway.deleted).toContain(rendition.objectId)
+    expect(gateway.objects.has(rendition.objectId)).toBe(false)
+
+    const [renditionClaim] = await database.db
+      .select()
+      .from(iamObjectClaims)
+      .where(eq(iamObjectClaims.objectId, rendition.objectId))
+    expect(renditionClaim?.releasedAt).toBeInstanceOf(Date)
+
+    const remainingTracks = await database.db
+      .select()
+      .from(cinemaAudioTracks)
+      .where(eq(cinemaAudioTracks.mediaFileId, added.file!.id))
+    expect(remainingTracks).toHaveLength(0)
   })
 
   it('keeps the media file row when Gateway deletion fails so a retry completes cleanly', async () => {

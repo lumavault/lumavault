@@ -3,6 +3,7 @@ import {
   CinemaService,
   type GetPlaybackResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import {
   getEpisodeSeriesId,
   getPlayableEpisodesBySeriesId,
@@ -17,6 +18,7 @@ import type { DbOrTx } from '#/db/index.js'
 import type { ApiModule } from '#/server/modules.js'
 
 import {
+  audioTrackToWire,
   createArtUrlSigner,
   createMediaUrlSigner,
   downloadToWire,
@@ -90,6 +92,11 @@ export const module: ApiModule = {
         throw noPlayableSourceError(target)
       }
 
+      const audioTracks = await listAudioTracksByMediaFileId(
+        ctx.db,
+        lookup.source.file.id,
+      )
+
       // v1 ignores PlaybackCapabilities and always returns the original file.
       const subtitles = await listActiveSubtitleTracksByMediaFileId(
         ctx.db,
@@ -103,6 +110,7 @@ export const module: ApiModule = {
         ),
         resumePositionMs: resumePositionFromProgress(progress),
         durationMs: progress?.durationMs ?? 0n,
+        audioTracks: audioTracks.map(audioTrackToWire),
         ...playing,
       }
     })
