@@ -39,6 +39,8 @@ final class AVPlayerHostController {
     private weak var coordinator: CinemaPlayerCoordinator?
     private let delegateProxy = PlayerControllerDelegateProxy()
     private var loadedGeneration: Int?
+    private var handledReadyGeneration: Int?
+    private var wantsAutoPlay = true
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var isRestoringFromPiP = false
@@ -91,8 +93,12 @@ final class AVPlayerHostController {
     func applyStreamIfNeeded(_ stream: ActivePlaybackStream) {
         guard loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
+        handledReadyGeneration = nil
+        wantsAutoPlay = true
         hasTornDown = false
         coordinator?.replaceTarget(stream.target)
+
+        configureAudioSession()
 
         let item = AVPlayerItem(url: stream.url)
         item.externalMetadata = makeExternalMetadata(
@@ -102,6 +108,12 @@ final class AVPlayerHostController {
         )
         observeItem(item, generation: stream.generation)
         player.replaceCurrentItem(with: item)
+
+        // Start buffering and playback immediately when starting from 0 so the player never
+        // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
+        if model.pendingSeekMs == 0 {
+            player.play()
+        }
 
         artworkTask?.cancel()
         if !stream.artworkURL.isEmpty {
@@ -145,10 +157,26 @@ final class AVPlayerHostController {
         }
     }
 
+    // Ensures playback starts after AVPlayerViewController finishes mounting if presentation
+    // momentarily paused the player before the user ever tapped Pause.
+    func ensureAutoPlayIfNeeded() {
+        guard wantsAutoPlay,
+              !hasTornDown,
+              player.currentItem != nil,
+              model.isItemReady || model.pendingSeekMs == 0,
+              player.timeControlStatus == .paused else {
+            return
+        }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.play()
+    }
+
     func teardown() async {
         guard !hasTornDown else { return }
         hasTornDown = true
+        wantsAutoPlay = false
         loadedGeneration = nil
+        handledReadyGeneration = nil
         countdownTask?.cancel()
         countdownTask = nil
         artworkTask?.cancel()
@@ -215,6 +243,9 @@ final class AVPlayerHostController {
         timeControlObservation = Self.observeTimeControlStatus(player) { [weak self] oldStatus, newStatus in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if newStatus == .playing {
+                    self.wantsAutoPlay = false
+                }
                 if oldStatus == .playing && newStatus == .paused {
                     await self.model.handlePause()
                 }
@@ -252,16 +283,27 @@ final class AVPlayerHostController {
                 guard let self, self.loadedGeneration == generation, self.player.currentItem != nil else { return }
                 switch status {
                 case .readyToPlay:
+                    guard self.handledReadyGeneration != generation else { return }
+                    self.handledReadyGeneration = generation
                     let durationMs = Self.milliseconds(from: duration)
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {
                         let targetTime = CMTime(value: Int64(seekMs), timescale: 1000)
-                        await self.player.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero)
+                        // Keyframe-friendly tolerance avoids long stalls seeking into remote MP4s.
+                        let tolerance = CMTime(seconds: 1, preferredTimescale: 600)
+                        await self.player.seek(
+                            to: targetTime,
+                            toleranceBefore: tolerance,
+                            toleranceAfter: tolerance
+                        )
                         guard self.loadedGeneration == generation, self.player.currentItem != nil else { return }
                     }
                     let actualMs = Self.milliseconds(from: self.player.currentTime())
                     self.model.markReadyAfterSeek(positionMs: actualMs, durationMs: durationMs)
-                    self.player.play()
+                    if self.wantsAutoPlay {
+                        try? AVAudioSession.sharedInstance().setActive(true)
+                        self.player.play()
+                    }
 
                 case .failed:
                     await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)
@@ -351,7 +393,7 @@ final class AVPlayerHostController {
         _ item: AVPlayerItem,
         onChange: @escaping @Sendable (AVPlayerItem.Status, CMTime, Bool) -> Void
     ) -> NSKeyValueObservation {
-        item.observe(\.status, options: [.new]) { observedItem, _ in
+        item.observe(\.status, options: [.initial, .new]) { observedItem, _ in
             onChange(observedItem.status, observedItem.duration, isDecodeFailure(observedItem.error))
         }
     }
@@ -416,12 +458,19 @@ final class AVPlayerHostController {
 }
 
 struct AVPlayerControllerRepresentable: UIViewControllerRepresentable {
-    let controller: AVPlayerViewController
+    let host: AVPlayerHostController
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
-        controller
+        DispatchQueue.main.async {
+            host.ensureAutoPlayIfNeeded()
+        }
+        return host.controller
     }
 
-    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        DispatchQueue.main.async {
+            host.ensureAutoPlayIfNeeded()
+        }
+    }
 }
 #endif

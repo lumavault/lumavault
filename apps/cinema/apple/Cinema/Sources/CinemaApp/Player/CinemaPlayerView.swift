@@ -121,7 +121,7 @@ public struct CinemaPlayerView: View {
         ZStack {
             #if os(iOS)
             if let host {
-                AVPlayerControllerRepresentable(controller: host.controller)
+                AVPlayerControllerRepresentable(host: host)
                     .ignoresSafeArea()
             }
             #else
