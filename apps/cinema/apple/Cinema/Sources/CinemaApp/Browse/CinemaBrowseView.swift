@@ -83,6 +83,13 @@ public struct CinemaBrowseView: View {
                 #endif
                 .onSubmit {
                     isSearchFocused = false
+                    Task { await viewModel.submitSearch() }
+                }
+
+                if viewModel.isLoadingInitial && !viewModel.trimmedQuery.isEmpty {
+                    ProgressView()
+                        .tint(CinemaTheme.accent)
+                        .controlSize(.small)
                 }
 
                 if !searchText.isEmpty {
@@ -156,6 +163,30 @@ public struct CinemaBrowseView: View {
             }
         } else {
             ScrollView(.vertical, showsIndicators: false) {
+                if let error = viewModel.errorMessage {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(CinemaTheme.accent)
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(CinemaTheme.foreground)
+                        Spacer()
+                        Button("Retry") {
+                            Task { await viewModel.reload() }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(CinemaTheme.accent)
+                    }
+                    .padding(12)
+                    .background(CinemaTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(CinemaTheme.border, lineWidth: 1)
+                    )
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, 8)
+                }
+
                 LazyVGrid(columns: gridColumns, spacing: 18) {
                     ForEach(viewModel.items) { card in
                         Button {

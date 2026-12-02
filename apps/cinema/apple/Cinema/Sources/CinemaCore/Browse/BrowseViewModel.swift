@@ -1,5 +1,6 @@
 import Connect
 import Foundation
+import LumaVaultApple
 import LumaVaultSDK
 import Observation
 
@@ -89,12 +90,25 @@ public final class CinemaBrowseViewModel {
                 try? await Task.sleep(for: self.debounceDuration)
             }
             guard !Task.isCancelled else { return }
-            await self.reload()
+            // Clear the reference before fetching so performReload does not cancel this running task.
+            self.debounceTask = nil
+            await self.performReload()
         }
+    }
+
+    public func submitSearch() async {
+        debounceTask?.cancel()
+        debounceTask = nil
+        await performReload()
     }
 
     public func reload() async {
         debounceTask?.cancel()
+        debounceTask = nil
+        await performReload()
+    }
+
+    private func performReload() async {
         requestGeneration += 1
         let generation = requestGeneration
         let activeSegment = segment
@@ -115,11 +129,11 @@ public final class CinemaBrowseViewModel {
         } catch let error as ConnectError {
             guard generation == requestGeneration else { return }
             isLoadingInitial = false
-            errorMessage = error.message ?? "Could not load the library."
+            errorMessage = UserFacingError.message(for: error, fallback: "Could not load the library.")
         } catch {
             guard generation == requestGeneration else { return }
             isLoadingInitial = false
-            errorMessage = "Could not load the library."
+            errorMessage = UserFacingError.message(for: error, fallback: "Could not load the library.")
         }
     }
 
@@ -151,11 +165,11 @@ public final class CinemaBrowseViewModel {
         } catch let error as ConnectError {
             guard generation == requestGeneration else { return }
             isLoadingMore = false
-            loadMoreError = error.message ?? "Could not load more titles."
+            loadMoreError = UserFacingError.message(for: error, fallback: "Could not load more titles.")
         } catch {
             guard generation == requestGeneration else { return }
             isLoadingMore = false
-            loadMoreError = "Could not load more titles."
+            loadMoreError = UserFacingError.message(for: error, fallback: "Could not load more titles.")
         }
     }
 

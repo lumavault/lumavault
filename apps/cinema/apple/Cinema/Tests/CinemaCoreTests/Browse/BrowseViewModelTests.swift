@@ -81,6 +81,7 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
         pageSize: Int32,
         pageToken: String
     ) async throws -> Lumavault_Cinema_V1_ListMoviesResponse {
+        try Task.checkCancellation()
         var res = Lumavault_Cinema_V1_ListMoviesResponse()
         if pageToken.isEmpty {
             var m1 = Lumavault_Cinema_V1_Movie()
@@ -115,6 +116,7 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
         pageSize: Int32,
         pageToken: String
     ) async throws -> Lumavault_Cinema_V1_ListSeriesResponse {
+        try Task.checkCancellation()
         lock.withLock { recordedSeriesQuery = query }
         var s1 = Lumavault_Cinema_V1_SeriesSummary()
         s1.id = "s-1"
