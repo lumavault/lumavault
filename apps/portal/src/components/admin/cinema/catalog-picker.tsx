@@ -9,12 +9,13 @@ import { Button } from '@lumavault/ui/components/ui/button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Input } from '@lumavault/ui/components/ui/input'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { useQuery } from '@lumavault/ui/rpc'
 import {
   catalogErrorMessage,
   type MatchTarget,
 } from '#/components/admin/cinema/match-target'
-import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 
 export type PickerStep =
   | { step: 'search' }
@@ -68,7 +69,6 @@ function seasonName(seasonNumber: number, name: string): string {
 }
 
 interface SearchStepProps {
-  initialQuery: string
   query: string
   onQueryChange: (query: string) => void
   selected: MatchTarget | null
@@ -77,14 +77,13 @@ interface SearchStepProps {
 }
 
 export function SearchStep({
-  initialQuery,
   query,
   onQueryChange,
   selected,
   onSelect,
   onOpenSeries,
 }: SearchStepProps) {
-  const [draft, setDraft] = React.useState(query || initialQuery)
+  const searchBox = useDebouncedSearch(query, onQueryChange)
   const search = useQuery(
     CinemaService.method.searchCatalog,
     { query },
@@ -98,19 +97,16 @@ export function SearchStep({
         className="flex gap-2"
         onSubmit={(event) => {
           event.preventDefault()
-          onQueryChange(draft.trim())
+          searchBox.submit()
         }}
       >
         <Input
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          type="search"
+          value={searchBox.draft}
+          onChange={(event) => searchBox.setDraft(event.target.value)}
           placeholder="Search movies and series"
           aria-label="Search TMDB"
         />
-        <Button type="submit" variant="outline">
-          <SearchIcon data-icon="inline-start" />
-          Search
-        </Button>
       </form>
 
       {query === '' ? null : search.isPending ? (

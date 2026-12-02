@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { Checkbox } from '#components/ui/checkbox'
 import {
   DataTable,
@@ -273,7 +273,8 @@ describe('DataTable', () => {
     expect(screen.getByTestId('selected-count')).toHaveTextContent('1')
   })
 
-  it('submits a trimmed server search, keeps the submitted text, and clears it', () => {
+  it('sends a trimmed server search once typing pauses, keeps the text, and clears it', () => {
+    vi.useFakeTimers()
     function Harness({ onQuery }: { onQuery: (query: string) => void }) {
       const [query, setQuery] = React.useState('')
       return (
@@ -299,16 +300,19 @@ describe('DataTable', () => {
     ).not.toBeInTheDocument()
     const input = screen.getByRole('searchbox', { name: 'Search by name' })
     fireEvent.change(input, { target: { value: '  alice ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(onQuery).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(300))
 
+    expect(onQuery).toHaveBeenCalledOnce()
     expect(onQuery).toHaveBeenLastCalledWith('alice')
     // Rows come from the server, so the table itself does not filter them.
     expect(screen.getByText('Charlie')).toBeInTheDocument()
-    expect(screen.getByRole('searchbox')).toHaveValue('alice')
+    expect(screen.getByRole('searchbox')).toHaveValue('  alice ')
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(onQuery).toHaveBeenLastCalledWith('')
     expect(screen.getByRole('searchbox')).toHaveValue('')
+    vi.useRealTimers()
   })
 
   it('adds a checkbox column that selects single rows or the whole page', () => {

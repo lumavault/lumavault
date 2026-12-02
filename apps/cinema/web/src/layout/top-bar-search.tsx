@@ -1,7 +1,8 @@
 import * as React from 'react'
+import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { cn } from '@lumavault/ui/lib/utils'
 import { useLocation, useNavigate } from '@tanstack/react-router'
-import { parseBrowseSearch, SEARCH_DEBOUNCE_MS } from '#/lib/browse'
+import { parseBrowseSearch } from '#/lib/browse'
 import { SearchIcon, XIcon } from 'lucide-react'
 
 const ICON_BUTTON_CLASS =
@@ -16,31 +17,26 @@ export function TopBarSearch() {
   const urlQuery = browse.q ?? ''
 
   const inputRef = React.useRef<HTMLInputElement>(null)
-  const [value, setValue] = React.useState(urlQuery)
   const [open, setOpen] = React.useState(urlQuery !== '')
-
-  // Follow the URL when it changes from elsewhere, such as Back or a nav link, but never mid-typing.
-  React.useEffect(() => {
-    if (document.activeElement !== inputRef.current) {
-      setValue(urlQuery)
-      setOpen(urlQuery !== '')
-    }
-  }, [urlQuery])
-
-  React.useEffect(() => {
-    const q = value.trim()
-    if (q === urlQuery || (q === '' && !onBrowse)) {
-      return
-    }
-    const timer = window.setTimeout(() => {
+  const { draft: value, setDraft: setValue } = useDebouncedSearch(
+    urlQuery,
+    (q) => {
+      // Emptying the field away from the browse page has nothing to clear.
+      if (q === '' && !onBrowse) return
       void navigate({
         to: '/browse',
         search: q ? { tab: browse.tab, q } : { tab: browse.tab },
         replace: onBrowse,
       })
-    }, SEARCH_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [value, urlQuery, onBrowse, browse.tab, navigate])
+    },
+  )
+
+  // Open or close with the URL when it changes from elsewhere, such as Back or a nav link, but never mid-typing.
+  React.useEffect(() => {
+    if (document.activeElement !== inputRef.current) {
+      setOpen(urlQuery !== '')
+    }
+  }, [urlQuery])
 
   function openField() {
     setOpen(true)

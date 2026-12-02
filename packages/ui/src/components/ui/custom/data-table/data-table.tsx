@@ -245,7 +245,7 @@ export function DataTable<TData extends RowData>({
           <div className="flex flex-1 flex-wrap items-center gap-2">
             {toolbarStart}
             {serverSearch ? (
-              <DataTableServerSearch key={serverSearch.query} {...serverSearch} />
+              <DataTableServerSearch {...serverSearch} />
             ) : null}
             {filterInformation && filterInformation.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
