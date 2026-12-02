@@ -67,6 +67,32 @@ final class AVPlayerHostController {
         player.pause()
     }
 
+    private nonisolated static let audioSessionQueue = DispatchQueue(
+        label: "com.lumavault.cinema.audio-session",
+        qos: .userInitiated
+    )
+    private nonisolated(unsafe) static var isAudioSessionCategoryConfigured = false
+
+    // Configures and activates AVAudioSession off the main thread so blocking audiomxd IPC
+    // never stalls player presentation or tap animations.
+    nonisolated static func prepareAudioSessionAsync() {
+        audioSessionQueue.async {
+            let audioSession = AVAudioSession.sharedInstance()
+            if !isAudioSessionCategoryConfigured {
+                // LongFormVideo route sharing policy enables AirPlay 2 video routing to Apple TV and TVs.
+                if (try? audioSession.setCategory(
+                    .playback,
+                    mode: .moviePlayback,
+                    policy: .longFormVideo,
+                    options: []
+                )) != nil {
+                    isAudioSessionCategoryConfigured = true
+                }
+            }
+            try? audioSession.setActive(true)
+        }
+    }
+
     init(model: CinemaPlayerSessionModel, coordinator: CinemaPlayerCoordinator) {
         self.model = model
         self.coordinator = coordinator
@@ -74,7 +100,7 @@ final class AVPlayerHostController {
         self.controller = AVPlayerViewController()
 
         delegateProxy.owner = self
-        configureAudioSession()
+        Self.prepareAudioSessionAsync()
         player.allowsExternalPlayback = true
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
 
@@ -90,6 +116,14 @@ final class AVPlayerHostController {
         installObservers()
     }
 
+    var needsAutoPlayStart: Bool {
+        wantsAutoPlay
+            && !hasTornDown
+            && player.currentItem != nil
+            && (model.isItemReady || model.pendingSeekMs == 0)
+            && player.timeControlStatus == .paused
+    }
+
     func applyStreamIfNeeded(_ stream: ActivePlaybackStream) {
         guard loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
@@ -98,13 +132,20 @@ final class AVPlayerHostController {
         hasTornDown = false
         coordinator?.replaceTarget(stream.target)
 
-        configureAudioSession()
+        Self.prepareAudioSessionAsync()
 
-        let item = AVPlayerItem(url: stream.url)
+        var assetOptions: [String: Any] = [:]
+        if !stream.mimeType.isEmpty {
+            assetOptions[AVURLAssetOverrideMIMETypeKey] = stream.mimeType
+        }
+        let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
+        let item = AVPlayerItem(asset: asset)
+        // Keep initial buffering responsive over remote connections and tunnels.
+        item.preferredForwardBufferDuration = 5
         item.externalMetadata = makeExternalMetadata(
             title: stream.title,
             subtitle: stream.subtitle,
-            artworkData: nil
+            artwork: nil
         )
         observeItem(item, generation: stream.generation)
         player.replaceCurrentItem(with: item)
@@ -120,14 +161,19 @@ final class AVPlayerHostController {
             let generation = stream.generation
             artworkTask = Task { [weak self, weak item] in
                 guard let data = await SignedArtLoader.shared.loadData(for: stream.artworkURL),
-                      !Task.isCancelled,
+                      !Task.isCancelled else { return }
+                let normalized = await Task.detached(priority: .utility) {
+                    Self.normalizeArtwork(data)
+                }.value
+                guard !Task.isCancelled,
+                      let normalized,
                       let self,
                       self.loadedGeneration == generation,
                       let item else { return }
                 item.externalMetadata = self.makeExternalMetadata(
                     title: stream.title,
                     subtitle: stream.subtitle,
-                    artworkData: data
+                    artwork: normalized
                 )
             }
         }
@@ -160,14 +206,9 @@ final class AVPlayerHostController {
     // Ensures playback starts after AVPlayerViewController finishes mounting if presentation
     // momentarily paused the player before the user ever tapped Pause.
     func ensureAutoPlayIfNeeded() {
-        guard wantsAutoPlay,
-              !hasTornDown,
-              player.currentItem != nil,
-              model.isItemReady || model.pendingSeekMs == 0,
-              player.timeControlStatus == .paused else {
+        guard needsAutoPlayStart else {
             return
         }
-        try? AVAudioSession.sharedInstance().setActive(true)
         player.play()
     }
 
@@ -182,8 +223,7 @@ final class AVPlayerHostController {
         artworkTask?.cancel()
         artworkTask = nil
 
-        await model.handleDismiss()
-
+        // Stop playback and release media resources immediately before waiting on progress RPC.
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemStatusObservation?.invalidate()
@@ -202,6 +242,8 @@ final class AVPlayerHostController {
             NotificationCenter.default.removeObserver(failedToEndObserver)
             self.failedToEndObserver = nil
         }
+
+        await model.handleDismiss()
     }
 
     fileprivate func handleWillStartPictureInPicture() {
@@ -225,18 +267,6 @@ final class AVPlayerHostController {
         } else {
             coordinator?.didStopPictureInPicture(restoredUI: true)
         }
-    }
-
-    private func configureAudioSession() {
-        let audioSession = AVAudioSession.sharedInstance()
-        // LongFormVideo route sharing policy enables AirPlay 2 video routing to Apple TV and TVs.
-        try? audioSession.setCategory(
-            .playback,
-            mode: .moviePlayback,
-            policy: .longFormVideo,
-            options: []
-        )
-        try? audioSession.setActive(true)
     }
 
     private func installObservers() {
@@ -301,7 +331,6 @@ final class AVPlayerHostController {
                     let actualMs = Self.milliseconds(from: self.player.currentTime())
                     self.model.markReadyAfterSeek(positionMs: actualMs, durationMs: durationMs)
                     if self.wantsAutoPlay {
-                        try? AVAudioSession.sharedInstance().setActive(true)
                         self.player.play()
                     }
 
@@ -335,7 +364,7 @@ final class AVPlayerHostController {
     private func makeExternalMetadata(
         title: String,
         subtitle: String?,
-        artworkData: Data?
+        artwork: (data: Data, dataType: String)?
     ) -> [AVMetadataItem] {
         var items: [AVMetadataItem] = []
 
@@ -353,18 +382,18 @@ final class AVPlayerHostController {
             items.append(subtitleItem)
         }
 
-        if let artworkData, let normalized = Self.normalizeArtwork(artworkData) {
+        if let artwork {
             let artItem = AVMutableMetadataItem()
             artItem.identifier = .commonIdentifierArtwork
-            artItem.value = normalized.data as NSData
-            artItem.dataType = normalized.dataType
+            artItem.value = artwork.data as NSData
+            artItem.dataType = artwork.dataType
             items.append(artItem)
         }
 
         return items
     }
 
-    private static func normalizeArtwork(_ data: Data) -> (data: Data, dataType: String)? {
+    private nonisolated static func normalizeArtwork(_ data: Data) -> (data: Data, dataType: String)? {
         if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
             return (data, kCMMetadataBaseDataType_PNG as String)
         }
@@ -461,15 +490,19 @@ struct AVPlayerControllerRepresentable: UIViewControllerRepresentable {
     let host: AVPlayerHostController
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
-        DispatchQueue.main.async {
-            host.ensureAutoPlayIfNeeded()
+        if host.needsAutoPlayStart {
+            DispatchQueue.main.async {
+                host.ensureAutoPlayIfNeeded()
+            }
         }
         return host.controller
     }
 
     func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
-        DispatchQueue.main.async {
-            host.ensureAutoPlayIfNeeded()
+        if host.needsAutoPlayStart {
+            DispatchQueue.main.async {
+                host.ensureAutoPlayIfNeeded()
+            }
         }
     }
 }

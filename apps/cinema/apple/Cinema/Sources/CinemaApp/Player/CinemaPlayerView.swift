@@ -33,11 +33,10 @@ public struct CinemaPlayerView: View {
             _host = State(initialValue: existing)
         } else {
             let previous = coordinator.retainedPlaybackObject as? AVPlayerHostController
+            coordinator.retainedPlaybackObject = nil
             let model = CinemaPlayerSessionModel(target: target, client: client)
-            let created = AVPlayerHostController(model: model, coordinator: coordinator)
-            coordinator.retainedPlaybackObject = created
             _sessionModel = State(initialValue: model)
-            _host = State(initialValue: created)
+            _host = State(initialValue: nil)
             if let previous {
                 Task { @MainActor in
                     await previous.teardown()
@@ -86,19 +85,40 @@ public struct CinemaPlayerView: View {
             }
         }
         .task {
+            #if os(iOS)
+            // Configure the audio session off the main thread in parallel with getPlayback so
+            // presenting the player cover never stalls the tap animation.
+            AVPlayerHostController.prepareAudioSessionAsync()
+            #endif
+
+            let shouldLoad: Bool
             if case .loading = sessionModel.state {
-                await sessionModel.load()
+                shouldLoad = true
+            } else {
+                shouldLoad = false
             }
+
+            if shouldLoad {
+                async let loadTask: Void = sessionModel.load()
+                #if os(iOS)
+                // Let the fullScreenCover start animating before instantiating AVPlayerViewController,
+                // hiding controller creation inside the getPlayback network round-trip.
+                await Task.yield()
+                _ = ensureHost()
+                #endif
+                await loadTask
+            }
+
             #if os(iOS)
             if let stream = sessionModel.currentStream {
-                host?.applyStreamIfNeeded(stream)
+                ensureHost().applyStreamIfNeeded(stream)
             }
             #endif
         }
         .onChange(of: sessionModel.currentStream) { _, stream in
             #if os(iOS)
             if let stream {
-                host?.applyStreamIfNeeded(stream)
+                ensureHost().applyStreamIfNeeded(stream)
             }
             #endif
         }
@@ -209,6 +229,18 @@ public struct CinemaPlayerView: View {
         }
         .padding(24)
     }
+
+    #if os(iOS)
+    private func ensureHost() -> AVPlayerHostController {
+        if let host {
+            return host
+        }
+        let created = AVPlayerHostController(model: sessionModel, coordinator: coordinator)
+        coordinator.retainedPlaybackObject = created
+        host = created
+        return created
+    }
+    #endif
 
     private func closePlayer() {
         Task {
