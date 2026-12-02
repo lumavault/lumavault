@@ -1,5 +1,6 @@
 import Connect
 import Foundation
+import LumaVaultApple
 import LumaVaultSDK
 import Observation
 
@@ -97,10 +98,8 @@ public final class MovieDetailViewModel {
             )
             model.progress = response.hasProgress ? response.progress : nil
             state = .loaded(model)
-        } catch let error as ConnectError {
-            actionError = error.message ?? "Could not update watched status."
         } catch {
-            actionError = "Could not update watched status."
+            actionError = UserFacingError.message(for: error, fallback: "Could not update watched status.")
         }
     }
 
@@ -124,12 +123,12 @@ public final class MovieDetailViewModel {
             if case .loaded = state, !showLoading {
                 return
             }
-            state = .error(error.message ?? "Could not load this movie.")
+            state = .error(UserFacingError.message(for: error, fallback: "Could not load this movie."))
         } catch {
             if case .loaded = state, !showLoading {
                 return
             }
-            state = .error("Could not load this movie.")
+            state = .error(UserFacingError.message(for: error, fallback: "Could not load this movie."))
         }
     }
 }
