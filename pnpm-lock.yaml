@@ -384,6 +384,9 @@ importers:
       '@tanstack/react-router':
         specifier: ^1.120.0
         version: 1.170.46(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      hls.js:
+        specifier: ^1.7.4
+        version: 1.7.4
       lucide-react:
         specifier: ^1.66.0
         version: 1.80.0(@types/react@19.3.0)(react@19.3.1)
@@ -3504,6 +3507,9 @@ packages:
 
   hash-wasm@4.13.0:
     resolution: {integrity: sha512-GrWl7wsV46fKIXQZB5ebskLZLAmKL6d9RS0fspCxDeQyjoNu1AfTJTMLPOJyfzaQm0ldFiwFN21/w+sE/kgEFQ==}
+
+  hls.js@1.7.4:
+    resolution: {integrity: sha512-3GlxGdPvT2YHvQYOt+yOzT/DEior/qJVNIylHA77kgeoBTdQQqi70GwefNEUmHQeNGyjC8U62+bruqW/Tpm+tg==}
 
   hono@4.13.19:
     resolution: {integrity: sha512-KmXvQAXwcAHV+muzbIwoJ23niEB5nMoDVr9WcRkU8mvjUECm/1+7v4Jgp7P7a+H6MLFrh+vXrGonGrGS+RQfkA==}
@@ -7383,6 +7389,8 @@ snapshots:
   graceful-fs@4.2.12: {}
 
   hash-wasm@4.13.0: {}
+
+  hls.js@1.7.4: {}
 
   hono@4.13.19: {}
 

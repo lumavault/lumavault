@@ -4,9 +4,11 @@ import {
   GetPlaybackResponseSchema,
   ReportProgressResponseSchema,
   SubtitleTrackSchema,
+  type AudioTrack,
   type Episode,
   type GetPlaybackRequest,
   type Movie,
+  type PlaybackSource,
   type ReportProgressRequest,
   type SeriesSummary,
   type SubtitleTrack,
@@ -45,6 +47,8 @@ export function makeSubtitleTrack(
 export function playbackResponse(
   options: {
     url?: string
+    sources?: PlaybackSource[]
+    audioTracks?: AudioTrack[]
     expiresInMs?: number
     resumeMs?: bigint
     movie?: Movie
@@ -54,9 +58,9 @@ export function playbackResponse(
     subtitles?: Array<MessageInitShape<typeof SubtitleTrackSchema>>
   } = {},
 ) {
-  const { url, expiresInMs, resumeMs, ...rest } = options
+  const { url, sources, expiresInMs, resumeMs, ...rest } = options
   return create(GetPlaybackResponseSchema, {
-    sources: [
+    sources: sources ?? [
       {
         url: url ?? 'http://localhost:8080/v1/objects/o1/stream?token=a',
         mimeType: 'video/mp4',

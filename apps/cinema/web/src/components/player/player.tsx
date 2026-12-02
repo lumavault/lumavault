@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import type {
+  AudioTrack,
   Episode,
   PlaybackSource,
   SubtitleTrack,
@@ -11,6 +12,7 @@ import { useMediaQuery } from '#/lib/media-query'
 
 import { CaptionOverlay } from './caption-overlay'
 import {
+  CONTAINER_PROBES,
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROGRESS_REPORT_INTERVAL_MS,
@@ -25,11 +27,14 @@ import {
 import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
 import {
   AirPlayButton,
+  AudioMenu,
   PlayerControls,
   useControlsVisibility,
   type NowPlaying,
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
+import { useAudioTracks } from './use-audio-tracks'
+import { useHls } from './use-hls'
 import { useMediaState } from './use-media-state'
 import { useSubtitles } from './use-subtitles'
 
@@ -39,13 +44,14 @@ export interface ProgressReport {
 }
 
 export interface RefreshedPlayback {
-  source: PlaybackSource
+  sources: PlaybackSource[]
   subtitles: SubtitleTrack[]
 }
 
 interface PlayerProps {
-  initialSource: PlaybackSource
+  initialSources: PlaybackSource[]
   initialSubtitles: SubtitleTrack[]
+  initialAudioTracks?: AudioTrack[]
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
   // Asks the server for fresh stream and subtitle links, rejecting when none is available.
@@ -76,8 +82,9 @@ function hasExpired(source: PlaybackSource): boolean {
 }
 
 export function Player({
-  initialSource,
+  initialSources,
   initialSubtitles,
+  initialAudioTracks,
   resumePositionMs,
   onReportProgress,
   onRefreshPlayback,
@@ -93,7 +100,12 @@ export function Player({
   }, [])
   // Volume, mute, and speed carry over when a new stream link reloads the video.
   const settingsRef = React.useRef<ViewerSettings | null>(null)
-  const [source, setSource] = React.useState(initialSource)
+  const [sources, setSources] = React.useState(initialSources)
+  const source = sources[0]!
+  const previewSrc =
+    source.mimeType === CONTAINER_PROBES.hls
+      ? sources.find((s) => s.mimeType !== CONTAINER_PROBES.hls)?.url
+      : source.url
   // Bumped on every reload so the video element starts over, even with the same link.
   const [attempt, setAttempt] = React.useState(0)
   const [failure, setFailure] = React.useState<PlayerFailure | null>(null)
@@ -190,7 +202,7 @@ export function Player({
     setRecovering(true)
     try {
       const fresh = await onRefreshPlayback()
-      setSource(fresh.source)
+      setSources(fresh.sources)
       subtitles.replaceTracks(fresh.subtitles)
       setAttempt((value) => value + 1)
     } catch {
@@ -199,6 +211,26 @@ export function Player({
       setRecovering(false)
     }
   }
+
+  const { hls, useHlsJs } = useHls({
+    video,
+    source,
+    attempt,
+    hasExpired,
+    onExpired: () => {
+      if (!refreshedRef.current) {
+        refreshedRef.current = true
+        void reload()
+      }
+    },
+    onError: (kind) => setFailure(kind),
+  })
+  const audioTracks = useAudioTracks({
+    video,
+    hls,
+    protoTracks: initialAudioTracks ?? [],
+    sourceKey: `${source.url}:${attempt}`,
+  })
 
   const handleLoadedMetadata = (
     event: React.SyntheticEvent<HTMLVideoElement>,
@@ -273,7 +305,7 @@ export function Player({
       <video
         key={attempt}
         ref={attachVideo}
-        src={source.url}
+        src={useHlsJs ? undefined : source.url}
         playsInline
         controls={nativeControls}
         preload="auto"
@@ -324,7 +356,19 @@ export function Player({
       ) : null}
       {nativeControls ? (
         <>
-          <PlayerBackButton className="absolute top-4 left-4 bg-black/40" />
+          <div className="absolute top-4 left-4 flex items-center gap-2">
+            <PlayerBackButton className="bg-black/40" />
+            {hls !== null && audioTracks.tracks.length >= 2 ? (
+              <AudioMenu
+                tracks={audioTracks.tracks}
+                activeIndex={audioTracks.activeIndex}
+                onSelect={audioTracks.selectTrack}
+                side="bottom"
+                align="start"
+                triggerClassName="size-9 bg-black/40 [&_svg:not([class*=size-])]:size-5"
+              />
+            ) : null}
+          </div>
           {video && state.airplayAvailable ? (
             <AirPlayButton
               video={video}
@@ -337,7 +381,8 @@ export function Player({
         <PlayerControls
           video={video}
           state={state}
-          src={source.url}
+          previewSrc={previewSrc}
+          audioTracks={audioTracks}
           nowPlaying={nowPlaying}
           visible={controls.visible}
           onHoverChange={controls.setHovering}

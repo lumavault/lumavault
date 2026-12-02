@@ -79,8 +79,8 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     )
   }
 
-  const source = playback.data.sources[0]
-  if (!source) {
+  const { sources, audioTracks } = playback.data
+  if (!sources[0]) {
     return <NoSourceMessage />
   }
 
@@ -89,17 +89,18 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
   const refreshPlayback = async (): Promise<RefreshedPlayback> => {
     const result = await playback.refetch()
     const data = result.data
-    const fresh = data?.sources[0]
-    if (result.isError || !data || !fresh) {
+    const fresh = data?.sources
+    if (result.isError || !data || !fresh || !fresh[0]) {
       throw result.error ?? new Error('no playback source')
     }
-    return { source: fresh, subtitles: data.subtitles }
+    return { sources: fresh, subtitles: data.subtitles }
   }
 
   return (
     <Player
-      initialSource={source}
+      initialSources={sources}
       initialSubtitles={playback.data.subtitles}
+      initialAudioTracks={audioTracks}
       resumePositionMs={playback.data.resumePositionMs}
       onReportProgress={(report: ProgressReport) =>
         reportProgress({ target: { target }, ...report })
