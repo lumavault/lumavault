@@ -1,0 +1,135 @@
+import Connect
+import Foundation
+import LumaVaultSDK
+import Observation
+
+public struct MovieDetailModel: Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let overview: String
+    public let releaseYear: UInt32
+    public let runtimeMinutes: UInt32
+    public let posterURL: String
+    public let backdropURL: String
+    public var progress: Lumavault_Cinema_V1_WatchProgress?
+
+    public var isResumable: Bool {
+        CinemaFormatting.canResume(progress)
+    }
+
+    public var isWatched: Bool {
+        progress?.finished == true
+    }
+
+    public var progressFraction: Double {
+        CinemaFormatting.progressFraction(for: progress)
+    }
+
+    public var meta: [String] {
+        [
+            releaseYear > 0 ? String(releaseYear) : "",
+            CinemaFormatting.runtime(minutes: runtimeMinutes),
+        ].filter { !$0.isEmpty }
+    }
+
+    public var heroBackdropURL: String {
+        backdropURL.isEmpty ? posterURL : backdropURL
+    }
+
+    public init(from movie: Lumavault_Cinema_V1_Movie) {
+        self.id = movie.id
+        self.title = movie.title
+        self.overview = movie.overview
+        self.releaseYear = movie.releaseYear
+        self.runtimeMinutes = movie.runtimeMinutes
+        self.posterURL = movie.posterURL
+        self.backdropURL = movie.backdropURL
+        self.progress = movie.hasProgress ? movie.progress : nil
+    }
+}
+
+public enum MovieDetailState: Equatable, Sendable {
+    case loading
+    case loaded(MovieDetailModel)
+    case notFound
+    case error(String)
+}
+
+@Observable
+@MainActor
+public final class MovieDetailViewModel {
+    public let movieID: String
+    public private(set) var state: MovieDetailState = .loading
+    public private(set) var isUpdatingWatched = false
+    public private(set) var actionError: String?
+
+    private let client: any CinemaLibraryClient
+
+    public init(movieID: String, client: any CinemaLibraryClient) {
+        self.movieID = movieID
+        self.client = client
+    }
+
+    public func loadIfNeeded() async {
+        if case .loaded = state {
+            return
+        }
+        await load(showLoading: true)
+    }
+
+    public func refresh() async {
+        await load(showLoading: false)
+    }
+
+    public func toggleWatched() async {
+        guard case .loaded(var model) = state, !isUpdatingWatched else {
+            return
+        }
+        isUpdatingWatched = true
+        actionError = nil
+        defer { isUpdatingWatched = false }
+
+        let nextWatched = !model.isWatched
+        do {
+            let response = try await client.setWatched(
+                target: .movie(id: movieID),
+                watched: nextWatched
+            )
+            model.progress = response.hasProgress ? response.progress : nil
+            state = .loaded(model)
+        } catch let error as ConnectError {
+            actionError = error.message ?? "Could not update watched status."
+        } catch {
+            actionError = "Could not update watched status."
+        }
+    }
+
+    private func load(showLoading: Bool) async {
+        if showLoading {
+            state = .loading
+        }
+        actionError = nil
+        do {
+            let response = try await client.getMovie(movieID: movieID)
+            guard response.hasMovie else {
+                state = .notFound
+                return
+            }
+            state = .loaded(MovieDetailModel(from: response.movie))
+        } catch let error as ConnectError {
+            if error.code == .notFound {
+                state = .notFound
+                return
+            }
+            if case .loaded = state, !showLoading {
+                return
+            }
+            state = .error(error.message ?? "Could not load this movie.")
+        } catch {
+            if case .loaded = state, !showLoading {
+                return
+            }
+            state = .error("Could not load this movie.")
+        }
+    }
+}
