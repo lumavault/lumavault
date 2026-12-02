@@ -73,6 +73,10 @@ class FakeGateway implements StorageGateway {
   }
 
   async setThumbnail() {}
+
+  async runGarbageCollection() {
+    return 0
+  }
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {

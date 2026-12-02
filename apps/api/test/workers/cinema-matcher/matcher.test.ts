@@ -73,6 +73,9 @@ class FakeGateway implements StorageGateway {
     this.objects.delete(objectId)
   }
   async setThumbnail(): Promise<void> {}
+  async runGarbageCollection(): Promise<number> {
+    return 0
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
