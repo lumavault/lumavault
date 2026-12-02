@@ -160,5 +160,13 @@ jobs:
       - name: Generate Protobuf stubs
         run: make proto
 
-      - name: Build and test Swift SDK
+      - name: Build and test Swift packages
         run: make test-swift
+
+      - name: Build Cinema iOS app for simulator
+        run: >-
+          xcodebuild build
+          -project apps/cinema/apple/LumaVaultCinema.xcodeproj
+          -scheme LumaVaultCinema
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO

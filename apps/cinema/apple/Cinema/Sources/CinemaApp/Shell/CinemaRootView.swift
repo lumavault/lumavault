@@ -1,0 +1,164 @@
+import CinemaCore
+import LumaVaultApple
+import SwiftUI
+
+public struct CinemaRootView: View {
+    @Bindable var session: LumaVaultSession
+    @State private var router = CinemaRouter()
+    @State private var playerCoordinator = CinemaPlayerCoordinator()
+
+    public init(session: LumaVaultSession) {
+        self.session = session
+    }
+
+    public var body: some View {
+        Group {
+            switch session.state {
+            case .loading:
+                ZStack {
+                    CinemaTheme.background.ignoresSafeArea()
+                    ProgressView()
+                        .tint(CinemaTheme.accent)
+                }
+
+            case .needsServer:
+                ConnectServerView(session: session)
+
+            case .needsSetup(let server):
+                NeedsSetupView(server: server, session: session)
+
+            case .signedOut(let server):
+                SignInView(server: server, pendingCode: nil, session: session)
+
+            case .signingIn(let server, let code):
+                SignInView(server: server, pendingCode: code, session: session)
+
+            case .connectionError(_, let message):
+                ConnectionErrorView(message: message, session: session)
+
+            case .signedIn(let storedSession, let viewer):
+                if CinemaAccess.canWatch(viewer), let rawClient = session.makeCinemaClient() {
+                    CinemaMainShellView(
+                        client: ConnectCinemaLibraryClient(client: rawClient),
+                        storedSession: storedSession,
+                        viewer: viewer,
+                        session: session,
+                        router: router,
+                        playerCoordinator: playerCoordinator
+                    )
+                } else {
+                    CinemaNotEnabledView(viewer: viewer, session: session)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(CinemaTheme.accent)
+        .task {
+            playerCoordinator.attach(router: router)
+            if case .loading = session.state {
+                await session.bootstrap()
+            }
+        }
+    }
+}
+
+private struct CinemaMainShellView: View {
+    let client: any CinemaLibraryClient
+    let storedSession: StoredSession
+    let viewer: ViewerInfo
+    let session: LumaVaultSession
+    @Bindable var router: CinemaRouter
+    @Bindable var playerCoordinator: CinemaPlayerCoordinator
+
+    var body: some View {
+        TabView(selection: $router.selectedTab) {
+            NavigationStack(path: $router.homePath) {
+                CinemaHomeView(client: client, router: router)
+                    .toolbar { accountToolbarItem }
+                    .navigationDestination(for: CinemaDetailRoute.self) { route in
+                        detailDestination(for: route)
+                    }
+            }
+            .tabItem {
+                Label("Home", systemImage: "house.fill")
+            }
+            .tag(CinemaTab.home)
+
+            NavigationStack(path: $router.browsePath) {
+                CinemaBrowseView(client: client, router: router)
+                    .toolbar { accountToolbarItem }
+                    .navigationDestination(for: CinemaDetailRoute.self) { route in
+                        detailDestination(for: route)
+                    }
+            }
+            .tabItem {
+                Label("Browse", systemImage: "square.grid.2x2.fill")
+            }
+            .tag(CinemaTab.browse)
+        }
+        .background(CinemaTheme.background)
+        .sheet(isPresented: $router.isAccountPresented) {
+            AccountSheetView(
+                storedSession: storedSession,
+                viewer: viewer,
+                session: session
+            )
+        }
+        .onChange(of: router.activePlayback) { _, nextTarget in
+            if let nextTarget, router.isPlayerPresented {
+                playerCoordinator.start(target: nextTarget)
+            }
+        }
+        .onChange(of: router.isPlayerPresented) { _, presented in
+            if presented, let target = router.activePlayback {
+                playerCoordinator.start(target: target)
+            }
+        }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $playerCoordinator.isFullScreenPresented) {
+            if let target = playerCoordinator.target {
+                CinemaPlayerView(
+                    target: target,
+                    client: client,
+                    coordinator: playerCoordinator,
+                    onDismiss: { playerCoordinator.endPlayback() }
+                )
+            }
+        }
+        #else
+        .sheet(isPresented: $playerCoordinator.isFullScreenPresented) {
+            if let target = playerCoordinator.target {
+                CinemaPlayerView(
+                    target: target,
+                    client: client,
+                    coordinator: playerCoordinator,
+                    onDismiss: { playerCoordinator.endPlayback() }
+                )
+            }
+        }
+        #endif
+    }
+
+    @ToolbarContentBuilder
+    private var accountToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .automatic) {
+            Button {
+                router.isAccountPresented = true
+            } label: {
+                Image(systemName: "person.circle")
+                    .foregroundStyle(CinemaTheme.foreground)
+            }
+            .accessibilityLabel("Account")
+        }
+    }
+
+    @ViewBuilder
+    private func detailDestination(for route: CinemaDetailRoute) -> some View {
+        switch route {
+        case .movie(let id):
+            CinemaMovieDetailView(movieID: id, client: client, router: router)
+        case .series(let id):
+            CinemaSeriesDetailView(seriesID: id, client: client, router: router)
+        }
+    }
+}

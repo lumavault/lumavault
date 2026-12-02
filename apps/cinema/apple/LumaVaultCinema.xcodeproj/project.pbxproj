@@ -1,0 +1,274 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA1000010000000000000001 /* LumaVaultCinemaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000010000000000000001 /* LumaVaultCinemaApp.swift */; };
+		AA1000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000001 /* Assets.xcassets */; };
+		AA1000030000000000000001 /* CinemaApp in Frameworks */ = {isa = PBXBuildFile; productRef = AA6000010000000000000001 /* CinemaApp */; };
+		AA1000040000000000000001 /* LumaVaultApple in Frameworks */ = {isa = PBXBuildFile; productRef = AA6000020000000000000001 /* LumaVaultApple */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AA2000010000000000000001 /* LumaVaultCinemaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaVaultCinemaApp.swift; sourceTree = "<group>"; };
+		AA2000020000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA2000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA2000040000000000000001 /* LumaVaultCinema.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaVaultCinema.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA3000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA1000030000000000000001 /* CinemaApp in Frameworks */,
+				AA1000040000000000000001 /* LumaVaultApple in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA4000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				AA4000020000000000000001 /* App */,
+				AA4000030000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA4000020000000000000001 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				AA2000010000000000000001 /* LumaVaultCinemaApp.swift */,
+				AA2000020000000000000001 /* Assets.xcassets */,
+				AA2000030000000000000001 /* Info.plist */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		AA4000030000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA2000040000000000000001 /* LumaVaultCinema.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AA5000010000000000000001 /* LumaVaultCinema */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA8000020000000000000001 /* Build configuration list for PBXNativeTarget "LumaVaultCinema" */;
+			buildPhases = (
+				AA3000020000000000000001 /* Sources */,
+				AA3000010000000000000001 /* Frameworks */,
+				AA3000030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LumaVaultCinema;
+			packageProductDependencies = (
+				AA6000010000000000000001 /* CinemaApp */,
+				AA6000020000000000000001 /* LumaVaultApple */,
+			);
+			productName = LumaVaultCinema;
+			productReference = AA2000040000000000000001 /* LumaVaultCinema.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA5000020000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = AA8000010000000000000001 /* Build configuration list for PBXProject "LumaVaultCinema" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA4000010000000000000001;
+			packageReferences = (
+				AA7000010000000000000001 /* XCLocalSwiftPackageReference "Cinema" */,
+				AA7000020000000000000001 /* XCLocalSwiftPackageReference "../../../packages/apple" */,
+			);
+			productRefGroup = AA4000030000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AA5000010000000000000001 /* LumaVaultCinema */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AA3000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA1000020000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AA3000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA1000010000000000000001 /* LumaVaultCinemaApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		AA9000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		AA9000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		AA9000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumavault.cinema;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA9000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumavault.cinema;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AA8000010000000000000001 /* Build configuration list for PBXProject "LumaVaultCinema" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA9000010000000000000001 /* Debug */,
+				AA9000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA8000020000000000000001 /* Build configuration list for PBXNativeTarget "LumaVaultCinema" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA9000030000000000000001 /* Debug */,
+				AA9000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		AA7000010000000000000001 /* XCLocalSwiftPackageReference "Cinema" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Cinema;
+		};
+		AA7000020000000000000001 /* XCLocalSwiftPackageReference "../../../packages/apple" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../../packages/apple;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA6000010000000000000001 /* CinemaApp */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA7000010000000000000001 /* XCLocalSwiftPackageReference "Cinema" */;
+			productName = CinemaApp;
+		};
+		AA6000020000000000000001 /* LumaVaultApple */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA7000020000000000000001 /* XCLocalSwiftPackageReference "../../../packages/apple" */;
+			productName = LumaVaultApple;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = AA5000020000000000000001 /* Project object */;
+}
