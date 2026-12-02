@@ -134,7 +134,7 @@ describe('Player subtitles on desktop', () => {
       screen.getByRole('menuitemradio', { name: 'English' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'English (SDH)' }),
+      screen.getByRole('menuitemradio', { name: 'English (CC)' }),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('menuitemradio', { name: 'French (Forced)' }),
@@ -169,7 +169,7 @@ describe('Player subtitles on desktop', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
     fireEvent.click(
-      await screen.findByRole('menuitemradio', { name: 'English (SDH)' }),
+      await screen.findByRole('menuitemradio', { name: 'English (CC)' }),
     )
     playTo(video, 2)
     expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
@@ -240,7 +240,7 @@ describe('Player subtitles on desktop', () => {
       screen.getByRole('menuitemradio', { name: 'English (2)' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'English (SDH)' }),
+      screen.getByRole('menuitemradio', { name: 'English (CC)' }),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('menuitemradio', { name: 'French (European)' }),

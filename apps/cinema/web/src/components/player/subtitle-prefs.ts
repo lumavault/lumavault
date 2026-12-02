@@ -72,12 +72,12 @@ function includesLanguageName(
   return false
 }
 
-// Formats a readable track label, prepending the language name to qualifier-only labels like SDH or European.
+// Formats a readable track label, normalizing SDH to CC and prepending the language name to qualifier-only labels.
 export function subtitleTrackLabel(
   track: Pick<SubtitleTrack, 'label' | 'language' | 'isForced'>,
 ): string {
   const langName = formatLanguageName(track.language)
-  const rawLabel = track.label.trim()
+  const rawLabel = track.label.trim().replace(/\bsdh\b/gi, 'CC')
 
   let base: string
   if (!rawLabel) {
