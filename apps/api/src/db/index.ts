@@ -1,15 +1,9 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { listSourceFiles } from '#/server/source-files.js'
-import { sql } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 
-import {
-  DB_SCHEMAS,
-  SCHEMA_SETUP_LOCK_KEY,
-  SCHEMAS_DIR_NAME,
-  type DbSchema,
-} from './constants.js'
+import { DB_SCHEMAS, SCHEMAS_DIR_NAME, type DbSchema } from './constants.js'
 
 export { DB_SCHEMAS, type DbSchema } from './constants.js'
 
@@ -30,37 +24,20 @@ export function createDatabase(url: string): Database {
   return { db: drizzle(pool), pool, close: () => pool.end() }
 }
 
-/** Creates every LumaVault schema that does not exist yet. Safe to run again and in parallel. */
-export async function ensureSchemas(db: Db): Promise<void> {
-  await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(${SCHEMA_SETUP_LOCK_KEY})`,
+/** Parses one Postgres schema name from DB_SCHEMA. Throws when empty or unknown. */
+export function parseSchemaName(value: string | undefined): DbSchema {
+  const name = (value ?? '').trim()
+  if (!name) {
+    throw new Error(
+      `DB_SCHEMA is required; expected one of ${DB_SCHEMAS.join(', ')}`,
     )
-    for (const schema of DB_SCHEMAS) {
-      await tx.execute(
-        sql`create schema if not exists ${sql.identifier(schema)}`,
-      )
-    }
-  })
-}
-
-/** Parses a comma-separated schema list, such as the DB_SCHEMA variable. Empty means all. */
-export function parseSchemaFilter(value: string | undefined): DbSchema[] {
-  const names = (value ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  if (names.length === 0) {
-    return [...DB_SCHEMAS]
   }
-  for (const name of names) {
-    if (!(DB_SCHEMAS as readonly string[]).includes(name)) {
-      throw new Error(
-        `unknown schema ${name}; expected one of ${DB_SCHEMAS.join(', ')}`,
-      )
-    }
+  if (!(DB_SCHEMAS as readonly string[]).includes(name)) {
+    throw new Error(
+      `unknown schema ${name}; expected one of ${DB_SCHEMAS.join(', ')}`,
+    )
   }
-  return names as DbSchema[]
+  return name as DbSchema
 }
 
 export const SCHEMAS_DIR = fileURLToPath(

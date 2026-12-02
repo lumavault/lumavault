@@ -500,7 +500,7 @@ describe('deletes and unlinks', () => {
   })
 })
 
-describe('db push', () => {
+describe('migrations', () => {
   it('finds nothing to change on a second push', async () => {
     const plan = await pushSchema(await loadSchemaModules(), database.db, [
       ...DB_SCHEMAS,
@@ -508,16 +508,17 @@ describe('db push', () => {
     expect(plan.statementsToExecute).toEqual([])
   })
 
-  it('pushes cinema tables next to iam via pnpm db:push', async () => {
+  it('creates cinema tables next to iam via pnpm db:migrate', async () => {
     const fresh = await createTestDatabase()
     try {
-      await execFileAsync('pnpm', ['run', 'db:push', '--force'], {
+      await execFileAsync('pnpm', ['run', 'db:migrate'], {
         cwd: API_DIR,
-        env: { ...process.env, DATABASE_URL: fresh.url, DB_SCHEMA: '' },
+        env: { ...process.env, DATABASE_URL: fresh.url },
       })
       const res = await fresh.db.execute<{ table_name: string }>(sql`
         select table_name from information_schema.tables
         where table_schema = 'cinema'
+          and table_name <> '__drizzle_migrations'
         order by table_name
       `)
       expect(res.rows.map((r) => r.table_name)).toEqual([

@@ -1,1 +1,2 @@
 apps/api/src/db/schemas/auth.ts
+apps/api/migrations/
