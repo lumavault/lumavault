@@ -59,6 +59,7 @@ public struct CinemaMovieDetailView: View {
                                 posterURL: movie.posterURL,
                                 title: movie.title,
                                 meta: movie.meta,
+                                isWatched: movie.isWatched,
                                 width: fullWidth,
                                 safeTop: safeTop,
                                 safeLeading: safeLeading,
@@ -83,20 +84,35 @@ public struct CinemaMovieDetailView: View {
                                         router.play(.movie(id: movie.id))
                                     } label: {
                                         Label(movie.isResumable ? "Resume" : "Play", systemImage: "play.fill")
-                                            .frame(maxWidth: isRegularWidth ? nil : .infinity)
+                                            .frame(maxWidth: isRegularWidth ? nil : .infinity, minHeight: 22)
                                     }
                                     .buttonStyle(CinemaPrimaryButtonStyle())
 
-                                    Button {
-                                        Task { await viewModel.toggleWatched() }
+                                    Menu {
+                                        Button {
+                                            Task { await viewModel.toggleWatched() }
+                                        } label: {
+                                            Label(
+                                                movie.isWatched ? "Mark Unwatched" : "Mark Watched",
+                                                systemImage: movie.isWatched ? "arrow.uturn.backward" : "checkmark.circle"
+                                            )
+                                        }
+                                        .disabled(viewModel.isUpdatingWatched)
                                     } label: {
-                                        Label(
-                                            movie.isWatched ? "Watched" : "Mark Watched",
-                                            systemImage: movie.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
-                                        )
+                                        Image(systemName: "ellipsis")
+                                            .font(.headline.weight(.semibold))
+                                            .foregroundStyle(CinemaTheme.foreground)
+                                            .frame(width: 46, height: 46)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .fill(CinemaTheme.secondarySurface)
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .stroke(CinemaTheme.border, lineWidth: 1)
+                                            )
                                     }
-                                    .buttonStyle(CinemaSecondaryButtonStyle())
-                                    .disabled(viewModel.isUpdatingWatched)
+                                    .accessibilityLabel("More options")
                                 }
 
                                 if let actionError = viewModel.actionError {
@@ -148,6 +164,7 @@ struct DetailBackdropHeader: View {
     let posterURL: String
     let title: String
     let meta: [String]
+    var isWatched: Bool = false
     let width: CGFloat
     let safeTop: CGFloat
     let safeLeading: CGFloat
@@ -201,10 +218,22 @@ struct DetailBackdropHeader: View {
                         .foregroundStyle(CinemaTheme.foreground)
                         .lineLimit(3)
 
-                    if !meta.isEmpty {
-                        Text(meta.joined(separator: " • "))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(CinemaTheme.mutedForeground)
+                    if !meta.isEmpty || isWatched {
+                        HStack(spacing: 8) {
+                            if !meta.isEmpty {
+                                Text(meta.joined(separator: " • "))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(CinemaTheme.mutedForeground)
+                            }
+                            if isWatched {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                    Text("Watched")
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CinemaTheme.accent)
+                            }
+                        }
                     }
                 }
             }
