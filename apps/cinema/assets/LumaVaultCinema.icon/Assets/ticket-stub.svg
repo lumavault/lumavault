@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="tealStub" x1="781" y1="322" x2="781" y2="702" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#36c2b6"/>
+      <stop offset="44%" stop-color="#16948c"/>
+      <stop offset="100%" stop-color="#0c5f5b"/>
+    </linearGradient>
+    <mask id="rightPerfMask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="white"/>
+      <circle cx="688" cy="370.0" r="8.0" fill="black"/>
+      <circle cx="688" cy="398.4" r="8.0" fill="black"/>
+      <circle cx="688" cy="426.8" r="8.0" fill="black"/>
+      <circle cx="688" cy="455.2" r="8.0" fill="black"/>
+      <circle cx="688" cy="483.6" r="8.0" fill="black"/>
+      <circle cx="688" cy="512.0" r="8.0" fill="black"/>
+      <circle cx="688" cy="540.4" r="8.0" fill="black"/>
+      <circle cx="688" cy="568.8" r="8.0" fill="black"/>
+      <circle cx="688" cy="597.2" r="8.0" fill="black"/>
+      <circle cx="688" cy="625.6" r="8.0" fill="black"/>
+      <circle cx="688" cy="654.0" r="8.0" fill="black"/>
+    </mask>
+  </defs>
+  <g mask="url(#rightPerfMask)">
+    <path d="M722 322H816A56 56 0 0 1 872 378V452A60 60 0 0 0 872 572V646A56 56 0 0 1 816 702H722Q711 702 705 694L691 668V356L705 330Q711 322 722 322Z" fill="url(#tealStub)"/>
+  </g>
+</svg>

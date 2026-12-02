@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="obsidianFrame" x1="418" y1="322" x2="418" y2="702" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#41505d"/>
+      <stop offset="15%" stop-color="#222d37"/>
+      <stop offset="85%" stop-color="#121921"/>
+      <stop offset="100%" stop-color="#0a0f15"/>
+    </linearGradient>
+    <linearGradient id="obsidianFace" x1="418" y1="344" x2="418" y2="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#25313c"/>
+      <stop offset="46%" stop-color="#171f28"/>
+      <stop offset="100%" stop-color="#0f151c"/>
+    </linearGradient>
+    <linearGradient id="innerRim" x1="418" y1="344" x2="418" y2="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#768b9d" stop-opacity="0.48"/>
+      <stop offset="32%" stop-color="#354654" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#090e14" stop-opacity="0.55"/>
+    </linearGradient>
+    <mask id="leftPerfMask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="white"/>
+      <circle cx="688" cy="370.0" r="8.0" fill="black"/>
+      <circle cx="688" cy="398.4" r="8.0" fill="black"/>
+      <circle cx="688" cy="426.8" r="8.0" fill="black"/>
+      <circle cx="688" cy="455.2" r="8.0" fill="black"/>
+      <circle cx="688" cy="483.6" r="8.0" fill="black"/>
+      <circle cx="688" cy="512.0" r="8.0" fill="black"/>
+      <circle cx="688" cy="540.4" r="8.0" fill="black"/>
+      <circle cx="688" cy="568.8" r="8.0" fill="black"/>
+      <circle cx="688" cy="597.2" r="8.0" fill="black"/>
+      <circle cx="688" cy="625.6" r="8.0" fill="black"/>
+      <circle cx="688" cy="654.0" r="8.0" fill="black"/>
+    </mask>
+  </defs>
+  <g mask="url(#leftPerfMask)">
+    <path d="M208 322H654Q665 322 671 330L685 356V668L671 694Q665 702 654 702H208A56 56 0 0 1 152 646V572A60 60 0 0 0 152 452V378A56 56 0 0 1 208 322Z" fill="url(#obsidianFrame)"/>
+    <path d="M208 344H645L663 366V658L645 680H208A34 34 0 0 1 174 646V590.99A82 82 0 0 0 174 433.01V378A34 34 0 0 1 208 344Z" fill="url(#obsidianFace)" stroke="url(#innerRim)" stroke-width="2.5"/>
+  </g>
+</svg>
