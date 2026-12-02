@@ -5,7 +5,7 @@ import { formatClock } from '#/lib/format'
 import { useFramePreview } from './use-frame-preview'
 
 interface SeekBarProps {
-  src: string
+  src: string | undefined
   currentTime: number
   duration: number
   bufferedEnd: number
@@ -111,16 +111,18 @@ export function SeekBar({
             left: `clamp(${PREVIEW_WIDTH / 2}px, ${percent(previewTime ?? 0, duration)}, calc(100% - ${PREVIEW_WIDTH / 2}px))`,
           }}
         >
-          <canvas
-            ref={canvasRef}
-            width={PREVIEW_WIDTH}
-            height={PREVIEW_HEIGHT}
-            className={cn(
-              'rounded-md bg-black shadow-lg ring-1 ring-white/20',
-              !hasFrame && 'invisible',
-            )}
-            style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }}
-          />
+          {src ? (
+            <canvas
+              ref={canvasRef}
+              width={PREVIEW_WIDTH}
+              height={PREVIEW_HEIGHT}
+              className={cn(
+                'rounded-md bg-black shadow-lg ring-1 ring-white/20',
+                !hasFrame && 'invisible',
+              )}
+              style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }}
+            />
+          ) : null}
           <span className="rounded bg-black/70 px-1.5 py-0.5 text-sm font-medium tabular-nums">
             {formatClock(previewTime ?? 0)}
           </span>
