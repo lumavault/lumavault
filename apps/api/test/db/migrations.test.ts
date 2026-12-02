@@ -5,23 +5,25 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { baselineExistingDatabase } from '#/db/baseline.js'
 import { MIGRATIONS_TABLE, type DbSchema } from '#/db/constants.js'
+import { loadSchemaModules } from '#/db/index.js'
 import { migrateAll, MIGRATIONS_DIR } from '#/db/migrate.js'
 import * as authSchemaTables from '#/db/schemas/auth.js'
 import * as cinemaSchemaTables from '#/db/schemas/cinema.js'
 import * as iamSchemaTables from '#/db/schemas/iam.js'
-import * as namespaces from '#/db/schemas/namespaces.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import {
   generateDrizzleJson,
   generateMigration,
   pushSchema,
   type DrizzleSnapshotJSON,
 } from 'drizzle-kit/api'
-import { sql } from 'drizzle-orm'
+import { is, sql } from 'drizzle-orm'
+import {
+  getTableConfig,
+  isPgEnum,
+  PgSchema,
+  PgTable,
+} from 'drizzle-orm/pg-core'
 import { describe, expect, it } from 'vitest'
 
 const execFileAsync = promisify(execFile)
@@ -33,13 +35,76 @@ const MIGRATED_SCHEMAS = [
   'cinema',
 ] as const satisfies readonly DbSchema[]
 
-const SCHEMA_MODULES: Record<
-  (typeof MIGRATED_SCHEMAS)[number],
-  Record<string, unknown>
-> = {
-  auth: authSchemaTables,
-  iam: iamSchemaTables,
-  cinema: cinemaSchemaTables,
+// Tables declared in code for one schema, so new tables need no edits here.
+function declaredTables(
+  modules: Record<string, unknown>,
+  schema: DbSchema,
+): string[] {
+  return Object.values(modules)
+    .filter((value): value is PgTable => is(value, PgTable))
+    .map((table) => getTableConfig(table))
+    .filter((config) => config.schema === schema)
+    .map((config) => config.name)
+    .sort()
+}
+
+// Schema exports that belong to the given Postgres schemas. Drizzle's schema filter does not
+// cover enums or schema declarations, so other schemas' objects are left out here. Snapshots
+// leave out schema declarations because db:generate reads table files only.
+async function loadModulesFor(
+  schemas: readonly DbSchema[],
+  { withSchemas = true } = {},
+): Promise<Record<string, unknown>> {
+  const owned = new Set<string>(schemas)
+  return Object.fromEntries(
+    Object.entries(await loadSchemaModules()).filter(([, value]) => {
+      if (is(value, PgTable))
+        return owned.has(getTableConfig(value).schema ?? '')
+      if (isPgEnum(value)) return owned.has(value.schema ?? '')
+      if (is(value, PgSchema)) return withSchemas && owned.has(value.schemaName)
+      return false
+    }),
+  )
+}
+
+async function journalLength(schema: DbSchema): Promise<number> {
+  const journal = JSON.parse(
+    await readFile(
+      join(MIGRATIONS_DIR, schema, 'meta', '_journal.json'),
+      'utf8',
+    ),
+  ) as { entries: unknown[] }
+  return journal.entries.length
+}
+
+async function expectAllMigrationsRecorded(
+  database: TestDatabase,
+): Promise<void> {
+  for (const schema of MIGRATED_SCHEMAS) {
+    expect(await migrationCount(database, schema), schema).toBe(
+      await journalLength(schema),
+    )
+  }
+}
+
+// Recreates a database made by db:push before migrations existed: the baseline tables of each
+// schema, with nothing recorded as migrated. Later migrations must still apply on top of it.
+async function applyBaselines(
+  database: TestDatabase,
+  schemas: readonly DbSchema[] = MIGRATED_SCHEMAS,
+): Promise<void> {
+  for (const schema of schemas) {
+    await database.db.execute(
+      sql`create schema if not exists ${sql.identifier(schema)}`,
+    )
+    const text = await readFile(
+      join(MIGRATIONS_DIR, schema, '0000_baseline.sql'),
+      'utf8',
+    )
+    for (const stmt of text.split('--> statement-breakpoint')) {
+      if (stmt.trim()) await database.db.execute(sql.raw(stmt))
+    }
+  }
 }
 
 async function listUserTables(
@@ -53,7 +118,7 @@ async function listUserTables(
       and table_name <> ${MIGRATIONS_TABLE}
     order by table_name
   `)
-  return res.rows.map((r) => r.table_name)
+  return res.rows.map((r) => r.table_name).sort()
 }
 
 async function migrationCount(
@@ -73,49 +138,17 @@ describe('per-schema migrations', () => {
       const migrated = await migrateAll(fresh.pool)
       expect(migrated).toEqual([...MIGRATED_SCHEMAS])
 
-      expect(await listUserTables(fresh, 'auth')).toEqual([
-        'account',
-        'invitation',
-        'member',
-        'organization',
-        'passkey',
-        'session',
-        'user',
-        'verification',
-      ])
-      expect(await listUserTables(fresh, 'iam')).toEqual([
-        'household_invites',
-        'households',
-        'instance_settings',
-        'object_claims',
-        'pairing_requests',
-        'upload_reservations',
-      ])
-      expect(await listUserTables(fresh, 'cinema')).toEqual([
-        'episodes',
-        'media_files',
-        'movies',
-        'series',
-        'watch_progress',
-      ])
-
+      const modules = await loadModulesFor(MIGRATED_SCHEMAS)
+      expect(await listUserTables(fresh, 'auth')).toContain('user')
       for (const schema of MIGRATED_SCHEMAS) {
-        expect(await migrationCount(fresh, schema)).toBe(1)
+        expect(await listUserTables(fresh, schema), schema).toEqual(
+          declaredTables(modules, schema),
+        )
       }
+      await expectAllMigrationsRecorded(fresh)
 
       // Every declared object in code must already exist identically after migrations.
-      const plan = await pushSchema(
-        {
-          authSchema: namespaces.authSchema,
-          iamSchema: namespaces.iamSchema,
-          cinemaSchema: namespaces.cinemaSchema,
-          ...authSchemaTables,
-          ...iamSchemaTables,
-          ...cinemaSchemaTables,
-        },
-        fresh.db,
-        [...MIGRATED_SCHEMAS],
-      )
+      const plan = await pushSchema(modules, fresh.db, [...MIGRATED_SCHEMAS])
       const nonTrackingStatements = plan.statementsToExecute.filter(
         (stmt) => !stmt.includes(MIGRATIONS_TABLE),
       )
@@ -123,9 +156,7 @@ describe('per-schema migrations', () => {
 
       // A second migrateAll run (for example an API restart) changes nothing.
       await migrateAll(fresh.pool)
-      for (const schema of MIGRATED_SCHEMAS) {
-        expect(await migrationCount(fresh, schema)).toBe(1)
-      }
+      await expectAllMigrationsRecorded(fresh)
     } finally {
       await fresh.drop()
     }
@@ -143,7 +174,11 @@ describe('per-schema migrations', () => {
       const prev = JSON.parse(
         await readFile(join(metaDir, snapshotName), 'utf8'),
       ) as DrizzleSnapshotJSON
-      const cur = generateDrizzleJson(SCHEMA_MODULES[schema], prev.id, [schema])
+      const cur = generateDrizzleJson(
+        await loadModulesFor([schema], { withSchemas: false }),
+        prev.id,
+        [schema],
+      )
       const statements = await generateMigration(prev, cur)
       expect(statements, `${schema} schema has unmigrated changes`).toEqual([])
     }
@@ -194,9 +229,7 @@ describe('per-schema migrations', () => {
         ),
       )
 
-      for (const schema of MIGRATED_SCHEMAS) {
-        expect(await migrationCount(fresh, schema)).toBe(1)
-      }
+      await expectAllMigrationsRecorded(fresh)
       expect(await listUserTables(fresh, 'iam')).toContain('households')
       expect(await listUserTables(fresh, 'cinema')).toContain('movies')
     } finally {
@@ -209,7 +242,7 @@ describe('baselineExistingDatabase', () => {
   it('transitions a db:push database to migrations without losing data', async () => {
     const legacy = await createTestDatabase()
     try {
-      await pushAllSchemas(legacy)
+      await applyBaselines(legacy)
 
       const now = new Date()
       await legacy.db.insert(authSchemaTables.user).values({
@@ -266,17 +299,7 @@ describe('baselineExistingDatabase', () => {
   it('stamps existing schemas and lets migrateAll create schemas that have no tables yet', async () => {
     const partial = await createTestDatabase()
     try {
-      const push = await pushSchema(
-        {
-          authSchema: namespaces.authSchema,
-          iamSchema: namespaces.iamSchema,
-          ...authSchemaTables,
-          ...iamSchemaTables,
-        },
-        partial.db,
-        ['auth', 'iam'],
-      )
-      await push.apply()
+      await applyBaselines(partial, ['auth', 'iam'])
       // Mirror deploy/postgres/init.sql creating an empty cinema schema ahead of time.
       await partial.db.execute(sql`create schema if not exists cinema`)
 
@@ -289,9 +312,7 @@ describe('baselineExistingDatabase', () => {
 
       await migrateAll(partial.pool)
       expect(await listUserTables(partial, 'cinema')).toContain('movies')
-      for (const schema of MIGRATED_SCHEMAS) {
-        expect(await migrationCount(partial, schema)).toBe(1)
-      }
+      await expectAllMigrationsRecorded(partial)
     } finally {
       await partial.drop()
     }
@@ -300,7 +321,7 @@ describe('baselineExistingDatabase', () => {
   it('refuses to stamp when an existing schema is missing columns from the baseline', async () => {
     const drifted = await createTestDatabase()
     try {
-      await pushAllSchemas(drifted)
+      await applyBaselines(drifted)
       await drifted.db.execute(
         sql`alter table cinema.movies drop column poster_synced_path`,
       )
