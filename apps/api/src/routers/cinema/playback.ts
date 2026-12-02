@@ -10,6 +10,7 @@ import {
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
 import { getPlayableMovieById } from '#/data/cinema/movie/get-movie.js'
 import { getPlayableSeriesById } from '#/data/cinema/series/get-series.js'
+import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -28,6 +29,7 @@ import {
   requireCinemaAccess,
   resumePositionFromProgress,
   seriesSummaryToWire,
+  subtitleTrackToWire,
   targetNotFoundError,
   type ArtUrlSigner,
 } from './convert.js'
@@ -89,9 +91,16 @@ export const module: ApiModule = {
       }
 
       // v1 ignores PlaybackCapabilities and always returns the original file.
+      const subtitles = await listActiveSubtitleTracksByMediaFileId(
+        ctx.db,
+        lookup.source.file.id,
+      )
       const signed = signMediaUrl(lookup.source.file.objectId)
       return {
         sources: [playbackSourceToWire(lookup.source.file, signed)],
+        subtitles: subtitles.map((track) =>
+          subtitleTrackToWire(track, signMediaUrl(track.objectId)),
+        ),
         resumePositionMs: resumePositionFromProgress(progress),
         durationMs: progress?.durationMs ?? 0n,
         ...playing,

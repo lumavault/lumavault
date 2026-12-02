@@ -38,7 +38,12 @@ export type LinkMediaFileResult =
   | { status: 'not_found' }
   | { status: 'already_matched' }
   | { status: 'target_occupied' }
-  | { status: 'linked'; file: MediaFileRow; replacedObjectId: string | null }
+  | {
+      status: 'linked'
+      file: MediaFileRow
+      replacedObjectId: string | null
+      replacedSubtitleObjectIds: string[]
+    }
 
 /** Identifies either a movie or an episode target for a media file lookup. */
 export type MediaFileTarget =
