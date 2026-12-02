@@ -15,6 +15,7 @@ struct ConnectServerView: View {
         ) {
             VStack(alignment: .leading, spacing: 14) {
                 TextField("example.com or 192.168.1.50:4000", text: $serverInput)
+                    #if !os(tvOS)
                     .textFieldStyle(.plain)
                     .padding(14)
                     .background(CinemaTheme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -23,8 +24,9 @@ struct ConnectServerView: View {
                             .stroke(CinemaTheme.border, lineWidth: 1)
                     )
                     .foregroundStyle(CinemaTheme.foreground)
+                    #endif
                     .autocorrectionDisabled()
-                    #if os(iOS)
+                    #if os(iOS) || os(tvOS)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
                     .submitLabel(.continue)
@@ -50,7 +52,7 @@ struct ConnectServerView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CinemaPrimaryButtonStyle())
+                .cinemaPrimaryButton()
                 .disabled(session.isWorking || serverInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -80,6 +82,19 @@ struct NeedsSetupView: View {
             subtitle: "This LumaVault server has not completed first-time setup yet. Open the Portal to create the admin account and household."
         ) {
             VStack(spacing: 12) {
+                #if os(tvOS)
+                VStack(spacing: 14) {
+                    QRCodeImageView(content: server.portalURL.absoluteString)
+                        .frame(width: 180, height: 180)
+                        .padding(12)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    Text(server.portalURL.absoluteString)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(CinemaTheme.accent)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.bottom, 8)
+                #else
                 Button {
                     openURL(server.portalURL)
                 } label: {
@@ -87,6 +102,7 @@ struct NeedsSetupView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(CinemaPrimaryButtonStyle())
+                #endif
 
                 Button {
                     Task {
@@ -96,14 +112,13 @@ struct NeedsSetupView: View {
                     Text(session.isWorking ? "Checking..." : "Check again")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CinemaSecondaryButtonStyle())
+                .cinemaSecondaryButton()
                 .disabled(session.isWorking)
 
                 Button("Use a different server") {
                     Task { await session.switchServer() }
                 }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(CinemaTheme.mutedForeground)
+                .cinemaTertiaryButton()
                 .padding(.top, 4)
             }
         }
@@ -116,6 +131,9 @@ struct SignInView: View {
     let session: LumaVaultSession
 
     var body: some View {
+        #if os(tvOS)
+        TVSignInView(server: server, pendingCode: pendingCode, session: session)
+        #else
         AuthCardContainer(
             icon: "person.badge.key",
             title: "Sign in to Cinema",
@@ -193,6 +211,7 @@ struct SignInView: View {
                 .padding(.top, 4)
             }
         }
+        #endif
     }
 }
 
@@ -207,14 +226,14 @@ struct ConnectionErrorView: View {
             title: "Could not reach server",
             subtitle: message
         ) {
-            VStack(spacing: 12) {
+            VStack(spacing: 14) {
                 Button {
                     Task { await session.refreshViewer() }
                 } label: {
                     Text("Try again")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CinemaPrimaryButtonStyle())
+                .cinemaPrimaryButton()
 
                 Button {
                     Task { await session.signOut() }
@@ -222,17 +241,19 @@ struct ConnectionErrorView: View {
                     Text("Sign out")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CinemaSecondaryButtonStyle())
+                .cinemaSecondaryButton()
 
                 Button("Switch server") {
                     isSwitchServerConfirmPresented = true
                 }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(CinemaTheme.mutedForeground)
+                .cinemaTertiaryButton()
+                .padding(.top, 4)
 
                 HStack(spacing: 8) {
                     ProgressView()
+                        #if !os(tvOS)
                         .controlSize(.small)
+                        #endif
                         .tint(CinemaTheme.mutedForeground)
                     Text("Checking server automatically...")
                         .font(.caption)
@@ -273,7 +294,7 @@ struct CinemaNotEnabledView: View {
                     Text("Check again")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CinemaPrimaryButtonStyle())
+                .cinemaPrimaryButton()
 
                 Button {
                     Task { await session.signOut() }
@@ -281,7 +302,7 @@ struct CinemaNotEnabledView: View {
                     Text("Sign out")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CinemaSecondaryButtonStyle())
+                .cinemaSecondaryButton()
             }
         }
     }
@@ -333,7 +354,9 @@ struct AccountSheetView: View {
                 }
                 .listRowBackground(CinemaTheme.card)
             }
+            #if !os(tvOS)
             .scrollContentBackground(.hidden)
+            #endif
             .background(CinemaTheme.background)
             .confirmationDialog(
                 "Switch server?",
@@ -378,7 +401,11 @@ private struct AuthCardContainer<Content: View>: View {
                             .font(.system(size: 44, weight: .semibold))
                             .foregroundStyle(CinemaTheme.accent)
                         Text(title)
+                            #if os(tvOS)
+                            .font(.title2.weight(.bold))
+                            #else
                             .font(.title.weight(.bold))
+                            #endif
                             .foregroundStyle(CinemaTheme.foreground)
                             .multilineTextAlignment(.center)
                         Text(subtitle)
@@ -388,8 +415,13 @@ private struct AuthCardContainer<Content: View>: View {
                     }
                     content
                 }
+                #if os(tvOS)
+                .padding(44)
+                .frame(maxWidth: 720)
+                #else
                 .padding(24)
                 .frame(maxWidth: 440)
+                #endif
                 .background(CinemaTheme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)

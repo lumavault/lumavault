@@ -63,5 +63,10 @@ struct ServerAddressTests {
             ServerAddress.portalPairingURL(portalURL: portalURL, code: "AB23CD", appSlug: "cinema")
         )
         #expect(pairURL.absoluteString == "https://portal.example.com/pair?code=AB23CD&app=cinema")
+
+        let tvPairURL = try #require(
+            ServerAddress.portalPairingURL(portalURL: portalURL, code: "AB23CD")
+        )
+        #expect(tvPairURL.absoluteString == "https://portal.example.com/pair?code=AB23CD")
     }
 }

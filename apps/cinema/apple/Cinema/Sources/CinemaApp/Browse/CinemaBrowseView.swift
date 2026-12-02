@@ -26,10 +26,12 @@ public struct CinemaBrowseView: View {
             CinemaTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                #if !os(tvOS)
                 searchBar
                     .padding(.horizontal, horizontalPadding)
                     .padding(.top, 8)
                     .padding(.bottom, 6)
+                #endif
 
                 Picker("Library section", selection: $router.browseSegment) {
                     ForEach(BrowseSegment.allCases, id: \.self) { segment in
@@ -37,13 +39,21 @@ public struct CinemaBrowseView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                #if os(tvOS)
+                .frame(maxWidth: 460)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
+                #else
                 .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, 8)
+                #endif
 
                 contentBody
             }
         }
+        #if !os(tvOS)
         .navigationTitle("Browse")
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -59,6 +69,32 @@ public struct CinemaBrowseView: View {
     }
 
     private var searchBar: some View {
+        #if os(tvOS)
+        HStack(spacing: 16) {
+            TextField(
+                router.browseSegment == .movies
+                    ? "Search movies in library"
+                    : "Search series in library",
+                text: $searchText
+            )
+            .focused($isSearchFocused)
+            .submitLabel(.search)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .onSubmit {
+                isSearchFocused = false
+                Task { await viewModel.submitSearch() }
+            }
+
+            if !searchText.isEmpty {
+                Button("Clear") {
+                    searchText = ""
+                    viewModel.updateSearch("")
+                }
+                .buttonStyle(CinemaSecondaryButtonStyle())
+            }
+        }
+        #else
         HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -124,6 +160,7 @@ public struct CinemaBrowseView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: isSearchFocused || !searchText.isEmpty)
+        #endif
     }
 
     @ViewBuilder
@@ -187,8 +224,53 @@ public struct CinemaBrowseView: View {
                     .padding(.top, 8)
                 }
 
-                LazyVGrid(columns: gridColumns, spacing: 18) {
+                LazyVGrid(columns: gridColumns, spacing: gridRowSpacing) {
                     ForEach(viewModel.items) { card in
+                        #if os(tvOS)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button {
+                                open(card.route)
+                            } label: {
+                                SignedArtView(
+                                    urlString: card.posterURL,
+                                    title: card.title,
+                                    aspectRatio: 2 / 3
+                                )
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu {
+                                if case .movie(let movieID) = card.route {
+                                    Button {
+                                        router.play(.movie(id: movieID))
+                                    } label: {
+                                        Label("Play", systemImage: "play.fill")
+                                    }
+                                }
+                                Button {
+                                    open(card.route)
+                                } label: {
+                                    Label("View Details", systemImage: "info.circle")
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(card.title)
+                                    .font(.headline)
+                                    .foregroundStyle(CinemaTheme.foreground)
+                                    .lineLimit(1)
+
+                                if !card.subtitle.isEmpty {
+                                    Text(card.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(CinemaTheme.mutedForeground)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        .onAppear {
+                            Task { await viewModel.loadMoreIfNeeded(currentItemID: card.id) }
+                        }
+                        #else
                         Button {
                             open(card.route)
                         } label: {
@@ -221,19 +303,28 @@ public struct CinemaBrowseView: View {
                         .onAppear {
                             Task { await viewModel.loadMoreIfNeeded(currentItemID: card.id) }
                         }
+                        #endif
                     }
                 }
                 .padding(.horizontal, horizontalPadding)
+                #if os(tvOS)
+                .padding(.top, 24)
+                #else
                 .padding(.top, 8)
+                #endif
                 .padding(.bottom, 24)
 
                 footerView
                     .padding(.bottom, 32)
             }
+            #if os(tvOS)
+            .scrollClipDisabled()
+            #else
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await viewModel.reload()
             }
+            #endif
         }
     }
 
@@ -251,22 +342,42 @@ public struct CinemaBrowseView: View {
                 Button("Retry") {
                     Task { await viewModel.loadMore() }
                 }
-                .buttonStyle(CinemaSecondaryButtonStyle())
+                .cinemaSecondaryButton()
             }
             .padding(.vertical, 12)
         }
     }
 
     private var isRegularWidth: Bool {
-        sizeClass == .regular
+        #if os(tvOS)
+        return true
+        #else
+        return sizeClass == .regular
+        #endif
     }
 
     private var horizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 16
+        #if os(tvOS)
+        return 60
+        #else
+        return isRegularWidth ? 32 : 16
+        #endif
+    }
+
+    private var gridRowSpacing: CGFloat {
+        #if os(tvOS)
+        return 36
+        #else
+        return 18
+        #endif
     }
 
     private var gridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: isRegularWidth ? 160 : 110, maximum: 220), spacing: 14)]
+        #if os(tvOS)
+        return [GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 36)]
+        #else
+        return [GridItem(.adaptive(minimum: isRegularWidth ? 160 : 110, maximum: 220), spacing: 14)]
+        #endif
     }
 
     private func open(_ route: CinemaDetailRoute) {
@@ -308,6 +419,16 @@ private struct BrowseMessageView: View {
     let action: () -> Void
 
     var body: some View {
+        #if os(tvOS)
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            Text(subtitle)
+        } actions: {
+            Button(actionTitle, action: action)
+                .cinemaPrimaryButton()
+        }
+        #else
         Spacer()
         VStack(spacing: 14) {
             Image(systemName: icon)
@@ -327,5 +448,6 @@ private struct BrowseMessageView: View {
         }
         .padding(24)
         Spacer()
+        #endif
     }
 }

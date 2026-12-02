@@ -87,7 +87,9 @@ private struct CinemaMainShellView: View {
         TabView(selection: $router.selectedTab) {
             NavigationStack(path: $router.homePath) {
                 CinemaHomeView(client: client, router: router)
+                    #if !os(tvOS)
                     .toolbar { accountToolbarItem }
+                    #endif
                     .navigationDestination(for: CinemaDetailRoute.self) { route in
                         detailDestination(for: route)
                     }
@@ -99,7 +101,9 @@ private struct CinemaMainShellView: View {
 
             NavigationStack(path: $router.browsePath) {
                 CinemaBrowseView(client: client, router: router)
+                    #if !os(tvOS)
                     .toolbar { accountToolbarItem }
+                    #endif
                     .navigationDestination(for: CinemaDetailRoute.self) { route in
                         detailDestination(for: route)
                     }
@@ -108,8 +112,32 @@ private struct CinemaMainShellView: View {
                 Label("Browse", systemImage: "square.grid.2x2.fill")
             }
             .tag(CinemaTab.browse)
+
+            #if os(tvOS)
+            NavigationStack(path: $router.searchPath) {
+                TVSearchView(client: client, router: router)
+                    .navigationDestination(for: CinemaDetailRoute.self) { route in
+                        detailDestination(for: route)
+                    }
+            }
+            .tabItem {
+                Label("Search", systemImage: "magnifyingglass")
+            }
+            .tag(CinemaTab.search)
+
+            TVAccountTabView(
+                storedSession: storedSession,
+                viewer: viewer,
+                session: session
+            )
+            .tabItem {
+                Label("Account", systemImage: "person.circle")
+            }
+            .tag(CinemaTab.account)
+            #endif
         }
         .background(CinemaTheme.background)
+        #if !os(tvOS)
         .sheet(isPresented: $router.isAccountPresented) {
             AccountSheetView(
                 storedSession: storedSession,
@@ -117,6 +145,7 @@ private struct CinemaMainShellView: View {
                 session: session
             )
         }
+        #endif
         .onChange(of: router.activePlayback) { _, nextTarget in
             if let nextTarget, router.isPlayerPresented {
                 playerCoordinator.start(target: nextTarget)
@@ -127,7 +156,7 @@ private struct CinemaMainShellView: View {
                 playerCoordinator.start(target: target)
             }
         }
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         .fullScreenCover(isPresented: $playerCoordinator.isFullScreenPresented) {
             if let target = playerCoordinator.target {
                 CinemaPlayerView(

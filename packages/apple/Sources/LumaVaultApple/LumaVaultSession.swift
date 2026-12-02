@@ -75,7 +75,9 @@ public struct AppleAppDescriptor: Equatable, Sendable {
     )
 
     public static func currentDeviceName() -> String {
-        #if canImport(UIKit)
+        #if os(tvOS)
+        return "Apple TV"
+        #elseif canImport(UIKit)
         return "iPhone or iPad"
         #else
         return Host.current().localizedName ?? "Mac"
@@ -89,6 +91,7 @@ public final class LumaVaultSession {
     public private(set) var state: AuthState = .loading
     public private(set) var errorMessage: String?
     public private(set) var isWorking = false
+    public private(set) var pendingPairingPollInterval: TimeInterval = 5
 
     private let app: AppleAppDescriptor
     private let store: any SessionStore
@@ -113,7 +116,11 @@ public final class LumaVaultSession {
         self.store = store
         self.sessionConfiguration = sessionConfiguration
         self.clientFactory = APIClientFactory(sessionConfiguration: sessionConfiguration)
+        #if os(tvOS)
+        self.webAuthPresenter = webAuthPresenter ?? NoOpPortalWebAuthPresenter()
+        #else
         self.webAuthPresenter = webAuthPresenter ?? ASWebAuthSessionPresenter()
+        #endif
         self.clock = clock
         self.pairingCoordinator = PairingCoordinator(
             store: store,
@@ -190,6 +197,7 @@ public final class LumaVaultSession {
                 portalURL: pending.portalURL,
                 needsSetup: false
             )
+            pendingPairingPollInterval = pending.pollIntervalSeconds
             state = .signingIn(endpoint, code: pending.code)
             await pollPendingPairing()
             return
@@ -248,6 +256,7 @@ public final class LumaVaultSession {
                 portalURL: server.portalURL,
                 deviceName: name
             )
+            pendingPairingPollInterval = pending.pollIntervalSeconds
             state = .signingIn(server, code: pending.code)
 
             guard let portalURL = ServerAddress.portalPairingURL(
@@ -281,6 +290,48 @@ public final class LumaVaultSession {
                 for: error,
                 fallback: "Could not open Portal sign-in."
             )
+            state = .signedOut(server)
+        }
+    }
+
+    // Starts code-based device pairing without launching a browser sheet, for Apple TV and other
+    // devices where the user approves the 6-character code from another device in Portal.
+    public func startDevicePairing(deviceName: String? = nil) async {
+        guard let server = currentServer, !server.needsSetup else {
+            return
+        }
+        errorMessage = nil
+        isWorking = true
+        defer { isWorking = false }
+
+        do {
+            let name = deviceName ?? resolveDeviceName()
+            let pending = try await pairingCoordinator.startPairing(
+                apiURL: server.apiURL,
+                portalURL: server.portalURL,
+                deviceName: name
+            )
+            pendingPairingPollInterval = pending.pollIntervalSeconds
+            state = .signingIn(server, code: pending.code)
+        } catch let error as ConnectError {
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not start pairing. Make sure the server is running and try again."
+            )
+            state = .signedOut(server)
+        } catch {
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Could not start pairing."
+            )
+            state = .signedOut(server)
+        }
+    }
+
+    public func cancelDevicePairing() async {
+        errorMessage = nil
+        await pairingCoordinator.clearPending()
+        if case .signingIn(let server, _) = state {
             state = .signedOut(server)
         }
     }

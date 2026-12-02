@@ -17,6 +17,9 @@ public struct CinemaPrimaryButtonStyle: ButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(tvOS)
+        CinemaTVPrimaryButtonBody(configuration: configuration)
+        #else
         configuration.label
             .font(.headline.weight(.semibold))
             .foregroundStyle(CinemaTheme.accentForeground)
@@ -28,6 +31,7 @@ public struct CinemaPrimaryButtonStyle: ButtonStyle {
             )
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+        #endif
     }
 }
 
@@ -35,6 +39,9 @@ public struct CinemaSecondaryButtonStyle: ButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(tvOS)
+        CinemaTVSecondaryButtonBody(configuration: configuration)
+        #else
         configuration.label
             .font(.headline.weight(.medium))
             .foregroundStyle(CinemaTheme.foreground)
@@ -50,5 +57,119 @@ public struct CinemaSecondaryButtonStyle: ButtonStyle {
             )
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+        #endif
+    }
+}
+
+public struct CinemaTertiaryButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        #if os(tvOS)
+        CinemaTVTertiaryButtonBody(configuration: configuration)
+        #else
+        configuration.label
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(CinemaTheme.mutedForeground)
+            .opacity(configuration.isPressed ? 0.65 : 1)
+        #endif
+    }
+}
+
+#if os(tvOS)
+private struct CinemaTVPrimaryButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        configuration.label
+            .font(.headline.weight(.semibold))
+            .foregroundStyle(CinemaTheme.accentForeground)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 16)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(CinemaTheme.accent.opacity(configuration.isPressed ? 0.82 : 1))
+            )
+            .brightness(isFocused ? 0.08 : 0)
+            .shadow(color: CinemaTheme.accent.opacity(isFocused ? 0.45 : 0), radius: 20, y: 8)
+            .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.04 : 1))
+            .animation(.easeOut(duration: 0.16), value: isFocused)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct CinemaTVSecondaryButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        configuration.label
+            .font(.headline.weight(.medium))
+            .foregroundStyle(isFocused ? CinemaTheme.accentForeground : CinemaTheme.foreground)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 16)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        isFocused
+                            ? Color.white
+                            : CinemaTheme.secondarySurface.opacity(configuration.isPressed ? 0.7 : 1)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isFocused ? .clear : CinemaTheme.border, lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(isFocused ? 0.45 : 0), radius: 18, y: 8)
+            .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.04 : 1))
+            .animation(.easeOut(duration: 0.16), value: isFocused)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct CinemaTVTertiaryButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        configuration.label
+            .font(.callout.weight(.medium))
+            .foregroundStyle(isFocused ? CinemaTheme.foreground : CinemaTheme.mutedForeground)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isFocused ? Color.white.opacity(0.16) : .clear)
+            )
+            .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.04 : 1))
+            .animation(.easeOut(duration: 0.16), value: isFocused)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+#endif
+
+// Shares the Cinema button design across iOS, iPadOS, and tvOS while keeping native .card focus
+// lift on Apple TV artwork surfaces.
+extension View {
+    func cinemaPrimaryButton() -> some View {
+        buttonStyle(CinemaPrimaryButtonStyle())
+    }
+
+    func cinemaSecondaryButton() -> some View {
+        buttonStyle(CinemaSecondaryButtonStyle())
+    }
+
+    func cinemaTertiaryButton() -> some View {
+        buttonStyle(CinemaTertiaryButtonStyle())
+    }
+
+    @ViewBuilder
+    func cinemaPosterCardButton() -> some View {
+        #if os(tvOS)
+        buttonStyle(.card)
+        #else
+        buttonStyle(.plain)
+        #endif
     }
 }
