@@ -21,11 +21,13 @@ SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 proto:
 	$(BUF) lint
 	$(BUF) generate
+	$(BUF) generate --template buf.gen.swift.yaml
 	$(BUF) generate --template buf.gen.go.yaml --path proto/lumavault/v1
 	@mkdir -p core/gen && touch $(PROTO_STAMP)
 
-$(PROTO_STAMP): $(PROTO_SRCS) buf.yaml buf.gen.yaml buf.gen.go.yaml
+$(PROTO_STAMP): $(PROTO_SRCS) buf.yaml buf.gen.yaml buf.gen.swift.yaml buf.gen.go.yaml
 	$(BUF) generate
+	$(BUF) generate --template buf.gen.swift.yaml
 	$(BUF) generate --template buf.gen.go.yaml --path proto/lumavault/v1
 	@mkdir -p core/gen && touch $@
 

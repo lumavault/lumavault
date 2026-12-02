@@ -526,6 +526,7 @@ describe('migrations', () => {
         'media_files',
         'movies',
         'series',
+        'sources',
         'watch_progress',
       ])
     } finally {

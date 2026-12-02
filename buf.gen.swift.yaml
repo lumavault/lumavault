@@ -1,0 +1,19 @@
+# Swift stubs for every proto except Cinema sources. The Apple app is a library player only
+# and must never contain the sources service. Run with: buf generate --template buf.gen.swift.yaml
+version: v2
+managed:
+  enabled: true
+inputs:
+  - directory: proto
+    exclude_paths:
+      - proto/lumavault/cinema/v1/sources.proto
+plugins:
+  # Swift Protobuf & Connect-Swift client stubs
+  - remote: buf.build/apple/swift
+    out: sdk/swift/Sources/LumaVaultSDK/Gen
+    opt:
+      - Visibility=Public
+  - remote: buf.build/connectrpc/swift
+    out: sdk/swift/Sources/LumaVaultSDK/Gen
+    opt:
+      - Visibility=Public

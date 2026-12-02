@@ -1,0 +1,129 @@
+syntax = "proto3";
+
+package lumavault.cinema.v1;
+
+import "google/protobuf/timestamp.proto";
+import "lumavault/cinema/v1/cinema.proto";
+
+// CinemaSourcesService manages source add-ons, outside web services that say where a title
+// is available, and tells viewers whether a title can be requested. Viewer replies never
+// carry source names, stream titles, links, or transport. This file is left out of Swift
+// generation because the Apple app is a library player only.
+service CinemaSourcesService {
+  // Viewer. Requires Cinema access.
+
+  // Reports whether any enabled source can provide a movie or episode. The reply is only
+  // yes or no.
+  rpc CheckRequestable(CheckRequestableRequest) returns (CheckRequestableResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Source management. Restricted to Super-Admins.
+
+  // Fetches the manifest at the given link and registers it as an enabled source named after
+  // the manifest.
+  rpc AddSource(AddSourceRequest) returns (AddSourceResponse);
+
+  // Lists every registered source, enabled or not.
+  rpc ListSources(ListSourcesRequest) returns (ListSourcesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Turns a source on or off without removing it.
+  rpc SetSourceEnabled(SetSourceEnabledRequest) returns (SetSourceEnabledResponse);
+
+  // Removes a source. Removing an already-removed source succeeds.
+  rpc RemoveSource(RemoveSourceRequest) returns (RemoveSourceResponse);
+
+  // Lists what every enabled source offers for a movie or episode, so a Super-Admin can see
+  // what sources return.
+  rpc ListCandidates(ListCandidatesRequest) returns (ListCandidatesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// A movie or episode identified by its catalog IDs, as SearchCatalog returns them.
+message SourceTarget {
+  oneof target {
+    int32 tmdb_movie_id = 1;
+    CatalogEpisodeRef episode = 2;
+  }
+}
+
+// A registered source add-on.
+message Source {
+  string id = 1;
+  string manifest_url = 2;
+  // Name from the manifest.
+  string name = 3;
+  bool enabled = 4;
+  // Unset until the source is first checked.
+  google.protobuf.Timestamp last_checked_at = 5;
+  // Error from the last check, empty when it succeeded.
+  string last_error = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+enum SourceTransport {
+  SOURCE_TRANSPORT_UNSPECIFIED = 0;
+  SOURCE_TRANSPORT_HTTPS = 1;
+  SOURCE_TRANSPORT_BITTORRENT = 2;
+}
+
+// One stream a source offers for a title. Never sent to viewers. Quality hints are unset
+// when the source does not say.
+message SourceCandidate {
+  string source_id = 1;
+  string source_name = 2;
+  string stream_title = 3;
+  SourceTransport transport = 4;
+  // Vertical resolution in pixels, for example 1080.
+  optional uint32 resolution_height = 5;
+  optional uint64 size_bytes = 6;
+  optional uint32 seeders = 7;
+}
+
+message CheckRequestableRequest {
+  SourceTarget target = 1;
+}
+
+message CheckRequestableResponse {
+  bool requestable = 1;
+}
+
+message AddSourceRequest {
+  string manifest_url = 1;
+}
+
+message AddSourceResponse {
+  Source source = 1;
+}
+
+message ListSourcesRequest {}
+
+message ListSourcesResponse {
+  repeated Source sources = 1;
+}
+
+message SetSourceEnabledRequest {
+  string source_id = 1;
+  bool enabled = 2;
+}
+
+message SetSourceEnabledResponse {
+  Source source = 1;
+}
+
+message RemoveSourceRequest {
+  string source_id = 1;
+}
+
+message RemoveSourceResponse {}
+
+message ListCandidatesRequest {
+  SourceTarget target = 1;
+}
+
+message ListCandidatesResponse {
+  repeated SourceCandidate candidates = 1;
+}
