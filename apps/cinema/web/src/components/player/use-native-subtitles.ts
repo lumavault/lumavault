@@ -1,7 +1,7 @@
 import * as React from 'react'
 import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 
-import { subtitleTrackLabel } from './subtitle-prefs'
+import { subtitleTrackLabel, subtitleTrackLabels } from './subtitle-prefs'
 
 export interface NativeSubtitleTrack {
   id: string
@@ -107,6 +107,7 @@ export function useNativeSubtitles({
       }
 
       const preferredId = activeTrackIdRef.current
+      const labels = subtitleTrackLabels(tracks)
       const built: NativeSubtitleTrack[] = []
       for (const result of results) {
         if (result.text === null || !result.track) {
@@ -120,7 +121,8 @@ export function useNativeSubtitles({
           id: result.track.id,
           src: blobUrl,
           srcLang: result.track.language || undefined,
-          label: subtitleTrackLabel(result.track),
+          label:
+            labels.get(result.track.id) ?? subtitleTrackLabel(result.track),
           isDefault: result.track.id === preferredId,
         })
       }

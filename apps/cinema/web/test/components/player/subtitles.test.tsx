@@ -177,6 +177,85 @@ describe('Player subtitles on desktop', () => {
     )
   })
 
+  it('qualifies shorthand track labels with their language name and numbers duplicate labels', async () => {
+    const en1 = makeSubtitleTrack({
+      id: 'en-1',
+      language: 'en',
+      label: '',
+      isDefault: true,
+      url: 'http://gw/sub/en-1.vtt',
+    })
+    const en2 = makeSubtitleTrack({
+      id: 'en-2',
+      language: 'en',
+      label: '',
+      url: 'http://gw/sub/en-2.vtt',
+    })
+    const enSdh = makeSubtitleTrack({
+      id: 'en-sdh',
+      language: 'en',
+      label: 'SDH',
+      url: 'http://gw/sub/en-sdh.vtt',
+    })
+    const frEu = makeSubtitleTrack({
+      id: 'fr-eu',
+      language: 'fr',
+      label: 'European',
+      url: 'http://gw/sub/fr-eu.vtt',
+    })
+    const frEuForced = makeSubtitleTrack({
+      id: 'fr-eu-forced',
+      language: 'fr',
+      label: 'European (Forced)',
+      isForced: true,
+      url: 'http://gw/sub/fr-eu-forced.vtt',
+    })
+    const ptBr = makeSubtitleTrack({
+      id: 'pt-br',
+      language: 'pt-BR',
+      label: 'Portuguese (Brazil)',
+      url: 'http://gw/sub/pt-br.vtt',
+    })
+    const trForced = makeSubtitleTrack({
+      id: 'tr-forced',
+      language: 'tr',
+      label: 'Forced',
+      isForced: true,
+      url: 'http://gw/sub/tr-forced.vtt',
+    })
+
+    renderPlayer(() =>
+      playbackResponse({
+        subtitles: [en1, en2, enSdh, frEu, frEuForced, ptBr, trForced],
+      }),
+    )
+    const video = await findVideo()
+    loadVideo(video)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'English (1)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'English (2)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'English (SDH)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'French (European)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'French (European, Forced)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Portuguese (Brazil)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Turkish (Forced)' }),
+    ).toBeInTheDocument()
+  })
+
   it('adjusts caption position as controls hide and show, and stays rendered in full screen', async () => {
     const en = makeSubtitleTrack({
       id: 'en-1',

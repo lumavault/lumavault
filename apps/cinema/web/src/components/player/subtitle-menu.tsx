@@ -11,7 +11,7 @@ import {
 } from '@lumavault/ui/components/ui/dropdown-menu'
 import { SubtitlesIcon } from 'lucide-react'
 
-import { subtitleTrackLabel } from './subtitle-prefs'
+import { subtitleTrackLabel, subtitleTrackLabels } from './subtitle-prefs'
 
 const OFF_TRACK_VALUE = '__off__'
 
@@ -32,6 +32,8 @@ export function SubtitleMenu({
     return null
   }
 
+  const labels = subtitleTrackLabels(tracks)
+
   return (
     <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
@@ -46,7 +48,11 @@ export function SubtitleMenu({
       >
         <SubtitlesIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="min-w-44">
+      <DropdownMenuContent
+        side="top"
+        align="end"
+        className="w-auto min-w-44 max-w-72"
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Subtitles</DropdownMenuLabel>
           <DropdownMenuRadioGroup
@@ -64,7 +70,7 @@ export function SubtitleMenu({
                 value={track.id}
                 closeOnClick
               >
-                {subtitleTrackLabel(track)}
+                {labels.get(track.id) ?? subtitleTrackLabel(track)}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

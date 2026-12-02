@@ -40,7 +40,7 @@ export function baseLanguage(code: string): string {
 function formatLanguageName(code: string): string {
   const trimmed = code.trim()
   if (!trimmed) {
-    return 'Unknown'
+    return ''
   }
   try {
     const formatted = languageNames?.of(trimmed)
@@ -53,15 +53,86 @@ function formatLanguageName(code: string): string {
   return trimmed
 }
 
-// Uses the track's label when set, falling back to a readable language name and a (Forced) tag.
+function includesLanguageName(
+  label: string,
+  code: string,
+  languageName: string,
+): boolean {
+  const lower = label.toLowerCase()
+  if (lower.includes(languageName.toLowerCase())) {
+    return true
+  }
+  const base = baseLanguage(code)
+  if (base && base !== code.trim().toLowerCase()) {
+    const baseName = formatLanguageName(base)
+    if (baseName && lower.includes(baseName.toLowerCase())) {
+      return true
+    }
+  }
+  return false
+}
+
+// Formats a readable track label, prepending the language name to qualifier-only labels like SDH or European.
 export function subtitleTrackLabel(
   track: Pick<SubtitleTrack, 'label' | 'language' | 'isForced'>,
 ): string {
-  const base = track.label.trim() || formatLanguageName(track.language)
+  const langName = formatLanguageName(track.language)
+  const rawLabel = track.label.trim()
+
+  let base: string
+  if (!rawLabel) {
+    base = langName || 'Unknown'
+  } else if (
+    !langName ||
+    includesLanguageName(rawLabel, track.language, langName)
+  ) {
+    base = rawLabel
+  } else if (/^forced$/i.test(rawLabel)) {
+    base = `${langName} (Forced)`
+  } else if (/\s*\(forced\)\s*$/i.test(rawLabel)) {
+    const qualifier = rawLabel.replace(/\s*\(forced\)\s*$/i, '').trim()
+    base = qualifier
+      ? `${langName} (${qualifier}, Forced)`
+      : `${langName} (Forced)`
+  } else if (track.isForced && !/\bforced\b/i.test(rawLabel)) {
+    base = `${langName} (${rawLabel}, Forced)`
+  } else {
+    base = `${langName} (${rawLabel})`
+  }
+
   if (track.isForced && !/\bforced\b/i.test(base)) {
     return `${base} (Forced)`
   }
   return base
+}
+
+// Builds display labels for a video's tracks, numbering duplicates when two tracks share the same label.
+export function subtitleTrackLabels(
+  tracks: readonly Pick<
+    SubtitleTrack,
+    'id' | 'label' | 'language' | 'isForced'
+  >[],
+): Map<string, string> {
+  const entries = tracks.map((track) => ({
+    id: track.id,
+    label: subtitleTrackLabel(track),
+  }))
+  const counts = new Map<string, number>()
+  for (const entry of entries) {
+    counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1)
+  }
+  const seen = new Map<string, number>()
+  const labels = new Map<string, string>()
+  for (const entry of entries) {
+    if ((counts.get(entry.label) ?? 0) > 1) {
+      const index = (seen.get(entry.label) ?? 0) + 1
+      seen.set(entry.label, index)
+      labels.set(entry.id, `${entry.label} (${index})`)
+    } else {
+      labels.set(entry.id, entry.label)
+    }
+  }
+  return labels
 }
 
 export function loadSubtitlePreference(): SubtitlePreference {
