@@ -99,6 +99,19 @@ service CinemaService {
   // Deletes a media file and releases its stored object. Deleting an already-deleted file
   // succeeds. Titles with no remaining files disappear from browse while keeping progress.
   rpc DeleteMediaFile(DeleteMediaFileRequest) returns (DeleteMediaFileResponse);
+
+  // Finishes a shared-library Cinema upload reservation, verifies the stored object is valid
+  // WebVTT with MIME type text/vtt, and attaches it as a subtitle track on a media file.
+  rpc AddSubtitleTrack(AddSubtitleTrackRequest) returns (AddSubtitleTrackResponse);
+
+  // Lists active subtitle tracks attached to one media file.
+  rpc ListSubtitleTracks(ListSubtitleTracksRequest) returns (ListSubtitleTracksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Deletes a subtitle track and releases its stored object. Deleting an already-deleted
+  // track succeeds.
+  rpc DeleteSubtitleTrack(DeleteSubtitleTrackRequest) returns (DeleteSubtitleTrackResponse);
 }
 
 // Shared references and progress.
@@ -290,6 +303,22 @@ message PlaybackSource {
   google.protobuf.Timestamp expires_at = 3;
 }
 
+// SubtitleTrack is one WebVTT subtitle track attached to a media file.
+message SubtitleTrack {
+  string id = 1;
+  // Canonical BCP-47 language tag (for example "en", "es", "pt-BR"), or empty when unknown.
+  string language = 2;
+  // Optional display label shown in the player menu. Clients fall back to language when empty.
+  string label = 3;
+  bool is_default = 4;
+  bool is_forced = 5;
+  // Storage Gateway stream URL serving text/vtt with a short-lived read ticket minted by
+  // CinemaService embedded in the token query parameter.
+  string url = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  google.protobuf.Timestamp added_at = 8;
+}
+
 message GetPlaybackRequest {
   PlayableRef target = 1;
   PlaybackCapabilities capabilities = 2;
@@ -308,6 +337,8 @@ message GetPlaybackResponse {
   Episode episode = 6;
   // Next playable episode in the same series, unset for movies and the final episode.
   Episode next_episode = 7;
+  // Active WebVTT subtitle tracks attached to the played media file.
+  repeated SubtitleTrack subtitles = 8;
 }
 
 message GetDownloadRequest {
@@ -516,6 +547,39 @@ message DeleteMediaFileRequest {
 }
 
 message DeleteMediaFileResponse {}
+
+message AddSubtitleTrackRequest {
+  string media_file_id = 1;
+  // Reservation ID from IamService.PrepareUpload with shared_library set to true.
+  string reservation_id = 2;
+  // Object ID returned by StorageService.CommitObject.
+  string object_id = 3;
+  // Optional BCP-47 or ISO 639-2 language code (for example "en", "eng", "pt-BR").
+  // Empty or "und" means unknown.
+  string language = 4;
+  // Optional display label shown in the player menu.
+  string label = 5;
+  bool is_default = 6;
+  bool is_forced = 7;
+}
+
+message AddSubtitleTrackResponse {
+  SubtitleTrack track = 1;
+}
+
+message ListSubtitleTracksRequest {
+  string media_file_id = 1;
+}
+
+message ListSubtitleTracksResponse {
+  repeated SubtitleTrack tracks = 1;
+}
+
+message DeleteSubtitleTrackRequest {
+  string subtitle_track_id = 1;
+}
+
+message DeleteSubtitleTrackResponse {}
 
 // Typed Connect error detail messages.
 
