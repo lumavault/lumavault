@@ -2,10 +2,14 @@ package gateway
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
@@ -142,4 +146,60 @@ func TestControlErrorMapping(t *testing.T) {
 	wantCode(t, err, connect.CodeInvalidArgument)
 	_, err = h.client.ListObjects(ctx, &lumavaultv1.ListObjectsRequest{})
 	wantCode(t, err, connect.CodeInvalidArgument)
+}
+
+func TestRunGarbageCollectionDisabledByDefault(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.client.RunGarbageCollection(context.Background(), &lumavaultv1.RunGarbageCollectionRequest{})
+	wantCode(t, err, connect.CodeFailedPrecondition)
+}
+
+func TestRunGarbageCollectionGracePeriodAndOverride(t *testing.T) {
+	h := newHarnessWith(t, []Option{WithOnDemandGC(24*time.Hour, nil)})
+	ctx := context.Background()
+
+	orphan := pattern(128)
+	kept := pattern(64)
+	orphanHash := sha(orphan)
+	keptHash := sha(kept)
+	h.putChunk(orphan)
+	h.upload(kept, 64)
+
+	orphanPath := filepath.Join(h.chunkRoot, "chunks", orphanHash[:2], orphanHash[2:4], orphanHash)
+	keptPath := filepath.Join(h.chunkRoot, "chunks", keptHash[:2], keptHash[2:4], keptHash)
+
+	// Negative grace period is rejected before touching disk.
+	_, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
+		GracePeriod: durationpb.New(-time.Second),
+	})
+	wantCode(t, err, connect.CodeInvalidArgument)
+
+	// Default 24h grace period keeps the freshly uploaded orphan chunk.
+	res, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{})
+	if err != nil {
+		t.Fatalf("RunGarbageCollection default grace: %v", err)
+	}
+	if res.GetDeletedCount() != 0 {
+		t.Fatalf("deleted_count = %d, want 0 within grace period", res.GetDeletedCount())
+	}
+	if _, err := os.Stat(orphanPath); err != nil {
+		t.Fatalf("orphan chunk removed inside grace period: %v", err)
+	}
+
+	// Explicit 0s grace period removes the unreferenced chunk immediately while keeping referenced chunks.
+	res, err = h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
+		GracePeriod: durationpb.New(0),
+	})
+	if err != nil {
+		t.Fatalf("RunGarbageCollection zero grace: %v", err)
+	}
+	if res.GetDeletedCount() != 1 {
+		t.Fatalf("deleted_count = %d, want 1", res.GetDeletedCount())
+	}
+	if _, err := os.Stat(orphanPath); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan chunk to be removed, stat err = %v", err)
+	}
+	if _, err := os.Stat(keptPath); err != nil {
+		t.Fatalf("referenced chunk removed by GC: %v", err)
+	}
 }
