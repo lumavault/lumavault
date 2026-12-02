@@ -7,6 +7,7 @@ import * as authTables from '#/db/schemas/auth.js'
 import { createEmailService, type EmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
 import type { AppDataHooks } from '#/iam/app-data.js'
+import { createAddonClient, type AddonClient } from '#/lib/addons/index.js'
 import {
   createStorageGateway,
   type StorageGateway,
@@ -63,6 +64,7 @@ export function createTestContext(
     email?: EmailService
     gateway?: StorageGateway
     tmdb?: TmdbClient
+    addons?: AddonClient
     apps?: AppDataHooks[]
   } = {},
 ): ModuleContext {
@@ -93,6 +95,7 @@ export function createTestContext(
     email,
     gateway,
     tmdb,
+    addons: options.addons ?? createAddonClient(),
     apps: options.apps ?? [],
   }
 }

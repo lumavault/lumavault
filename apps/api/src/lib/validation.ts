@@ -19,6 +19,15 @@ export function requiredUuidSchema(field: string) {
     )
 }
 
+/** Schema for a required, trimmed absolute URL string field. */
+export function requiredUrlSchema(field: string) {
+  return z
+    .string()
+    .trim()
+    .min(1, `${field} is required`)
+    .refine((value) => URL.canParse(value), `${field} is not a valid link`)
+}
+
 /** Schema for a required, trimmed Storage Gateway object ID without path separators. */
 export function requiredObjectIdSchema(field = 'object_id') {
   return z

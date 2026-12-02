@@ -10,6 +10,7 @@ import { RPC_READ_MAX_BYTES } from '#/constants.js'
 import { createDatabase } from '#/db/index.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
+import { createAddonClient } from '#/lib/addons/index.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
@@ -56,7 +57,15 @@ function testContext(): ModuleContext {
     baseUrl: config.gatewayUrl,
     serviceKey: config.serviceKey,
   })
-  return { config, db, auth, email, gateway, apps: [] }
+  return {
+    config,
+    db,
+    auth,
+    email,
+    gateway,
+    addons: createAddonClient(),
+    apps: [],
+  }
 }
 
 // Registers two IamService methods the way a real router file would.
