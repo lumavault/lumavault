@@ -21,7 +21,11 @@ import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
 import { createAddonClient } from '#/lib/addons/index.js'
-import { createTmdbClient } from '#/lib/tmdb/index.js'
+import {
+  createTmdbClient,
+  type TmdbMovieDetails,
+  type TmdbSeriesDetails,
+} from '#/lib/tmdb/index.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
@@ -68,6 +72,30 @@ let app: Hono
 let superAdmin: TestUser
 let viewer: TestUser
 let outsider: TestUser
+
+function movieDetails(title: string): TmdbMovieDetails {
+  return {
+    tmdbId: MOVIE_TMDB_ID,
+    title,
+    overview: '',
+    releaseYear: 1999,
+    runtimeMinutes: 136,
+    posterPath: null,
+    backdropPath: null,
+  }
+}
+
+function seriesDetails(title: string): TmdbSeriesDetails {
+  return {
+    tmdbId: SERIES_TMDB_ID,
+    title,
+    overview: '',
+    firstAirYear: 2008,
+    posterPath: null,
+    backdropPath: null,
+    seasons: [],
+  }
+}
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -153,6 +181,12 @@ beforeAll(async () => {
     },
     async getSeriesImdbId(id: number) {
       return id === SERIES_TMDB_ID ? SERIES_IMDB_ID : null
+    },
+    async getMovie(id: number) {
+      return id === MOVIE_TMDB_ID ? movieDetails('The Matrix') : null
+    },
+    async getSeries(id: number) {
+      return id === SERIES_TMDB_ID ? seriesDetails('Breaking Bad') : null
     },
   }
 

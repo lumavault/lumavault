@@ -74,7 +74,7 @@ export function createAddonClient(
         `${base}/${STREAM_RESOURCE}/${target.kind}/${streamId(target)}.json`,
         manifest.origin,
       )
-      return normalizeStreams(await getJson(url))
+      return normalizeStreams(await getJson(url), target.title)
     },
   }
 }

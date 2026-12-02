@@ -10,6 +10,7 @@ export type {
   AddonHdr,
   AddonManifest,
   AddonMediaKind,
+  AddonReleaseType,
   AddonResolution,
   AddonResolver,
   AddonStreamTarget,
