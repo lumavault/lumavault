@@ -118,7 +118,9 @@ describe('reduce and releaseStatus', () => {
 
 describe('stoppingMessage', () => {
   it('says what quitting cancels at each step', () => {
-    const active = (step: 'converting' | 'uploading' | 'finishing') => ({
+    const active = (
+      step: 'converting' | 'uploading' | 'finishing' | 'uploading-subtitles',
+    ) => ({
       path: video,
       name: 'Movie.mkv',
       step,
@@ -133,6 +135,9 @@ describe('stoppingMessage', () => {
     )
     expect(stoppingMessage(active('finishing'))).toContain(
       'after Movie.mkv is added',
+    )
+    expect(stoppingMessage(active('uploading-subtitles'))).toContain(
+      'archiving remaining subtitles for Movie.mkv',
     )
   })
 })

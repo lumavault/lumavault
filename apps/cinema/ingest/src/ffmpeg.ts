@@ -65,6 +65,7 @@ export async function probeMedia(
   const duration = Number(parsed.format?.duration)
   const streams = (parsed.streams ?? []).map((s): ProbedStream => {
     const tags = lowerKeys(s.tags ?? {})
+    const rawTitle = tags.title?.trim() ?? ''
     return {
       index: s.index,
       type: s.codec_type ?? '',
@@ -72,7 +73,10 @@ export async function probeMedia(
       pixelFormat: s.pix_fmt ?? '',
       channels: s.channels ?? 0,
       language: cleanLanguage(tags.language),
-      title: tags.title?.trim() ?? '',
+      title:
+        s.codec_type === 'subtitle'
+          ? subtitleTitleFromStream(rawTitle, s.disposition)
+          : rawTitle,
       isDefault: s.disposition?.default === 1,
       isForced: s.disposition?.forced === 1,
       isAttachedPicture: s.disposition?.attached_pic === 1,
@@ -262,4 +266,38 @@ function lowerKeys(tags: Record<string, string>): Record<string, string> {
 function cleanLanguage(language: string | undefined): string | null {
   const value = language?.trim().toLowerCase()
   return value && value !== 'und' ? value : null
+}
+
+function appendQualifier(title: string, qualifier: string): string {
+  return title ? `${title} (${qualifier})` : qualifier
+}
+
+/**
+ * Derives a subtitle track title from the stream title tag and Matroska/MP4 disposition flags
+ * so CC, Audio Description, and Commentary tracks keep their distinction when untitled.
+ */
+export function subtitleTitleFromStream(
+  rawTitle: string | undefined,
+  disposition: Record<string, number> | undefined,
+): string {
+  let title = rawTitle?.trim() ?? ''
+  if (!disposition) {
+    return title
+  }
+  if (
+    (disposition.hearing_impaired === 1 || disposition.captions === 1) &&
+    !/\b(sdh|cc|hi|captions?|hearing[- ]impaired)\b/i.test(title)
+  ) {
+    title = appendQualifier(title, 'CC')
+  }
+  if (
+    disposition.descriptions === 1 &&
+    !/\b(ad|audio description|descriptions?)\b/i.test(title)
+  ) {
+    title = appendQualifier(title, 'Audio Description')
+  }
+  if (disposition.comment === 1 && !/\bcommentary\b/i.test(title)) {
+    title = appendQualifier(title, 'Commentary')
+  }
+  return title
 }

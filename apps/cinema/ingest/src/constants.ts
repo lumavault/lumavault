@@ -77,6 +77,7 @@ export const FFMPEG_STDERR_TAIL_CHARS = 2_000
 export const RPC_PREFIX = '/api/rpc'
 
 export const MP4_MIME_TYPE = 'video/mp4'
+export const VTT_MIME_TYPE = 'text/vtt'
 
-// Written beside the archived WebVTT files so LUM-75 can import them with their metadata.
+// Written beside archived WebVTT files waiting to be uploaded or retried.
 export const SUBTITLE_MANIFEST_NAME = 'tracks.json'

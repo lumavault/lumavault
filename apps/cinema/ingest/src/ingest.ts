@@ -1,19 +1,24 @@
-import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 
-import { SUBTITLE_MANIFEST_NAME } from './constants.js'
 import {
   convertToMp4,
   isTextSubtitle,
   probeMedia,
   writeWebVtt,
 } from './ffmpeg.js'
+import {
+  archiveSubtitles,
+  labelDuplicateSdhTracks,
+  uploadPreparedSubtitles,
+} from './subtitles.js'
 import type {
   Library,
   PreparedSubtitle,
   VideoPlan,
   VideoStep,
 } from './types.js'
+
+export { archiveSubtitles }
 
 export interface IngestVideoOptions {
   /** Empty scratch folder for the converted files. */
@@ -22,11 +27,13 @@ export interface IngestVideoOptions {
   signal?: AbortSignal
   /** Percent is 0 to 100, or null for a step that cannot measure it. */
   onStep?: (step: VideoStep, percent: number | null) => void
+  onSubtitleWarning?: (message: string) => void
 }
 
 /**
- * Converts one video and its subtitles, adds the MP4 to the shared library, and archives the
- * subtitles under the new media file ID. Returns that ID. Leaves the source files alone.
+ * Converts one video and its subtitles, adds the MP4 to the shared library, and uploads the
+ * WebVTT tracks directly (archiving only tracks that fail transiently or are interrupted by
+ * abort). Returns the new media file ID. Leaves the source files alone.
  */
 export async function ingestVideo(
   library: Library,
@@ -79,36 +86,13 @@ export async function ingestVideo(
     onProgress: onStep,
   })
   if (subtitles.length > 0) {
-    await archiveSubtitles(options.subtitleDir, mediaFileId, subtitles)
-  }
-  return mediaFileId
-}
-
-/**
- * Writes subtitleDir/mediaFileId/N.lang.vtt for each track, plus a manifest with each track's
- * language, label, and flags in track order.
- */
-export async function archiveSubtitles(
-  subtitleDir: string,
-  mediaFileId: string,
-  subtitles: PreparedSubtitle[],
-): Promise<void> {
-  const dir = join(subtitleDir, mediaFileId)
-  await mkdir(dir, { recursive: true })
-  const tracks = []
-  for (const [position, sub] of subtitles.entries()) {
-    const file = `${position}.${sub.language ?? 'und'}.vtt`
-    await copyFile(sub.vttPath, join(dir, file))
-    tracks.push({
-      file,
-      language: sub.language,
-      label: sub.label,
-      isDefault: sub.isDefault,
-      isForced: sub.isForced,
+    await labelDuplicateSdhTracks(subtitles, (sub) => sub.vttPath)
+    await uploadPreparedSubtitles(library, mediaFileId, subtitles, {
+      subtitleDir: options.subtitleDir,
+      signal,
+      onProgress: (percent) => onStep('uploading-subtitles', percent),
+      onWarning: options.onSubtitleWarning,
     })
   }
-  await writeFile(
-    join(dir, SUBTITLE_MANIFEST_NAME),
-    `${JSON.stringify({ mediaFileId, tracks }, null, 2)}\n`,
-  )
+  return mediaFileId
 }
