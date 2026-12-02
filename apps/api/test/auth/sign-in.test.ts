@@ -111,6 +111,28 @@ describe('bearer tokens', () => {
     )
     expect(viewer?.email).toBe('ada@example.com')
   })
+
+  it('revokes a bearer session on cookie-less sign-out with no Origin header', async () => {
+    const res = await post('/api/auth/sign-in/email', {
+      email: 'ada@example.com',
+      password: PASSWORD,
+    })
+    const token = res.headers.get('set-auth-token')
+    expect(token).toBeTruthy()
+
+    const signOut = await app.request('/api/auth/sign-out', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: '{}',
+    })
+    expect(signOut.status).toBe(200)
+    expect(
+      await sessionEmail({ authorization: `Bearer ${token}` }),
+    ).toBeUndefined()
+  })
 })
 
 describe('magic links', () => {

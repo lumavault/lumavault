@@ -76,6 +76,7 @@ describe('first-run setup', () => {
     expect(await iamClient(server.app).getSetupStatus({})).toMatchObject({
       needsSetup: true,
       adminEmailRequired: false,
+      portalUrl: server.ctx.config.portalUrl,
     })
   })
 

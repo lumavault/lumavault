@@ -6,13 +6,17 @@ import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { useViewer } from '@lumavault/ui/household'
 import { useMutation } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
-import { PAIRING_CODE_LENGTH, PairTvCard } from '#/components/pair/pair-tv-card'
+import {
+  PAIRING_CODE_LENGTH,
+  PairTvCard,
+  resolveAppReturnTarget,
+} from '#/components/pair/pair-tv-card'
 import { rpcErrorMessage } from '#/lib/format'
 import { TvIcon } from 'lucide-react'
 
 function mapPairingError(err: unknown): string {
   if (err instanceof ConnectError && err.code === Code.NotFound) {
-    return 'That code is wrong, expired, or already used. Check the TV and try again.'
+    return 'That code is wrong, expired, or already used. Check the device and try again.'
   }
   return rpcErrorMessage(err, 'Could not approve pairing. Please try again.')
 }
@@ -25,35 +29,45 @@ function PairPage() {
     null,
   )
   const household = viewer.household
+  const canApprove = Boolean(household || viewer.isSuperAdmin)
+  const returnTarget = resolveAppReturnTarget(search.app)
 
   function handleSubmit(code: string) {
     approvePairing.mutate(
       { code },
       {
         onSuccess: (res) => {
-          setApprovedDevice(res.deviceName || 'Apple TV')
+          setApprovedDevice(res.deviceName || returnTarget?.label || 'Apple TV')
+          if (returnTarget) {
+            window.location.assign(returnTarget.url)
+          }
         },
       },
     )
   }
 
+  const title = returnTarget
+    ? `Sign in to ${returnTarget.label}`
+    : 'Pair Apple TV'
+  const description = returnTarget
+    ? `Approve sign-in for ${returnTarget.label}.${household ? ` It will open in ${household.name}.` : ''}`
+    : `Enter the ${PAIRING_CODE_LENGTH}-character code shown on your TV.${household ? ` It will open in ${household.name}.` : ''}`
+
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-6">
-      <PageHeader
-        title="Pair Apple TV"
-        description={`Enter the ${PAIRING_CODE_LENGTH}-character code shown on your TV.${household ? ` It will open in ${household.name}.` : ''}`}
-      />
+      <PageHeader title={title} description={description} />
 
-      {!household ? (
+      {!canApprove ? (
         <EmptyState
           icon={<TvIcon />}
           title="Join a household first"
-          description="You need to belong to a household before pairing an Apple TV."
+          description="You need to belong to a household before pairing a device."
         />
       ) : (
         <PairTvCard
-          householdName={household.name}
+          householdName={household?.name ?? null}
           initialCode={search.code}
+          returnTarget={returnTarget}
           approvedDevice={approvedDevice}
           isSubmitting={approvePairing.isPending}
           error={
@@ -74,6 +88,7 @@ function PairPage() {
 export const Route = createFileRoute('/_portal/pair')({
   validateSearch: (search: Record<string, unknown>) => ({
     code: typeof search.code === 'string' ? search.code : undefined,
+    app: typeof search.app === 'string' ? search.app : undefined,
   }),
   component: PairPage,
 })
