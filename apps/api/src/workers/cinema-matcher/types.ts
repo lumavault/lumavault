@@ -41,10 +41,15 @@ export interface MatchSweepOptions {
   onError?: (err: unknown) => void
 }
 
+export interface MatchRunOptions {
+  /** Clears the uncertain-file retry backoff before running this pass. */
+  bypassUncertainBackoff?: boolean
+}
+
 export interface CinemaMatcher {
   start(): void
   /** Runs one matching pass immediately and resolves when it finishes. */
-  runOnce(): Promise<MatchSweepSummary>
+  runOnce(options?: MatchRunOptions): Promise<MatchSweepSummary>
   /** Stops scheduling sweeps and waits for any in-flight pass to finish. */
   stop(): Promise<void>
 }

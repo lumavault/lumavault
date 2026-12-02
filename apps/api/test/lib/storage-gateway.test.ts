@@ -212,4 +212,33 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       .catch((e: unknown) => e)
     expect(ConnectError.from(uploadErr).code).toBe(Code.Unauthenticated)
   })
+
+  it('rejects runGarbageCollection by default and runs it when dev tools are enabled', async () => {
+    const disabledErr = await storage
+      .runGarbageCollection()
+      .catch((e: unknown) => e)
+    expect(ConnectError.from(disabledErr).code).toBe(Code.FailedPrecondition)
+
+    const devGw = await startTestGateway({ LUMAVAULT_DEV_TOOLS: 'true' })
+    try {
+      const devStorage = createStorageGateway({
+        baseUrl: devGw.baseUrl,
+        serviceKey: TEST_ENV.LUMAVAULT_SERVICE_KEY,
+      })
+      const uploaded = await devStorage.upload({
+        bytes: new Uint8Array([4, 5, 6, 7]),
+        namespace: Namespace.CINEMA,
+        filename: 'gc-test.jpg',
+        mimeType: 'image/jpeg',
+      })
+      await devStorage.delete(uploaded.id)
+
+      expect(await devStorage.runGarbageCollection()).toBe(0)
+      expect(await devStorage.runGarbageCollection({ gracePeriodMs: 0 })).toBe(
+        1,
+      )
+    } finally {
+      devGw.stop()
+    }
+  }, 120_000)
 })

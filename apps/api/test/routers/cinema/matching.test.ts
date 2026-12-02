@@ -110,6 +110,10 @@ class FakeGateway implements StorageGateway {
   }
 
   async setThumbnail(): Promise<void> {}
+
+  async runGarbageCollection(): Promise<number> {
+    return 0
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

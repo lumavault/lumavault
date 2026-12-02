@@ -20,6 +20,7 @@ import {
   type ModuleContext,
 } from '#/server/modules.js'
 import { requestKey } from '#/server/request.js'
+import { createWorkerRegistry } from '#/services/workers/index.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const ALLOWED = 'http://localhost:3000'
@@ -56,7 +57,15 @@ function testContext(): ModuleContext {
     baseUrl: config.gatewayUrl,
     serviceKey: config.serviceKey,
   })
-  return { config, db, auth, email, gateway, apps: [] }
+  return {
+    config,
+    db,
+    auth,
+    email,
+    gateway,
+    apps: [],
+    workers: createWorkerRegistry([]),
+  }
 }
 
 // Registers two IamService methods the way a real router file would.
