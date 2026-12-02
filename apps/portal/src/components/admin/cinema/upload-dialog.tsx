@@ -1,4 +1,8 @@
 import * as React from 'react'
+import { createClient } from '@connectrpc/connect'
+import { LumaVaultClient } from '@lumavault/sdk'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import {
@@ -12,12 +16,21 @@ import { Progress } from '@lumavault/ui/components/ui/progress'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
+  createConnectQueryKey,
+  useQueryClient,
+  useTransport,
+} from '@lumavault/ui/rpc'
+import {
   ACCEPT_ATTRIBUTE,
+  cinemaUploads,
   phaseLabel,
   progressValue,
+  useCinemaUploads,
+  type UploadDeps,
   type UploadItem,
   type UploadQueueState,
 } from '#/components/admin/cinema/upload-queue'
+import { portalConfig } from '#/config'
 import { UploadIcon, XIcon } from 'lucide-react'
 
 export interface UploadDialogProps {
@@ -187,5 +200,41 @@ function CurrentUpload({
         {phaseLabel(item)}
       </span>
     </div>
+  )
+}
+
+// Mounted above individual routes so opening the manager from a toast never navigates or scrolls.
+export function CinemaUploadDialog() {
+  const uploads = useCinemaUploads()
+  const transport = useTransport()
+  const queryClient = useQueryClient()
+
+  React.useEffect(() => () => cinemaUploads.setManagerOpen(false), [])
+
+  const deps = React.useMemo<UploadDeps>(
+    () => ({
+      iam: createClient(IamService, transport),
+      cinema: createClient(CinemaService, transport),
+      storage: new LumaVaultClient({ baseUrl: portalConfig.gatewayUrl }),
+      onAdded: () =>
+        void queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.listMediaFiles,
+            cardinality: 'finite',
+          }),
+        }),
+    }),
+    [transport, queryClient],
+  )
+
+  return (
+    <UploadDialog
+      open={uploads.managerOpen}
+      onOpenChange={(open) => cinemaUploads.setManagerOpen(open)}
+      uploads={uploads}
+      onFiles={(picked) => cinemaUploads.enqueue(picked, deps)}
+      onRemoveQueued={(id) => cinemaUploads.remove(id)}
+      onStopCurrent={() => cinemaUploads.abortCurrent()}
+    />
   )
 }
