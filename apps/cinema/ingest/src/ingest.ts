@@ -2,6 +2,8 @@ import { basename, extname, join } from 'node:path'
 
 import {
   convertToMp4,
+  extractAudioRendition,
+  extractAudioTracks,
   isTextSubtitle,
   probeMedia,
   writeWebVtt,
@@ -53,6 +55,23 @@ export async function ingestVideo(
     onPercent: (percent) => onStep('converting', percent),
   })
 
+  const convertedMedia = await probeMedia(mp4Path, signal)
+  const audioTracks = extractAudioTracks(convertedMedia, media)
+  if (audioTracks.length >= 2) {
+    for (const track of audioTracks) {
+      const renditionFilename = `${stem}.audio.${track.streamIndex}.mp4`
+      const renditionPath = join(workDir, renditionFilename)
+      await extractAudioRendition(
+        mp4Path,
+        track.streamIndex,
+        renditionPath,
+        signal,
+      )
+      track.renditionPath = renditionPath
+      track.renditionFilename = renditionFilename
+    }
+  }
+
   const subtitles: PreparedSubtitle[] = []
   const textStreams = media.streams.filter(isTextSubtitle)
   if (textStreams.length + video.sidecars.length > 0) {
@@ -84,6 +103,7 @@ export async function ingestVideo(
   const mediaFileId = await library.addVideo(mp4Path, `${stem}.mp4`, {
     signal,
     onProgress: onStep,
+    audioTracks,
   })
   if (subtitles.length > 0) {
     await labelDuplicateSdhTracks(subtitles, (sub) => sub.vttPath)

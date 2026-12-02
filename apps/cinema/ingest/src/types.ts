@@ -35,6 +35,21 @@ export interface SidecarSubtitle {
   isForced: boolean
 }
 
+/** Audio stream metadata extracted from a converted MP4, ready for AddMediaFile. */
+export interface AudioTrackMetadata {
+  streamIndex: number
+  language: string
+  label: string
+  codec: string
+  channels: number
+  isDefault: boolean
+}
+
+/** AudioTrackMetadata with an optional extracted fMP4 rendition path for multi-audio videos. */
+export interface AudioTrackUpload extends AudioTrackMetadata {
+  renditionPath?: string
+}
+
 /** A video to ingest and the sidecar subtitle files that belong to it. */
 export interface VideoPlan {
   path: string
@@ -79,6 +94,34 @@ export interface AddSubtitleInput {
   isForced: boolean
 }
 
+/** Audio stream metadata extracted from a converted MP4, ready for AddMediaFile. */
+export interface AudioTrackMetadata {
+  streamIndex: number
+  language: string
+  label: string
+  codec: string
+  channels: number
+  isDefault: boolean
+}
+
+/** AudioTrackMetadata with an optional extracted fMP4 rendition path for multi-audio videos. */
+export interface AudioTrackUpload extends AudioTrackMetadata {
+  renditionPath?: string
+}
+
+/** An audio stream from the converted MP4, with an optional extracted fMP4 rendition. */
+export interface PreparedAudioTrack {
+  streamIndex: number
+  /** Canonical BCP-47 language tag, or empty string when unknown or unrecognized. */
+  language: string
+  label: string
+  codec: string
+  channels: number
+  isDefault: boolean
+  renditionPath?: string
+  renditionFilename?: string
+}
+
 /**
  * Steps of adding a video to the library. Finishing is the AddMediaFile call, which runs to the
  * end even when the tool is stopping.
@@ -103,6 +146,7 @@ export interface Library {
       signal?: AbortSignal
       /** Percent is 0 to 100, or null for a step that cannot measure it. */
       onProgress?: (step: UploadStep, percent: number | null) => void
+      audioTracks?: PreparedAudioTrack[]
     },
   ): Promise<string>
   /**

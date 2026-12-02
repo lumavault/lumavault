@@ -78,6 +78,14 @@ export const RPC_PREFIX = '/api/rpc'
 
 export const MP4_MIME_TYPE = 'video/mp4'
 export const VTT_MIME_TYPE = 'text/vtt'
+export const AUDIO_MP4_MIME_TYPE = 'audio/mp4'
+
+export const MP4_FASTSTART_MOVFLAGS = '+faststart'
+export const FMP4_MOVFLAGS = '+frag_keyframe+empty_moov+default_base_moof'
+
+// Fragmented MP4 flags so HLS byte-range playlists can address moof/mdat fragments on video and audio.
+export const FRAGMENTED_MP4_MOVFLAGS =
+  '+frag_keyframe+empty_moov+default_base_moof'
 
 // Written beside archived WebVTT files waiting to be uploaded or retried.
 export const SUBTITLE_MANIFEST_NAME = 'tracks.json'

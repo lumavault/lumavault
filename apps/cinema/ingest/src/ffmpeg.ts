@@ -10,11 +10,16 @@ import {
   BROWSER_VIDEO_CODECS,
   FFMPEG_MAX_BUFFER_BYTES,
   FFMPEG_STDERR_TAIL_CHARS,
+  FRAGMENTED_MP4_MOVFLAGS,
   H264_CRF,
   H264_PRESET,
   TEXT_SUBTITLE_CODECS,
 } from './constants.js'
-import type { ProbedMedia, ProbedStream } from './types.js'
+import type {
+  PreparedAudioTrack,
+  ProbedMedia,
+  ProbedStream,
+} from './types.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -167,8 +172,87 @@ export function mp4Args(
     args.push('-disposition:a:0', 'default')
   }
 
-  args.push('-movflags', '+faststart', '-f', 'mp4', dest)
+  const movflags =
+    audio.length >= 2 ? FRAGMENTED_MP4_MOVFLAGS : '+faststart'
+  args.push('-movflags', movflags, '-f', 'mp4', dest)
   return args
+}
+
+/**
+ * ffmpeg arguments that copy a single audio stream from a converted MP4 into a standalone
+ * fragmented MP4 audio rendition for HLS playback.
+ */
+export function audioRenditionArgs(
+  src: string,
+  streamIndex: number,
+  dest: string,
+): string[] {
+  return [
+    '-nostdin',
+    '-v',
+    'error',
+    '-y',
+    '-i',
+    src,
+    '-map',
+    `0:${streamIndex}`,
+    '-vn',
+    '-c:a',
+    'copy',
+    '-f',
+    'mp4',
+    '-movflags',
+    FRAGMENTED_MP4_MOVFLAGS,
+    dest,
+  ]
+}
+
+/** Extracts one audio stream from a converted MP4 as a fragmented MP4 rendition. */
+export async function extractAudioRendition(
+  src: string,
+  streamIndex: number,
+  dest: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await run('ffmpeg', audioRenditionArgs(src, streamIndex, dest), signal)
+}
+
+/**
+ * Normalizes a probed language tag to canonical BCP-47, returning empty string when the tag is
+ * missing, undetermined, or invalid so AddMediaFile never rejects unusual container metadata.
+ */
+export function sanitizeAudioLanguage(
+  language: string | null | undefined,
+): string {
+  const trimmed = language?.trim()
+  if (!trimmed) {
+    return ''
+  }
+  try {
+    const locale = new Intl.Locale(trimmed)
+    return locale.language === 'und' ? '' : locale.toString()
+  } catch {
+    return ''
+  }
+}
+
+/** Builds AddMediaFile audio track metadata from a probed converted MP4, preserving source titles. */
+export function extractAudioTracks(
+  media: ProbedMedia,
+  sourceMedia?: ProbedMedia,
+): PreparedAudioTrack[] {
+  const sourceAudio =
+    sourceMedia?.streams.filter((s) => s.type === 'audio') ?? []
+  return media.streams
+    .filter((s) => s.type === 'audio')
+    .map((s, i) => ({
+      streamIndex: s.index,
+      language: sanitizeAudioLanguage(s.language ?? sourceAudio[i]?.language),
+      label: s.title || sourceAudio[i]?.title || '',
+      codec: s.codec,
+      channels: s.channels > 0 ? s.channels : 2,
+      isDefault: s.isDefault,
+    }))
 }
 
 /**
