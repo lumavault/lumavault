@@ -10,6 +10,7 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaSubtitleTracks,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
@@ -306,6 +307,122 @@ describe('media files', () => {
   })
 })
 
+describe('subtitle tracks', () => {
+  async function createMediaFile(filename = 'Arrival.mp4') {
+    const objectId = await claimCinemaObject(4096n)
+    const [row] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({ objectId, filename, container: 'mp4' })
+      .returning()
+    return row!
+  }
+
+  it('defaults label, flags, and nullable language, and allows multiple tracks per file', async () => {
+    const file = await createMediaFile()
+    const firstObj = await claimCinemaObject(512n)
+    const secondObj = await claimCinemaObject(256n)
+
+    const [first] = await database.db
+      .insert(cinemaSubtitleTracks)
+      .values({ mediaFileId: file.id, objectId: firstObj })
+      .returning()
+    const [second] = await database.db
+      .insert(cinemaSubtitleTracks)
+      .values({
+        mediaFileId: file.id,
+        objectId: secondObj,
+        language: 'en',
+        label: 'English (Forced)',
+        isDefault: true,
+        isForced: true,
+      })
+      .returning()
+
+    expect(first).toMatchObject({
+      mediaFileId: file.id,
+      objectId: firstObj,
+      language: null,
+      label: '',
+      isDefault: false,
+      isForced: false,
+    })
+    expect(first?.addedAt).toBeInstanceOf(Date)
+    expect(second).toMatchObject({
+      mediaFileId: file.id,
+      objectId: secondObj,
+      language: 'en',
+      label: 'English (Forced)',
+      isDefault: true,
+      isForced: true,
+    })
+  })
+
+  it('enforces claimed unique object IDs, valid media file references, and non-blank language', async () => {
+    const file = await createMediaFile()
+    const objectId = await claimCinemaObject(512n)
+
+    await expectConstraint(
+      database.db.insert(cinemaSubtitleTracks).values({
+        mediaFileId: randomUUID(),
+        objectId,
+      }),
+      'subtitle_tracks_media_file_id_media_files_id_fk',
+    )
+
+    await expectConstraint(
+      database.db.insert(cinemaSubtitleTracks).values({
+        mediaFileId: file.id,
+        objectId: 'missing-subtitle-claim',
+      }),
+      'subtitle_tracks_object_id_object_claims_object_id_fk',
+    )
+
+    await expectConstraint(
+      database.db.insert(cinemaSubtitleTracks).values({
+        mediaFileId: file.id,
+        objectId,
+        language: '   ',
+      }),
+      'subtitle_tracks_language_nonempty',
+    )
+
+    await database.db
+      .insert(cinemaSubtitleTracks)
+      .values({ mediaFileId: file.id, objectId, language: 'en' })
+    await expectConstraint(
+      database.db
+        .insert(cinemaSubtitleTracks)
+        .values({ mediaFileId: file.id, objectId, language: 'fr' }),
+      'subtitle_tracks_object_id_unique',
+    )
+  })
+
+  it('cascades subtitle track rows when their media file is deleted and restricts claim deletes', async () => {
+    const file = await createMediaFile()
+    const subObj = await claimCinemaObject(512n)
+    await database.db
+      .insert(cinemaSubtitleTracks)
+      .values({ mediaFileId: file.id, objectId: subObj, language: 'en' })
+
+    await expectConstraint(
+      database.db
+        .delete(iamObjectClaims)
+        .where(eq(iamObjectClaims.objectId, subObj)),
+      'subtitle_tracks_object_id_object_claims_object_id_fk',
+    )
+
+    await database.db
+      .delete(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, file.id))
+
+    const remaining = await database.db
+      .select()
+      .from(cinemaSubtitleTracks)
+      .where(eq(cinemaSubtitleTracks.mediaFileId, file.id))
+    expect(remaining).toEqual([])
+  })
+})
+
 describe('watch progress', () => {
   it('enforces exactly one target and one row per person per item', async () => {
     const alice = await createUser('Alice')
@@ -529,6 +646,7 @@ describe('migrations', () => {
         'requests',
         'series',
         'sources',
+        'subtitle_tracks',
         'watch_progress',
       ])
     } finally {

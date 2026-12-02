@@ -17,7 +17,7 @@ import { iamObjectClaims } from './iam.js'
 import { cinemaSchema } from './namespaces.js'
 
 // Every table in the cinema Postgres schema: matched catalog titles (movies, series, and
-// episodes), uploaded media files, and per-user watch progress.
+// episodes), uploaded media files, subtitle tracks, and per-user watch progress.
 
 // Enums
 
@@ -201,6 +201,38 @@ export const cinemaMediaFiles = cinemaSchema.table(
     index('media_files_unmatched_added_at_idx')
       .on(t.addedAt, t.id)
       .where(sql`${t.movieId} is null and ${t.episodeId} is null`),
+  ],
+)
+
+// Subtitle tracks
+
+// One row per stored WebVTT subtitle object attached to a Cinema media file. Deleting a
+// media file cascades its subtitle rows; callers must release the Gateway objects first.
+export const cinemaSubtitleTracks = cinemaSchema.table(
+  'subtitle_tracks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mediaFileId: uuid('media_file_id')
+      .notNull()
+      .references(() => cinemaMediaFiles.id, { onDelete: 'cascade' }),
+    objectId: text('object_id')
+      .notNull()
+      .unique()
+      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    language: text('language'),
+    label: text('label').notNull().default(''),
+    isDefault: boolean('is_default').notNull().default(false),
+    isForced: boolean('is_forced').notNull().default(false),
+    addedAt: timestamp('added_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      'subtitle_tracks_language_nonempty',
+      sql`${t.language} is null or length(btrim(${t.language})) > 0`,
+    ),
+    index('subtitle_tracks_media_file_id_idx').on(t.mediaFileId),
   ],
 )
 
