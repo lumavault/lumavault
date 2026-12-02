@@ -36,6 +36,7 @@ export interface UploadItem {
 export interface UploadQueueState {
   current: UploadItem | null
   queued: readonly UploadItem[]
+  managerOpen: boolean
 }
 
 export interface UploadDeps {
@@ -43,7 +44,6 @@ export interface UploadDeps {
   cinema: Client<typeof CinemaService>
   storage: Pick<LumaVaultClient, 'upload'>
   onAdded: () => void
-  openManager: () => void
 }
 
 export function isAcceptedVideo(name: string): boolean {
@@ -76,7 +76,7 @@ export function progressValue(item: UploadItem): number | null {
 
 // Lives outside React so uploads keep running after the dialog closes or the page changes.
 class UploadQueue {
-  #state: UploadQueueState = { current: null, queued: [] }
+  #state: UploadQueueState = { current: null, queued: [], managerOpen: false }
   #listeners = new Set<() => void>()
   #deps: UploadDeps | null = null
   #controller: AbortController | null = null
@@ -89,6 +89,10 @@ class UploadQueue {
   }
 
   getState = () => this.#state
+
+  setManagerOpen(open: boolean) {
+    this.#set({ managerOpen: open })
+  }
 
   // Refuses files that are not MP4 or MOV before anything is reserved or sent.
   enqueue(files: readonly File[], deps: UploadDeps) {
@@ -219,7 +223,7 @@ class UploadQueue {
     const openManager = (event: React.MouseEvent) => {
       // Keep the toast up; the next queue change would bring it back anyway.
       event.preventDefault()
-      this.#deps?.openManager()
+      this.setManagerOpen(true)
     }
     if (current) {
       toast.loading(`Uploading ${current.file.name}`, {
