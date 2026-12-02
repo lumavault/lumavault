@@ -94,6 +94,8 @@ export function createFakeAuthClient(
       email: vi.fn(async () => ({ data: {} })),
     },
     signOut: vi.fn(async () => ({ data: {} })),
+    requestPasswordReset: vi.fn(async () => ({ data: { status: true } })),
+    resetPassword: vi.fn(async () => ({ data: { status: true } })),
     changePassword: vi.fn(async () => ({ data: {} })),
     listAccounts: vi.fn(async () => ({
       data: [{ id: 'acc-1', providerId: 'credential' }],

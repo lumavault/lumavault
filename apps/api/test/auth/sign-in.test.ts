@@ -170,3 +170,53 @@ describe('passkeys', () => {
     expect(body.rpId).toBe('localhost')
   })
 })
+
+describe('password reset', () => {
+  it('emails a reset link, updates the password, and revokes existing sessions', async () => {
+    await signUp(ctx, 'grace@example.com')
+    const signInRes = await post('/api/auth/sign-in/email', {
+      email: 'grace@example.com',
+      password: PASSWORD,
+    })
+    expect(signInRes.status).toBe(200)
+    const oldCookie = cookieFrom(signInRes)
+
+    email.sent.length = 0
+    const requestRes = await post('/api/auth/request-password-reset', {
+      email: 'grace@example.com',
+      redirectTo: `${PORTAL}/reset-password`,
+    })
+    expect(requestRes.status).toBe(200)
+    expect(email.sent).toEqual([
+      expect.objectContaining({
+        kind: 'reset-password',
+        to: 'grace@example.com',
+      }),
+    ])
+
+    const link = new URL(email.sent[0]!.url)
+    const callbackRes = await app.request(link.pathname + link.search, {
+      headers: { origin: PORTAL },
+    })
+    expect(callbackRes.status).toBe(302)
+    const redirectLocation = new URL(callbackRes.headers.get('location')!)
+    expect(redirectLocation.pathname).toBe('/reset-password')
+    const token = redirectLocation.searchParams.get('token')
+    expect(token).toBeTruthy()
+
+    const newPassword = 'new correct horse battery'
+    const resetRes = await post('/api/auth/reset-password', {
+      newPassword,
+      token,
+    })
+    expect(resetRes.status).toBe(200)
+
+    expect(await sessionEmail({ cookie: oldCookie })).toBeUndefined()
+
+    const newSignIn = await post('/api/auth/sign-in/email', {
+      email: 'grace@example.com',
+      password: newPassword,
+    })
+    expect(newSignIn.status).toBe(200)
+  })
+})

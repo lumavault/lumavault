@@ -1,0 +1,84 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { createFakeAuthClient, renderPortal } from '#test/support/render-portal'
+import { describe, expect, it, vi } from 'vitest'
+
+describe('Reset password route (/reset-password)', () => {
+  it('submits the new password and redirects to /login with notice', async () => {
+    const resetPassword = vi.fn(async () => ({ data: { status: true } }))
+    const authClient = createFakeAuthClient({ resetPassword })
+
+    const { router } = renderPortal({
+      initialPath: '/reset-password?token=valid-token-123',
+      unauthenticated: true,
+      authClient,
+    })
+
+    expect(await screen.findByText('Set a new password')).toBeInTheDocument()
+
+    fireEvent.change(
+      screen.getByLabelText('New password', { selector: 'input' }),
+      { target: { value: 'new-secret-password' } },
+    )
+    fireEvent.change(
+      screen.getByLabelText('Confirm new password', { selector: 'input' }),
+      { target: { value: 'new-secret-password' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
+
+    await waitFor(() => {
+      expect(resetPassword).toHaveBeenCalledWith({
+        newPassword: 'new-secret-password',
+        token: 'valid-token-123',
+      })
+      expect(router.state.location.pathname).toBe('/login')
+      expect(router.state.location.search).toEqual({ notice: 'password-reset' })
+    })
+  })
+
+  it('shows an error when the token is missing or invalid in URL', async () => {
+    const authClient = createFakeAuthClient()
+
+    renderPortal({
+      initialPath: '/reset-password?error=INVALID_TOKEN',
+      unauthenticated: true,
+      authClient,
+    })
+
+    expect(
+      await screen.findByText(
+        'That password reset link is invalid or has expired. Request a new one.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Request a new reset link' }),
+    ).toHaveAttribute('href', '/forgot-password')
+  })
+
+  it('validates that the new passwords match', async () => {
+    const resetPassword = vi.fn(async () => ({ data: { status: true } }))
+    const authClient = createFakeAuthClient({ resetPassword })
+
+    renderPortal({
+      initialPath: '/reset-password?token=valid-token-123',
+      unauthenticated: true,
+      authClient,
+    })
+
+    expect(await screen.findByText('Set a new password')).toBeInTheDocument()
+
+    fireEvent.change(
+      screen.getByLabelText('New password', { selector: 'input' }),
+      { target: { value: 'new-secret-password' } },
+    )
+    fireEvent.change(
+      screen.getByLabelText('Confirm new password', { selector: 'input' }),
+      { target: { value: 'different-password' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
+
+    expect(
+      await screen.findByText('New passwords do not match.'),
+    ).toBeInTheDocument()
+    expect(resetPassword).not.toHaveBeenCalled()
+  })
+})

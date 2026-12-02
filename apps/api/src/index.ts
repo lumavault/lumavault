@@ -41,6 +41,8 @@ const auth = createAuth({
   trustedOrigins: config.webOrigins,
   passkeyRpID: new URL(config.portalUrl).hostname,
   sendMagicLink: ({ email: to, url }) => email.sendMagicLink(to, { url }),
+  sendResetPassword: ({ email: to, url }) =>
+    email.sendResetPassword(to, { url }),
   cookieDomain: config.cookieDomain,
 })
 

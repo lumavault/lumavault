@@ -4,7 +4,11 @@ export {
   useAuthConfig,
   type AuthClient,
 } from './client'
-export { mapAuthError, mapMagicLinkUrlError } from './errors'
+export {
+  mapAuthError,
+  mapMagicLinkUrlError,
+  mapResetPasswordUrlError,
+} from './errors'
 export { useRefreshViewer, useSignOut } from './hooks'
 export {
   buildPortalLoginUrl,
@@ -15,8 +19,10 @@ export { AuthGuard } from './route-guard'
 export {
   changePasswordSchema,
   emailSchema,
+  forgotPasswordSchema,
   magicLinkSchema,
   passwordSchema,
+  resetPasswordSchema,
   signInPasswordSchema,
   signUpPasswordSchema,
 } from './schemas'

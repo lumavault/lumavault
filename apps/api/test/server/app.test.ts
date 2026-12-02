@@ -49,6 +49,7 @@ function testContext(): ModuleContext {
     trustedOrigins: config.webOrigins,
     passkeyRpID: 'localhost',
     sendMagicLink: async () => {},
+    sendResetPassword: async () => {},
   })
   const email = createEmailService(
     createMailer({ from: config.mailFrom, log: () => {} }),
