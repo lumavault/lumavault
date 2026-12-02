@@ -22,6 +22,11 @@ load_env
 : "${POSTGRES_DB:=lumavault}"
 : "${DATABASE_URL:=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:5432/${POSTGRES_DB}}"
 
+# Every git worktree shares the one Postgres, so every worktree also uses the main checkout's
+# Gateway store. Otherwise rows in Postgres point at objects missing from a worktree's own store.
+# Run one Gateway at a time on it: each keeps its own in-memory index and runs its own chunk GC.
+: "${LUMAVAULT_DATA_DIR:=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/.lumavault}"
+
 # The Gateway and the API must share the ticket secret and service key. The API wants each
 # secret to be at least 32 bytes.
 : "${LUMAVAULT_TICKET_SECRET:=dev-only-ticket-secret-0123456789abcdef}"
@@ -34,7 +39,7 @@ load_env
 # Mailpit catches every email; read them at http://localhost:8025.
 : "${SMTP_URL:=smtp://localhost:1025}"
 
-export DATABASE_URL PORT LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AUTH_SECRET \
+export DATABASE_URL LUMAVAULT_DATA_DIR PORT LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AUTH_SECRET \
   LUMAVAULT_GATEWAY_URL LUMAVAULT_PORTAL_URL LUMAVAULT_WEB_ORIGINS SMTP_URL
 
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
