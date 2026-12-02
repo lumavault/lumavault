@@ -142,10 +142,11 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
   it('hides the section and its nav entry from non-Super-Admins', async () => {
     const listMediaFiles = vi.fn()
     const listSources = vi.fn()
+    const listDownloadJobs = vi.fn()
     renderPortal({
       initialPath: '/admin/cinema',
       cinemaHandlers: { listMediaFiles },
-      sourcesHandlers: { listSources },
+      sourcesHandlers: { listSources, listDownloadJobs },
     })
 
     expect(
@@ -153,6 +154,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     ).toBeInTheDocument()
     expect(listMediaFiles).not.toHaveBeenCalled()
     expect(listSources).not.toHaveBeenCalled()
+    expect(listDownloadJobs).not.toHaveBeenCalled()
     expect(
       document.querySelector('a[href="/admin/cinema"]'),
     ).not.toBeInTheDocument()

@@ -11,15 +11,18 @@ import {
   LibraryFilesCard,
   type LibraryFilterKey,
 } from '#/components/admin/cinema/library-files-card'
+import { DownloadsCard } from '#/components/admin/cinema/sources/downloads-card'
 import { SourcesCard } from '#/components/admin/cinema/sources/sources-card'
 import { cinemaUploads } from '#/components/admin/cinema/upload-queue'
 import { rpcErrorMessage } from '#/lib/format'
 import { UploadIcon } from 'lucide-react'
 
 const PAGE_SIZE = 25
+const DOWNLOADS_REFRESH_MS = 5000
 
 function AdminCinemaPage() {
   const pagination = useCursorPagination()
+  const downloadsPagination = useCursorPagination()
   const [filter, setFilter] = React.useState<LibraryFilterKey>('all')
   const [query, setQuery] = React.useState('')
 
@@ -36,6 +39,15 @@ function AdminCinemaPage() {
   )
 
   const sourcesQuery = useQuery(CinemaSourcesService.method.listSources, {})
+
+  const jobsQuery = useQuery(
+    CinemaSourcesService.method.listDownloadJobs,
+    { pageSize: PAGE_SIZE, pageToken: downloadsPagination.pageToken },
+    {
+      placeholderData: (previous) => previous,
+      refetchInterval: DOWNLOADS_REFRESH_MS,
+    },
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -85,6 +97,20 @@ function AdminCinemaPage() {
             ? rpcErrorMessage(sourcesQuery.error, 'Could not load sources.')
             : undefined
         }
+      />
+
+      <DownloadsCard
+        jobs={jobsQuery.data?.jobs ?? []}
+        isPending={jobsQuery.isPending}
+        errorMessage={
+          jobsQuery.error
+            ? rpcErrorMessage(jobsQuery.error, 'Could not load downloads.')
+            : undefined
+        }
+        hasPrevious={downloadsPagination.hasPrevious}
+        nextPageToken={jobsQuery.data?.nextPageToken ?? ''}
+        onPrevious={downloadsPagination.goPrevious}
+        onNext={downloadsPagination.goNext}
       />
     </div>
   )
