@@ -5,6 +5,7 @@ import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useInfiniteQuery } from '@lumavault/ui/rpc'
+import { Link } from '@tanstack/react-router'
 import { useLoadMore } from '#/components/browse/use-load-more'
 import { MovieCard, SeriesCard } from '#/components/home/home-cards'
 import { BROWSE_PAGE_SIZE, type BrowseTab } from '#/lib/browse'
@@ -71,7 +72,14 @@ function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
         icon={<SearchXIcon />}
         title={`No ${NOUNS[tab]} match “${query}”`}
         description="Check the spelling, or try the other tab."
-      />
+      >
+        <Button
+          variant="secondary"
+          render={<Link to="/discover" search={{ q: query }} />}
+        >
+          Search all titles
+        </Button>
+      </EmptyState>
     ) : (
       <EmptyState
         className="border-0"

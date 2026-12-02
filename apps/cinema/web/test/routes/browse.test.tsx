@@ -121,6 +121,9 @@ describe('Browse page (/browse)', () => {
       ),
     )
     expect(await screen.findByText('No series match “dun”')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Search all titles' }),
+    ).toHaveAttribute('href', '/discover?q=dun')
   })
 
   it('returns to the full grid when the search is cleared', async () => {
