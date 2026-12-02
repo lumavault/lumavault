@@ -48,6 +48,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 
+	gc := newGCCoordinator(chunks, meta)
+
 	var opts []gateway.Option
 	if cfg.ticketSecret != "" {
 		verifier, err := ticket.NewVerifier([]byte(cfg.ticketSecret))
@@ -57,6 +59,10 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		opts = append(opts, gateway.WithTicketAuth(verifier, cfg.serviceKey))
 	} else {
 		log.Warn("storage ticket checks are off; set " + envTicketSecret + " and " + envServiceKey + " to turn them on")
+	}
+	if cfg.devTools {
+		opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
+		log.Info("dev tools enabled")
 	}
 
 	ln, err := net.Listen("tcp", cfg.addr)
@@ -80,7 +86,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		wg.Wait()
 	}()
 	if cfg.gcInterval > 0 {
-		wg.Go(func() { runGC(gcCtx, log, chunks, meta, cfg.gcInterval, cfg.gcGracePeriod) })
+		wg.Go(func() { runGC(gcCtx, log, gc, cfg.gcInterval, cfg.gcGracePeriod) })
 	}
 
 	serveErr := make(chan error, 1)

@@ -15,8 +15,10 @@ import {
   loadModules,
   startModules,
   stopModules,
+  workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { createWorkerRegistry } from '#/services/workers/index.js'
 
 import { loadConfig } from './config.js'
 import { SHUTDOWN_TIMEOUT_MS } from './constants.js'
@@ -61,6 +63,7 @@ const ctx: ModuleContext = {
   tmdb,
   addons: createAddonClient(),
   apps: appDataHooks(modules),
+  workers: createWorkerRegistry(workerDefinitions(modules)),
 }
 const app = createApp(ctx, modules)
 await startModules(modules, ctx)

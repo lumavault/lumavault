@@ -3,26 +3,44 @@ package main
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/lumavault/lumavault/core/internal/chunkstore"
 	"github.com/lumavault/lumavault/core/internal/metadata"
 )
 
+// gcCoordinator serializes periodic and on-demand chunk GC sweeps so two walks never overlap.
+type gcCoordinator struct {
+	mu     sync.Mutex
+	chunks chunkstore.ChunkStore
+	meta   metadata.MetadataStore
+}
+
+func newGCCoordinator(chunks chunkstore.ChunkStore, meta metadata.MetadataStore) *gcCoordinator {
+	return &gcCoordinator{chunks: chunks, meta: meta}
+}
+
+func (g *gcCoordinator) sweep(ctx context.Context, grace time.Duration) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	isReferenced := func(hash string) (bool, error) {
+		return g.meta.IsChunkReferenced(ctx, hash)
+	}
+	return g.chunks.GarbageCollect(ctx, isReferenced, grace)
+}
+
 // runGC sweeps unreferenced chunks every interval until ctx ends. The first sweep waits a
 // full interval. The grace period keeps chunks of in-flight uploads safe before commit.
-func runGC(ctx context.Context, log *slog.Logger, chunks chunkstore.ChunkStore, meta metadata.MetadataStore, interval, grace time.Duration) {
+func runGC(ctx context.Context, log *slog.Logger, gc *gcCoordinator, interval, grace time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	isReferenced := func(hash string) (bool, error) {
-		return meta.IsChunkReferenced(ctx, hash)
-	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			deleted, err := chunks.GarbageCollect(ctx, isReferenced, grace)
+			deleted, err := gc.sweep(ctx, grace)
 			if err != nil && ctx.Err() == nil {
 				log.Warn("gc sweep failed", "err", err, "deleted", deleted)
 				continue

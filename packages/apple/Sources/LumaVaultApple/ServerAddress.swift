@@ -109,16 +109,17 @@ public enum ServerAddress {
         return URL(string: "\(base)/healthz") ?? apiURL
     }
 
-    // Builds the Portal pairing URL with pre-filled code and allowlisted app return slug.
-    public static func portalPairingURL(portalURL: URL, code: String, appSlug: String) -> URL? {
+    // Builds the Portal pairing URL with pre-filled code and optional allowlisted app return slug.
+    public static func portalPairingURL(portalURL: URL, code: String, appSlug: String? = nil) -> URL? {
         let base = portalURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard var components = URLComponents(string: "\(base)/pair") else {
             return nil
         }
-        components.queryItems = [
-            URLQueryItem(name: "code", value: code),
-            URLQueryItem(name: "app", value: appSlug),
-        ]
+        var items = [URLQueryItem(name: "code", value: code)]
+        if let appSlug, !appSlug.isEmpty {
+            items.append(URLQueryItem(name: "app", value: appSlug))
+        }
+        components.queryItems = items
         return components.url
     }
 

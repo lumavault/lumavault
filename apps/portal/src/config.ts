@@ -6,6 +6,7 @@ export interface PortalConfig {
   portalUrl: string
   appUrls: Record<App.PHOTOS | App.CINEMA | App.ARCADE, string>
   allowedOrigins: string[]
+  devTools: boolean
 }
 
 export interface RuntimePortalConfig {
@@ -17,16 +18,19 @@ export interface RuntimePortalConfig {
     cinema?: string
     arcade?: string
   }
+  devTools?: boolean
 }
 
 export interface PortalEnv {
   readonly [key: string]: unknown
+  readonly DEV?: boolean
   readonly VITE_API_URL?: string
   readonly VITE_GATEWAY_URL?: string
   readonly VITE_PORTAL_URL?: string
   readonly VITE_PHOTOS_URL?: string
   readonly VITE_CINEMA_URL?: string
   readonly VITE_ARCADE_URL?: string
+  readonly VITE_DEV_TOOLS?: string
 }
 
 declare global {
@@ -50,6 +54,18 @@ function firstNonEmpty(
   const fromEnv = envValue?.trim()
   if (fromEnv) return fromEnv
   return fallback
+}
+
+function resolveDevTools(
+  runtimeValue: boolean | undefined,
+  envValue: string | undefined,
+  isDevMode: boolean | undefined,
+): boolean {
+  if (runtimeValue !== undefined) return runtimeValue
+  const normalized = envValue?.trim().toLowerCase()
+  if (normalized === 'true') return true
+  if (normalized === 'false') return false
+  return Boolean(isDevMode)
 }
 
 // Reads runtime-injected URLs first so one built dist bundle can serve any branch port.
@@ -98,6 +114,7 @@ export function resolvePortalConfig(
       [App.ARCADE]: arcadeUrl,
     },
     allowedOrigins: [portalUrl, photosUrl, cinemaUrl, arcadeUrl],
+    devTools: resolveDevTools(runtime?.devTools, env.VITE_DEV_TOOLS, env.DEV),
   }
 }
 

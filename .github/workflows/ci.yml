@@ -170,3 +170,11 @@ jobs:
           -scheme LumaVaultCinema
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Cinema tvOS app for simulator
+        run: >-
+          xcodebuild build
+          -project apps/cinema/apple/LumaVaultCinema.xcodeproj
+          -scheme LumaVaultCinemaTV
+          -destination 'generic/platform=tvOS Simulator'
+          CODE_SIGNING_ALLOWED=NO

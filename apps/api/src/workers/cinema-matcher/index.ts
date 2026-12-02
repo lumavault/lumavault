@@ -1,7 +1,10 @@
 import type { ApiModule } from '#/server/modules.js'
 
 import { createCinemaMatcher } from './matcher.js'
-import type { CinemaMatcher } from './types.js'
+import { matchUnmatchedMediaFiles } from './sweep.js'
+import type { CinemaMatcher, MatchSweepSummary } from './types.js'
+
+export const CINEMA_MATCHER_WORKER_ID = 'cinema-matcher'
 
 export {
   MATCH_BATCH_SIZE,
@@ -13,6 +16,7 @@ export { matchUnmatchedMediaFiles } from './sweep.js'
 export type {
   CinemaMatcher,
   CinemaMatcherOptions,
+  MatchRunOptions,
   MatchSweepOptions,
   MatchSweepSummary,
   ParsedMediaFilename,
@@ -20,6 +24,20 @@ export type {
 export { parseMediaFilename, pickConfidentCatalogHit } from './utils.js'
 
 let matcher: CinemaMatcher | undefined
+
+function formatMatchSummary(summary: MatchSweepSummary): string {
+  if (
+    summary.matched === 0 &&
+    summary.skipped === 0 &&
+    !summary.stoppedByCatalogError
+  ) {
+    return 'No unmatched files'
+  }
+  const base = `Matched ${summary.matched}, skipped ${summary.skipped}`
+  return summary.stoppedByCatalogError
+    ? `${base} (stopped on TMDB error)`
+    : base
+}
 
 // Only this entrypoint exports module so loadModules registers the worker once.
 export const module: ApiModule = {
@@ -32,4 +50,19 @@ export const module: ApiModule = {
     await matcher?.stop()
     matcher = undefined
   },
+  workers: [
+    {
+      id: CINEMA_MATCHER_WORKER_ID,
+      name: 'Cinema auto-matcher',
+      description:
+        'Matches unmatched Cinema media files against TMDB, bypassing the 15-minute uncertain retry backoff.',
+      schedule: 'Every 30 seconds (15m retry backoff)',
+      async run(ctx) {
+        const summary = matcher
+          ? await matcher.runOnce({ bypassUncertainBackoff: true })
+          : await matchUnmatchedMediaFiles(ctx)
+        return formatMatchSummary(summary)
+      },
+    },
+  ],
 }

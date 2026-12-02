@@ -5,6 +5,8 @@ import Observation
 public enum CinemaTab: Hashable, Sendable {
     case home
     case browse
+    case search
+    case account
 }
 
 public enum BrowseSegment: String, CaseIterable, Hashable, Sendable {
@@ -51,6 +53,7 @@ public final class CinemaRouter {
     public var browseSegment: BrowseSegment = .movies
     public var homePath: [CinemaDetailRoute] = []
     public var browsePath: [CinemaDetailRoute] = []
+    public var searchPath: [CinemaDetailRoute] = []
     public var activePlayback: PlaybackTarget?
     public var isPlayerPresented = false
     public var isAccountPresented = false
@@ -97,6 +100,10 @@ public final class CinemaRouter {
             homePath.append(route)
         case .browse:
             browsePath.append(route)
+        case .search:
+            searchPath.append(route)
+        case .account:
+            break
         }
     }
 }

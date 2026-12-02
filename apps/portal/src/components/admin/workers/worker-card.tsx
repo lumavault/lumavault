@@ -1,0 +1,126 @@
+import * as React from 'react'
+import {
+  WorkerRunStatus,
+  type Worker,
+} from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import { Badge } from '@lumavault/ui/components/ui/badge'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@lumavault/ui/components/ui/card'
+import { Checkbox } from '@lumavault/ui/components/ui/checkbox'
+import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
+import { Label } from '@lumavault/ui/components/ui/label'
+import { formatDateTime, formatDurationMs } from '#/lib/format'
+import { ClockIcon, PlayIcon } from 'lucide-react'
+
+function WorkerStatusBadge({
+  worker,
+  isRunning,
+}: {
+  worker: Worker
+  isRunning: boolean
+}) {
+  if (isRunning) {
+    return <Badge variant="secondary">Running</Badge>
+  }
+  if (!worker.lastRun) {
+    return <Badge variant="outline">Not run yet</Badge>
+  }
+  if (worker.lastRun.status === WorkerRunStatus.FAILED) {
+    return <Badge variant="destructive">Failed</Badge>
+  }
+  return <Badge variant="secondary">Succeeded</Badge>
+}
+
+interface WorkerCardProps {
+  worker: Worker
+  isPending: boolean
+  onRun: (workerId: string, ignoreGracePeriod: boolean) => void
+  onRequestForceRun: (worker: Worker) => void
+}
+
+export function WorkerCard({
+  worker,
+  isPending,
+  onRun,
+  onRequestForceRun,
+}: WorkerCardProps) {
+  const [ignoreGrace, setIgnoreGrace] = React.useState(false)
+  const checkboxId = `ignore-grace-${worker.id}`
+  const isRunning = isPending || worker.running
+
+  function handleRunClick() {
+    if (worker.supportsIgnoreGracePeriod && ignoreGrace) {
+      onRequestForceRun(worker)
+      return
+    }
+    onRun(worker.id, false)
+  }
+
+  return (
+    <Card className="flex flex-col">
+      <CardHeader>
+        <div className="flex items-start justify-between gap-2">
+          <CardTitle>{worker.name}</CardTitle>
+          <WorkerStatusBadge worker={worker} isRunning={isRunning} />
+        </div>
+        <CardDescription>{worker.description}</CardDescription>
+      </CardHeader>
+
+      <CardContent className="flex flex-1 flex-col gap-4">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <ClockIcon className="size-3.5 shrink-0" />
+          <span>Schedule: {worker.schedule}</span>
+        </div>
+
+        {worker.lastRun ? (
+          <div className="rounded-md border bg-muted/40 p-3 text-sm">
+            <p className="font-medium">{worker.lastRun.summary}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Finished {formatDateTime(worker.lastRun.finishedAt)} in{' '}
+              {formatDurationMs(worker.lastRun.durationMs)}
+            </p>
+          </div>
+        ) : null}
+
+        {worker.supportsIgnoreGracePeriod ? (
+          <div className="flex items-start gap-2.5 rounded-md border border-dashed p-3">
+            <Checkbox
+              id={checkboxId}
+              checked={ignoreGrace}
+              disabled={isRunning}
+              onCheckedChange={(checked) => setIgnoreGrace(checked === true)}
+              className="mt-0.5"
+            />
+            <div className="grid gap-1">
+              <Label htmlFor={checkboxId} className="cursor-pointer text-sm">
+                Ignore 24-hour grace period
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                Deletes all unreferenced chunks immediately. Only use when no
+                uploads are in progress.
+              </p>
+            </div>
+          </div>
+        ) : null}
+      </CardContent>
+
+      <CardFooter className="justify-end border-t pt-4">
+        <LoadingButton
+          type="button"
+          variant={ignoreGrace ? 'destructive' : 'default'}
+          loading={isRunning}
+          icon={<PlayIcon data-icon="inline-start" />}
+          onClick={handleRunClick}
+        >
+          {ignoreGrace ? 'Run (ignore grace)' : 'Run now'}
+        </LoadingButton>
+      </CardFooter>
+    </Card>
+  )
+}

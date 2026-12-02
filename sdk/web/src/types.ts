@@ -68,3 +68,11 @@ export interface ListPage {
   cursor?: string
   hasMore: boolean
 }
+
+export interface RunGarbageCollectionOptions {
+  /**
+   * Minimum chunk age in milliseconds before an unreferenced chunk or stale temp file is
+   * deleted. Omit to use the gateway's configured grace period; pass 0 to delete immediately.
+   */
+  gracePeriodMs?: number
+}

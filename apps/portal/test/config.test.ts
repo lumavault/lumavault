@@ -24,6 +24,7 @@ describe('resolvePortalConfig', () => {
         'http://localhost:3002',
         'http://localhost:3003',
       ],
+      devTools: false,
     })
   })
 
@@ -52,6 +53,7 @@ describe('resolvePortalConfig', () => {
         'https://cinema.example.com',
         'https://arcade.example.com',
       ],
+      devTools: false,
     })
   })
 
@@ -89,6 +91,7 @@ describe('resolvePortalConfig', () => {
         'https://cinema.example.com',
         'http://localhost:3003',
       ],
+      devTools: false,
     })
   })
 
@@ -123,5 +126,20 @@ describe('resolvePortalConfig', () => {
     expect(portalConfig.apiUrl).toBe('http://localhost:5400')
     expect(portalConfig.portalUrl).toBe('http://localhost:5300')
     expect(portalConfig.allowedOrigins[0]).toBe('http://localhost:5300')
+  })
+
+  it('enables devTools only in Vite dev mode or when explicitly set', () => {
+    expect(resolvePortalConfig(undefined, { DEV: true }).devTools).toBe(true)
+    expect(resolvePortalConfig(undefined, { DEV: false }).devTools).toBe(false)
+    expect(
+      resolvePortalConfig(undefined, { DEV: true, VITE_DEV_TOOLS: 'false' })
+        .devTools,
+    ).toBe(false)
+    expect(
+      resolvePortalConfig(
+        { devTools: false },
+        { DEV: true, VITE_DEV_TOOLS: 'true' },
+      ).devTools,
+    ).toBe(false)
   })
 })

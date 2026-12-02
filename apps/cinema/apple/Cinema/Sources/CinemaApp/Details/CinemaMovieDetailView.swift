@@ -52,7 +52,11 @@ public struct CinemaMovieDetailView: View {
                     let safeLeading = proxy.safeAreaInsets.leading
                     let safeTrailing = proxy.safeAreaInsets.trailing
                     let fullWidth = proxy.size.width + safeLeading + safeTrailing
+                    #if os(tvOS)
+                    let horizontalPadding: CGFloat = 60
+                    #else
                     let horizontalPadding: CGFloat = isRegularWidth ? 32 : 20
+                    #endif
 
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 24) {
@@ -81,14 +85,16 @@ public struct CinemaMovieDetailView: View {
                                     }
                                 }
 
-                                HStack(spacing: 12) {
+                                HStack(spacing: 16) {
                                     Button {
                                         router.play(.movie(id: movie.id))
                                     } label: {
                                         Label(movie.isResumable ? "Resume" : "Play", systemImage: "play.fill")
+                                            #if !os(tvOS)
                                             .frame(maxWidth: isRegularWidth ? nil : .infinity, minHeight: 22)
+                                            #endif
                                     }
-                                    .buttonStyle(CinemaPrimaryButtonStyle())
+                                    .cinemaPrimaryButton()
 
                                     Menu {
                                         Button {
@@ -101,6 +107,9 @@ public struct CinemaMovieDetailView: View {
                                         }
                                         .disabled(viewModel.isUpdatingWatched)
                                     } label: {
+                                        #if os(tvOS)
+                                        Label("More", systemImage: "ellipsis")
+                                        #else
                                         Image(systemName: "ellipsis")
                                             .font(.headline.weight(.semibold))
                                             .foregroundStyle(CinemaTheme.foreground)
@@ -113,7 +122,12 @@ public struct CinemaMovieDetailView: View {
                                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                                     .stroke(CinemaTheme.border, lineWidth: 1)
                                             )
+                                        #endif
                                     }
+                                    #if os(tvOS)
+                                    .buttonStyle(.bordered)
+                                    .tint(.white)
+                                    #endif
                                     .accessibilityLabel("More options")
                                 }
 
@@ -136,9 +150,12 @@ public struct CinemaMovieDetailView: View {
                             .padding(.bottom, 40)
                         }
                         .frame(width: fullWidth, alignment: .leading)
+                        #if !os(tvOS)
                         .reportHeroScrollOffset(coordinateSpace: "cinemaMovieDetailScroll")
+                        #endif
                     }
                     .ignoresSafeArea(edges: [.top, .horizontal])
+                    #if !os(tvOS)
                     .trackHeroScrollHeader(
                         hasHero: true,
                         threshold: max(backdropContentHeight - 100, 80),
@@ -148,6 +165,7 @@ public struct CinemaMovieDetailView: View {
                     .refreshable {
                         await viewModel.refresh()
                     }
+                    #endif
                 }
             }
         }
@@ -160,7 +178,7 @@ public struct CinemaMovieDetailView: View {
             )
         }
         .toolbar(.hidden, for: .navigationBar)
-        #else
+        #elseif !os(tvOS)
         .navigationTitle(headerTitle)
         #endif
         .task {
@@ -202,7 +220,11 @@ public struct CinemaMovieDetailView: View {
     }
 
     private var isRegularWidth: Bool {
-        sizeClass == .regular
+        #if os(tvOS)
+        return true
+        #else
+        return sizeClass == .regular
+        #endif
     }
 }
 
@@ -219,11 +241,19 @@ struct DetailBackdropHeader: View {
     let isRegularWidth: Bool
 
     private var headerHeight: CGFloat {
-        (isRegularWidth ? 360 : 280) + safeTop
+        #if os(tvOS)
+        return 460 + safeTop
+        #else
+        return (isRegularWidth ? 360 : 280) + safeTop
+        #endif
     }
 
     private var horizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 20
+        #if os(tvOS)
+        return 60
+        #else
+        return isRegularWidth ? 32 : 20
+        #endif
     }
 
     var body: some View {
@@ -303,6 +333,18 @@ struct DetailStatusView: View {
     let action: (() -> Void)?
 
     var body: some View {
+        #if os(tvOS)
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            Text(subtitle)
+        } actions: {
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .cinemaPrimaryButton()
+            }
+        }
+        #else
         VStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 40))
@@ -322,5 +364,6 @@ struct DetailStatusView: View {
             }
         }
         .padding(24)
+        #endif
     }
 }

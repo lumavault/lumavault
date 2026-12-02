@@ -17,7 +17,9 @@ export interface TestGateway {
 }
 
 /** Builds core/cmd/lumavault and runs it with the same ticket secret and service key as TEST_ENV. */
-export async function startTestGateway(): Promise<TestGateway> {
+export async function startTestGateway(
+  extraEnv: Record<string, string> = {},
+): Promise<TestGateway> {
   const dir = mkdtempSync(join(tmpdir(), 'lv-api-gateway-'))
   const bin = join(dir, 'lumavault')
   execFileSync('go', ['build', '-o', bin, './core/cmd/lumavault'], {
@@ -33,6 +35,7 @@ export async function startTestGateway(): Promise<TestGateway> {
         LUMAVAULT_TICKET_SECRET: TEST_ENV.LUMAVAULT_TICKET_SECRET,
         LUMAVAULT_SERVICE_KEY: TEST_ENV.LUMAVAULT_SERVICE_KEY,
         LUMAVAULT_GC_INTERVAL: '0',
+        ...extraEnv,
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     },

@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package lumavault.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -67,6 +68,10 @@ service StorageService {
 
   // Deletes an object's metadata record from MetadataStore.
   rpc DeleteObject(DeleteObjectRequest) returns (DeleteObjectResponse);
+
+  // Runs one chunk garbage-collection pass on demand. Service-key only and available only
+  // when dev tools are enabled on the Gateway.
+  rpc RunGarbageCollection(RunGarbageCollectionRequest) returns (RunGarbageCollectionResponse);
 }
 
 message HasChunksRequest {
@@ -132,3 +137,15 @@ message DeleteObjectRequest {
 }
 
 message DeleteObjectResponse {}
+
+message RunGarbageCollectionRequest {
+  // Minimum age before an unreferenced chunk or stale temp file can be deleted.
+  // When unset, the Gateway uses its configured GC grace period. Set to 0s to ignore the
+  // grace period and remove every currently unreferenced chunk.
+  google.protobuf.Duration grace_period = 1;
+}
+
+message RunGarbageCollectionResponse {
+  // Number of unreferenced chunk files and stale temp files removed from disk.
+  uint64 deleted_count = 1;
+}

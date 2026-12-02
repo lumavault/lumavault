@@ -5,6 +5,7 @@ extension View {
         modifier(TopScrollEdgeEffectHiddenModifier())
     }
 
+    #if !os(tvOS)
     func reportHeroScrollOffset(coordinateSpace: String) -> some View {
         modifier(HeroScrollOffsetReporter(coordinateSpace: coordinateSpace))
     }
@@ -24,6 +25,7 @@ extension View {
             )
         )
     }
+    #endif
 }
 
 #if os(iOS)
@@ -106,6 +108,7 @@ private struct TopScrollEdgeEffectHiddenModifier: ViewModifier {
     }
 }
 
+#if !os(tvOS)
 private struct HeroScrollOffsetReporter: ViewModifier {
     let coordinateSpace: String
 
@@ -167,3 +170,4 @@ private struct HeroScrollOffsetKey: PreferenceKey {
         value = nextValue()
     }
 }
+#endif

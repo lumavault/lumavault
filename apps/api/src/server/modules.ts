@@ -10,13 +10,18 @@ import type { AppDataHooks } from '#/iam/app-data.js'
 import type { AddonClient } from '#/lib/addons/index.js'
 import type { StorageGateway } from '#/lib/storage-gateway.js'
 import type { TmdbClient } from '#/lib/tmdb/index.js'
+import type {
+  WorkerDefinition,
+  WorkerRegistry,
+} from '#/services/workers/index.js'
 import type { Hono } from 'hono'
 
 import { listSourceFiles } from './source-files.js'
 
 /**
  * What every module gets: config, the database, Better Auth, email, the Storage Gateway,
- * optional TMDB client, the source add-on client, and the data hooks of every media app module.
+ * optional TMDB client, the source add-on client, media app data hooks, and registered
+ * maintenance workers.
  */
 export interface ModuleContext {
   config: Config
@@ -27,6 +32,7 @@ export interface ModuleContext {
   tmdb?: TmdbClient
   addons: AddonClient
   apps: AppDataHooks[]
+  workers: WorkerRegistry
 }
 
 /**
@@ -45,11 +51,18 @@ export interface ApiModule {
   stop?(): Promise<void> | void
   /** A media app's data hooks, collected into ModuleContext.apps. */
   appData?: AppDataHooks
+  /** On-demand maintenance workers exposed to Super-Admins when dev tools are enabled. */
+  workers?: WorkerDefinition[]
 }
 
 /** The data hooks of every media app module. */
 export function appDataHooks(modules: ApiModule[]): AppDataHooks[] {
   return modules.flatMap((m) => (m.appData ? [m.appData] : []))
+}
+
+/** The on-demand maintenance workers registered across loaded modules. */
+export function workerDefinitions(modules: ApiModule[]): WorkerDefinition[] {
+  return modules.flatMap((m) => m.workers ?? [])
 }
 
 export const SRC_DIR = fileURLToPath(new URL('../', import.meta.url))
