@@ -1,0 +1,107 @@
+import { retryHttp } from '#/lib/retry.js'
+
+import { createAddressGuard } from './address.js'
+import {
+  DEFAULT_ADDON_MAX_REDIRECTS,
+  DEFAULT_ADDON_MAX_RESPONSE_BYTES,
+  DEFAULT_ADDON_TIMEOUT_MS,
+  IMDB_ID_RE,
+  MANIFEST_PATH_SUFFIX,
+  STREAM_RESOURCE,
+} from './constants.js'
+import {
+  defaultResolver,
+  guardedGet,
+  parseUrl,
+  type GuardedGetOptions,
+} from './http.js'
+import { normalizeManifest, normalizeStreams } from './normalize.js'
+import {
+  AddonError,
+  type AddonClient,
+  type AddonClientOptions,
+  type AddonStreamTarget,
+} from './types.js'
+
+export function createAddonClient(
+  options: AddonClientOptions = {},
+): AddonClient {
+  const getOptions: GuardedGetOptions = {
+    guard: createAddressGuard(options.allowList),
+    resolve: options.resolve ?? defaultResolver,
+    timeoutMs: options.timeoutMs ?? DEFAULT_ADDON_TIMEOUT_MS,
+    maxResponseBytes:
+      options.maxResponseBytes ?? DEFAULT_ADDON_MAX_RESPONSE_BYTES,
+    maxRedirects: options.maxRedirects ?? DEFAULT_ADDON_MAX_REDIRECTS,
+  }
+  const retryOptions = {
+    maxRetries: options.maxRetries,
+    initialBackoffMs: options.initialBackoffMs,
+    maxBackoffMs: options.maxBackoffMs,
+    sleep: options.sleep,
+    now: options.now,
+  }
+
+  async function getJson(url: URL): Promise<unknown> {
+    const res = await retryHttp(() => guardedGet(url, getOptions), retryOptions)
+    if (!res.ok) {
+      await res.body?.cancel()
+      throw new AddonError(
+        'unavailable',
+        `Add-on request failed with status ${res.status}`,
+        { status: res.status },
+      )
+    }
+    try {
+      return await res.json()
+    } catch (err) {
+      throw new AddonError('invalid', 'Add-on returned invalid JSON', {
+        status: res.status,
+        cause: err,
+      })
+    }
+  }
+
+  return {
+    async getManifest(manifestUrl) {
+      return normalizeManifest(await getJson(parseManifestUrl(manifestUrl)))
+    },
+
+    async getStreams(manifestUrl, target) {
+      const manifest = parseManifestUrl(manifestUrl)
+      const base = manifest.pathname.slice(0, -MANIFEST_PATH_SUFFIX.length)
+      const url = new URL(
+        `${base}/${STREAM_RESOURCE}/${target.kind}/${streamId(target)}.json`,
+        manifest.origin,
+      )
+      return normalizeStreams(await getJson(url))
+    },
+  }
+}
+
+function parseManifestUrl(input: string): URL {
+  const url = parseUrl(input.trim())
+  if (!url.pathname.endsWith(MANIFEST_PATH_SUFFIX)) {
+    throw new AddonError('invalid', 'Add-on link must end in /manifest.json')
+  }
+  return url
+}
+
+// Stremio names a series episode as imdbId:season:episode.
+function streamId(target: AddonStreamTarget): string {
+  if (!IMDB_ID_RE.test(target.imdbId)) {
+    throw new AddonError('invalid', 'Not a valid IMDb ID')
+  }
+  if (target.kind === 'movie') {
+    return target.imdbId
+  }
+  if (
+    !Number.isInteger(target.season) ||
+    target.season < 0 ||
+    !Number.isInteger(target.episode) ||
+    target.episode < 1
+  ) {
+    throw new AddonError('invalid', 'Not a valid season and episode')
+  }
+  return `${target.imdbId}:${target.season}:${target.episode}`
+}

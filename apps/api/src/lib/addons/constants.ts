@@ -1,0 +1,53 @@
+// Limits for every add-on call. The timeout covers one attempt, redirects included.
+export const DEFAULT_ADDON_TIMEOUT_MS = 10_000
+export const DEFAULT_ADDON_MAX_RESPONSE_BYTES = 1024 * 1024
+export const DEFAULT_ADDON_MAX_REDIRECTS = 5
+
+// Stremio add-ons publish their manifest at this path, and resources live beside it.
+export const MANIFEST_PATH_SUFFIX = '/manifest.json'
+export const STREAM_RESOURCE = 'stream'
+export const IMDB_ID_PREFIX = 'tt'
+
+export const REDIRECT_STATUSES: ReadonlySet<number> = new Set([
+  301, 302, 303, 307, 308,
+])
+
+// IPv4 ranges that are never public: unspecified, RFC 1918, CGNAT, loopback, link-local
+// (including the 169.254.169.254 metadata service), IETF and documentation blocks,
+// benchmarking, multicast, and reserved space including broadcast.
+export const BLOCKED_IPV4_SUBNETS: ReadonlyArray<readonly [string, number]> = [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+]
+
+// IPv6 is allowed only inside global unicast space. Everything else, such as unspecified,
+// loopback, unique-local, link-local, multicast, and IPv4-mapped or NAT64 forms, is refused.
+export const GLOBAL_IPV6_SUBNET: readonly [string, number] = ['2000::', 3]
+
+// Carve-outs inside global unicast: IETF protocol space (including Teredo), documentation,
+// and 6to4, which embeds an IPv4 address that could be private.
+export const BLOCKED_GLOBAL_IPV6_SUBNETS: ReadonlyArray<
+  readonly [string, number]
+> = [
+  ['2001::', 23],
+  ['2001:db8::', 32],
+  ['2002::', 16],
+  ['3fff::', 20],
+]
+
+// Matches a 40 character hex BitTorrent v1 info hash.
+export const INFO_HASH_RE = /^[0-9a-f]{40}$/i
+export const IMDB_ID_RE = /^tt\d{1,10}$/
+export const TRACKER_SOURCE_PREFIX = 'tracker:'
