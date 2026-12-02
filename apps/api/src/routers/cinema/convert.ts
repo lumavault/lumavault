@@ -29,6 +29,7 @@ import {
   type SeasonSchema,
   type SeriesSchema,
   type SeriesSummarySchema,
+  type SubtitleTrackSchema,
   type WatchProgressSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { signReadTicket } from '#/auth/tickets.js'
@@ -49,6 +50,7 @@ import type {
   PlayableMovie,
 } from '#/data/cinema/movie/types.js'
 import type { PlayableSeriesSummary } from '#/data/cinema/series/types.js'
+import type { SubtitleTrackRow } from '#/data/cinema/subtitle/types.js'
 import type {
   WatchProgressRow,
   WatchProgressTarget,
@@ -71,6 +73,7 @@ import {
   uuidSchema,
 } from '#/lib/validation.js'
 import type { ModuleContext } from '#/server/modules.js'
+import { releaseObject } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
@@ -342,6 +345,23 @@ export function playbackSourceToWire(
     url: signed.url,
     mimeType: mediaContainerToMimeType(file.container),
     expiresAt: timestampFromDate(signed.expiresAt),
+  }
+}
+
+/** A subtitle track row and its signed stream URL as a CinemaService SubtitleTrack. */
+export function subtitleTrackToWire(
+  track: SubtitleTrackRow,
+  signed: SignedMediaUrl,
+): MessageInitShape<typeof SubtitleTrackSchema> {
+  return {
+    id: track.id,
+    language: track.language ?? '',
+    label: track.label,
+    isDefault: track.isDefault,
+    isForced: track.isForced,
+    url: signed.url,
+    expiresAt: timestampFromDate(signed.expiresAt),
+    addedAt: timestampFromDate(track.addedAt),
   }
 }
 
@@ -675,6 +695,20 @@ export function catalogErrorFromTmdb(err: TmdbError): ConnectError {
       value: create(CatalogErrorSchema, { reason: mapped.reason }),
     },
   ])
+}
+
+/** Releases every object ID in order without letting one Gateway error leak the rest. */
+export async function releaseObjectsBestEffort(
+  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  objectIds: readonly string[],
+): Promise<void> {
+  for (const objectId of objectIds) {
+    try {
+      await releaseObject(ctx, objectId)
+    } catch (err) {
+      console.error(`failed to release cinema object ${objectId}`, err)
+    }
+  }
 }
 
 /** Runs a TMDB call and converts any TmdbError into a ConnectError with CatalogError details. */

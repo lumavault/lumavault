@@ -27,3 +27,8 @@ export const CATALOG_IMAGE_SIGNATURE_CONTEXT = 'lumavault-cinema-catalog-image'
 
 // Query parameter carrying an image link's signature.
 export const CATALOG_IMAGE_SIGNATURE_PARAM = 'sig'
+
+// Limits for uploaded WebVTT subtitle tracks.
+export const SUBTITLE_MAX_BYTES = 10 * 1024 * 1024
+export const SUBTITLE_LABEL_MAX_LENGTH = 200
+
