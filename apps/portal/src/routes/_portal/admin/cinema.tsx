@@ -2,6 +2,7 @@ import * as React from 'react'
 import { createClient } from '@connectrpc/connect'
 import { LumaVaultClient } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
@@ -18,6 +19,7 @@ import {
   LibraryFilesCard,
   type LibraryFilterKey,
 } from '#/components/admin/cinema/library-files-card'
+import { SourcesCard } from '#/components/admin/cinema/sources/sources-card'
 import { UploadDialog } from '#/components/admin/cinema/upload-dialog'
 import {
   cinemaUploads,
@@ -56,6 +58,8 @@ function AdminCinemaPage() {
     // Keeps the table, and its search box, on screen while the next page or search loads.
     { placeholderData: (previous) => previous },
   )
+
+  const sourcesQuery = useQuery(CinemaSourcesService.method.listSources, {})
 
   const deps = React.useMemo<UploadDeps>(
     () => ({
@@ -117,6 +121,16 @@ function AdminCinemaPage() {
         nextPageToken={filesQuery.data?.nextPageToken ?? ''}
         onPrevious={pagination.goPrevious}
         onNext={pagination.goNext}
+      />
+
+      <SourcesCard
+        sources={sourcesQuery.data?.sources ?? []}
+        isPending={sourcesQuery.isPending}
+        errorMessage={
+          sourcesQuery.error
+            ? rpcErrorMessage(sourcesQuery.error, 'Could not load sources.')
+            : undefined
+        }
       />
 
       <UploadDialog
