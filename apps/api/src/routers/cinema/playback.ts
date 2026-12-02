@@ -17,12 +17,14 @@ import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { ApiModule } from '#/server/modules.js'
 
+import { HLS_MIN_RENDITION_TRACKS } from './constants.js'
 import {
   audioTrackToWire,
   createArtUrlSigner,
   createMediaUrlSigner,
   downloadToWire,
   episodeToWire,
+  hlsPlaybackSourceToWire,
   movieToWire,
   noDownloadableFileError,
   noPlayableSourceError,
@@ -32,9 +34,11 @@ import {
   resumePositionFromProgress,
   seriesSummaryToWire,
   subtitleTrackToWire,
+  supportsHlsContainer,
   targetNotFoundError,
   type ArtUrlSigner,
 } from './convert.js'
+import { createHlsUrlSigner } from './hls.js'
 
 type PlayingInfo = Pick<
   MessageInitShape<typeof GetPlaybackResponseSchema>,
@@ -74,6 +78,7 @@ export const module: ApiModule = {
   name: 'cinema-playback',
   rpc(router, ctx) {
     const signMediaUrl = createMediaUrlSigner(ctx)
+    const signHlsMasterUrl = createHlsUrlSigner(ctx)
     const artUrl = createArtUrlSigner(ctx)
 
     router.rpc(CinemaService.method.getPlayback, async (req, call) => {
@@ -97,14 +102,26 @@ export const module: ApiModule = {
         lookup.source.file.id,
       )
 
-      // v1 ignores PlaybackCapabilities and always returns the original file.
       const subtitles = await listActiveSubtitleTracksByMediaFileId(
         ctx.db,
         lookup.source.file.id,
       )
       const signed = signMediaUrl(lookup.source.file.objectId)
+      const mp4Source = playbackSourceToWire(lookup.source.file, signed)
+      const renditionCount = audioTracks.filter(
+        (track) => track.objectId !== null,
+      ).length
+      const sources =
+        renditionCount >= HLS_MIN_RENDITION_TRACKS &&
+        supportsHlsContainer(req.capabilities)
+          ? [
+              hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
+              mp4Source,
+            ]
+          : [mp4Source]
+
       return {
-        sources: [playbackSourceToWire(lookup.source.file, signed)],
+        sources,
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),
         ),
