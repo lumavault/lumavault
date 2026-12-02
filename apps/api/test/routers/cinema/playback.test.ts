@@ -18,6 +18,7 @@ import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { verifyTicket } from '#/auth/tickets.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
@@ -761,5 +762,83 @@ describe('resume position and duration', () => {
     const last = await client.getPlayback({ target: episodeRef(seasonTwo.id) })
     expect(last.episode?.seasonNumber).toBe(2)
     expect(last.nextEpisode).toBeUndefined()
+  })
+
+  it('returns audioTracks ordered by isDefault desc then streamIndex asc', async () => {
+    const movie = await insertMovie({ title: 'Multi Audio' })
+    const file = await attachClaimedFile({ movieId: movie.id })
+
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: file.id,
+        streamIndex: 2,
+        language: 'fr',
+        label: 'French',
+        codec: 'ac3',
+        channels: 6,
+        isDefault: false,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 0,
+        language: null,
+        label: 'Commentary',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 1,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+      },
+    ])
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+
+    expect(
+      playback.audioTracks.map((t) => ({
+        streamIndex: t.streamIndex,
+        language: t.language,
+        label: t.label,
+        codec: t.codec,
+        channels: t.channels,
+        isDefault: t.isDefault,
+      })),
+    ).toEqual([
+      {
+        streamIndex: 1,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+      },
+      {
+        streamIndex: 0,
+        language: '',
+        label: 'Commentary',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+      },
+      {
+        streamIndex: 2,
+        language: 'fr',
+        label: 'French',
+        codec: 'ac3',
+        channels: 6,
+        isDefault: false,
+      },
+    ])
+    for (const track of playback.audioTracks) {
+      expect(track.id).toMatch(/^[0-9a-f-]{36}$/)
+    }
   })
 })
