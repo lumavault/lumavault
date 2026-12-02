@@ -202,4 +202,36 @@ describe('LumaVaultClient against a real gateway', () => {
       signedGateway.stop()
     }
   }, 120_000)
+
+  it('rejects runGarbageCollection by default and runs it when dev tools are enabled', async () => {
+    await expect(client.runGarbageCollection()).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ConnectError && err.code === Code.FailedPrecondition,
+    )
+
+    const devGateway = await startGateway({
+      ...TICKET_ENV,
+      LUMAVAULT_DEV_TOOLS: 'true',
+      LUMAVAULT_GC_INTERVAL: '0',
+    })
+    try {
+      const serviceClient = new LumaVaultClient({
+        baseUrl: devGateway.baseUrl,
+        serviceKey: TICKET_ENV.LUMAVAULT_SERVICE_KEY,
+      })
+      const bytes = patternBytes(55, 1024)
+      const obj = await serviceClient.upload(
+        new File([bytes], 'temp.mp4', { type: 'video/mp4' }),
+        { namespace: Namespace.CINEMA },
+      )
+      await serviceClient.delete(obj.id)
+
+      expect(await serviceClient.runGarbageCollection()).toBe(0)
+      expect(
+        await serviceClient.runGarbageCollection({ gracePeriodMs: 0 }),
+      ).toBe(1)
+    } finally {
+      devGateway.stop()
+    }
+  }, 120_000)
 })
