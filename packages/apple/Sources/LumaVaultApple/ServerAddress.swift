@@ -103,6 +103,12 @@ public enum ServerAddress {
         return URL(string: "\(base)/api/auth/sign-out") ?? apiURL
     }
 
+    // Builds the API health check endpoint URL for a normalized API URL.
+    public static func healthURL(for apiURL: URL) -> URL {
+        let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: "\(base)/healthz") ?? apiURL
+    }
+
     // Builds the Portal pairing URL with pre-filled code and allowlisted app return slug.
     public static func portalPairingURL(portalURL: URL, code: String, appSlug: String) -> URL? {
         let base = portalURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

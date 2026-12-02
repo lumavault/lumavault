@@ -230,6 +230,103 @@ struct LumaVaultSessionTests {
             Issue.record("Expected both coalesced callers to receive the approved session")
         }
     }
+
+    @Test @MainActor func healthMonitorMovesToConnectionErrorAndAutoRecovers() async throws {
+        let saved = StoredSession(
+            apiURL: URL(string: "https://api.example.com")!,
+            portalURL: URL(string: "https://portal.example.com")!,
+            sessionToken: "tok-health"
+        )
+        let store = InMemorySessionStore()
+        let healthCalls = LockedCounter()
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            switch request.url?.path {
+            case "/api/rpc/lumavault.iam.v1.IamService/GetViewer":
+                var res = Lumavault_Iam_V1_GetViewerResponse()
+                res.user.id = "u-1"
+                res.user.name = "Ada"
+                res.user.email = "ada@example.com"
+                res.household.id = "h-1"
+                res.household.name = "Home"
+                res.household.allowance.enabledApps = [.cinema]
+                res.role = .member
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/healthz":
+                let n = healthCalls.increment()
+                // Call 1 fails transiently, call 2 succeeds (no outage).
+                // Calls 3 and 4 both return a Cloudflare 530 HTML page (confirmed outage).
+                // Call 5+ returns 200 ok (auto-recovery).
+                if n == 1 || n == 3 || n == 4 {
+                    return StubResponse(
+                        status: 530,
+                        headers: ["Content-Type": "text/html"],
+                        body: Data("<!DOCTYPE html><html><script>cf</script></html>".utf8)
+                    )
+                }
+                return StubResponse(
+                    status: 200,
+                    headers: ["Content-Type": "application/json"],
+                    body: Data("{\"status\":\"ok\"}".utf8)
+                )
+
+            default:
+                return StubResponse(status: 404)
+            }
+        }
+        defer { stub.cleanup() }
+
+        let suite = "com.lumavault.tests.health.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: store,
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: FakeWebAuthPresenter()
+        )
+        try store.saveSession(saved)
+        await session.bootstrap()
+        guard case .signedIn = session.state else {
+            Issue.record("Expected initial signedIn state")
+            return
+        }
+
+        let monitorTask = Task {
+            await session.monitorServerHealth(
+                interval: .milliseconds(25),
+                retryDelay: .milliseconds(10),
+                timeout: 2.0
+            )
+        }
+        defer { monitorTask.cancel() }
+
+        // Wait for the confirmed outage on calls 3 & 4.
+        var sawConnectionError = false
+        for _ in 0..<40 {
+            if case .connectionError(_, let message) = session.state {
+                #expect(!message.contains("<script"))
+                #expect(message.contains("Could not reach the server"))
+                sawConnectionError = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(sawConnectionError == true)
+
+        // Wait for call 5+ to auto-recover back to .signedIn.
+        var recovered = false
+        for _ in 0..<40 {
+            if case .signedIn = session.state {
+                recovered = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(recovered == true)
+    }
 }
 
 private final class LockedFlag: @unchecked Sendable {

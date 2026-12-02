@@ -346,6 +346,61 @@ public final class LumaVaultSession {
         await loadViewer(for: session)
     }
 
+    // Polls GET /healthz while foregrounded so the app moves to the connectionError screen when
+    // the server goes offline and recovers automatically once it comes back.
+    public func monitorServerHealth(
+        interval: Duration = .seconds(5),
+        retryDelay: Duration = .milliseconds(1500),
+        timeout: TimeInterval = 4.0
+    ) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled, let session = currentSession else {
+                return
+            }
+
+            let status = await AppleHTTP.checkHealth(
+                apiURL: session.apiURL,
+                sessionConfiguration: sessionConfiguration,
+                timeout: timeout
+            )
+            guard !Task.isCancelled else { return }
+
+            switch (state, status) {
+            case (.signedIn(let activeSession, _), .unhealthy):
+                guard activeSession == session else { continue }
+                // Re-verify once before interrupting playback or browsing on a momentary blip.
+                try? await Task.sleep(for: retryDelay)
+                guard !Task.isCancelled else { return }
+                let confirmed = await AppleHTTP.checkHealth(
+                    apiURL: activeSession.apiURL,
+                    sessionConfiguration: sessionConfiguration,
+                    timeout: timeout
+                )
+                guard !Task.isCancelled else { return }
+                if case .unhealthy(let message) = confirmed,
+                   case .signedIn(let stillActive, _) = state,
+                   stillActive == activeSession {
+                    errorMessage = message
+                    state = .connectionError(stillActive, message: message)
+                }
+
+            case (.connectionError(let failedSession, _), .healthy):
+                guard failedSession == session else { continue }
+                await loadViewer(for: failedSession)
+
+            case (.connectionError(let failedSession, let currentMessage), .unhealthy(let message)):
+                if failedSession == session && currentMessage != message {
+                    errorMessage = message
+                    state = .connectionError(failedSession, message: message)
+                }
+
+            default:
+                break
+            }
+        }
+    }
+
     public func signOut() async {
         errorMessage = nil
         webAuthPresenter.cancelActiveSession()
