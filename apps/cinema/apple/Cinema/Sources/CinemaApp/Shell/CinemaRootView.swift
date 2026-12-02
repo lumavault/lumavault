@@ -6,9 +6,16 @@ public struct CinemaRootView: View {
     @Bindable var session: LumaVaultSession
     @State private var router = CinemaRouter()
     @State private var playerCoordinator = CinemaPlayerCoordinator()
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(session: LumaVaultSession) {
         self.session = session
+    }
+
+    private var healthMonitorKey: String {
+        let active = scenePhase == .active ? "active" : "inactive"
+        let host = session.currentSession?.apiURL.absoluteString ?? "none"
+        return "\(active)-\(host)"
     }
 
     public var body: some View {
@@ -58,6 +65,10 @@ public struct CinemaRootView: View {
             if case .loading = session.state {
                 await session.bootstrap()
             }
+        }
+        .task(id: healthMonitorKey) {
+            guard scenePhase == .active, session.currentSession != nil else { return }
+            await session.monitorServerHealth()
         }
     }
 }

@@ -229,6 +229,16 @@ struct ConnectionErrorView: View {
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(CinemaTheme.mutedForeground)
+
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(CinemaTheme.mutedForeground)
+                    Text("Checking server automatically...")
+                        .font(.caption)
+                        .foregroundStyle(CinemaTheme.mutedForeground)
+                }
+                .padding(.top, 6)
             }
         }
         .confirmationDialog(
