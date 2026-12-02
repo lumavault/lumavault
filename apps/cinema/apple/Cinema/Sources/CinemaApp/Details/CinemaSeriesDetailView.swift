@@ -46,73 +46,87 @@ public struct CinemaSeriesDetailView: View {
                 }
 
             case .loaded(let series):
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 24) {
-                        DetailBackdropHeader(
-                            backdropURL: series.heroBackdropURL,
-                            posterURL: series.posterURL,
-                            title: series.title,
-                            meta: series.meta,
-                            isRegularWidth: isRegularWidth
-                        )
+                GeometryReader { proxy in
+                    let safeTop = proxy.safeAreaInsets.top
+                    let safeLeading = proxy.safeAreaInsets.leading
+                    let safeTrailing = proxy.safeAreaInsets.trailing
+                    let fullWidth = proxy.size.width + safeLeading + safeTrailing
+                    let horizontalPadding: CGFloat = isRegularWidth ? 32 : 20
 
-                        VStack(alignment: .leading, spacing: 16) {
-                            if let next = series.nextEpisode {
-                                Button {
-                                    router.play(.episode(id: next.episode.id))
-                                } label: {
-                                    let code = CinemaFormatting.episodeCode(
-                                        season: next.episode.seasonNumber,
-                                        episode: next.episode.episodeNumber
-                                    )
-                                    Label(
-                                        "\(next.isResume ? "Resume" : "Play") \(code)",
-                                        systemImage: "play.fill"
-                                    )
-                                    .frame(maxWidth: isRegularWidth ? nil : .infinity)
-                                }
-                                .buttonStyle(CinemaPrimaryButtonStyle())
-                            }
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 24) {
+                            DetailBackdropHeader(
+                                backdropURL: series.heroBackdropURL,
+                                posterURL: series.posterURL,
+                                title: series.title,
+                                meta: series.meta,
+                                width: fullWidth,
+                                safeTop: safeTop,
+                                safeLeading: safeLeading,
+                                safeTrailing: safeTrailing,
+                                isRegularWidth: isRegularWidth
+                            )
 
-                            if !series.overview.isEmpty {
-                                Text(series.overview)
-                                    .font(.body)
-                                    .foregroundStyle(CinemaTheme.foreground.opacity(0.88))
-                                    .lineSpacing(4)
-                                    .frame(maxWidth: 720, alignment: .leading)
-                            }
-
-                            if let actionError = viewModel.actionError {
-                                Text(actionError)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.red.opacity(0.92))
-                            }
-
-                            if let season = viewModel.activeSeason {
-                                seasonHeader(seasons: series.seasons, activeSeason: season)
-
-                                LazyVStack(spacing: 14) {
-                                    ForEach(season.episodes, id: \.id) { episode in
-                                        EpisodeRowCard(
-                                            episode: episode,
-                                            isRegularWidth: isRegularWidth,
-                                            isUpdatingWatched: viewModel.updatingEpisodeIDs.contains(episode.id),
-                                            onPlay: { router.play(.episode(id: episode.id)) },
-                                            onToggleWatched: {
-                                                Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
-                                            }
+                            VStack(alignment: .leading, spacing: 16) {
+                                if let next = series.nextEpisode {
+                                    Button {
+                                        router.play(.episode(id: next.episode.id))
+                                    } label: {
+                                        let code = CinemaFormatting.episodeCode(
+                                            season: next.episode.seasonNumber,
+                                            episode: next.episode.episodeNumber
                                         )
+                                        Label(
+                                            "\(next.isResume ? "Resume" : "Play") \(code)",
+                                            systemImage: "play.fill"
+                                        )
+                                        .frame(maxWidth: isRegularWidth ? nil : .infinity)
+                                    }
+                                    .buttonStyle(CinemaPrimaryButtonStyle())
+                                }
+
+                                if !series.overview.isEmpty {
+                                    Text(series.overview)
+                                        .font(.body)
+                                        .foregroundStyle(CinemaTheme.foreground.opacity(0.88))
+                                        .lineSpacing(4)
+                                        .frame(maxWidth: 720, alignment: .leading)
+                                }
+
+                                if let actionError = viewModel.actionError {
+                                    Text(actionError)
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.red.opacity(0.92))
+                                }
+
+                                if let season = viewModel.activeSeason {
+                                    seasonHeader(seasons: series.seasons, activeSeason: season)
+
+                                    LazyVStack(spacing: 14) {
+                                        ForEach(season.episodes, id: \.id) { episode in
+                                            EpisodeRowCard(
+                                                episode: episode,
+                                                isRegularWidth: isRegularWidth,
+                                                isUpdatingWatched: viewModel.updatingEpisodeIDs.contains(episode.id),
+                                                onPlay: { router.play(.episode(id: episode.id)) },
+                                                onToggleWatched: {
+                                                    Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
+                            .padding(.leading, safeLeading + horizontalPadding)
+                            .padding(.trailing, safeTrailing + horizontalPadding)
+                            .padding(.bottom, 40)
                         }
-                        .padding(.horizontal, isRegularWidth ? 32 : 20)
-                        .padding(.bottom, 40)
+                        .frame(width: fullWidth, alignment: .leading)
                     }
-                }
-                .ignoresSafeArea(edges: .top)
-                .refreshable {
-                    await viewModel.refresh()
+                    .ignoresSafeArea(edges: [.top, .horizontal])
+                    .refreshable {
+                        await viewModel.refresh()
+                    }
                 }
             }
         }

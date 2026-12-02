@@ -45,70 +45,84 @@ public struct CinemaMovieDetailView: View {
                 }
 
             case .loaded(let movie):
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 24) {
-                        DetailBackdropHeader(
-                            backdropURL: movie.heroBackdropURL,
-                            posterURL: movie.posterURL,
-                            title: movie.title,
-                            meta: movie.meta,
-                            isRegularWidth: isRegularWidth
-                        )
+                GeometryReader { proxy in
+                    let safeTop = proxy.safeAreaInsets.top
+                    let safeLeading = proxy.safeAreaInsets.leading
+                    let safeTrailing = proxy.safeAreaInsets.trailing
+                    let fullWidth = proxy.size.width + safeLeading + safeTrailing
+                    let horizontalPadding: CGFloat = isRegularWidth ? 32 : 20
 
-                        VStack(alignment: .leading, spacing: 16) {
-                            if movie.isResumable {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    WatchProgressBar(fraction: movie.progressFraction)
-                                    if let progress = movie.progress {
-                                        Text("Resume at \(CinemaFormatting.timestamp(milliseconds: progress.positionMs))")
-                                            .font(.caption)
-                                            .foregroundStyle(CinemaTheme.mutedForeground)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 24) {
+                            DetailBackdropHeader(
+                                backdropURL: movie.heroBackdropURL,
+                                posterURL: movie.posterURL,
+                                title: movie.title,
+                                meta: movie.meta,
+                                width: fullWidth,
+                                safeTop: safeTop,
+                                safeLeading: safeLeading,
+                                safeTrailing: safeTrailing,
+                                isRegularWidth: isRegularWidth
+                            )
+
+                            VStack(alignment: .leading, spacing: 16) {
+                                if movie.isResumable {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        WatchProgressBar(fraction: movie.progressFraction)
+                                        if let progress = movie.progress {
+                                            Text("Resume at \(CinemaFormatting.timestamp(milliseconds: progress.positionMs))")
+                                                .font(.caption)
+                                                .foregroundStyle(CinemaTheme.mutedForeground)
+                                        }
                                     }
                                 }
-                            }
 
-                            HStack(spacing: 12) {
-                                Button {
-                                    router.play(.movie(id: movie.id))
-                                } label: {
-                                    Label(movie.isResumable ? "Resume" : "Play", systemImage: "play.fill")
-                                        .frame(maxWidth: isRegularWidth ? nil : .infinity)
+                                HStack(spacing: 12) {
+                                    Button {
+                                        router.play(.movie(id: movie.id))
+                                    } label: {
+                                        Label(movie.isResumable ? "Resume" : "Play", systemImage: "play.fill")
+                                            .frame(maxWidth: isRegularWidth ? nil : .infinity)
+                                    }
+                                    .buttonStyle(CinemaPrimaryButtonStyle())
+
+                                    Button {
+                                        Task { await viewModel.toggleWatched() }
+                                    } label: {
+                                        Label(
+                                            movie.isWatched ? "Watched" : "Mark Watched",
+                                            systemImage: movie.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
+                                        )
+                                    }
+                                    .buttonStyle(CinemaSecondaryButtonStyle())
+                                    .disabled(viewModel.isUpdatingWatched)
                                 }
-                                .buttonStyle(CinemaPrimaryButtonStyle())
 
-                                Button {
-                                    Task { await viewModel.toggleWatched() }
-                                } label: {
-                                    Label(
-                                        movie.isWatched ? "Watched" : "Mark Watched",
-                                        systemImage: movie.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
-                                    )
+                                if let actionError = viewModel.actionError {
+                                    Text(actionError)
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.red.opacity(0.92))
                                 }
-                                .buttonStyle(CinemaSecondaryButtonStyle())
-                                .disabled(viewModel.isUpdatingWatched)
-                            }
 
-                            if let actionError = viewModel.actionError {
-                                Text(actionError)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.red.opacity(0.92))
+                                if !movie.overview.isEmpty {
+                                    Text(movie.overview)
+                                        .font(.body)
+                                        .foregroundStyle(CinemaTheme.foreground.opacity(0.88))
+                                        .lineSpacing(4)
+                                        .frame(maxWidth: 720, alignment: .leading)
+                                }
                             }
-
-                            if !movie.overview.isEmpty {
-                                Text(movie.overview)
-                                    .font(.body)
-                                    .foregroundStyle(CinemaTheme.foreground.opacity(0.88))
-                                    .lineSpacing(4)
-                                    .frame(maxWidth: 720, alignment: .leading)
-                            }
+                            .padding(.leading, safeLeading + horizontalPadding)
+                            .padding(.trailing, safeTrailing + horizontalPadding)
+                            .padding(.bottom, 40)
                         }
-                        .padding(.horizontal, isRegularWidth ? 32 : 20)
-                        .padding(.bottom, 40)
+                        .frame(width: fullWidth, alignment: .leading)
                     }
-                }
-                .ignoresSafeArea(edges: .top)
-                .refreshable {
-                    await viewModel.refresh()
+                    .ignoresSafeArea(edges: [.top, .horizontal])
+                    .refreshable {
+                        await viewModel.refresh()
+                    }
                 }
             }
         }
@@ -134,10 +148,18 @@ struct DetailBackdropHeader: View {
     let posterURL: String
     let title: String
     let meta: [String]
+    let width: CGFloat
+    let safeTop: CGFloat
+    let safeLeading: CGFloat
+    let safeTrailing: CGFloat
     let isRegularWidth: Bool
 
     private var headerHeight: CGFloat {
-        isRegularWidth ? 420 : 340
+        (isRegularWidth ? 360 : 280) + safeTop
+    }
+
+    private var horizontalPadding: CGFloat {
+        isRegularWidth ? 32 : 20
     }
 
     var body: some View {
@@ -147,15 +169,14 @@ struct DetailBackdropHeader: View {
                 title: title,
                 decorative: true
             )
-            .frame(maxWidth: .infinity)
-            .frame(height: headerHeight)
-            .clipped()
+            .frame(width: width, height: headerHeight)
 
             LinearGradient(
-                colors: [
-                    CinemaTheme.background.opacity(0.2),
-                    CinemaTheme.background.opacity(0.65),
-                    CinemaTheme.background,
+                stops: [
+                    .init(color: CinemaTheme.background.opacity(0.6), location: 0),
+                    .init(color: .clear, location: 0.34),
+                    .init(color: CinemaTheme.background.opacity(0.55), location: 0.65),
+                    .init(color: CinemaTheme.background, location: 1),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -187,9 +208,14 @@ struct DetailBackdropHeader: View {
                     }
                 }
             }
-            .padding(.horizontal, isRegularWidth ? 32 : 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, safeTop + 20)
+            .padding(.leading, safeLeading + horizontalPadding)
+            .padding(.trailing, safeTrailing + horizontalPadding)
             .padding(.bottom, 12)
         }
+        .frame(width: width, height: headerHeight)
+        .clipped()
     }
 }
 
