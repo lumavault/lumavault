@@ -1,0 +1,354 @@
+import Connect
+import Foundation
+import LumaVaultApple
+import LumaVaultSDK
+import Observation
+
+public enum PlayerFailureKind: Equatable, Sendable {
+    case noPlayableSource
+    case unsupportedFormat
+    case network(String)
+}
+
+public struct ActivePlaybackStream: Equatable, Sendable {
+    public let generation: Int
+    public let target: PlaybackTarget
+    public let url: URL
+    public let mimeType: String
+    public let expiresAt: Date?
+    public let title: String
+    public let subtitle: String?
+    public let artworkURL: String
+    public let nextEpisode: Lumavault_Cinema_V1_Episode?
+
+    public func isExpired(now: Date) -> Bool {
+        guard let expiresAt else {
+            return true
+        }
+        return expiresAt <= now
+    }
+}
+
+public struct NextEpisodePromptState: Equatable, Sendable {
+    public let episode: Lumavault_Cinema_V1_Episode
+    public var secondsRemaining: Int
+}
+
+public enum PlaybackSessionState: Equatable, Sendable {
+    case loading
+    case ready(ActivePlaybackStream)
+    case recovering(ActivePlaybackStream)
+    case failed(PlayerFailureKind)
+}
+
+@Observable
+@MainActor
+public final class CinemaPlayerSessionModel {
+    public static let progressReportIntervalMs: UInt64 = 10_000
+    public static let nextEpisodePromptWindowMs: UInt64 = 30_000
+    public static let nextEpisodeCountdownSeconds = 10
+
+    public private(set) var target: PlaybackTarget
+    public private(set) var state: PlaybackSessionState = .loading
+    public private(set) var nextEpisodePrompt: NextEpisodePromptState?
+    public private(set) var isItemReady = false
+    public private(set) var pendingSeekMs: UInt64 = 0
+    public private(set) var lastKnownPositionMs: UInt64 = 0
+    public private(set) var lastKnownDurationMs: UInt64 = 0
+
+    private let client: any CinemaLibraryClient
+    private let capabilitiesProvider: @Sendable () -> Lumavault_Cinema_V1_PlaybackCapabilities
+    private let clock: @Sendable () -> Date
+    private var streamGeneration = 0
+    private var hasRefreshedCurrentExpiry = false
+    private var lastPeriodicReportAt: Date?
+    private var dismissedNextPrompt = false
+    private var lastReportedKey: (PlaybackTarget, UInt64, UInt64)?
+
+    public init(
+        target: PlaybackTarget,
+        client: any CinemaLibraryClient,
+        capabilitiesProvider: @escaping @Sendable () -> Lumavault_Cinema_V1_PlaybackCapabilities = {
+            ApplePlaybackCapabilities.current()
+        },
+        clock: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.target = target
+        self.client = client
+        self.capabilitiesProvider = capabilitiesProvider
+        self.clock = clock
+    }
+
+    public var currentStream: ActivePlaybackStream? {
+        switch state {
+        case .ready(let stream), .recovering(let stream):
+            return stream
+        case .loading, .failed:
+            return nil
+        }
+    }
+
+    public func load() async {
+        isItemReady = false
+        nextEpisodePrompt = nil
+        dismissedNextPrompt = false
+        hasRefreshedCurrentExpiry = false
+        lastPeriodicReportAt = nil
+        state = .loading
+
+        await fetchPlayback(overrideStartPositionMs: nil)
+    }
+
+    public func retry() async {
+        let resumeMs = lastKnownPositionMs > 0 ? lastKnownPositionMs : nil
+        isItemReady = false
+        state = .loading
+        await fetchPlayback(overrideStartPositionMs: resumeMs)
+    }
+
+    // Called once AVPlayerItem reaches .readyToPlay. Returns the seek target in milliseconds
+    // to apply before playback reports any progress.
+    public func prepareInitialSeekOnReady(durationMs: UInt64) -> UInt64 {
+        if durationMs > 0 {
+            lastKnownDurationMs = durationMs
+        }
+        return pendingSeekMs
+    }
+
+    // Marks the player ready only after the initial or recovery seek has completed so an unready
+    // load can never overwrite saved progress with zero.
+    public func markReadyAfterSeek(positionMs: UInt64, durationMs: UInt64) {
+        isItemReady = true
+        hasRefreshedCurrentExpiry = false
+        lastKnownPositionMs = positionMs
+        if durationMs > 0 {
+            lastKnownDurationMs = durationMs
+        }
+        lastPeriodicReportAt = clock()
+    }
+
+    // Captures live playback time, manages the Next Episode prompt, and sends periodic progress
+    // every 10 seconds while playing.
+    public func handleTimeTick(positionMs: UInt64, durationMs: UInt64, isPlaying: Bool) async {
+        guard isItemReady else { return }
+
+        lastKnownPositionMs = positionMs
+        if durationMs > 0 {
+            lastKnownDurationMs = durationMs
+        }
+
+        updateNextEpisodePromptVisibility(positionMs: positionMs, durationMs: lastKnownDurationMs)
+
+        guard isPlaying else { return }
+        let now = clock()
+        let elapsedMs: UInt64
+        if let last = lastPeriodicReportAt {
+            elapsedMs = UInt64(max(0, now.timeIntervalSince(last) * 1000))
+        } else {
+            elapsedMs = Self.progressReportIntervalMs
+        }
+
+        if elapsedMs >= Self.progressReportIntervalMs {
+            lastPeriodicReportAt = now
+            await flushProgress()
+        }
+    }
+
+    public func tickNextEpisodeCountdown() async -> Bool {
+        guard var prompt = nextEpisodePrompt else { return false }
+        if prompt.secondsRemaining <= 1 {
+            await playNextEpisode()
+            return true
+        }
+        prompt.secondsRemaining -= 1
+        nextEpisodePrompt = prompt
+        return false
+    }
+
+    public func dismissNextEpisodePrompt() {
+        dismissedNextPrompt = true
+        nextEpisodePrompt = nil
+    }
+
+    public func handlePause() async {
+        await flushProgress()
+    }
+
+    public func handleEnterBackground() async {
+        await flushProgress()
+    }
+
+    public func handleDidPlayToEndTime() async {
+        if isItemReady && lastKnownDurationMs > 0 {
+            lastKnownPositionMs = lastKnownDurationMs
+        }
+        await flushProgress()
+        if let next = currentStream?.nextEpisode, !dismissedNextPrompt {
+            nextEpisodePrompt = NextEpisodePromptState(episode: next, secondsRemaining: 1)
+        }
+    }
+
+    public func handleDismiss() async {
+        await flushProgress()
+    }
+
+    // Handles both AVPlayerItem.status == .failed and AVPlayerItemFailedToPlayToEndTime.
+    // Refreshes the stream URL once per expiry while preserving the current playback position.
+    public func handlePlaybackFailure(isUnsupportedDecode: Bool) async {
+        if let stream = currentStream,
+           !hasRefreshedCurrentExpiry,
+           stream.isExpired(now: clock()) {
+            hasRefreshedCurrentExpiry = true
+            isItemReady = false
+            let preservedPosition = lastKnownPositionMs > 0 ? lastKnownPositionMs : pendingSeekMs
+            state = .recovering(stream)
+            await fetchPlayback(overrideStartPositionMs: preservedPosition)
+            return
+        }
+
+        isItemReady = false
+        if isUnsupportedDecode {
+            state = .failed(.unsupportedFormat)
+        } else {
+            state = .failed(.network("Something went wrong playing this title."))
+        }
+    }
+
+    // Flushes final progress for the ending episode before resetting the ready guard and switching
+    // to next_episode so the previous episode's timestamp can never be reported against the next one.
+    public func playNextEpisode() async {
+        guard let next = currentStream?.nextEpisode else { return }
+
+        await flushProgress()
+
+        isItemReady = false
+        nextEpisodePrompt = nil
+        dismissedNextPrompt = false
+        hasRefreshedCurrentExpiry = false
+        pendingSeekMs = 0
+        lastKnownPositionMs = 0
+        lastKnownDurationMs = 0
+        lastPeriodicReportAt = nil
+        target = .episode(id: next.id)
+        state = .loading
+
+        await fetchPlayback(overrideStartPositionMs: nil)
+    }
+
+    public func flushProgress() async {
+        guard isItemReady, lastKnownDurationMs > 0 else { return }
+
+        let reportTarget = target
+        let position = min(lastKnownPositionMs, lastKnownDurationMs)
+        let duration = lastKnownDurationMs
+
+        if let last = lastReportedKey,
+           last.0 == reportTarget,
+           last.1 == position,
+           last.2 == duration {
+            return
+        }
+        lastReportedKey = (reportTarget, position, duration)
+
+        _ = try? await client.reportProgress(
+            target: reportTarget,
+            positionMs: position,
+            durationMs: duration
+        )
+    }
+
+    private func fetchPlayback(overrideStartPositionMs: UInt64?) async {
+        let activeTarget = target
+        do {
+            let response = try await client.getPlayback(
+                target: activeTarget,
+                capabilities: capabilitiesProvider()
+            )
+            guard let source = response.sources.first,
+                  let url = URL(string: source.url) else {
+                state = .failed(.noPlayableSource)
+                return
+            }
+
+            let startMs = overrideStartPositionMs ?? response.resumePositionMs
+            pendingSeekMs = startMs
+            lastKnownPositionMs = startMs
+            lastKnownDurationMs = response.durationMs
+            streamGeneration += 1
+
+            let metadata = Self.extractMetadata(from: response)
+            let stream = ActivePlaybackStream(
+                generation: streamGeneration,
+                target: activeTarget,
+                url: url,
+                mimeType: source.mimeType,
+                expiresAt: source.hasExpiresAt ? source.expiresAt.date : nil,
+                title: metadata.title,
+                subtitle: metadata.subtitle,
+                artworkURL: metadata.artworkURL,
+                nextEpisode: response.hasNextEpisode ? response.nextEpisode : nil
+            )
+            state = .ready(stream)
+        } catch let error as ConnectError {
+            if Self.isNoPlayableSourceError(error) {
+                state = .failed(.noPlayableSource)
+            } else {
+                state = .failed(
+                    .network(UserFacingError.message(for: error, fallback: "Could not start playback."))
+                )
+            }
+        } catch {
+            state = .failed(
+                .network(UserFacingError.message(for: error, fallback: "Could not start playback."))
+            )
+        }
+    }
+
+    private func updateNextEpisodePromptVisibility(positionMs: UInt64, durationMs: UInt64) {
+        guard !dismissedNextPrompt,
+              let next = currentStream?.nextEpisode,
+              durationMs > 0 else {
+            return
+        }
+        let remainingMs = durationMs > positionMs ? (durationMs - positionMs) : 0
+        if remainingMs <= Self.nextEpisodePromptWindowMs {
+            if nextEpisodePrompt == nil {
+                nextEpisodePrompt = NextEpisodePromptState(
+                    episode: next,
+                    secondsRemaining: Self.nextEpisodeCountdownSeconds
+                )
+            }
+        } else if nextEpisodePrompt != nil {
+            nextEpisodePrompt = nil
+        }
+    }
+
+    private static func isNoPlayableSourceError(_ error: ConnectError) -> Bool {
+        guard error.code == .failedPrecondition else { return false }
+        let details: [Lumavault_Cinema_V1_NoPlayableSourceError] = error.unpackedDetails()
+        if !details.isEmpty {
+            return true
+        }
+        return error.message?.localizedCaseInsensitiveContains("playable") == true
+    }
+
+    private static func extractMetadata(
+        from response: Lumavault_Cinema_V1_GetPlaybackResponse
+    ) -> (title: String, subtitle: String?, artworkURL: String) {
+        if response.hasMovie {
+            let art = response.movie.posterURL.isEmpty ? response.movie.backdropURL : response.movie.posterURL
+            return (response.movie.title, nil, art)
+        }
+        if response.hasSeries && response.hasEpisode {
+            let code = CinemaFormatting.episodeCode(
+                season: response.episode.seasonNumber,
+                episode: response.episode.episodeNumber
+            )
+            let detail = response.episode.title.isEmpty ? code : "\(code) • \(response.episode.title)"
+            let art = [response.episode.stillURL, response.series.posterURL, response.series.backdropURL]
+                .first { !$0.isEmpty } ?? ""
+            return (response.series.title, detail, art)
+        }
+        return ("Cinema", nil, "")
+    }
+}

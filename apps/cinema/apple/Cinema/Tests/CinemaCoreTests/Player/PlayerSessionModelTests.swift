@@ -1,0 +1,312 @@
+import CinemaCore
+import Connect
+import Foundation
+import LumaVaultSDK
+import SwiftProtobuf
+import Testing
+
+@Suite
+struct PlayerSessionModelTests {
+    @Test func capabilitiesIncludeExpectedAppleCodecsAndOptionalAV1() {
+        let withoutAV1 = ApplePlaybackCapabilities.current(hardwareAV1Supported: false)
+        #expect(withoutAV1.videoCodecs == ["h264", "hevc"])
+        #expect(withoutAV1.audioCodecs == ["aac", "ac3", "eac3", "flac"])
+        #expect(withoutAV1.containers == ["mp4", "mov", "hls"])
+        #expect(withoutAV1.maxHeight == 0)
+
+        let withAV1 = ApplePlaybackCapabilities.current(hardwareAV1Supported: true)
+        #expect(withAV1.videoCodecs == ["h264", "hevc", "av1"])
+    }
+
+    @Test @MainActor func gatesSeekOnReadyToPlayAndReportsProgressSafely() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m1?token=t1",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 45_000,
+                durationMs: 300_000,
+                movieTitle: "Arrival"
+            )
+        )
+
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            clock: { clock.now }
+        )
+        await model.load()
+
+        // Progress ticks before .readyToPlay + seek completion must never overwrite saved progress.
+        await model.handleTimeTick(positionMs: 0, durationMs: 300_000, isPlaying: true)
+        await model.handlePause()
+        #expect(client.progressReports().isEmpty)
+
+        // Initial seek target is returned once .readyToPlay fires.
+        #expect(model.prepareInitialSeekOnReady(durationMs: 300_000) == 45_000)
+        model.markReadyAfterSeek(positionMs: 45_000, durationMs: 300_000)
+
+        // Before 10s elapsed, periodic tick does not report yet.
+        clock.advance(by: 5)
+        await model.handleTimeTick(positionMs: 50_000, durationMs: 300_000, isPlaying: true)
+        #expect(client.progressReports().isEmpty)
+
+        // At 10s elapsed, periodic tick reports progress.
+        clock.advance(by: 5)
+        await model.handleTimeTick(positionMs: 55_000, durationMs: 300_000, isPlaying: true)
+        #expect(client.progressReports() == [RecordedProgress(target: .movie(id: "m-1"), positionMs: 55_000, durationMs: 300_000)])
+
+        // Pause and dismiss flush latest progress cleanly.
+        await model.handleTimeTick(positionMs: 60_000, durationMs: 300_000, isPlaying: false)
+        await model.handlePause()
+        #expect(client.progressReports().last == RecordedProgress(target: .movie(id: "m-1"), positionMs: 60_000, durationMs: 300_000))
+    }
+
+    @Test @MainActor func refreshesExpiredStreamLinkAndPreservesPosition() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 10_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m1?token=expired-1",
+                expiresAt: clock.now.addingTimeInterval(60),
+                resumePositionMs: 12_000,
+                durationMs: 600_000,
+                movieTitle: "Dune"
+            )
+        )
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m1?token=fresh-2",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 0,
+                durationMs: 600_000,
+                movieTitle: "Dune"
+            )
+        )
+
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            clock: { clock.now }
+        )
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 12_000, durationMs: 600_000)
+        await model.handleTimeTick(positionMs: 180_000, durationMs: 600_000, isPlaying: true)
+
+        // Advance clock past expires_at and simulate AVPlayer failure (HTTP 401).
+        clock.advance(by: 120)
+        await model.handlePlaybackFailure(isUnsupportedDecode: false)
+
+        guard case .ready(let refreshed) = model.state else {
+            Issue.record("Expected refreshed playback state")
+            return
+        }
+        #expect(refreshed.url.absoluteString == "https://storage.example.com/v1/stream/m1?token=fresh-2")
+        #expect(model.isItemReady == false)
+        #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 180_000)
+    }
+
+    @Test @MainActor func nextEpisodePromptFlushesEndingEpisodeBeforeSwappingTarget() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 20_000))
+        let client = FakePlayerCinemaClient()
+
+        var nextEp = Lumavault_Cinema_V1_Episode()
+        nextEp.id = "ep-2"
+        nextEp.seasonNumber = 1
+        nextEp.episodeNumber = 2
+        nextEp.title = "Episode Two"
+
+        var ep1Response = makePlaybackResponse(
+            url: "https://storage.example.com/v1/stream/ep1?token=t1",
+            expiresAt: clock.now.addingTimeInterval(3600),
+            resumePositionMs: 0,
+            durationMs: 100_000,
+            movieTitle: nil
+        )
+        ep1Response.series.title = "Severance"
+        ep1Response.episode.id = "ep-1"
+        ep1Response.episode.seasonNumber = 1
+        ep1Response.episode.episodeNumber = 1
+        ep1Response.episode.title = "Good News About Hell"
+        ep1Response.nextEpisode = nextEp
+
+        var ep2Response = makePlaybackResponse(
+            url: "https://storage.example.com/v1/stream/ep2?token=t2",
+            expiresAt: clock.now.addingTimeInterval(3600),
+            resumePositionMs: 0,
+            durationMs: 120_000,
+            movieTitle: nil
+        )
+        ep2Response.series.title = "Severance"
+        ep2Response.episode = nextEp
+
+        client.enqueuePlayback(ep1Response)
+        client.enqueuePlayback(ep2Response)
+
+        let model = CinemaPlayerSessionModel(
+            target: .episode(id: "ep-1"),
+            client: client,
+            clock: { clock.now }
+        )
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 100_000)
+
+        // Inside final 30 seconds shows Next Episode prompt at 10s countdown.
+        await model.handleTimeTick(positionMs: 75_000, durationMs: 100_000, isPlaying: true)
+        #expect(model.nextEpisodePrompt?.episode.id == "ep-2")
+        #expect(model.nextEpisodePrompt?.secondsRemaining == 10)
+
+        // Advance time near end and trigger Play Next; ep-1 progress must flush before target becomes ep-2.
+        await model.handleTimeTick(positionMs: 96_000, durationMs: 100_000, isPlaying: true)
+        await model.playNextEpisode()
+
+        #expect(model.target == .episode(id: "ep-2"))
+        #expect(model.isItemReady == false)
+        #expect(model.nextEpisodePrompt == nil)
+        #expect(client.progressReports().last == RecordedProgress(target: .episode(id: "ep-1"), positionMs: 96_000, durationMs: 100_000))
+    }
+
+    @Test @MainActor func mapsNoPlayableSourceAndUnsupportedDecodeErrors() async {
+        let client = FakePlayerCinemaClient()
+        var detail = Lumavault_Cinema_V1_NoPlayableSourceError()
+        detail.target.movieID = "m-missing"
+        client.enqueueError(
+            ConnectError(
+                code: .failedPrecondition,
+                message: "no playable source",
+                details: [ConnectError.Detail(type: Lumavault_Cinema_V1_NoPlayableSourceError.protoMessageName, payload: try? detail.serializedData())]
+            )
+        )
+
+        let model = CinemaPlayerSessionModel(target: .movie(id: "m-missing"), client: client)
+        await model.load()
+        #expect(model.state == .failed(.noPlayableSource))
+
+        // Unsupported decode failures map to .unsupportedFormat without retrying.
+        let decodeClient = FakePlayerCinemaClient()
+        decodeClient.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m2?token=t1",
+                expiresAt: Date().addingTimeInterval(3600),
+                resumePositionMs: 0,
+                durationMs: 120_000,
+                movieTitle: "Decode Test"
+            )
+        )
+        let decodeModel = CinemaPlayerSessionModel(target: .movie(id: "m-2"), client: decodeClient)
+        await decodeModel.load()
+        await decodeModel.handlePlaybackFailure(isUnsupportedDecode: true)
+        #expect(decodeModel.state == .failed(.unsupportedFormat))
+    }
+
+    private func makePlaybackResponse(
+        url: String,
+        expiresAt: Date,
+        resumePositionMs: UInt64,
+        durationMs: UInt64,
+        movieTitle: String?
+    ) -> Lumavault_Cinema_V1_GetPlaybackResponse {
+        var source = Lumavault_Cinema_V1_PlaybackSource()
+        source.url = url
+        source.mimeType = "video/mp4"
+        source.expiresAt = Google_Protobuf_Timestamp(date: expiresAt)
+
+        var response = Lumavault_Cinema_V1_GetPlaybackResponse()
+        response.sources = [source]
+        response.resumePositionMs = resumePositionMs
+        response.durationMs = durationMs
+        if let movieTitle {
+            response.movie.id = "m-1"
+            response.movie.title = movieTitle
+        }
+        return response
+    }
+}
+
+private struct RecordedProgress: Equatable, Sendable {
+    let target: PlaybackTarget
+    let positionMs: UInt64
+    let durationMs: UInt64
+}
+
+private final class MutableClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ date: Date) { self.current = date }
+
+    var now: Date {
+        lock.withLock { current }
+    }
+
+    func advance(by seconds: TimeInterval) {
+        lock.withLock { current = current.addingTimeInterval(seconds) }
+    }
+}
+
+private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var playbackQueue: [Result<Lumavault_Cinema_V1_GetPlaybackResponse, Error>] = []
+    private var reports: [RecordedProgress] = []
+
+    func enqueuePlayback(_ response: Lumavault_Cinema_V1_GetPlaybackResponse) {
+        lock.withLock { playbackQueue.append(.success(response)) }
+    }
+
+    func enqueueError(_ error: Error) {
+        lock.withLock { playbackQueue.append(.failure(error)) }
+    }
+
+    func progressReports() -> [RecordedProgress] {
+        lock.withLock { reports }
+    }
+
+    func getHome() async throws -> Lumavault_Cinema_V1_GetHomeResponse {
+        Lumavault_Cinema_V1_GetHomeResponse()
+    }
+
+    func listMovies(query: String, pageSize: Int32, pageToken: String) async throws -> Lumavault_Cinema_V1_ListMoviesResponse {
+        Lumavault_Cinema_V1_ListMoviesResponse()
+    }
+
+    func listSeries(query: String, pageSize: Int32, pageToken: String) async throws -> Lumavault_Cinema_V1_ListSeriesResponse {
+        Lumavault_Cinema_V1_ListSeriesResponse()
+    }
+
+    func getMovie(movieID: String) async throws -> Lumavault_Cinema_V1_GetMovieResponse {
+        Lumavault_Cinema_V1_GetMovieResponse()
+    }
+
+    func getSeries(seriesID: String) async throws -> Lumavault_Cinema_V1_GetSeriesResponse {
+        Lumavault_Cinema_V1_GetSeriesResponse()
+    }
+
+    func getPlayback(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse {
+        let next: Result<Lumavault_Cinema_V1_GetPlaybackResponse, Error> = lock.withLock {
+            playbackQueue.isEmpty ? .success(Lumavault_Cinema_V1_GetPlaybackResponse()) : playbackQueue.removeFirst()
+        }
+        return try next.get()
+    }
+
+    func reportProgress(
+        target: PlaybackTarget,
+        positionMs: UInt64,
+        durationMs: UInt64
+    ) async throws -> Lumavault_Cinema_V1_ReportProgressResponse {
+        lock.withLock {
+            reports.append(RecordedProgress(target: target, positionMs: positionMs, durationMs: durationMs))
+        }
+        return Lumavault_Cinema_V1_ReportProgressResponse()
+    }
+
+    func setWatched(
+        target: PlaybackTarget,
+        watched: Bool
+    ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
+        Lumavault_Cinema_V1_SetWatchedResponse()
+    }
+}
