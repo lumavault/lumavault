@@ -76,17 +76,47 @@ describe('Account route (/account)', () => {
     })
   })
 
-  it('hides the password form for passwordless accounts', async () => {
+  it('lets passwordless accounts create a password and switches to the change-password form', async () => {
+    const accounts: { id: string; providerId: string }[] = []
+    const setPassword = vi.fn(() => {
+      accounts.push({ id: 'acc-1', providerId: 'credential' })
+      return {}
+    })
     const authClient = createFakeAuthClient({
-      listAccounts: vi.fn(async () => ({ data: [] })),
+      listAccounts: vi.fn(async () => ({ data: [...accounts] })),
     })
 
-    renderPortal({ initialPath: '/account', authClient })
+    renderPortal({
+      initialPath: '/account',
+      authClient,
+      iamHandlers: { setPassword },
+    })
 
     expect(
-      await screen.findByText(/does not have a password set/i),
+      await screen.findByText(/Set a password so you can also sign in/i),
     ).toBeInTheDocument()
     expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
+
+    fireEvent.change(
+      screen.getByLabelText('New password', { selector: 'input' }),
+      { target: { value: 'initial-secure-password' } },
+    )
+    fireEvent.change(
+      screen.getByLabelText('Confirm new password', { selector: 'input' }),
+      { target: { value: 'initial-secure-password' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Create password' }))
+
+    await waitFor(() => {
+      expect(setPassword).toHaveBeenCalledWith(
+        expect.objectContaining({ newPassword: 'initial-secure-password' }),
+        expect.anything(),
+      )
+    })
+
+    expect(
+      await screen.findByLabelText('Current password'),
+    ).toBeInTheDocument()
   })
 
   it('requires a passkey name before starting registration', async () => {

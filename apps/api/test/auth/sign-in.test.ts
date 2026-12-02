@@ -1,3 +1,5 @@
+import { allowSignUp } from '#/auth/sign-up-gate.js'
+import { module as viewerModule } from '#/routers/iam/viewer.js'
 import { createApp } from '#/server/app.js'
 import { requestContext } from '#/server/context.js'
 import type { ModuleContext } from '#/server/modules.js'
@@ -61,7 +63,7 @@ beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
   ctx = createTestContext(database, { email })
-  app = createApp(ctx, [])
+  app = createApp(ctx, [viewerModule])
   await signUp(ctx, 'ada@example.com')
 })
 
@@ -218,5 +220,47 @@ describe('password reset', () => {
       password: newPassword,
     })
     expect(newSignIn.status).toBe(200)
+  })
+})
+
+describe('set password', () => {
+  it('sets an initial password for a magic-link user and rejects a second attempt', async () => {
+    email.sent.length = 0
+    const magicReq = await post('/api/auth/sign-in/magic-link', {
+      email: 'hedy@example.com',
+      callbackURL: `${PORTAL}/`,
+    })
+    expect(magicReq.status).toBe(200)
+    const link = new URL(email.sent[0]!.url)
+    const verify = await allowSignUp(async () =>
+      await app.request(link.pathname + link.search, {
+        headers: { origin: PORTAL },
+      }),
+    )
+    expect(verify.status).toBe(302)
+    const cookie = cookieFrom(verify)
+
+    const setRes = await post(
+      '/api/rpc/lumavault.iam.v1.IamService/SetPassword',
+      { newPassword: PASSWORD },
+      { cookie },
+    )
+    expect(setRes.status).toBe(200)
+
+    const signIn = await post('/api/auth/sign-in/email', {
+      email: 'hedy@example.com',
+      password: PASSWORD,
+    })
+    expect(signIn.status).toBe(200)
+
+    const secondSet = await post(
+      '/api/rpc/lumavault.iam.v1.IamService/SetPassword',
+      { newPassword: 'another horse battery' },
+      { cookie },
+    )
+    expect(secondSet.status).toBe(400)
+    expect(await secondSet.json()).toMatchObject({
+      code: 'failed_precondition',
+    })
   })
 })

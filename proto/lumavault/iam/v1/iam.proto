@@ -28,6 +28,9 @@ service IamService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Sets an initial password for a signed-in user who does not already have one.
+  rpc SetPassword(SetPasswordRequest) returns (SetPasswordResponse);
+
   // Super-Admin controls.
 
   // Creates a single-use household creation invite for one email address with a preset
@@ -442,3 +445,9 @@ message CancelUploadRequest {
 }
 
 message CancelUploadResponse {}
+
+message SetPasswordRequest {
+  string new_password = 1;
+}
+
+message SetPasswordResponse {}
