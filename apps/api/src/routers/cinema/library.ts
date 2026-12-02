@@ -15,6 +15,7 @@ import { replaceAudioTracks } from '#/data/cinema/audio/update-audio-tracks.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import {
+  getMediaFileByHlsVideoObjectId,
   getMediaFileById,
   getMediaFileByObjectId,
   getMediaFilePage,
@@ -22,6 +23,7 @@ import {
 import type { MediaContainerValue } from '#/data/cinema/media-file/types.js'
 import {
   lockMediaFileById,
+  updateMediaFileHlsVideo,
   updateMediaFileObjectId,
 } from '#/data/cinema/media-file/update-media-file.js'
 import {
@@ -63,6 +65,10 @@ import {
 
 const reservationIdSchema = requiredUuidSchema('reservation_id')
 const objectIdSchema = requiredObjectIdSchema('object_id')
+const hlsVideoReservationIdSchema = requiredUuidSchema(
+  'hls_video_reservation_id',
+)
+const hlsVideoObjectIdSchema = requiredObjectIdSchema('hls_video_object_id')
 const audioReservationIdSchema = requiredUuidSchema(
   'audio_tracks.reservation_id',
 )
@@ -127,6 +133,89 @@ async function inspectStoredVideo(
   return { stored, container: detected.container }
 }
 
+async function inspectStoredHlsVideo(
+  ctx: Pick<ModuleContext, 'gateway'>,
+  objectId: string,
+): Promise<void> {
+  const { container } = await inspectStoredVideo(ctx, objectId)
+  if (container !== 'mp4') {
+    throw new ConnectError(
+      'hls_video_object_id must be an MP4 container',
+      Code.InvalidArgument,
+    )
+  }
+}
+
+async function claimOptionalHlsVideoUpload(
+  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  userId: string,
+  rawReservationId: string,
+  rawObjectId: string,
+  releasable: Set<string>,
+  disallowedObjectId?: string,
+  currentMediaFileId?: string,
+): Promise<string | null> {
+  const hasReservation = rawReservationId.length > 0
+  const hasObject = rawObjectId.length > 0
+  if (!hasReservation && !hasObject) {
+    return null
+  }
+  if (hasReservation !== hasObject) {
+    throw new ConnectError(
+      'hls_video_reservation_id and hls_video_object_id must both be provided or both be empty',
+      Code.InvalidArgument,
+    )
+  }
+  const reservationId = parseInput(
+    hlsVideoReservationIdSchema,
+    rawReservationId,
+  )
+  const objectId = parseInput(hlsVideoObjectIdSchema, rawObjectId)
+  if (disallowedObjectId && objectId === disallowedObjectId) {
+    throw new ConnectError(
+      'hls_video_object_id cannot match object_id',
+      Code.InvalidArgument,
+    )
+  }
+  await finishSharedCinemaReservation(ctx, userId, reservationId, objectId)
+
+  const [existingMediaFile, existingHlsVideo, existingSubtitle, existingAudio] =
+    await Promise.all([
+      getMediaFileByObjectId(ctx.db, objectId),
+      getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+      getSubtitleTrackByObjectId(ctx.db, objectId),
+      getAudioTrackByObjectId(ctx.db, objectId),
+    ])
+  if (existingMediaFile) {
+    throw new ConnectError(
+      'HLS video object already belongs to a media file',
+      Code.AlreadyExists,
+    )
+  }
+  if (existingHlsVideo && existingHlsVideo.file.id !== currentMediaFileId) {
+    throw new ConnectError(
+      'HLS video object already belongs to another media file',
+      Code.AlreadyExists,
+    )
+  }
+  if (existingSubtitle) {
+    throw new ConnectError(
+      'HLS video object already belongs to a subtitle track',
+      Code.AlreadyExists,
+    )
+  }
+  if (existingAudio) {
+    throw new ConnectError(
+      'HLS video object already belongs to an audio track',
+      Code.AlreadyExists,
+    )
+  }
+  if (!existingHlsVideo) {
+    releasable.add(objectId)
+  }
+  return objectId
+}
+
 /**
  * Claims any newly uploaded audio track reservations and collects unattached audio object IDs
  * so a later validation error releases them without touching objects owned by other records.
@@ -153,13 +242,18 @@ async function claimAudioTrackUploads(
       const objectId = parseInput(audioObjectIdSchema, rawObjectId)
       await finishSharedCinemaReservation(ctx, userId, reservationId, objectId)
 
-      const [existingMediaFile, existingSubtitle, existingAudio] =
-        await Promise.all([
-          getMediaFileByObjectId(ctx.db, objectId),
-          getSubtitleTrackByObjectId(ctx.db, objectId),
-          getAudioTrackByObjectId(ctx.db, objectId),
-        ])
-      if (existingMediaFile) {
+      const [
+        existingMediaFile,
+        existingHlsVideo,
+        existingSubtitle,
+        existingAudio,
+      ] = await Promise.all([
+        getMediaFileByObjectId(ctx.db, objectId),
+        getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+        getSubtitleTrackByObjectId(ctx.db, objectId),
+        getAudioTrackByObjectId(ctx.db, objectId),
+      ])
+      if (existingMediaFile || existingHlsVideo) {
         throw new ConnectError(
           'audio track object already belongs to a media file',
           Code.AlreadyExists,
@@ -190,17 +284,24 @@ async function claimAudioTrackUploads(
     if (!parsed.success) {
       continue
     }
-    const [claim, existingMediaFile, existingSubtitle, existingAudio] =
-      await Promise.all([
-        getActiveObjectClaim(ctx.db, parsed.data),
-        getMediaFileByObjectId(ctx.db, parsed.data),
-        getSubtitleTrackByObjectId(ctx.db, parsed.data),
-        getAudioTrackByObjectId(ctx.db, parsed.data),
-      ])
+    const [
+      claim,
+      existingMediaFile,
+      existingHlsVideo,
+      existingSubtitle,
+      existingAudio,
+    ] = await Promise.all([
+      getActiveObjectClaim(ctx.db, parsed.data),
+      getMediaFileByObjectId(ctx.db, parsed.data),
+      getMediaFileByHlsVideoObjectId(ctx.db, parsed.data),
+      getSubtitleTrackByObjectId(ctx.db, parsed.data),
+      getAudioTrackByObjectId(ctx.db, parsed.data),
+    ])
     if (
       claim &&
       claim.app === 'cinema' &&
       !existingMediaFile &&
+      !existingHlsVideo &&
       !existingSubtitle &&
       !existingAudio
     ) {
@@ -214,6 +315,7 @@ async function validateAudioTracks(
   tracks: readonly AudioTrackInput[],
   mainObjectId: string,
   currentMediaFileId?: string,
+  hlsVideoObjectId?: string | null,
 ): Promise<NewAudioTrack[]> {
   const seenStreamIndices = new Set<number>()
   const seenObjectIds = new Set<string>()
@@ -250,6 +352,12 @@ async function validateAudioTracks(
           Code.InvalidArgument,
         )
       }
+      if (hlsVideoObjectId && trackObjectId === hlsVideoObjectId) {
+        throw new ConnectError(
+          'audio track object_id cannot match hls_video_object_id',
+          Code.InvalidArgument,
+        )
+      }
       if (seenObjectIds.has(trackObjectId)) {
         throw new ConnectError(
           'duplicate audio track object_id',
@@ -258,13 +366,19 @@ async function validateAudioTracks(
       }
       seenObjectIds.add(trackObjectId)
 
-      const [claim, existingMediaFile, existingSubtitle, existingAudio] =
-        await Promise.all([
-          getActiveObjectClaim(ctx.db, trackObjectId),
-          getMediaFileByObjectId(ctx.db, trackObjectId),
-          getSubtitleTrackByObjectId(ctx.db, trackObjectId),
-          getAudioTrackByObjectId(ctx.db, trackObjectId),
-        ])
+      const [
+        claim,
+        existingMediaFile,
+        existingHlsVideo,
+        existingSubtitle,
+        existingAudio,
+      ] = await Promise.all([
+        getActiveObjectClaim(ctx.db, trackObjectId),
+        getMediaFileByObjectId(ctx.db, trackObjectId),
+        getMediaFileByHlsVideoObjectId(ctx.db, trackObjectId),
+        getSubtitleTrackByObjectId(ctx.db, trackObjectId),
+        getAudioTrackByObjectId(ctx.db, trackObjectId),
+      ])
       if (!claim) {
         throw new ConnectError(
           'audio track object claim not found',
@@ -277,7 +391,7 @@ async function validateAudioTracks(
           Code.InvalidArgument,
         )
       }
-      if (existingMediaFile) {
+      if (existingMediaFile || existingHlsVideo) {
         throw new ConnectError(
           'audio track object already belongs to a media file',
           Code.AlreadyExists,
@@ -331,13 +445,21 @@ export const module: ApiModule = {
         objectId,
       )
 
-      const [existing, existingSubtitle, existingAudio] = await Promise.all([
-        getMediaFileByObjectId(ctx.db, objectId),
-        getSubtitleTrackByObjectId(ctx.db, objectId),
-        getAudioTrackByObjectId(ctx.db, objectId),
-      ])
+      const [existing, existingHlsVideo, existingSubtitle, existingAudio] =
+        await Promise.all([
+          getMediaFileByObjectId(ctx.db, objectId),
+          getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+          getSubtitleTrackByObjectId(ctx.db, objectId),
+          getAudioTrackByObjectId(ctx.db, objectId),
+        ])
       if (existing) {
         return { file: mediaFileToWire(existing) }
+      }
+      if (existingHlsVideo) {
+        throw new ConnectError(
+          'object already belongs to a media file',
+          Code.AlreadyExists,
+        )
       }
       if (existingSubtitle) {
         throw new ConnectError(
@@ -352,25 +474,60 @@ export const module: ApiModule = {
         )
       }
 
+      const rawHlsRes = req.hlsVideoReservationId.trim()
+      const rawHlsObj = req.hlsVideoObjectId.trim()
+      const hasHlsRes = rawHlsRes.length > 0
+      const hasHlsObj = rawHlsObj.length > 0
+
       const releasable = new Set<string>([objectId])
       let row
       try {
+        let hlsVideoObjectId: string | null = null
+        if (hasHlsRes && hasHlsObj && rawHlsObj !== objectId) {
+          hlsVideoObjectId = await claimOptionalHlsVideoUpload(
+            ctx,
+            viewer.userId,
+            rawHlsRes,
+            rawHlsObj,
+            releasable,
+            objectId,
+          )
+        }
         await claimAudioTrackUploads(
           ctx,
           viewer.userId,
           req.audioTracks,
           releasable,
         )
+        if (hasHlsRes !== hasHlsObj) {
+          throw new ConnectError(
+            'hls_video_reservation_id and hls_video_object_id must both be provided or both be empty',
+            Code.InvalidArgument,
+          )
+        }
+        if (hasHlsRes && hasHlsObj && rawHlsObj === objectId) {
+          throw new ConnectError(
+            'hls_video_object_id cannot match object_id',
+            Code.InvalidArgument,
+          )
+        }
+
         const { stored, container } = await inspectStoredVideo(ctx, objectId)
+        if (hlsVideoObjectId) {
+          await inspectStoredHlsVideo(ctx, hlsVideoObjectId)
+        }
         const normalizedTracks = await validateAudioTracks(
           ctx,
           req.audioTracks,
           objectId,
+          undefined,
+          hlsVideoObjectId,
         )
 
         row = await ctx.db.transaction(async (tx) => {
           const created = await createMediaFile(tx, {
             objectId,
+            hlsVideoObjectId,
             filename: stored.filename,
             container,
           })
@@ -385,7 +542,7 @@ export const module: ApiModule = {
           }
           await releaseObjectsBestEffort(ctx, [...releasable])
           throw new ConnectError(
-            'audio track object_id is already in use',
+            'object_id is already in use',
             Code.AlreadyExists,
           )
         }
@@ -442,6 +599,7 @@ export const module: ApiModule = {
         url: signed.url,
         expiresAt: timestampFromDate(signed.expiresAt),
         audioTracks: audioTracks.map(audioTrackToWire),
+        hasHlsVideo: existing.file.hlsVideoObjectId !== null,
       }
     })
 
@@ -452,10 +610,57 @@ export const module: ApiModule = {
       const rawObjectId = req.objectId.trim()
       const hasReservation = rawReservationId.length > 0
       const hasObject = rawObjectId.length > 0
+      const rawHlsRes = req.hlsVideoReservationId.trim()
+      const rawHlsObj = req.hlsVideoObjectId.trim()
+      const hasHlsRes = rawHlsRes.length > 0
+      const hasHlsObj = rawHlsObj.length > 0
       const releasable = new Set<string>()
 
-      if (hasReservation !== hasObject) {
+      if (hasReservation !== hasObject || hasHlsRes !== hasHlsObj) {
         try {
+          if (hasReservation && hasObject) {
+            const reservationId = parseInput(
+              reservationIdSchema,
+              rawReservationId,
+            )
+            const objectId = parseInput(objectIdSchema, rawObjectId)
+            await finishSharedCinemaReservation(
+              ctx,
+              viewer.userId,
+              reservationId,
+              objectId,
+            )
+            const [
+              existingMediaFile,
+              existingHlsVideo,
+              existingSubtitle,
+              existingAudio,
+            ] = await Promise.all([
+              getMediaFileByObjectId(ctx.db, objectId),
+              getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+              getSubtitleTrackByObjectId(ctx.db, objectId),
+              getAudioTrackByObjectId(ctx.db, objectId),
+            ])
+            if (
+              !existingMediaFile &&
+              !existingHlsVideo &&
+              !existingSubtitle &&
+              !existingAudio
+            ) {
+              releasable.add(objectId)
+            }
+          }
+          if (hasHlsRes && hasHlsObj) {
+            await claimOptionalHlsVideoUpload(
+              ctx,
+              viewer.userId,
+              rawHlsRes,
+              rawHlsObj,
+              releasable,
+              undefined,
+              mediaFileId,
+            )
+          }
           await claimAudioTrackUploads(
             ctx,
             viewer.userId,
@@ -464,13 +669,15 @@ export const module: ApiModule = {
             mediaFileId,
           )
         } catch {
-          // Surface the reservation/object pairing error after releasing claimed audio uploads.
+          // Surface the reservation/object pairing error after releasing claimed uploads.
         }
         if (releasable.size > 0) {
           await releaseObjectsBestEffort(ctx, [...releasable])
         }
         throw new ConnectError(
-          'reservation_id and object_id must both be provided or both be empty',
+          hasReservation !== hasObject
+            ? 'reservation_id and object_id must both be provided or both be empty'
+            : 'hls_video_reservation_id and hls_video_object_id must both be provided or both be empty',
           Code.InvalidArgument,
         )
       }
@@ -486,15 +693,26 @@ export const module: ApiModule = {
           objectId,
         )
 
-        const [existingMediaFile, existingSubtitle, existingAudio] =
-          await Promise.all([
-            getMediaFileByObjectId(ctx.db, objectId),
-            getSubtitleTrackByObjectId(ctx.db, objectId),
-            getAudioTrackByObjectId(ctx.db, objectId),
-          ])
+        const [
+          existingMediaFile,
+          existingHlsVideo,
+          existingSubtitle,
+          existingAudio,
+        ] = await Promise.all([
+          getMediaFileByObjectId(ctx.db, objectId),
+          getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+          getSubtitleTrackByObjectId(ctx.db, objectId),
+          getAudioTrackByObjectId(ctx.db, objectId),
+        ])
         if (existingMediaFile && existingMediaFile.file.id !== mediaFileId) {
           throw new ConnectError(
             'object already belongs to another media file',
+            Code.AlreadyExists,
+          )
+        }
+        if (existingHlsVideo) {
+          throw new ConnectError(
+            'object already belongs to a media file',
             Code.AlreadyExists,
           )
         }
@@ -518,6 +736,15 @@ export const module: ApiModule = {
 
       let txResult
       try {
+        const swappedHlsVideoObjectId = await claimOptionalHlsVideoUpload(
+          ctx,
+          viewer.userId,
+          rawHlsRes,
+          rawHlsObj,
+          releasable,
+          swappedObjectId ?? undefined,
+          mediaFileId,
+        )
         await claimAudioTrackUploads(
           ctx,
           viewer.userId,
@@ -534,6 +761,9 @@ export const module: ApiModule = {
           const { container } = await inspectStoredVideo(ctx, swappedObjectId)
           newVideo = { objectId: swappedObjectId, container }
         }
+        if (swappedHlsVideoObjectId) {
+          await inspectStoredHlsVideo(ctx, swappedHlsVideoObjectId)
+        }
 
         const existing = await getMediaFileById(ctx.db, mediaFileId)
         if (!existing) {
@@ -541,11 +771,20 @@ export const module: ApiModule = {
         }
 
         const mainObjectId = newVideo?.objectId ?? existing.file.objectId
+        if (swappedHlsVideoObjectId && swappedHlsVideoObjectId === mainObjectId) {
+          throw new ConnectError(
+            'hls_video_object_id cannot match object_id',
+            Code.InvalidArgument,
+          )
+        }
+        const effectiveHlsVideoObjectId =
+          swappedHlsVideoObjectId ?? existing.file.hlsVideoObjectId
         const normalizedTracks = await validateAudioTracks(
           ctx,
           req.audioTracks,
           mainObjectId,
           mediaFileId,
+          effectiveHlsVideoObjectId,
         )
 
         try {
@@ -558,6 +797,12 @@ export const module: ApiModule = {
               newVideo && locked.objectId !== newVideo.objectId
                 ? locked.objectId
                 : null
+            const oldHlsVideoObjectId =
+              swappedHlsVideoObjectId &&
+              locked.hlsVideoObjectId &&
+              locked.hlsVideoObjectId !== swappedHlsVideoObjectId
+                ? locked.hlsVideoObjectId
+                : null
             const oldAudioObjectIds =
               await listAudioTrackObjectIdsByMediaFileIds(tx, [mediaFileId])
 
@@ -567,6 +812,13 @@ export const module: ApiModule = {
                 mediaFileId,
                 newVideo.objectId,
                 newVideo.container,
+              )
+            }
+            if (swappedHlsVideoObjectId) {
+              await updateMediaFileHlsVideo(
+                tx,
+                mediaFileId,
+                swappedHlsVideoObjectId,
               )
             }
             await replaceAudioTracks(tx, mediaFileId, normalizedTracks)
@@ -582,6 +834,7 @@ export const module: ApiModule = {
               refreshed,
               audioTracks,
               oldVideoObjectId,
+              oldHlsVideoObjectId,
               oldAudioObjectIds,
             }
           })
@@ -609,6 +862,9 @@ export const module: ApiModule = {
       const replacedObjectIds: string[] = []
       if (txResult.oldVideoObjectId) {
         replacedObjectIds.push(txResult.oldVideoObjectId)
+      }
+      if (txResult.oldHlsVideoObjectId) {
+        replacedObjectIds.push(txResult.oldHlsVideoObjectId)
       }
       for (const oldAudioId of txResult.oldAudioObjectIds) {
         if (!retainedAudioObjectIds.has(oldAudioId)) {
@@ -648,24 +904,38 @@ export const module: ApiModule = {
         ctx.db,
         [mediaFileId],
       )
-      await releaseObjects(ctx, [existing.file.objectId, ...audioObjectIds])
+      const initialMediaObjects = [
+        existing.file.objectId,
+        ...(existing.file.hlsVideoObjectId
+          ? [existing.file.hlsVideoObjectId]
+          : []),
+        ...audioObjectIds,
+      ]
+      await releaseObjects(ctx, initialMediaObjects)
+      for (const id of initialMediaObjects) {
+        released.add(id)
+      }
 
-      // Lock the media file row while deleting so any subtitle added concurrently is caught.
-      const lateSubtitles = await ctx.db.transaction(async (tx) => {
+      // Lock the media file row while deleting so any subtitle or HLS video added concurrently is caught.
+      const lateObjects = await ctx.db.transaction(async (tx) => {
         const locked = await lockMediaFileById(tx, mediaFileId)
         if (!locked) {
           return []
         }
-        const remaining = await listSubtitleObjectIdsByMediaFileId(
+        const remainingSubtitles = await listSubtitleObjectIdsByMediaFileId(
           tx,
           mediaFileId,
         )
+        const extra = [
+          ...remainingSubtitles,
+          ...(locked.hlsVideoObjectId ? [locked.hlsVideoObjectId] : []),
+        ]
         await deleteMediaFile(tx, mediaFileId)
-        return remaining.filter((id) => !released.has(id))
+        return extra.filter((id) => !released.has(id))
       })
 
-      if (lateSubtitles.length > 0) {
-        await releaseObjectsBestEffort(ctx, lateSubtitles)
+      if (lateObjects.length > 0) {
+        await releaseObjectsBestEffort(ctx, lateObjects)
       }
       return {}
     })

@@ -72,6 +72,8 @@ function fakeDeps(
       async addMediaFile(req: {
         reservationId: string
         objectId: string
+        hlsVideoReservationId?: string
+        hlsVideoObjectId?: string
         audioTracks?: unknown[]
       }) {
         lastAddMediaFileReq = req
@@ -101,17 +103,20 @@ function fakeDeps(
               isDefault: true,
             },
           ],
+          hasHlsVideo: true,
         }
       },
       async updateMediaFileAudio(req: {
         mediaFileId: string
         reservationId: string
         objectId: string
+        hlsVideoReservationId?: string
+        hlsVideoObjectId?: string
         audioTracks?: unknown[]
       }) {
         lastUpdateMediaFileAudioReq = req
         calls.push(
-          `updateMediaFileAudio ${req.mediaFileId} ${req.reservationId} ${req.objectId}`,
+          `updateMediaFileAudio ${req.mediaFileId} ${req.reservationId} ${req.objectId} ${req.hlsVideoReservationId ?? ''} ${req.hlsVideoObjectId ?? ''}`.trimEnd(),
         )
         if (overrides.updateAudioError) throw overrides.updateAudioError
         return { file: { id: req.mediaFileId }, audioTracks: [] }
@@ -294,14 +299,18 @@ describe('createLibrary', () => {
     ).rejects.toThrow('down')
   })
 
-  it('uploads fMP4 audio renditions and passes audioTracks with objectIds to AddMediaFile', async () => {
+  it('uploads demuxed HLS video and fMP4 audio renditions and passes them to AddMediaFile', async () => {
+    const hlsVideo = join(dir, 'movie.video.mp4')
     const audio1 = join(dir, 'movie.audio.1.mp4')
     const audio2 = join(dir, 'movie.audio.2.mp4')
+    await writeFile(hlsVideo, new Uint8Array(900))
     await writeFile(audio1, new Uint8Array(256))
     await writeFile(audio2, new Uint8Array(512))
 
     const { calls, getLastAddMediaFileReq, deps } = fakeDeps()
     const id = await createLibrary(deps).addVideo(mp4, 'Movie.mp4', {
+      hlsVideoPath: hlsVideo,
+      hlsVideoFilename: 'Movie.video.mp4',
       audioTracks: [
         {
           streamIndex: 1,
@@ -330,15 +339,19 @@ describe('createLibrary', () => {
     expect(calls).toEqual([
       'prepareUpload 1234 shared=true',
       'upload 1234 ticket-1 Movie.mp4 mime=video/mp4',
+      'prepareUpload 900 shared=true',
+      'upload 900 ticket-2 Movie.video.mp4 mime=video/mp4',
       'prepareUpload 256 shared=true',
-      'upload 256 ticket-2 Movie.audio.1.mp4 mime=video/mp4',
+      'upload 256 ticket-3 Movie.audio.1.mp4 mime=video/mp4',
       'prepareUpload 512 shared=true',
-      'upload 512 ticket-3 Movie.audio.2.mp4 mime=video/mp4',
+      'upload 512 ticket-4 Movie.audio.2.mp4 mime=video/mp4',
       'addMediaFile res-1 obj-1',
     ])
     expect(getLastAddMediaFileReq()).toEqual({
       reservationId: 'res-1',
       objectId: 'obj-1',
+      hlsVideoReservationId: 'res-2',
+      hlsVideoObjectId: 'obj-2',
       audioTracks: [
         {
           streamIndex: 1,
@@ -347,8 +360,8 @@ describe('createLibrary', () => {
           codec: 'aac',
           channels: 2,
           isDefault: true,
-          objectId: 'obj-2',
-          reservationId: 'res-2',
+          objectId: 'obj-3',
+          reservationId: 'res-3',
         },
         {
           streamIndex: 2,
@@ -357,24 +370,28 @@ describe('createLibrary', () => {
           codec: 'aac',
           channels: 6,
           isDefault: false,
-          objectId: 'obj-3',
-          reservationId: 'res-3',
+          objectId: 'obj-4',
+          reservationId: 'res-4',
         },
       ],
     })
   })
 
-  it('cancels all reservations when an audio rendition upload fails', async () => {
+  it('cancels all reservations when an HLS video or audio rendition upload fails', async () => {
+    const hlsVideo = join(dir, 'movie.video.mp4')
     const audio1 = join(dir, 'movie.audio.1.mp4')
+    await writeFile(hlsVideo, new Uint8Array(900))
     await writeFile(audio1, new Uint8Array(256))
 
     const { calls, deps } = fakeDeps({
       uploadError: new Error('audio upload failed'),
-      uploadErrorOnCall: 2,
+      uploadErrorOnCall: 3,
     })
 
     await expect(
       createLibrary(deps).addVideo(mp4, 'Movie.mp4', {
+        hlsVideoPath: hlsVideo,
+        hlsVideoFilename: 'Movie.video.mp4',
         audioTracks: [
           {
             streamIndex: 1,
@@ -392,6 +409,7 @@ describe('createLibrary', () => {
 
     expect(calls).toContain('cancelUpload res-1')
     expect(calls).toContain('cancelUpload res-2')
+    expect(calls).toContain('cancelUpload res-3')
   })
 
   it('paginates ListMediaFiles until nextPageToken is empty', async () => {
@@ -433,15 +451,16 @@ describe('createLibrary', () => {
     ])
   })
 
-  it('returns stream URL and recorded audio tracks from getMediaFileStream', async () => {
+  it('returns stream URL, recorded audio tracks, and hasHlsVideo from getMediaFileStream', async () => {
     const { calls, deps } = fakeDeps()
     const stream = await createLibrary(deps).getMediaFileStream('media-9')
     expect(stream.url).toBe('https://gw.test/stream/media-9?token=abc')
     expect(stream.audioTracks).toHaveLength(1)
+    expect(stream.hasHlsVideo).toBe(true)
     expect(calls).toEqual(['getMediaFileStream media-9'])
   })
 
-  it('updates audio metadata without uploading when videoPath and renditions are omitted', async () => {
+  it('updates audio metadata without uploading when video paths and renditions are omitted', async () => {
     const { calls, getLastUpdateMediaFileAudioReq, deps } = fakeDeps()
     await createLibrary(deps).updateMediaFileAudio({
       mediaFileId: 'media-1',
@@ -457,11 +476,13 @@ describe('createLibrary', () => {
       ],
     })
 
-    expect(calls).toEqual(['updateMediaFileAudio media-1  '])
+    expect(calls).toEqual(['updateMediaFileAudio media-1'])
     expect(getLastUpdateMediaFileAudioReq()).toEqual({
       mediaFileId: 'media-1',
       reservationId: '',
       objectId: '',
+      hlsVideoReservationId: '',
+      hlsVideoObjectId: '',
       audioTracks: [
         {
           streamIndex: 1,
@@ -477,15 +498,17 @@ describe('createLibrary', () => {
     })
   })
 
-  it('uploads replacement video and audio renditions for updateMediaFileAudio and cancels all reservations on failure', async () => {
+  it('uploads demuxed HLS video and audio renditions for updateMediaFileAudio and cancels all reservations on failure', async () => {
+    const hlsVideo = join(dir, 'movie.video.mp4')
     const audio1 = join(dir, 'movie.audio.1.mp4')
+    await writeFile(hlsVideo, new Uint8Array(800))
     await writeFile(audio1, new Uint8Array(256))
 
     const ok = fakeDeps()
     await createLibrary(ok.deps).updateMediaFileAudio({
       mediaFileId: 'media-1',
-      videoPath: mp4,
-      videoFilename: 'Movie.mp4',
+      hlsVideoPath: hlsVideo,
+      hlsVideoFilename: 'Movie.video.mp4',
       audioTracks: [
         {
           streamIndex: 1,
@@ -501,16 +524,18 @@ describe('createLibrary', () => {
     })
 
     expect(ok.calls).toEqual([
-      'prepareUpload 1234 shared=true',
-      'upload 1234 ticket-1 Movie.mp4 mime=video/mp4',
+      'prepareUpload 800 shared=true',
+      'upload 800 ticket-1 Movie.video.mp4 mime=video/mp4',
       'prepareUpload 256 shared=true',
       'upload 256 ticket-2 Movie.audio.1.mp4 mime=video/mp4',
-      'updateMediaFileAudio media-1 res-1 obj-1',
+      'updateMediaFileAudio media-1   res-1 obj-1',
     ])
     expect(ok.getLastUpdateMediaFileAudioReq()).toEqual({
       mediaFileId: 'media-1',
-      reservationId: 'res-1',
-      objectId: 'obj-1',
+      reservationId: '',
+      objectId: '',
+      hlsVideoReservationId: 'res-1',
+      hlsVideoObjectId: 'obj-1',
       audioTracks: [
         {
           streamIndex: 1,
@@ -531,8 +556,8 @@ describe('createLibrary', () => {
     await expect(
       createLibrary(failing.deps).updateMediaFileAudio({
         mediaFileId: 'media-1',
-        videoPath: mp4,
-        videoFilename: 'Movie.mp4',
+        hlsVideoPath: hlsVideo,
+        hlsVideoFilename: 'Movie.video.mp4',
         audioTracks: [
           {
             streamIndex: 1,

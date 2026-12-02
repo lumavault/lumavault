@@ -52,6 +52,39 @@ interface WireAudioTrackInput {
   reservationId: string
 }
 
+async function uploadSharedMp4(
+  deps: LibraryDeps,
+  path: string,
+  filename: string,
+  description: string,
+  reservationsToCancel: string[],
+  signal?: AbortSignal,
+): Promise<{ reservationId: string; objectId: string }> {
+  const file = new FileRangeBlob(path, MP4_MIME_TYPE)
+  const prepared = await deps.iam.prepareUpload(
+    {
+      app: App.CINEMA,
+      sizeBytes: BigInt(file.size),
+      sharedLibrary: true,
+    },
+    { signal },
+  )
+  reservationsToCancel.push(prepared.reservationId)
+  const object = await deps.storage.upload(file, {
+    namespace: Namespace.CINEMA,
+    ticket: prepared.uploadTicket,
+    filename,
+    mimeType: MP4_MIME_TYPE,
+    signal,
+  })
+  if (object.sizeBytes !== BigInt(file.size)) {
+    throw new Error(
+      `stored ${object.sizeBytes} bytes of ${file.size} for ${description}`,
+    )
+  }
+  return { reservationId: prepared.reservationId, objectId: object.id }
+}
+
 async function uploadAudioRenditions(
   deps: LibraryDeps,
   audioTracks: readonly PreparedAudioTrack[],
@@ -64,32 +97,17 @@ async function uploadAudioRenditions(
     let objectId = ''
     let reservationId = ''
     if (track.renditionPath) {
-      const audioFile = new FileRangeBlob(track.renditionPath, MP4_MIME_TYPE)
-      const audioPrepared = await deps.iam.prepareUpload(
-        {
-          app: App.CINEMA,
-          sizeBytes: BigInt(audioFile.size),
-          sharedLibrary: true,
-        },
-        { signal },
-      )
-      reservationsToCancel.push(audioPrepared.reservationId)
-      const audioObject = await deps.storage.upload(audioFile, {
-        namespace: Namespace.CINEMA,
-        ticket: audioPrepared.uploadTicket,
-        filename:
-          track.renditionFilename ??
+      const uploaded = await uploadSharedMp4(
+        deps,
+        track.renditionPath,
+        track.renditionFilename ??
           `${fallbackPrefix}.audio.${track.streamIndex}.mp4`,
-        mimeType: MP4_MIME_TYPE,
+        `audio stream ${track.streamIndex}; keeping the source to retry`,
+        reservationsToCancel,
         signal,
-      })
-      if (audioObject.sizeBytes !== BigInt(audioFile.size)) {
-        throw new Error(
-          `stored ${audioObject.sizeBytes} bytes of ${audioFile.size} for audio stream ${track.streamIndex}; keeping the source to retry`,
-        )
-      }
-      objectId = audioObject.id
-      reservationId = audioPrepared.reservationId
+      )
+      objectId = uploaded.objectId
+      reservationId = uploaded.reservationId
     }
     wireAudioTracks.push({
       streamIndex: track.streamIndex,
@@ -132,7 +150,11 @@ export function createLibrary(deps: LibraryDeps): Library {
       return user.email
     },
 
-    async addVideo(path, filename, { signal, onProgress, audioTracks } = {}) {
+    async addVideo(
+      path,
+      filename,
+      { signal, onProgress, audioTracks, hlsVideoPath, hlsVideoFilename } = {},
+    ) {
       const file = new FileRangeBlob(path, MP4_MIME_TYPE)
       const prepared = await deps.iam.prepareUpload(
         { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
@@ -155,6 +177,21 @@ export function createLibrary(deps: LibraryDeps): Library {
           )
         }
 
+        let hlsVideoReservationId = ''
+        let hlsVideoObjectId = ''
+        if (hlsVideoPath) {
+          const uploaded = await uploadSharedMp4(
+            deps,
+            hlsVideoPath,
+            hlsVideoFilename ?? basename(hlsVideoPath),
+            'HLS video; keeping the source to retry',
+            reservationsToCancel,
+            signal,
+          )
+          hlsVideoReservationId = uploaded.reservationId
+          hlsVideoObjectId = uploaded.objectId
+        }
+
         const wireAudioTracks = await uploadAudioRenditions(
           deps,
           audioTracks ?? [],
@@ -168,6 +205,8 @@ export function createLibrary(deps: LibraryDeps): Library {
         const res = await deps.cinema.addMediaFile({
           reservationId: prepared.reservationId,
           objectId: object.id,
+          hlsVideoReservationId,
+          hlsVideoObjectId,
           audioTracks: wireAudioTracks,
         })
         if (!res.file) {
@@ -267,6 +306,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       return {
         url: res.url,
         audioTracks: res.audioTracks,
+        hasHlsVideo: res.hasHlsVideo,
       }
     },
 
@@ -276,37 +316,37 @@ export function createLibrary(deps: LibraryDeps): Library {
         let reservationId = ''
         let objectId = ''
         if (input.videoPath) {
-          const file = new FileRangeBlob(input.videoPath, MP4_MIME_TYPE)
-          const prepared = await deps.iam.prepareUpload(
-            {
-              app: App.CINEMA,
-              sizeBytes: BigInt(file.size),
-              sharedLibrary: true,
-            },
-            { signal },
-          )
-          reservationsToCancel.push(prepared.reservationId)
-          const videoFilename = input.videoFilename ?? basename(input.videoPath)
-          const object = await deps.storage.upload(file, {
-            namespace: Namespace.CINEMA,
-            ticket: prepared.uploadTicket,
-            filename: videoFilename,
-            mimeType: MP4_MIME_TYPE,
+          const uploaded = await uploadSharedMp4(
+            deps,
+            input.videoPath,
+            input.videoFilename ?? basename(input.videoPath),
+            'replacement video',
+            reservationsToCancel,
             signal,
-          })
-          if (object.sizeBytes !== BigInt(file.size)) {
-            throw new Error(
-              `stored ${object.sizeBytes} bytes of ${file.size} for replacement video`,
-            )
-          }
-          reservationId = prepared.reservationId
-          objectId = object.id
+          )
+          reservationId = uploaded.reservationId
+          objectId = uploaded.objectId
+        }
+
+        let hlsVideoReservationId = ''
+        let hlsVideoObjectId = ''
+        if (input.hlsVideoPath) {
+          const uploaded = await uploadSharedMp4(
+            deps,
+            input.hlsVideoPath,
+            input.hlsVideoFilename ?? basename(input.hlsVideoPath),
+            'HLS video',
+            reservationsToCancel,
+            signal,
+          )
+          hlsVideoReservationId = uploaded.reservationId
+          hlsVideoObjectId = uploaded.objectId
         }
 
         const wireAudioTracks = await uploadAudioRenditions(
           deps,
           input.audioTracks,
-          input.videoFilename ?? input.mediaFileId,
+          input.videoFilename ?? input.hlsVideoFilename ?? input.mediaFileId,
           reservationsToCancel,
           signal,
         )
@@ -316,6 +356,8 @@ export function createLibrary(deps: LibraryDeps): Library {
           mediaFileId: input.mediaFileId,
           reservationId,
           objectId,
+          hlsVideoReservationId,
+          hlsVideoObjectId,
           audioTracks: wireAudioTracks,
         })
         if (!res.file) {

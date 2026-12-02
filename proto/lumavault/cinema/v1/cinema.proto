@@ -471,6 +471,12 @@ message AddMediaFileRequest {
   // Object ID returned by StorageService.CommitObject.
   string object_id = 2;
   repeated AudioTrackInput audio_tracks = 3;
+  // Optional reservation ID from IamService.PrepareUpload for a demuxed video-only fMP4
+  // used for HLS playback. Must be paired with hls_video_object_id.
+  string hls_video_reservation_id = 4;
+  // Optional object ID returned by StorageService.CommitObject for the demuxed HLS video.
+  // Must be paired with hls_video_reservation_id.
+  string hls_video_object_id = 5;
 }
 
 message AddMediaFileResponse {
@@ -601,6 +607,8 @@ message GetMediaFileStreamResponse {
   string url = 1;
   google.protobuf.Timestamp expires_at = 2;
   repeated AudioTrack audio_tracks = 3;
+  // True when a demuxed video-only fMP4 object is already stored for HLS playback.
+  bool has_hls_video = 4;
 }
 
 message UpdateMediaFileAudioRequest {
@@ -612,6 +620,12 @@ message UpdateMediaFileAudioRequest {
   // Must be paired with reservation_id.
   string object_id = 3;
   repeated AudioTrackInput audio_tracks = 4;
+  // Optional reservation ID from IamService.PrepareUpload for a demuxed video-only fMP4
+  // used for HLS playback. Must be paired with hls_video_object_id.
+  string hls_video_reservation_id = 5;
+  // Optional object ID returned by StorageService.CommitObject for the demuxed HLS video.
+  // Must be paired with hls_video_reservation_id.
+  string hls_video_object_id = 6;
 }
 
 message UpdateMediaFileAudioResponse {

@@ -50,6 +50,13 @@
       "when": 1796277670613,
       "tag": "0006_lush_blob",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796277701687,
+      "tag": "0007_loose_captain_marvel",
+      "breakpoints": true
     }
   ]
 }

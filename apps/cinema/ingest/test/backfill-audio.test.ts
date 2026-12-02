@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseBackfillArgs, runBackfillAudio } from '#/backfill-audio.js'
@@ -27,6 +27,8 @@ interface RecordedAudioUpdate {
   mediaFileId: string
   videoFilename?: string
   videoData: Buffer | null
+  hlsVideoFilename?: string
+  hlsVideoData: Buffer | null
   audioTracks: (PreparedAudioTrack & { renditionData: Buffer | null })[]
 }
 
@@ -77,6 +79,10 @@ class FakeBackfillLibrary implements Library {
       mediaFileId: input.mediaFileId,
       videoFilename: input.videoFilename,
       videoData: input.videoPath ? await readFile(input.videoPath) : null,
+      hlsVideoFilename: input.hlsVideoFilename,
+      hlsVideoData: input.hlsVideoPath
+        ? await readFile(input.hlsVideoPath)
+        : null,
       audioTracks,
     })
   }
@@ -139,11 +145,13 @@ async function startRangeServer(
   }
 }
 
-function makeMp4(
+async function makeMp4(
   dir: string,
   name: string,
   audioTracks: { frequency: number; language: string; title: string }[],
-): Buffer {
+  options: { durationSeconds?: number; withChapters?: boolean } = {},
+): Promise<Buffer> {
+  const duration = options.durationSeconds ?? 1
   const out = join(dir, name)
   const args = [
     '-v',
@@ -152,15 +160,32 @@ function makeMp4(
     '-f',
     'lavfi',
     '-i',
-    'testsrc=duration=1:size=64x64:rate=10',
+    `testsrc=duration=${duration}:size=64x64:rate=10`,
   ]
   for (const track of audioTracks) {
-    args.push('-f', 'lavfi', '-i', `sine=frequency=${track.frequency}:duration=1`)
+    args.push(
+      '-f',
+      'lavfi',
+      '-i',
+      `sine=frequency=${track.frequency}:duration=${duration}`,
+    )
+  }
+  let metaPath: string | null = null
+  if (options.withChapters) {
+    metaPath = join(dir, `${name}.chapters.txt`)
+    await writeFile(
+      metaPath,
+      `;FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=4000\ntitle=Part 1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=4000\nEND=${duration * 1000}\ntitle=Part 2\n`,
+    )
+    args.push('-i', metaPath)
   }
   args.push('-map', '0:v:0')
   audioTracks.forEach((_track, i) => {
     args.push('-map', `${i + 1}:a:0`)
   })
+  if (metaPath) {
+    args.push('-map_chapters', String(audioTracks.length + 1))
+  }
   args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p')
   if (audioTracks.length > 0) {
     args.push('-c:a', 'aac')
@@ -175,27 +200,41 @@ function makeMp4(
   })
   args.push('-movflags', '+faststart', out)
   execFileSync('ffmpeg', args)
-  return execFileSync('cat', [out])
+  if (metaPath) {
+    await rm(metaPath)
+  }
+  return readFile(out)
 }
 
 describe('parseBackfillArgs', () => {
-  it('parses filter, limit, dry-run, and pnpm -- separator', () => {
+  it('parses filter, limit, dry-run, force, and pnpm -- separator', () => {
     expect(parseBackfillArgs([])).toEqual({
       filter: undefined,
       limit: undefined,
       dryRun: false,
+      force: false,
     })
     expect(
-      parseBackfillArgs(['--', '--filter', 'Dune', '--limit', '5', '--dry-run']),
+      parseBackfillArgs([
+        '--',
+        '--filter',
+        'Dune',
+        '--limit',
+        '5',
+        '--dry-run',
+        '--force',
+      ]),
     ).toEqual({
       filter: 'Dune',
       limit: 5,
       dryRun: true,
+      force: true,
     })
     expect(parseBackfillArgs(['--filter=arrival', '--limit=2'])).toEqual({
       filter: 'arrival',
       limit: 2,
       dryRun: false,
+      force: false,
     })
   })
 
@@ -217,22 +256,24 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
     workDir = await mkdtemp(join(tmpdir(), 'lv-backfill-work-'))
     fixtureDir = await mkdtemp(join(tmpdir(), 'lv-backfill-fixtures-'))
     assets = new Map<string, Buffer>()
-    assets.set(
-      'silent.mp4',
-      makeMp4(fixtureDir, 'silent.mp4', []),
-    )
+    assets.set('silent.mp4', await makeMp4(fixtureDir, 'silent.mp4', []))
     assets.set(
       'single.mp4',
-      makeMp4(fixtureDir, 'single.mp4', [
+      await makeMp4(fixtureDir, 'single.mp4', [
         { frequency: 440, language: 'eng', title: 'English' },
       ]),
     )
     assets.set(
       'dual.mp4',
-      makeMp4(fixtureDir, 'dual.mp4', [
-        { frequency: 440, language: 'tur', title: 'Turkish' },
-        { frequency: 880, language: 'eng', title: 'English' },
-      ]),
+      await makeMp4(
+        fixtureDir,
+        'dual.mp4',
+        [
+          { frequency: 440, language: 'tur', title: 'Turkish' },
+          { frequency: 880, language: 'eng', title: 'English' },
+        ],
+        { durationSeconds: 9, withChapters: true },
+      ),
     )
     server = await startRangeServer(assets)
   })
@@ -243,7 +284,9 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
     await rm(fixtureDir, { recursive: true, force: true })
   })
 
-  function recordedTrack(): RecordedAudioTrack {
+  function recordedTrack(
+    overrides: Partial<RecordedAudioTrack> = {},
+  ): RecordedAudioTrack {
     return {
       id: 'existing-track-1',
       streamIndex: 1,
@@ -252,13 +295,16 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
       codec: 'aac',
       channels: 2,
       isDefault: true,
+      ...overrides,
     }
   }
 
-  it('skips files with existing audio tracks or zero streams, records single-audio without download, and remuxes multi-audio in place', async () => {
+  it('skips complete files, records single-audio without download, and extracts clean HLS video and segmented audio renditions for multi-audio', async () => {
     const library = new FakeBackfillLibrary()
     library.files = [
       { id: 'f-done', objectId: 'o-done', filename: 'Already.Done.mp4', sizeBytes: 100n },
+      { id: 'f-done-hls', objectId: 'o-done-hls', filename: 'Already.Hls.mp4', sizeBytes: 100n },
+      { id: 'f-needs-hls', objectId: 'o-needs-hls', filename: 'Needs.Hls.Video.mp4', sizeBytes: 100n },
       { id: 'f-silent', objectId: 'o-silent', filename: 'No.Audio.mp4', sizeBytes: 100n },
       { id: 'f-single', objectId: 'o-single', filename: 'Single.Audio.mp4', sizeBytes: 100n },
       { id: 'f-dual', objectId: 'o-dual', filename: 'Dual.Audio.2024.mp4', sizeBytes: 100n },
@@ -266,18 +312,38 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
     library.streams.set('f-done', {
       url: `${server.baseUrl}/does-not-exist.mp4`,
       audioTracks: [recordedTrack()],
+      hasHlsVideo: false,
+    })
+    library.streams.set('f-done-hls', {
+      url: `${server.baseUrl}/does-not-exist.mp4`,
+      audioTracks: [
+        recordedTrack({ id: 't1', streamIndex: 1 }),
+        recordedTrack({ id: 't2', streamIndex: 2, language: 'tr', isDefault: false }),
+      ],
+      hasHlsVideo: true,
+    })
+    library.streams.set('f-needs-hls', {
+      url: `${server.baseUrl}/dual.mp4`,
+      audioTracks: [
+        recordedTrack({ id: 't3', streamIndex: 1 }),
+        recordedTrack({ id: 't4', streamIndex: 2, language: 'tr', isDefault: false }),
+      ],
+      hasHlsVideo: false,
     })
     library.streams.set('f-silent', {
       url: `${server.baseUrl}/silent.mp4`,
       audioTracks: [],
+      hasHlsVideo: false,
     })
     library.streams.set('f-single', {
       url: `${server.baseUrl}/single.mp4`,
       audioTracks: [],
+      hasHlsVideo: false,
     })
     library.streams.set('f-dual', {
       url: `${server.baseUrl}/dual.mp4`,
       audioTracks: [],
+      hasHlsVideo: false,
     })
 
     const downloadedUrls: string[] = []
@@ -294,20 +360,23 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
     })
 
     expect(summary).toEqual({
-      scanned: 4,
-      skipped: 2,
+      scanned: 6,
+      skipped: 3,
       recordedSingle: 1,
-      remuxedMulti: 1,
+      remuxedMulti: 2,
       failed: 0,
     })
 
-    // Only the multi-audio file was downloaded; the single-audio file was probed directly over HTTP ranges.
-    expect(downloadedUrls).toEqual([`${server.baseUrl}/dual.mp4`])
-    expect(library.updates).toHaveLength(2)
+    // Only multi-audio files needing backfill were downloaded; single-audio was probed directly over HTTP ranges.
+    expect(downloadedUrls).toEqual([
+      `${server.baseUrl}/dual.mp4`,
+      `${server.baseUrl}/dual.mp4`,
+    ])
+    expect(library.updates).toHaveLength(3)
 
-    const singleUpdate = library.updates[0]!
-    expect(singleUpdate.mediaFileId).toBe('f-single')
+    const singleUpdate = library.updates.find((u) => u.mediaFileId === 'f-single')!
     expect(singleUpdate.videoData).toBeNull()
+    expect(singleUpdate.hlsVideoData).toBeNull()
     expect(singleUpdate.audioTracks).toEqual([
       {
         streamIndex: 1,
@@ -320,11 +389,44 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
       },
     ])
 
-    const dualUpdate = library.updates[1]!
-    expect(dualUpdate.mediaFileId).toBe('f-dual')
-    expect(dualUpdate.videoFilename).toBe('Dual.Audio.2024.mp4')
-    expect(dualUpdate.videoData).not.toBeNull()
-    expect(dualUpdate.videoData!.includes(Buffer.from('moof'))).toBe(true)
+    const dualUpdate = library.updates.find((u) => u.mediaFileId === 'f-dual')!
+    expect(dualUpdate.videoData).toBeNull()
+    expect(dualUpdate.hlsVideoFilename).toBe('Dual.Audio.2024.video.mp4')
+    expect(dualUpdate.hlsVideoData).not.toBeNull()
+    expect(dualUpdate.hlsVideoData!.includes(Buffer.from('moof'))).toBe(true)
+
+    const probeBuffer = async (name: string, data: Buffer) => {
+      const p = join(fixtureDir, name)
+      await writeFile(p, data)
+      try {
+        return JSON.parse(
+          execFileSync('ffprobe', [
+            '-v',
+            'error',
+            '-print_format',
+            'json',
+            '-show_streams',
+            '-show_chapters',
+            p,
+          ]).toString(),
+        ) as {
+          streams: { codec_type: string; codec_name: string }[]
+          chapters: unknown[]
+        }
+      } finally {
+        await rm(p, { force: true })
+      }
+    }
+
+    const hlsVideoProbe = await probeBuffer(
+      'probe-hls-video.mp4',
+      dualUpdate.hlsVideoData!,
+    )
+    expect(hlsVideoProbe.streams).toHaveLength(1)
+    expect(hlsVideoProbe.streams[0]?.codec_type).toBe('video')
+    expect(hlsVideoProbe.streams[0]?.codec_name).toBe('h264')
+    expect(hlsVideoProbe.chapters).toHaveLength(0)
+
     expect(dualUpdate.audioTracks).toHaveLength(2)
     expect(
       dualUpdate.audioTracks.map(
@@ -369,33 +471,62 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
 
     for (const track of dualUpdate.audioTracks) {
       expect(track.renditionData).not.toBeNull()
-      expect(track.renditionData!.includes(Buffer.from('moof'))).toBe(true)
-      const streams = JSON.parse(
-        execFileSync(
-          'ffprobe',
-          [
-            '-v',
-            'error',
-            '-print_format',
-            'json',
-            '-show_streams',
-            '-i',
-            'pipe:0',
-          ],
-          { input: track.renditionData! },
-        ).toString(),
-      ).streams as { codec_type: string; codec_name: string }[]
-      expect(streams).toHaveLength(1)
-      expect(streams[0]?.codec_type).toBe('audio')
-      expect(streams[0]?.codec_name).toBe('aac')
+      let moofCount = 0
+      let searchFrom = 0
+      while (true) {
+        const idx = track.renditionData!.indexOf('moof', searchFrom)
+        if (idx === -1) break
+        moofCount += 1
+        searchFrom = idx + 4
+      }
+      expect(moofCount).toBeGreaterThanOrEqual(2)
+      const audioProbe = await probeBuffer(
+        `probe-audio-${track.streamIndex}.mp4`,
+        track.renditionData!,
+      )
+      expect(audioProbe.streams).toHaveLength(1)
+      expect(audioProbe.streams[0]?.codec_type).toBe('audio')
+      expect(audioProbe.streams[0]?.codec_name).toBe('aac')
+      expect(audioProbe.chapters).toHaveLength(0)
     }
 
     // All temporary per-file work directories were cleaned up.
     expect(await readdir(workDir)).toEqual([])
     expect(logs.some((l) => l.includes('skipped (already has 1 audio track)'))).toBe(true)
+    expect(logs.some((l) => l.includes('skipped (already has 2 audio tracks)'))).toBe(true)
     expect(logs.some((l) => l.includes('skipped (no audio streams)'))).toBe(true)
     expect(logs.some((l) => l.includes('recorded 1 audio track'))).toBe(true)
     expect(logs.some((l) => l.includes('backfilled 2 audio tracks (tr, en)'))).toBe(true)
+  })
+
+  it('re-backfills already-complete files when --force is enabled', async () => {
+    const library = new FakeBackfillLibrary()
+    library.files = [
+      { id: 'f-done-hls', objectId: 'o-done-hls', filename: 'Forced.Dual.mp4', sizeBytes: 100n },
+    ]
+    library.streams.set('f-done-hls', {
+      url: `${server.baseUrl}/dual.mp4`,
+      audioTracks: [
+        recordedTrack({ id: 't1', streamIndex: 1 }),
+        recordedTrack({ id: 't2', streamIndex: 2, language: 'tr', isDefault: false }),
+      ],
+      hasHlsVideo: true,
+    })
+
+    const summary = await runBackfillAudio(library, {
+      force: true,
+      workDir,
+      log: () => {},
+    })
+    expect(summary).toEqual({
+      scanned: 1,
+      skipped: 0,
+      recordedSingle: 0,
+      remuxedMulti: 1,
+      failed: 0,
+    })
+    expect(library.updates).toHaveLength(1)
+    expect(library.updates[0]?.hlsVideoFilename).toBe('Forced.Dual.video.mp4')
   })
 
   it('supports --dry-run without downloading videos or calling updateMediaFileAudio', async () => {
@@ -407,10 +538,12 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
     library.streams.set('f-single', {
       url: `${server.baseUrl}/single.mp4`,
       audioTracks: [],
+      hasHlsVideo: false,
     })
     library.streams.set('f-dual', {
       url: `${server.baseUrl}/dual.mp4`,
       audioTracks: [],
+      hasHlsVideo: false,
     })
 
     let fetchCalls = 0
@@ -451,10 +584,12 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
     library.streams.set('f-3', {
       url: `${server.baseUrl}/single.mp4`,
       audioTracks: [],
+      hasHlsVideo: false,
     })
     library.streams.set('f-4', {
       url: `${server.baseUrl}/single.mp4`,
       audioTracks: [],
+      hasHlsVideo: false,
     })
 
     const logs: string[] = []

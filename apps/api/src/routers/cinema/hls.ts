@@ -14,6 +14,7 @@ import {
   HLS_DEFAULT_BANDWIDTH,
   HLS_EXPIRES_PARAM,
   HLS_FALLBACK_SEGMENT_DURATION_SEC,
+  HLS_LAYOUT_CACHE_MAX_ENTRIES,
   HLS_MIME_TYPE,
   HLS_SIGNATURE_CONTEXT,
   HLS_SIGNATURE_PARAM,
@@ -216,6 +217,29 @@ export function mountCinemaHlsRoutes(
     ((objectId: string, start: number, length: number) =>
       gatewayClient.readRange(objectId, start, length))
 
+  // Storage Core objects are immutable, so parsed fMP4 box layouts can be cached by object ID.
+  const layoutCache = new Map<string, Fmp4Layout>()
+  async function getFmp4Layout(
+    objectId: string,
+    sizeBytes: number,
+  ): Promise<Fmp4Layout> {
+    const cached = layoutCache.get(objectId)
+    if (cached) {
+      layoutCache.delete(objectId)
+      layoutCache.set(objectId, cached)
+      return cached
+    }
+    const layout = await parseFmp4Layout(objectId, sizeBytes, readRange)
+    if (layoutCache.size >= HLS_LAYOUT_CACHE_MAX_ENTRIES) {
+      const oldestKey = layoutCache.keys().next().value
+      if (oldestKey !== undefined) {
+        layoutCache.delete(oldestKey)
+      }
+    }
+    layoutCache.set(objectId, layout)
+    return layout
+  }
+
   const playlistHeaders = {
     'content-type': HLS_MIME_TYPE,
     'cache-control': 'no-store',
@@ -236,7 +260,7 @@ export function mountCinemaHlsRoutes(
     }
 
     const media = await getMediaFileById(ctx.db, mediaFileId)
-    if (!media) {
+    if (!media || media.file.hlsVideoObjectId === null) {
       return c.body(null, 404)
     }
 
@@ -270,17 +294,18 @@ export function mountCinemaHlsRoutes(
     }
 
     const media = await getMediaFileById(ctx.db, mediaFileId)
-    if (!media) {
+    if (!media || media.file.hlsVideoObjectId === null) {
       return c.body(null, 404)
     }
 
-    const sizeBytes = Number(media.sizeBytes)
-    const layout = await parseFmp4Layout(
-      media.file.objectId,
-      sizeBytes,
-      readRange,
-    )
-    const signed = signMediaUrl(media.file.objectId)
+    const stored = await ctx.gateway.stat(media.file.hlsVideoObjectId)
+    if (!stored) {
+      return c.body(null, 404)
+    }
+
+    const sizeBytes = Number(stored.sizeBytes)
+    const layout = await getFmp4Layout(media.file.hlsVideoObjectId, sizeBytes)
+    const signed = signMediaUrl(media.file.hlsVideoObjectId)
     const body = renderMediaPlaylist(signed.url, sizeBytes, layout)
     return c.body(body, 200, playlistHeaders)
   })
@@ -323,7 +348,7 @@ export function mountCinemaHlsRoutes(
     }
 
     const sizeBytes = Number(stored.sizeBytes)
-    const layout = await parseFmp4Layout(track.objectId, sizeBytes, readRange)
+    const layout = await getFmp4Layout(track.objectId, sizeBytes)
     const signed = signMediaUrl(track.objectId)
     const body = renderMediaPlaylist(signed.url, sizeBytes, layout)
     return c.body(body, 200, playlistHeaders)

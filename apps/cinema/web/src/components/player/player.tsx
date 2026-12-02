@@ -13,6 +13,7 @@ import { useMediaQuery } from '#/lib/media-query'
 import { CaptionOverlay } from './caption-overlay'
 import {
   CONTAINER_PROBES,
+  HLS_MIME_TYPE,
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROGRESS_REPORT_INTERVAL_MS,
@@ -256,8 +257,13 @@ export function Player({
   ) => {
     const video = event.currentTarget
     // Some browsers play only the audio of a video track they cannot decode, such as HEVC.
-    // Skip this check while AirPlaying because Safari may report 0x0 locally during handoff.
-    if (video.videoWidth === 0 && !isAirPlaying(video)) {
+    // Skip this check for HLS (which emits loadedmetadata before decoding the first video
+    // frame) and while AirPlaying (Safari may report 0x0 locally during handoff).
+    if (
+      source.mimeType !== HLS_MIME_TYPE &&
+      video.videoWidth === 0 &&
+      !isAirPlaying(video)
+    ) {
       setFailure('unsupported')
       return
     }

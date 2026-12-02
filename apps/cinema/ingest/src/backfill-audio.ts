@@ -10,9 +10,8 @@ import { BACKFILL_WORK_DIR_PREFIX } from './constants.js'
 import {
   extractAudioRendition,
   extractAudioTracks,
+  extractVideoRendition,
   probeMedia,
-  remuxFmp4Args,
-  runFfmpeg,
 } from './ffmpeg.js'
 import type {
   BackfillAudioSummary,
@@ -24,12 +23,14 @@ export interface BackfillAudioArgs {
   filter?: string
   limit?: number
   dryRun: boolean
+  force: boolean
 }
 
 export interface BackfillAudioOptions {
   filter?: string
   limit?: number
   dryRun?: boolean
+  force?: boolean
   workDir?: string
   signal?: AbortSignal
   log?: (line: string) => void
@@ -41,6 +42,7 @@ export function parseBackfillArgs(argv: readonly string[]): BackfillAudioArgs {
   let filter: string | undefined
   let limit: number | undefined
   let dryRun = false
+  let force = false
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -49,6 +51,10 @@ export function parseBackfillArgs(argv: readonly string[]): BackfillAudioArgs {
     }
     if (arg === '--dry-run') {
       dryRun = true
+      continue
+    }
+    if (arg === '--force') {
+      force = true
       continue
     }
     if (arg === '--filter' || arg.startsWith('--filter=')) {
@@ -69,11 +75,11 @@ export function parseBackfillArgs(argv: readonly string[]): BackfillAudioArgs {
       continue
     }
     throw new Error(
-      `unknown argument: ${arg}\nusage: backfill-audio [--filter <substr>] [--limit <n>] [--dry-run]`,
+      `unknown argument: ${arg}\nusage: backfill-audio [--filter <substr>] [--limit <n>] [--dry-run] [--force]`,
     )
   }
 
-  return { filter, limit, dryRun }
+  return { filter, limit, dryRun, force }
 }
 
 /** Streams an HTTP response body straight to disk without buffering the file in memory. */
@@ -101,9 +107,9 @@ function describeTracks(tracks: readonly PreparedAudioTrack[]): string {
 }
 
 /**
- * Scans existing Cinema library files for missing audio track rows, recording single-audio
- * files directly from an HTTP range probe and remuxing multi-audio files in place to fMP4
- * with standalone audio renditions.
+ * Scans existing Cinema library files for missing audio track rows or demuxed HLS video
+ * renditions, recording single-audio files directly from an HTTP range probe and extracting
+ * standalone video-only and audio-only fMP4 renditions for multi-audio files in place.
  */
 export async function runBackfillAudio(
   library: Library,
@@ -111,6 +117,7 @@ export async function runBackfillAudio(
 ): Promise<BackfillAudioSummary> {
   const { signal } = options
   const dryRun = options.dryRun ?? false
+  const force = options.force ?? false
   const log = options.log ?? ((line: string) => console.log(line))
   const baseWorkDir = options.workDir ?? tmpdir()
 
@@ -146,7 +153,11 @@ export async function runBackfillAudio(
     )
     try {
       const stream = await library.getMediaFileStream(file.id, signal)
-      if (stream.audioTracks.length > 0) {
+      if (
+        !force &&
+        stream.audioTracks.length > 0 &&
+        (stream.audioTracks.length < 2 || stream.hasHlsVideo)
+      ) {
         const count = stream.audioTracks.length
         log(
           `${prefix} — skipped (already has ${count} ${count === 1 ? 'audio track' : 'audio tracks'})`,
@@ -196,20 +207,19 @@ export async function runBackfillAudio(
         fetch: options.fetch,
       })
 
-      const fmp4Path = join(fileWorkDir, 'remuxed.mp4')
-      const args = remuxFmp4Args(downloadedPath, fmp4Path, probed.streams)
-      if (!args) {
-        throw new Error(`${file.filename} has no video stream`)
-      }
-      await runFfmpeg(args, signal)
-
-      const convertedMedia = await probeMedia(fmp4Path, signal)
-      const audioTracks = extractAudioTracks(convertedMedia, probed)
       const stem = basename(file.filename, extname(file.filename))
-      for (const track of audioTracks) {
+      const hlsVideoPath = join(fileWorkDir, 'video.mp4')
+      await extractVideoRendition(
+        downloadedPath,
+        hlsVideoPath,
+        probed.streams,
+        signal,
+      )
+
+      for (const track of probedTracks) {
         const renditionPath = join(fileWorkDir, `audio.${track.streamIndex}.mp4`)
         await extractAudioRendition(
-          fmp4Path,
+          downloadedPath,
           track.streamIndex,
           renditionPath,
           signal,
@@ -221,15 +231,15 @@ export async function runBackfillAudio(
       await library.updateMediaFileAudio(
         {
           mediaFileId: file.id,
-          videoPath: fmp4Path,
-          videoFilename: file.filename,
-          audioTracks,
+          hlsVideoPath,
+          hlsVideoFilename: `${stem}.video.mp4`,
+          audioTracks: probedTracks,
         },
         { signal },
       )
       summary.remuxedMulti += 1
       log(
-        `${prefix} — backfilled ${audioTracks.length} audio tracks (${describeTracks(audioTracks)})`,
+        `${prefix} — backfilled ${probedTracks.length} audio tracks (${describeTracks(probedTracks)})`,
       )
     } catch (err) {
       if (signal?.aborted) {

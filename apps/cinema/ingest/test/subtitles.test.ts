@@ -64,7 +64,7 @@ describe('uploadPreparedSubtitles and drainArchivedSubtitles', () => {
         return []
       },
       async getMediaFileStream() {
-        return { url: '', audioTracks: [] }
+        return { url: '', audioTracks: [], hasHlsVideo: false }
       },
       async updateMediaFileAudio() {},
     }

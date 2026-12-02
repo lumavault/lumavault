@@ -111,17 +111,20 @@ export interface RecordedAudioTrack {
   isDefault: boolean
 }
 
-/** Signed Storage Gateway stream URL and recorded audio tracks for one media file. */
+/** Signed Storage Gateway stream URL, recorded audio tracks, and HLS video status for one media file. */
 export interface MediaFileStream {
   url: string
   audioTracks: RecordedAudioTrack[]
+  hasHlsVideo: boolean
 }
 
-/** Input for updating a media file's audio tracks and optionally swapping its video object. */
+/** Input for updating a media file's audio tracks and optionally swapping its video or HLS video object. */
 export interface UpdateMediaFileAudioInput {
   mediaFileId: string
   videoPath?: string
   videoFilename?: string
+  hlsVideoPath?: string
+  hlsVideoFilename?: string
   audioTracks: PreparedAudioTrack[]
 }
 
@@ -159,6 +162,8 @@ export interface Library {
       /** Percent is 0 to 100, or null for a step that cannot measure it. */
       onProgress?: (step: UploadStep, percent: number | null) => void
       audioTracks?: PreparedAudioTrack[]
+      hlsVideoPath?: string
+      hlsVideoFilename?: string
     },
   ): Promise<string>
   /**

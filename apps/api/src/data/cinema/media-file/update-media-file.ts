@@ -42,6 +42,21 @@ export async function updateMediaFileObjectId(
   return updated ?? null
 }
 
+/** Replaces a media file's demuxed HLS video object ID in place, returning null when missing. */
+export async function updateMediaFileHlsVideo(
+  db: DbOrTx,
+  mediaFileId: string,
+  hlsVideoObjectId: string | null,
+): Promise<MediaFileRow | null> {
+  const [updated] = await db
+    .update(cinemaMediaFiles)
+    .set({ hlsVideoObjectId })
+    .where(eq(cinemaMediaFiles.id, uuid(mediaFileId)))
+    .returning()
+    .catch(noRowsOnBadUuid)
+  return updated ?? null
+}
+
 export interface LinkMediaFileInput {
   mediaFileId: string
   target: MediaFileMatchTarget
@@ -85,6 +100,7 @@ export async function linkMediaFileToTarget(
       status: 'linked',
       file: current,
       replacedObjectId: null,
+      replacedHlsVideoObjectId: null,
       replacedSubtitleObjectIds: [],
     }
   }
@@ -99,6 +115,7 @@ export async function linkMediaFileToTarget(
       : input.target.episodeId
 
   let replacedObjectId: string | null = null
+  let replacedHlsVideoObjectId: string | null = null
   let replacedSubtitleObjectIds: string[] = []
   if (current.kind === 'original') {
     const [existing] = await db
@@ -126,6 +143,7 @@ export async function linkMediaFileToTarget(
         .delete(cinemaMediaFiles)
         .where(eq(cinemaMediaFiles.id, existing.id))
       replacedObjectId = existing.objectId
+      replacedHlsVideoObjectId = existing.hlsVideoObjectId
     }
   }
 
@@ -143,6 +161,7 @@ export async function linkMediaFileToTarget(
     status: 'linked',
     file: updated!,
     replacedObjectId,
+    replacedHlsVideoObjectId,
     replacedSubtitleObjectIds,
   }
 }

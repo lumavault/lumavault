@@ -844,6 +844,104 @@ describe('AddMediaFile', () => {
     expect(claim?.releasedAt).toBeNull()
     expect(claim?.app).toBe('cinema')
   })
+
+  it('stores an optional demuxed MP4 HLS video object and rejects invalid or conflicting HLS video uploads', async () => {
+    const mp4 = ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512)
+    const mov = ftypBytes('qt  ', ['qt  '])
+    const videoUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'with-hls-video.mp4',
+      sizeBytes: 4_000n,
+    })
+    const hlsVideoUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'with-hls-video.video.mp4',
+      sizeBytes: 3_000n,
+    })
+
+    const client = cinemaClient(app, superAdmin.headers)
+    const added = await client.addMediaFile({
+      ...videoUpload,
+      hlsVideoReservationId: hlsVideoUpload.reservationId,
+      hlsVideoObjectId: hlsVideoUpload.objectId,
+    })
+
+    const stored = await getMediaFileById(database.db, added.file!.id)
+    expect(stored?.file.hlsVideoObjectId).toBe(hlsVideoUpload.objectId)
+    const stream = await client.getMediaFileStream({
+      mediaFileId: added.file!.id,
+    })
+    expect(stream.hasHlsVideo).toBe(true)
+
+    // Unpaired HLS video arguments reject and release newly uploaded primary and audio objects.
+    const unpairedMain = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'unpaired.mp4',
+    })
+    const unpairedAudio = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'unpaired.audio.mp4',
+    })
+    expect(
+      await codeOf(
+        client.addMediaFile({
+          ...unpairedMain,
+          hlsVideoReservationId: randomUUID(),
+          hlsVideoObjectId: '',
+          audioTracks: [
+            {
+              streamIndex: 1,
+              language: 'en',
+              channels: 2,
+              reservationId: unpairedAudio.reservationId,
+              objectId: unpairedAudio.objectId,
+            },
+          ],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(gateway.objects.has(unpairedMain.objectId)).toBe(false)
+    expect(gateway.objects.has(unpairedAudio.objectId)).toBe(false)
+
+    // QuickTime MOV is rejected for hls_video_object_id and both objects are released.
+    const movMain = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'mov-hls-main.mp4',
+    })
+    const movHls = await prepareSharedCinemaUpload(superAdmin, mov, {
+      filename: 'mov-hls.mov',
+    })
+    expect(
+      await codeOf(
+        client.addMediaFile({
+          ...movMain,
+          hlsVideoReservationId: movHls.reservationId,
+          hlsVideoObjectId: movHls.objectId,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(gateway.objects.has(movMain.objectId)).toBe(false)
+    expect(gateway.objects.has(movHls.objectId)).toBe(false)
+
+    // Reusing an existing HLS video object ID on another file fails with AlreadyExists without releasing it.
+    const conflictMain = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'conflict-hls-main.mp4',
+    })
+    const conflictRes = await iamClient(
+      app,
+      superAdmin.headers,
+    ).prepareUpload({
+      app: App.CINEMA,
+      sizeBytes: 3_000n,
+      sharedLibrary: true,
+    })
+    expect(
+      await codeOf(
+        client.addMediaFile({
+          ...conflictMain,
+          hlsVideoReservationId: conflictRes.reservationId,
+          hlsVideoObjectId: hlsVideoUpload.objectId,
+        }),
+      ),
+    ).toBe(Code.AlreadyExists)
+    expect(gateway.objects.has(conflictMain.objectId)).toBe(false)
+    expect(gateway.objects.has(hlsVideoUpload.objectId)).toBe(true)
+  })
 })
 
 describe('ListMediaFiles', () => {
@@ -1133,6 +1231,7 @@ describe('GetMediaFileStream', () => {
     expect(stream.url).toContain(upload.objectId)
     expect(new URL(stream.url).searchParams.get('token')).toBeTruthy()
     expect(stream.expiresAt).toBeDefined()
+    expect(stream.hasHlsVideo).toBe(false)
     expect(
       stream.audioTracks.map((t) => ({
         streamIndex: t.streamIndex,
@@ -1538,6 +1637,120 @@ describe('UpdateMediaFileAudio', () => {
     ).toBe(Code.AlreadyExists)
     expect(gateway.objects.has(otherFile.file!.objectId)).toBe(true)
   })
+
+  it('updates hls_video_object_id in place without swapping object_id and releases replaced HLS video objects', async () => {
+    const originalUpload = await prepareSharedCinemaUpload(superAdmin, validMp4, {
+      filename: 'Silicon.Valley.S02E01.mp4',
+      sizeBytes: 5_000n,
+    })
+    const client = cinemaClient(app, superAdmin.headers)
+    const added = await client.addMediaFile(originalUpload)
+
+    const hlsVideo1 = await prepareSharedCinemaUpload(superAdmin, validMp4, {
+      filename: 'Silicon.Valley.S02E01.video.mp4',
+      sizeBytes: 4_000n,
+    })
+    const audio1 = await prepareSharedCinemaUpload(superAdmin, validMp4, {
+      filename: 'Silicon.Valley.S02E01.audio.1.mp4',
+      sizeBytes: 300n,
+    })
+    const audio2 = await prepareSharedCinemaUpload(superAdmin, validMp4, {
+      filename: 'Silicon.Valley.S02E01.audio.2.mp4',
+      sizeBytes: 320n,
+    })
+
+    const updated = await client.updateMediaFileAudio({
+      mediaFileId: added.file!.id,
+      hlsVideoReservationId: hlsVideo1.reservationId,
+      hlsVideoObjectId: hlsVideo1.objectId,
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          reservationId: audio1.reservationId,
+          objectId: audio1.objectId,
+        },
+        {
+          streamIndex: 2,
+          language: 'es',
+          label: 'Spanish',
+          codec: 'aac',
+          channels: 2,
+          isDefault: false,
+          reservationId: audio2.reservationId,
+          objectId: audio2.objectId,
+        },
+      ],
+    })
+
+    expect(updated.file?.objectId).toBe(originalUpload.objectId)
+    expect(gateway.objects.has(originalUpload.objectId)).toBe(true)
+    expect(gateway.objects.has(hlsVideo1.objectId)).toBe(true)
+
+    const afterFirst = await getMediaFileById(database.db, added.file!.id)
+    expect(afterFirst?.file.hlsVideoObjectId).toBe(hlsVideo1.objectId)
+    expect(
+      (await client.getMediaFileStream({ mediaFileId: added.file!.id }))
+        .hasHlsVideo,
+    ).toBe(true)
+
+    // Replacing hls_video_object_id releases the old HLS video object post-commit.
+    const hlsVideo2 = await prepareSharedCinemaUpload(superAdmin, validMp4, {
+      filename: 'Silicon.Valley.S02E01.video.v2.mp4',
+      sizeBytes: 4_100n,
+    })
+    await client.updateMediaFileAudio({
+      mediaFileId: added.file!.id,
+      hlsVideoReservationId: hlsVideo2.reservationId,
+      hlsVideoObjectId: hlsVideo2.objectId,
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          objectId: audio1.objectId,
+        },
+        {
+          streamIndex: 2,
+          language: 'es',
+          label: 'Spanish',
+          codec: 'aac',
+          channels: 2,
+          isDefault: false,
+          objectId: audio2.objectId,
+        },
+      ],
+    })
+
+    expect(gateway.deleted).toContain(hlsVideo1.objectId)
+    expect(gateway.objects.has(hlsVideo1.objectId)).toBe(false)
+    expect(gateway.objects.has(hlsVideo2.objectId)).toBe(true)
+    expect(gateway.objects.has(originalUpload.objectId)).toBe(true)
+
+    // Rejecting unpaired or non-MP4 HLS video uploads cleans up new objects without disturbing live ones.
+    const movHls = await prepareSharedCinemaUpload(superAdmin, validMov, {
+      filename: 'bad-hls.mov',
+      sizeBytes: 500n,
+    })
+    expect(
+      await codeOf(
+        client.updateMediaFileAudio({
+          mediaFileId: added.file!.id,
+          hlsVideoReservationId: movHls.reservationId,
+          hlsVideoObjectId: movHls.objectId,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(gateway.objects.has(movHls.objectId)).toBe(false)
+    expect(gateway.objects.has(hlsVideo2.objectId)).toBe(true)
+  })
 })
 
 describe('DeleteMediaFile', () => {
@@ -1605,11 +1818,16 @@ describe('DeleteMediaFile', () => {
     expect(await deleteMediaFile(database.db, 'not-a-uuid')).toBeNull()
   })
 
-  it('releases audio rendition objects and cascades audio_tracks rows on delete', async () => {
+  it('releases HLS video and audio rendition objects and cascades audio_tracks rows on delete', async () => {
     const upload = await prepareSharedCinemaUpload(
       superAdmin,
       ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
       { filename: 'with-audio.mp4', sizeBytes: 1024n },
+    )
+    const hlsVideoUpload = await prepareSharedCinemaUpload(
+      superAdmin,
+      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
+      { filename: 'with-audio.video.mp4', sizeBytes: 768n },
     )
     const rendition = await storeServerObject(
       { db: database.db, gateway },
@@ -1624,6 +1842,8 @@ describe('DeleteMediaFile', () => {
     const client = cinemaClient(app, superAdmin.headers)
     const added = await client.addMediaFile({
       ...upload,
+      hlsVideoReservationId: hlsVideoUpload.reservationId,
+      hlsVideoObjectId: hlsVideoUpload.objectId,
       audioTracks: [
         {
           streamIndex: 0,
@@ -1648,8 +1868,16 @@ describe('DeleteMediaFile', () => {
     await client.deleteMediaFile({ mediaFileId: added.file!.id })
 
     expect(gateway.deleted).toContain(added.file!.objectId)
+    expect(gateway.deleted).toContain(hlsVideoUpload.objectId)
     expect(gateway.deleted).toContain(rendition.objectId)
+    expect(gateway.objects.has(hlsVideoUpload.objectId)).toBe(false)
     expect(gateway.objects.has(rendition.objectId)).toBe(false)
+
+    const [hlsVideoClaim] = await database.db
+      .select()
+      .from(iamObjectClaims)
+      .where(eq(iamObjectClaims.objectId, hlsVideoUpload.objectId))
+    expect(hlsVideoClaim?.releasedAt).toBeInstanceOf(Date)
 
     const [renditionClaim] = await database.db
       .select()

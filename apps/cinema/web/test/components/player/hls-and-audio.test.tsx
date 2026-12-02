@@ -181,6 +181,25 @@ describe('HLS playback and audio track selection', () => {
     expect(hls.destroyed).toBe(true)
   })
 
+  it('does not treat HLS loadedmetadata with videoWidth 0 as an unsupported stream', async () => {
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        resumeMs: 45_000n,
+        movie: makeMovie({ id: 'm-hls-0', title: 'Silicon Valley' }),
+      }),
+    )
+
+    const video = await findVideo()
+    loadVideo(video, { videoWidth: 0 })
+
+    expect(
+      screen.queryByText("Your browser can't play this file."),
+    ).toBeNull()
+    expect(video).toBeInTheDocument()
+    expect(video.currentTime).toBe(45)
+  })
+
   it('refreshes the stream on fatal 401/403 hls.js network error and destroys the old instance', async () => {
     let calls = 0
     const { getPlayback } = renderPlayer(() => {

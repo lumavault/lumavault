@@ -31,13 +31,18 @@ describe('subtitleTitleFromStream', () => {
   })
 })
 
-import { FRAGMENTED_MP4_MOVFLAGS } from '#/constants.js'
+import {
+  AUDIO_FRAG_DURATION_US,
+  AUDIO_FRAGMENTED_MP4_MOVFLAGS,
+  FRAGMENTED_MP4_MOVFLAGS,
+  MP4_FASTSTART_MOVFLAGS,
+} from '#/constants.js'
 import {
   audioRenditionArgs,
   extractAudioTracks,
   mp4Args,
-  remuxFmp4Args,
   sanitizeAudioLanguage,
+  videoRenditionArgs,
 } from '#/ffmpeg.js'
 import type { ProbedMedia, ProbedStream } from '#/types.js'
 
@@ -65,10 +70,10 @@ describe('mp4Args', () => {
     ])
     expect(args).not.toBeNull()
     const movflagsIndex = args!.indexOf('-movflags')
-    expect(args![movflagsIndex + 1]).toBe('+faststart')
+    expect(args![movflagsIndex + 1]).toBe(MP4_FASTSTART_MOVFLAGS)
   })
 
-  it('uses fragmented MP4 movflags when >= 2 audio streams are kept', () => {
+  it('keeps faststart progressive MP4 even when >= 2 audio streams are kept', () => {
     const args = mp4Args('in.mkv', 'out.mp4', [
       stream({ index: 0, type: 'video', codec: 'h264', pixelFormat: 'yuv420p' }),
       stream({ index: 1, type: 'audio', codec: 'aac', language: 'eng' }),
@@ -76,40 +81,59 @@ describe('mp4Args', () => {
     ])
     expect(args).not.toBeNull()
     const movflagsIndex = args!.indexOf('-movflags')
-    expect(args![movflagsIndex + 1]).toBe(FRAGMENTED_MP4_MOVFLAGS)
+    expect(args![movflagsIndex + 1]).toBe(MP4_FASTSTART_MOVFLAGS)
   })
 })
 
-describe('remuxFmp4Args', () => {
-  it('copies browser-playable video and audio streams into a fragmented MP4', () => {
-    const args = remuxFmp4Args('source.mp4', 'remuxed.mp4', [
+describe('videoRenditionArgs', () => {
+  it('writes a clean video-only fMP4 stripping audio, subtitles, data, and chapters', () => {
+    const args = videoRenditionArgs('source.mp4', 'video.mp4', [
       stream({ index: 0, type: 'video', codec: 'h264', pixelFormat: 'yuv420p' }),
       stream({ index: 1, type: 'audio', codec: 'aac', language: 'tur' }),
       stream({ index: 2, type: 'audio', codec: 'aac', language: 'eng' }),
     ])
-    expect(args).not.toBeNull()
-    expect(args).toContain('-c:v')
-    expect(args![args!.indexOf('-c:v') + 1]).toBe('copy')
-    expect(args![args!.indexOf('-c:a:0') + 1]).toBe('copy')
-    expect(args![args!.indexOf('-c:a:1') + 1]).toBe('copy')
-    expect(args![args!.indexOf('-movflags') + 1]).toBe(FRAGMENTED_MP4_MOVFLAGS)
+    expect(args).toEqual([
+      '-nostdin',
+      '-v',
+      'error',
+      '-y',
+      '-i',
+      'source.mp4',
+      '-map',
+      '0:0',
+      '-an',
+      '-sn',
+      '-dn',
+      '-map_chapters',
+      '-1',
+      '-c:v',
+      'copy',
+      '-movflags',
+      FRAGMENTED_MP4_MOVFLAGS,
+      '-f',
+      'mp4',
+      'video.mp4',
+    ])
   })
 
-  it('re-encodes non-browser audio streams while still producing a fragmented MP4', () => {
-    const args = remuxFmp4Args('source.mp4', 'remuxed.mp4', [
+  it('adds hvc1 tag when copying HEVC video into video-only fMP4', () => {
+    const args = videoRenditionArgs('source.mp4', 'video.mp4', [
       stream({ index: 0, type: 'video', codec: 'hevc' }),
-      stream({ index: 1, type: 'audio', codec: 'ac3', channels: 6 }),
+      stream({ index: 1, type: 'audio', codec: 'aac' }),
     ])
     expect(args).not.toBeNull()
     expect(args![args!.indexOf('-c:v') + 1]).toBe('copy')
     expect(args![args!.indexOf('-tag:v') + 1]).toBe('hvc1')
-    expect(args![args!.indexOf('-c:a:0') + 1]).toBe('aac')
+    expect(args).toContain('-an')
+    expect(args).toContain('-sn')
+    expect(args).toContain('-dn')
+    expect(args![args!.indexOf('-map_chapters') + 1]).toBe('-1')
     expect(args![args!.indexOf('-movflags') + 1]).toBe(FRAGMENTED_MP4_MOVFLAGS)
   })
 
   it('returns null when there is no video stream', () => {
     expect(
-      remuxFmp4Args('audio-only.mp4', 'out.mp4', [
+      videoRenditionArgs('audio-only.mp4', 'out.mp4', [
         stream({ index: 0, type: 'audio', codec: 'aac' }),
       ]),
     ).toBeNull()
@@ -117,7 +141,7 @@ describe('remuxFmp4Args', () => {
 })
 
 describe('audioRenditionArgs', () => {
-  it('copies one audio stream into a fragmented MP4', () => {
+  it('copies one audio stream into a 4-second fragmented MP4 with no chapters or data streams', () => {
     expect(audioRenditionArgs('movie.mp4', 2, 'movie.audio.2.mp4')).toEqual([
       '-nostdin',
       '-v',
@@ -128,12 +152,18 @@ describe('audioRenditionArgs', () => {
       '-map',
       '0:2',
       '-vn',
+      '-sn',
+      '-dn',
+      '-map_chapters',
+      '-1',
       '-c:a',
       'copy',
+      '-movflags',
+      AUDIO_FRAGMENTED_MP4_MOVFLAGS,
+      '-frag_duration',
+      AUDIO_FRAG_DURATION_US,
       '-f',
       'mp4',
-      '-movflags',
-      FRAGMENTED_MP4_MOVFLAGS,
       'movie.audio.2.mp4',
     ])
   })

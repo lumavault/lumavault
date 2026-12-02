@@ -174,6 +174,9 @@ export const cinemaMediaFiles = cinemaSchema.table(
       .notNull()
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    hlsVideoObjectId: text('hls_video_object_id')
+      .unique()
+      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     filename: text('filename').notNull(),
     movieId: uuid('movie_id').references(() => cinemaMovies.id, {
       onDelete: 'set null',

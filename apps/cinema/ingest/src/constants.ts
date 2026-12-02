@@ -86,11 +86,15 @@ export const VTT_MIME_TYPE = 'text/vtt'
 export const AUDIO_MP4_MIME_TYPE = 'audio/mp4'
 
 export const MP4_FASTSTART_MOVFLAGS = '+faststart'
-export const FMP4_MOVFLAGS = '+frag_keyframe+empty_moov+default_base_moof'
 
-// Fragmented MP4 flags so HLS byte-range playlists can address moof/mdat fragments on video and audio.
+// Fragmented MP4 flags for video-only HLS renditions (split on video keyframes).
 export const FRAGMENTED_MP4_MOVFLAGS =
   '+frag_keyframe+empty_moov+default_base_moof'
+
+// Audio-only fMP4 flags and fragment length in microseconds. Audio streams have no video
+// keyframes, so frag_duration splits them into regular segments instead of one giant fragment.
+export const AUDIO_FRAGMENTED_MP4_MOVFLAGS = '+empty_moov+default_base_moof'
+export const AUDIO_FRAG_DURATION_US = '4000000'
 
 // Written beside archived WebVTT files waiting to be uploaded or retried.
 export const SUBTITLE_MANIFEST_NAME = 'tracks.json'
