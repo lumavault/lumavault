@@ -1,5 +1,6 @@
 import Connect
 import Foundation
+import LumaVaultApple
 import LumaVaultSDK
 import Observation
 
@@ -146,12 +147,16 @@ public final class CinemaHomeViewModel {
             if case .loaded = state, !showLoading {
                 return
             }
-            state = .error(error.message ?? "Could not load your Cinema library.")
+            state = .error(
+                UserFacingError.message(for: error, fallback: "Could not load your Cinema library.")
+            )
         } catch {
             if case .loaded = state, !showLoading {
                 return
             }
-            state = .error("Could not load your Cinema library.")
+            state = .error(
+                UserFacingError.message(for: error, fallback: "Could not load your Cinema library.")
+            )
         }
     }
 
