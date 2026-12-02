@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   drainArchivedSubtitles,
+  labelDuplicateSdhTracks,
   sanitizeSubtitleLanguage,
   uploadPreparedSubtitles,
 } from '#/subtitles.js'
@@ -217,6 +218,66 @@ describe('uploadPreparedSubtitles and drainArchivedSubtitles', () => {
     expect(uploaded).toEqual(['en:English', 'es:Spanish'])
     expect(imported).toEqual([['media-2', 1]])
     expect(await readdir(subtitleDir)).toEqual([])
+  })
+
+  it('labels the SDH track when multiple untitled tracks share a language, leaving peer SDH pairs alone', async () => {
+    const regularPath = join(workDir, 'regular.vtt')
+    const sdhPath = join(workDir, 'sdh.vtt')
+    const sdh2Path = join(workDir, 'sdh2.vtt')
+
+    const regularCues = Array.from(
+      { length: 15 },
+      (_, i) =>
+        `00:00:${String(i * 2).padStart(2, '0')}.000 --> 00:00:${String(i * 2 + 1).padStart(2, '0')}.000\nLine ${i}`,
+    ).join('\n\n')
+    const sdhCues = Array.from(
+      { length: 15 },
+      (_, i) =>
+        `00:00:${String(i * 2).padStart(2, '0')}.000 --> 00:00:${String(i * 2 + 1).padStart(2, '0')}.000\n[Door creaks]\nLine ${i}`,
+    ).join('\n\n')
+
+    await writeFile(regularPath, `WEBVTT\n\n${regularCues}\n`)
+    await writeFile(sdhPath, `WEBVTT\n\n${sdhCues}\n`)
+    await writeFile(sdh2Path, `WEBVTT\n\n${sdhCues}\n`)
+
+    const mixed = [
+      {
+        vttPath: regularPath,
+        language: 'eng',
+        label: '',
+        isDefault: true,
+        isForced: false,
+      },
+      {
+        vttPath: sdhPath,
+        language: 'en',
+        label: '',
+        isDefault: false,
+        isForced: false,
+      },
+    ]
+    await labelDuplicateSdhTracks(mixed, (t) => t.vttPath)
+    expect(mixed.map((t) => t.label)).toEqual(['', 'SDH'])
+
+    // Two tracks that both contain sound descriptions are not falsely split.
+    const bothSdh = [
+      {
+        vttPath: sdhPath,
+        language: 'en',
+        label: '',
+        isDefault: false,
+        isForced: false,
+      },
+      {
+        vttPath: sdh2Path,
+        language: 'en',
+        label: '',
+        isDefault: false,
+        isForced: false,
+      },
+    ]
+    await labelDuplicateSdhTracks(bothSdh, (t) => t.vttPath)
+    expect(bothSdh.map((t) => t.label)).toEqual(['', ''])
   })
 
   it('removes stale archived folders when ListSubtitleTracks returns NotFound without uploading', async () => {

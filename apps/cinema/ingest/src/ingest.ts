@@ -6,7 +6,11 @@ import {
   probeMedia,
   writeWebVtt,
 } from './ffmpeg.js'
-import { archiveSubtitles, uploadPreparedSubtitles } from './subtitles.js'
+import {
+  archiveSubtitles,
+  labelDuplicateSdhTracks,
+  uploadPreparedSubtitles,
+} from './subtitles.js'
 import type {
   Library,
   PreparedSubtitle,
@@ -82,6 +86,7 @@ export async function ingestVideo(
     onProgress: onStep,
   })
   if (subtitles.length > 0) {
+    await labelDuplicateSdhTracks(subtitles, (sub) => sub.vttPath)
     await uploadPreparedSubtitles(library, mediaFileId, subtitles, {
       subtitleDir: options.subtitleDir,
       signal,

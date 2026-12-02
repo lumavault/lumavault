@@ -15,6 +15,10 @@ import type { Library, PreparedSubtitle } from './types.js'
 const CANONICAL_BCP47_RE =
   /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))?$/
 
+// Minimum SDH sound-description count and multiplier over the cleanest peer track to auto-label SDH.
+const SDH_MIN_ANNOTATIONS = 10
+const SDH_MIN_RATIO = 5
+
 const languageNames = new Intl.DisplayNames(['en'], {
   type: 'language',
   fallback: 'none',
@@ -72,6 +76,64 @@ export function isPermanentSubtitleError(err: unknown): boolean {
   }
   const errno = (err as NodeJS.ErrnoException | null)?.code
   return errno === 'ENOENT'
+}
+
+function countSdhAnnotations(vtt: string): number {
+  const withoutTimings = vtt.replace(/^.*-->.*$/gm, '')
+  const brackets = (withoutTimings.match(/\[[^\]]{2,60}\]/g) ?? []).length
+  const parens = (withoutTimings.match(/\([A-Za-z][^)]{2,60}\)/g) ?? []).length
+  return brackets + parens
+}
+
+/**
+ * When a video has multiple untitled non-forced tracks in the same language, inspects their
+ * WebVTT files and labels tracks with far more sound-description cues as SDH.
+ */
+export async function labelDuplicateSdhTracks<
+  T extends { language: string | null; label: string; isForced: boolean },
+>(tracks: T[], vttPathOf: (track: T) => string): Promise<void> {
+  const groups = new Map<string, T[]>()
+  for (const track of tracks) {
+    if (track.isForced || track.label.trim() !== '') {
+      continue
+    }
+    const language = sanitizeSubtitleLanguage(track.language)
+    if (!language) {
+      continue
+    }
+    const list = groups.get(language) ?? []
+    list.push(track)
+    groups.set(language, list)
+  }
+
+  for (const group of groups.values()) {
+    if (group.length < 2) {
+      continue
+    }
+    const scored: { track: T; annotations: number }[] = []
+    let readable = true
+    for (const track of group) {
+      try {
+        const text = await readFile(vttPathOf(track), 'utf8')
+        scored.push({ track, annotations: countSdhAnnotations(text) })
+      } catch {
+        readable = false
+        break
+      }
+    }
+    if (!readable || scored.length < 2) {
+      continue
+    }
+    const minAnnotations = Math.min(...scored.map((s) => s.annotations))
+    for (const { track, annotations } of scored) {
+      if (
+        annotations >= SDH_MIN_ANNOTATIONS &&
+        annotations >= Math.max(1, minAnnotations) * SDH_MIN_RATIO
+      ) {
+        track.label = 'SDH'
+      }
+    }
+  }
 }
 
 /**
@@ -253,6 +315,10 @@ export async function drainArchivedSubtitles(
       )
       continue
     }
+
+    await labelDuplicateSdhTracks(manifest.tracks, (track) =>
+      join(dir, track.file),
+    )
 
     const remaining: ArchivedTrackEntry[] = []
     let uploaded = 0
