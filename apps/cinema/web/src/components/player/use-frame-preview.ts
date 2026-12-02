@@ -47,6 +47,9 @@ export function useFramePreview(
     const video = document.createElement('video')
     video.muted = true
     video.preload = 'metadata'
+    // Keep Safari from offering the hidden thumbnail video as an AirPlay target.
+    video.disableRemotePlayback = true
+    video.setAttribute('x-webkit-airplay', 'deny')
     video.src = src
     video.addEventListener('seeked', () => {
       const canvas = canvasRef.current

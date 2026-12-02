@@ -15,12 +15,14 @@ import {
   TOUCH_ONLY_QUERY,
 } from './constants'
 import {
+  isAirPlaying,
   toggleFullscreen,
   togglePlay,
   usePlayerShortcuts,
 } from './media-actions'
 import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
 import {
+  AirPlayButton,
   PlayerControls,
   useControlsVisibility,
   type NowPlaying,
@@ -175,7 +177,8 @@ export function Player({
   ) => {
     const video = event.currentTarget
     // Some browsers play only the audio of a video track they cannot decode, such as HEVC.
-    if (video.videoWidth === 0) {
+    // Skip this check while AirPlaying because Safari may report 0x0 locally during handoff.
+    if (video.videoWidth === 0 && !isAirPlaying(video)) {
       setFailure('unsupported')
       return
     }
@@ -246,6 +249,7 @@ export function Player({
         playsInline
         controls={nativeControls}
         preload="auto"
+        {...{ 'x-webkit-airplay': 'allow' }}
         className="size-full object-contain"
         onClick={
           nativeControls
@@ -271,7 +275,16 @@ export function Player({
         </div>
       ) : null}
       {nativeControls ? (
-        <PlayerBackButton className="absolute top-4 left-4 bg-black/40" />
+        <>
+          <PlayerBackButton className="absolute top-4 left-4 bg-black/40" />
+          {video && state.airplayAvailable ? (
+            <AirPlayButton
+              video={video}
+              active={state.airplaying}
+              className="absolute top-4 right-4 bg-black/40"
+            />
+          ) : null}
+        </>
       ) : video ? (
         <PlayerControls
           video={video}

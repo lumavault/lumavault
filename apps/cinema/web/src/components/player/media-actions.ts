@@ -37,6 +37,32 @@ export function toggleMute(video: HTMLVideoElement) {
   video.muted = !video.muted
 }
 
+export interface WebKitAirPlayVideo extends HTMLVideoElement {
+  webkitShowPlaybackTargetPicker?: () => void
+  webkitCurrentPlaybackTargetIsWireless?: boolean
+}
+
+export interface WebKitPlaybackTargetAvailabilityEvent extends Event {
+  availability?: 'available' | 'not-available'
+}
+
+export function supportsAirPlay(video: HTMLVideoElement): boolean {
+  return (
+    typeof (video as WebKitAirPlayVideo).webkitShowPlaybackTargetPicker ===
+    'function'
+  )
+}
+
+export function isAirPlaying(video: HTMLVideoElement): boolean {
+  return Boolean(
+    (video as WebKitAirPlayVideo).webkitCurrentPlaybackTargetIsWireless,
+  )
+}
+
+export function showAirPlayPicker(video: HTMLVideoElement) {
+  ;(video as WebKitAirPlayVideo).webkitShowPlaybackTargetPicker?.()
+}
+
 // The whole page goes full screen, so menus that render outside the player still show.
 export function toggleFullscreen() {
   if (document.fullscreenElement) {
