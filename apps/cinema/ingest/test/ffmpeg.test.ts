@@ -2,11 +2,11 @@ import { subtitleTitleFromStream } from '#/ffmpeg.js'
 import { describe, expect, it } from 'vitest'
 
 describe('subtitleTitleFromStream', () => {
-  it('derives SDH, CC, Audio Description, and Commentary from dispositions when untitled', () => {
-    expect(subtitleTitleFromStream('', { hearing_impaired: 1 })).toBe('SDH')
+  it('derives CC, Audio Description, and Commentary from dispositions when untitled', () => {
+    expect(subtitleTitleFromStream('', { hearing_impaired: 1 })).toBe('CC')
     expect(
       subtitleTitleFromStream('', { hearing_impaired: 1, captions: 1 }),
-    ).toBe('SDH')
+    ).toBe('CC')
     expect(subtitleTitleFromStream('', { captions: 1 })).toBe('CC')
     expect(subtitleTitleFromStream('', { descriptions: 1 })).toBe(
       'Audio Description',
@@ -17,7 +17,7 @@ describe('subtitleTitleFromStream', () => {
 
   it('appends disposition qualifiers without duplicating existing title labels', () => {
     expect(subtitleTitleFromStream('English', { hearing_impaired: 1 })).toBe(
-      'English (SDH)',
+      'English (CC)',
     )
     expect(
       subtitleTitleFromStream('English (SDH)', { hearing_impaired: 1 }),

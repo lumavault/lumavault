@@ -274,7 +274,7 @@ function appendQualifier(title: string, qualifier: string): string {
 
 /**
  * Derives a subtitle track title from the stream title tag and Matroska/MP4 disposition flags
- * so SDH, CC, Audio Description, and Commentary tracks keep their distinction when untitled.
+ * so CC, Audio Description, and Commentary tracks keep their distinction when untitled.
  */
 export function subtitleTitleFromStream(
   rawTitle: string | undefined,
@@ -285,12 +285,9 @@ export function subtitleTitleFromStream(
     return title
   }
   if (
-    disposition.hearing_impaired === 1 &&
-    !/\b(sdh|cc|hi|hearing[- ]impaired)\b/i.test(title)
+    (disposition.hearing_impaired === 1 || disposition.captions === 1) &&
+    !/\b(sdh|cc|hi|captions?|hearing[- ]impaired)\b/i.test(title)
   ) {
-    title = appendQualifier(title, 'SDH')
-  }
-  if (disposition.captions === 1 && !/\b(sdh|cc|captions?)\b/i.test(title)) {
     title = appendQualifier(title, 'CC')
   }
   if (

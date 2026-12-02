@@ -15,9 +15,9 @@ import type { Library, PreparedSubtitle } from './types.js'
 const CANONICAL_BCP47_RE =
   /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))?$/
 
-// Minimum SDH sound-description count and multiplier over the cleanest peer track to auto-label SDH.
-const SDH_MIN_ANNOTATIONS = 10
-const SDH_MIN_RATIO = 5
+// Minimum closed-caption sound-description count and multiplier over the cleanest peer track.
+const CC_MIN_ANNOTATIONS = 10
+const CC_MIN_RATIO = 5
 
 const languageNames = new Intl.DisplayNames(['en'], {
   type: 'language',
@@ -87,7 +87,7 @@ function countSdhAnnotations(vtt: string): number {
 
 /**
  * When a video has multiple untitled non-forced tracks in the same language, inspects their
- * WebVTT files and labels tracks with far more sound-description cues as SDH.
+ * WebVTT files and labels tracks with far more sound-description cues as CC.
  */
 export async function labelDuplicateSdhTracks<
   T extends { language: string | null; label: string; isForced: boolean },
@@ -127,10 +127,10 @@ export async function labelDuplicateSdhTracks<
     const minAnnotations = Math.min(...scored.map((s) => s.annotations))
     for (const { track, annotations } of scored) {
       if (
-        annotations >= SDH_MIN_ANNOTATIONS &&
-        annotations >= Math.max(1, minAnnotations) * SDH_MIN_RATIO
+        annotations >= CC_MIN_ANNOTATIONS &&
+        annotations >= Math.max(1, minAnnotations) * CC_MIN_RATIO
       ) {
-        track.label = 'SDH'
+        track.label = 'CC'
       }
     }
   }

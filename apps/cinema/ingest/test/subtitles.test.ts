@@ -257,7 +257,7 @@ describe('uploadPreparedSubtitles and drainArchivedSubtitles', () => {
       },
     ]
     await labelDuplicateSdhTracks(mixed, (t) => t.vttPath)
-    expect(mixed.map((t) => t.label)).toEqual(['', 'SDH'])
+    expect(mixed.map((t) => t.label)).toEqual(['', 'CC'])
 
     // Two tracks that both contain sound descriptions are not falsely split.
     const bothSdh = [
