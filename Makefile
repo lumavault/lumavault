@@ -6,6 +6,9 @@ PNPM ?= pnpm
 PROTO_SRCS := $(shell find proto -name '*.proto')
 PROTO_STAMP := core/gen/.proto-stamp
 
+# Protos services/downloader calls: the Gateway's StorageService and the Cinema sources RPCs.
+DOWNLOADER_PROTO_PATHS := --path proto/lumavault/v1/storage.proto --path proto/lumavault/cinema/v1
+
 # pnpm writes this file on every successful install.
 JS_DEPS := node_modules/.modules.yaml
 JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
@@ -23,12 +26,14 @@ proto:
 	$(BUF) generate
 	$(BUF) generate --template buf.gen.swift.yaml
 	$(BUF) generate --template buf.gen.go.yaml --path proto/lumavault/v1
+	$(BUF) generate --template buf.gen.go.downloader.yaml $(DOWNLOADER_PROTO_PATHS)
 	@mkdir -p core/gen && touch $(PROTO_STAMP)
 
-$(PROTO_STAMP): $(PROTO_SRCS) buf.yaml buf.gen.yaml buf.gen.swift.yaml buf.gen.go.yaml
+$(PROTO_STAMP): $(PROTO_SRCS) buf.yaml buf.gen.yaml buf.gen.swift.yaml buf.gen.go.yaml buf.gen.go.downloader.yaml
 	$(BUF) generate
 	$(BUF) generate --template buf.gen.swift.yaml
 	$(BUF) generate --template buf.gen.go.yaml --path proto/lumavault/v1
+	$(BUF) generate --template buf.gen.go.downloader.yaml $(DOWNLOADER_PROTO_PATHS)
 	@mkdir -p core/gen && touch $@
 
 $(JS_DEPS): $(JS_MANIFESTS)
@@ -48,7 +53,7 @@ lint: lint-go lint-js lint-swift
 
 lint-go: $(PROTO_STAMP)
 	$(BUF) lint
-	go vet ./core/...
+	go vet ./core/... ./services/downloader/...
 
 lint-js: $(SDK_BUILD)
 	$(PNPM) -r --if-present run typecheck
@@ -59,7 +64,7 @@ lint-swift: $(PROTO_STAMP)
 test: test-go test-js test-swift
 
 test-go: $(PROTO_STAMP)
-	go test -race ./core/...
+	go test -race ./core/... ./services/downloader/...
 
 test-js: $(SDK_BUILD)
 	$(PNPM) -r --if-present run test
@@ -106,4 +111,4 @@ flows-ui: $(PROTO_STAMP) $(SDK_BUILD)
 	$(PNPM) --filter @lumavault/e2e run flows:ui
 
 clean:
-	rm -rf bin/ core/gen/ sdk/web/src/gen/ sdk/web/dist/ sdk/swift/Sources/LumaVaultSDK/Gen/
+	rm -rf bin/ core/gen/ services/downloader/gen/ sdk/web/src/gen/ sdk/web/dist/ sdk/swift/Sources/LumaVaultSDK/Gen/

@@ -1,5 +1,5 @@
-# Go stubs for the Storage Core only. App and IAM protos are served by apps/api in Node,
-# so they get no Go code. Run with: buf generate --template buf.gen.go.yaml --path proto/lumavault/v1
+# Go stubs for the Storage Core only. services/downloader gets its own from
+# buf.gen.go.downloader.yaml. Run with: buf generate --template buf.gen.go.yaml --path proto/lumavault/v1
 version: v2
 managed:
   enabled: true
