@@ -43,60 +43,82 @@ public struct CinemaHomeView: View {
                 }
 
             case .loaded(let content):
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: isRegularWidth ? 32 : 24) {
-                        if !content.heroes.isEmpty {
-                            HeroCarouselView(
-                                heroes: content.heroes,
-                                isRegularWidth: isRegularWidth,
-                                onPrimaryAction: handleHeroAction,
-                                onMoreInfo: handleRoute
-                            )
-                        }
+                GeometryReader { proxy in
+                    let safeTop = proxy.safeAreaInsets.top
+                    let safeLeading = proxy.safeAreaInsets.leading
+                    let safeTrailing = proxy.safeAreaInsets.trailing
+                    let fullWidth = proxy.size.width + safeLeading + safeTrailing
+                    let computedHeroHeight = heroHeight(for: proxy.size, safeTop: safeTop)
 
-                        if !content.continueWatching.isEmpty {
-                            ContinueWatchingRowView(
-                                items: content.continueWatching,
-                                isRegularWidth: isRegularWidth,
-                                onSelect: { router.play($0.target) }
-                            )
-                        }
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: isRegularWidth ? 32 : 24) {
+                            if !content.heroes.isEmpty {
+                                HeroCarouselView(
+                                    heroes: content.heroes,
+                                    width: fullWidth,
+                                    height: computedHeroHeight,
+                                    safeTop: safeTop,
+                                    safeLeading: safeLeading,
+                                    safeTrailing: safeTrailing,
+                                    isRegularWidth: isRegularWidth,
+                                    onPrimaryAction: handleHeroAction,
+                                    onMoreInfo: handleRoute
+                                )
+                            }
 
-                        if !content.recentlyAdded.isEmpty {
-                            PosterRowView(
-                                title: "Recently Added",
-                                items: content.recentlyAdded,
-                                isRegularWidth: isRegularWidth,
-                                seeAllAction: nil,
-                                onSelect: { handleRoute($0.route) }
-                            )
-                        }
+                            if !content.continueWatching.isEmpty {
+                                ContinueWatchingRowView(
+                                    items: content.continueWatching,
+                                    safeLeading: safeLeading,
+                                    safeTrailing: safeTrailing,
+                                    isRegularWidth: isRegularWidth,
+                                    onSelect: { router.play($0.target) }
+                                )
+                            }
 
-                        if !content.movies.isEmpty {
-                            PosterRowView(
-                                title: "Movies",
-                                items: content.movies,
-                                isRegularWidth: isRegularWidth,
-                                seeAllAction: { router.openBrowse(.movies) },
-                                onSelect: { handleRoute($0.route) }
-                            )
-                        }
+                            if !content.recentlyAdded.isEmpty {
+                                PosterRowView(
+                                    title: "Recently Added",
+                                    items: content.recentlyAdded,
+                                    safeLeading: safeLeading,
+                                    safeTrailing: safeTrailing,
+                                    isRegularWidth: isRegularWidth,
+                                    seeAllAction: nil,
+                                    onSelect: { handleRoute($0.route) }
+                                )
+                            }
 
-                        if !content.series.isEmpty {
-                            PosterRowView(
-                                title: "Series",
-                                items: content.series,
-                                isRegularWidth: isRegularWidth,
-                                seeAllAction: { router.openBrowse(.series) },
-                                onSelect: { handleRoute($0.route) }
-                            )
+                            if !content.movies.isEmpty {
+                                PosterRowView(
+                                    title: "Movies",
+                                    items: content.movies,
+                                    safeLeading: safeLeading,
+                                    safeTrailing: safeTrailing,
+                                    isRegularWidth: isRegularWidth,
+                                    seeAllAction: { router.openBrowse(.movies) },
+                                    onSelect: { handleRoute($0.route) }
+                                )
+                            }
+
+                            if !content.series.isEmpty {
+                                PosterRowView(
+                                    title: "Series",
+                                    items: content.series,
+                                    safeLeading: safeLeading,
+                                    safeTrailing: safeTrailing,
+                                    isRegularWidth: isRegularWidth,
+                                    seeAllAction: { router.openBrowse(.series) },
+                                    onSelect: { handleRoute($0.route) }
+                                )
+                            }
                         }
+                        .frame(width: fullWidth, alignment: .leading)
+                        .padding(.bottom, 36)
                     }
-                    .padding(.bottom, 36)
-                }
-                .ignoresSafeArea(edges: .top)
-                .refreshable {
-                    await viewModel.refresh()
+                    .ignoresSafeArea(edges: [.top, .horizontal])
+                    .refreshable {
+                        await viewModel.refresh()
+                    }
                 }
             }
         }
@@ -115,6 +137,12 @@ public struct CinemaHomeView: View {
 
     private var isRegularWidth: Bool {
         sizeClass == .regular
+    }
+
+    private func heroHeight(for viewportSize: CGSize, safeTop: CGFloat) -> CGFloat {
+        let maxContentHeight: CGFloat = isRegularWidth ? 460 : 380
+        let contentHeight = min(max(viewportSize.height * 0.62, 260), maxContentHeight)
+        return contentHeight + safeTop
     }
 
     private func handleHeroAction(_ action: HeroPrimaryAction) {
@@ -138,17 +166,17 @@ public struct CinemaHomeView: View {
 
 private struct HeroCarouselView: View {
     let heroes: [HeroSlide]
+    let width: CGFloat
+    let height: CGFloat
+    let safeTop: CGFloat
+    let safeLeading: CGFloat
+    let safeTrailing: CGFloat
     let isRegularWidth: Bool
     let onPrimaryAction: (HeroPrimaryAction) -> Void
     let onMoreInfo: (CinemaDetailRoute) -> Void
 
     @State private var currentIndex = 0
-    @State private var isUserInteracting = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var heroHeight: CGFloat {
-        isRegularWidth ? 540 : 460
-    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -156,7 +184,11 @@ private struct HeroCarouselView: View {
                 ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
                     HeroSlideCardView(
                         hero: hero,
-                        height: heroHeight,
+                        width: width,
+                        height: height,
+                        safeTop: safeTop,
+                        safeLeading: safeLeading,
+                        safeTrailing: safeTrailing,
                         isRegularWidth: isRegularWidth,
                         onPrimaryAction: onPrimaryAction,
                         onMoreInfo: onMoreInfo
@@ -167,12 +199,8 @@ private struct HeroCarouselView: View {
             #if os(iOS)
             .tabViewStyle(.page(indexDisplayMode: .never))
             #endif
-            .frame(height: heroHeight)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 4)
-                    .onChanged { _ in isUserInteracting = true }
-                    .onEnded { _ in isUserInteracting = false }
-            )
+            .ignoresSafeArea(edges: [.top, .horizontal])
+            .frame(width: width, height: height)
 
             if heroes.count > 1 {
                 HStack(spacing: 6) {
@@ -183,19 +211,22 @@ private struct HeroCarouselView: View {
                             }
                         } label: {
                             Capsule()
-                                .fill(index == currentIndex ? CinemaTheme.accent : Color.white.opacity(0.35))
+                                .fill(index == currentIndex ? CinemaTheme.accent : Color.white.opacity(0.38))
                                 .frame(width: index == currentIndex ? 24 : 8, height: 4)
                         }
                         .accessibilityLabel("Show \(hero.title)")
                     }
                 }
+                .padding(.leading, safeLeading)
+                .padding(.trailing, safeTrailing)
                 .padding(.bottom, 12)
             }
         }
+        .frame(width: width, height: height)
         .task(id: rotationTaskKey) {
-            guard heroes.count > 1, !reduceMotion, !isUserInteracting else { return }
+            guard heroes.count > 1, !reduceMotion else { return }
             try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled, !isUserInteracting else { return }
+            guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: 0.45)) {
                 currentIndex = (currentIndex + 1) % heroes.count
             }
@@ -203,16 +234,24 @@ private struct HeroCarouselView: View {
     }
 
     private var rotationTaskKey: String {
-        "\(currentIndex)-\(heroes.count)-\(reduceMotion)-\(isUserInteracting)"
+        "\(currentIndex)-\(heroes.count)-\(reduceMotion)"
     }
 }
 
 private struct HeroSlideCardView: View {
     let hero: HeroSlide
+    let width: CGFloat
     let height: CGFloat
+    let safeTop: CGFloat
+    let safeLeading: CGFloat
+    let safeTrailing: CGFloat
     let isRegularWidth: Bool
     let onPrimaryAction: (HeroPrimaryAction) -> Void
     let onMoreInfo: (CinemaDetailRoute) -> Void
+
+    private var horizontalPadding: CGFloat {
+        isRegularWidth ? 32 : 20
+    }
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -221,38 +260,56 @@ private struct HeroSlideCardView: View {
                 title: hero.title,
                 decorative: true
             )
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .clipped()
+            .frame(width: width, height: height)
 
+            // Top scrim keeps the navigation title readable over bright backdrops.
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [
+                        CinemaTheme.background.opacity(0.72),
+                        CinemaTheme.background.opacity(0.28),
+                        .clear,
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: max(safeTop + 72, 120))
+                Spacer(minLength: 0)
+            }
+            .frame(width: width, height: height)
+
+            // Bottom scrim anchors hero typography and blends seamlessly into the rows below.
             LinearGradient(
-                colors: [
-                    CinemaTheme.background.opacity(0.15),
-                    CinemaTheme.background.opacity(0.55),
-                    CinemaTheme.background,
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: CinemaTheme.background.opacity(0.28), location: 0.42),
+                    .init(color: CinemaTheme.background.opacity(0.84), location: 0.78),
+                    .init(color: CinemaTheme.background, location: 1.0),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
+            .frame(width: width, height: height)
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(hero.title)
-                    .font(isRegularWidth ? .system(size: 42, weight: .heavy) : .system(size: 30, weight: .heavy))
+                    .font(isRegularWidth ? .system(size: 40, weight: .heavy) : .system(size: 30, weight: .heavy))
                     .foregroundStyle(CinemaTheme.foreground)
                     .lineLimit(2)
+                    .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
 
                 if !hero.meta.isEmpty {
                     Text(hero.meta.joined(separator: " • "))
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(CinemaTheme.foreground.opacity(0.78))
+                        .foregroundStyle(CinemaTheme.foreground.opacity(0.84))
                 }
 
                 if !hero.overview.isEmpty {
                     Text(hero.overview)
                         .font(.subheadline)
-                        .foregroundStyle(CinemaTheme.foreground.opacity(0.85))
+                        .foregroundStyle(CinemaTheme.foreground.opacity(0.88))
                         .lineLimit(isRegularWidth ? 3 : 2)
-                        .frame(maxWidth: 560, alignment: .leading)
+                        .frame(maxWidth: 540, alignment: .leading)
                 }
 
                 HStack(spacing: 12) {
@@ -272,14 +329,21 @@ private struct HeroSlideCardView: View {
                 }
                 .padding(.top, 4)
             }
-            .padding(.horizontal, isRegularWidth ? 32 : 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, safeTop + 20)
+            .padding(.leading, safeLeading + horizontalPadding)
+            .padding(.trailing, safeTrailing + horizontalPadding)
             .padding(.bottom, 34)
         }
+        .frame(width: width, height: height)
+        .clipped()
     }
 }
 
 private struct ContinueWatchingRowView: View {
     let items: [ContinueWatchingCard]
+    let safeLeading: CGFloat
+    let safeTrailing: CGFloat
     let isRegularWidth: Bool
     let onSelect: (ContinueWatchingCard) -> Void
 
@@ -287,12 +351,17 @@ private struct ContinueWatchingRowView: View {
         isRegularWidth ? 290 : 230
     }
 
+    private var horizontalPadding: CGFloat {
+        isRegularWidth ? 32 : 20
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Continue Watching")
                 .font(.title3.weight(.bold))
                 .foregroundStyle(CinemaTheme.foreground)
-                .padding(.horizontal, horizontalPadding)
+                .padding(.leading, safeLeading + horizontalPadding)
+                .padding(.trailing, safeTrailing + horizontalPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
@@ -307,7 +376,7 @@ private struct ContinueWatchingRowView: View {
                                         title: item.title,
                                         aspectRatio: 16 / 9
                                     )
-                                    .frame(width: cardWidth)
+                                    .frame(width: cardWidth, height: cardWidth * 9 / 16)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                                     LinearGradient(
@@ -343,25 +412,28 @@ private struct ContinueWatchingRowView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, horizontalPadding)
             }
+            .contentMargins(.leading, safeLeading + horizontalPadding, for: .scrollContent)
+            .contentMargins(.trailing, safeTrailing + horizontalPadding, for: .scrollContent)
         }
-    }
-
-    private var horizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 20
     }
 }
 
 private struct PosterRowView: View {
     let title: String
     let items: [HomePosterCard]
+    let safeLeading: CGFloat
+    let safeTrailing: CGFloat
     let isRegularWidth: Bool
     let seeAllAction: (() -> Void)?
     let onSelect: (HomePosterCard) -> Void
 
     private var posterWidth: CGFloat {
         isRegularWidth ? 168 : 132
+    }
+
+    private var horizontalPadding: CGFloat {
+        isRegularWidth ? 32 : 20
     }
 
     var body: some View {
@@ -377,7 +449,8 @@ private struct PosterRowView: View {
                         .foregroundStyle(CinemaTheme.accent)
                 }
             }
-            .padding(.horizontal, horizontalPadding)
+            .padding(.leading, safeLeading + horizontalPadding)
+            .padding(.trailing, safeTrailing + horizontalPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
@@ -415,13 +488,10 @@ private struct PosterRowView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, horizontalPadding)
             }
+            .contentMargins(.leading, safeLeading + horizontalPadding, for: .scrollContent)
+            .contentMargins(.trailing, safeTrailing + horizontalPadding, for: .scrollContent)
         }
-    }
-
-    private var horizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 20
     }
 }
 
@@ -433,7 +503,7 @@ private struct HomeSkeletonView: View {
             VStack(alignment: .leading, spacing: 24) {
                 Rectangle()
                     .fill(CinemaTheme.card)
-                    .frame(height: isRegularWidth ? 540 : 460)
+                    .frame(height: isRegularWidth ? 500 : 420)
 
                 ForEach(0..<2, id: \.self) { _ in
                     VStack(alignment: .leading, spacing: 12) {
