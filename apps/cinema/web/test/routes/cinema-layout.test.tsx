@@ -75,6 +75,12 @@ describe('Cinema layout', () => {
 
     const nav = await screen.findByRole('navigation', { name: 'Main' })
     expect(nav).toBeInTheDocument()
+    const brandLink = screen.getByRole('link', { name: 'LumaVault Cinema' })
+    expect(brandLink).toHaveAttribute('href', '/')
+    expect(brandLink.querySelector('svg')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    )
     expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute(
       'href',
       '/',
