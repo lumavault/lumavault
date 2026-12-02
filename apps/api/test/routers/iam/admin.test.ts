@@ -24,6 +24,8 @@ import {
   type ModuleContext,
 } from '#/server/modules.js'
 import { createWorkerRegistry } from '#/services/workers/index.js'
+import { CINEMA_ART_WORKER_ID } from '#/workers/cinema-art/index.js'
+import { CINEMA_MATCHER_WORKER_ID } from '#/workers/cinema-matcher/index.js'
 import { IAM_RESERVATION_SWEEPER_WORKER_ID } from '#/workers/iam-sweeper.js'
 import { STORAGE_GC_WORKER_ID } from '#/workers/storage-gc.js'
 import {
@@ -452,7 +454,7 @@ describe('dev-only workers', () => {
     ).toBe(Code.PermissionDenied)
   })
 
-  it('lists platform workers and runs them on demand when dev tools are enabled', async () => {
+  it('lists all registered workers and runs them on demand when dev tools are enabled', async () => {
     const gcCalls: Array<{ gracePeriodMs?: number } | undefined> = []
     const modules = await loadModules()
     const devCtx = createTestContext(database, {
@@ -475,6 +477,8 @@ describe('dev-only workers', () => {
       expect.arrayContaining([
         STORAGE_GC_WORKER_ID,
         IAM_RESERVATION_SWEEPER_WORKER_ID,
+        CINEMA_MATCHER_WORKER_ID,
+        CINEMA_ART_WORKER_ID,
       ]),
     )
     expect(
@@ -501,6 +505,14 @@ describe('dev-only workers', () => {
       workerId: IAM_RESERVATION_SWEEPER_WORKER_ID,
     })
     expect(sweep.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+
+    const matcher = await admin.runWorker({
+      workerId: CINEMA_MATCHER_WORKER_ID,
+    })
+    expect(matcher.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+
+    const art = await admin.runWorker({ workerId: CINEMA_ART_WORKER_ID })
+    expect(art.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
 
     // Subsequent ListWorkers reflects the in-memory lastRun for each worker.
     const after = await admin.listWorkers({})
