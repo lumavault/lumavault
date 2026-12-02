@@ -41,9 +41,10 @@ export function TopBar() {
           <span className="hidden sm:inline">LumaVault </span>Cinema
         </Link>
         <nav aria-label="Main" className="flex items-center gap-4 sm:gap-6">
+          {/* Phones drop this link to make room; the logo also goes Home. */}
           <Link
             to="/"
-            className={NAV_LINK_CLASS}
+            className={cn(NAV_LINK_CLASS, 'hidden sm:inline')}
             activeOptions={{ exact: true, includeSearch: false }}
           >
             Home
@@ -61,6 +62,9 @@ export function TopBar() {
             className={NAV_LINK_CLASS}
           >
             Series
+          </Link>
+          <Link to="/discover" className={NAV_LINK_CLASS}>
+            Discover
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-2 sm:gap-4">

@@ -9,6 +9,7 @@ import {
   CinemaService,
   GetHomeResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import {
   App,
   GetViewerResponseSchema,
@@ -65,6 +66,7 @@ export interface RenderCinemaOptions {
   unauthenticated?: boolean
   iamHandlers?: Partial<ServiceImpl<typeof IamService>>
   cinemaHandlers?: Partial<ServiceImpl<typeof CinemaService>>
+  sourcesHandlers?: Partial<ServiceImpl<typeof CinemaSourcesService>>
 }
 
 export function renderCinema(options: RenderCinemaOptions = {}) {
@@ -82,6 +84,7 @@ export function renderCinema(options: RenderCinemaOptions = {}) {
       getHome: () => create(GetHomeResponseSchema),
       ...options.cinemaHandlers,
     })
+    service(CinemaSourcesService, { ...options.sourcesHandlers })
   })
   const history = createMemoryHistory({
     initialEntries: [options.initialPath ?? '/'],
