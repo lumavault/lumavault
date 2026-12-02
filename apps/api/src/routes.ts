@@ -7,6 +7,9 @@ export const RPC_PREFIX = '/api/rpc'
 // Cinema catalog posters and backdrops, proxied from TMDB so clients never load TMDB links.
 export const CINEMA_CATALOG_IMAGE_PATH = '/api/cinema/catalog-images'
 
+// Cinema HLS master and media playlists, HMAC-signed so media elements can load them without Bearer headers.
+export const CINEMA_HLS_PATH = '/api/cinema/hls'
+
 // Better Auth is mounted under this path.
 export const AUTH_BASE_PATH = '/api/auth'
 
