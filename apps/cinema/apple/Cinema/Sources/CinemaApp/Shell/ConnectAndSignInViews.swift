@@ -199,6 +199,7 @@ struct SignInView: View {
 struct ConnectionErrorView: View {
     let message: String
     let session: LumaVaultSession
+    @State private var isSwitchServerConfirmPresented = false
 
     var body: some View {
         AuthCardContainer(
@@ -223,12 +224,24 @@ struct ConnectionErrorView: View {
                 }
                 .buttonStyle(CinemaSecondaryButtonStyle())
 
-                Button("Change server") {
-                    Task { await session.switchServer() }
+                Button("Switch server") {
+                    isSwitchServerConfirmPresented = true
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(CinemaTheme.mutedForeground)
             }
+        }
+        .confirmationDialog(
+            "Switch server?",
+            isPresented: $isSwitchServerConfirmPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Switch server", role: .destructive) {
+                Task { await session.switchServer() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You will be signed out of this server and asked to enter a new server address.")
         }
     }
 }
@@ -276,6 +289,11 @@ struct AccountSheetView: View {
     let viewer: ViewerInfo
     let session: LumaVaultSession
     @Environment(\.dismiss) private var dismiss
+    @State private var isSwitchServerConfirmPresented = false
+
+    private var serverHost: String {
+        storedSession.apiURL.host ?? storedSession.apiURL.absoluteString
+    }
 
     var body: some View {
         NavigationStack {
@@ -290,7 +308,7 @@ struct AccountSheetView: View {
                 .listRowBackground(CinemaTheme.card)
 
                 Section("Server") {
-                    LabeledContent("Address", value: storedSession.apiURL.host ?? storedSession.apiURL.absoluteString)
+                    LabeledContent("Address", value: serverHost)
                 }
                 .listRowBackground(CinemaTheme.card)
 
@@ -300,14 +318,26 @@ struct AccountSheetView: View {
                         Task { await session.signOut() }
                     }
                     Button("Switch server", role: .destructive) {
-                        dismiss()
-                        Task { await session.switchServer() }
+                        isSwitchServerConfirmPresented = true
                     }
                 }
                 .listRowBackground(CinemaTheme.card)
             }
             .scrollContentBackground(.hidden)
             .background(CinemaTheme.background)
+            .confirmationDialog(
+                "Switch server?",
+                isPresented: $isSwitchServerConfirmPresented,
+                titleVisibility: .visible
+            ) {
+                Button("Switch server", role: .destructive) {
+                    dismiss()
+                    Task { await session.switchServer() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You will be signed out of \(serverHost) and asked to connect to another server.")
+            }
             .navigationTitle("Account")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

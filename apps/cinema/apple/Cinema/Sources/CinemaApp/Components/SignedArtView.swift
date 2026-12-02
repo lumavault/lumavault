@@ -33,22 +33,24 @@ public struct SignedArtView: View {
 
     public var body: some View {
         let cacheKey = SignedArtCacheKey.cacheKey(for: urlString)
-        ZStack {
-            fallbackArt
-            if let image {
-                image
-                    .resizable()
-                    .scaledToFill()
-                    .transition(.opacity.animation(.easeIn(duration: 0.18)))
+        // Keeping the scaled-to-fill image inside an overlay prevents it from expanding
+        // surrounding ZStack or ScrollView containers beyond their proposed width.
+        fallbackArt
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(OptionalAspectRatioModifier(ratio: aspectRatio))
+            .overlay {
+                if let image {
+                    image
+                        .resizable()
+                        .scaledToFill()
+                        .transition(.opacity.animation(.easeIn(duration: 0.18)))
+                }
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(OptionalAspectRatioModifier(ratio: aspectRatio))
-        .clipped()
-        .accessibilityHidden(decorative)
-        .task(id: cacheKey) {
-            await loadIfNeeded(cacheKey: cacheKey)
-        }
+            .clipped()
+            .accessibilityHidden(decorative)
+            .task(id: cacheKey) {
+                await loadIfNeeded(cacheKey: cacheKey)
+            }
     }
 
     private var fallbackArt: some View {
@@ -118,7 +120,7 @@ private struct OptionalAspectRatioModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if let ratio {
-            content.aspectRatio(ratio, contentMode: .fill)
+            content.aspectRatio(ratio, contentMode: .fit)
         } else {
             content
         }
