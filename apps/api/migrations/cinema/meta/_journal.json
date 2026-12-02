@@ -43,6 +43,13 @@
       "when": 1796275546321,
       "tag": "0005_play_now",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796277670613,
+      "tag": "0006_lush_blob",
+      "breakpoints": true
     }
   ]
 }

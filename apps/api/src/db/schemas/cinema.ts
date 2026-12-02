@@ -236,6 +236,42 @@ export const cinemaSubtitleTracks = cinemaSchema.table(
   ],
 )
 
+// Audio tracks discovered on a media file, with an optional claimed object ID for an
+// extracted audio rendition.
+export const cinemaAudioTracks = cinemaSchema.table(
+  'audio_tracks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mediaFileId: uuid('media_file_id')
+      .notNull()
+      .references(() => cinemaMediaFiles.id, { onDelete: 'cascade' }),
+    streamIndex: integer('stream_index').notNull(),
+    language: text('language'),
+    label: text('label').notNull().default(''),
+    codec: text('codec').notNull().default(''),
+    channels: integer('channels').notNull().default(2),
+    isDefault: boolean('is_default').notNull().default(false),
+    objectId: text('object_id')
+      .unique()
+      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      'audio_tracks_stream_index_nonnegative',
+      sql`${t.streamIndex} >= 0`,
+    ),
+    check('audio_tracks_channels_positive', sql`${t.channels} > 0`),
+    uniqueIndex('audio_tracks_media_file_stream_index_unique').on(
+      t.mediaFileId,
+      t.streamIndex,
+    ),
+    index('audio_tracks_media_file_id_idx').on(t.mediaFileId),
+  ],
+)
+
 // Watch progress
 
 // Per-user playback state attached to a movie or episode rather than a file, so replacing a
