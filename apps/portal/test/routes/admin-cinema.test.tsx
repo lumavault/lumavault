@@ -141,15 +141,18 @@ beforeEach(() => {
 describe('Super-Admin Cinema library route (/admin/cinema)', () => {
   it('hides the section and its nav entry from non-Super-Admins', async () => {
     const listMediaFiles = vi.fn()
+    const listSources = vi.fn()
     renderPortal({
       initialPath: '/admin/cinema',
       cinemaHandlers: { listMediaFiles },
+      sourcesHandlers: { listSources },
     })
 
     expect(
       await screen.findByText('Super-Admin access required'),
     ).toBeInTheDocument()
     expect(listMediaFiles).not.toHaveBeenCalled()
+    expect(listSources).not.toHaveBeenCalled()
     expect(
       document.querySelector('a[href="/admin/cinema"]'),
     ).not.toBeInTheDocument()
@@ -181,6 +184,17 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     await waitFor(() =>
       expect(list.at(-1)?.filter).toBe(MediaFileFilter.MATCHED),
     )
+  })
+
+  it('shows the Sources card below the library files', async () => {
+    renderCinema()
+
+    const library = await screen.findByText('Library files')
+    const sources = await screen.findByText('Sources')
+    expect(
+      library.compareDocumentPosition(sources) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 
   it('searches filenames on the server as you type and selects rows', async () => {

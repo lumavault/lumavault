@@ -6,6 +6,7 @@ import {
   type ServiceImpl,
 } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import {
   App,
   GetSetupStatusResponseSchema,
@@ -48,6 +49,7 @@ export const DEFAULT_TEST_VIEWER = create(GetViewerResponseSchema, {
 export function createFakeIamTransport(
   handlers?: Partial<ServiceImpl<typeof IamService>>,
   cinemaHandlers?: Partial<ServiceImpl<typeof CinemaService>>,
+  sourcesHandlers?: Partial<ServiceImpl<typeof CinemaSourcesService>>,
 ) {
   return createRouterTransport(({ service }) => {
     service(IamService, {
@@ -60,6 +62,7 @@ export function createFakeIamTransport(
       ...handlers,
     })
     service(CinemaService, cinemaHandlers ?? {})
+    service(CinemaSourcesService, sourcesHandlers ?? {})
   })
 }
 
@@ -110,6 +113,7 @@ export interface RenderPortalOptions {
   initialPath?: string
   iamHandlers?: Partial<ServiceImpl<typeof IamService>>
   cinemaHandlers?: Partial<ServiceImpl<typeof CinemaService>>
+  sourcesHandlers?: Partial<ServiceImpl<typeof CinemaSourcesService>>
   unauthenticated?: boolean
   authClient?: AuthClient
 }
@@ -120,7 +124,11 @@ export function renderPortal(options: RenderPortalOptions = {}) {
         options.iamHandlers,
         options.cinemaHandlers,
       )
-    : createFakeIamTransport(options.iamHandlers, options.cinemaHandlers)
+    : createFakeIamTransport(
+        options.iamHandlers,
+        options.cinemaHandlers,
+        options.sourcesHandlers,
+      )
   const queryClient = createQueryClient()
   const authClient = options.authClient ?? createFakeAuthClient()
   const history = createMemoryHistory({
