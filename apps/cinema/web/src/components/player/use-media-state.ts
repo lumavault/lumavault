@@ -1,5 +1,11 @@
 import * as React from 'react'
 
+import {
+  isAirPlaying,
+  supportsAirPlay,
+  type WebKitPlaybackTargetAvailabilityEvent,
+} from './media-actions'
+
 export interface MediaState {
   paused: boolean
   ended: boolean
@@ -11,6 +17,8 @@ export interface MediaState {
   muted: boolean
   rate: number
   fullscreen: boolean
+  airplayAvailable: boolean
+  airplaying: boolean
 }
 
 const INITIAL: MediaState = {
@@ -24,6 +32,8 @@ const INITIAL: MediaState = {
   muted: false,
   rate: 1,
   fullscreen: false,
+  airplayAvailable: false,
+  airplaying: false,
 }
 
 const MEDIA_EVENTS = [
@@ -50,7 +60,11 @@ function bufferedEndOf(video: HTMLVideoElement): number {
   return currentTime
 }
 
-function read(video: HTMLVideoElement, waiting: boolean): MediaState {
+function read(
+  video: HTMLVideoElement,
+  waiting: boolean,
+  airplayAvailable: boolean,
+): MediaState {
   return {
     paused: video.paused,
     ended: video.ended,
@@ -62,6 +76,8 @@ function read(video: HTMLVideoElement, waiting: boolean): MediaState {
     muted: video.muted,
     rate: video.playbackRate,
     fullscreen: Boolean(document.fullscreenElement),
+    airplayAvailable,
+    airplaying: isAirPlaying(video),
   }
 }
 
@@ -74,13 +90,20 @@ export function useMediaState(video: HTMLVideoElement | null): MediaState {
       return
     }
     let waiting = false
-    const update = () => setState(read(video, waiting))
+    let airplayAvailable = false
+    const hasAirPlay = supportsAirPlay(video)
+    const update = () => setState(read(video, waiting, airplayAvailable))
     const onWaiting = () => {
       waiting = true
       update()
     }
     const onReady = () => {
       waiting = false
+      update()
+    }
+    const onAirPlayAvailability = (event: Event) => {
+      const targetEvent = event as WebKitPlaybackTargetAvailabilityEvent
+      airplayAvailable = targetEvent.availability === 'available'
       update()
     }
     update()
@@ -90,6 +113,13 @@ export function useMediaState(video: HTMLVideoElement | null): MediaState {
     video.addEventListener('waiting', onWaiting)
     video.addEventListener('canplay', onReady)
     document.addEventListener('fullscreenchange', update)
+    if (hasAirPlay) {
+      video.addEventListener(
+        'webkitplaybacktargetavailabilitychanged',
+        onAirPlayAvailability,
+      )
+      video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', update)
+    }
     return () => {
       for (const name of MEDIA_EVENTS) {
         video.removeEventListener(name, name === 'playing' ? onReady : update)
@@ -97,6 +127,16 @@ export function useMediaState(video: HTMLVideoElement | null): MediaState {
       video.removeEventListener('waiting', onWaiting)
       video.removeEventListener('canplay', onReady)
       document.removeEventListener('fullscreenchange', update)
+      if (hasAirPlay) {
+        video.removeEventListener(
+          'webkitplaybacktargetavailabilitychanged',
+          onAirPlayAvailability,
+        )
+        video.removeEventListener(
+          'webkitcurrentplaybacktargetiswirelesschanged',
+          update,
+        )
+      }
     }
   }, [video])
 

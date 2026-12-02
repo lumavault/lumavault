@@ -244,8 +244,76 @@ describe('Player controls', () => {
     setPlaying(video, true)
 
     expect(video).not.toHaveAttribute('controls')
+    expect(video).toHaveAttribute('x-webkit-airplay', 'allow')
+    expect(screen.queryByRole('button', { name: 'AirPlay' })).toBeNull()
     fireEvent.click(video)
     expect(pause).toHaveBeenCalled()
+  })
+
+  it('shows the AirPlay button in Safari when a target is available', async () => {
+    const showPicker = vi.fn()
+    let wireless = false
+    Object.defineProperty(
+      HTMLMediaElement.prototype,
+      'webkitShowPlaybackTargetPicker',
+      {
+        configurable: true,
+        value: showPicker,
+      },
+    )
+    Object.defineProperty(
+      HTMLMediaElement.prototype,
+      'webkitCurrentPlaybackTargetIsWireless',
+      {
+        configurable: true,
+        get: () => wireless,
+      },
+    )
+
+    try {
+      const { video } = await openMovie()
+      expect(screen.queryByRole('button', { name: 'AirPlay' })).toBeNull()
+
+      const available = Object.assign(
+        new Event('webkitplaybacktargetavailabilitychanged'),
+        { availability: 'available' },
+      )
+      act(() => {
+        video.dispatchEvent(available)
+      })
+
+      const airplay = screen.getByRole('button', { name: 'AirPlay' })
+      expect(airplay).toHaveAttribute('aria-pressed', 'false')
+      fireEvent.click(airplay)
+      expect(showPicker).toHaveBeenCalledTimes(1)
+
+      wireless = true
+      act(() => {
+        video.dispatchEvent(
+          new Event('webkitcurrentplaybacktargetiswirelesschanged'),
+        )
+      })
+      expect(screen.getByRole('button', { name: 'AirPlay' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+
+      const unavailable = Object.assign(
+        new Event('webkitplaybacktargetavailabilitychanged'),
+        { availability: 'not-available' },
+      )
+      act(() => {
+        video.dispatchEvent(unavailable)
+      })
+      expect(screen.queryByRole('button', { name: 'AirPlay' })).toBeNull()
+    } finally {
+      delete (
+        HTMLMediaElement.prototype as unknown as Record<string, unknown>
+      ).webkitShowPlaybackTargetPicker
+      delete (
+        HTMLMediaElement.prototype as unknown as Record<string, unknown>
+      ).webkitCurrentPlaybackTargetIsWireless
+    }
   })
 })
 

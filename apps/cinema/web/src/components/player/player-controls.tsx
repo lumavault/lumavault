@@ -11,6 +11,7 @@ import {
 } from '@lumavault/ui/components/ui/dropdown-menu'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
+  AirplayIcon,
   GaugeIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -29,6 +30,7 @@ import {
   seekBy,
   seekTo,
   setVolume,
+  showAirPlayPicker,
   toggleFullscreen,
   toggleMute,
   togglePlay,
@@ -181,6 +183,27 @@ function SpeedMenu({
   )
 }
 
+export function AirPlayButton({
+  video,
+  active,
+  className,
+}: {
+  video: HTMLVideoElement
+  active: boolean
+  className?: string
+}) {
+  return (
+    <ControlButton
+      aria-label="AirPlay"
+      aria-pressed={active}
+      onClick={() => showAirPlayPicker(video)}
+      className={cn(active && 'text-primary hover:text-primary', className)}
+    >
+      <AirplayIcon />
+    </ControlButton>
+  )
+}
+
 interface PlayerControlsProps {
   video: HTMLVideoElement
   state: MediaState
@@ -271,6 +294,9 @@ export function PlayerControls({
             rate={state.rate}
             onOpenChange={onMenuOpenChange}
           />
+          {state.airplayAvailable ? (
+            <AirPlayButton video={video} active={state.airplaying} />
+          ) : null}
           <ControlButton
             aria-label={state.fullscreen ? 'Exit full screen' : 'Full screen'}
             onClick={toggleFullscreen}
