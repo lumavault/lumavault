@@ -136,7 +136,7 @@ export async function prepareLumaVaultArtifacts(
   return paths
 }
 
-// Initializes the empty root template database using db:push until migrations replace it.
+// Initializes the empty root template database using the per-schema migrations.
 async function initRootDatabase(
   repoRoot: string,
   databaseUrl: string,
@@ -144,11 +144,10 @@ async function initRootDatabase(
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     DATABASE_URL: databaseUrl,
-    DB_SCHEMA: '',
   }
   await runCheckedCommand(
     'pnpm',
-    ['--filter', '@lumavault/api', 'run', 'db:push', '--force'],
+    ['--filter', '@lumavault/api', 'run', 'db:migrate'],
     { cwd: repoRoot, env },
   )
 }

@@ -123,13 +123,12 @@ jobs:
       - name: Build SDK
         run: pnpm --filter @lumavault/sdk run build
 
-      # The API config sets strict, which prompts for confirmation; CI has no TTY, so force it.
-      # The last command checks that the tables really exist.
-      - name: Push database schema
+      # Apply every schema's migrations and confirm tables exist before starting Portal E2E.
+      - name: Apply database migrations
         run: |
-          pnpm --filter @lumavault/api exec tsx src/db/ensure-schemas.ts
-          pnpm --filter @lumavault/api exec drizzle-kit push --force
+          pnpm --filter @lumavault/api run db:migrate
           psql "$DATABASE_URL" -c 'SELECT 1 FROM iam.upload_reservations LIMIT 0'
+          psql "$DATABASE_URL" -c 'SELECT 1 FROM cinema.movies LIMIT 0'
 
       - name: Install Playwright Chromium
         run: pnpm --filter @lumavault/portal exec playwright install --with-deps chromium

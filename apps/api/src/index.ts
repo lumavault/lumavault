@@ -1,7 +1,8 @@
 // Server entry: reads config, loads modules, serves on PORT, and shuts down cleanly.
 import { serve } from '@hono/node-server'
 import { createAuth } from '#/auth/auth.js'
-import { createDatabase, ensureSchemas } from '#/db/index.js'
+import { createDatabase } from '#/db/index.js'
+import { migrateAll } from '#/db/migrate.js'
 import * as authTables from '#/db/schemas/auth.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
@@ -21,7 +22,12 @@ import { SHUTDOWN_TIMEOUT_MS } from './constants.js'
 
 const config = loadConfig(process.env)
 const database = createDatabase(config.databaseUrl)
-await ensureSchemas(database.db)
+try {
+  await migrateAll(database.pool)
+} catch (err) {
+  await database.close()
+  throw err
+}
 
 const mailer = createMailer({ smtpUrl: config.smtpUrl, from: config.mailFrom })
 const email = createEmailService(mailer)
