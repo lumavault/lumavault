@@ -38,9 +38,11 @@ load_env
 : "${LUMAVAULT_WEB_ORIGINS:=http://localhost:${PORTAL_PORT},http://localhost:3001,http://localhost:${CINEMA_PORT},http://localhost:3003}"
 # Mailpit catches every email; read them at http://localhost:8025.
 : "${SMTP_URL:=smtp://localhost:1025}"
+# Dev-only tools (such as running background workers on demand in Portal).
+: "${LUMAVAULT_DEV_TOOLS:=true}"
 
 export DATABASE_URL LUMAVAULT_DATA_DIR PORT LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AUTH_SECRET \
-  LUMAVAULT_GATEWAY_URL LUMAVAULT_PORTAL_URL LUMAVAULT_WEB_ORIGINS SMTP_URL
+  LUMAVAULT_GATEWAY_URL LUMAVAULT_PORTAL_URL LUMAVAULT_WEB_ORIGINS SMTP_URL LUMAVAULT_DEV_TOOLS
 
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
 make core/gen/.proto-stamp node_modules/.modules.yaml sdk/web/dist/index.js
@@ -49,6 +51,7 @@ start gateway go run ./core/cmd/lumavault -addr ":${GATEWAY_PORT}"
 start api pnpm --dir apps/api dev
 if [[ -f apps/portal/package.json ]]; then
   start portal env VITE_API_URL="http://localhost:${PORT}" VITE_GATEWAY_URL="${LUMAVAULT_GATEWAY_URL}" VITE_PORTAL_URL="${LUMAVAULT_PORTAL_URL}" \
+    VITE_DEV_TOOLS="${LUMAVAULT_DEV_TOOLS}" \
     pnpm --dir apps/portal exec vite --port "${PORTAL_PORT}" --strictPort
 fi
 if [[ -f apps/cinema/web/package.json ]]; then
