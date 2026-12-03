@@ -1,7 +1,7 @@
-# The Cinema downloader behind the Surfshark VPN. It shares the vpn service's network, so all
-# of its traffic leaves through the WireGuard tunnel; only the API and Gateway on the host
-# bypass it. Settings come from the gitignored .env file, listed in .env.example. Start with:
-# docker compose -f docker-compose.downloader.yml up -d --build
+# The Cinema downloader behind the Surfshark VPN, started by make dev. It shares the vpn
+# service's network, so all of its traffic leaves through the WireGuard tunnel; only the API
+# and Gateway on the host bypass it. Settings come from the gitignored .env file, listed in
+# .env.example.
 name: lumavault-downloader
 
 services:
@@ -33,8 +33,8 @@ services:
       vpn:
         condition: service_healthy
     environment:
-      LUMAVAULT_API_URL: http://${LUMAVAULT_HOST_IP:-0.250.250.254}:4000
-      LUMAVAULT_GATEWAY_URL: http://${LUMAVAULT_HOST_IP:-0.250.250.254}:8080
+      LUMAVAULT_API_URL: http://${LUMAVAULT_HOST_IP:-0.250.250.254}:${PORT:-4000}
+      LUMAVAULT_GATEWAY_URL: http://${LUMAVAULT_HOST_IP:-0.250.250.254}:${GATEWAY_PORT:-8080}
       LUMAVAULT_DOWNLOADER_API_KEY: ${LUMAVAULT_DOWNLOADER_API_KEY:?set LUMAVAULT_DOWNLOADER_API_KEY in .env}
       LUMAVAULT_DOWNLOADER_HOME_IP: ${LUMAVAULT_DOWNLOADER_HOME_IP:?set LUMAVAULT_DOWNLOADER_HOME_IP in .env}
     volumes:
