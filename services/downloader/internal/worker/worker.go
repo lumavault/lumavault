@@ -35,6 +35,11 @@ type Converter interface {
 	Convert(ctx context.Context, src, dst string) error
 }
 
+// Tunnel reports whether traffic leaves through the VPN. Check returns nil only when it does.
+type Tunnel interface {
+	Check(ctx context.Context) error
+}
+
 // Config sets how the worker paces itself.
 type Config struct {
 	// Jobs is how many jobs run at once.
@@ -55,22 +60,23 @@ type Worker struct {
 	uploader  Uploader
 	fetcher   fetch.Fetcher
 	converter Converter
+	tunnel    Tunnel
 	disk      *tempdisk.Disk
 	cfg       Config
 	log       *slog.Logger
 }
 
 // New returns a Worker.
-func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, converter Converter, cfg Config, log *slog.Logger) *Worker {
+func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, converter Converter, tunnel Tunnel, cfg Config, log *slog.Logger) *Worker {
 	return &Worker{
-		api: api, uploader: uploader, fetcher: fetcher, converter: converter,
+		api: api, uploader: uploader, fetcher: fetcher, converter: converter, tunnel: tunnel,
 		disk: tempdisk.New(cfg.DiskCapBytes), cfg: cfg, log: log,
 	}
 }
 
 // Run deletes temp files a crash left behind, then claims and runs jobs until ctx is
-// cancelled, and waits for running jobs to stop. Jobs stopped by shutdown are not failed;
-// their leases expire and the API queues them again.
+// cancelled, and waits for running jobs to stop. It claims nothing while the tunnel is down.
+// Jobs stopped by shutdown are not failed; their leases expire and the API queues them again.
 func (w *Worker) Run(ctx context.Context) {
 	if err := tempdisk.Sweep(w.cfg.Dir); err != nil {
 		w.log.Warn("could not delete leftover temp files", "dir", w.cfg.Dir, "err", err)
@@ -104,7 +110,12 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
+// claim asks the API for a job, but only while the tunnel is up: the API stays reachable when
+// the tunnel drops, and a claimed job could then only fail.
 func (w *Worker) claim(ctx context.Context) (*cinemav1.DownloadTask, error) {
+	if err := w.tunnel.Check(ctx); err != nil {
+		return nil, fmt.Errorf("not claiming: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.ClaimDownloadJob(ctx, &cinemav1.ClaimDownloadJobRequest{})

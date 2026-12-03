@@ -1,0 +1,6 @@
+# gluetun control server roles. The downloader reads these two routes over loopback to check
+# the tunnel before claiming jobs. Every other route stays locked.
+[[roles]]
+name = "lumavault-downloader"
+routes = ["GET /v1/vpn/status", "GET /v1/publicip/ip"]
+auth = "none"

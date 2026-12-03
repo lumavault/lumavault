@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,6 +189,17 @@ func (l localFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir s
 type options struct {
 	converter Converter
 	dir       string
+	tunnel    Tunnel
+}
+
+// fakeTunnel is up until set down.
+type fakeTunnel struct{ down atomic.Bool }
+
+func (f *fakeTunnel) Check(context.Context) error {
+	if f.down.Load() {
+		return errors.New("tunnel down")
+	}
+	return nil
 }
 
 // start runs a Worker against the fake API and a fake Gateway until the test ends.
@@ -203,6 +215,9 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	if opt.dir == "" {
 		opt.dir = t.TempDir()
 	}
+	if opt.tunnel == nil {
+		opt.tunnel = &fakeTunnel{}
+	}
 	server := connect.NewServer()
 	cinemav1connect.RegisterCinemaSourcesServiceHandler(server, fake)
 	mux := http.NewServeMux()
@@ -216,7 +231,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(
 		connecthttp.NewTransport(gw.Server.Client(), gw.Server.URL)))
 	dir := opt.dir
-	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, Config{
+	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.tunnel, Config{
 		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -316,6 +331,25 @@ func (b *blockingFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, d
 	b.running--
 	b.mu.Unlock()
 	return "", ctx.Err()
+}
+
+func TestClaimsNothingWhileTunnelIsDown(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	tunnel := &fakeTunnel{}
+	tunnel.down.Store(true)
+	h := start(t, api, localFetcher{path}, 1, options{tunnel: tunnel})
+
+	time.Sleep(100 * time.Millisecond)
+	api.mu.Lock()
+	queued := len(api.queue)
+	api.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("claimed a job while the tunnel was down")
+	}
+
+	tunnel.down.Store(false)
+	h.waitDone(t, 1)
 }
 
 func TestCancelledJobStopsAndCleansUp(t *testing.T) {

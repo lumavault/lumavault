@@ -120,3 +120,17 @@ const (
 	// How long ffmpeg gets to exit after its job is cancelled before it is killed outright.
 	FFmpegWaitDelay = 5 * time.Second
 )
+
+// VPN check. The downloader shares gluetun's network, so gluetun's control server is on
+// loopback and answers whether the tunnel is up and which public IP traffic leaves from.
+const (
+	VPNStatusPath   = "/v1/vpn/status"
+	VPNPublicIPPath = "/v1/publicip/ip"
+	VPNStatusUp     = "running"
+	// Bounds each control server call.
+	VPNCheckTimeout = 10 * time.Second
+	// How long startup waits for the tunnel and its public IP before giving up, since gluetun
+	// looks up its public IP a moment after the tunnel connects.
+	VPNStartupWait  = 2 * time.Minute
+	VPNStartupRetry = 5 * time.Second
+)

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -24,6 +25,10 @@ type config struct {
 	diskCap     uint64
 	// allowList names hosts, IPs, or CIDR ranges links may reach even when private.
 	allowList []string
+	// vpnControlURL is gluetun's control server, which says whether the tunnel is up.
+	vpnControlURL string
+	// homeIP is the public IP traffic must never leave from.
+	homeIP netip.Addr
 }
 
 func parseConfig(args []string) (config, error) {
@@ -36,7 +41,7 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	var diskCap, allowList string
+	var diskCap, allowList, homeIP string
 
 	fs := flag.NewFlagSet("downloader", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -47,6 +52,8 @@ func parseConfig(args []string) (config, error) {
 	fs.IntVar(&cfg.conversions, "conversions", conversions, "conversions to run at once (env "+envConversions+")")
 	fs.StringVar(&diskCap, "disk-cap", stringFromEnv(envDiskCap, defaultDiskCap), "temp disk cap, such as 200GiB, in B, MiB, GiB, TiB, or plain bytes (env "+envDiskCap+")")
 	fs.StringVar(&allowList, "allow-list", stringFromEnv(envAllowList, ""), "comma-separated hosts, IPs, or CIDR ranges links may reach even when private (env "+envAllowList+")")
+	fs.StringVar(&cfg.vpnControlURL, "vpn-control-url", stringFromEnv(envVPNControl, defaultVPNControlURL), "gluetun control server URL (env "+envVPNControl+")")
+	fs.StringVar(&homeIP, "home-ip", stringFromEnv(envHomeIP, ""), "home public IP, which traffic must never leave from (env "+envHomeIP+")")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -63,6 +70,13 @@ func parseConfig(args []string) (config, error) {
 		}
 	}
 
+	if homeIP == "" {
+		return cfg, errors.New("-home-ip is required: the downloader runs only behind the VPN")
+	}
+	if cfg.homeIP, err = netip.ParseAddr(strings.TrimSpace(homeIP)); err != nil {
+		return cfg, fmt.Errorf("-home-ip: %w", err)
+	}
+
 	switch {
 	case cfg.apiKey == "":
 		return cfg, fmt.Errorf("%s is required: create an API key in the Portal's Super-Admin area", envAPIKey)
@@ -70,6 +84,8 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-api-url must be an http or https URL")
 	case !isHTTPURL(cfg.gatewayURL):
 		return cfg, errors.New("-gateway-url must be an http or https URL")
+	case !isHTTPURL(cfg.vpnControlURL):
+		return cfg, errors.New("-vpn-control-url must be an http or https URL")
 	case cfg.dir == "":
 		return cfg, errors.New("-dir must not be empty")
 	case cfg.jobs < 1:
