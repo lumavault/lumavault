@@ -3,7 +3,10 @@ import type { AudioTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_p
 import type Hls from 'hls.js'
 import type { MediaPlaylist } from 'hls.js'
 
-import { AUDIO_LANGUAGE_STORAGE_KEY } from './constants'
+import {
+  AUDIO_LANGUAGE_STORAGE_KEY,
+  DEFAULT_AUDIO_FALLBACK_LANGUAGE,
+} from './constants'
 
 export interface SelectableAudioTrack {
   index: number
@@ -125,10 +128,13 @@ export function writePreferredAudioLanguage(language: string): void {
   }
 }
 
-function pickPreferredTrackIndex(
+export function pickPreferredTrackIndex(
   tracks: SelectableAudioTrack[],
   preferredBaseLang: string,
 ): number | null {
+  if (tracks.length === 0) {
+    return null
+  }
   if (preferredBaseLang) {
     const matched = tracks.find(
       (track) => baseLanguageTag(track.language) === preferredBaseLang,
@@ -137,8 +143,18 @@ function pickPreferredTrackIndex(
       return matched.index
     }
   }
+  const english = tracks.find(
+    (track) =>
+      baseLanguageTag(track.language) === DEFAULT_AUDIO_FALLBACK_LANGUAGE,
+  )
+  if (english) {
+    return english.index
+  }
   const fallback = tracks.find((track) => track.isDefault)
-  return fallback ? fallback.index : null
+  if (fallback) {
+    return fallback.index
+  }
+  return tracks[0]!.index
 }
 
 function matchProtoTrack(
