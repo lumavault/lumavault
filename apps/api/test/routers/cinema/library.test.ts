@@ -20,6 +20,7 @@ import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
+import { getActiveObjectClaim } from '#/data/iam/object-claim/get-object-claim.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -631,14 +632,10 @@ describe('AddMediaFile', () => {
       ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
       { filename: 'multi-audio.mp4', sizeBytes: 2_000n },
     )
-    const rendition = await storeServerObject(
-      { db: database.db, gateway },
-      {
-        app: 'cinema',
-        filename: 'track-fre.m4a',
-        mimeType: 'audio/mp4',
-        bytes: new Uint8Array([1, 2, 3, 4]),
-      },
+    const rendition = await prepareSharedCinemaUpload(
+      superAdmin,
+      ftypBytes('isom', ['isom']),
+      { filename: 'track-fre.m4a' },
     )
 
     const client = cinemaClient(app, superAdmin.headers)
@@ -652,6 +649,7 @@ describe('AddMediaFile', () => {
           codec: ' ac3 ',
           channels: 6,
           isDefault: false,
+          reservationId: rendition.reservationId,
           objectId: rendition.objectId,
         },
         {
@@ -741,14 +739,10 @@ describe('AddMediaFile', () => {
     const badLangUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
       filename: 'bad-lang.mp4',
     })
-    const rendition = await storeServerObject(
-      { db: database.db, gateway },
-      {
-        app: 'cinema',
-        filename: 'rendition.m4a',
-        mimeType: 'audio/mp4',
-        bytes: new Uint8Array([1, 2, 3]),
-      },
+    const rendition = await prepareSharedCinemaUpload(
+      superAdmin,
+      ftypBytes('isom', ['isom']),
+      { filename: 'rendition.m4a' },
     )
     expect(
       await codeOf(
@@ -759,6 +753,7 @@ describe('AddMediaFile', () => {
               streamIndex: 0,
               language: 'not_a_tag!',
               channels: 2,
+              reservationId: rendition.reservationId,
               objectId: rendition.objectId,
             },
           ],
@@ -767,6 +762,38 @@ describe('AddMediaFile', () => {
     ).toBe(Code.InvalidArgument)
     expect(gateway.objects.has(badLangUpload.objectId)).toBe(false)
     expect(gateway.objects.has(rendition.objectId)).toBe(false)
+
+    // An unrelated Cinema object passed without a reservation is rejected and left alone.
+    const artUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
+      filename: 'art-adopt.mp4',
+    })
+    const art = await storeServerObject(
+      { db: database.db, gateway },
+      {
+        app: 'cinema',
+        filename: 'poster.jpg',
+        mimeType: 'image/jpeg',
+        bytes: new Uint8Array([1, 2, 3]),
+      },
+    )
+    expect(
+      await codeOf(
+        client.addMediaFile({
+          ...artUpload,
+          audioTracks: [
+            {
+              streamIndex: 0,
+              language: 'en',
+              channels: 2,
+              objectId: art.objectId,
+            },
+          ],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(gateway.objects.has(artUpload.objectId)).toBe(false)
+    expect(gateway.objects.has(art.objectId)).toBe(true)
+    expect(await getActiveObjectClaim(database.db, art.objectId)).not.toBeNull()
 
     // Duplicate streamIndex releases uploaded object.
     const dupIndexUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
@@ -922,10 +949,7 @@ describe('AddMediaFile', () => {
     const conflictMain = await prepareSharedCinemaUpload(superAdmin, mp4, {
       filename: 'conflict-hls-main.mp4',
     })
-    const conflictRes = await iamClient(
-      app,
-      superAdmin.headers,
-    ).prepareUpload({
+    const conflictRes = await iamClient(app, superAdmin.headers).prepareUpload({
       app: App.CINEMA,
       sizeBytes: 3_000n,
       sharedLibrary: true,
@@ -1452,7 +1476,7 @@ describe('UpdateMediaFileAudio', () => {
       filename: 'Arrival.2016.audio.3.mp4',
       sizeBytes: 320n,
     })
-    await client.updateMediaFileAudio({
+    const reupdated = await client.updateMediaFileAudio({
       mediaFileId: added.file!.id,
       audioTracks: [
         {
@@ -1481,6 +1505,13 @@ describe('UpdateMediaFileAudio', () => {
     expect(gateway.objects.has(rendition3.objectId)).toBe(true)
     expect(gateway.objects.has(rendition2.objectId)).toBe(false)
     expect(gateway.deleted).toContain(rendition2.objectId)
+
+    // Track IDs stay stable per stream index so open HLS sessions keep working.
+    const idsByStream = (tracks: typeof updated.audioTracks) =>
+      Object.fromEntries(tracks.map((t) => [t.streamIndex, t.id]))
+    expect(idsByStream(reupdated.audioTracks)).toEqual(
+      idsByStream(updated.audioTracks),
+    )
   })
 
   it('rejects partial swap arguments, bad containers, invalid audio tracks, and missing files while cleaning up new objects', async () => {
@@ -1639,10 +1670,14 @@ describe('UpdateMediaFileAudio', () => {
   })
 
   it('updates hls_video_object_id in place without swapping object_id and releases replaced HLS video objects', async () => {
-    const originalUpload = await prepareSharedCinemaUpload(superAdmin, validMp4, {
-      filename: 'Silicon.Valley.S02E01.mp4',
-      sizeBytes: 5_000n,
-    })
+    const originalUpload = await prepareSharedCinemaUpload(
+      superAdmin,
+      validMp4,
+      {
+        filename: 'Silicon.Valley.S02E01.mp4',
+        sizeBytes: 5_000n,
+      },
+    )
     const client = cinemaClient(app, superAdmin.headers)
     const added = await client.addMediaFile(originalUpload)
 
@@ -1750,6 +1785,22 @@ describe('UpdateMediaFileAudio', () => {
     ).toBe(Code.InvalidArgument)
     expect(gateway.objects.has(movHls.objectId)).toBe(false)
     expect(gateway.objects.has(hlsVideo2.objectId)).toBe(true)
+
+    // Swapping the main video without a new HLS video drops the HLS copy cut from the old file.
+    const newMain = await prepareSharedCinemaUpload(superAdmin, validMp4, {
+      filename: 'Silicon.Valley.S02E01.recut.mp4',
+      sizeBytes: 5_100n,
+    })
+    await client.updateMediaFileAudio({
+      mediaFileId: added.file!.id,
+      reservationId: newMain.reservationId,
+      objectId: newMain.objectId,
+    })
+    const afterSwap = await getMediaFileById(database.db, added.file!.id)
+    expect(afterSwap?.file.objectId).toBe(newMain.objectId)
+    expect(afterSwap?.file.hlsVideoObjectId).toBeNull()
+    expect(gateway.deleted).toContain(hlsVideo2.objectId)
+    expect(gateway.objects.has(hlsVideo2.objectId)).toBe(false)
   })
 })
 
@@ -1829,14 +1880,10 @@ describe('DeleteMediaFile', () => {
       ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
       { filename: 'with-audio.video.mp4', sizeBytes: 768n },
     )
-    const rendition = await storeServerObject(
-      { db: database.db, gateway },
-      {
-        app: 'cinema',
-        filename: 'audio-es.m4a',
-        mimeType: 'audio/mp4',
-        bytes: new Uint8Array([9, 8, 7]),
-      },
+    const rendition = await prepareSharedCinemaUpload(
+      superAdmin,
+      ftypBytes('isom', ['isom']),
+      { filename: 'audio-es.m4a' },
     )
 
     const client = cinemaClient(app, superAdmin.headers)
@@ -1860,6 +1907,7 @@ describe('DeleteMediaFile', () => {
           codec: 'aac',
           channels: 2,
           isDefault: false,
+          reservationId: rendition.reservationId,
           objectId: rendition.objectId,
         },
       ],

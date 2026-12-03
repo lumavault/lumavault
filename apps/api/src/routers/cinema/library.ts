@@ -217,8 +217,8 @@ async function claimOptionalHlsVideoUpload(
 }
 
 /**
- * Claims any newly uploaded audio track reservations and collects unattached audio object IDs
- * so a later validation error releases them without touching objects owned by other records.
+ * Claims any newly uploaded audio track reservations and collects them so a later validation
+ * error releases only objects this request claimed, never ones owned by other records.
  */
 async function claimAudioTrackUploads(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
@@ -265,10 +265,7 @@ async function claimAudioTrackUploads(
           Code.AlreadyExists,
         )
       }
-      if (
-        existingAudio &&
-        existingAudio.mediaFileId !== currentMediaFileId
-      ) {
+      if (existingAudio && existingAudio.mediaFileId !== currentMediaFileId) {
         throw new ConnectError(
           'audio track object already belongs to another audio track',
           Code.AlreadyExists,
@@ -277,35 +274,6 @@ async function claimAudioTrackUploads(
       if (!existingAudio) {
         releasable.add(objectId)
       }
-      continue
-    }
-
-    const parsed = audioObjectIdSchema.safeParse(rawObjectId)
-    if (!parsed.success) {
-      continue
-    }
-    const [
-      claim,
-      existingMediaFile,
-      existingHlsVideo,
-      existingSubtitle,
-      existingAudio,
-    ] = await Promise.all([
-      getActiveObjectClaim(ctx.db, parsed.data),
-      getMediaFileByObjectId(ctx.db, parsed.data),
-      getMediaFileByHlsVideoObjectId(ctx.db, parsed.data),
-      getSubtitleTrackByObjectId(ctx.db, parsed.data),
-      getAudioTrackByObjectId(ctx.db, parsed.data),
-    ])
-    if (
-      claim &&
-      claim.app === 'cinema' &&
-      !existingMediaFile &&
-      !existingHlsVideo &&
-      !existingSubtitle &&
-      !existingAudio
-    ) {
-      releasable.add(parsed.data)
     }
   }
 }
@@ -403,13 +371,18 @@ async function validateAudioTracks(
           Code.AlreadyExists,
         )
       }
-      if (
-        existingAudio &&
-        existingAudio.mediaFileId !== currentMediaFileId
-      ) {
+      if (existingAudio && existingAudio.mediaFileId !== currentMediaFileId) {
         throw new ConnectError(
           'audio track object already belongs to another audio track',
           Code.AlreadyExists,
+        )
+      }
+      // Without a reservation the object must be one of this file's renditions, so an unrelated
+      // object such as catalog art can never be adopted and later released.
+      if (!rawReservationId && !existingAudio) {
+        throw new ConnectError(
+          'audio track object_id without reservation_id must be an existing audio track of this media file',
+          Code.InvalidArgument,
         )
       }
     }
@@ -771,14 +744,23 @@ export const module: ApiModule = {
         }
 
         const mainObjectId = newVideo?.objectId ?? existing.file.objectId
-        if (swappedHlsVideoObjectId && swappedHlsVideoObjectId === mainObjectId) {
+        if (
+          swappedHlsVideoObjectId &&
+          swappedHlsVideoObjectId === mainObjectId
+        ) {
           throw new ConnectError(
             'hls_video_object_id cannot match object_id',
             Code.InvalidArgument,
           )
         }
-        const effectiveHlsVideoObjectId =
-          swappedHlsVideoObjectId ?? existing.file.hlsVideoObjectId
+        // A new main video without a new HLS video drops the old demuxed copy, since it was cut from the old file.
+        const clearsHlsVideo =
+          newVideo !== null &&
+          newVideo.objectId !== existing.file.objectId &&
+          !swappedHlsVideoObjectId
+        const effectiveHlsVideoObjectId = clearsHlsVideo
+          ? null
+          : (swappedHlsVideoObjectId ?? existing.file.hlsVideoObjectId)
         const normalizedTracks = await validateAudioTracks(
           ctx,
           req.audioTracks,
@@ -797,14 +779,31 @@ export const module: ApiModule = {
               newVideo && locked.objectId !== newVideo.objectId
                 ? locked.objectId
                 : null
+            const replacesHlsVideo =
+              swappedHlsVideoObjectId !== null || clearsHlsVideo
             const oldHlsVideoObjectId =
-              swappedHlsVideoObjectId &&
+              replacesHlsVideo &&
               locked.hlsVideoObjectId &&
               locked.hlsVideoObjectId !== swappedHlsVideoObjectId
                 ? locked.hlsVideoObjectId
                 : null
             const oldAudioObjectIds =
               await listAudioTrackObjectIdsByMediaFileIds(tx, [mediaFileId])
+
+            // Kept renditions were checked before the lock; a concurrent update may have released them since.
+            const currentAudio = new Set(oldAudioObjectIds)
+            for (const track of normalizedTracks) {
+              if (
+                track.objectId &&
+                !releasable.has(track.objectId) &&
+                !currentAudio.has(track.objectId)
+              ) {
+                throw new ConnectError(
+                  'audio track object changed during the update, retry',
+                  Code.Aborted,
+                )
+              }
+            }
 
             if (newVideo) {
               await updateMediaFileObjectId(
@@ -814,7 +813,7 @@ export const module: ApiModule = {
                 newVideo.container,
               )
             }
-            if (swappedHlsVideoObjectId) {
+            if (swappedHlsVideoObjectId || oldHlsVideoObjectId) {
               await updateMediaFileHlsVideo(
                 tx,
                 mediaFileId,
@@ -926,9 +925,15 @@ export const module: ApiModule = {
           tx,
           mediaFileId,
         )
+        // A concurrent update may have swapped objects since they were released above.
+        const remainingAudio = await listAudioTrackObjectIdsByMediaFileIds(tx, [
+          mediaFileId,
+        ])
         const extra = [
           ...remainingSubtitles,
+          locked.objectId,
           ...(locked.hlsVideoObjectId ? [locked.hlsVideoObjectId] : []),
+          ...remainingAudio,
         ]
         await deleteMediaFile(tx, mediaFileId)
         return extra.filter((id) => !released.has(id))
