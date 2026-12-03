@@ -1,0 +1,43 @@
+import type { DbOrTx } from '#/db/index.js'
+import {
+  cinemaDownloadJobs,
+  type StoredCandidate,
+} from '#/db/schemas/cinema/requests.js'
+import { and, eq, isNull } from 'drizzle-orm'
+
+import type { DownloadJobRow } from './types.js'
+
+// Only a job still queued without candidates may change, so a job cancelled while its sources
+// were asked stays cancelled.
+function isUnranked(jobId: string) {
+  const t = cinemaDownloadJobs
+  return and(eq(t.id, jobId), eq(t.status, 'queued'), isNull(t.candidates))
+}
+
+/** Stores a queued job's ranked candidates, making it claimable. Null if the job moved on. */
+export async function setDownloadJobCandidates(
+  db: DbOrTx,
+  jobId: string,
+  candidates: StoredCandidate[],
+): Promise<DownloadJobRow | null> {
+  const [row] = await db
+    .update(cinemaDownloadJobs)
+    .set({ candidates })
+    .where(isUnranked(jobId))
+    .returning()
+  return row ?? null
+}
+
+/** Ends a queued job that has no acceptable candidate. Null if the job moved on. */
+export async function markDownloadJobUnavailable(
+  db: DbOrTx,
+  jobId: string,
+  error: string,
+): Promise<DownloadJobRow | null> {
+  const [row] = await db
+    .update(cinemaDownloadJobs)
+    .set({ status: 'unavailable', error })
+    .where(isUnranked(jobId))
+    .returning()
+  return row ?? null
+}
