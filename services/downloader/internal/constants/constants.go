@@ -141,7 +141,7 @@ const (
 // BitTorrent fetching.
 const (
 	// A torrent that gets no metadata or no new bytes for this long fails its candidate, so the
-	// API hands back the next one. Background jobs only; Play now will want a shorter limit.
+	// API hands back the next one. Play now jobs use PlayNowStallTimeout as well.
 	TorrentStallTimeout = 5 * time.Minute
 	// How often a running torrent download checks its progress.
 	TorrentPollInterval = time.Second
@@ -152,3 +152,16 @@ const (
 
 // Extensions of files picked when a torrent candidate names no file, largest first.
 var VideoExtensions = []string{".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg"}
+
+// Play now jobs.
+const (
+	// How long a Play now claim fetches its raced candidates side by side before keeping the one
+	// that moved the most bytes.
+	RaceWindow = 15 * time.Second
+	// A Play now candidate that fetches no new bytes for this long fails, so the next is tried
+	// while the viewer waits.
+	PlayNowStallTimeout = 30 * time.Second
+	// Each raced candidate fetches into its own folder in the job folder, named this plus its
+	// candidate index.
+	RaceDirPrefix = "race-"
+)
