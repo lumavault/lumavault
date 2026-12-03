@@ -5,6 +5,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   DownloadJobStatus,
+  RelayStreamFormat,
   RequestMode,
   RequestPriority,
   RequestStatus,
@@ -30,7 +31,10 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
-import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
+import type {
+  cinemaRelayStreamFormat,
+  StoredCandidate,
+} from '#/db/schemas/cinema/requests.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -400,4 +404,45 @@ export function evictionToWire({
     lastActivityAt: timestampFromDate(eviction.lastActivityAt),
     evictedAt: timestampFromDate(eviction.evictedAt),
   }
+}
+
+/** file or hls: how the relay serves a Play now job. */
+export type RelayStreamFormatValue =
+  (typeof cinemaRelayStreamFormat.enumValues)[number]
+
+const RELAY_FORMAT_TO_WIRE: Record<RelayStreamFormatValue, RelayStreamFormat> =
+  {
+    file: RelayStreamFormat.FILE,
+    hls: RelayStreamFormat.HLS,
+  }
+
+/** The relay format a downloader reports; unspecified is rejected. */
+export function relayStreamFormatFromWire(
+  format: RelayStreamFormat,
+): RelayStreamFormatValue {
+  switch (format) {
+    case RelayStreamFormat.FILE:
+      return 'file'
+    case RelayStreamFormat.HLS:
+      return 'hls'
+    default:
+      throw new ConnectError('format must be file or hls', Code.InvalidArgument)
+  }
+}
+
+/** A stored relay format as a RelayStreamFormat enum value. */
+export function relayStreamFormatToWire(
+  format: RelayStreamFormatValue,
+): RelayStreamFormat {
+  return RELAY_FORMAT_TO_WIRE[format]
+}
+
+/** FailedPrecondition error for a relay call on a job that is not Play now. */
+export function notPlayNowJobError(): ConnectError {
+  return new ConnectError('job is not a Play now job', Code.FailedPrecondition)
+}
+
+/** NotFound error when a title has no Play now job a viewer can watch. */
+export function noRelayPlaybackError(): ConnectError {
+  return new ConnectError('no Play now job for this title', Code.NotFound)
 }

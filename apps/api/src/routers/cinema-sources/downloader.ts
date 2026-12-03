@@ -45,7 +45,13 @@ import {
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
 } from './constants.js'
-import { downloadTaskToWire, staleLeaseError } from './convert.js'
+import {
+  downloadTaskToWire,
+  notPlayNowJobError,
+  relayStreamFormatFromWire,
+  staleLeaseError,
+  type RelayStreamFormatValue,
+} from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
 
 const leaseSchema = z.object({
@@ -175,6 +181,44 @@ async function finishJob(
   })
 }
 
+/**
+ * Marks the leased Play now job as served by the relay and adds its title to the library with
+ * no file, so the viewer's progress has a library title to go to. Finishing the job later only
+ * adds the file. A repeat call keeps the original start time.
+ */
+async function startServing(
+  ctx: ModuleContext,
+  lease: DownloadJobLease,
+  format: RelayStreamFormatValue,
+): Promise<void> {
+  const job = await getDownloadJobById(ctx.db, lease.jobId)
+  if (!job) {
+    throw new ConnectError('no such download job', Code.NotFound)
+  }
+  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
+    throw staleLeaseError()
+  }
+  if (job.mode !== 'asap') {
+    throw notPlayNowJobError()
+  }
+  const fetched = await fetchCatalogTarget(
+    resolveTmdb(ctx),
+    downloadJobTarget(job),
+  )
+  await ctx.db.transaction(async (tx) => {
+    const locked = await getLeasedDownloadJobForUpdate(tx, lease)
+    if (!locked) {
+      throw staleLeaseError()
+    }
+    await upsertCatalogTarget(tx, fetched)
+    await updateLeasedDownloadJob(tx, lease, {
+      servingFormat: format,
+      servingStartedAt: locked.servingStartedAt ?? new Date(),
+      leaseExpiresAt: leaseExpiry(),
+    })
+  })
+}
+
 export const module: ApiModule = {
   name: 'cinema-sources-downloader',
   rpc(router, ctx) {
@@ -242,6 +286,7 @@ export const module: ApiModule = {
         const row = await updateLeasedDownloadJob(ctx.db, lease, {
           downloadedBytes,
           ...(totalBytes === undefined ? {} : { totalBytes }),
+          stalledAt: req.stalled ? new Date() : null,
           leaseExpiresAt: leaseExpiry(),
         })
         if (!row) {
@@ -251,6 +296,17 @@ export const module: ApiModule = {
           leaseExpiresAt: timestampFromDate(row.leaseExpiresAt!),
           cancelled: false,
         }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.startServingDownload,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const format = relayStreamFormatFromWire(req.format)
+        await startServing(ctx, lease, format)
+        return {}
       },
     )
 
@@ -337,6 +393,10 @@ export const module: ApiModule = {
             error,
             downloadedBytes: 0n,
             totalBytes: null,
+            // The next candidate's file is not on disk yet, so viewers see Preparing again.
+            servingFormat: null,
+            servingStartedAt: null,
+            stalledAt: null,
             leaseExpiresAt: leaseExpiry(),
           })
           return downloadTaskToWire(row!, candidate)

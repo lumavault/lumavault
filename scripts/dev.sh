@@ -15,6 +15,8 @@ load_env
 : "${PORT:=4000}"
 : "${PORTAL_PORT:=3000}"
 : "${CINEMA_PORT:=3002}"
+# The downloader's Play now relay, which make dev does not start.
+: "${RELAY_PORT:=8081}"
 
 # Postgres from docker-compose.yml, with the same default credentials.
 : "${POSTGRES_USER:=lumavault}"
@@ -32,9 +34,12 @@ load_env
 : "${LUMAVAULT_TICKET_SECRET:=dev-only-ticket-secret-0123456789abcdef}"
 : "${LUMAVAULT_SERVICE_KEY:=dev-only-service-key-0123456789abcdef}"
 : "${BETTER_AUTH_SECRET:=dev-only-better-auth-secret-0123456789abcdef}"
+# The API and the downloader's relay must share the relay secret.
+: "${LUMAVAULT_RELAY_SECRET:=dev-only-relay-secret-0123456789abcdef}"
 
 : "${LUMAVAULT_GATEWAY_URL:=http://localhost:${GATEWAY_PORT}}"
 : "${LUMAVAULT_PORTAL_URL:=http://localhost:${PORTAL_PORT}}"
+: "${LUMAVAULT_RELAY_URL:=http://localhost:${RELAY_PORT}}"
 : "${LUMAVAULT_WEB_ORIGINS:=http://localhost:${PORTAL_PORT},http://localhost:3001,http://localhost:${CINEMA_PORT},http://localhost:3003}"
 # Mailpit catches every email; read them at http://localhost:8025.
 : "${SMTP_URL:=smtp://localhost:1025}"
@@ -42,7 +47,7 @@ load_env
 : "${LUMAVAULT_DEV_TOOLS:=true}"
 
 export DATABASE_URL LUMAVAULT_DATA_DIR PORT LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AUTH_SECRET \
-  LUMAVAULT_GATEWAY_URL LUMAVAULT_PORTAL_URL LUMAVAULT_WEB_ORIGINS SMTP_URL LUMAVAULT_DEV_TOOLS
+  LUMAVAULT_RELAY_SECRET LUMAVAULT_RELAY_URL LUMAVAULT_GATEWAY_URL LUMAVAULT_PORTAL_URL LUMAVAULT_WEB_ORIGINS SMTP_URL LUMAVAULT_DEV_TOOLS
 
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
 make core/gen/.proto-stamp node_modules/.modules.yaml sdk/web/dist/index.js

@@ -15,6 +15,7 @@ import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
+  cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
@@ -275,6 +276,29 @@ export async function getContinueWatchingEpisodes(
     return diff !== 0 ? diff : b.episode.id.localeCompare(a.episode.id)
   })
   return results.slice(0, options.limit)
+}
+
+/**
+ * The library episode for a series TMDB ID and episode numbers, with or without a file, or null
+ * when it was never added.
+ */
+export async function getEpisodeIdByTmdbIds(
+  db: DbOrTx,
+  key: { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: cinemaEpisodes.id })
+    .from(cinemaEpisodes)
+    .innerJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .where(
+      and(
+        eq(cinemaSeries.tmdbId, key.tmdbSeriesId),
+        eq(cinemaEpisodes.seasonNumber, key.seasonNumber),
+        eq(cinemaEpisodes.episodeNumber, key.episodeNumber),
+      ),
+    )
+    .limit(1)
+  return row?.id ?? null
 }
 
 /** The series an episode belongs to, or null when the episode does not exist. */

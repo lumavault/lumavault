@@ -10,3 +10,7 @@ export const MAX_DOWNLOAD_ERROR_LENGTH = 1000
 
 // Candidates a Play now claim hands out to race; the downloader keeps the fastest.
 export const RACE_CANDIDATE_COUNT = 3
+
+// The relay keeps a finished Play now file this long, so links keep working mid-film after the
+// download finishes. It matches the relay link lifetime.
+export const RELAY_KEEP_AFTER_FINISH_MS = 6 * 60 * 60 * 1000
