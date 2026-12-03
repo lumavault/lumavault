@@ -1,4 +1,8 @@
-import { rankCandidates, type AddonCandidate } from '#/lib/addons/index.js'
+import {
+  rankCandidates,
+  type AddonCandidate,
+  type CandidateContext,
+} from '#/lib/addons/index.js'
 import { describe, expect, it } from 'vitest'
 
 function candidate(
@@ -17,6 +21,8 @@ function candidate(
     multiAudio: false,
     titleMatch: true,
     videoCodec: null,
+    audioCodec: null,
+    container: null,
     hdr: null,
     sizeBytes: null,
     seeders: 10,
@@ -24,11 +30,20 @@ function candidate(
   }
 }
 
+function whenReady(originalLanguage: string | null): CandidateContext {
+  return {
+    mode: 'when_ready',
+    originalLanguage,
+    releaseYear: null,
+    runtimeMinutes: null,
+  }
+}
+
 function labels(candidates: AddonCandidate[]): string[] {
   return candidates.map((c) => c.label)
 }
 
-describe('rankCandidates', () => {
+describe('rankCandidates when ready', () => {
   it('drops pre-release copies, 3D, upscales, and wrong titles', () => {
     const ranked = rankCandidates(
       [
@@ -42,7 +57,7 @@ describe('rankCandidates', () => {
         candidate('bluray', { releaseType: 'bluray' }),
         candidate('unknown-type', { releaseType: null }),
       ],
-      { originalLanguage: 'en' },
+      whenReady('en'),
     )
     expect(labels(ranked)).toEqual(['bluray', 'unknown-type'])
   })
@@ -61,7 +76,7 @@ describe('rankCandidates', () => {
           multiAudio: true,
         }),
       ],
-      { originalLanguage: 'ja' },
+      whenReady('ja'),
     )
     expect(labels(ranked)).toEqual([
       'english',
@@ -79,7 +94,7 @@ describe('rankCandidates', () => {
         candidate('english', { languages: ['en'] }),
         candidate('unlabeled'),
       ],
-      { originalLanguage: null },
+      whenReady(null),
     )
     expect(labels(ranked)).toEqual(['english', 'unlabeled'])
   })
@@ -95,7 +110,7 @@ describe('rankCandidates', () => {
         candidate('720p-quiet', { resolution: '720p', seeders: 1 }),
         candidate('no-resolution', { resolution: null, seeders: 1000 }),
       ],
-      { originalLanguage: 'en' },
+      whenReady('en'),
     )
     expect(labels(ranked)).toEqual([
       '1080p-busy',
@@ -116,7 +131,7 @@ describe('rankCandidates', () => {
         candidate('dead-torrent', { seeders: 0 }),
         candidate('second', { seeders: 7 }),
       ],
-      { originalLanguage: 'en' },
+      whenReady('en'),
     )
     expect(labels(ranked)).toEqual([
       'first',
@@ -131,7 +146,200 @@ describe('rankCandidates', () => {
       candidate('low', { seeders: 1 }),
       candidate('high', { seeders: 2 }),
     ]
-    rankCandidates(input, { originalLanguage: 'en' })
+    rankCandidates(input, whenReady('en'))
     expect(labels(input)).toEqual(['low', 'high'])
+  })
+})
+
+// A torrent that passes the ASAP floor for a two hour film, unless overridden.
+function torrent(
+  label: string,
+  overrides: Partial<AddonCandidate> = {},
+): AddonCandidate {
+  return candidate(label, {
+    source: {
+      kind: 'torrent',
+      infoHash: '0123456789abcdef0123456789abcdef01234567',
+      fileIndex: 0,
+      trackers: [],
+    },
+    videoCodec: 'h264',
+    audioCodec: 'ac3',
+    container: 'mkv',
+    sizeBytes: 4 * 1024 ** 3,
+    ...overrides,
+  })
+}
+
+function asap(overrides: Partial<CandidateContext> = {}): CandidateContext {
+  return {
+    mode: 'asap',
+    originalLanguage: 'en',
+    releaseYear: 2024,
+    runtimeMinutes: 120,
+    ...overrides,
+  }
+}
+
+describe('rankCandidates for ASAP', () => {
+  it('never puts a cam copy, a 480p file, or an HEVC file first', () => {
+    const samples: AddonCandidate[][] = [
+      [
+        torrent('cam', {
+          releaseType: 'cam',
+          resolution: null,
+          seeders: 900,
+          container: 'mp4',
+          audioCodec: 'aac',
+        }),
+        torrent('480p', {
+          resolution: '480p',
+          seeders: 800,
+          container: 'mp4',
+          audioCodec: 'aac',
+        }),
+        torrent('hevc', { videoCodec: 'hevc', seeders: 700 }),
+        torrent('720p-mkv', { resolution: '720p', seeders: 4 }),
+      ],
+      [
+        torrent('hevc-direct-looking', {
+          videoCodec: 'hevc',
+          container: 'mp4',
+          audioCodec: 'aac',
+          seeders: 500,
+        }),
+        torrent('telesync', { releaseType: 'telesync', resolution: null }),
+        torrent('1080p-unknown-codec', { videoCodec: null, seeders: 3 }),
+      ],
+    ]
+    for (const sample of samples) {
+      const first = rankCandidates(sample, asap())[0]?.label
+      expect([
+        'cam',
+        'telesync',
+        '480p',
+        'hevc',
+        'hevc-direct-looking',
+      ]).not.toContain(first)
+    }
+  })
+
+  it('puts MP4 with H.264 and AAC first, then the rest by resolution and seeders', () => {
+    const ranked = rankCandidates(
+      [
+        torrent('1080p-mkv', { seeders: 400 }),
+        torrent('720p-direct', {
+          resolution: '720p',
+          container: 'mp4',
+          audioCodec: 'aac',
+          seeders: 5,
+        }),
+        torrent('1080p-direct', {
+          container: 'mp4',
+          audioCodec: 'aac',
+          seeders: 5,
+        }),
+        torrent('1080p-mp4-ac3', { container: 'mp4', seeders: 50 }),
+        torrent('2160p-mkv', { resolution: '2160p', seeders: 900 }),
+      ],
+      asap(),
+    )
+    expect(labels(ranked)).toEqual([
+      '1080p-direct',
+      '720p-direct',
+      '1080p-mkv',
+      '1080p-mp4-ac3',
+      '2160p-mkv',
+    ])
+  })
+
+  it('drops XviD, DivX, and HEVC but keeps an unknown codec', () => {
+    const ranked = rankCandidates(
+      [
+        torrent('xvid', { videoCodec: 'xvid' }),
+        torrent('divx', { videoCodec: 'divx' }),
+        torrent('hevc', { videoCodec: 'hevc' }),
+        torrent('av1', { videoCodec: 'av1' }),
+        torrent('unknown', { videoCodec: null }),
+      ],
+      asap(),
+    )
+    expect(labels(ranked)).toEqual(['av1', 'unknown'])
+  })
+
+  it('needs 3 seeders, a known size, and a torrent source', () => {
+    const ranked = rankCandidates(
+      [
+        torrent('two-seeders', { seeders: 2 }),
+        torrent('unknown-seeders', { seeders: null }),
+        torrent('unknown-size', { sizeBytes: null }),
+        candidate('https', { sizeBytes: 4 * 1024 ** 3, seeders: null }),
+        torrent('three-seeders', { seeders: 3 }),
+      ],
+      asap(),
+    )
+    expect(labels(ranked)).toEqual(['three-seeders'])
+  })
+
+  it('needs at least 0.4 GiB per hour, and skips that check when runtime is unknown', () => {
+    const list = [
+      torrent('0.3-gib-per-hour', { sizeBytes: 0.6 * 1024 ** 3 }),
+      torrent('0.5-gib-per-hour', { sizeBytes: 1024 ** 3 }),
+    ]
+    expect(labels(rankCandidates(list, asap()))).toEqual(['0.5-gib-per-hour'])
+    expect(
+      labels(rankCandidates(list, asap({ runtimeMinutes: null }))),
+    ).toEqual(['0.3-gib-per-hour', '0.5-gib-per-hour'])
+  })
+
+  it('takes unknown resolution only from a disc release of 1 GiB per hour', () => {
+    const list = [
+      torrent('bluray-big', { resolution: null, releaseType: 'bluray' }),
+      torrent('dvd-small', {
+        resolution: null,
+        releaseType: 'dvd',
+        sizeBytes: 1.5 * 1024 ** 3,
+      }),
+      torrent('web-big', { resolution: null, releaseType: 'web' }),
+      torrent('unknown-type', { resolution: null, releaseType: null }),
+    ]
+    expect(labels(rankCandidates(list, asap()))).toEqual(['bluray-big'])
+    expect(
+      labels(rankCandidates(list, asap({ runtimeMinutes: null }))),
+    ).toEqual([])
+  })
+
+  it('allows 576p or a DVD source only for films before 1970', () => {
+    const list = [
+      torrent('576p', { resolution: '576p' }),
+      torrent('480p-dvd', { resolution: '480p', releaseType: 'dvd' }),
+      torrent('480p-web', { resolution: '480p', releaseType: 'web' }),
+      torrent('720p', { resolution: '720p' }),
+    ]
+    expect(labels(rankCandidates(list, asap({ releaseYear: 1954 })))).toEqual([
+      '720p',
+      '576p',
+      '480p-dvd',
+    ])
+    expect(labels(rankCandidates(list, asap({ releaseYear: 1970 })))).toEqual([
+      '720p',
+    ])
+    expect(labels(rankCandidates(list, asap({ releaseYear: null })))).toEqual([
+      '720p',
+    ])
+  })
+
+  it('keeps the When ready language, 3D, and upscale rules', () => {
+    const ranked = rankCandidates(
+      [
+        torrent('french-dub', { languages: ['fr'] }),
+        torrent('3d', { is3d: true }),
+        torrent('upscaled', { upscaled: true, resolution: '2160p' }),
+        torrent('other-film', { titleMatch: false }),
+        torrent('english', { languages: ['en'] }),
+      ],
+      asap(),
+    )
+    expect(labels(ranked)).toEqual(['english'])
   })
 })

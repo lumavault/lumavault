@@ -5,9 +5,12 @@ import {
   isPreRelease,
   isUpscaled,
   matchesTitle,
+  parseAudioCodec,
+  parseContainer,
   parseLanguages,
   parseReleaseType,
   parseResolution,
+  parseVideoCodec,
 } from '#/lib/addons/hints.js'
 import { describe, expect, it } from 'vitest'
 
@@ -99,6 +102,89 @@ describe('parseResolution', () => {
     ['Baraka.1992.4320p.8K.UHD.x265-NoGroup', '4320p'],
   ] as const)('reads %s as %s', (name, resolution) => {
     expect(parseResolution(hintText(name, null))).toBe(resolution)
+  })
+})
+
+describe('parseVideoCodec', () => {
+  it.each([
+    ['Oppenheimer.2023.1080p.BluRay.x264-SPARKS', 'h264'],
+    ['The.Bear.S03E01.1080p.WEB-DL.DDP5.1.H.264-NTb', 'h264'],
+    ['Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.HEVC-FGT', 'hevc'],
+    ['The.Matrix.1999.2160p.UHD.BluRay.x265.DV', 'hevc'],
+    ['Civil.War.2024.1080p.AMZN.WEB-DL.AV1.Opus.5.1', 'av1'],
+    ['Pulp.Fiction.1994.DVDRip.XviD-BLAH', 'xvid'],
+    ['Casablanca.1942.DVDRip.DivX.AC3-WAF', 'divx'],
+    ['Shogun.S01E01.1080p.WEBRip.HEVC10bit.DDP5.1-Joy', 'hevc'],
+    ['Kalki 2898 AD (2024) 1080p WEB-DL x 265 Hindi DDP5.1', 'hevc'],
+    ['Pathaan 2023 720p WEB-DL x 264 AAC Hindi', 'h264'],
+    ['[SubsPlease] Frieren - 12 (1080p) [AVC_AAC].mkv', 'h264'],
+    ['Godzilla.Minus.One.2023.1080p.BluRay.10bit.x265-HEVCx', 'hevc'],
+  ] as const)('reads %j as %s', (name, codec) => {
+    expect(parseVideoCodec(name)).toBe(codec)
+  })
+
+  it('returns null when no codec is named or a codec word sits inside another word', () => {
+    expect(parseVideoCodec('Nosferatu 1922 576p DVDRip')).toBeNull()
+    expect(parseVideoCodec('Max 264 Days 2019 1080p WEB')).toBeNull()
+  })
+})
+
+describe('parseAudioCodec', () => {
+  it.each([
+    ['Gladiator II 2024 1080p HDTS x264 AAC - HushRips', 'aac'],
+    ['Inside.Out.2.2024.1080p.WEB.H264.AAC2.0', 'aac'],
+    ['The.Bear.S03E01.1080p.WEB-DL.DDP5.1.H.264-NTb', 'eac3'],
+    ['Wicked.2024.1080p.WEB-DL.EAC3.Atmos.H264', 'eac3'],
+    ['Heat.1995.1080p.BluRay.DD5.1.x264', 'ac3'],
+    ['Casablanca.1942.DVDRip.DivX.AC3-WAF', 'ac3'],
+    ['Dune.Part.Two.2024.2160p.REMUX.TrueHD.Atmos.7.1.HEVC', 'truehd'],
+    ['Interstellar.2014.1080p.BluRay.DTS-HD.MA.5.1.x264', 'dts'],
+    ['Pulp.Fiction.1994.DVDRip.XviD.MP3-BLAH', 'mp3'],
+    ['Akira.1988.1080p.BluRay.FLAC.x264', 'flac'],
+  ] as const)('reads %j as %s', (name, codec) => {
+    expect(parseAudioCodec(name)).toBe(codec)
+  })
+
+  it('reads a name with AAC and another track as the other track', () => {
+    expect(parseAudioCodec('RRR 2022 1080p WEB-DL AAC DD5.1 Hindi')).toBe('ac3')
+  })
+
+  it('returns null when no audio codec is named', () => {
+    expect(
+      parseAudioCodec('Oppenheimer.2023.1080p.BluRay.x264-SPARKS'),
+    ).toBeNull()
+  })
+})
+
+describe('parseContainer', () => {
+  it('reads the file name first', () => {
+    expect(
+      parseContainer('Torrentio\nMovie.2024.1080p.mkv', 'Movie.2024.1080p.mp4'),
+    ).toBe('mp4')
+  })
+
+  it('reads a file line from a Torrentio pack title', () => {
+    const label =
+      'Torrentio\n1080p\nGladiator Collection 1080p BluRay\nGladiator.2000.1080p.BluRay.x264.mkv\n👤 25 💾 3.2 GB'
+    expect(parseContainer(label, null)).toBe('mkv')
+  })
+
+  it.each([
+    ['Pulp.Fiction.1994.DVDRip.XviD.avi', 'avi'],
+    ['Big.Buck.Bunny.webm', 'webm'],
+    ['Movie.m4v', 'mp4'],
+    ['Movie.2010.1080p.BluRay.m2ts', 'ts'],
+  ] as const)('reads %j as %s', (filename, container) => {
+    expect(parseContainer('', filename)).toBe(container)
+  })
+
+  it('returns null when no line ends in a video file extension', () => {
+    expect(
+      parseContainer(
+        'Torrentio\n1080p\nOppenheimer.2023.1080p.BluRay.x264',
+        null,
+      ),
+    ).toBeNull()
   })
 })
 
