@@ -51,7 +51,7 @@ export interface ApiModule {
   stop?(): Promise<void> | void
   /** A media app's data hooks, collected into ModuleContext.apps. */
   appData?: AppDataHooks
-  /** On-demand maintenance workers exposed to Super-Admins when dev tools are enabled. */
+  /** Maintenance workers that Super-Admins can run on demand from the Portal. */
   workers?: WorkerDefinition[]
 }
 

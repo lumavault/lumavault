@@ -13,9 +13,8 @@ import {
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { portalConfig } from '#/config'
 import { renderPortal } from '#test/support/render-portal'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 function superAdminViewer() {
   return create(GetViewerResponseSchema, {
@@ -44,34 +43,8 @@ function superAdminViewer() {
   })
 }
 
-const initialDevTools = portalConfig.devTools
-
-afterEach(() => {
-  portalConfig.devTools = initialDevTools
-})
-
 describe('Super-Admin workers route (/admin/workers)', () => {
-  it('redirects away when devTools is off and never calls listWorkers', async () => {
-    portalConfig.devTools = false
-    const listWorkers = vi.fn()
-    const { router } = renderPortal({
-      initialPath: '/admin/workers',
-      iamHandlers: {
-        getViewer: () => superAdminViewer(),
-        listHouseholds: () =>
-          create(ListHouseholdsResponseSchema, { households: [] }),
-        listWorkers,
-      },
-    })
-
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/admin/households')
-    })
-    expect(listWorkers).not.toHaveBeenCalled()
-  })
-
   it('blocks non-Super-Admins from opening /admin/workers', async () => {
-    portalConfig.devTools = true
     const listWorkers = vi.fn()
     renderPortal({
       initialPath: '/admin/workers',
@@ -85,7 +58,6 @@ describe('Super-Admin workers route (/admin/workers)', () => {
   })
 
   it('lists workers, runs a worker on demand, and requires confirmation to ignore grace period', async () => {
-    portalConfig.devTools = true
     let workers = [
       create(WorkerSchema, {
         id: 'storage-gc',

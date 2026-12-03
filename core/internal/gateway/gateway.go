@@ -26,13 +26,13 @@ type gateway struct {
 	chunks chunkstore.ChunkStore
 	// auth is nil when storage ticket checks are off.
 	auth *gatewayAuth
-	// onDemandGC is non-nil only when dev tools enable RunGarbageCollection.
+	// onDemandGC is nil when the server was built without WithOnDemandGC.
 	onDemandGC     GCFunc
 	defaultGCGrace time.Duration
 	gcMu           sync.Mutex
 }
 
-// WithOnDemandGC enables the dev-only RunGarbageCollection RPC. When run is nil, the handler
+// WithOnDemandGC enables the RunGarbageCollection RPC. When run is nil, the handler
 // runs ChunkStore.GarbageCollect directly behind an internal mutex.
 func WithOnDemandGC(defaultGrace time.Duration, run GCFunc) Option {
 	return func(g *gateway) {

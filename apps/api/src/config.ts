@@ -46,7 +46,6 @@ function schema(isTest: boolean) {
     SMTP_URL: optional,
     LUMAVAULT_MAIL_FROM: optional,
     LUMAVAULT_TRUST_PROXY: z.enum(['true', 'false']).default('false'),
-    LUMAVAULT_DEV_TOOLS: z.enum(['true', 'false']).default('false'),
     TMDB_API_KEY: optional,
   })
 }
@@ -80,8 +79,6 @@ export interface Config {
   mailFrom: string
   /** Read the client address from the last X-Forwarded-For entry, which a reverse proxy adds. */
   trustProxy: boolean
-  /** Enables dev-only Super-Admin tools such as running background workers on demand. */
-  devTools: boolean
   /** Optional TMDB API key or read access token for Cinema catalog lookups. */
   tmdbApiKey?: string
 }
@@ -116,7 +113,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     smtpUrl: e.SMTP_URL,
     mailFrom: e.LUMAVAULT_MAIL_FROM ?? DEFAULT_MAIL_FROM,
     trustProxy: e.LUMAVAULT_TRUST_PROXY === 'true',
-    devTools: e.LUMAVAULT_DEV_TOOLS === 'true',
     tmdbApiKey: e.TMDB_API_KEY,
   }
 }

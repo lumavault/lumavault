@@ -213,13 +213,9 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     expect(ConnectError.from(uploadErr).code).toBe(Code.Unauthenticated)
   })
 
-  it('rejects runGarbageCollection by default and runs it when dev tools are enabled', async () => {
-    const disabledErr = await storage
-      .runGarbageCollection()
-      .catch((e: unknown) => e)
-    expect(ConnectError.from(disabledErr).code).toBe(Code.FailedPrecondition)
-
-    const devGw = await startTestGateway({ LUMAVAULT_DEV_TOOLS: 'true' })
+  it('runs garbage collection with and without the grace period', async () => {
+    // A fresh Gateway so chunks left by other tests do not change the count.
+    const devGw = await startTestGateway()
     try {
       const devStorage = createStorageGateway({
         baseUrl: devGw.baseUrl,
