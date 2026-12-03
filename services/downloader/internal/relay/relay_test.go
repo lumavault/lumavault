@@ -178,6 +178,7 @@ func newTestRelay(t *testing.T) (*Relay, *fakeClock) {
 		t.Fatal(err)
 	}
 	r.PollInterval = time.Millisecond
+	t.Cleanup(r.Close)
 	return r, clock
 }
 
@@ -209,6 +210,9 @@ func TestRelayRefusesRequestsWithoutAValidToken(t *testing.T) {
 		"token for other job": stream + other,
 		"not a relay token":   stream + readTicket,
 		"garbage token":       stream + "v1.abc.def",
+		"hls missing token":   "/v1/jobs/" + testJob + "/index.m3u8",
+		"init other job":      "/v1/jobs/" + testJob + "/init.mp4?token=" + other,
+		"seg other job":       "/v1/jobs/" + testJob + "/seg-0.m4s?token=" + other,
 		"unknown path":        "/v1/jobs/" + testJob + "/other?token=" + validToken(t, clock, testJob),
 		"no job in path":      "/v1/jobs//stream?token=" + validToken(t, clock, testJob),
 		"outside the relay":   "/https://example.com/?token=" + validToken(t, clock, testJob),
@@ -392,23 +396,25 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	r, _ := newTestRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := r.WaitServable(ctx, testJob); err == nil {
+	if _, err := r.WaitServable(ctx, testJob); err == nil {
 		t.Fatal("servable with no file")
 	}
-	big := newFakeMedia(t, make([]byte, 3<<20), 1<<20)
+	smallMP4 := makeTestVideo(t, "small.mp4", 2, "libx264", "yuv420p", "aac", nil)
+	bigMP4 := padMP4(smallMP4, 3<<20)
+	big := newFakeMedia(t, bigMP4, 1<<20)
 	serve(r, big)
 	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := r.WaitServable(ctx, testJob); err == nil {
+	if _, err := r.WaitServable(ctx, testJob); err == nil {
 		t.Fatal("servable with only 1 MiB on disk")
 	}
 	big.fill()
-	if err := r.WaitServable(context.Background(), testJob); err != nil {
-		t.Fatal(err)
+	if format, err := r.WaitServable(context.Background(), testJob); err != nil || format != FormatFile {
+		t.Fatalf("format = %v, err = %v; want FormatFile", format, err)
 	}
-	small := newFakeMedia(t, []byte("tiny"), 4)
+	small := newFakeMedia(t, smallMP4, int64(len(smallMP4)))
 	serve(r, small)
-	if err := r.WaitServable(context.Background(), testJob); err != nil {
-		t.Fatalf("a file smaller than 2 MiB: %v", err)
+	if format, err := r.WaitServable(context.Background(), testJob); err != nil || format != FormatFile {
+		t.Fatalf("a file smaller than 2 MiB: format = %v, err = %v", format, err)
 	}
 }

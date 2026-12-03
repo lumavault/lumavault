@@ -87,7 +87,7 @@ func (r *racer) stop(cause error) error {
 // or all have failed. It keeps the one that fetched the most bytes, deletes the others, and
 // reports the winner. The winner then fetches to the end and is stored like any candidate.
 // Losers are not failed attempts; when none fetched a byte, the race itself fails.
-func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease, log *slog.Logger) error {
+func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease, ready <-chan struct{}, log *slog.Logger) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -137,6 +137,9 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 	<-winner.done
 	if winner.err != nil {
 		return winner.err
+	}
+	if err := waitReady(ctx, ready); err != nil {
+		return err
 	}
 	return w.store(ctx, winner.task, dir, winner.dir, winner.src, winner.space, lease)
 }

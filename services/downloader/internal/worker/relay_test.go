@@ -6,14 +6,17 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,10 +36,57 @@ func (a *fakeAPI) StartServingDownload(ctx context.Context, req *cinemav1.StartS
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if req.GetFormat() == cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_FILE {
+	if req.GetFormat() != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_UNSPECIFIED {
 		a.serving[req.GetJobId()]++
+		a.servingFormat[req.GetJobId()] = req.GetFormat()
 	}
 	return &cinemav1.StartServingDownloadResponse{}, nil
+}
+
+// makeMedia creates a short synthetic video with ffmpeg for end-to-end relay tests.
+func makeMedia(t *testing.T, name string, sec int, vcodec, acodec string) []byte {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), name)
+	args := []string{
+		"-nostdin", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=" + strconv.Itoa(sec) + ":size=160x120:rate=30",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=" + strconv.Itoa(sec) + ":sample_rate=48000",
+		"-c:v", vcodec, "-pix_fmt", "yuv420p",
+	}
+	if vcodec == "libx264" {
+		args = append(args, "-g", "60", "-keyint_min", "60", "-sc_threshold", "0")
+	}
+	args = append(args, "-c:a", acodec, "-ac", "2", "-b:a", "192k")
+	if strings.HasSuffix(name, ".mp4") {
+		args = append(args, "-movflags", "+faststart")
+	}
+	args = append(args, dst)
+	if out, err := exec.Command(constants.FFmpegBinary, args...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg %s failed: %v\n%s", name, err, out)
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// makePaddedMP4 builds a browser-playable faststart MP4 padded with a valid free box to size.
+func makePaddedMP4(t *testing.T, size int, fill byte) []byte {
+	t.Helper()
+	src := makeMedia(t, "clip.mp4", 2, "libx264", "aac")
+	if len(src)+8 >= size {
+		return src
+	}
+	out := make([]byte, size)
+	copy(out, src)
+	padLen := size - len(src)
+	binary.BigEndian.PutUint32(out[len(src):len(src)+4], uint32(padLen))
+	copy(out[len(src)+4:len(src)+8], "free")
+	for i := len(src) + 8; i < size; i++ {
+		out[i] = fill ^ byte(i/4096)
+	}
+	return out
 }
 
 func asap(task *cinemav1.DownloadTask) *cinemav1.DownloadTask {
@@ -58,10 +108,7 @@ func relayToken(t *testing.T, jobID string) string {
 }
 
 func TestPlayNowTorrentStreamsWhileItDownloads(t *testing.T) {
-	data := bytes.Repeat([]byte("0123456789abcdef"), (4<<20)/16)
-	for i := range data {
-		data[i] ^= byte(i / 4096)
-	}
+	data := makePaddedMP4(t, 4<<20, 0x5a)
 	// A slow seeder keeps the download running while the player reads far ahead.
 	seed := seedtest.Start(t, []seedtest.File{{Path: "movie.mp4", Data: data}},
 		seedtest.Options{PieceLength: 64 << 10, UploadBytesPerSecond: 512 << 10})
@@ -142,9 +189,9 @@ type fakeRelay struct {
 	calls   []string
 }
 
-func (f *fakeRelay) WaitServable(ctx context.Context, jobID string) error {
+func (f *fakeRelay) WaitServable(ctx context.Context, jobID string) (relay.Format, error) {
 	f.record("wait " + jobID)
-	return nil
+	return relay.FormatFile, nil
 }
 
 func (f *fakeRelay) Stalled(string) bool {
@@ -220,8 +267,8 @@ func (f *firstFails) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir
 }
 
 func TestPlayNowRaceServesOnlyTheWinner(t *testing.T) {
-	fastData := bytes.Repeat([]byte("fast"), (2<<20)/4)
-	slowData := bytes.Repeat([]byte("slow"), (2<<20)/4)
+	fastData := makePaddedMP4(t, 2<<20, 0x11)
+	slowData := makePaddedMP4(t, 2<<20, 0x22)
 	fast := seedtest.Start(t, []seedtest.File{{Path: "fast.mp4", Data: fastData}},
 		seedtest.Options{PieceLength: 64 << 10, UploadBytesPerSecond: 2 << 20})
 	slow := seedtest.Start(t, []seedtest.File{{Path: "slow.mp4", Data: slowData}},
@@ -273,5 +320,98 @@ func TestPlayNowRaceServesOnlyTheWinner(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(torrents, fast.InfoHash)); err != nil {
 		t.Errorf("the winner's file is gone: %v", err)
+	}
+}
+
+func TestPlayNowMKVWithAC3ServesAsHLS(t *testing.T) {
+	mkv := makeMedia(t, "movie.mkv", 12, "libx264", "ac3")
+	seed := seedtest.Start(t, []seedtest.File{{Path: "movie.mkv", Data: mkv}},
+		seedtest.Options{PieceLength: 64 << 10})
+	rl, err := relay.New([]byte(relaySecret), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rl.Close)
+	rl.PollInterval = 10 * time.Millisecond
+	player := httptest.NewServer(rl)
+	t.Cleanup(player.Close)
+	fetcher := torrentFetcher(t)
+	fetcher.Relay = rl
+
+	api := newFakeAPI(asap(torrentJob("job-hls", seed, 0)))
+	h := start(t, api, fetcher, 1, options{relay: rl})
+
+	waitFor(t, "HLS relay to be announced", func() bool {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		return api.serving["job-hls"] > 0
+	})
+	api.mu.Lock()
+	gotFormat := api.servingFormat["job-hls"]
+	api.mu.Unlock()
+	if gotFormat != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS {
+		t.Fatalf("StartServingDownload format = %v, want HLS", gotFormat)
+	}
+
+	tok := relayToken(t, "job-hls")
+	res, err := http.Get(player.URL + "/v1/jobs/job-hls/index.m3u8?token=" + tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(pl), "seg-0.m4s?token="+tok) {
+		t.Fatalf("playlist status %d:\n%s", res.StatusCode, pl)
+	}
+
+	for _, name := range []string{"init.mp4", "seg-0.m4s", "seg-1.m4s"} {
+		res, err := http.Get(player.URL + "/v1/jobs/job-hls/" + name + "?token=" + tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || len(body) == 0 {
+			t.Fatalf("%s status %d, %d bytes", name, res.StatusCode, len(body))
+		}
+	}
+
+	h.waitDone(t, 1)
+	h.shutdown()
+}
+
+func TestPlayNowUnsupportedVideoFailsCandidate(t *testing.T) {
+	// First candidate needs video re-encoding (mpeg4), second is a browser-playable MP4.
+	bad := makeMedia(t, "xvid.mkv", 2, "mpeg4", "aac")
+	good := makeMedia(t, "good.mp4", 2, "libx264", "aac")
+	badSeed := seedtest.Start(t, []seedtest.File{{Path: "xvid.mkv", Data: bad}},
+		seedtest.Options{PieceLength: 32 << 10})
+	goodSeed := seedtest.Start(t, []seedtest.File{{Path: "good.mp4", Data: good}},
+		seedtest.Options{PieceLength: 32 << 10})
+	rl, err := relay.New([]byte(relaySecret), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rl.Close)
+	rl.PollInterval = 10 * time.Millisecond
+	fetcher := torrentFetcher(t)
+	fetcher.Relay = rl
+
+	api := newFakeAPI(asap(torrentJob("job-bad", badSeed, 0)))
+	api.nextTasks["job-bad"] = []*cinemav1.DownloadTask{asap(torrentJob("job-bad", goodSeed, 0))}
+	h := start(t, api, fetcher, 1, options{relay: rl})
+	h.waitDone(t, 1)
+	h.shutdown()
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.failures["job-bad"]) != 1 || !strings.Contains(api.failures["job-bad"][0], "re-encoding") {
+		t.Fatalf("failures = %v, want 1 video re-encoding failure", api.failures["job-bad"])
+	}
+	if api.finished["job-bad"] == "" {
+		t.Fatal("job did not finish with the second candidate")
+	}
+	if api.servingFormat["job-bad"] != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_FILE {
+		t.Errorf("second candidate format = %v, want FILE", api.servingFormat["job-bad"])
 	}
 }

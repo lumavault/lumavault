@@ -58,24 +58,26 @@ type fakeAPI struct {
 	onWinner func(jobID string)
 	badAuth  int
 	done     chan string
-	// serving counts StartServingDownload calls per job, and stalled holds each job's last
-	// reported stall flag.
-	serving map[string]int
-	stalled map[string]bool
+	// serving counts StartServingDownload calls per job, servingFormat holds its last format,
+	// and stalled holds each job's last reported stall flag.
+	serving       map[string]int
+	servingFormat map[string]cinemav1.RelayStreamFormat
+	stalled       map[string]bool
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 	return &fakeAPI{
-		queue:      tasks,
-		nextTasks:  map[string][]*cinemav1.DownloadTask{},
-		cancelled:  map[string]bool{},
-		downloaded: map[string]uint64{},
-		finished:   map[string]string{},
-		failures:   map[string][]string{},
-		winners:    map[string][]uint32{},
-		done:       make(chan string, 16),
-		serving:    map[string]int{},
-		stalled:    map[string]bool{},
+		queue:         tasks,
+		nextTasks:     map[string][]*cinemav1.DownloadTask{},
+		cancelled:     map[string]bool{},
+		downloaded:    map[string]uint64{},
+		finished:      map[string]string{},
+		failures:      map[string][]string{},
+		winners:       map[string][]uint32{},
+		done:          make(chan string, 16),
+		serving:       map[string]int{},
+		servingFormat: map[string]cinemav1.RelayStreamFormat{},
+		stalled:       map[string]bool{},
 	}
 }
 

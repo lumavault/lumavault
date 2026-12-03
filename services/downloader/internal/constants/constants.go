@@ -191,8 +191,35 @@ const (
 	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.
 	RelayReadHeaderTimeout = 10 * time.Second
 	// Paths under /v1/jobs/<job id>/.
-	RelayJobsPrefix  = "/v1/jobs/"
-	RelayStreamName  = "stream"
-	RelayHLSName     = "index.m3u8"
-	RelayHLSNotReady = "HLS is not served yet"
+	RelayJobsPrefix       = "/v1/jobs/"
+	RelayStreamName       = "stream"
+	RelayHLSName          = "index.m3u8"
+	RelayHLSInitName      = "init.mp4"
+	RelayHLSSegmentPrefix = "seg-"
+	RelayHLSSegmentExt    = ".m4s"
+	// CORS header so hls.js on the Cinema origin can fetch playlists and segments from relay.
+	RelayCORSAllowOrigin = "*"
 )
+
+// Play now relay probe and HLS settings.
+const (
+	// Target length of each HLS segment. Exact boundaries follow keyframes when indexed.
+	RelayHLSTargetSegmentDuration = 6 * time.Second
+	// Minimum trailing segment length before merging it into the previous segment.
+	RelayHLSMinTailSegmentDuration = time.Second
+	// Fixed video timescale so init.mp4 and every on-demand segment agree on timestamps.
+	RelayHLSVideoTimescale = 90000
+	// Audio sample rate assumed when ffprobe does not report one.
+	RelayHLSDefaultAudioSampleRate = 48000
+	// Bounds probing and on-demand segment generation.
+	RelayProbeTimeout   = 60 * time.Second
+	RelaySegmentTimeout = 2 * time.Minute
+	// Content types for HLS responses.
+	RelayHLSPlaylistContentType = "application/vnd.apple.mpegurl"
+	RelayHLSInitContentType     = "video/mp4"
+	RelayHLSSegmentContentType  = "video/iso.segment"
+)
+
+// Video codecs the relay can serve without re-encoding video. Matches C.2's
+// REENCODE_VIDEO_CODECS: HEVC, XviD, DivX, and 10-bit H.264 fail the candidate instead.
+var RelayVideoCodecs = []string{"h264", "av1"}
