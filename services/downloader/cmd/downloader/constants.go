@@ -14,7 +14,7 @@ const (
 	maxPort            = 65535
 	// Matches RELAY_PORT in scripts/dev.sh, which the API's default relay link points at.
 	defaultRelayPort        = 8081
-	defaultPollInterval     = 10 * time.Second
+	defaultPollInterval     = time.Second
 	defaultProgressInterval = 15 * time.Second
 	// gluetun's control server, reached over loopback because the downloader shares its network.
 	defaultVPNControlURL = "http://127.0.0.1:8000"

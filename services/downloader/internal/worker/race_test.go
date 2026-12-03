@@ -217,3 +217,42 @@ func TestWhenReadyCandidateIgnoresThePlayNowTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestRaceFinishesEarlyWhenCandidateReady(t *testing.T) {
+	path, _ := localFile(t, 128)
+	fr := &fakeRelay{
+		ready: func(_, key string) bool {
+			return filepath.Base(key) == constants.RaceDirPrefix+"1"
+		},
+	}
+	won := make(chan struct{})
+	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+		progress(100, 1000)
+		if filepath.Base(dir) == constants.RaceDirPrefix+"1" {
+			select {
+			case <-won:
+				return localFetcher{path}.Fetch(ctx, task, dir, space, progress)
+			case <-ctx.Done():
+				return "", context.Cause(ctx)
+			}
+		}
+		<-ctx.Done()
+		return "", context.Cause(ctx)
+	})
+	api := newFakeAPI(raceTask("job-early", "https://example.com/slow.mp4", "https://example.com/fast.mp4"))
+	api.onWinner = func(string) { close(won) }
+	began := time.Now()
+	h := start(t, api, fetcher, 1, options{raceWindow: 10 * time.Second, relay: fr})
+	h.waitDone(t, 1)
+	elapsed := time.Since(began)
+	h.shutdown()
+
+	if elapsed >= 5*time.Second {
+		t.Fatalf("race took %s, want early exit well before 10s RaceWindow", elapsed)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if !slices.Equal(api.winners["job-early"], []uint32{1}) {
+		t.Errorf("winners = %v, want [1]", api.winners["job-early"])
+	}
+}

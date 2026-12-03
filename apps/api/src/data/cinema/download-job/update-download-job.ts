@@ -69,6 +69,7 @@ export async function raiseDownloadJobToAsap(
 export async function claimNextDownloadJob(
   db: DbOrTx,
   leaseExpiresAt: Date,
+  options: { asapOnly?: boolean } = {},
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   // Pick and lock first, then update by id: an IN subquery can be re-run per row and claim many jobs.
@@ -76,7 +77,13 @@ export async function claimNextDownloadJob(
     const [next] = await tx
       .select({ id: t.id })
       .from(t)
-      .where(and(eq(t.status, 'queued'), isNotNull(t.candidates)))
+      .where(
+        and(
+          eq(t.status, 'queued'),
+          isNotNull(t.candidates),
+          options.asapOnly ? eq(t.mode, 'asap') : undefined,
+        ),
+      )
       .orderBy(desc(t.mode), asc(t.priority), asc(t.createdAt), asc(t.id))
       .limit(1)
       .for('update', { skipLocked: true })
@@ -90,6 +97,40 @@ export async function claimNextDownloadJob(
       .returning()
     return row ?? null
   })
+}
+
+/**
+ * Puts a leased downloading job back in the queue, keeping its candidates and attempts, so a
+ * preempted When ready job can be claimed again once a slot opens. Returns null when the lease
+ * is no longer active.
+ */
+export async function releaseLeasedDownloadJob(
+  db: DbOrTx,
+  lease: DownloadJobLease,
+): Promise<DownloadJobRow | null> {
+  const t = cinemaDownloadJobs
+  const [row] = await db
+    .update(t)
+    .set({
+      status: 'queued',
+      leaseToken: null,
+      leaseExpiresAt: null,
+      downloadedBytes: 0n,
+      totalBytes: null,
+      servingFormat: null,
+      servingStartedAt: null,
+      stalledAt: null,
+    })
+    .where(
+      and(
+        eq(t.id, uuid(lease.jobId)),
+        eq(t.leaseToken, uuid(lease.leaseToken)),
+        eq(t.status, 'downloading'),
+      ),
+    )
+    .returning()
+    .catch(noRowsOnBadUuid)
+  return row ?? null
 }
 
 /**

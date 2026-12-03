@@ -186,6 +186,7 @@ func TestPlayNowTorrentStreamsWhileItDownloads(t *testing.T) {
 type fakeRelay struct {
 	mu      sync.Mutex
 	stalled bool
+	ready   func(jobID, key string) bool
 	calls   []string
 }
 
@@ -201,8 +202,14 @@ func (f *fakeRelay) Stalled(string) bool {
 }
 
 func (f *fakeRelay) Promote(jobID, _ string) { f.record("promote " + jobID) }
-func (f *fakeRelay) Drop(jobID string)       { f.record("drop " + jobID) }
-func (f *fakeRelay) Retire(jobID string)     { f.record("retire " + jobID) }
+func (f *fakeRelay) CandidateReady(jobID, key string) bool {
+	if f.ready != nil {
+		return f.ready(jobID, key)
+	}
+	return false
+}
+func (f *fakeRelay) Drop(jobID string)             { f.record("drop " + jobID) }
+func (f *fakeRelay) Retire(jobID string)           { f.record("retire " + jobID) }
 
 func (f *fakeRelay) record(call string) {
 	f.mu.Lock()
