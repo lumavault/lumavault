@@ -73,7 +73,7 @@ public struct CinemaHomeView: View {
                                     safeLeading: safeLeading,
                                     safeTrailing: safeTrailing,
                                     isRegularWidth: isRegularWidth,
-                                    onSelect: { router.play($0.target) },
+                                    onAction: handleContinueWatchingAction,
                                     onOpenDetails: handleRoute
                                 )
                             }
@@ -203,6 +203,15 @@ public struct CinemaHomeView: View {
             router.play(target)
         case .openSeries(let id):
             router.openSeries(id)
+        }
+    }
+
+    private func handleContinueWatchingAction(_ action: ContinueWatchingAction) {
+        switch action {
+        case .play(let target):
+            router.play(target)
+        case .openDetails(let route):
+            handleRoute(route)
         }
     }
 
@@ -409,8 +418,14 @@ private struct ContinueWatchingRowView: View {
     let safeLeading: CGFloat
     let safeTrailing: CGFloat
     let isRegularWidth: Bool
-    let onSelect: (ContinueWatchingCard) -> Void
+    let onAction: (ContinueWatchingAction) -> Void
     let onOpenDetails: (CinemaDetailRoute) -> Void
+
+    private func select(_ item: ContinueWatchingCard) {
+        if let action = item.primaryAction {
+            onAction(action)
+        }
+    }
 
     private var cardWidth: CGFloat {
         #if os(tvOS)
@@ -450,7 +465,7 @@ private struct ContinueWatchingRowView: View {
                         #if os(tvOS)
                         VStack(alignment: .leading, spacing: 12) {
                             Button {
-                                onSelect(item)
+                                select(item)
                             } label: {
                                 ZStack(alignment: .bottomLeading) {
                                     SignedArtView(
@@ -459,6 +474,7 @@ private struct ContinueWatchingRowView: View {
                                         aspectRatio: 16 / 9
                                     )
                                     .frame(width: cardWidth, height: cardWidth * 9 / 16)
+                                    .opacity(item.isAvailable ? 1 : CinemaTheme.unavailableArtOpacity)
 
                                     LinearGradient(
                                         colors: [.clear, Color.black.opacity(0.75)],
@@ -466,17 +482,20 @@ private struct ContinueWatchingRowView: View {
                                         endPoint: .bottom
                                     )
 
-                                    WatchProgressBar(fraction: item.progressFraction)
+                                    ContinueWatchingStatusView(item: item)
                                         .padding(14)
                                 }
                                 .frame(width: cardWidth, height: cardWidth * 9 / 16)
                             }
                             .buttonStyle(.card)
+                            .disabled(item.primaryAction == nil)
                             .contextMenu {
-                                Button {
-                                    onSelect(item)
-                                } label: {
-                                    Label("Resume", systemImage: "play.fill")
+                                if item.isAvailable {
+                                    Button {
+                                        select(item)
+                                    } label: {
+                                        Label("Resume", systemImage: "play.fill")
+                                    }
                                 }
                                 if let route = item.detailRoute {
                                     Button {
@@ -504,7 +523,7 @@ private struct ContinueWatchingRowView: View {
                         }
                         #else
                         Button {
-                            onSelect(item)
+                            select(item)
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 ZStack(alignment: .bottomLeading) {
@@ -515,6 +534,7 @@ private struct ContinueWatchingRowView: View {
                                     )
                                     .frame(width: cardWidth, height: cardWidth * 9 / 16)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .opacity(item.isAvailable ? 1 : CinemaTheme.unavailableArtOpacity)
 
                                     LinearGradient(
                                         colors: [.clear, Color.black.opacity(0.75)],
@@ -523,7 +543,7 @@ private struct ContinueWatchingRowView: View {
                                     )
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                                    WatchProgressBar(fraction: item.progressFraction)
+                                    ContinueWatchingStatusView(item: item)
                                         .padding(10)
                                 }
                                 .frame(width: cardWidth, height: cardWidth * 9 / 16)
@@ -547,6 +567,7 @@ private struct ContinueWatchingRowView: View {
                             .frame(width: cardWidth, alignment: .leading)
                         }
                         .buttonStyle(.plain)
+                        .disabled(item.primaryAction == nil)
                         #endif
                     }
                 }
@@ -559,6 +580,24 @@ private struct ContinueWatchingRowView: View {
             #endif
             .contentMargins(.leading, safeLeading + horizontalPadding, for: .scrollContent)
             .contentMargins(.trailing, safeTrailing + horizontalPadding, for: .scrollContent)
+        }
+    }
+}
+
+private struct ContinueWatchingStatusView: View {
+    let item: ContinueWatchingCard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !item.isAvailable {
+                Text("Not available")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CinemaTheme.foreground)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+            WatchProgressBar(fraction: item.progressFraction)
         }
     }
 }
