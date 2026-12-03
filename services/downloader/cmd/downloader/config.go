@@ -23,6 +23,7 @@ type config struct {
 	jobs        int
 	conversions int
 	diskCap     uint64
+	torrentPort int
 	// allowList names hosts, IPs, or CIDR ranges links may reach even when private.
 	allowList []string
 	// vpnControlURL is gluetun's control server, which says whether the tunnel is up.
@@ -41,6 +42,10 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	torrentPort, err := intFromEnv(envTorrentPort, defaultTorrentPort)
+	if err != nil {
+		return cfg, err
+	}
 	var diskCap, allowList, homeIP string
 
 	fs := flag.NewFlagSet("downloader", flag.ContinueOnError)
@@ -54,6 +59,7 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&allowList, "allow-list", stringFromEnv(envAllowList, ""), "comma-separated hosts, IPs, or CIDR ranges links may reach even when private (env "+envAllowList+")")
 	fs.StringVar(&cfg.vpnControlURL, "vpn-control-url", stringFromEnv(envVPNControl, defaultVPNControlURL), "gluetun control server URL (env "+envVPNControl+")")
 	fs.StringVar(&homeIP, "home-ip", stringFromEnv(envHomeIP, ""), "home public IP, which traffic must never leave from (env "+envHomeIP+")")
+	fs.IntVar(&cfg.torrentPort, "torrent-port", torrentPort, "BitTorrent peer listen port, 0 for any free port (env "+envTorrentPort+")")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -94,6 +100,8 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-conversions must be at least 1")
 	case cfg.diskCap == 0:
 		return cfg, errors.New("-disk-cap must be more than 0")
+	case cfg.torrentPort < 0 || cfg.torrentPort > maxPort:
+		return cfg, errors.New("-torrent-port must be between 0 and 65535")
 	}
 	return cfg, nil
 }

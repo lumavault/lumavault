@@ -1,0 +1,116 @@
+package fetch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+)
+
+// Torrent fetches the chosen file of a BitTorrent candidate through the shared client.
+type Torrent struct {
+	Client *bittorrent.Client
+	// StallTimeout and PollInterval override the constants when set, for tests.
+	StallTimeout time.Duration
+	PollInterval time.Duration
+}
+
+// Fetch gets the torrent's metadata, reserves space for the chosen file, downloads only that
+// file, and links it into dir. Jobs for other files of the same torrent share it meanwhile.
+func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (string, error) {
+	loc := task.GetLocation().GetTorrent()
+	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
+	t, err := f.Client.Add(loc.GetInfoHash(), loc.GetTrackers())
+	if err != nil {
+		return "", err
+	}
+	defer t.Drop()
+
+	select {
+	case <-t.GotInfo():
+	case <-ctx.Done():
+		return "", context.Cause(ctx)
+	case <-time.After(stall):
+		return "", fmt.Errorf("%w: no metadata from peers in %s", errStalled, stall)
+	}
+	file, err := t.ChooseFile(loc.FileIndex)
+	if err != nil {
+		return "", err
+	}
+	if file.Length() <= 0 {
+		return "", errors.New("chosen torrent file is empty")
+	}
+	// Pieces at the file's edges are also written into its neighbors, so reserve room for them.
+	// shortcut: the shared copy stays until the last job on the torrent ends, which can be after
+	// this job releases its space, so the cap briefly undercounts while a pack is shared.
+	extra := min(constants.TorrentBoundaryPieces*t.Info().PieceLength, t.Length()-file.Length())
+	if err := space.Reserve(ctx, uint64(file.Length()+extra)); err != nil {
+		return "", err
+	}
+	t.Want(file)
+	if err := f.wait(ctx, counters{
+		file:     file.BytesCompleted,
+		torrent:  t.BytesCompleted,
+		complete: func() bool { return bittorrent.Complete(file) },
+	}, uint64(file.Length()), stall, progress); err != nil {
+		return "", err
+	}
+	// A link outlives the shared copy, which is deleted once the last job drops the torrent.
+	dst := filepath.Join(dir, filepath.Base(t.Path(file)))
+	if err := os.Link(t.Path(file), dst); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// counters reads one job's download state: its file's bytes, the whole torrent's bytes, and
+// whether its file is complete.
+type counters struct {
+	file     func() int64
+	torrent  func() int64
+	complete func() bool
+}
+
+// wait polls until the job's file is complete. It fails only when the whole torrent gets no
+// new bytes for stall: a file waiting while a sibling job's file in the same torrent downloads
+// is queued, not stuck. Its lease keeps renewing meanwhile, since progress reports run on their
+// own timer.
+func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.Duration, progress Progress) error {
+	ticker := time.NewTicker(orDefault(f.PollInterval, constants.TorrentPollInterval))
+	defer ticker.Stop()
+	last, lastTorrent, lastChange := int64(-1), int64(-1), time.Now()
+	for {
+		done, torrentDone := c.file(), c.torrent()
+		if done != last {
+			progress(uint64(done), total)
+		}
+		if done != last || torrentDone != lastTorrent {
+			last, lastTorrent, lastChange = done, torrentDone, time.Now()
+		}
+		if c.complete() {
+			return nil
+		}
+		if time.Since(lastChange) > stall {
+			return fmt.Errorf("%w: no new bytes from peers in %s", errStalled, stall)
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+}
+
+// orDefault returns override when set, else fallback.
+func orDefault(override, fallback time.Duration) time.Duration {
+	if override > 0 {
+		return override
+	}
+	return fallback
+}

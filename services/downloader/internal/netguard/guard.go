@@ -140,6 +140,33 @@ func (g *Guard) Client(base *http.Transport) *http.Client {
 	return &http.Client{Transport: t, CheckRedirect: checkRedirect}
 }
 
+// ListenPacket matches net.ListenPacket, for UDP tracker announces. The tracker client resolves
+// the host itself, so the returned socket refuses each send to an address the Guard does not
+// allow. Allow-list hostnames do not apply here, only IPs and ranges, since a send names no host.
+func (g *Guard) ListenPacket(network, address string) (net.PacketConn, error) {
+	pc, err := net.ListenPacket(network, address)
+	if err != nil {
+		return nil, err
+	}
+	return guardedPacketConn{PacketConn: pc, guard: g}, nil
+}
+
+type guardedPacketConn struct {
+	net.PacketConn
+	guard *Guard
+}
+
+func (c guardedPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	ap, err := netip.ParseAddrPort(addr.String())
+	if err != nil {
+		return 0, fmt.Errorf("%w: %s", ErrBlocked, addr)
+	}
+	if a := ap.Addr().Unmap(); !c.guard.AllowsAddr(a) {
+		return 0, fmt.Errorf("%w: %s", ErrBlocked, a)
+	}
+	return c.PacketConn.WriteTo(p, addr)
+}
+
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= constants.MaxRedirects {
 		return fmt.Errorf("stopped after %d redirects", constants.MaxRedirects)

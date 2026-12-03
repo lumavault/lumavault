@@ -45,6 +45,9 @@ const ConversionSpaceFactor = 2
 // clashes with the converted file.
 const (
 	SourceDirName = "source"
+	// Holds one folder per open torrent, shared by every job using it. Job folders are named
+	// by job ID, a UUID, so they never clash with it.
+	TorrentsDirName = "torrents"
 	// Used when a link's path gives no usable file name.
 	DefaultSourceName = "video"
 	ConvertedExt      = ".mp4"
@@ -134,3 +137,18 @@ const (
 	VPNStartupWait  = 2 * time.Minute
 	VPNStartupRetry = 5 * time.Second
 )
+
+// BitTorrent fetching.
+const (
+	// A torrent that gets no metadata or no new bytes for this long fails its candidate, so the
+	// API hands back the next one. Background jobs only; Play now will want a shorter limit.
+	TorrentStallTimeout = 5 * time.Minute
+	// How often a running torrent download checks its progress.
+	TorrentPollInterval = time.Second
+	// Pieces that straddle the chosen file and its neighbors are written to both, so a job
+	// reserves room for this many extra pieces beyond the file itself.
+	TorrentBoundaryPieces = 2
+)
+
+// Extensions of files picked when a torrent candidate names no file, largest first.
+var VideoExtensions = []string{".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg"}

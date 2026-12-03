@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -118,5 +119,35 @@ func TestRefusesRedirectToPlainHTTP(t *testing.T) {
 	_, err := guardFor(t, srv, []string{"127.0.0.1"}, nil).Get(srv.URL)
 	if err == nil {
 		t.Fatal("followed a redirect to http")
+	}
+}
+
+func TestUDPSendsToPrivateAddressesAreRefused(t *testing.T) {
+	target, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+
+	for _, tc := range []struct {
+		allow []string
+		want  bool
+	}{{nil, false}, {[]string{"127.0.0.1"}, true}} {
+		g, err := New(tc.allow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc, err := g.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = pc.WriteTo([]byte("announce"), target.LocalAddr())
+		pc.Close()
+		if got := err == nil; got != tc.want {
+			t.Errorf("allow %v: send allowed = %v (%v), want %v", tc.allow, got, err, tc.want)
+		}
+		if !tc.want && !errors.Is(err, ErrBlocked) {
+			t.Errorf("allow %v: err = %v, want ErrBlocked", tc.allow, err)
+		}
 	}
 }
