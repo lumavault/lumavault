@@ -1,4 +1,6 @@
 import {
+  isHigherPreset,
+  matchPreset,
   rankCandidates,
   type AddonCandidate,
   type CandidateContext,
@@ -30,9 +32,11 @@ function candidate(
   }
 }
 
-function whenReady(originalLanguage: string | null): CandidateContext {
+// At 1080p the step-down to 720p and then the simple rule gives the old When ready order.
+function at1080p(originalLanguage: string | null): CandidateContext {
   return {
-    mode: 'when_ready',
+    preset: '1080p',
+    relayFirst: false,
     originalLanguage,
     releaseYear: null,
     runtimeMinutes: null,
@@ -43,7 +47,7 @@ function labels(candidates: AddonCandidate[]): string[] {
   return candidates.map((c) => c.label)
 }
 
-describe('rankCandidates when ready', () => {
+describe('rankCandidates at 1080p', () => {
   it('drops pre-release copies, 3D, upscales, and wrong titles', () => {
     const ranked = rankCandidates(
       [
@@ -57,7 +61,7 @@ describe('rankCandidates when ready', () => {
         candidate('bluray', { releaseType: 'bluray' }),
         candidate('unknown-type', { releaseType: null }),
       ],
-      whenReady('en'),
+      at1080p('en'),
     )
     expect(labels(ranked)).toEqual(['bluray', 'unknown-type'])
   })
@@ -76,7 +80,7 @@ describe('rankCandidates when ready', () => {
           multiAudio: true,
         }),
       ],
-      whenReady('ja'),
+      at1080p('ja'),
     )
     expect(labels(ranked)).toEqual([
       'english',
@@ -94,7 +98,7 @@ describe('rankCandidates when ready', () => {
         candidate('english', { languages: ['en'] }),
         candidate('unlabeled'),
       ],
-      whenReady(null),
+      at1080p(null),
     )
     expect(labels(ranked)).toEqual(['english', 'unlabeled'])
   })
@@ -110,7 +114,7 @@ describe('rankCandidates when ready', () => {
         candidate('720p-quiet', { resolution: '720p', seeders: 1 }),
         candidate('no-resolution', { resolution: null, seeders: 1000 }),
       ],
-      whenReady('en'),
+      at1080p('en'),
     )
     expect(labels(ranked)).toEqual([
       '1080p-busy',
@@ -131,7 +135,7 @@ describe('rankCandidates when ready', () => {
         candidate('dead-torrent', { seeders: 0 }),
         candidate('second', { seeders: 7 }),
       ],
-      whenReady('en'),
+      at1080p('en'),
     )
     expect(labels(ranked)).toEqual([
       'first',
@@ -146,7 +150,7 @@ describe('rankCandidates when ready', () => {
       candidate('low', { seeders: 1 }),
       candidate('high', { seeders: 2 }),
     ]
-    rankCandidates(input, whenReady('en'))
+    rankCandidates(input, at1080p('en'))
     expect(labels(input)).toEqual(['low', 'high'])
   })
 })
@@ -173,7 +177,8 @@ function torrent(
 
 function asap(overrides: Partial<CandidateContext> = {}): CandidateContext {
   return {
-    mode: 'asap',
+    preset: 'play_now',
+    relayFirst: false,
     originalLanguage: 'en',
     releaseYear: 2024,
     runtimeMinutes: 120,
@@ -181,7 +186,7 @@ function asap(overrides: Partial<CandidateContext> = {}): CandidateContext {
   }
 }
 
-describe('rankCandidates for ASAP', () => {
+describe('rankCandidates for Play now', () => {
   it('never puts a cam copy, a 480p file, or an HEVC file first', () => {
     const samples: AddonCandidate[][] = [
       [
@@ -341,5 +346,229 @@ describe('rankCandidates for ASAP', () => {
       asap(),
     )
     expect(labels(ranked)).toEqual(['english'])
+  })
+})
+
+function byPreset(
+  preset: CandidateContext['preset'],
+  overrides: Partial<CandidateContext> = {},
+): CandidateContext {
+  return {
+    preset,
+    relayFirst: false,
+    originalLanguage: 'en',
+    releaseYear: 2024,
+    runtimeMinutes: 120,
+    ...overrides,
+  }
+}
+
+// A two hour film, so 1 GiB is 0.5 GiB per hour.
+function sized(gib: number): Partial<AddonCandidate> {
+  return { sizeBytes: gib * 1024 ** 3 }
+}
+
+describe('rankCandidates by preset', () => {
+  it('puts a 4K WEB-DL ahead of a 4K BluRay encode with more seeders', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('4k-bluray', {
+          resolution: '2160p',
+          releaseType: 'bluray',
+          videoCodec: 'hevc',
+          seeders: 900,
+          ...sized(30),
+        }),
+        candidate('4k-web', {
+          resolution: '2160p',
+          releaseType: 'web',
+          videoCodec: 'hevc',
+          seeders: 4,
+          ...sized(20),
+        }),
+      ],
+      byPreset('4k'),
+    )
+    expect(labels(ranked)).toEqual(['4k-web', '4k-bluray'])
+  })
+
+  it('picks a remux only with the 4K Remux preset', () => {
+    const list = [
+      candidate('4k-remux', {
+        resolution: '2160p',
+        releaseType: 'remux',
+        videoCodec: 'hevc',
+        ...sized(60),
+      }),
+      candidate('1080p-remux', {
+        resolution: '1080p',
+        releaseType: 'remux',
+        ...sized(30),
+      }),
+      candidate('4k-web', {
+        resolution: '2160p',
+        videoCodec: 'hevc',
+        ...sized(20),
+      }),
+      candidate('1080p-web', { ...sized(8) }),
+    ]
+    expect(labels(rankCandidates(list, byPreset('4k_remux')))).toEqual([
+      '4k-remux',
+      '4k-web',
+      '1080p-web',
+    ])
+    for (const preset of ['4k', '1080p', '720p', 'play_now'] as const) {
+      expect(labels(rankCandidates(list, byPreset(preset)))).not.toContain(
+        '4k-remux',
+      )
+      expect(labels(rankCandidates(list, byPreset(preset)))).not.toContain(
+        '1080p-remux',
+      )
+    }
+  })
+
+  it('steps down from 4K to 1080p, then 720p, then the simple rule', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('480p', { resolution: '480p', seeders: 900 }),
+        candidate('720p', { resolution: '720p', seeders: 800, ...sized(4) }),
+        candidate('1080p', { seeders: 2, ...sized(8) }),
+        candidate('1080p-too-big', { seeders: 700, ...sized(40) }),
+      ],
+      byPreset('4k'),
+    )
+    expect(labels(ranked)).toEqual(['1080p', '720p', '1080p-too-big', '480p'])
+  })
+
+  it('never steps down to 4K Remux from 4K', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('4k-remux', {
+          resolution: '2160p',
+          releaseType: 'remux',
+          ...sized(60),
+        }),
+        candidate('720p', { resolution: '720p', ...sized(4) }),
+      ],
+      byPreset('4k'),
+    )
+    expect(labels(ranked)).toEqual(['720p'])
+  })
+
+  it('never picks a cam copy, 3D, or an upscale at any preset', () => {
+    const list = [
+      candidate('cam', { releaseType: 'cam', resolution: null, seeders: 999 }),
+      candidate('telesync', { releaseType: 'telesync', resolution: null }),
+      candidate('3d', { is3d: true, ...sized(8) }),
+      candidate('upscaled', {
+        upscaled: true,
+        resolution: '2160p',
+        videoCodec: 'hevc',
+        ...sized(20),
+      }),
+    ]
+    for (const preset of [
+      '4k_remux',
+      '4k',
+      '1080p',
+      '720p',
+      'play_now',
+    ] as const) {
+      expect(rankCandidates(list, byPreset(preset))).toEqual([])
+    }
+  })
+
+  it('orders codecs H.264, then AV1, then HEVC, then unknown, after release type', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('bluray-h264', { releaseType: 'bluray', videoCodec: 'h264' }),
+        candidate('web-unknown', { videoCodec: null, seeders: 900 }),
+        candidate('web-hevc', { videoCodec: 'hevc' }),
+        candidate('web-av1', { videoCodec: 'av1' }),
+        candidate('web-h264', { videoCodec: 'h264' }),
+        candidate('unknown-type', { releaseType: null, videoCodec: 'h264' }),
+        candidate('hdtv', { releaseType: 'hdtv', videoCodec: 'h264' }),
+      ],
+      byPreset('1080p'),
+    )
+    expect(labels(ranked)).toEqual([
+      'web-h264',
+      'web-av1',
+      'web-hevc',
+      'web-unknown',
+      'bluray-h264',
+      'hdtv',
+      'unknown-type',
+    ])
+  })
+
+  it('drops XviD and DivX from a preset but keeps them for the simple rule', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('xvid', { videoCodec: 'xvid', seeders: 900 }),
+        candidate('h264', { videoCodec: 'h264', seeders: 1 }),
+      ],
+      byPreset('1080p'),
+    )
+    expect(labels(ranked)).toEqual(['h264', 'xvid'])
+  })
+
+  it('skips the size band when the runtime or size is unknown', () => {
+    const list = [
+      candidate('huge', { seeders: 900, ...sized(80) }),
+      candidate('unknown-size', { seeders: 1 }),
+    ]
+    expect(labels(rankCandidates(list, byPreset('1080p')))).toEqual([
+      'unknown-size',
+      'huge',
+    ])
+    expect(
+      labels(rankCandidates(list, byPreset('1080p', { runtimeMinutes: null }))),
+    ).toEqual(['huge', 'unknown-size'])
+  })
+
+  it('puts relay-servable candidates first within a preset for Wait for quality', () => {
+    const list = [
+      candidate('https-web', { videoCodec: 'h264', seeders: 900, ...sized(8) }),
+      torrent('torrent-bluray', { releaseType: 'bluray', ...sized(8) }),
+      torrent('torrent-720p', { resolution: '720p', ...sized(3) }),
+    ]
+    expect(
+      labels(rankCandidates(list, byPreset('1080p', { relayFirst: true }))),
+    ).toEqual(['torrent-bluray', 'https-web', 'torrent-720p'])
+    expect(labels(rankCandidates(list, byPreset('1080p')))).toEqual([
+      'https-web',
+      'torrent-bluray',
+      'torrent-720p',
+    ])
+  })
+})
+
+describe('matchPreset', () => {
+  it('names the best preset a candidate matches, or null', () => {
+    const cases: Array<[Partial<AddonCandidate>, string | null]> = [
+      [{ resolution: '2160p', releaseType: 'remux', ...sized(60) }, '4k_remux'],
+      [{ resolution: '2160p', videoCodec: 'av1', ...sized(20) }, '4k'],
+      [{ resolution: '1080p', ...sized(8) }, '1080p'],
+      [{ resolution: '720p', ...sized(2) }, '720p'],
+      [{ resolution: '720p', ...sized(20) }, null],
+      [{ resolution: '480p' }, null],
+      [{ resolution: '2160p', upscaled: true }, null],
+      [{ resolution: '1080p', videoCodec: 'xvid' }, null],
+      [{ resolution: null, releaseType: 'cam' }, null],
+    ]
+    for (const [overrides, expected] of cases) {
+      expect(matchPreset(candidate('c', overrides), 120)).toBe(expected)
+    }
+  })
+})
+
+describe('isHigherPreset', () => {
+  it('counts only climbing presets as better', () => {
+    expect(isHigherPreset('4k', '1080p')).toBe(true)
+    expect(isHigherPreset('4k_remux', '4k')).toBe(true)
+    expect(isHigherPreset('1080p', '720p')).toBe(true)
+    expect(isHigherPreset('1080p', '1080p')).toBe(false)
+    expect(isHigherPreset('720p', '4k')).toBe(false)
   })
 })

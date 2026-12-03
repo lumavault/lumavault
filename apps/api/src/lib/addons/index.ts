@@ -1,6 +1,6 @@
 export { createAddonClient } from './client.js'
 export { isNonPublicAddress } from './address.js'
-export { rankCandidates } from './pick.js'
+export { isHigherPreset, matchPreset, rankCandidates } from './pick.js'
 export { AddonError } from './types.js'
 export type {
   AddonAudioCodec,
@@ -13,11 +13,12 @@ export type {
   AddonHdr,
   AddonManifest,
   AddonMediaKind,
-  AddonPickMode,
   AddonReleaseType,
   AddonResolution,
   AddonResolver,
   AddonStreamTarget,
   AddonVideoCodec,
   CandidateContext,
+  LadderPreset,
+  QualityPreset,
 } from './types.js'

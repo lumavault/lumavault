@@ -29,6 +29,7 @@ import {
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
   STORED_CANDIDATE_COUNT,
+  WHEN_READY_PRESET,
 } from './constants.js'
 
 export interface CandidateSweepSummary {
@@ -126,8 +127,11 @@ export async function chooseCandidatesForJob(
   let ranked = rankCandidates(offered, context)
   // With nothing watchable, a Play now job still downloads the When ready pick, and the viewer
   // waits for the stored file instead.
-  if (ranked.length === 0 && context.mode === 'asap') {
-    ranked = rankCandidates(offered, { ...context, mode: 'when_ready' })
+  if (ranked.length === 0 && context.preset === 'play_now') {
+    ranked = rankCandidates(offered, {
+      ...context,
+      preset: WHEN_READY_PRESET,
+    })
   }
   ranked = ranked.slice(0, STORED_CANDIDATE_COUNT)
   if (ranked.length === 0) {
@@ -160,7 +164,8 @@ async function candidateContextFor(
     job.mode === 'asap' ? releaseDetailsOf(tmdb, target) : null,
   ])
   return {
-    mode: job.mode,
+    preset: job.mode === 'asap' ? 'play_now' : WHEN_READY_PRESET,
+    relayFirst: false,
     originalLanguage,
     releaseYear: details?.releaseYear ?? null,
     runtimeMinutes: details?.runtimeMinutes ?? null,
