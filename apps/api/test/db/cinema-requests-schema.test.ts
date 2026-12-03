@@ -52,7 +52,48 @@ describe('download_jobs table', () => {
       downloadedBytes: 0n,
       candidates: null,
       leaseToken: null,
+      mode: 'when_ready',
+      raceWinner: null,
+      servingFormat: null,
+      servingStartedAt: null,
+      stalledAt: null,
     })
+  })
+
+  it('stores a Play now job that is serving and stalled', async () => {
+    const now = new Date()
+    const [row] = await insertJob({
+      tmdbMovieId: 150,
+      mode: 'asap',
+      raceWinner: 2,
+      servingFormat: 'hls',
+      servingStartedAt: now,
+      stalledAt: now,
+    })
+    expect(row).toMatchObject({
+      mode: 'asap',
+      raceWinner: 2,
+      servingFormat: 'hls',
+    })
+  })
+
+  it('rejects a race winner outside the top 3', async () => {
+    expect(
+      await constraintOf(insertJob({ tmdbMovieId: 160, raceWinner: 3 })),
+    ).toBe('download_jobs_race_winner_range')
+  })
+
+  it('requires serving format and start time together', async () => {
+    expect(
+      await constraintOf(
+        insertJob({ tmdbMovieId: 170, servingFormat: 'file' }),
+      ),
+    ).toBe('download_jobs_serving_set_together')
+    expect(
+      await constraintOf(
+        insertJob({ tmdbMovieId: 170, servingStartedAt: new Date() }),
+      ),
+    ).toBe('download_jobs_serving_set_together')
   })
 
   it('rejects a second active job for the same movie', async () => {
@@ -116,6 +157,20 @@ describe('requests table', () => {
       await constraintOf(database.db.insert(cinemaRequests).values(request)),
     ).toBe('requests_user_job_unique')
   })
+
+  it('stores a Play now request', async () => {
+    const [job] = await insertJob({ tmdbMovieId: 700 })
+    const [row] = await database.db
+      .insert(cinemaRequests)
+      .values({
+        userId: 'viewer-1',
+        jobId: job!.id,
+        priority: 'high',
+        mode: 'asap',
+      })
+      .returning()
+    expect(row?.mode).toBe('asap')
+  })
 })
 
 describe('migrations', () => {
@@ -135,6 +190,23 @@ describe('migrations', () => {
         'download_jobs',
         'requests',
       ])
+      const columns = await fresh.db.execute<{ column_name: string }>(sql`
+        select column_name from information_schema.columns
+        where table_schema = 'cinema' and table_name = 'download_jobs'
+          and column_name in ('mode', 'race_winner', 'serving_format', 'serving_started_at', 'stalled_at')
+        order by column_name
+      `)
+      expect(columns.rows.map((r) => r.column_name)).toEqual([
+        'mode',
+        'race_winner',
+        'serving_format',
+        'serving_started_at',
+        'stalled_at',
+      ])
+      const modes = await fresh.db.execute<{ mode: string }>(sql`
+        select unnest(enum_range(null::cinema.request_mode))::text as mode
+      `)
+      expect(modes.rows.map((r) => r.mode)).toEqual(['when_ready', 'asap'])
     } finally {
       await fresh.drop()
     }

@@ -36,6 +36,13 @@
       "when": 1796274267757,
       "tag": "0004_request_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796275546321,
+      "tag": "0005_play_now",
+      "breakpoints": true
     }
   ]
 }

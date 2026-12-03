@@ -35,9 +35,17 @@ export const cinemaRequestOrigin = cinemaSchema.enum('request_origin', [
   'automatic',
 ])
 
+// Declared When ready first, so ordering by mode descending hands out Play now jobs first.
 export const cinemaRequestMode = cinemaSchema.enum('request_mode', [
   'when_ready',
+  'asap',
 ])
+
+// How the relay serves a Play now job's file: as is, or as an HLS playlist.
+export const cinemaRelayStreamFormat = cinemaSchema.enum(
+  'relay_stream_format',
+  ['file', 'hls'],
+)
 
 // Queued and downloading jobs are active; the rest are kept as history.
 export const cinemaDownloadJobStatus = cinemaSchema.enum(
@@ -86,6 +94,15 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .default(sql`'0'`),
     totalBytes: bigint('total_bytes', { mode: 'bigint' }),
     error: text('error'),
+    // Fastest mode among the job's requests; a Play now request makes the job Play now.
+    mode: cinemaRequestMode('mode').notNull().default('when_ready'),
+    // Index of the candidate that won the Play now race, null until reported.
+    raceWinner: integer('race_winner'),
+    // Set together once the relay can serve the job.
+    servingFormat: cinemaRelayStreamFormat('serving_format'),
+    servingStartedAt: timestamp('serving_started_at', { withTimezone: true }),
+    // When the relay last reported a stall, cleared by a progress report without one.
+    stalledAt: timestamp('stalled_at', { withTimezone: true }),
     // Replaced on every claim, so a downloader that lost its lease cannot act on the job.
     leaseToken: uuid('lease_token'),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
@@ -124,6 +141,14 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     ),
     check('download_jobs_attempts_range', sql`${t.attempts} between 0 and 3`),
     check(
+      'download_jobs_race_winner_range',
+      sql`${t.raceWinner} is null or ${t.raceWinner} between 0 and 2`,
+    ),
+    check(
+      'download_jobs_serving_set_together',
+      sql`(${t.servingFormat} is null) = (${t.servingStartedAt} is null)`,
+    ),
+    check(
       'download_jobs_downloaded_bytes_nonnegative',
       sql`${t.downloadedBytes} >= 0`,
     ),
@@ -142,7 +167,7 @@ export const cinemaDownloadJobs = cinemaSchema.table(
         sql`${t.tmdbSeriesId} is not null and ${t.status} in ('queued', 'downloading')`,
       ),
     index('download_jobs_claim_idx')
-      .on(t.priority, t.createdAt)
+      .on(t.mode.desc(), t.priority, t.createdAt)
       .where(sql`${t.status} = 'queued'`),
     index('download_jobs_created_at_idx').on(t.createdAt, t.id),
   ],
