@@ -113,6 +113,18 @@ func (s *Space) ReleaseSource() {
 	s.source = 0
 }
 
+// DetachSource moves the source's share out of this reservation, so Close and ReleaseSource
+// keep it held, and returns a func that gives it back. The relay uses it to keep a Play now
+// file counted against the cap until the file is deleted, hours after the attempt ends.
+func (s *Space) DetachSource() (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.source
+	s.source = 0
+	var once sync.Once
+	return func() { once.Do(func() { s.disk.give(n) }) }
+}
+
 // Close gives back everything still held.
 func (s *Space) Close() {
 	s.mu.Lock()

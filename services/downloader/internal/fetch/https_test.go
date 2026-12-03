@@ -15,7 +15,16 @@ import (
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 )
 
-type fakeSpace struct{ reserved []uint64 }
+type fakeSpace struct {
+	reserved []uint64
+	detached int
+	released int
+}
+
+func (f *fakeSpace) DetachSource() func() {
+	f.detached++
+	return func() { f.released++ }
+}
 
 func (f *fakeSpace) Reserve(_ context.Context, n uint64) error {
 	f.reserved = append(f.reserved, n)

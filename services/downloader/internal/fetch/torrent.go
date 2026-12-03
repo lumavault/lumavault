@@ -15,11 +15,22 @@ import (
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 )
+
+// Relay serves Play now files to the player while they download. Offer hands it a file keyed
+// by the fetch's folder, so the worker can pick which of a race's files it serves; Withdraw
+// takes back a file whose fetch failed.
+type Relay interface {
+	Offer(jobID, key string, m relay.Media)
+	Withdraw(jobID, key string, m relay.Media)
+}
 
 // Torrent fetches the chosen file of a BitTorrent candidate through the shared client.
 type Torrent struct {
 	Client *bittorrent.Client
+	// Relay, when set, takes Play now jobs' files as they start downloading and owns them.
+	Relay Relay
 	// StallTimeout and PollInterval override the constants when set, for tests.
 	StallTimeout time.Duration
 	PollInterval time.Duration
@@ -27,15 +38,25 @@ type Torrent struct {
 
 // Fetch gets the torrent's metadata, reserves space for the chosen file and the subtitle files
 // that belong to it, downloads only those, and links them into dir, subtitles under their own
-// folder. Jobs for other files of the same torrent share it meanwhile.
-func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (string, error) {
+// folder. Jobs for other files of the same torrent share it meanwhile. A Play now job's file
+// is also offered to the relay, keyed by dir, as soon as it starts downloading, so the relay
+// owns the torrent and the source's disk space until it deletes the file.
+func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (path string, err error) {
 	loc := task.GetLocation().GetTorrent()
 	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
 	t, err := f.Client.Add(loc.GetInfoHash(), loc.GetTrackers())
 	if err != nil {
 		return "", err
 	}
-	defer t.Drop()
+	var offered *torrentMedia
+	defer func() {
+		switch {
+		case offered == nil:
+			t.Drop()
+		case err != nil:
+			f.Relay.Withdraw(task.GetJobId(), dir, offered)
+		}
+	}()
 
 	select {
 	case <-t.GotInfo():
@@ -62,6 +83,10 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		return "", err
 	}
 	t.Want(files...)
+	if f.Relay != nil && task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		offered = &torrentMedia{t: t, f: file, release: space.DetachSource()}
+		f.Relay.Offer(task.GetJobId(), dir, offered)
+	}
 	if err := f.wait(ctx, counters{
 		file:    func() int64 { return sum(files, (*torrent.File).BytesCompleted) },
 		torrent: t.BytesCompleted,
@@ -71,7 +96,8 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	}, uint64(size), stall, progress); err != nil {
 		return "", err
 	}
-	// A link outlives the shared copy, which is deleted once the last job drops the torrent.
+	// A link outlives the shared copy, which is deleted once the last job drops the torrent,
+	// and isolates this job's sidecar subtitles from sibling files in a pack.
 	dst := filepath.Join(dir, filepath.Base(t.Path(file)))
 	if err := os.Link(t.Path(file), dst); err != nil {
 		return "", err
