@@ -36,7 +36,6 @@ import { signReadTicket } from '#/auth/tickets.js'
 import type {
   CatalogEpisode,
   ContinueWatchingEpisodeRow,
-  PlayableEpisode,
 } from '#/data/cinema/episode/types.js'
 import type {
   MediaContainerValue,
@@ -51,7 +50,10 @@ import type {
   ContinueWatchingMovie,
   PlayableMovie,
 } from '#/data/cinema/movie/types.js'
-import type { PlayableSeriesSummary } from '#/data/cinema/series/types.js'
+import type {
+  CatalogSeriesSummary,
+  PlayableSeriesSummary,
+} from '#/data/cinema/series/types.js'
 import type { SubtitleTrackRow } from '#/data/cinema/subtitle/types.js'
 import type {
   WatchProgressRow,
@@ -393,7 +395,7 @@ export function progressToWire(
   }
 }
 
-/** A movie row as a CinemaService Movie message, with added_at unset when it has no file. */
+/** A movie row as a CinemaService Movie message, not available with added_at unset when it has no file. */
 export function movieToWire(
   movie: CatalogMovie,
   artUrl: ArtUrlSigner,
@@ -409,10 +411,11 @@ export function movieToWire(
     backdropUrl: artUrl(movie.backdropObjectId),
     progress: movie.progress ? progressToWire(movie.progress) : undefined,
     addedAt: movie.addedAt ? timestampFromDate(movie.addedAt) : undefined,
+    available: movie.addedAt !== null,
   }
 }
 
-function seriesBaseFields(series: PlayableSeriesSummary, artUrl: ArtUrlSigner) {
+function seriesBaseFields(series: CatalogSeriesSummary, artUrl: ArtUrlSigner) {
   return {
     id: series.id,
     tmdbId: series.tmdbId,
@@ -423,7 +426,7 @@ function seriesBaseFields(series: PlayableSeriesSummary, artUrl: ArtUrlSigner) {
     backdropUrl: artUrl(series.backdropObjectId),
     watchedEpisodeCount: series.watchedEpisodeCount,
     totalEpisodeCount: series.totalEpisodeCount,
-    addedAt: timestampFromDate(series.addedAt),
+    addedAt: series.addedAt ? timestampFromDate(series.addedAt) : undefined,
   }
 }
 
@@ -435,7 +438,7 @@ export function seriesSummaryToWire(
   return seriesBaseFields(series, artUrl)
 }
 
-/** An episode row as a CinemaService Episode message, with added_at unset when it has no file. */
+/** An episode row as a CinemaService Episode message, not available with added_at unset when it has no file. */
 export function episodeToWire(
   episode: CatalogEpisode,
   artUrl: ArtUrlSigner,
@@ -452,11 +455,12 @@ export function episodeToWire(
     airDate: episode.airDate ?? '',
     progress: episode.progress ? progressToWire(episode.progress) : undefined,
     addedAt: episode.addedAt ? timestampFromDate(episode.addedAt) : undefined,
+    available: episode.addedAt !== null,
   }
 }
 
 function groupSeasons(
-  episodes: PlayableEpisode[],
+  episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof SeasonSchema>[] {
   const seasons: {
@@ -477,10 +481,10 @@ function groupSeasons(
   return seasons
 }
 
-/** A playable series with its episodes grouped into ascending seasons. */
+/** A series with its episodes, file or not, grouped into ascending seasons. */
 export function seriesToWire(
-  series: PlayableSeriesSummary,
-  episodes: PlayableEpisode[],
+  series: CatalogSeriesSummary,
+  episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof SeriesSchema> {
   return {
@@ -506,7 +510,7 @@ export function catalogItemToWire(
   }
 }
 
-/** An in-progress movie or episode entry, possibly not available, wrapped as a CinemaService ContinueWatchingItem. */
+/** An in-progress movie or episode entry, file or not, wrapped as a CinemaService ContinueWatchingItem. */
 export function continueWatchingItemToWire(
   entry:
     | { kind: 'movie'; item: ContinueWatchingMovie }
@@ -517,7 +521,6 @@ export function continueWatchingItemToWire(
     return {
       item: { case: 'movie', value: movieToWire(entry.item.movie, artUrl) },
       progress: progressToWire(entry.item.progress),
-      available: entry.item.available,
     }
   }
   return {
@@ -534,7 +537,6 @@ export function continueWatchingItemToWire(
     progress: entry.item.progress
       ? progressToWire(entry.item.progress)
       : undefined,
-    available: entry.item.available,
   }
 }
 

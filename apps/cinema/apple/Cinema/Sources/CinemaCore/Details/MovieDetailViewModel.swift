@@ -13,6 +13,8 @@ public struct MovieDetailModel: Equatable, Sendable {
     public let posterURL: String
     public let backdropURL: String
     public var progress: Lumavault_Cinema_V1_WatchProgress?
+    // False when the movie's file was removed from the library; metadata and progress stay.
+    public let isAvailable: Bool
 
     public var isResumable: Bool {
         CinemaFormatting.canResume(progress)
@@ -46,6 +48,7 @@ public struct MovieDetailModel: Equatable, Sendable {
         self.posterURL = movie.posterURL
         self.backdropURL = movie.backdropURL
         self.progress = movie.hasProgress ? movie.progress : nil
+        self.isAvailable = movie.available
     }
 }
 

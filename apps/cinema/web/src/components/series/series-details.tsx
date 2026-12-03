@@ -9,6 +9,7 @@ import {
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
 import { EpisodeList } from '#/components/series/episode-list'
+import { NotAvailableLabel } from '#/components/title/not-available'
 import { PlayButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
 import { episodeCode } from '#/lib/format'
@@ -30,6 +31,9 @@ export function SeriesDetails({ series }: { series: Series }) {
     ]),
   )
   const episodes = series.totalEpisodeCount
+  const nextCode = next
+    ? episodeCode(next.episode.seasonNumber, next.episode.episodeNumber)
+    : ''
 
   return (
     <>
@@ -44,15 +48,18 @@ export function SeriesDetails({ series }: { series: Series }) {
         backdropUrl={series.backdropUrl}
         actions={
           next ? (
-            <PlayButton
-              playable={{ case: 'episodeId', value: next.episode.id }}
-            >
-              {next.resume ? 'Resume' : 'Play'}{' '}
-              {episodeCode(
-                next.episode.seasonNumber,
-                next.episode.episodeNumber,
-              )}
-            </PlayButton>
+            next.episode.available ? (
+              <PlayButton
+                playable={{ case: 'episodeId', value: next.episode.id }}
+              >
+                {next.resume ? 'Resume' : 'Play'} {nextCode}
+              </PlayButton>
+            ) : (
+              // Its episode row below holds the Request button.
+              <NotAvailableLabel className="text-base">
+                {`${nextCode} not available`}
+              </NotAvailableLabel>
+            )
           ) : null
         }
       />
@@ -87,7 +94,10 @@ export function SeriesDetails({ series }: { series: Series }) {
           ) : (
             <h2 className="text-row">{seasonLabel(season.seasonNumber)}</h2>
           )}
-          <EpisodeList episodes={season.episodes} />
+          <EpisodeList
+            episodes={season.episodes}
+            tmdbSeriesId={series.tmdbId}
+          />
         </section>
       ) : null}
     </>

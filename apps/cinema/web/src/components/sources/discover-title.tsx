@@ -1,6 +1,5 @@
 import * as React from 'react'
 import type { CatalogSearchResult } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { RequestStatus as Status } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Link, Navigate } from '@tanstack/react-router'
@@ -9,71 +8,13 @@ import {
   useCachedCatalogResult,
   type DiscoverKind,
 } from '#/components/sources/discover'
-import { RequestControl } from '#/components/sources/request-control'
-import {
-  movieTarget,
-  useRefreshWhenReady,
-  useRequestStatuses,
-  useRequestTitle,
-} from '#/components/sources/use-request-status'
-import {
-  useRequestable,
-  type Requestable,
-} from '#/components/sources/use-requestable'
+import { MovieRequest } from '#/components/sources/movie-request'
 import {
   PLAY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
 import { ArrowLeftIcon, LibraryIcon, SearchIcon } from 'lucide-react'
-
-const STATUS_TEXT: Record<Requestable, string> = {
-  checking: 'Checking if this can be requested…',
-  yes: 'Can be requested',
-  no: 'Not available to request right now',
-  unknown: "Can't be requested yet",
-}
-
-function RequestStatus({ requestable }: { requestable: Requestable }) {
-  return (
-    <p
-      role="status"
-      data-requestable={requestable}
-      className={
-        requestable === 'yes'
-          ? 'text-sm font-medium text-foreground'
-          : 'text-sm font-medium text-muted-foreground'
-      }
-    >
-      {STATUS_TEXT[requestable]}
-    </p>
-  )
-}
-
-// Request button and status for a movie. Ready opens its library page once the search reloads.
-function MovieRequest({ tmdbId }: { tmdbId: number }) {
-  const requestable = useRequestable('movie', tmdbId)
-  const target = movieTarget(tmdbId)
-  const statuses = useRequestStatuses([target])
-  const status = statuses.statusOf(target)
-  const { request, isPending } = useRequestTitle()
-  useRefreshWhenReady(statuses.anyReady)
-
-  return (
-    <>
-      <RequestControl
-        status={status}
-        disabled={isPending || requestable !== 'yes'}
-        onRequest={() => request({ case: 'tmdbMovieId', value: tmdbId })}
-      />
-      {status === Status.NOT_REQUESTED ? (
-        <div className="order-last basis-full">
-          <RequestStatus requestable={requestable} />
-        </div>
-      ) : null}
-    </>
-  )
-}
 
 // Details for a title that is not in the library yet. A series lists its episodes to request.
 function DiscoverTitle({
