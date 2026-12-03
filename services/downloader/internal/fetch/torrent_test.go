@@ -7,12 +7,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent/seedtest"
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 )
 
@@ -81,12 +83,19 @@ func TestTorrentFetchesOnlyTheChosenFile(t *testing.T) {
 	dir := t.TempDir()
 	space := &fakeSpace{}
 	index := uint32(1)
-
-	path, err := leecher(t).Fetch(context.Background(), torrentTask(seed.InfoHash, &index, seed.Tracker), dir, space, noProgress)
+	f := leecher(t)
+	// Holding the torrent open keeps its shared copy around to inspect after the fetch.
+	held, err := f.Client.Add(seed.InfoHash, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(dir, "Show S01", "Season 1", "Show.S01E02.mkv"); path != want {
+	defer held.Drop()
+
+	path, err := f.Fetch(context.Background(), torrentTask(seed.InfoHash, &index, seed.Tracker), dir, space, noProgress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "Show.S01E02.mkv"); path != want {
 		t.Errorf("path = %s, want %s", path, want)
 	}
 	got, err := os.ReadFile(path)
@@ -100,10 +109,10 @@ func TestTorrentFetchesOnlyTheChosenFile(t *testing.T) {
 		t.Errorf("reserved %v, want one reservation of at least the file size", space.reserved)
 	}
 	// Neighbors hold at most the boundary pieces they share with the chosen file.
-	for _, f := range []seedtest.File{files[0], files[2]} {
-		written := writtenBytes(t, filepath.Join(dir, "Show S01", f.Path), f.Data)
+	for _, i := range []int{0, 2} {
+		written := writtenBytes(t, held.Path(held.Files()[i]), files[i].Data)
 		if written > 2*testPieceLength {
-			t.Errorf("%s got %d of its bytes, want at most the shared pieces", f.Path, written)
+			t.Errorf("%s got %d of its bytes, want at most the shared pieces", files[i].Path, written)
 		}
 	}
 }
@@ -145,23 +154,120 @@ func TestTorrentIndexPastTheFilesFails(t *testing.T) {
 	}
 }
 
-func TestSameTorrentWaitsForTheJobHoldingIt(t *testing.T) {
-	files := []seedtest.File{{Path: "e1.mkv", Data: randomBytes(50_000)}, {Path: "e2.mkv", Data: randomBytes(50_000)}}
-	seed := seedtest.Start(t, files, seedtest.Options{Name: "Pack", PieceLength: testPieceLength})
+// pack seeds a slow two-episode pack, so both downloads are still running when the test acts.
+func pack(t *testing.T) (*seedtest.Seed, []seedtest.File) {
+	files := []seedtest.File{{Path: "e1.mkv", Data: randomBytes(1 << 20)}, {Path: "e2.mkv", Data: randomBytes(1 << 20)}}
+	return seedtest.Start(t, files, seedtest.Options{Name: "Pack", PieceLength: testPieceLength, UploadBytesPerSecond: 1 << 20}), files
+}
+
+type result struct {
+	path string
+	err  error
+}
+
+func fetchAsync(ctx context.Context, f Torrent, seed *seedtest.Seed, index uint32, dir string, started chan<- struct{}) <-chan result {
+	out := make(chan result, 1)
+	var once sync.Once
+	progress := func(done, _ uint64) {
+		if done > 0 && started != nil {
+			once.Do(func() { started <- struct{}{} })
+		}
+	}
+	go func() {
+		path, err := f.Fetch(ctx, torrentTask(seed.InfoHash, &index, seed.Tracker), dir, &fakeSpace{}, progress)
+		out <- result{path, err}
+	}()
+	return out
+}
+
+func sharedDir(f Torrent, seed *seedtest.Seed) string {
+	return filepath.Join(f.Client.Dir(), constants.TorrentsDirName, seed.InfoHash)
+}
+
+func TestTwoJobsShareOneTorrent(t *testing.T) {
+	seed, files := pack(t)
 	f := leecher(t)
-	first, err := f.Client.Add(context.Background(), seed.InfoHash, nil, t.TempDir())
+	a := fetchAsync(context.Background(), f, seed, 0, t.TempDir(), nil)
+	b := fetchAsync(context.Background(), f, seed, 1, t.TempDir(), nil)
+	for i, ch := range []<-chan result{a, b} {
+		r := <-ch
+		if r.err != nil {
+			t.Fatalf("job %d: %v", i, r.err)
+		}
+		got, err := os.ReadFile(r.path)
+		if err != nil || !bytes.Equal(got, files[i].Data) {
+			t.Errorf("job %d got the wrong file (%v)", i, err)
+		}
+	}
+	if _, err := os.Stat(sharedDir(f, seed)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("shared torrent folder still there after both jobs ended: %v", err)
+	}
+}
+
+func TestCancellingOneJobLeavesTheOtherRunning(t *testing.T) {
+	seed, files := pack(t)
+	f := leecher(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{}, 2)
+	a := fetchAsync(ctx, f, seed, 0, t.TempDir(), started)
+	b := fetchAsync(context.Background(), f, seed, 1, t.TempDir(), started)
+	<-started
+	<-started
+
+	cancel()
+	if r := <-a; !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("cancelled job err = %v", r.err)
+	}
+	if _, err := os.Stat(sharedDir(f, seed)); err != nil {
+		t.Errorf("shared torrent folder gone while a job still uses it: %v", err)
+	}
+	r := <-b
+	if r.err != nil {
+		t.Fatalf("other job failed after the cancel: %v", r.err)
+	}
+	if got, _ := os.ReadFile(r.path); !bytes.Equal(got, files[1].Data) {
+		t.Error("other job got the wrong file")
+	}
+	if _, err := os.Stat(sharedDir(f, seed)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("shared torrent folder still there after the last job: %v", err)
+	}
+}
+
+func TestFileWaitingBehindASiblingIsNotStalled(t *testing.T) {
+	// The sibling's file downloads for 300 ms while this file gets nothing, then this file
+	// downloads. The stall window is shorter than the wait, so counting only this file's
+	// bytes would fail it.
+	start := time.Now()
+	phase := func() time.Duration { return time.Since(start) }
+	c := counters{
+		file: func() int64 {
+			if p := phase(); p > 300*time.Millisecond {
+				return int64(p / time.Millisecond)
+			}
+			return 0
+		},
+		torrent:  func() int64 { return int64(phase() / time.Millisecond) },
+		complete: func() bool { return phase() > 500*time.Millisecond },
+	}
+	f := Torrent{PollInterval: 5 * time.Millisecond}
+	var reports int
+	err := f.wait(context.Background(), c, 1000, 100*time.Millisecond, func(uint64, uint64) { reports++ })
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("waiting file failed: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if _, err := f.Client.Add(ctx, seed.InfoHash, nil, t.TempDir()); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("second add err = %v, want it to wait", err)
+	if reports == 0 {
+		t.Error("no progress reported")
 	}
-	first.Drop()
-	index := uint32(1)
-	path, err := f.Fetch(context.Background(), torrentTask(seed.InfoHash, &index, seed.Tracker), t.TempDir(), &fakeSpace{}, noProgress)
-	if err != nil || filepath.Base(path) != "e2.mkv" {
-		t.Errorf("after drop: %s, %v", path, err)
+}
+
+func TestTorrentWithNoNewBytesAnywhereStalls(t *testing.T) {
+	c := counters{
+		file:     func() int64 { return 10 },
+		torrent:  func() int64 { return 50 },
+		complete: func() bool { return false },
+	}
+	f := Torrent{PollInterval: 5 * time.Millisecond}
+	if err := f.wait(context.Background(), c, 1000, 50*time.Millisecond, noProgress); !errors.Is(err, errStalled) {
+		t.Errorf("err = %v, want a stall", err)
 	}
 }

@@ -4,11 +4,11 @@
 package bittorrent
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,8 +26,8 @@ import (
 type Config struct {
 	// Port is the peer listen port. 0 lets the OS pick one.
 	Port int
-	// Dir is a folder the client may use as its fallback storage. Every torrent stores its
-	// files in the folder given to Add instead.
+	// Dir is the downloader's temp folder. Open torrents keep their files in a subfolder per
+	// info hash, which the worker's startup sweep also clears.
 	Dir string
 	// Guard checks tracker and web seed addresses.
 	Guard *netguard.Guard
@@ -38,11 +38,21 @@ type Config struct {
 
 // Client is the shared BitTorrent client.
 type Client struct {
-	cl *torrent.Client
-	mu sync.Mutex
-	// busy holds a channel per info hash in use, closed when its torrent is dropped. The
-	// client holds each info hash once, so a second job for the same torrent waits its turn.
-	busy map[metainfo.Hash]chan struct{}
+	cl  *torrent.Client
+	dir string
+	mu  sync.Mutex
+	// open holds every torrent some job is using. Jobs for files of the same torrent, such
+	// as two episodes of one season pack, share its entry.
+	open map[metainfo.Hash]*shared
+}
+
+// shared is one open torrent and what its jobs want from it.
+type shared struct {
+	t     *torrent.Torrent
+	dir   string
+	users int
+	// wanted counts the jobs downloading each file.
+	wanted map[*torrent.File]int
 }
 
 // New starts the client and its listener.
@@ -67,77 +77,90 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{cl: cl, busy: map[metainfo.Hash]chan struct{}{}}, nil
+	return &Client{cl: cl, dir: cfg.Dir, open: map[metainfo.Hash]*shared{}}, nil
 }
+
+// Dir is the folder the client keeps open torrents under.
+func (c *Client) Dir() string { return c.dir }
 
 // Close stops the client and every torrent in it.
 func (c *Client) Close() error {
 	return errors.Join(c.cl.Close()...)
 }
 
-// Torrent is one job's torrent. Drop it when the job is done with it.
+// Torrent is one job's use of a torrent. Drop it when the job is done with it.
 type Torrent struct {
 	*torrent.Torrent
-	dir  string
+	c    *Client
+	s    *shared
+	ih   metainfo.Hash
+	file *torrent.File
 	once sync.Once
-	done func()
 }
 
-// Drop stops the torrent and lets the next job for the same info hash start. Its files stay
-// on disk for the caller to delete.
-func (t *Torrent) Drop() {
-	t.once.Do(func() {
-		t.Torrent.Drop()
-		t.done()
-	})
-}
-
-// Add starts a torrent from its info hash and trackers, storing its files under dir. It waits
-// while another job holds the same torrent. Nothing downloads until a file is asked for.
-func (c *Client) Add(ctx context.Context, infoHash string, trackers []string, dir string) (*Torrent, error) {
+// Add opens a torrent from its info hash and trackers, or joins it when another job already
+// has it open. Its files live under the client folder until the last job drops it. Nothing
+// downloads until a job asks for a file with Want.
+func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 	var ih metainfo.Hash
 	if err := ih.FromHexString(strings.TrimSpace(infoHash)); err != nil {
 		return nil, fmt.Errorf("invalid info hash: %w", err)
 	}
-	release, err := c.hold(ctx, ih)
-	if err != nil {
-		return nil, err
+	c.mu.Lock()
+	s, ok := c.open[ih]
+	if !ok {
+		dir := filepath.Join(c.dir, constants.TorrentsDirName, ih.HexString())
+		t, _ := c.cl.AddTorrentOpt(torrent.AddTorrentOpts{
+			InfoHash:           ih,
+			Storage:            fileStorage(dir),
+			DisallowDataUpload: true,
+		})
+		s = &shared{t: t, dir: dir, wanted: map[*torrent.File]int{}}
+		c.open[ih] = s
 	}
-	t, _ := c.cl.AddTorrentOpt(torrent.AddTorrentOpts{
-		InfoHash:           ih,
-		Storage:            fileStorage(dir),
-		DisallowDataUpload: true,
-	})
+	s.users++
+	c.mu.Unlock()
+
 	var tiers [][]string
 	for _, tr := range trackers {
 		tiers = append(tiers, []string{tr})
 	}
-	t.AddTrackers(tiers)
-	return &Torrent{Torrent: t, dir: dir, done: release}, nil
+	s.t.AddTrackers(tiers)
+	return &Torrent{Torrent: s.t, c: c, s: s, ih: ih}, nil
 }
 
-func (c *Client) hold(ctx context.Context, ih metainfo.Hash) (func(), error) {
-	for {
-		c.mu.Lock()
-		held, ok := c.busy[ih]
-		if !ok {
-			freed := make(chan struct{})
-			c.busy[ih] = freed
-			c.mu.Unlock()
-			return func() {
-				c.mu.Lock()
-				delete(c.busy, ih)
-				c.mu.Unlock()
-				close(freed)
-			}, nil
+// Want starts downloading f for this job without changing any other file. Call it once.
+func (t *Torrent) Want(f *torrent.File) {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	t.file = f
+	t.s.wanted[f]++
+	f.Download()
+}
+
+// Drop ends this job's use. Its file stops downloading unless another job wants it, and the
+// torrent closes and its files are deleted once no job uses it.
+func (t *Torrent) Drop() error {
+	var err error
+	t.once.Do(func() {
+		t.c.mu.Lock()
+		defer t.c.mu.Unlock()
+		if t.file != nil {
+			if t.s.wanted[t.file]--; t.s.wanted[t.file] == 0 {
+				delete(t.s.wanted, t.file)
+				t.file.SetPriority(torrent.PiecePriorityNone)
+			}
 		}
-		c.mu.Unlock()
-		select {
-		case <-held:
-		case <-ctx.Done():
-			return nil, context.Cause(ctx)
+		if t.s.users--; t.s.users > 0 {
+			return
 		}
-	}
+		delete(t.c.open, t.ih)
+		t.s.t.Drop()
+		err = os.RemoveAll(t.s.dir)
+		// Leaves the parent in place while another torrent still uses it.
+		os.Remove(filepath.Dir(t.s.dir))
+	})
+	return err
 }
 
 // ChooseFile returns the file at index in the torrent's file list, or the largest video file
@@ -181,7 +204,7 @@ func (t *Torrent) ChooseFile(index *uint32) (*torrent.File, error) {
 // Path is where a file of this torrent is written on disk.
 func (t *Torrent) Path(f *torrent.File) string {
 	fi := f.FileInfo()
-	return filepath.Join(t.dir, filePath(storage.FilePathMakerOpts{Info: t.Info(), File: &fi}))
+	return filepath.Join(t.s.dir, filePath(storage.FilePathMakerOpts{Info: t.Info(), File: &fi}))
 }
 
 // Complete reports whether every piece of f is downloaded and checked.

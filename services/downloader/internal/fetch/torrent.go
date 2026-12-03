@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
-
-	"github.com/anacrolix/torrent"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
@@ -21,12 +21,12 @@ type Torrent struct {
 	PollInterval time.Duration
 }
 
-// Fetch gets the torrent's metadata, reserves space for the chosen file, then downloads only
-// that file into dir. The torrent is dropped before Fetch returns, so nothing is shared after.
+// Fetch gets the torrent's metadata, reserves space for the chosen file, downloads only that
+// file, and links it into dir. Jobs for other files of the same torrent share it meanwhile.
 func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (string, error) {
 	loc := task.GetLocation().GetTorrent()
 	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
-	t, err := f.Client.Add(ctx, loc.GetInfoHash(), loc.GetTrackers(), dir)
+	t, err := f.Client.Add(loc.GetInfoHash(), loc.GetTrackers())
 	if err != nil {
 		return "", err
 	}
@@ -47,30 +47,53 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		return "", errors.New("chosen torrent file is empty")
 	}
 	// Pieces at the file's edges are also written into its neighbors, so reserve room for them.
+	// shortcut: the shared copy stays until the last job on the torrent ends, which can be after
+	// this job releases its space, so the cap briefly undercounts while a pack is shared.
 	extra := min(constants.TorrentBoundaryPieces*t.Info().PieceLength, t.Length()-file.Length())
 	if err := space.Reserve(ctx, uint64(file.Length()+extra)); err != nil {
 		return "", err
 	}
-	file.Download()
-	if err := f.wait(ctx, file, stall, progress); err != nil {
+	t.Want(file)
+	if err := f.wait(ctx, counters{
+		file:     file.BytesCompleted,
+		torrent:  t.BytesCompleted,
+		complete: func() bool { return bittorrent.Complete(file) },
+	}, uint64(file.Length()), stall, progress); err != nil {
 		return "", err
 	}
-	return t.Path(file), nil
+	// A link outlives the shared copy, which is deleted once the last job drops the torrent.
+	dst := filepath.Join(dir, filepath.Base(t.Path(file)))
+	if err := os.Link(t.Path(file), dst); err != nil {
+		return "", err
+	}
+	return dst, nil
 }
 
-// wait polls the file until every piece is in, and fails when no new bytes arrive for stall.
-func (f Torrent) wait(ctx context.Context, file *torrent.File, stall time.Duration, progress Progress) error {
+// counters reads one job's download state: its file's bytes, the whole torrent's bytes, and
+// whether its file is complete.
+type counters struct {
+	file     func() int64
+	torrent  func() int64
+	complete func() bool
+}
+
+// wait polls until the job's file is complete. It fails only when the whole torrent gets no
+// new bytes for stall: a file waiting while a sibling job's file in the same torrent downloads
+// is queued, not stuck. Its lease keeps renewing meanwhile, since progress reports run on their
+// own timer.
+func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.Duration, progress Progress) error {
 	ticker := time.NewTicker(orDefault(f.PollInterval, constants.TorrentPollInterval))
 	defer ticker.Stop()
-	total := uint64(file.Length())
-	last, lastChange := int64(-1), time.Now()
+	last, lastTorrent, lastChange := int64(-1), int64(-1), time.Now()
 	for {
-		done := file.BytesCompleted()
+		done, torrentDone := c.file(), c.torrent()
 		if done != last {
-			last, lastChange = done, time.Now()
 			progress(uint64(done), total)
 		}
-		if bittorrent.Complete(file) {
+		if done != last || torrentDone != lastTorrent {
+			last, lastTorrent, lastChange = done, torrentDone, time.Now()
+		}
+		if c.complete() {
 			return nil
 		}
 		if time.Since(lastChange) > stall {

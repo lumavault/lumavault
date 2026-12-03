@@ -45,6 +45,9 @@ const ConversionSpaceFactor = 2
 // clashes with the converted file.
 const (
 	SourceDirName = "source"
+	// Holds one folder per open torrent, shared by every job using it. Job folders are named
+	// by job ID, a UUID, so they never clash with it.
+	TorrentsDirName = "torrents"
 	// Used when a link's path gives no usable file name.
 	DefaultSourceName = "video"
 	ConvertedExt      = ".mp4"
