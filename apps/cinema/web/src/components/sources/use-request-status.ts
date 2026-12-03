@@ -104,12 +104,17 @@ export function useRequestTitle() {
         }),
       }),
     onError: (error) => {
+      const { code } = ConnectError.from(error)
       // The title reached the library meanwhile, so reload it to open its library page.
-      if (ConnectError.from(error).code === Code.AlreadyExists) {
+      if (code === Code.AlreadyExists) {
         void refreshCatalogResults()
         return
       }
-      toast.error("Couldn't request this title.")
+      toast.error(
+        code === Code.ResourceExhausted
+          ? 'Cinema is full right now. Try again later.'
+          : "Couldn't request this title.",
+      )
     },
   })
 

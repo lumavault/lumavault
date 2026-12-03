@@ -57,6 +57,8 @@ function renderRequests(initialPath: string) {
   const requests: RequestTitleRequest[] = []
   // Next episodes the server queues on its own. Viewers never see these.
   const queued = new Set<string>()
+  // Set by a test to refuse requests as the server does when the library is full.
+  const cinema = { full: false }
   const inLibrary = (result: CatalogSearchResult) => {
     const libraryId = library.get(result.tmdbId)
     return libraryId
@@ -106,6 +108,9 @@ function renderRequests(initialPath: string) {
         }),
       requestTitle: (req) => {
         requests.push(req)
+        if (cinema.full) {
+          throw new ConnectError('full', Code.ResourceExhausted)
+        }
         const target = req.target?.target
         if (target?.case === 'tmdbMovieId' && library.has(target.value)) {
           throw new ConnectError('in library', Code.AlreadyExists)
@@ -135,7 +140,7 @@ function renderRequests(initialPath: string) {
       },
     },
   })
-  return { ...rendered, statuses, library, requests, queued }
+  return { ...rendered, statuses, library, requests, queued, cinema }
 }
 
 async function openTitle(name: string) {
@@ -183,6 +188,29 @@ describe('Request on the Discovery title page', () => {
     library.set(MOVIE.tmdbId, 'm-2')
     await refresh()
     await waitFor(() => expect(history.location.pathname).toBe('/movie/m-2'))
+  })
+
+  it('says Cinema is full when a request is refused, and Request still works later', async () => {
+    const { cinema, requests } = renderRequests('/discover?q=dune')
+    cinema.full = true
+    await openTitle('Dune: Part Two')
+
+    const request = await screen.findByRole('button', { name: 'Request' })
+    await waitFor(() => expect(request).toBeEnabled())
+    fireEvent.click(request)
+
+    expect(
+      await screen.findByText('Cinema is full right now. Try again later.'),
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
+    expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled()
+
+    cinema.full = false
+    fireEvent.click(screen.getByRole('button', { name: 'Request' }))
+    expect(
+      await screen.findByRole('button', { name: 'Requested' }),
+    ).toBeInTheDocument()
+    expect(requests).toHaveLength(2)
   })
 
   it('offers Request again when a movie is Unavailable', async () => {
