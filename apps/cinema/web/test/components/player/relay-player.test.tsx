@@ -71,8 +71,9 @@ function relaySource(
   return { url, format, expiresAt: new Date(Date.now() + 6 * HOUR_MS) }
 }
 
-// Pretends to be Safari, which plays HLS itself, or Chromium, which needs hls.js.
+// Pretends to be Safari (native HLS without MSE hls.js) or Chromium (needs hls.js).
 function browserPlaysHls(native: boolean) {
+  hls.supported = !native
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
     (type) =>
       native && type === 'application/vnd.apple.mpegurl' ? 'maybe' : '',
@@ -145,7 +146,7 @@ describe('Player with a relay stream', () => {
     renderRelayPlayer(source)
 
     const video = await findVideo()
-    expect(video).toHaveAttribute('src', source.url)
+    await waitFor(() => expect(video).toHaveAttribute('src', source.url))
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(hls.instances).toHaveLength(0)
   })
@@ -159,7 +160,7 @@ describe('Player with a relay stream', () => {
     renderRelayPlayer(source)
 
     const video = await findVideo()
-    expect(video).toHaveAttribute('src', source.url)
+    await waitFor(() => expect(video).toHaveAttribute('src', source.url))
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(hls.instances).toHaveLength(0)
   })

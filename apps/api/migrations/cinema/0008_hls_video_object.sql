@@ -1,0 +1,3 @@
+ALTER TABLE "cinema"."media_files" ADD COLUMN "hls_video_object_id" text;--> statement-breakpoint
+ALTER TABLE "cinema"."media_files" ADD CONSTRAINT "media_files_hls_video_object_id_object_claims_object_id_fk" FOREIGN KEY ("hls_video_object_id") REFERENCES "iam"."object_claims"("object_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cinema"."media_files" ADD CONSTRAINT "media_files_hls_video_object_id_unique" UNIQUE("hls_video_object_id");

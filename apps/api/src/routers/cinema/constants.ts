@@ -47,3 +47,6 @@ export const HLS_BOX_HEADER_PROBE_BYTES = 16
 export const HLS_INLINE_PARSE_MAX_BYTES = 256 * 1024
 export const HLS_MAX_MOOV_BYTES = 16 * 1024 * 1024
 export const HLS_MAX_MOOF_BYTES = 4 * 1024 * 1024
+
+// Bounded in-memory LRU cache capacity for parsed immutable fMP4 object layouts.
+export const HLS_LAYOUT_CACHE_MAX_ENTRIES = 128

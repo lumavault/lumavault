@@ -144,6 +144,7 @@ export const module: ApiModule = {
           ? {
               details,
               replacedObjectId: linked.replacedObjectId,
+              replacedHlsVideoObjectId: linked.replacedHlsVideoObjectId,
               replacedSubtitleObjectIds: linked.replacedSubtitleObjectIds,
               replacedAudioObjectIds: linked.replacedObjectId
                 ? replacedAudioObjectIds
@@ -160,6 +161,9 @@ export const module: ApiModule = {
       // points at a deleted Gateway object.
       const toRelease = [
         ...(outcome.replacedObjectId ? [outcome.replacedObjectId] : []),
+        ...(outcome.replacedHlsVideoObjectId
+          ? [outcome.replacedHlsVideoObjectId]
+          : []),
         ...outcome.replacedSubtitleObjectIds,
         ...outcome.replacedAudioObjectIds,
       ]

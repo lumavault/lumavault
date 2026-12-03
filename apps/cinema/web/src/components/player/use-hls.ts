@@ -11,19 +11,29 @@ export function canPlayHlsNatively(): boolean {
   return document.createElement('video').canPlayType(HLS_MIME_TYPE) !== ''
 }
 
+export interface UseHlsResult {
+  hls: Hls | null
+  // True once hls.js reports MSE is unsupported and the browser can play HLS natively.
+  useNative: boolean
+}
+
 // Plays an HLS playlist through hls.js, loading the library only when a playlist needs it.
-// Returns the attached hls.js instance, or null while none is playing.
+// Prefers hls.js whenever Hls.isSupported() is true because newer Chrome releases report
+// "maybe" for application/vnd.apple.mpegurl without supporting fMP4 byte-range HLS natively.
 export function useHls(
   video: HTMLVideoElement | null,
   url: string | undefined,
   onFailure: (failure: HlsFailure) => void,
-): Hls | null {
+): UseHlsResult {
   const [instance, setInstance] = React.useState<Hls | null>(null)
+  const [useNative, setUseNative] = React.useState(false)
   const onFailureRef = React.useRef(onFailure)
   onFailureRef.current = onFailure
 
   React.useEffect(() => {
+    setUseNative(false)
     if (!video || !url) {
+      setInstance(null)
       return
     }
     let cancelled = false
@@ -34,7 +44,11 @@ export function useHls(
           return
         }
         if (!Hls.isSupported()) {
-          onFailureRef.current('unsupported')
+          if (canPlayHlsNatively()) {
+            setUseNative(true)
+          } else {
+            onFailureRef.current('unsupported')
+          }
           return
         }
         const hls = new Hls()
@@ -66,5 +80,5 @@ export function useHls(
     }
   }, [video, url])
 
-  return instance
+  return { hls: instance, useNative }
 }

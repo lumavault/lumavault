@@ -34,19 +34,38 @@ export async function removeMediaFile(
   const audioObjectIds = await listAudioTrackObjectIdsByMediaFileIds(ctx.db, [
     mediaFileId,
   ])
-  for (const objectId of [existing.file.objectId, ...audioObjectIds]) {
+  const initialMediaObjects = [
+    existing.file.objectId,
+    ...(existing.file.hlsVideoObjectId ? [existing.file.hlsVideoObjectId] : []),
+    ...audioObjectIds,
+  ]
+  for (const objectId of initialMediaObjects) {
     await releaseObject(ctx, objectId)
+    released.add(objectId)
   }
 
-  // Lock the media file row while deleting so any subtitle added concurrently is caught.
+  // Lock the media file row while deleting so any subtitle, HLS video, or audio added concurrently is caught.
   const deleted = await ctx.db.transaction(async (tx) => {
     const locked = await lockMediaFileById(tx, mediaFileId)
     if (!locked) {
       return null
     }
-    const remaining = await listSubtitleObjectIdsByMediaFileId(tx, mediaFileId)
+    const remainingSubtitles = await listSubtitleObjectIdsByMediaFileId(
+      tx,
+      mediaFileId,
+    )
+    // A concurrent update may have swapped objects since they were released above.
+    const remainingAudio = await listAudioTrackObjectIdsByMediaFileIds(tx, [
+      mediaFileId,
+    ])
+    const extra = [
+      ...remainingSubtitles,
+      locked.objectId,
+      ...(locked.hlsVideoObjectId ? [locked.hlsVideoObjectId] : []),
+      ...remainingAudio,
+    ]
     await deleteMediaFile(tx, mediaFileId)
-    return remaining.filter((id) => !released.has(id))
+    return extra.filter((id) => !released.has(id))
   })
 
   if (deleted && deleted.length > 0) {

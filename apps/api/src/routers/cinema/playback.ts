@@ -136,6 +136,7 @@ export const module: ApiModule = {
         (track) => track.objectId !== null,
       ).length
       const sources =
+        lookup.source.file.hlsVideoObjectId !== null &&
         renditionCount >= HLS_MIN_RENDITION_TRACKS &&
         supportsHlsContainer(req.capabilities)
           ? [

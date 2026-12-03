@@ -181,6 +181,25 @@ describe('HLS playback and audio track selection', () => {
     expect(hls.destroyed).toBe(true)
   })
 
+  it('does not treat HLS loadedmetadata with videoWidth 0 as an unsupported stream', async () => {
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        resumeMs: 45_000n,
+        movie: makeMovie({ id: 'm-hls-0', title: 'Silicon Valley' }),
+      }),
+    )
+
+    const video = await findVideo()
+    loadVideo(video, { videoWidth: 0 })
+
+    expect(
+      screen.queryByText("Your browser can't play this file."),
+    ).toBeNull()
+    expect(video).toBeInTheDocument()
+    expect(video.currentTime).toBe(45)
+  })
+
   it('refreshes the stream on fatal 401/403 hls.js network error and destroys the old instance', async () => {
     let calls = 0
     const { getPlayback } = renderPlayer(() => {
@@ -544,6 +563,7 @@ describe('HLS playback and audio track selection', () => {
   })
 
   it('supports Safari video.audioTracks fallback and hides floating button on touch Safari', async () => {
+    FakeHls.supported = false
     vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
       (type) => (type === 'application/vnd.apple.mpegurl' ? 'probably' : ''),
     )
@@ -601,5 +621,61 @@ describe('HLS playback and audio track selection', () => {
       delete (HTMLVideoElement.prototype as unknown as Record<string, unknown>)
         .audioTracks
     }
+  })
+
+  it('prefers hls.js even when Chromium reports maybe for canPlayType HLS and formats raw language names', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+      (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+    )
+
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        audioTracks: [
+          create(AudioTrackSchema, {
+            id: 'a-tr',
+            streamIndex: 1,
+            language: 'tr',
+            label: '',
+            codec: 'aac',
+            channels: 2,
+            isDefault: true,
+          }),
+          create(AudioTrackSchema, {
+            id: 'a-en',
+            streamIndex: 2,
+            language: 'en',
+            label: '',
+            codec: 'aac',
+            channels: 6,
+            isDefault: false,
+          }),
+        ],
+      }),
+    )
+
+    const video = await findVideo()
+    expect(video.getAttribute('src')).toBeNull()
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+
+    const hls = FakeHls.instances[0]!
+    act(() => {
+      hls.audioTracks = [
+        { id: 0, name: 'tr', lang: 'tr', default: true },
+        { id: 1, name: 'en', lang: 'en', default: false },
+      ]
+      hls.audioTrack = 0
+      hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+        audioTracks: hls.audioTracks,
+      })
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'Turkish (Stereo AAC)' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
+    ).toBeInTheDocument()
   })
 })

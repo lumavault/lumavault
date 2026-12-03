@@ -197,11 +197,19 @@ afterAll(async () => {
 
 describe('Cinema HLS playlists', () => {
   it('serves HMAC-signed master, video, and audio playlists with byte ranges backed by Gateway', async () => {
+    const progressiveMp4 = buildSyntheticFmp4(48_000, [[48_000]], 32)
     const videoFmp4 = buildSyntheticFmp4(48_000, [[96_000], [144_000]], 128)
     const enAudioFmp4 = buildSyntheticFmp4(48_000, [[96_000], [96_000]], 64)
     const frAudioFmp4 = buildSyntheticFmp4(48_000, [[96_000], [96_000]], 64)
 
-    const videoObjId = await uploadToGateway(videoFmp4.bytes, 'movie.mp4')
+    const progressiveObjId = await uploadToGateway(
+      progressiveMp4.bytes,
+      'movie.mp4',
+    )
+    const hlsVideoObjId = await uploadToGateway(
+      videoFmp4.bytes,
+      'movie.video.mp4',
+    )
     const enObjId = await uploadToGateway(enAudioFmp4.bytes, 'audio-en.mp4')
     const frObjId = await uploadToGateway(frAudioFmp4.bytes, 'audio-fr.mp4')
 
@@ -212,7 +220,8 @@ describe('Cinema HLS playlists', () => {
     const [mediaFile] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: videoObjId,
+        objectId: progressiveObjId,
+        hlsVideoObjectId: hlsVideoObjId,
         filename: 'movie.mp4',
         movieId: movie!.id,
         container: 'mp4',
@@ -301,10 +310,12 @@ describe('Cinema HLS playlists', () => {
     )
     expect(videoBody).toContain('#EXT-X-ENDLIST')
 
-    // Verify the Gateway stream URL inside the video playlist serves the exact init byte range.
+    // Verify the Gateway stream URL inside the video playlist points at hlsVideoObjectId and serves the exact init byte range.
     const mapMatch = videoBody.match(/#EXT-X-MAP:URI="([^"]+)",BYTERANGE="(\d+)@(\d+)"/)
     expect(mapMatch).toBeTruthy()
     const [, gatewayStreamUrl, initLen, initOffset] = mapMatch!
+    expect(gatewayStreamUrl).toContain(hlsVideoObjId)
+    expect(gatewayStreamUrl).not.toContain(progressiveObjId)
     const initRangeRes = await fetch(gatewayStreamUrl!, {
       headers: {
         Range: `bytes=${initOffset}-${Number(initOffset) + Number(initLen) - 1}`,
@@ -438,6 +449,133 @@ describe('Cinema HLS playlists', () => {
         )
       ).status,
     ).toBe(404)
+
+    // Media file without hlsVideoObjectId returns 404 on master.m3u8 and video.m3u8.
+    const noHlsMaster = new URL(sign(mediaFile!.id).url)
+    expect(
+      (await app.request(`${noHlsMaster.pathname}${noHlsMaster.search}`)).status,
+    ).toBe(404)
+
+    const exp = noHlsMaster.searchParams.get(HLS_EXPIRES_PARAM)!
+    const videoApp = new Hono()
+    mountCinemaHlsRoutes(videoApp, ctx)
+    const [withHls] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: await uploadToGateway(buildSyntheticFmp4().bytes, 'm2.mp4'),
+        hlsVideoObjectId: await uploadToGateway(
+          buildSyntheticFmp4().bytes,
+          'm2.video.mp4',
+        ),
+        filename: 'm2.mp4',
+        container: 'mp4',
+      })
+      .returning()
+    const masterWithHls = new URL(sign(withHls!.id).url)
+    const masterWithHlsBody = await (
+      await videoApp.request(`${masterWithHls.pathname}${masterWithHls.search}`)
+    ).text()
+    const signedVideoUrl = new URL(
+      masterWithHlsBody
+        .split('\n')
+        .find((line) => line.includes(`/${withHls!.id}/video.m3u8`))!,
+    )
+    await database.db
+      .update(cinemaMediaFiles)
+      .set({ hlsVideoObjectId: null })
+      .where(eq(cinemaMediaFiles.id, withHls!.id))
+    expect(
+      (
+        await videoApp.request(
+          `${signedVideoUrl.pathname}${signedVideoUrl.search}`,
+        )
+      ).status,
+    ).toBe(404)
+    expect(exp).toBeTruthy()
+  })
+
+  it('caches parsed fMP4 layouts in memory by object ID across repeat playlist fetches', async () => {
+    const videoFmp4 = buildSyntheticFmp4(48_000, [[96_000], [96_000]], 128)
+    const audioFmp4 = buildSyntheticFmp4(48_000, [[96_000], [96_000]], 64)
+    const progressiveObjId = await uploadToGateway(
+      buildSyntheticFmp4().bytes,
+      'cached.mp4',
+    )
+    const hlsVideoObjId = await uploadToGateway(
+      videoFmp4.bytes,
+      'cached.video.mp4',
+    )
+    const audioObjId = await uploadToGateway(audioFmp4.bytes, 'cached.en.mp4')
+
+    const [mediaFile] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: progressiveObjId,
+        hlsVideoObjectId: hlsVideoObjId,
+        filename: 'cached.mp4',
+        container: 'mp4',
+      })
+      .returning()
+    const [track] = await database.db
+      .insert(cinemaAudioTracks)
+      .values({
+        mediaFileId: mediaFile!.id,
+        streamIndex: 1,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+        objectId: audioObjId,
+      })
+      .returning()
+
+    const byObject = new Map<string, Uint8Array>([
+      [hlsVideoObjId, videoFmp4.bytes],
+      [audioObjId, audioFmp4.bytes],
+    ])
+    const readsByObject = new Map<string, number>()
+    const cachedApp = new Hono()
+    mountCinemaHlsRoutes(cachedApp, ctx, {
+      readRange: async (objectId, start, length) => {
+        readsByObject.set(objectId, (readsByObject.get(objectId) ?? 0) + 1)
+        return byObject.get(objectId)!.subarray(start, start + length)
+      },
+    })
+
+    const masterUrl = new URL(createHlsUrlSigner(ctx)(mediaFile!.id).url)
+    const masterBody = await (
+      await cachedApp.request(`${masterUrl.pathname}${masterUrl.search}`)
+    ).text()
+    const videoUrl = new URL(
+      masterBody
+        .split('\n')
+        .find((line) => line.includes(`/${mediaFile!.id}/video.m3u8`))!,
+    )
+    const audioMatch = masterBody.match(
+      new RegExp(`URI="([^"]*/${mediaFile!.id}/audio/${track!.id}\\.m3u8[^"]*)"`),
+    )
+    const audioUrl = new URL(audioMatch![1]!)
+
+    expect(
+      (await cachedApp.request(`${videoUrl.pathname}${videoUrl.search}`)).status,
+    ).toBe(200)
+    const videoReadsAfterFirst = readsByObject.get(hlsVideoObjId) ?? 0
+    expect(videoReadsAfterFirst).toBeGreaterThan(0)
+    expect(
+      (await cachedApp.request(`${videoUrl.pathname}${videoUrl.search}`)).status,
+    ).toBe(200)
+    expect(readsByObject.get(hlsVideoObjId)).toBe(videoReadsAfterFirst)
+
+    expect(
+      (await cachedApp.request(`${audioUrl.pathname}${audioUrl.search}`)).status,
+    ).toBe(200)
+    const audioReadsAfterFirst = readsByObject.get(audioObjId) ?? 0
+    expect(audioReadsAfterFirst).toBeGreaterThan(0)
+    expect(
+      (await cachedApp.request(`${audioUrl.pathname}${audioUrl.search}`)).status,
+    ).toBe(200)
+    expect(readsByObject.get(audioObjId)).toBe(audioReadsAfterFirst)
   })
 
   it('parses fMP4 layout via bounded range requests for objects above inline threshold', async () => {

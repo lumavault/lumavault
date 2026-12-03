@@ -31,7 +31,7 @@ import {
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
 import { useAudioTracks } from './use-audio-tracks'
-import { canPlayHlsNatively, useHls, type HlsFailure } from './use-hls'
+import { useHls, type HlsFailure } from './use-hls'
 import { useMediaState } from './use-media-state'
 import { useStillPreparing } from './use-still-preparing'
 import { useSubtitles } from './use-subtitles'
@@ -177,8 +177,6 @@ export function Player({
   const state = useMediaState(video)
   const waitingForData = state.waiting && !state.paused
   const stillPreparing = useStillPreparing(waitingForData, onCheckWaiting)
-  const [nativeHls] = React.useState(canPlayHlsNatively)
-  const playWithHlsJs = source.format === 'hls' && !nativeHls
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
@@ -242,8 +240,13 @@ export function Player({
   ) => {
     const video = event.currentTarget
     // Some browsers play only the audio of a video track they cannot decode, such as HEVC.
-    // Skip this check while AirPlaying because Safari may report 0x0 locally during handoff.
-    if (video.videoWidth === 0 && !isAirPlaying(video)) {
+    // Skip this check for HLS (which emits loadedmetadata before decoding the first video
+    // frame) and while AirPlaying (Safari may report 0x0 locally during handoff).
+    if (
+      source.format !== 'hls' &&
+      video.videoWidth === 0 &&
+      !isAirPlaying(video)
+    ) {
       setFailure('unsupported')
       return
     }
@@ -297,9 +300,9 @@ export function Player({
     handleStreamFailure(cannotDecode ? 'unsupported' : 'failed')
   }
 
-  const hls = useHls(
+  const { hls, useNative: useNativeHls } = useHls(
     video,
-    playWithHlsJs ? source.url : undefined,
+    source.format === 'hls' ? source.url : undefined,
     (hlsFailure: HlsFailure) => {
       if (hlsFailure !== 'unsupported') {
         handleStreamFailure('failed', hlsFailure === 'rejected')
@@ -308,6 +311,7 @@ export function Player({
       }
     },
   )
+  const playWithHlsJs = source.format === 'hls' && !useNativeHls
   const audioTracks = useAudioTracks({
     video,
     hls,
@@ -370,7 +374,7 @@ export function Player({
           capture(event.currentTarget)
           report()
         }}
-        onError={handleError}
+        onError={playWithHlsJs ? undefined : handleError}
       >
         {nativeControls
           ? subtitles.nativeTracks.map((track) => (
