@@ -531,8 +531,8 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
     })
     await attachFile({ episodeId: onlyEp.id, addedAt: t(1) })
 
-    // Alice: in-progress on Movie 1 at T=100, finished S1E2 of Andor at T=200 (queues S2E1,
-    // skipping unavailable S1E3), finished Movie 2 at T=250 (excluded), finished Mini Series at T=300 (excluded).
+    // Alice: in-progress on Movie 1 at T=100, finished S1E2 of Andor at T=200 (queues S1E3,
+    // not available since it has no file), finished Movie 2 at T=250 (excluded), finished Mini Series at T=300 (excluded).
     await setProgress({
       userId: alice.id,
       movieId: movies[0]!.id,
@@ -621,18 +621,21 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
       ),
     ).toEqual(['Andor', 'Movie 5', 'Movie 4', 'Movie 3', 'Movie 2'])
 
-    // Alice's Continue Watching: S2E1 queued from finished S1E2 (t200), then Movie 1 (t100).
+    // Alice's Continue Watching: S1E3 queued from finished S1E2 (t200) without skipping its
+    // missing file, then Movie 1 (t100).
     expect(aliceHome.continueWatching).toHaveLength(2)
     const firstCw = aliceHome.continueWatching[0]!
     expect(firstCw.item.case).toBe('episode')
     if (firstCw.item.case === 'episode') {
       expect(firstCw.item.value.seriesId).toBe(show.id)
       expect(firstCw.item.value.seriesTitle).toBe('Andor')
-      expect(firstCw.item.value.episode?.id).toBe(s2e1.id)
-      expect(firstCw.item.value.episode?.id).not.toBe(s1e3Missing.id)
+      expect(firstCw.item.value.episode?.id).toBe(s1e3Missing.id)
+      expect(firstCw.item.value.episode?.id).not.toBe(s2e1.id)
       expect(firstCw.item.value.episode?.progress).toBeUndefined()
+      expect(firstCw.item.value.episode?.addedAt).toBeUndefined()
     }
     expect(firstCw.progress).toBeUndefined()
+    expect(firstCw.available).toBe(false)
 
     const secondCw = aliceHome.continueWatching[1]!
     expect(secondCw.item.case).toBe('movie')
@@ -640,6 +643,7 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
       expect(secondCw.item.value.id).toBe(movies[0]!.id)
     }
     expect(secondCw.progress?.positionMs).toBe(90_000n)
+    expect(secondCw.available).toBe(true)
 
     // Series counts for Alice: Andor has 3 playable episodes, 2 watched.
     const aliceAndor = aliceHome.series.find((s) => s.id === show.id)

@@ -224,6 +224,10 @@ message ContinueWatchingItem {
     ContinueWatchingEpisode episode = 2;
   }
   WatchProgress progress = 3;
+  // True when the movie or episode has a media file to play. False when its file was removed,
+  // for example evicted to free space: metadata, art, and progress stay, added_at is unset, and
+  // GetPlayback fails until the title is back in the library.
+  bool available = 4;
 }
 
 message GetHomeRequest {}
