@@ -212,6 +212,11 @@ export function titleInLibraryError(): ConnectError {
   return new ConnectError('title is already in the library', Code.AlreadyExists)
 }
 
+// Neutral on purpose: viewers never learn the cap, usage, or anything about sources.
+export function libraryFullError(): ConnectError {
+  return new ConnectError('Cinema is full right now', Code.ResourceExhausted)
+}
+
 const JOB_STATUS_TO_WIRE: Record<DownloadJobStatusValue, DownloadJobStatus> = {
   queued: DownloadJobStatus.QUEUED,
   downloading: DownloadJobStatus.DOWNLOADING,

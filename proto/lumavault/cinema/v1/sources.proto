@@ -44,7 +44,8 @@ service CinemaSourcesService {
   // Requests. Viewer, requires Cinema access.
 
   // Requests a movie, an episode, or every episode of a season. Joins the title's active
-  // download job or starts one. Fails with ALREADY_EXISTS when the title is in the library.
+  // download job or starts one. Fails with ALREADY_EXISTS when the title is in the library, and
+  // with RESOURCE_EXHAUSTED when the shared library is at or over its storage cap.
   rpc RequestTitle(RequestTitleRequest) returns (RequestTitleResponse);
 
   // Returns the request status of each given movie or episode, in the same order.

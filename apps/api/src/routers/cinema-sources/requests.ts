@@ -21,9 +21,11 @@ import {
 } from '#/routers/cinema/convert.js'
 import type { ApiModule } from '#/server/modules.js'
 import { resolveTmdb } from '#/services/cinema-library/index.js'
+import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 
 import {
   downloadTargetToWire,
+  libraryFullError,
   requestStatusToWire,
   requestTargetFromWire,
   sourceTargetFromWire,
@@ -69,6 +71,12 @@ export const module: ApiModule = {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = requestTargetFromWire(req.target)
       const jobs = await planRequest(ctx, target, viewer.userId)
+      // Soft cap: a full library refuses the whole request, including any auto-queued next
+      // episode. Jobs already queued still run, and the eviction worker frees space.
+      const storage = await getCinemaLibraryStorage(ctx)
+      if (storage.capBytes !== null && storage.usedBytes >= storage.capBytes) {
+        throw libraryFullError()
+      }
 
       // Jobs are taken in title order, so concurrent requests lock rows in the same order.
       const rows = await ctx.db.transaction(async (tx) => {

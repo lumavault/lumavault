@@ -27,7 +27,8 @@ import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
-import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { setCinemaLibraryCapBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
+import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import {
   createTmdbClient,
   type TmdbEpisodeDetails,
@@ -35,7 +36,11 @@ import {
 } from '#/lib/tmdb/index.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
-import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  appDataHooks,
+  loadModules,
+  type ModuleContext,
+} from '#/server/modules.js'
 import {
   createTestContext,
   signUp,
@@ -307,8 +312,9 @@ beforeAll(async () => {
 
   database = await createTestDatabase()
   await pushAllSchemas(database)
-  ctx = createTestContext(database, { tmdb })
-  app = createApp(ctx, await loadModules())
+  const modules = await loadModules()
+  ctx = createTestContext(database, { tmdb, apps: appDataHooks(modules) })
+  app = createApp(ctx, modules)
 
   alice = await makeCinemaViewer('alice@example.com')
   bob = await makeCinemaViewer('bob@example.com')
@@ -325,6 +331,8 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(cinemaMovies)
+  await ctx.db.delete(iamObjectClaims)
+  await ctx.db.delete(iamInstanceSettings)
 })
 
 describe('RequestTitle', () => {
@@ -536,6 +544,33 @@ describe('RequestTitle', () => {
       Code.NotFound,
     )
     expect(await codeOf(request(alice, seasonTarget(7)))).toBe(Code.NotFound)
+  })
+
+  it('refuses a request while the library is at its cap and accepts it under the cap', async () => {
+    // One stored 1024-byte file fills a 1024-byte cap exactly.
+    await addEpisodeToLibrary(2, 2)
+    await setCinemaLibraryCapBytes(ctx.db, 1024n)
+    expect(await codeOf(request(alice, movieTarget))).toBe(
+      Code.ResourceExhausted,
+    )
+    expect(await codeOf(request(alice, episodeTarget(1, 1)))).toBe(
+      Code.ResourceExhausted,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+
+    await setCinemaLibraryCapBytes(ctx.db, 1025n)
+    expect(await codeOf(request(alice, movieTarget))).toBe('ok')
+    expect(await codeOf(request(alice, episodeTarget(1, 1)))).toBe('ok')
+    expect(await requestOrigins()).toEqual({
+      movie: 'viewer',
+      S1E1: 'viewer',
+      S1E2: 'automatic',
+    })
+  })
+
+  it('never refuses a request when no cap is set', async () => {
+    await addEpisodeToLibrary(2, 2)
+    expect(await codeOf(request(alice, movieTarget))).toBe('ok')
   })
 
   it('rejects a missing target and callers without a household', async () => {
