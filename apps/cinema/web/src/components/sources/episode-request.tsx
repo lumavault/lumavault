@@ -1,3 +1,4 @@
+import { useNavigate } from '@tanstack/react-router'
 import { RequestControl } from '#/components/sources/request-control'
 import {
   episodeTarget,
@@ -5,7 +6,8 @@ import {
   type RequestStatuses,
 } from '#/components/sources/use-request-status'
 
-// Request button and status for one episode, with statuses loaded once for the whole season.
+// Play now and When ready buttons and status for one episode, with statuses loaded once for the
+// whole season.
 export function EpisodeRequest({
   tmdbSeriesId,
   seasonNumber,
@@ -17,7 +19,12 @@ export function EpisodeRequest({
   episodeNumber: number
   statuses: RequestStatuses
 }) {
-  const { request, isPending } = useRequestTitle()
+  const { request, playNow, isPending } = useRequestTitle()
+  const navigate = useNavigate()
+  const target = {
+    case: 'episode' as const,
+    value: { tmdbSeriesId, seasonNumber, episodeNumber },
+  }
 
   return (
     <RequestControl
@@ -26,12 +33,21 @@ export function EpisodeRequest({
         episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber),
       )}
       disabled={isPending}
-      label={`Request episode ${episodeNumber}`}
-      onRequest={() =>
-        request({
-          case: 'episode',
-          value: { tmdbSeriesId, seasonNumber, episodeNumber },
-        })
+      label={`episode ${episodeNumber}`}
+      onRequest={() => request(target)}
+      onPlayNow={() =>
+        playNow(
+          target,
+          () =>
+            void navigate({
+              to: '/discover/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
+              params: {
+                tmdbSeriesId: String(tmdbSeriesId),
+                seasonNumber: String(seasonNumber),
+                episodeNumber: String(episodeNumber),
+              },
+            }),
+        )
       }
     />
   )

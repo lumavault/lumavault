@@ -99,7 +99,7 @@ function SeasonRequest({
           size="sm"
           status={RequestStatus.NOT_REQUESTED}
           disabled={isPending}
-          label={`Request ${seasonLabel(seasonNumber)}`}
+          label={seasonLabel(seasonNumber)}
           onRequest={() =>
             request({ case: 'season', value: { tmdbSeriesId, seasonNumber } })
           }

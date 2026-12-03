@@ -348,7 +348,7 @@ describe('Not available titles in Continue Watching', () => {
     expect(screen.queryByRole('link', { name: /^(Play|Resume)$/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
 
-    const request = await screen.findByRole('button', { name: 'Request' })
+    const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
 
@@ -379,7 +379,7 @@ describe('Not available titles in Continue Watching', () => {
     ).toBeNull()
 
     const request = await screen.findByRole('button', {
-      name: 'Request episode 2',
+      name: 'Request episode 2 when ready',
     })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
