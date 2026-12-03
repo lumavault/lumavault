@@ -129,6 +129,10 @@ class FakeGateway implements StorageGateway {
   }
 
   async setThumbnail(): Promise<void> {}
+
+  async runGarbageCollection(): Promise<number> {
+    return 0
+  }
 }
 
 function cinemaClient(
@@ -204,6 +208,12 @@ const fakeTmdb: TmdbClient = {
     return null
   },
   async getSeriesImdbId() {
+    return null
+  },
+  async getMovieOriginalLanguage() {
+    return null
+  },
+  async getSeriesOriginalLanguage() {
     return null
   },
 }
