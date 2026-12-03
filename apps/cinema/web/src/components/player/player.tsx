@@ -185,7 +185,8 @@ export function Player({
     onPlayNext?.(),
   )
 
-  const reload = async () => {
+  // Keeps position and viewer settings so the next load picks up where this one stopped.
+  const rememberPlayback = () => {
     readyRef.current = false
     const current = videoRef.current
     if (current) {
@@ -198,6 +199,10 @@ export function Player({
     if (positionRef.current) {
       startAtSecondsRef.current = positionRef.current.positionMs / 1000
     }
+  }
+
+  const reload = async () => {
+    rememberPlayback()
     setFailure(null)
     setRecovering(true)
     try {
@@ -212,18 +217,32 @@ export function Player({
     }
   }
 
+  // An HLS stream that fails falls back to the progressive file before showing an error.
+  const fail = (kind: PlayerFailure) => {
+    const fallback = sources.filter((s) => s.mimeType !== CONTAINER_PROBES.hls)
+    if (source.mimeType === CONTAINER_PROBES.hls && fallback.length > 0) {
+      rememberPlayback()
+      setSources(fallback)
+      setAttempt((value) => value + 1)
+      return
+    }
+    setFailure(kind)
+  }
+
   const { hls, useHlsJs } = useHls({
     video,
     source,
     attempt,
     hasExpired,
     onExpired: () => {
-      if (!refreshedRef.current) {
-        refreshedRef.current = true
-        void reload()
+      if (refreshedRef.current) {
+        return false
       }
+      refreshedRef.current = true
+      void reload()
+      return true
     },
-    onError: (kind) => setFailure(kind),
+    onError: fail,
   })
   const audioTracks = useAudioTracks({
     video,
@@ -269,7 +288,7 @@ export function Player({
     const code = event.currentTarget.error?.code
     const cannotDecode =
       code === MEDIA_ERR_SRC_NOT_SUPPORTED || code === MEDIA_ERR_DECODE
-    setFailure(cannotDecode ? 'unsupported' : 'failed')
+    fail(cannotDecode ? 'unsupported' : 'failed')
   }
 
   if (failure === 'unsupported') {

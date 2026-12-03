@@ -188,9 +188,7 @@ describe('HLS playback and audio track selection', () => {
       return playbackResponse({
         sources: [
           hlsSource(
-            calls === 1
-              ? 'http://gw/stale.m3u8'
-              : 'http://gw/fresh.m3u8',
+            calls === 1 ? 'http://gw/stale.m3u8' : 'http://gw/fresh.m3u8',
           ),
         ],
       })
@@ -219,16 +217,71 @@ describe('HLS playback and audio track selection', () => {
     expect(secondVideo.currentTime).toBe(120)
   })
 
+  it('shows an error when a refreshed hls.js stream is still rejected', async () => {
+    const { getPlayback } = renderPlayer(() =>
+      playbackResponse({ sources: [hlsSource('http://gw/denied.m3u8')] }),
+    )
+    await findVideo()
+    const rejected = {
+      fatal: true,
+      type: Hls.ErrorTypes.NETWORK_ERROR,
+      response: { code: 403 },
+    }
+
+    act(() => {
+      FakeHls.instances[0]!.emit(Hls.Events.ERROR, rejected)
+    })
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(2))
+    act(() => {
+      FakeHls.instances[1]!.emit(Hls.Events.ERROR, rejected)
+    })
+
+    expect(
+      await screen.findByText('Something went wrong playing this title.'),
+    ).toBeTruthy()
+    expect(getPlayback).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls back to the progressive MP4 when hls.js hits a fatal media error', async () => {
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [
+          hlsSource('http://gw/master.m3u8'),
+          mp4Source('http://gw/fallback.mp4'),
+        ],
+      }),
+    )
+    const hlsVideo = await findVideo()
+    loadVideo(hlsVideo)
+    playTo(hlsVideo, 90)
+
+    act(() => {
+      FakeHls.instances[0]!.emit(Hls.Events.ERROR, {
+        fatal: true,
+        type: Hls.ErrorTypes.MEDIA_ERROR,
+      })
+    })
+
+    await waitFor(() => expect(FakeHls.instances[0]!.destroyed).toBe(true))
+    const mp4Video = await findVideo()
+    await waitFor(() => expect(mp4Video.src).toBe('http://gw/fallback.mp4'))
+    loadVideo(mp4Video)
+    expect(mp4Video.currentTime).toBe(90)
+    expect(screen.queryByText("Your browser can't play this file.")).toBeNull()
+  })
+
   it('uses progressive MP4 fallback URL for SeekBar frame previews instead of .m3u8', async () => {
     const createdVideos: HTMLVideoElement[] = []
     const origCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
-      const el = origCreateElement(tagName)
-      if (tagName === 'video') {
-        createdVideos.push(el as HTMLVideoElement)
-      }
-      return el
-    })
+    vi.spyOn(document, 'createElement').mockImplementation(
+      (tagName: string) => {
+        const el = origCreateElement(tagName)
+        if (tagName === 'video') {
+          createdVideos.push(el as HTMLVideoElement)
+        }
+        return el
+      },
+    )
 
     renderPlayer(() =>
       playbackResponse({
@@ -314,36 +367,35 @@ describe('HLS playback and audio track selection', () => {
       title: 'Ep 3',
     })
 
-    renderPlayer(
-      (req) => {
-        const isEp3 =
-          req.target?.target.case === 'episodeId' &&
-          req.target.target.value === 'e3'
-        return playbackResponse({
-          sources: [hlsSource(isEp3 ? 'http://gw/ep3.m3u8' : 'http://gw/ep2.m3u8')],
-          series,
-          episode: isEp3 ? ep3 : ep2,
-          nextEpisode: isEp3 ? undefined : ep3,
-          audioTracks: [
-            create(AudioTrackSchema, {
-              id: 't1',
-              streamIndex: 0,
-              language: 'en-US',
-              label: 'English',
-              isDefault: true,
-            }),
-            create(AudioTrackSchema, {
-              id: 't2',
-              streamIndex: 1,
-              language: 'ja',
-              label: 'Japanese',
-              isDefault: false,
-            }),
-          ],
-        })
-      },
-      '/watch/episode/e2',
-    )
+    renderPlayer((req) => {
+      const isEp3 =
+        req.target?.target.case === 'episodeId' &&
+        req.target.target.value === 'e3'
+      return playbackResponse({
+        sources: [
+          hlsSource(isEp3 ? 'http://gw/ep3.m3u8' : 'http://gw/ep2.m3u8'),
+        ],
+        series,
+        episode: isEp3 ? ep3 : ep2,
+        nextEpisode: isEp3 ? undefined : ep3,
+        audioTracks: [
+          create(AudioTrackSchema, {
+            id: 't1',
+            streamIndex: 0,
+            language: 'en-US',
+            label: 'English',
+            isDefault: true,
+          }),
+          create(AudioTrackSchema, {
+            id: 't2',
+            streamIndex: 1,
+            language: 'ja',
+            label: 'Japanese',
+            isDefault: false,
+          }),
+        ],
+      })
+    }, '/watch/episode/e2')
 
     const video1 = await findVideo()
     loadVideo(video1)
@@ -408,13 +460,15 @@ describe('HLS playback and audio track selection', () => {
   it('disables SeekBar frame previewing when no progressive MP4 fallback is available', async () => {
     const createdVideos: HTMLVideoElement[] = []
     const origCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
-      const el = origCreateElement(tagName)
-      if (tagName === 'video') {
-        createdVideos.push(el as HTMLVideoElement)
-      }
-      return el
-    })
+    vi.spyOn(document, 'createElement').mockImplementation(
+      (tagName: string) => {
+        const el = origCreateElement(tagName)
+        if (tagName === 'video') {
+          createdVideos.push(el as HTMLVideoElement)
+        }
+        return el
+      },
+    )
 
     renderPlayer(() =>
       playbackResponse({
@@ -483,7 +537,9 @@ describe('HLS playback and audio track selection', () => {
       await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
     ).toHaveAttribute('aria-checked', 'true')
     expect(
-      await screen.findByRole('menuitemradio', { name: 'Japanese (Stereo AAC)' }),
+      await screen.findByRole('menuitemradio', {
+        name: 'Japanese (Stereo AAC)',
+      }),
     ).toBeInTheDocument()
   })
 
@@ -494,8 +550,20 @@ describe('HLS playback and audio track selection', () => {
 
     const target = new EventTarget()
     const items = [
-      { id: '0', kind: 'main', label: 'English', language: 'en', enabled: true },
-      { id: '1', kind: 'main', label: 'French', language: 'fr', enabled: false },
+      {
+        id: '0',
+        kind: 'main',
+        label: 'English',
+        language: 'en',
+        enabled: true,
+      },
+      {
+        id: '1',
+        kind: 'main',
+        label: 'French',
+        language: 'fr',
+        enabled: false,
+      },
     ]
     const list = Object.assign(target, {
       get length() {
@@ -520,7 +588,9 @@ describe('HLS playback and audio track selection', () => {
       loadVideo(video)
       expect(FakeHls.instances).toHaveLength(0)
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Audio track' }),
+      )
       fireEvent.click(
         await screen.findByRole('menuitemradio', { name: 'French' }),
       )

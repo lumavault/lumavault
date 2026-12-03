@@ -16,7 +16,8 @@ interface UseHlsOptions {
   source: PlaybackSource
   attempt: number
   hasExpired: (source: PlaybackSource) => boolean
-  onExpired: () => void
+  // Returns false when a refresh was already tried, so the error is handled as fatal instead.
+  onExpired: () => boolean
   onError: (kind: 'unsupported' | 'failed') => void
 }
 
@@ -52,13 +53,16 @@ export function useHls({
     const instance = new Hls()
     const handleHlsError = (_event: string, data: ErrorData) => {
       const status = data.response?.code
-      const { hasExpired: checkExpired, onExpired: refresh, onError: fail } =
-        callbacksRef.current
+      const {
+        hasExpired: checkExpired,
+        onExpired: refresh,
+        onError: fail,
+      } = callbacksRef.current
       if (
         data.type === Hls.ErrorTypes.NETWORK_ERROR &&
-        (status === 401 || status === 403 || checkExpired(sourceRef.current))
-      ) {
+        (status === 401 || status === 403 || checkExpired(sourceRef.current)) &&
         refresh()
+      ) {
         return
       }
       if (!data.fatal) {
