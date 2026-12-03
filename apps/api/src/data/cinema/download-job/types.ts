@@ -1,0 +1,52 @@
+import type {
+  cinemaDownloadJobs,
+  cinemaDownloadJobStatus,
+  cinemaRequestPriority,
+} from '#/db/schemas/cinema/requests.js'
+
+/** A download job row in cinema.download_jobs. */
+export type DownloadJobRow = typeof cinemaDownloadJobs.$inferSelect
+
+/** high, medium, or low; Postgres orders them high first. */
+export type RequestPriorityValue =
+  (typeof cinemaRequestPriority.enumValues)[number]
+
+export type DownloadJobStatusValue =
+  (typeof cinemaDownloadJobStatus.enumValues)[number]
+
+/** The movie or episode a job fetches, by TMDB IDs. */
+export type DownloadTarget =
+  | { kind: 'movie'; tmdbMovieId: number }
+  | {
+      kind: 'episode'
+      tmdbSeriesId: number
+      seasonNumber: number
+      episodeNumber: number
+    }
+
+/** What it takes to queue a job for a title. */
+export interface NewDownloadJob {
+  target: DownloadTarget
+  displayTitle: string
+  priority: RequestPriorityValue
+}
+
+/** Identifies a job held by one downloader. */
+export interface DownloadJobLease {
+  jobId: string
+  leaseToken: string
+}
+
+/** Fields a lease holder may change on its job. */
+export type LeasedDownloadJobChanges = Partial<
+  Pick<
+    typeof cinemaDownloadJobs.$inferInsert,
+    | 'status'
+    | 'attempts'
+    | 'error'
+    | 'downloadedBytes'
+    | 'totalBytes'
+    | 'leaseExpiresAt'
+    | 'mediaFileId'
+  >
+>
