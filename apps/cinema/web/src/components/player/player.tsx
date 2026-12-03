@@ -286,6 +286,10 @@ export function Player({
   }
 
   const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (useHlsJs) {
+      // hls.js owns fatal media/network errors and ignores transient detachMedia resets.
+      return
+    }
     if (!refreshedRef.current && hasExpired(source)) {
       refreshedRef.current = true
       void reload()
@@ -352,7 +356,7 @@ export function Player({
           capture(event.currentTarget)
           report()
         }}
-        onError={handleError}
+        onError={useHlsJs ? undefined : handleError}
       >
         {nativeControls
           ? subtitles.nativeTracks.map((track) => (

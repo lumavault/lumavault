@@ -87,8 +87,13 @@ export function formatAudioTrackLabel(
   index: number,
 ): string {
   const rawLabel = track.label?.trim() ?? ''
-  const langLabel = languageName(track.language ?? '')
-  const base = rawLabel || langLabel || `Audio ${index + 1}`
+  const rawLang = track.language?.trim() ?? ''
+  const langLabel = languageName(rawLang)
+  // Treat a label that just repeats the raw language code (such as HLS NAME="tr") as unset
+  // so the display name ("Turkish") is shown instead.
+  const distinctLabel =
+    rawLabel && rawLabel.toLowerCase() !== rawLang.toLowerCase() ? rawLabel : ''
+  const base = distinctLabel || langLabel || `Audio ${index + 1}`
   const channelHint = formatChannels(track.channels)
   const codecHint = track.codec?.trim() ? track.codec.trim().toUpperCase() : ''
   const parts = [channelHint, codecHint].filter(
@@ -166,12 +171,19 @@ function mapHlsTracks(
     const channels =
       meta?.channels || (track.channels ? Number(track.channels) : 0)
     const codec = meta?.codec || track.audioCodec || ''
+    const rawName = track.name?.trim() ?? ''
+    const metaLabel = meta?.label?.trim() ?? ''
+    const label =
+      metaLabel ||
+      (rawName && rawName.toLowerCase() !== language.toLowerCase()
+        ? rawName
+        : '')
     return {
       index,
       language,
       label: formatAudioTrackLabel(
         {
-          label: track.name || meta?.label || '',
+          label,
           language,
           codec,
           channels,

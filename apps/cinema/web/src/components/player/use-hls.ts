@@ -21,7 +21,9 @@ interface UseHlsOptions {
   onError: (kind: 'unsupported' | 'failed') => void
 }
 
-// Attaches hls.js to the video element when playing an HLS stream without native browser support.
+// Attaches hls.js to the video element when playing an HLS stream in MSE-capable browsers.
+// Always prefer hls.js when Hls.isSupported() is true because newer Chrome releases report
+// "maybe" for application/vnd.apple.mpegurl without supporting fMP4 byte-range HLS natively.
 export function useHls({
   video,
   source,
@@ -32,7 +34,7 @@ export function useHls({
 }: UseHlsOptions): { hls: Hls | null; useHlsJs: boolean } {
   const [hls, setHls] = React.useState<Hls | null>(null)
   const isHls = source.mimeType === HLS_MIME_TYPE
-  const useHlsJs = isHls && !supportsNativeHls()
+  const useHlsJs = isHls && Hls.isSupported()
 
   const callbacksRef = React.useRef({ hasExpired, onExpired, onError })
   callbacksRef.current = { hasExpired, onExpired, onError }
@@ -40,13 +42,15 @@ export function useHls({
   sourceRef.current = source
 
   React.useEffect(() => {
-    if (!useHlsJs || !video || !video.isConnected) {
+    if (!isHls || !video || !video.isConnected) {
       setHls(null)
       return
     }
-    if (!Hls.isSupported()) {
-      callbacksRef.current.onError('unsupported')
+    if (!useHlsJs) {
       setHls(null)
+      if (!supportsNativeHls()) {
+        callbacksRef.current.onError('unsupported')
+      }
       return
     }
 

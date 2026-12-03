@@ -563,6 +563,7 @@ describe('HLS playback and audio track selection', () => {
   })
 
   it('supports Safari video.audioTracks fallback and hides floating button on touch Safari', async () => {
+    FakeHls.supported = false
     vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
       (type) => (type === 'application/vnd.apple.mpegurl' ? 'probably' : ''),
     )
@@ -620,5 +621,61 @@ describe('HLS playback and audio track selection', () => {
       delete (HTMLVideoElement.prototype as unknown as Record<string, unknown>)
         .audioTracks
     }
+  })
+
+  it('prefers hls.js even when Chromium reports maybe for canPlayType HLS and formats raw language names', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+      (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+    )
+
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        audioTracks: [
+          create(AudioTrackSchema, {
+            id: 'a-tr',
+            streamIndex: 1,
+            language: 'tr',
+            label: '',
+            codec: 'aac',
+            channels: 2,
+            isDefault: true,
+          }),
+          create(AudioTrackSchema, {
+            id: 'a-en',
+            streamIndex: 2,
+            language: 'en',
+            label: '',
+            codec: 'aac',
+            channels: 6,
+            isDefault: false,
+          }),
+        ],
+      }),
+    )
+
+    const video = await findVideo()
+    expect(video.getAttribute('src')).toBeNull()
+    expect(FakeHls.instances).toHaveLength(1)
+
+    const hls = FakeHls.instances[0]!
+    act(() => {
+      hls.audioTracks = [
+        { id: 0, name: 'tr', lang: 'tr', default: true },
+        { id: 1, name: 'en', lang: 'en', default: false },
+      ]
+      hls.audioTrack = 0
+      hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+        audioTracks: hls.audioTracks,
+      })
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'Turkish (Stereo AAC)' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
+    ).toBeInTheDocument()
   })
 })
