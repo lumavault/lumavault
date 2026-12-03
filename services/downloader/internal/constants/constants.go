@@ -33,3 +33,87 @@ const JobDirPerm = 0o700
 
 // Path under the API URL where apps/api serves Connect RPCs.
 const RPCPrefix = "/api/rpc"
+
+// Temp disk. A job reserves this many times its source size, since the source and its
+// converted copy sit on disk together until conversion ends.
+const ConversionSpaceFactor = 2
+
+// Names inside a job's temp folder. The source goes in its own subfolder so its name never
+// clashes with the converted file.
+const (
+	SourceDirName = "source"
+	// Used when a link's path gives no usable file name.
+	DefaultSourceName = "video"
+	ConvertedExt      = ".mp4"
+)
+
+// HTTPS fetching.
+const (
+	// Redirects followed before a link is given up on, the same limit as net/http.
+	MaxRedirects        = 10
+	DialTimeout         = 30 * time.Second
+	TLSHandshakeTimeout = 30 * time.Second
+	ResponseTimeout     = 60 * time.Second
+	// A download that receives no bytes for this long fails, so a stalled server cannot hold
+	// a job forever while its lease keeps renewing.
+	StallTimeout = 2 * time.Minute
+	HTTPSScheme  = "https"
+)
+
+// Address ranges no link may reach unless the allow-list names them, the same as the API's
+// add-on client in apps/api/src/lib/addons/constants.ts.
+var BlockedIPv4Subnets = []string{
+	"0.0.0.0/8",
+	"10.0.0.0/8",
+	"100.64.0.0/10",
+	"127.0.0.0/8",
+	"169.254.0.0/16",
+	"172.16.0.0/12",
+	"192.0.0.0/24",
+	"192.0.2.0/24",
+	"192.168.0.0/16",
+	"198.18.0.0/15",
+	"198.51.100.0/24",
+	"203.0.113.0/24",
+	"224.0.0.0/4",
+	"240.0.0.0/4",
+}
+
+// IPv6 is allowed only inside global unicast space, which leaves out unspecified, loopback,
+// unique-local, link-local, multicast, and IPv4-mapped forms.
+const GlobalIPv6Subnet = "2000::/3"
+
+// Carve-outs inside global unicast: IETF protocol space, documentation, 6to4, and the newer
+// documentation block.
+var BlockedGlobalIPv6Subnets = []string{
+	"2001::/23",
+	"2001:db8::/32",
+	"2002::/16",
+	"3fff::/20",
+}
+
+// Conversion rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+var (
+	// Video codecs current browsers play from MP4 without re-encoding.
+	BrowserVideoCodecs = []string{"h264", "hevc", "av1"}
+	// 10-bit H.264 decodes in almost no browser, so only these pixel formats are copied as-is.
+	BrowserH264PixelFormats = []string{"yuv420p", "yuvj420p"}
+	BrowserAudioCodecs      = []string{"aac", "mp3"}
+)
+
+// Settings for streams that must be re-encoded.
+const (
+	H264Preset         = "veryfast"
+	H264CRF            = "20"
+	AACStereoBitrate   = "192k"
+	AACSurroundBitrate = "384k"
+	AACMaxChannels     = 6
+	// Channels assumed when ffprobe does not report them.
+	DefaultAudioChannels = 2
+	// Keep this much of ffmpeg's error output to explain a failed conversion.
+	FFmpegStderrTailBytes = 2000
+	FFmpegBinary          = "ffmpeg"
+	FFprobeBinary         = "ffprobe"
+	// How long ffmpeg gets to exit after its job is cancelled before it is killed outright.
+	FFmpegWaitDelay = 5 * time.Second
+)
