@@ -10,6 +10,7 @@ import {
   CinemaSourcesService,
   DownloadJobStatus,
   type DownloadTask,
+  RequestMode,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
@@ -248,6 +249,7 @@ describe('a fake downloader working a job', () => {
 
     const task = await claim()
     expect(task.jobId).toBe(jobId)
+    expect(task.mode).toBe(RequestMode.WHEN_READY)
     expect(task.location?.location).toEqual({
       case: 'httpsUrl',
       value: 'https://cdn.example.com/0.mp4',
@@ -485,6 +487,7 @@ describe('Play now races', () => {
     const task = await claim()
 
     expect(task.jobId).toBe(asapId)
+    expect(task.mode).toBe(RequestMode.ASAP)
     expect(task.location).toBeUndefined()
     expect(task.sizeBytes).toBeUndefined()
     expect(
@@ -536,6 +539,7 @@ describe('Play now races', () => {
 
     const again = await claim()
     expect(again.race).toEqual([])
+    expect(again.mode).toBe(RequestMode.ASAP)
     expect(again.location?.location.value).toBe('https://cdn.example.com/2.mp4')
   })
 

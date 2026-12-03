@@ -53,8 +53,11 @@ type fakeAPI struct {
 	downloaded map[string]uint64
 	finished   map[string]string
 	failures   map[string][]string
-	badAuth    int
-	done       chan string
+	// winners holds each race winner reported. onWinner runs as each is reported, under mu.
+	winners  map[string][]uint32
+	onWinner func(jobID string)
+	badAuth  int
+	done     chan string
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -65,6 +68,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		downloaded: map[string]uint64{},
 		finished:   map[string]string{},
 		failures:   map[string][]string{},
+		winners:    map[string][]uint32{},
 		done:       make(chan string, 16),
 	}
 }
@@ -106,6 +110,19 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 		LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)),
 		Cancelled:      a.cancelled[req.GetJobId()],
 	}, nil
+}
+
+func (a *fakeAPI) ReportRaceWinner(ctx context.Context, req *cinemav1.ReportRaceWinnerRequest) (*cinemav1.ReportRaceWinnerResponse, error) {
+	if err := a.authed(ctx); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.winners[req.GetJobId()] = append(a.winners[req.GetJobId()], req.GetCandidateIndex())
+	if a.onWinner != nil {
+		a.onWinner(req.GetJobId())
+	}
+	return &cinemav1.ReportRaceWinnerResponse{LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
 func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.PrepareDownloadUploadRequest) (*cinemav1.PrepareDownloadUploadResponse, error) {
@@ -191,9 +208,11 @@ func (l localFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir s
 }
 
 type options struct {
-	converter Converter
-	dir       string
-	tunnel    Tunnel
+	converter    Converter
+	dir          string
+	tunnel       Tunnel
+	raceWindow   time.Duration
+	playNowStall time.Duration
 }
 
 // fakeTunnel is up until set down.
@@ -237,6 +256,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	dir := opt.dir
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.tunnel, Config{
 		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond,
+		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())

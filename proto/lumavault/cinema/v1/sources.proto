@@ -460,6 +460,8 @@ message DownloadTask {
   // Set for Play now jobs: race these candidates, keep the fastest, and report it with
   // ReportRaceWinner. Location and size are unset when this is set.
   repeated RaceCandidate race = 7;
+  // The job's mode. Play now jobs give up on a candidate sooner when it makes no progress.
+  RequestMode mode = 8;
 }
 
 // One candidate in a Play now race.
