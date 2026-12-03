@@ -26,7 +26,7 @@ All of its traffic goes through the Surfshark VPN. It runs inside the network of
    - `SURFSHARK_SERVER_COUNTRIES`, such as `Netherlands`. Empty picks any server.
    - `LUMAVAULT_DOWNLOADER_HOME_IP`: your home public IP, from `curl https://api.ipify.org` with the VPN off.
    - `LUMAVAULT_HOST_IP`: the host as Docker sees it. Check with `docker run --rm alpine getent hosts host.docker.internal`.
-   - `LUMAVAULT_DOWNLOADER_API_KEY`: create an API key in the Portal at `/admin/api-keys` (as a Super-Admin) and put it here.
+   - `LUMAVAULT_DOWNLOADER_API_KEY`: leave it as `placeholder` for now. The key is created in the Portal, which only runs under `make dev`, so step 5 replaces it.
 3. Start everything:
 
 ```bash
@@ -40,6 +40,11 @@ make dev
 ```bash
 docker compose -f docker-compose.downloader.yml exec vpn wget -qO- http://127.0.0.1:8000/v1/publicip/ip
 ```
+
+5. Give the downloader a real API key. Until then it logs failed claims and downloads nothing.
+   1. Open the Portal. On a fresh database, finish first-run setup to create the Super-Admin.
+   2. As the Super-Admin, create an API key at `/admin/api-keys`.
+   3. Put it in `.env` as `LUMAVAULT_DOWNLOADER_API_KEY`, then stop `make dev` with Ctrl-C and start it again.
 
 Never commit `.env`.
 

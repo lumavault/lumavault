@@ -53,6 +53,7 @@ done
 if ((${#missing[@]})); then
   echo "Missing downloader VPN settings in .env: ${missing[*]}" >&2
   echo "See services/downloader/README.md for setup, and .env.example for every setting." >&2
+  echo "No API key yet? Set LUMAVAULT_DOWNLOADER_API_KEY=placeholder and create one in the Portal." >&2
   exit 1
 fi
 
