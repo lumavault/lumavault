@@ -20,7 +20,9 @@ load_env
 : "${PORT:=4000}"
 : "${CADDY_PORT:=8090}"
 : "${LUMAVAULT_TUNNEL:=lumavault}"
-SUBDOMAINS=(portal cinema api storage)
+# The downloader's Play now relay, published on localhost by docker-compose.downloader.yml.
+: "${RELAY_PORT:=8081}"
+SUBDOMAINS=(portal cinema api storage relay)
 
 if [[ "${1:-}" == "tunnel" ]]; then
   trap - EXIT
@@ -60,9 +62,13 @@ fi
 # Dev tools stay off in production even if .env enables them for local development.
 LUMAVAULT_DEV_TOOLS=false
 
-export LUMAVAULT_DOMAIN GATEWAY_PORT PORT CADDY_PORT DATABASE_URL LUMAVAULT_PORTAL_URL LUMAVAULT_API_URL \
+export LUMAVAULT_DOMAIN GATEWAY_PORT PORT CADDY_PORT RELAY_PORT DATABASE_URL LUMAVAULT_PORTAL_URL LUMAVAULT_API_URL \
   LUMAVAULT_GATEWAY_URL LUMAVAULT_RELAY_URL LUMAVAULT_GATEWAY_INTERNAL_URL LUMAVAULT_WEB_ORIGINS LUMAVAULT_COOKIE_DOMAIN LUMAVAULT_TRUST_PROXY \
   SMTP_URL LUMAVAULT_DEV_TOOLS
+
+if [[ "${1:-}" != "build" ]]; then
+  require_downloader_env
+fi
 
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
 make core/gen/.proto-stamp node_modules/.modules.yaml sdk/web/dist/index.js
@@ -101,11 +107,13 @@ start gateway bin/lumavault -addr "127.0.0.1:${GATEWAY_PORT}"
 start api pnpm --dir apps/api start
 start caddy caddy run --config deploy/caddy/Caddyfile --adapter caddyfile
 start tunnel cloudflared tunnel --no-autoupdate run --url "http://localhost:${CADDY_PORT}" "${LUMAVAULT_TUNNEL}"
+start_downloader
 
 echo "Portal   ${LUMAVAULT_PORTAL_URL}"
 echo "Cinema   ${LUMAVAULT_CINEMA_URL}"
 echo "API      ${LUMAVAULT_API_URL}"
 echo "Storage  ${LUMAVAULT_GATEWAY_URL}"
+echo "Relay    ${LUMAVAULT_RELAY_URL} (downloader through the VPN, logs prefixed [downloader])"
 echo "Mailpit  http://localhost:8025"
 
 wait_for_services

@@ -50,17 +50,7 @@ load_env
 export DATABASE_URL LUMAVAULT_DATA_DIR PORT LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AUTH_SECRET \
   LUMAVAULT_RELAY_SECRET LUMAVAULT_RELAY_URL LUMAVAULT_GATEWAY_URL LUMAVAULT_PORTAL_URL LUMAVAULT_WEB_ORIGINS SMTP_URL LUMAVAULT_DEV_TOOLS
 
-# The downloader runs only behind the VPN, so make dev refuses to start without its settings.
-missing=()
-for var in SURFSHARK_WIREGUARD_PRIVATE_KEY SURFSHARK_WIREGUARD_ADDRESSES LUMAVAULT_DOWNLOADER_HOME_IP LUMAVAULT_DOWNLOADER_API_KEY; do
-  [[ -n "${!var:-}" ]] || missing+=("$var")
-done
-if ((${#missing[@]})); then
-  echo "Missing downloader VPN settings in .env: ${missing[*]}" >&2
-  echo "See services/downloader/README.md for setup, and .env.example for every setting." >&2
-  echo "No API key yet? Set LUMAVAULT_DOWNLOADER_API_KEY=placeholder and create one in the Portal." >&2
-  exit 1
-fi
+require_downloader_env
 
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
 make core/gen/.proto-stamp node_modules/.modules.yaml sdk/web/dist/index.js
@@ -78,14 +68,7 @@ if [[ -f apps/cinema/web/package.json ]]; then
     pnpm --dir apps/cinema/web exec vite --port "${CINEMA_PORT}" --strictPort
 fi
 
-# A failed tunnel keeps the downloader from starting, which stops make dev. Stopping the compose
-# CLI leaves its containers running, so remove them on exit too.
-stop_dev() {
-  docker compose -f docker-compose.downloader.yml down >/dev/null 2>&1 || true
-  stop_all
-}
-trap stop_dev EXIT
-start downloader env GATEWAY_PORT="${GATEWAY_PORT}" RELAY_PORT="${RELAY_PORT}" docker compose -f docker-compose.downloader.yml up --build
+start_downloader
 
 echo "Gateway  http://localhost:${GATEWAY_PORT}"
 echo "API      http://localhost:${PORT}"
