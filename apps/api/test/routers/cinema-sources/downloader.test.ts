@@ -107,6 +107,7 @@ async function queueJob(options: {
   tmdbMovieId?: number
   episode?: [number, number]
   priority?: 'high' | 'medium' | 'low'
+  mode?: 'when_ready' | 'asap'
   candidates?: StoredCandidate[] | null
 }): Promise<string> {
   const [row] = await ctx.db
@@ -120,6 +121,7 @@ async function queueJob(options: {
       episodeNumber: options.episode?.[1] ?? null,
       displayTitle: 'Some title',
       priority: options.priority ?? 'high',
+      mode: options.mode ?? 'when_ready',
       candidates:
         options.candidates === undefined
           ? [candidate(0), candidate(1), candidate(2)]
@@ -471,6 +473,124 @@ describe('FailDownloadJob', () => {
   })
 })
 
+describe('Play now races', () => {
+  it('claims a Play now job ahead of an older high-priority job, racing its candidates', async () => {
+    await queueJob({ priority: 'high' })
+    const asapId = await queueJob({
+      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
+      priority: 'low',
+      mode: 'asap',
+    })
+
+    const task = await claim()
+
+    expect(task.jobId).toBe(asapId)
+    expect(task.location).toBeUndefined()
+    expect(task.sizeBytes).toBeUndefined()
+    expect(
+      task.race.map((r) => [r.candidateIndex, r.location?.location.value]),
+    ).toEqual([
+      [0, 'https://cdn.example.com/0.mp4'],
+      [1, 'https://cdn.example.com/1.mp4'],
+      [2, 'https://cdn.example.com/2.mp4'],
+    ])
+  })
+
+  it('records the winner first, then moves on to the others in rank order', async () => {
+    const jobId = await queueJob({ mode: 'asap' })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+
+    const won = await client.reportRaceWinner({ ...lease, candidateIndex: 1 })
+    expect(won.leaseExpiresAt).toBeDefined()
+    // A retry after a lost reply is fine; another winner is not.
+    await client.reportRaceWinner({ ...lease, candidateIndex: 1 })
+    expect(
+      await codeOf(client.reportRaceWinner({ ...lease, candidateIndex: 2 })),
+    ).toBe(Code.FailedPrecondition)
+    expect(await jobRow(jobId)).toMatchObject({
+      raceWinner: 1,
+      candidates: [candidate(1), candidate(0), candidate(2)],
+    })
+
+    const failed = await client.failDownloadJob({ ...lease, error: 'stuck' })
+    expect(failed.next?.race).toEqual([])
+    expect(failed.next?.location?.location.value).toBe(
+      'https://cdn.example.com/0.mp4',
+    )
+  })
+
+  it('hands a requeued job that already has a winner its winner alone', async () => {
+    const jobId = await queueJob({ mode: 'asap' })
+    const task = await claim()
+    await sourcesClient(admin.headers).reportRaceWinner({
+      jobId,
+      leaseToken: task.leaseToken,
+      candidateIndex: 2,
+    })
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'queued', leaseToken: null })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+
+    const again = await claim()
+    expect(again.race).toEqual([])
+    expect(again.location?.location.value).toBe('https://cdn.example.com/2.mp4')
+  })
+
+  it('ends the job unavailable when the race fails before any winner', async () => {
+    const jobId = await queueJob({ mode: 'asap' })
+    const task = await claim()
+    const res = await sourcesClient(admin.headers).failDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'no candidate moved any bytes',
+    })
+    expect(res.next).toBeUndefined()
+    expect((await jobRow(jobId)).status).toBe('unavailable')
+  })
+
+  it('refuses a winner outside the race, or for a When ready job', async () => {
+    const client = sourcesClient(admin.headers)
+    const asapId = await queueJob({
+      mode: 'asap',
+      candidates: [candidate(0), candidate(1)],
+    })
+    const asap = await claim()
+    expect(
+      await codeOf(
+        client.reportRaceWinner({
+          jobId: asapId,
+          leaseToken: asap.leaseToken,
+          candidateIndex: 2,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+
+    const whenReadyId = await queueJob({ tmdbMovieId: OTHER_MOVIE_TMDB_ID })
+    const whenReady = await claim()
+    expect(
+      await codeOf(
+        client.reportRaceWinner({
+          jobId: whenReadyId,
+          leaseToken: whenReady.leaseToken,
+          candidateIndex: 0,
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(
+      await codeOf(
+        client.reportRaceWinner({
+          jobId: whenReadyId,
+          leaseToken: '00000000-0000-4000-8000-000000000000',
+          candidateIndex: 0,
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+  })
+})
+
 describe('cancelling a job', () => {
   it('tells the downloader, refuses its later calls, and removes its upload', async () => {
     const jobId = await queueJob({})
@@ -570,6 +690,7 @@ describe('access', () => {
       () => client.prepareDownloadUpload({ ...lease, sizeBytes: 10n }),
       () => client.finishDownloadJob({ ...lease, objectId: 'obj' }),
       () => client.failDownloadJob({ ...lease, error: 'x' }),
+      () => client.reportRaceWinner({ ...lease, candidateIndex: 0 }),
       () => client.listDownloadJobs({}),
       () => client.cancelDownloadJob({ jobId }),
     ]

@@ -49,3 +49,6 @@ export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)'
 
 // Browser-local storage key for the viewer's subtitle language and toggle state.
 export const SUBTITLE_PREF_STORAGE_KEY = 'lumavault.cinema.subtitles'
+
+// Base language whose tracks the subtitle picker lists before Show more.
+export const SUBTITLE_SHORT_LIST_LANGUAGE = 'en'

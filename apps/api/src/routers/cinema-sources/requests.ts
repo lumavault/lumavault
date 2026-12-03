@@ -7,7 +7,10 @@ import {
   getLatestDownloadJobs,
 } from '#/data/cinema/download-job/get-download-job.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
-import { raiseDownloadJobPriority } from '#/data/cinema/download-job/update-download-job.js'
+import {
+  raiseDownloadJobPriority,
+  raiseDownloadJobToAsap,
+} from '#/data/cinema/download-job/update-download-job.js'
 import { createOrRaiseRequest } from '#/data/cinema/request/create-request.js'
 import { getJobIdsWithViewerRequests } from '#/data/cinema/request/get-request.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -22,10 +25,12 @@ import {
 import type { ApiModule } from '#/server/modules.js'
 import { resolveTmdb } from '#/services/cinema-library/index.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
+import { chooseCandidatesForJob } from '#/workers/cinema-sources-jobs/index.js'
 
 import {
   downloadTargetToWire,
   libraryFullError,
+  requestModeFromWire,
   requestStatusToWire,
   requestTargetFromWire,
   sourceTargetFromWire,
@@ -40,7 +45,8 @@ import {
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 
 // Joins the title's active job or queues one, then records the request with its origin. When the
-// active job finishes between the insert and the read, the second pass queues a new one.
+// active job finishes between the insert and the read, the second pass queues a new one. A Play
+// now request makes a joined When ready job Play now; the returned row reflects that.
 async function joinOrQueueJob(
   tx: DbOrTx,
   userId: string,
@@ -52,13 +58,18 @@ async function joinOrQueueJob(
       (await getActiveDownloadJob(tx, job.target))
     if (row) {
       await raiseDownloadJobPriority(tx, row.id, job.priority)
+      const raised =
+        job.mode === 'asap' && row.mode === 'when_ready'
+          ? await raiseDownloadJobToAsap(tx, row.id)
+          : null
       await createOrRaiseRequest(tx, {
         userId,
         jobId: row.id,
         priority: job.priority,
+        mode: job.mode,
         origin: job.origin,
       })
-      return row
+      return raised ?? row
     }
   }
   throw new ConnectError('could not queue the title, try again', Code.Aborted)
@@ -70,7 +81,8 @@ export const module: ApiModule = {
     router.rpc(CinemaSourcesService.method.requestTitle, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = requestTargetFromWire(req.target)
-      const jobs = await planRequest(ctx, target, viewer.userId)
+      const mode = requestModeFromWire(req.mode)
+      const jobs = await planRequest(ctx, target, viewer.userId, mode)
       // Soft cap: a full library refuses the whole request, including any auto-queued next
       // episode. Jobs already queued still run, and the eviction worker frees space.
       const storage = await getCinemaLibraryStorage(ctx)
@@ -86,6 +98,15 @@ export const module: ApiModule = {
         }
         return joined
       })
+      // A Play now job gets its candidates now rather than on the worker's next pass. The
+      // reply does not wait for the sources; the worker retries anything that fails here.
+      for (const row of rows) {
+        if (row.mode === 'asap' && row.status === 'queued' && !row.candidates) {
+          void chooseCandidatesForJob(ctx, row).catch((err: unknown) =>
+            console.error('cinema play now candidate choice failed', err),
+          )
+        }
+      }
       // Titles queued for the viewer, such as the next episode, stay out of the reply.
       return {
         titles: jobs.flatMap((job, i) =>
