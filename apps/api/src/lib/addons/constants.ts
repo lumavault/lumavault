@@ -1,3 +1,5 @@
+import type { AddonReleaseType, AddonResolution } from './types.js'
+
 // Limits for every add-on call. The timeout covers one attempt, redirects included.
 export const DEFAULT_ADDON_TIMEOUT_MS = 10_000
 export const DEFAULT_ADDON_MAX_RESPONSE_BYTES = 1024 * 1024
@@ -155,3 +157,20 @@ export const WORD_LANGUAGES: Readonly<Record<string, string>> = {
   dutch: 'nl',
   thai: 'th',
 }
+
+// Pre-release copies the simple picker never downloads.
+export const SKIPPED_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
+  'cam',
+  'telesync',
+  'telecine',
+  'screener',
+])
+
+// Resolutions the simple picker prefers, best first. Anything else ranks after these.
+export const PREFERRED_RESOLUTIONS: readonly AddonResolution[] = [
+  '1080p',
+  '720p',
+]
+
+// Language every title is accepted in besides its original language.
+export const FALLBACK_LANGUAGE = 'en'
