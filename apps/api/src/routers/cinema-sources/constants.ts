@@ -1,0 +1,9 @@
+// How long a claim or renewal holds a download job. The downloader renews every 15 seconds,
+// so a crashed downloader's job goes back to the queue a couple of minutes later.
+export const DOWNLOAD_LEASE_MS = 2 * 60 * 1000
+
+// Candidates a job tries before it is marked unavailable.
+export const MAX_DOWNLOAD_ATTEMPTS = 3
+
+// Longest downloader error message kept on a job.
+export const MAX_DOWNLOAD_ERROR_LENGTH = 1000

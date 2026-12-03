@@ -10,14 +10,14 @@ import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import type { RequestOriginValue } from '#/data/cinema/request/types.js'
 import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
 import type { DbOrTx } from '#/db/index.js'
-import {
-  createTmdbClient,
-  type TmdbClient,
-  type TmdbEpisodeDetails,
-  type TmdbSeriesDetails,
+import type {
+  TmdbClient,
+  TmdbEpisodeDetails,
+  TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
 import { withCatalogErrors } from '#/routers/cinema/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
+import { resolveTmdb } from '#/services/cinema-library/index.js'
 
 import { titleInLibraryError, type RequestTargetValue } from './convert.js'
 
@@ -69,10 +69,6 @@ export async function inLibraryKeys(
     }),
   )
   return keys
-}
-
-export function resolveTmdb(ctx: ModuleContext): TmdbClient {
-  return ctx.tmdb ?? createTmdbClient({ apiKey: ctx.config.tmdbApiKey })
 }
 
 function notFound(what: string): ConnectError {

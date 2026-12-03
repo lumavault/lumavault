@@ -45,3 +45,9 @@ export interface StoredServerObject {
   mimeType: string
   filename: string
 }
+
+export interface ServerObjectClaim {
+  app: IamApp
+  objectId: string
+  bytes: bigint
+}

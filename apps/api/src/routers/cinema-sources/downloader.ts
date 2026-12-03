@@ -1,0 +1,328 @@
+import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { signUploadTicket } from '#/auth/tickets.js'
+import {
+  getDownloadJobById,
+  getLeasedDownloadJobForUpdate,
+} from '#/data/cinema/download-job/get-download-job-by-id.js'
+import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import type { DownloadJobLease } from '#/data/cinema/download-job/types.js'
+import {
+  claimNextDownloadJob,
+  updateLeasedDownloadJob,
+} from '#/data/cinema/download-job/update-download-job.js'
+import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
+import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
+import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
+import { requireSuperAdmin } from '#/guards.js'
+import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
+import { detectMediaContainer } from '#/lib/media-container.js'
+import type { StoredObject } from '#/lib/storage-gateway.js'
+import {
+  nonNegativeBigintSchema,
+  parseInput,
+  requiredObjectIdSchema,
+  requiredUuidSchema,
+} from '#/lib/validation.js'
+import { unsupportedMediaFormatError } from '#/routers/cinema/convert.js'
+import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import {
+  fetchCatalogTarget,
+  resolveTmdb,
+  upsertCatalogTarget,
+} from '#/services/cinema-library/index.js'
+import {
+  APP_NAMESPACE,
+  claimServerObject,
+  deleteUnclaimedObject,
+} from '#/services/quotas/index.js'
+import { z } from 'zod'
+
+import {
+  DOWNLOAD_LEASE_MS,
+  MAX_DOWNLOAD_ATTEMPTS,
+  MAX_DOWNLOAD_ERROR_LENGTH,
+} from './constants.js'
+import {
+  downloadTaskToWire,
+  nextCandidate,
+  staleLeaseError,
+} from './convert.js'
+
+const leaseSchema = z.object({
+  jobId: requiredUuidSchema('job_id'),
+  leaseToken: requiredUuidSchema('lease_token'),
+})
+const objectIdSchema = requiredObjectIdSchema('object_id')
+const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
+  error: 'size_bytes must be positive',
+})
+
+function leaseFrom(req: {
+  jobId: string
+  leaseToken: string
+}): DownloadJobLease {
+  return parseInput(leaseSchema, {
+    jobId: req.jobId,
+    leaseToken: req.leaseToken,
+  })
+}
+
+function leaseExpiry(): Date {
+  return new Date(Date.now() + DOWNLOAD_LEASE_MS)
+}
+
+/** The committed object and its container, or an error that tells the downloader to fail it. */
+async function inspectObject(
+  ctx: ModuleContext,
+  objectId: string,
+): Promise<{ stored: StoredObject; container: 'mp4' | 'mov' }> {
+  const [stored, head] = await Promise.all([
+    ctx.gateway.stat(objectId),
+    ctx.gateway.readHead(objectId, MEDIA_CONTAINER_HEAD_BYTES),
+  ])
+  if (!stored || !head) {
+    throw new ConnectError(
+      'object not found on the Storage Gateway',
+      Code.NotFound,
+    )
+  }
+  if (stored.namespace !== APP_NAMESPACE.cinema) {
+    throw new ConnectError(
+      "object is in another app's namespace",
+      Code.InvalidArgument,
+    )
+  }
+  const detected = detectMediaContainer(head)
+  if (!detected.ok) {
+    throw unsupportedMediaFormatError(detected.detectedFormat)
+  }
+  return { stored, container: detected.container }
+}
+
+/**
+ * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
+ * in one transaction. Returns duplicate when the title already had a file, which the job then
+ * points at instead.
+ */
+async function finishJob(
+  ctx: ModuleContext,
+  lease: DownloadJobLease,
+  objectId: string,
+): Promise<{ mediaFileId: string; duplicate: boolean }> {
+  const job = await getDownloadJobById(ctx.db, lease.jobId)
+  if (!job) {
+    throw new ConnectError('no such download job', Code.NotFound)
+  }
+  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
+    throw staleLeaseError()
+  }
+  const { stored, container } = await inspectObject(ctx, objectId)
+  const fetched = await fetchCatalogTarget(
+    resolveTmdb(ctx),
+    downloadJobTarget(job),
+  )
+
+  return ctx.db.transaction(async (tx) => {
+    if (!(await getLeasedDownloadJobForUpdate(tx, lease))) {
+      throw staleLeaseError()
+    }
+    const target = await upsertCatalogTarget(tx, fetched)
+    const existing = await getOriginalMediaFileByTarget(
+      tx,
+      target.kind === 'movie'
+        ? { kind: 'movie', id: target.movieId }
+        : { kind: 'episode', id: target.episodeId },
+    )
+    if (existing.status === 'ok') {
+      const mediaFileId = existing.source.file.id
+      await updateLeasedDownloadJob(tx, lease, {
+        status: 'ready',
+        mediaFileId,
+        error: null,
+      })
+      return { mediaFileId, duplicate: true }
+    }
+
+    await claimServerObject(tx, {
+      app: 'cinema',
+      objectId,
+      bytes: stored.sizeBytes,
+    })
+    const file = await createMediaFile(tx, {
+      objectId,
+      filename: stored.filename,
+      container,
+    })
+    const linked = await linkMediaFileToTarget(tx, {
+      mediaFileId: file.id,
+      target,
+      replaceExisting: false,
+    })
+    if (linked.status !== 'linked') {
+      // Someone added a file for the title after the check above; roll back and let it retry.
+      throw new ConnectError(
+        'the title changed while finishing, try again',
+        Code.Aborted,
+      )
+    }
+    await updateLeasedDownloadJob(tx, lease, {
+      status: 'ready',
+      mediaFileId: file.id,
+      error: null,
+    })
+    return { mediaFileId: file.id, duplicate: false }
+  })
+}
+
+export const module: ApiModule = {
+  name: 'cinema-sources-downloader',
+  rpc(router, ctx) {
+    router.rpc(
+      CinemaSourcesService.method.claimDownloadJob,
+      async (_req, call) => {
+        await requireSuperAdmin(call, ctx)
+        // A claimed job with no candidate left cannot run, so it ends unavailable and the
+        // next one is tried. Each pass takes a job off the queue, so this always ends.
+        for (;;) {
+          const row = await claimNextDownloadJob(ctx.db, leaseExpiry())
+          if (!row) {
+            return {}
+          }
+          const candidate = nextCandidate(row)
+          if (candidate) {
+            return { task: downloadTaskToWire(row, candidate) }
+          }
+          await updateLeasedDownloadJob(
+            ctx.db,
+            { jobId: row.id, leaseToken: row.leaseToken! },
+            { status: 'unavailable', error: 'no candidates left to try' },
+          )
+        }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.reportDownloadProgress,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const downloadedBytes = parseInput(
+          nonNegativeBigintSchema,
+          req.downloadedBytes,
+          'downloaded_bytes is out of range',
+        )
+        const totalBytes =
+          req.totalBytes === undefined
+            ? undefined
+            : parseInput(
+                nonNegativeBigintSchema,
+                req.totalBytes,
+                'total_bytes is out of range',
+              )
+        const row = await updateLeasedDownloadJob(ctx.db, lease, {
+          downloadedBytes,
+          ...(totalBytes === undefined ? {} : { totalBytes }),
+          leaseExpiresAt: leaseExpiry(),
+        })
+        if (!row) {
+          return { cancelled: true }
+        }
+        return {
+          leaseExpiresAt: timestampFromDate(row.leaseExpiresAt!),
+          cancelled: false,
+        }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.prepareDownloadUpload,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const sizeBytes = parseInput(positiveSizeSchema, req.sizeBytes)
+        const row = await updateLeasedDownloadJob(ctx.db, lease, {
+          leaseExpiresAt: leaseExpiry(),
+        })
+        if (!row) {
+          throw staleLeaseError()
+        }
+        const { ticket } = signUploadTicket(ctx.config.ticketSecret, {
+          namespace: APP_NAMESPACE.cinema,
+          maxSizeBytes: sizeBytes,
+        })
+        return { uploadTicket: ticket }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.finishDownloadJob,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const objectId = parseInput(objectIdSchema, req.objectId)
+
+        // A retry after a lost reply gets the same answer.
+        const done = await getDownloadJobById(ctx.db, lease.jobId)
+        if (
+          done?.status === 'ready' &&
+          done.leaseToken === lease.leaseToken &&
+          done.mediaFileId
+        ) {
+          return { mediaFileId: done.mediaFileId }
+        }
+
+        try {
+          const outcome = await finishJob(ctx, lease, objectId)
+          if (outcome.duplicate) {
+            await deleteUnclaimedObject(ctx, objectId)
+          }
+          return { mediaFileId: outcome.mediaFileId }
+        } catch (err) {
+          // The downloader drops a job it could not finish, so remove its upload rather than
+          // leave an object no one will claim.
+          await deleteUnclaimedObject(ctx, objectId).catch(() => {})
+          throw err
+        }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.failDownloadJob,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const error =
+          req.error.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) ||
+          'download failed'
+
+        const next = await ctx.db.transaction(async (tx) => {
+          const job = await getLeasedDownloadJobForUpdate(tx, lease)
+          if (!job) {
+            throw staleLeaseError()
+          }
+          const attempts = job.attempts + 1
+          const candidate = job.candidates?.[attempts]
+          if (attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
+            await updateLeasedDownloadJob(tx, lease, {
+              status: 'unavailable',
+              attempts,
+              error,
+            })
+            return null
+          }
+          const row = await updateLeasedDownloadJob(tx, lease, {
+            attempts,
+            error,
+            downloadedBytes: 0n,
+            totalBytes: null,
+            leaseExpiresAt: leaseExpiry(),
+          })
+          return downloadTaskToWire(row!, candidate)
+        })
+        return next ? { next } : {}
+      },
+    )
+  },
+}

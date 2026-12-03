@@ -12,14 +12,15 @@ import { createOrRaiseRequest } from '#/data/cinema/request/create-request.js'
 import { getJobIdsWithViewerRequests } from '#/data/cinema/request/get-request.js'
 import type { DbOrTx } from '#/db/index.js'
 import { parseInput, positiveIntSchema } from '#/lib/validation.js'
+import { createCatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   catalogSeasonToWire,
   catalogSeriesToWire,
   requireCinemaAccess,
   withCatalogErrors,
 } from '#/routers/cinema/convert.js'
-import { createCatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import type { ApiModule } from '#/server/modules.js'
+import { resolveTmdb } from '#/services/cinema-library/index.js'
 
 import {
   downloadTargetToWire,
@@ -30,7 +31,6 @@ import {
 import {
   inLibraryKeys,
   planRequest,
-  resolveTmdb,
   targetKey,
   type PlannedRequest,
 } from './request-plan.js'

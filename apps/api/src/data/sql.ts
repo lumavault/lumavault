@@ -80,3 +80,23 @@ export function keysetAfterTz(
 ): SQL {
   return sql`(${createdAtMs(timestamp)}, ${id}) > (${cursor.createdAt.toISOString()}::timestamptz, ${uuid(cursor.id)})`
 }
+
+/** Orders rows newest first by creation time, then ID descending. */
+export function keysetOrderDesc(
+  createdAt: AnyPgColumn,
+  id: AnyPgColumn,
+): SQL[] {
+  return [sql`${createdAtMs(createdAt)} desc`, sql`${id} desc`]
+}
+
+/**
+ * Rows that sort after the cursor in keysetOrderDesc. For timestamptz columns paired with a
+ * uuid ID column.
+ */
+export function keysetBeforeTz(
+  timestamp: AnyPgColumn,
+  id: AnyPgColumn,
+  cursor: PageCursor,
+): SQL {
+  return sql`(${createdAtMs(timestamp)}, ${id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${uuid(cursor.id)})`
+}
