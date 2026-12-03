@@ -1,10 +1,12 @@
 import * as React from 'react'
+import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
   type GetPlaybackResponse,
   type PlayableRef,
+  type PlaybackSource,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
@@ -12,7 +14,12 @@ import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
-import { Player, type ProgressReport, type RefreshedPlayback } from './player'
+import {
+  Player,
+  type PlayerSource,
+  type ProgressReport,
+  type RefreshedPlayback,
+} from './player'
 import type { NowPlaying } from './player-controls'
 import { PlayerMessage } from './player-message'
 
@@ -38,6 +45,15 @@ function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
   return {
     title: series.title,
     detail: `${episodeCode(episode.seasonNumber, episode.episodeNumber)} ${episode.title}`,
+  }
+}
+
+// Library files always play as files with byte ranges.
+function toPlayerSource(source: PlaybackSource): PlayerSource {
+  return {
+    url: source.url,
+    expiresAt: source.expiresAt ? timestampDate(source.expiresAt) : undefined,
+    format: 'file',
   }
 }
 
@@ -93,12 +109,12 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     if (result.isError || !data || !fresh) {
       throw result.error ?? new Error('no playback source')
     }
-    return { source: fresh, subtitles: data.subtitles }
+    return { source: toPlayerSource(fresh), subtitles: data.subtitles }
   }
 
   return (
     <Player
-      initialSource={source}
+      initialSource={toPlayerSource(source)}
       initialSubtitles={playback.data.subtitles}
       resumePositionMs={playback.data.resumePositionMs}
       onReportProgress={(report: ProgressReport) =>
