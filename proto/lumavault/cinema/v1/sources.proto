@@ -57,6 +57,12 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Returns whether a Play now title can be watched yet and, once it can, a signed relay
+  // link. Fails with NOT_FOUND when the viewer has no active Play now job for the title.
+  rpc GetRelayPlayback(GetRelayPlaybackRequest) returns (GetRelayPlaybackResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Download jobs. Restricted to Super-Admins.
 
   // Lists download jobs, newest first.
@@ -71,13 +77,20 @@ service CinemaSourcesService {
   // Downloader. Accepts any Super-Admin session or API key. Every call after a claim names
   // the job and its lease token; a stale token means the downloader must stop that job.
 
-  // Claims the highest-priority queued job with a lease and returns the candidate to try.
-  // Returns no task when the queue is empty.
+  // Claims the highest-priority queued job with a lease and returns the candidate to try, or
+  // for a Play now job the candidates to race. Returns no task when the queue is empty.
   rpc ClaimDownloadJob(ClaimDownloadJobRequest) returns (ClaimDownloadJobResponse);
+
+  // Reports which raced candidate was fastest. The others do not count as failed attempts.
+  rpc ReportRaceWinner(ReportRaceWinnerRequest) returns (ReportRaceWinnerResponse);
 
   // Records progress and renews the lease. The reply says when the job was cancelled or the
   // lease lost, so the downloader stops and deletes its temp files.
   rpc ReportDownloadProgress(ReportDownloadProgressRequest) returns (ReportDownloadProgressResponse);
+
+  // Marks a Play now job as ready to serve from the relay, once the start of its file is on
+  // disk, and says whether the relay serves it as a file or as HLS.
+  rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
   // Returns a Gateway upload ticket for the job's finished file. The stored file records no
   // uploader.
@@ -207,6 +220,15 @@ enum RequestStatus {
   REQUEST_STATUS_UNAVAILABLE = 5;
 }
 
+// How soon a viewer wants a title. Unspecified is treated as When ready.
+enum RequestMode {
+  REQUEST_MODE_UNSPECIFIED = 0;
+  // Download, convert, and store before the viewer can watch.
+  REQUEST_MODE_WHEN_READY = 1;
+  // Play now: watch from the relay while the title downloads. Movies and single episodes only.
+  REQUEST_MODE_ASAP = 2;
+}
+
 enum RequestPriority {
   REQUEST_PRIORITY_UNSPECIFIED = 0;
   REQUEST_PRIORITY_HIGH = 1;
@@ -230,6 +252,7 @@ message TitleRequestStatus {
 
 message RequestTitleRequest {
   RequestTarget target = 1;
+  RequestMode mode = 2;
 }
 
 message RequestTitleResponse {
@@ -243,6 +266,47 @@ message GetRequestStatusesRequest {
 
 message GetRequestStatusesResponse {
   repeated TitleRequestStatus titles = 1;
+}
+
+// What a viewer sees about a Play now title. Never names the source.
+enum RelayPlaybackState {
+  RELAY_PLAYBACK_STATE_UNSPECIFIED = 0;
+  // Not ready to watch yet.
+  RELAY_PLAYBACK_STATE_PREPARING = 1;
+  // Ready earlier but waiting on data that has not arrived.
+  RELAY_PLAYBACK_STATE_STILL_PREPARING = 2;
+  // A relay link is available.
+  RELAY_PLAYBACK_STATE_READY = 3;
+}
+
+// How the relay serves a file.
+enum RelayStreamFormat {
+  RELAY_STREAM_FORMAT_UNSPECIFIED = 0;
+  // The file itself, with HTTP byte ranges.
+  RELAY_STREAM_FORMAT_FILE = 1;
+  // An HLS playlist of short segments, for files the browser cannot play as they are.
+  RELAY_STREAM_FORMAT_HLS = 2;
+}
+
+// A signed relay link for one viewer and one job.
+message RelayStream {
+  // Carries its token in the query string, so a video element can use it as is.
+  string url = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  RelayStreamFormat format = 3;
+}
+
+message GetRelayPlaybackRequest {
+  SourceTarget target = 1;
+}
+
+message GetRelayPlaybackResponse {
+  RelayPlaybackState state = 1;
+  // Set only when the state is ready.
+  RelayStream stream = 2;
+  // Library movie or episode, set once the job is serving. Watch progress goes through
+  // CinemaService.ReportProgress with this target.
+  PlayableRef library_target = 3;
 }
 
 message ListCatalogSeasonsRequest {
@@ -324,6 +388,28 @@ message DownloadTask {
   DownloadLocation location = 5;
   // Size the source reported, unset when it did not say.
   optional uint64 size_bytes = 6;
+  // Set for Play now jobs: race these candidates, keep the fastest, and report it with
+  // ReportRaceWinner. Location and size are unset when this is set.
+  repeated RaceCandidate race = 7;
+}
+
+// One candidate in a Play now race.
+message RaceCandidate {
+  // Position in the job's ranked candidates.
+  uint32 candidate_index = 1;
+  DownloadLocation location = 2;
+  // Size the source reported, unset when it did not say.
+  optional uint64 size_bytes = 3;
+}
+
+message ReportRaceWinnerRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  uint32 candidate_index = 3;
+}
+
+message ReportRaceWinnerResponse {
+  google.protobuf.Timestamp lease_expires_at = 1;
 }
 
 message ClaimDownloadJobRequest {}
@@ -338,6 +424,9 @@ message ReportDownloadProgressRequest {
   string lease_token = 2;
   uint64 downloaded_bytes = 3;
   optional uint64 total_bytes = 4;
+  // True while the relay's player has waited 10 seconds for data that has not arrived, or
+  // the torrent has no peers.
+  bool stalled = 5;
 }
 
 message ReportDownloadProgressResponse {
@@ -345,6 +434,14 @@ message ReportDownloadProgressResponse {
   // True when the job was cancelled or its lease lost; the downloader must stop.
   bool cancelled = 2;
 }
+
+message StartServingDownloadRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  RelayStreamFormat format = 3;
+}
+
+message StartServingDownloadResponse {}
 
 message PrepareDownloadUploadRequest {
   string job_id = 1;
