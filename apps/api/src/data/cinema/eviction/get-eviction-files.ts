@@ -36,10 +36,13 @@ interface TitleActivity {
 const NO_ACTIVITY: TitleActivity = { count: 0, lastAt: null }
 
 /**
- * Every stored Cinema video with the facts eviction ranking reads. Files whose video object
- * is already released, such as one mid-delete, are left out.
+ * Every stored Cinema video with the facts eviction ranking reads, or only the named file.
+ * Files whose video object is already released, such as one mid-delete, are left out.
  */
-export async function getEvictionFiles(db: DbOrTx): Promise<EvictionFile[]> {
+export async function getEvictionFiles(
+  db: DbOrTx,
+  mediaFileId?: string,
+): Promise<EvictionFile[]> {
   const fileRows = await db
     .select({
       file: {
@@ -47,16 +50,17 @@ export async function getEvictionFiles(db: DbOrTx): Promise<EvictionFile[]> {
         objectId: cinemaMediaFiles.objectId,
         movieId: cinemaMediaFiles.movieId,
         episodeId: cinemaMediaFiles.episodeId,
+        filename: cinemaMediaFiles.filename,
         addedAt: cinemaMediaFiles.addedAt,
       },
       videoBytes: iamObjectClaims.bytes,
-      movie: { tmdbId: cinemaMovies.tmdbId },
+      movie: { tmdbId: cinemaMovies.tmdbId, title: cinemaMovies.title },
       episode: {
         seriesId: cinemaEpisodes.seriesId,
         seasonNumber: cinemaEpisodes.seasonNumber,
         episodeNumber: cinemaEpisodes.episodeNumber,
       },
-      series: { tmdbId: cinemaSeries.tmdbId },
+      series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
     })
     .from(cinemaMediaFiles)
     .innerJoin(
@@ -66,6 +70,7 @@ export async function getEvictionFiles(db: DbOrTx): Promise<EvictionFile[]> {
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, cinemaMediaFiles.movieId))
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, cinemaMediaFiles.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .where(mediaFileId ? eq(cinemaMediaFiles.id, mediaFileId) : undefined)
   if (fileRows.length === 0) {
     return []
   }
@@ -222,6 +227,7 @@ export async function getEvictionFiles(db: DbOrTx): Promise<EvictionFile[]> {
       const previousId = previousEpisodeId.get(file.episodeId)
       evictionEpisode = {
         ...episode,
+        seriesTitle: series?.title ?? '',
         lowestRegularSeasonNumber:
           lowestRegularSeason.get(episode.seriesId) ?? null,
         previousEpisodeLastFinishedAt: previousId
@@ -234,6 +240,8 @@ export async function getEvictionFiles(db: DbOrTx): Promise<EvictionFile[]> {
       objectId: file.objectId,
       movieId: file.movieId,
       episodeId: file.episodeId,
+      filename: file.filename,
+      movieTitle: movie?.title ?? null,
       sizeBytes: videoBytes + (subtitleBytes.get(file.id) ?? 0n),
       addedAt: file.addedAt,
       downloaded: downloadedFileIds.has(file.id),

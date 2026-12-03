@@ -12,6 +12,7 @@ import {
   type DownloadJobSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
+  type EvictionSchema,
   type LibraryStorageSchema,
   type RequestTarget,
   type SourceCandidateSchema,
@@ -27,6 +28,7 @@ import type {
   RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
+import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import {
@@ -375,5 +377,27 @@ export function libraryStorageToWire(
     storedBytes: storage.storedBytes,
     handUploadsInFlightBytes: storage.handUploadsInFlightBytes,
     downloadsInFlightBytes: storage.downloadsInFlightBytes,
+  }
+}
+
+/** An eviction as an Eviction message. The target is unset once the title left the catalog. */
+export function evictionToWire({
+  eviction,
+  movie,
+  episode,
+  series,
+}: EvictionListItem): MessageInitShape<typeof EvictionSchema> {
+  const target: DownloadTarget | null = movie
+    ? { kind: 'movie', tmdbMovieId: movie.tmdbId }
+    : episode && series
+      ? { kind: 'episode', tmdbSeriesId: series.tmdbId, ...episode }
+      : null
+  return {
+    id: eviction.id,
+    target: target ? downloadTargetToWire(target) : undefined,
+    displayTitle: eviction.displayTitle,
+    sizeBytes: eviction.sizeBytes,
+    lastActivityAt: timestampFromDate(eviction.lastActivityAt),
+    evictedAt: timestampFromDate(eviction.evictedAt),
   }
 }

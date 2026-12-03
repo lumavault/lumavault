@@ -1,17 +1,11 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
-import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import {
-  getMediaFileById,
   getMediaFileByObjectId,
   getMediaFilePage,
 } from '#/data/cinema/media-file/get-media-file.js'
-import { lockMediaFileById } from '#/data/cinema/media-file/update-media-file.js'
-import {
-  getSubtitleTrackByObjectId,
-  listSubtitleObjectIdsByMediaFileId,
-} from '#/data/cinema/subtitle/get-subtitle.js'
+import { getSubtitleTrackByObjectId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-reservation.js'
 import { isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
@@ -25,12 +19,12 @@ import {
   uuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
+import { removeMediaFile } from '#/services/cinema-library/index.js'
 import { finishUpload, releaseObject } from '#/services/quotas/index.js'
 
 import {
   mediaFileFilterFromWire,
   mediaFileToWire,
-  releaseObjectsBestEffort,
   unsupportedMediaFormatError,
 } from './convert.js'
 
@@ -153,40 +147,7 @@ export const module: ApiModule = {
       await requireSuperAdmin(call, ctx)
       const mediaFileId = parseInput(mediaFileIdSchema, req.mediaFileId)
 
-      const existing = await getMediaFileById(ctx.db, mediaFileId)
-      if (!existing) {
-        return {}
-      }
-
-      const initialSubtitles = await listSubtitleObjectIdsByMediaFileId(
-        ctx.db,
-        mediaFileId,
-      )
-      const released = new Set<string>()
-      // Release objects before deleting the row so a failed Gateway delete stays retryable.
-      for (const subtitleObjectId of initialSubtitles) {
-        await releaseObject(ctx, subtitleObjectId)
-        released.add(subtitleObjectId)
-      }
-      await releaseObject(ctx, existing.file.objectId)
-
-      // Lock the media file row while deleting so any subtitle added concurrently is caught.
-      const lateSubtitles = await ctx.db.transaction(async (tx) => {
-        const locked = await lockMediaFileById(tx, mediaFileId)
-        if (!locked) {
-          return []
-        }
-        const remaining = await listSubtitleObjectIdsByMediaFileId(
-          tx,
-          mediaFileId,
-        )
-        await deleteMediaFile(tx, mediaFileId)
-        return remaining.filter((id) => !released.has(id))
-      })
-
-      if (lateSubtitles.length > 0) {
-        await releaseObjectsBestEffort(ctx, lateSubtitles)
-      }
+      await removeMediaFile(ctx, mediaFileId)
       return {}
     })
   },

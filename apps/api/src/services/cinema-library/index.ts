@@ -77,6 +77,16 @@ export async function fetchCatalogTarget(
   }
 }
 
+/** How jobs and evictions name an episode, such as Severance S01E02. */
+export function episodeDisplayTitle(
+  seriesTitle: string,
+  seasonNumber: number,
+  episodeNumber: number,
+): string {
+  const pad2 = (n: number) => String(n).padStart(2, '0')
+  return `${seriesTitle} S${pad2(seasonNumber)}E${pad2(episodeNumber)}`
+}
+
 /** Adds or refreshes the fetched movie, or series and episode, and returns its library row. */
 export async function upsertCatalogTarget(
   tx: DbOrTx,
@@ -100,3 +110,5 @@ export async function upsertCatalogTarget(
   })
   return { kind: 'episode', episodeId: episode.id }
 }
+
+export { removeMediaFile } from './remove-media-file.js'
