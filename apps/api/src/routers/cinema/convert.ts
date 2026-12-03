@@ -14,6 +14,7 @@ import {
   NoPlayableSourceErrorSchema,
   PlayableRefSchema,
   UnsupportedMediaFormatErrorSchema,
+  type AudioTrackSchema,
   type CatalogItemSchema,
   type CatalogSearchResultSchema,
   type ContinueWatchingItemSchema,
@@ -33,6 +34,7 @@ import {
   type WatchProgressSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { signReadTicket } from '#/auth/tickets.js'
+import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import type {
   CatalogEpisode,
   ContinueWatchingEpisodeRow,
@@ -366,6 +368,21 @@ export function subtitleTrackToWire(
     url: signed.url,
     expiresAt: timestampFromDate(signed.expiresAt),
     addedAt: timestampFromDate(track.addedAt),
+  }
+}
+
+/** An audio track row as a CinemaService AudioTrack message. */
+export function audioTrackToWire(
+  track: AudioTrackRow,
+): MessageInitShape<typeof AudioTrackSchema> {
+  return {
+    id: track.id,
+    streamIndex: track.streamIndex,
+    language: track.language ?? '',
+    label: track.label,
+    codec: track.codec,
+    channels: track.channels,
+    isDefault: track.isDefault,
   }
 }
 
