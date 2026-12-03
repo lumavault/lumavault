@@ -5,10 +5,13 @@ package relay
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +57,10 @@ type Relay struct {
 	PollInterval time.Duration
 	mu           sync.Mutex
 	jobs         map[string]*job
+
+	// Internal loopback server so ffprobe and ffmpeg read through trackedReader. Guarded by mu.
+	bridgeURL    string
+	bridgeServer *http.Server
 }
 
 // job is one Play now job's files: the one it serves, and those offered while candidates race.
@@ -64,6 +71,10 @@ type job struct {
 	media   Media
 	pending map[string]Media
 	retired bool
+	// probed is the Media instance whose format and hls state were computed.
+	probed Media
+	format Format
+	hls    *hlsState
 	// waits holds when each waiting player read began.
 	waits  map[*int]time.Time
 	delete func() bool
@@ -100,6 +111,7 @@ func (r *Relay) Offer(jobID, key string, m Media) {
 	var old Media
 	if j.key == key {
 		old, j.media = j.media, m
+		j.probed, j.format, j.hls = nil, 0, nil
 	} else {
 		old, j.pending[key] = j.pending[key], m
 	}
@@ -116,6 +128,7 @@ func (r *Relay) Promote(jobID, key string) {
 	j := r.entry(jobID)
 	old := j.media
 	j.key, j.media = key, j.pending[key]
+	j.probed, j.format, j.hls = nil, 0, nil
 	delete(j.pending, key)
 	r.mu.Unlock()
 	if old != nil {
@@ -185,19 +198,78 @@ func (r *Relay) Retire(jobID string) {
 	}
 }
 
-// Close deletes every file the relay holds, for shutdown.
+// Close deletes every file the relay holds and stops its internal bridge, for shutdown.
 func (r *Relay) Close() {
 	r.mu.Lock()
 	jobs := r.jobs
 	r.jobs = map[string]*job{}
+	bridge := r.bridgeServer
+	r.bridgeServer = nil
+	r.bridgeURL = ""
 	r.mu.Unlock()
+	if bridge != nil {
+		bridge.Close()
+	}
 	for _, j := range jobs {
 		j.close()
 	}
 }
 
-// WaitServable waits until the job serves a file whose start is on disk.
-func (r *Relay) WaitServable(ctx context.Context, jobID string) error {
+// localMediaURL returns a loopback HTTP URL for jobID's served file, starting the internal
+// bridge on first use.
+func (r *Relay) localMediaURL(jobID string) (string, error) {
+	r.mu.Lock()
+	if r.bridgeURL != "" {
+		base := r.bridgeURL
+		r.mu.Unlock()
+		return base + "/" + jobID, nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		r.mu.Unlock()
+		return "", fmt.Errorf("start internal relay bridge: %w", err)
+	}
+	srv := &http.Server{
+		Handler:           http.HandlerFunc(r.serveBridge),
+		ReadHeaderTimeout: constants.RelayReadHeaderTimeout,
+	}
+	r.bridgeServer = srv
+	r.bridgeURL = "http://" + ln.Addr().String()
+	base := r.bridgeURL
+	r.mu.Unlock()
+	go srv.Serve(ln)
+	return base + "/" + jobID, nil
+}
+
+// serveBridge serves a job's media to local ffprobe and ffmpeg processes through trackedReader,
+// so probes, keyframe index seeks, and segment generation all fetch bytes player-first.
+func (r *Relay) serveBridge(w http.ResponseWriter, req *http.Request) {
+	jobID := strings.TrimPrefix(req.URL.Path, "/")
+	if jobID == "" || strings.Contains(jobID, "/") {
+		http.NotFound(w, req)
+		return
+	}
+	r.mu.Lock()
+	j := r.jobs[jobID]
+	var m Media
+	if j != nil {
+		m = j.media
+	}
+	r.mu.Unlock()
+	if m == nil {
+		http.NotFound(w, req)
+		return
+	}
+	rd := &trackedReader{r: r, j: j, m: m, rd: m.NewReader(req.Context())}
+	defer rd.rd.Close()
+	w.Header().Set("Content-Type", contentType(m.Name()))
+	http.ServeContent(w, req, "", time.Time{}, rd)
+}
+
+// WaitServable waits until the job serves a file whose start is on disk, probes the real file,
+// and prepares HLS when the browser cannot play it directly. It returns ErrUnsupportedVideo
+// when the video stream needs re-encoding so the worker can fail the candidate.
+func (r *Relay) WaitServable(ctx context.Context, jobID string) (Format, error) {
 	interval := r.PollInterval
 	if interval <= 0 {
 		interval = constants.RelayPollInterval
@@ -205,13 +277,52 @@ func (r *Relay) WaitServable(ctx context.Context, jobID string) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if m := r.served(jobID); m != nil && m.Ready(0, min(constants.RelayServableBytes, m.Size())) {
-			return nil
+		r.mu.Lock()
+		j := r.jobs[jobID]
+		var m Media
+		var probed Media
+		var format Format
+		if j != nil {
+			m, probed, format = j.media, j.probed, j.format
+		}
+		r.mu.Unlock()
+
+		if m != nil && m.Ready(0, min(constants.RelayServableBytes, m.Size())) {
+			if probed == m && format != 0 {
+				return format, nil
+			}
+			localURL, err := r.localMediaURL(jobID)
+			if err != nil {
+				return 0, err
+			}
+			info, err := probeURL(ctx, localURL)
+			if err != nil {
+				return 0, err
+			}
+			decided, err := decideFormat(info)
+			if err != nil {
+				return 0, err
+			}
+			var hls *hlsState
+			if decided == FormatHLS {
+				hls = r.prepareHLS(ctx, j, m, info, localURL)
+			}
+			r.mu.Lock()
+			same := r.jobs[jobID] == j && j.media == m
+			if same {
+				j.probed = m
+				j.format = decided
+				j.hls = hls
+			}
+			r.mu.Unlock()
+			if same {
+				return decided, nil
+			}
 		}
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			return context.Cause(ctx)
+			return 0, context.Cause(ctx)
 		}
 	}
 }
@@ -234,16 +345,6 @@ func (r *Relay) Stalled(jobID string) bool {
 	}
 	r.mu.Unlock()
 	return m != nil && (waitedTooLong || m.Starved())
-}
-
-// served returns the job's served file, nil when it has none.
-func (r *Relay) served(jobID string) Media {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if j := r.jobs[jobID]; j != nil {
-		return j.media
-	}
-	return nil
 }
 
 // beginWait records a player read waiting on missing bytes. The first one pauses other
@@ -283,14 +384,16 @@ func (j *job) close() {
 }
 
 // ServeHTTP answers GET /v1/jobs/<job id>/stream?token=... with the job's file and its byte
-// ranges. Anything without a valid token for the job in its path gets 403.
+// ranges, and /v1/jobs/<job id>/{index.m3u8,init.mp4,seg-<n>.m4s}?token=... for HLS jobs.
+// Anything without a valid token for the job in its path gets 403.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	jobID, name, ok := splitPath(req.URL.Path)
 	if !ok {
 		forbidden(w)
 		return
 	}
-	c, err := r.verify.verify(req.URL.Query().Get(constants.RelayTokenParam))
+	rawToken := req.URL.Query().Get(constants.RelayTokenParam)
+	c, err := r.verify.verify(rawToken)
 	if err != nil || c.Job != jobID {
 		forbidden(w)
 		return
@@ -300,40 +403,102 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
-	if name == constants.RelayHLSName {
-		// shortcut: HLS arrives with LUM-214.
-		http.Error(w, constants.RelayHLSNotReady, http.StatusNotFound)
-		return
-	}
+	w.Header().Set("Access-Control-Allow-Origin", constants.RelayCORSAllowOrigin)
+
 	r.mu.Lock()
 	j := r.jobs[jobID]
 	var m Media
+	var hls *hlsState
 	if j != nil {
 		m = j.media
+		hls = j.hls
 	}
 	r.mu.Unlock()
 	if m == nil {
 		http.NotFound(w, req)
 		return
 	}
-	rd := &trackedReader{r: r, j: j, m: m, rd: m.NewReader(req.Context())}
-	defer rd.rd.Close()
-	w.Header().Set("Content-Type", contentType(m.Name()))
-	// An empty name and a set Content-Type keep ServeContent from reading the start to sniff it.
-	http.ServeContent(w, req, "", time.Time{}, rd)
+	if name == constants.RelayStreamName {
+		rd := &trackedReader{r: r, j: j, m: m, rd: m.NewReader(req.Context())}
+		defer rd.rd.Close()
+		w.Header().Set("Content-Type", contentType(m.Name()))
+		// An empty name and a set Content-Type keep ServeContent from reading the start to sniff it.
+		http.ServeContent(w, req, "", time.Time{}, rd)
+		return
+	}
+	if hls == nil {
+		http.NotFound(w, req)
+		return
+	}
+	r.serveHLS(w, req, m, hls, name, rawToken)
 }
 
-// splitPath reads /v1/jobs/<job id>/<name>, where name is the stream or the HLS playlist.
+func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls *hlsState, name, rawToken string) {
+	switch name {
+	case constants.RelayHLSName:
+		body := hls.renderPlaylist(m, rawToken)
+		w.Header().Set("Content-Type", constants.RelayHLSPlaylistContentType)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		if req.Method != http.MethodHead {
+			_, _ = io.WriteString(w, body)
+		}
+		return
+	case constants.RelayHLSInitName:
+		data, err := hls.getInit(req.Context(), m)
+		if err != nil {
+			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", constants.RelayHLSInitContentType)
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		if req.Method != http.MethodHead {
+			_, _ = w.Write(data)
+		}
+		return
+	}
+	segIdx, ok := parseSegmentIndex(name)
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	data, found, err := hls.getSegment(req.Context(), m, segIdx)
+	if !found {
+		http.NotFound(w, req)
+		return
+	}
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", constants.RelayHLSSegmentContentType)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if req.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+// splitPath reads /v1/jobs/<job id>/<name>, where name is stream, index.m3u8, init.mp4, or
+// seg-<n>.m4s.
 func splitPath(path string) (jobID, name string, ok bool) {
 	rest, ok := strings.CutPrefix(path, constants.RelayJobsPrefix)
 	if !ok {
 		return "", "", false
 	}
 	jobID, name, ok = strings.Cut(rest, "/")
-	if !ok || jobID == "" || (name != constants.RelayStreamName && name != constants.RelayHLSName) {
+	if !ok || jobID == "" {
 		return "", "", false
 	}
-	return jobID, name, true
+	switch name {
+	case constants.RelayStreamName, constants.RelayHLSName, constants.RelayHLSInitName:
+		return jobID, name, true
+	}
+	if _, validSeg := parseSegmentIndex(name); validSeg {
+		return jobID, name, true
+	}
+	return "", "", false
 }
 
 func forbidden(w http.ResponseWriter) {
