@@ -71,7 +71,11 @@ export type AddonReleaseType =
   | 'web'
   | 'hdtv'
   | 'dvd'
-export type AddonVideoCodec = 'av1' | 'hevc' | 'h264'
+export type AddonVideoCodec = 'av1' | 'hevc' | 'h264' | 'xvid' | 'divx'
+export type AddonAudioCodec =
+  'aac' | 'ac3' | 'eac3' | 'dts' | 'truehd' | 'flac' | 'opus' | 'mp3'
+/** File format, from the file extension. */
+export type AddonContainer = 'mp4' | 'mkv' | 'webm' | 'avi' | 'ts'
 export type AddonHdr = 'dolby_vision' | 'hdr10plus' | 'hdr10' | 'hdr'
 
 /** One place a title can be fetched from. Server-side only: viewers never see these. */
@@ -93,15 +97,25 @@ export interface AddonCandidate {
   /** Whether the stream names the requested title. False for another film in a pack. */
   titleMatch: boolean
   videoCodec: AddonVideoCodec | null
+  audioCodec: AddonAudioCodec | null
+  container: AddonContainer | null
   hdr: AddonHdr | null
   sizeBytes: number | null
   seeders: number | null
 }
 
-/** What the picker knows about the requested title. */
+/** When ready waits for the best copy. ASAP (Play now) streams while it downloads. */
+export type AddonPickMode = 'when_ready' | 'asap'
+
+/** What the picker knows about the request and the requested title. */
 export interface CandidateContext {
+  mode: AddonPickMode
   /** The title's original language as an ISO 639-1 code, or null when unknown. */
   originalLanguage: string | null
+  /** Release year from TMDB, or null when unknown. Older films get a lower ASAP floor. */
+  releaseYear: number | null
+  /** Runtime in minutes from TMDB, or null when unknown. Sizes are judged per hour of it. */
+  runtimeMinutes: number | null
 }
 
 /** Resolves a hostname to every address it points at. Tests swap this to fake DNS. */

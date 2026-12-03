@@ -13,6 +13,8 @@ import {
   isPreRelease,
   isUpscaled,
   matchesTitle,
+  parseAudioCodec,
+  parseContainer,
   parseHdr,
   parseLanguages,
   parseReleaseType,
@@ -134,6 +136,8 @@ function toCandidate(
     // The filename names the exact file, so it beats a pack name in the stream title.
     titleMatch: matchesTitle(filename ? [filename] : body.split('\n'), title),
     videoCodec: parseVideoCodec(text),
+    audioCodec: parseAudioCodec(text),
+    container: parseContainer(label, filename),
     hdr: parseHdr(text),
     sizeBytes:
       typeof hintedSize === 'number' && hintedSize > 0
