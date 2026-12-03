@@ -168,7 +168,7 @@ export class LumaVaultClient {
 
   /**
    * Runs one chunk garbage-collection pass on the gateway and returns how many files were
-   * removed. Needs the service key and only succeeds when gateway dev tools are enabled.
+   * removed. Needs the service key.
    */
   async runGarbageCollection(
     options: RunGarbageCollectionOptions = {},

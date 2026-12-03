@@ -438,15 +438,8 @@ describe('users', () => {
   })
 })
 
-describe('dev-only workers', () => {
-  it('rejects ListWorkers and RunWorker when dev tools are disabled', async () => {
-    const admin = iamClient(app, adminHeaders)
-    expect(await codeOf(admin.listWorkers({}))).toBe(Code.FailedPrecondition)
-    expect(
-      await codeOf(admin.runWorker({ workerId: STORAGE_GC_WORKER_ID })),
-    ).toBe(Code.FailedPrecondition)
-
-    // Non-admins still get PermissionDenied before the dev-tools check.
+describe('workers', () => {
+  it('rejects ListWorkers and RunWorker for non-admins', async () => {
     const regular = iamClient(app, owner.headers)
     expect(await codeOf(regular.listWorkers({}))).toBe(Code.PermissionDenied)
     expect(
@@ -454,12 +447,11 @@ describe('dev-only workers', () => {
     ).toBe(Code.PermissionDenied)
   })
 
-  it('lists all registered workers and runs them on demand when dev tools are enabled', async () => {
+  it('lists all registered workers and runs them on demand', async () => {
     const gcCalls: Array<{ gracePeriodMs?: number } | undefined> = []
     const modules = await loadModules()
     const devCtx = createTestContext(database, {
       email,
-      env: { LUMAVAULT_DEV_TOOLS: 'true' },
       workers: createWorkerRegistry(workerDefinitions(modules)),
       gateway: {
         ...ctx.gateway,

@@ -59,13 +59,13 @@ service IamService {
   }
 
   // Lists registered background workers and their latest in-memory run status.
-  // Super-Admin only; available only when dev tools are enabled.
+  // Super-Admin only.
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
   // Runs one registered background worker on demand and returns its run result.
-  // Super-Admin only; available only when dev tools are enabled.
+  // Super-Admin only.
   rpc RunWorker(RunWorkerRequest) returns (RunWorkerResponse);
 
   // Creates a long-lived API key for background tools, owned by the caller. The key is
