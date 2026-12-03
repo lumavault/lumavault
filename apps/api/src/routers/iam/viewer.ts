@@ -7,7 +7,7 @@ import {
   getHouseholdById,
   getHouseholdByUserId,
 } from '#/data/iam/household/get-household.js'
-import { requireSignedIn } from '#/guards.js'
+import { requireSession, requireSignedIn } from '#/guards.js'
 import type { ApiModule } from '#/server/modules.js'
 import { requestKey } from '#/server/request.js'
 import { APIError } from 'better-auth/api'
@@ -53,7 +53,7 @@ export const module: ApiModule = {
     })
 
     router.rpc(IamService.method.setPassword, async (req, call) => {
-      await requireSignedIn(call, ctx)
+      await requireSession(call, ctx)
       const headers = call.values.get(requestKey)?.headers ?? call.requestHeader
       try {
         await ctx.auth.api.setPassword({
