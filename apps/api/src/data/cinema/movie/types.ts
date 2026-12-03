@@ -16,8 +16,8 @@ export interface UpsertMovieInput {
   backdropPath: string | null
 }
 
-/** A movie that has at least one playable media file, with active art and the caller's progress. */
-export interface PlayableMovie {
+/** A catalog movie with active art and the caller's progress. addedAt is null when it has no media file. */
+export interface CatalogMovie {
   id: string
   tmdbId: number
   title: string
@@ -27,14 +27,21 @@ export interface PlayableMovie {
   posterObjectId: string | null
   backdropObjectId: string | null
   createdAt: Date
-  addedAt: Date
+  addedAt: Date | null
   progress: WatchProgressRow | null
 }
 
-/** A caller's in-progress playable movie for the Continue Watching row. */
+/** A movie that has at least one playable media file. */
+export interface PlayableMovie extends CatalogMovie {
+  addedAt: Date
+}
+
+/** A caller's in-progress movie for the Continue Watching row, kept even after its file is removed. */
 export interface ContinueWatchingMovie {
-  movie: PlayableMovie
+  movie: CatalogMovie
   progress: WatchProgressRow
+  /** False when the movie has no media file left to play. */
+  available: boolean
 }
 
 /** A movie row whose stored poster or backdrop needs copying, replacing, or clearing. */
