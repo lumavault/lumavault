@@ -1,3 +1,5 @@
+import type { DbOrTx } from '#/db/index.js'
+
 import type { IamApp } from './constants.js'
 
 /**
@@ -7,4 +9,9 @@ import type { IamApp } from './constants.js'
  */
 export interface AppDataHooks {
   app: IamApp
+  /**
+   * Bytes the app is bringing into its shared library outside upload reservations, such as
+   * downloads with no stored file yet. Counted toward the shared library cap.
+   */
+  sharedLibraryInFlightBytes?(db: DbOrTx): Promise<bigint>
 }

@@ -10,6 +10,7 @@ import {
   SourceTransport,
   type DownloadJobSchema,
   type DownloadTaskSchema,
+  type LibraryStorageSchema,
   type RequestTarget,
   type SourceCandidateSchema,
   type SourceSchema,
@@ -40,6 +41,7 @@ import {
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
+import type { LibraryStorage } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
 // A link the add-on refuses or cannot serve needs fixing; a slow or down add-on may recover.
@@ -306,4 +308,16 @@ export function staleLeaseError(): ConnectError {
     'job was cancelled or its lease was lost',
     Code.FailedPrecondition,
   )
+}
+
+/** The shared Cinema library's cap and usage as a LibraryStorage message. */
+export function libraryStorageToWire(
+  storage: LibraryStorage,
+): MessageInitShape<typeof LibraryStorageSchema> {
+  return {
+    capBytes: storage.capBytes ?? undefined,
+    storedBytes: storage.storedBytes,
+    handUploadsInFlightBytes: storage.handUploadsInFlightBytes,
+    downloadsInFlightBytes: storage.downloadsInFlightBytes,
+  }
 }
