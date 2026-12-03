@@ -312,7 +312,8 @@ message PlaybackSource {
   // Storage Gateway stream URL supporting HTTP 206 byte-range requests, with a short-lived
   // read ticket minted by CinemaService embedded in the token query parameter.
   string url = 1;
-  // MIME type of the stream, for example "video/mp4" or "video/quicktime".
+  // MIME type of the stream, for example "video/mp4", "video/quicktime", or
+  // "application/vnd.apple.mpegurl" for HLS playlists.
   string mime_type = 2;
   google.protobuf.Timestamp expires_at = 3;
 }
@@ -331,6 +332,18 @@ message SubtitleTrack {
   string url = 6;
   google.protobuf.Timestamp expires_at = 7;
   google.protobuf.Timestamp added_at = 8;
+}
+
+// AudioTrack describes one audio stream available for a playable media file.
+message AudioTrack {
+  string id = 1;
+  uint32 stream_index = 2;
+  // Optional BCP-47 language code, empty when unknown.
+  string language = 3;
+  string label = 4;
+  string codec = 5;
+  uint32 channels = 6;
+  bool is_default = 7;
 }
 
 message GetPlaybackRequest {
@@ -353,6 +366,7 @@ message GetPlaybackResponse {
   Episode next_episode = 7;
   // Active WebVTT subtitle tracks attached to the played media file.
   repeated SubtitleTrack subtitles = 8;
+  repeated AudioTrack audio_tracks = 9;
 }
 
 message GetDownloadRequest {
@@ -441,11 +455,25 @@ message MediaFile {
   google.protobuf.Timestamp added_at = 9;
 }
 
+// AudioTrackInput registers an audio stream discovered on an uploaded media file.
+message AudioTrackInput {
+  uint32 stream_index = 1;
+  // Optional BCP-47 language code.
+  string language = 2;
+  string label = 3;
+  string codec = 4;
+  uint32 channels = 5;
+  bool is_default = 6;
+  // Optional claimed object ID for an extracted audio rendition.
+  string object_id = 7;
+}
+
 message AddMediaFileRequest {
   // Reservation ID from IamService.PrepareUpload with shared_library set to true.
   string reservation_id = 1;
   // Object ID returned by StorageService.CommitObject.
   string object_id = 2;
+  repeated AudioTrackInput audio_tracks = 3;
 }
 
 message AddMediaFileResponse {
