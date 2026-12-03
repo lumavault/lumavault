@@ -1,3 +1,5 @@
+import type { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
+
 /**
  * Everything eviction ranking knows about one stored Cinema video. Rules read only these
  * facts, so a later rule can use more of them without new queries.
@@ -7,6 +9,8 @@ export interface EvictionFile {
   objectId: string
   movieId: string | null
   episodeId: string | null
+  filename: string
+  movieTitle: string | null
   /** Video plus its subtitle tracks, what evicting the file frees. */
   sizeBytes: bigint
   addedAt: Date
@@ -26,10 +30,22 @@ export interface EvictionFile {
 /** Where an episode sits in its series' catalog. */
 export interface EvictionEpisode {
   seriesId: string
+  seriesTitle: string
   seasonNumber: number
   episodeNumber: number
   /** Lowest season above 0 in the series' catalog; specials are season 0. */
   lowestRegularSeasonNumber: number | null
   /** Latest finished progress on the catalog episode right before this one. */
   previousEpisodeLastFinishedAt: Date | null
+}
+
+export type EvictionRow = typeof cinemaEvictions.$inferSelect
+export type NewEviction = typeof cinemaEvictions.$inferInsert
+
+/** An eviction with the catalog title it names, when that title is still in the catalog. */
+export interface EvictionListItem {
+  eviction: EvictionRow
+  movie: { tmdbId: number } | null
+  episode: { seasonNumber: number; episodeNumber: number } | null
+  series: { tmdbId: number } | null
 }

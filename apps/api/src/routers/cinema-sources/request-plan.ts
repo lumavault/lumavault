@@ -17,7 +17,10 @@ import type {
 } from '#/lib/tmdb/index.js'
 import { withCatalogErrors } from '#/routers/cinema/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
-import { resolveTmdb } from '#/services/cinema-library/index.js'
+import {
+  episodeDisplayTitle,
+  resolveTmdb,
+} from '#/services/cinema-library/index.js'
 
 import { titleInLibraryError, type RequestTargetValue } from './convert.js'
 
@@ -80,10 +83,6 @@ function hasAired(episode: TmdbEpisodeDetails, today: string): boolean {
   return episode.airDate !== null && episode.airDate <= today
 }
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0')
-}
-
 function episodeJob(
   series: TmdbSeriesDetails,
   seasonNumber: number,
@@ -98,7 +97,11 @@ function episodeJob(
       seasonNumber,
       episodeNumber: episode.episodeNumber,
     },
-    displayTitle: `${series.title} S${pad2(seasonNumber)}E${pad2(episode.episodeNumber)}`,
+    displayTitle: episodeDisplayTitle(
+      series.title,
+      seasonNumber,
+      episode.episodeNumber,
+    ),
     priority,
     origin,
   }

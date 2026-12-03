@@ -15,6 +15,7 @@ import {
   cinemaDownloadJobs,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
+import { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
 import {
   iamInstanceSettings,
   iamObjectClaims,
@@ -231,6 +232,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  await ctx.db.delete(cinemaEvictions)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaMovies)
@@ -405,5 +407,50 @@ describe('access', () => {
     expect(await codeOf(client.setLibraryStorageCap({ capBytes: 1n }))).toBe(
       Code.PermissionDenied,
     )
+    expect(await codeOf(client.listEvictions({}))).toBe(Code.PermissionDenied)
+  })
+})
+
+describe('evictions', () => {
+  it('lists evictions newest first, with targets for titles still in the catalog', async () => {
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: 603, title: 'The Matrix' })
+      .returning()
+    const lastActivityAt = new Date('2026-01-01T00:00:00Z')
+    await ctx.db.insert(cinemaEvictions).values([
+      {
+        movieId: movie!.id,
+        displayTitle: 'The Matrix',
+        sizeBytes: 5000n,
+        lastActivityAt,
+        evictedAt: new Date('2026-03-02T00:00:00Z'),
+      },
+      {
+        displayTitle: 'Gone S01E01',
+        sizeBytes: 700n,
+        lastActivityAt,
+        evictedAt: new Date('2026-03-01T00:00:00Z'),
+      },
+    ])
+
+    const client = sourcesClient(superAdmin.headers)
+    const first = await client.listEvictions({ pageSize: 1 })
+    expect(first.evictions).toHaveLength(1)
+    expect(first.evictions[0]).toMatchObject({
+      displayTitle: 'The Matrix',
+      sizeBytes: 5000n,
+      target: { target: { case: 'tmdbMovieId', value: 603 } },
+    })
+    expect(first.nextPageToken).not.toBe('')
+
+    const second = await client.listEvictions({
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    })
+    expect(second.evictions).toHaveLength(1)
+    expect(second.evictions[0]?.displayTitle).toBe('Gone S01E01')
+    expect(second.evictions[0]?.target).toBeUndefined()
+    expect(second.nextPageToken).toBe('')
   })
 })
