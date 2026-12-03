@@ -19,15 +19,15 @@ You need `ffmpeg` and `ffprobe` on the PATH (`brew install ffmpeg`).
 
 Set these in the environment or in `apps/cinema/ingest/.env`:
 
-| Variable                 | What it is                                                      |
-| :----------------------- | :-------------------------------------------------------------- |
-| `LUMAVAULT_API_URL`      | The API, for example `http://localhost:4000`.                   |
-| `LUMAVAULT_GATEWAY_URL`  | The Storage Gateway, for example `http://localhost:8080`.       |
-| `LUMAVAULT_INGEST_TOKEN` | A Super-Admin session token (below).                            |
-| `LUMAVAULT_INGEST_DIR`   | The folder to watch.                                            |
-| `LUMAVAULT_SUBTITLE_DIR` | Archive folder for retrying failed or previously archived subtitles. Must be outside the ingest folder. |
+| Variable                   | What it is                                                                                              |
+| :------------------------- | :------------------------------------------------------------------------------------------------------ |
+| `LUMAVAULT_API_URL`        | The API, for example `http://localhost:4000`.                                                           |
+| `LUMAVAULT_GATEWAY_URL`    | The Storage Gateway, for example `http://localhost:8080`.                                               |
+| `LUMAVAULT_INGEST_API_KEY` | A Super-Admin's API key (below).                                                                        |
+| `LUMAVAULT_INGEST_DIR`     | The folder to watch.                                                                                    |
+| `LUMAVAULT_SUBTITLE_DIR`   | Archive folder for retrying failed or previously archived subtitles. Must be outside the ingest folder. |
 
-To get a token, sign in to the Portal as a Super-Admin, open the browser's developer tools, and copy the value of the `better-auth.session_token` cookie (it may be named `__Secure-better-auth.session_token`), then URL-decode it. The tool checks the session on every pass, which keeps it from expiring while idle. Long-lived API keys are tracked in LUM-143.
+To get an API key, sign in to the Portal as a Super-Admin, open the API keys page in the Super-Admin area, and create a key. It is shown only once and looks like `lvk_` followed by a short id and a secret. The tool acts as the Super-Admin who owns the key, and checks on every pass that they are still a Super-Admin. Revoke the key on the same page to cut the tool off.
 
 Then run:
 

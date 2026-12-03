@@ -1,8 +1,10 @@
 import * as React from 'react'
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  RequestMode,
   RequestStatus,
   RequestTargetSchema,
   SourceTargetSchema,
@@ -91,6 +93,10 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
   }
 }
 
+type RequestTargetInit = NonNullable<
+  MessageInitShape<typeof RequestTargetSchema>['target']
+>
+
 // Requests a movie, an episode, or a season, then reloads the statuses on the page.
 export function useRequestTitle() {
   const queryClient = useQueryClient()
@@ -104,32 +110,47 @@ export function useRequestTitle() {
         }),
       }),
     onError: (error) => {
+      const { code } = ConnectError.from(error)
       // The title reached the library meanwhile, so reload it to open its library page.
-      if (ConnectError.from(error).code === Code.AlreadyExists) {
+      if (code === Code.AlreadyExists) {
         void refreshCatalogResults()
         return
       }
-      toast.error("Couldn't request this title.")
+      toast.error(
+        code === Code.ResourceExhausted
+          ? 'Cinema is full right now. Try again later.'
+          : "Couldn't request this title.",
+      )
     },
   })
 
   return {
-    request: (
-      target: NonNullable<
-        MessageInitShape<typeof RequestTargetSchema>['target']
-      >,
-    ) => mutation.mutate({ target: { target } }),
+    request: (target: RequestTargetInit) =>
+      mutation.mutate({ target: { target }, mode: RequestMode.WHEN_READY }),
+    // Asks for Play now, then runs onRequested, such as opening the watch page.
+    playNow: (target: RequestTargetInit, onRequested: () => void) =>
+      mutation.mutate(
+        { target: { target }, mode: RequestMode.ASAP },
+        { onSuccess: onRequested },
+      ),
     isPending: mutation.isPending,
   }
 }
 
 // Once something on the page is Ready, its title is in the library: reload the cached searches
-// so the page can open it as a library title.
+// and the library pages, so a title that was not available can be played again.
 export function useRefreshWhenReady(anyReady: boolean) {
+  const queryClient = useQueryClient()
   const refreshCatalogResults = useRefreshCatalogResults()
   React.useEffect(() => {
     if (anyReady) {
       void refreshCatalogResults()
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaService,
+          cardinality: undefined,
+        }),
+      })
     }
-  }, [anyReady, refreshCatalogResults])
+  }, [anyReady, refreshCatalogResults, queryClient])
 }

@@ -10,6 +10,8 @@ import {
 } from '#/data/cinema/episode/get-episode.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
 import { getPlayableMovieById } from '#/data/cinema/movie/get-movie.js'
+import { createPlaybackEvent } from '#/data/cinema/playback-event/create-playback-event.js'
+import type { CreatePlaybackEventInput } from '#/data/cinema/playback-event/types.js'
 import { getPlayableSeriesById } from '#/data/cinema/series/get-series.js'
 import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
@@ -70,6 +72,22 @@ async function getPlayingInfo(
   }
 }
 
+// Eviction reads these events to protect recently linked files, but a failed write must
+// never cost the viewer their playback, so it is logged and swallowed.
+async function logPlaybackEvent(
+  db: DbOrTx,
+  input: CreatePlaybackEventInput,
+): Promise<void> {
+  try {
+    await createPlaybackEvent(db, input)
+  } catch (err) {
+    console.error(
+      `failed to log cinema ${input.kind} event for media file ${input.mediaFileId}`,
+      err,
+    )
+  }
+}
+
 export const module: ApiModule = {
   name: 'cinema-playback',
   rpc(router, ctx) {
@@ -102,6 +120,12 @@ export const module: ApiModule = {
         ctx.db,
         lookup.source.file.id,
       )
+      await logPlaybackEvent(ctx.db, {
+        userId: viewer.userId,
+        target,
+        mediaFileId: lookup.source.file.id,
+        kind: 'playback',
+      })
       const signed = signMediaUrl(lookup.source.file.objectId)
       return {
         sources: [playbackSourceToWire(lookup.source.file, signed)],
@@ -116,7 +140,7 @@ export const module: ApiModule = {
     })
 
     router.rpc(CinemaService.method.getDownload, async (req, call) => {
-      await requireCinemaAccess(call, ctx)
+      const { viewer } = await requireCinemaAccess(call, ctx)
       const target = playableRefFromWire(req.target)
 
       const lookup = await getOriginalMediaFileByTarget(ctx.db, target)
@@ -126,6 +150,13 @@ export const module: ApiModule = {
       if (lookup.status === 'no_file') {
         throw noDownloadableFileError(target)
       }
+
+      await logPlaybackEvent(ctx.db, {
+        userId: viewer.userId,
+        target,
+        mediaFileId: lookup.source.file.id,
+        kind: 'offline_download',
+      })
 
       const signed = signMediaUrl(lookup.source.file.objectId, {
         download: true,

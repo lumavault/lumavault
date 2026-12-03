@@ -14,7 +14,7 @@ import {
   recordFailedPairingAttempt,
 } from '#/data/iam/pairing-request/update-pairing-request.js'
 import { isUniqueViolation } from '#/db/errors.js'
-import { requireSignedIn } from '#/guards.js'
+import { requireSession } from '#/guards.js'
 import {
   PAIRING_APPROVALS_PER_WINDOW,
   PAIRING_CODE_ALPHABET,
@@ -118,7 +118,7 @@ export const module: ApiModule = {
 
     // Household members pair into their household; a Super-Admin without one can also pair.
     router.rpc(IamService.method.approvePairing, async (req, call) => {
-      const viewer = await requireSignedIn(call, ctx)
+      const viewer = await requireSession(call, ctx)
       const { household } = await requestContext(call.values, ctx)
       if (!household && !viewer.isSuperAdmin) {
         throw new ConnectError(

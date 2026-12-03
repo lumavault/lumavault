@@ -5,21 +5,27 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
+	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 )
 
 var (
 	errCancelled = errors.New("job cancelled or lease lost")
 	errLeaseLate = errors.New("lease expired before it could be renewed")
+	// errNoProgress fails a Play now candidate that stopped fetching new bytes.
+	errNoProgress = errors.New("no new bytes")
 )
 
 // Uploader stores a local file on the Gateway with an upload ticket and returns its object ID.
@@ -27,35 +33,66 @@ type Uploader interface {
 	Upload(ctx context.Context, path, ticket string) (string, error)
 }
 
+// Converter writes a source file to dst as the standard MP4.
+type Converter interface {
+	Convert(ctx context.Context, src, dst string) error
+}
+
+// Tunnel reports whether traffic leaves through the VPN. Check returns nil only when it does.
+type Tunnel interface {
+	Check(ctx context.Context) error
+}
+
 // Config sets how the worker paces itself.
 type Config struct {
 	// Jobs is how many jobs run at once.
 	Jobs int
-	// Dir holds one temp folder per running job.
+	// Dir holds one temp folder per running job. Run empties it first.
 	Dir string
+	// DiskCapBytes caps the temp space all running jobs reserve together.
+	DiskCapBytes uint64
 	// PollInterval is the wait before asking again when the queue was empty.
 	PollInterval time.Duration
 	// ProgressInterval is how often a running job reports progress, which renews its lease.
 	ProgressInterval time.Duration
+	// RaceWindow and PlayNowStallTimeout default to the constants when unset.
+	RaceWindow          time.Duration
+	PlayNowStallTimeout time.Duration
 }
 
 // Worker runs download jobs.
 type Worker struct {
-	api      cinemav1connect.CinemaSourcesServiceClient
-	uploader Uploader
-	fetcher  fetch.Fetcher
-	cfg      Config
-	log      *slog.Logger
+	api       cinemav1connect.CinemaSourcesServiceClient
+	uploader  Uploader
+	fetcher   fetch.Fetcher
+	converter Converter
+	tunnel    Tunnel
+	disk      *tempdisk.Disk
+	cfg       Config
+	log       *slog.Logger
 }
 
 // New returns a Worker.
-func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, cfg Config, log *slog.Logger) *Worker {
-	return &Worker{api: api, uploader: uploader, fetcher: fetcher, cfg: cfg, log: log}
+func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, converter Converter, tunnel Tunnel, cfg Config, log *slog.Logger) *Worker {
+	if cfg.RaceWindow <= 0 {
+		cfg.RaceWindow = constants.RaceWindow
+	}
+	if cfg.PlayNowStallTimeout <= 0 {
+		cfg.PlayNowStallTimeout = constants.PlayNowStallTimeout
+	}
+	return &Worker{
+		api: api, uploader: uploader, fetcher: fetcher, converter: converter, tunnel: tunnel,
+		disk: tempdisk.New(cfg.DiskCapBytes), cfg: cfg, log: log,
+	}
 }
 
-// Run claims and runs jobs until ctx is cancelled, then waits for running jobs to stop. Jobs
-// stopped by shutdown are not failed; their leases expire and the API queues them again.
+// Run deletes temp files a crash left behind, then claims and runs jobs until ctx is
+// cancelled, and waits for running jobs to stop. It claims nothing while the tunnel is down.
+// Jobs stopped by shutdown are not failed; their leases expire and the API queues them again.
 func (w *Worker) Run(ctx context.Context) {
+	if err := tempdisk.Sweep(w.cfg.Dir); err != nil {
+		w.log.Warn("could not delete leftover temp files", "dir", w.cfg.Dir, "err", err)
+	}
 	slots := make(chan struct{}, w.cfg.Jobs)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -85,7 +122,12 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
+// claim asks the API for a job, but only while the tunnel is up: the API stays reachable when
+// the tunnel drops, and a claimed job could then only fail.
 func (w *Worker) claim(ctx context.Context) (*cinemav1.DownloadTask, error) {
+	if err := w.tunnel.Check(ctx); err != nil {
+		return nil, fmt.Errorf("not claiming: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.ClaimDownloadJob(ctx, &cinemav1.ClaimDownloadJobRequest{})
@@ -110,8 +152,14 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 	go w.keepLease(jobCtx, stop, jobID, lease, log)
 
 	for {
-		log.Info("job started", "location", describe(task.GetLocation()))
-		err := w.attempt(jobCtx, task, dir, lease)
+		var err error
+		if len(task.GetRace()) > 0 {
+			log.Info("job started", "racing", len(task.GetRace()))
+			err = w.race(jobCtx, task, dir, lease, log)
+		} else {
+			log.Info("job started", "location", describe(task.GetLocation()))
+			err = w.attempt(jobCtx, task, dir, lease)
+		}
 		if err == nil {
 			log.Info("job finished")
 			return
@@ -135,18 +183,78 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 	}
 }
 
-// attempt fetches one candidate into a fresh temp folder, stores it, and finishes the job.
+// attempt fetches one candidate into a fresh temp folder, then stores it.
 func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
+	srcDir := filepath.Join(dir, constants.SourceDirName)
+	if err := os.MkdirAll(srcDir, constants.JobDirPerm); err != nil {
 		return err
 	}
-	path, err := w.fetcher.Fetch(ctx, task, dir, lease.setProgress)
+	space := w.disk.Space()
+	defer space.Close()
+	src, err := w.fetch(ctx, task, srcDir, space, lease.setProgress)
 	if err != nil {
 		return err
 	}
+	return w.store(ctx, task, dir, srcDir, src, space, lease)
+}
+
+// fetch gets one candidate's source into srcDir. A Play now candidate fails once it fetches no
+// new bytes for the Play now stall timeout, so the next one is tried while the viewer waits.
+func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, progress fetch.Progress) (string, error) {
+	if task.GetMode() != cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		return w.fetcher.Fetch(ctx, task, srcDir, space, progress)
+	}
+	fetchCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	moved := make(chan struct{}, 1)
+	go watchStall(fetchCtx, stop, w.cfg.PlayNowStallTimeout, moved)
+	var last atomic.Uint64
+	src, err := w.fetcher.Fetch(fetchCtx, task, srcDir, space, func(downloaded, total uint64) {
+		progress(downloaded, total)
+		if downloaded > last.Swap(downloaded) {
+			select {
+			case moved <- struct{}{}:
+			default:
+			}
+		}
+	})
+	if cause := context.Cause(fetchCtx); err != nil && errors.Is(cause, errNoProgress) {
+		return "", cause
+	}
+	return src, err
+}
+
+// watchStall stops ctx with errNoProgress once timeout passes with nothing on moved. It returns
+// when ctx ends.
+func watchStall(ctx context.Context, stop context.CancelCauseFunc, timeout time.Duration, moved <-chan struct{}) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-moved:
+			timer.Reset(timeout)
+		case <-timer.C:
+			stop(fmt.Errorf("%w in %s", errNoProgress, timeout))
+			return
+		}
+	}
+}
+
+// store converts a fetched source to the standard file, uploads that, and finishes the job.
+func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease) error {
+	path := filepath.Join(dir, convertedName(src))
+	if err := w.converter.Convert(ctx, src, path); err != nil {
+		return fmt.Errorf("convert: %w", err)
+	}
+	if err := os.RemoveAll(srcDir); err != nil {
+		return err
+	}
+	space.ReleaseSource()
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -219,6 +327,16 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 			l.renewed(res.GetLeaseExpiresAt().AsTime())
 		}
 	}
+}
+
+// convertedName is the source's name with the standard file's extension.
+func convertedName(src string) string {
+	base := filepath.Base(src)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "" {
+		stem = constants.DefaultSourceName
+	}
+	return stem + constants.ConvertedExt
 }
 
 func describe(loc *cinemav1.DownloadLocation) string {

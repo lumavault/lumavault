@@ -7,6 +7,7 @@ import type {
 import {
   claimNextDownloadJob,
   raiseDownloadJobPriority,
+  raiseDownloadJobToAsap,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
 import {
@@ -37,12 +38,13 @@ let nextMovieId = 1
 
 async function queue(
   priority: NewDownloadJob['priority'],
-  options: { withCandidates?: boolean } = {},
+  options: { withCandidates?: boolean; mode?: NewDownloadJob['mode'] } = {},
 ): Promise<DownloadJobRow> {
   const row = await createDownloadJobIfNoneActive(database.db, {
     target: { kind: 'movie', tmdbMovieId: nextMovieId++ },
     displayTitle: 'Movie',
     priority,
+    mode: options.mode ?? 'when_ready',
   })
   if (options.withCandidates === false) {
     return row!
@@ -71,7 +73,12 @@ beforeEach(async () => {
 describe('createDownloadJobIfNoneActive', () => {
   it('returns null while the title has an active job', async () => {
     const target = { kind: 'movie' as const, tmdbMovieId: 77 }
-    const input = { target, displayTitle: 'Movie', priority: 'low' as const }
+    const input = {
+      target,
+      displayTitle: 'Movie',
+      priority: 'low' as const,
+      mode: 'when_ready' as const,
+    }
     expect(
       await createDownloadJobIfNoneActive(database.db, input),
     ).not.toBeNull()
@@ -89,7 +96,45 @@ describe('raiseDownloadJobPriority', () => {
   })
 })
 
+describe('raiseDownloadJobToAsap', () => {
+  it('clears a queued job so its candidates are chosen again for Play now', async () => {
+    const job = await queue('low')
+    const raised = await raiseDownloadJobToAsap(database.db, job.id)
+    expect(raised).toMatchObject({
+      mode: 'asap',
+      candidates: null,
+      attempts: 0,
+      raceWinner: null,
+    })
+    expect(await raiseDownloadJobToAsap(database.db, job.id)).toBeNull()
+  })
+
+  it('keeps a downloading job on its candidate, recorded as the winner', async () => {
+    await queue('high')
+    const claimed = (await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))!
+    await updateLeasedDownloadJob(
+      database.db,
+      { jobId: claimed.id, leaseToken: claimed.leaseToken! },
+      { attempts: 1 },
+    )
+    const raised = await raiseDownloadJobToAsap(database.db, claimed.id)
+    expect(raised).toMatchObject({
+      mode: 'asap',
+      status: 'downloading',
+      candidates: CANDIDATES,
+      raceWinner: 1,
+    })
+  })
+})
+
 describe('claimNextDownloadJob', () => {
+  it('hands out a Play now job ahead of an older high-priority job', async () => {
+    await queue('high')
+    const asap = await queue('low', { mode: 'asap' })
+    const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    expect(first?.id).toBe(asap.id)
+  })
+
   it('hands out the highest priority first, then the oldest, skipping jobs without candidates', async () => {
     await queue('high', { withCandidates: false })
     const oldLow = await queue('low')
@@ -118,6 +163,21 @@ describe('claimNextDownloadJob', () => {
     const ids = claims.flatMap((c) => (c ? [c.id] : []))
     expect(ids).toHaveLength(2)
     expect(new Set(ids).size).toBe(2)
+  })
+
+  it('marks exactly one job downloading per claim', async () => {
+    for (let i = 0; i < 5; i++) {
+      await queue('low')
+    }
+    const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    const rows = await database.db.select().from(cinemaDownloadJobs)
+    const downloading = rows.filter((r) => r.status === 'downloading')
+    expect(downloading.map((r) => r.id).sort()).toEqual(
+      [first!.id, second!.id].sort(),
+    )
+    expect(rows.filter((r) => r.status === 'queued')).toHaveLength(3)
+    expect(first!.leaseToken).not.toBe(second!.leaseToken)
   })
 
   it('returns null when nothing is waiting', async () => {

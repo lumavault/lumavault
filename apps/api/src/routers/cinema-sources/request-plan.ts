@@ -4,22 +4,30 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import type {
   DownloadTarget,
   NewDownloadJob,
+  RequestModeValue,
 } from '#/data/cinema/download-job/types.js'
 import { getPlayableEpisodesBySeriesId } from '#/data/cinema/episode/get-episode.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import type { RequestOriginValue } from '#/data/cinema/request/types.js'
 import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
 import type { DbOrTx } from '#/db/index.js'
-import {
-  createTmdbClient,
-  type TmdbClient,
-  type TmdbEpisodeDetails,
-  type TmdbSeriesDetails,
+import type {
+  TmdbClient,
+  TmdbEpisodeDetails,
+  TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
 import { withCatalogErrors } from '#/routers/cinema/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
+import {
+  episodeDisplayTitle,
+  resolveTmdb,
+} from '#/services/cinema-library/index.js'
 
-import { titleInLibraryError, type RequestTargetValue } from './convert.js'
+import {
+  seasonPlayNowError,
+  titleInLibraryError,
+  type RequestTargetValue,
+} from './convert.js'
 
 /** A title to queue, and whether the viewer asked for it or it was queued for them. */
 export type PlannedRequest = NewDownloadJob & { origin: RequestOriginValue }
@@ -71,10 +79,6 @@ export async function inLibraryKeys(
   return keys
 }
 
-export function resolveTmdb(ctx: ModuleContext): TmdbClient {
-  return ctx.tmdb ?? createTmdbClient({ apiKey: ctx.config.tmdbApiKey })
-}
-
 function notFound(what: string): ConnectError {
   return new ConnectError(`catalog ${what} not found`, Code.NotFound)
 }
@@ -84,16 +88,13 @@ function hasAired(episode: TmdbEpisodeDetails, today: string): boolean {
   return episode.airDate !== null && episode.airDate <= today
 }
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0')
-}
-
 function episodeJob(
   series: TmdbSeriesDetails,
   seasonNumber: number,
   episode: TmdbEpisodeDetails,
   priority: NewDownloadJob['priority'],
   origin: RequestOriginValue = 'viewer',
+  mode: RequestModeValue = 'when_ready',
 ): PlannedRequest {
   return {
     target: {
@@ -102,8 +103,13 @@ function episodeJob(
       seasonNumber,
       episodeNumber: episode.episodeNumber,
     },
-    displayTitle: `${series.title} S${pad2(seasonNumber)}E${pad2(episode.episodeNumber)}`,
+    displayTitle: episodeDisplayTitle(
+      series.title,
+      seasonNumber,
+      episode.episodeNumber,
+    ),
     priority,
+    mode,
     origin,
   }
 }
@@ -164,14 +170,20 @@ async function nextEpisode(
  * The jobs a request needs, in title order. A movie or episode is high; an episode also queues
  * the next aired episode at medium. A season queues its aired episodes low, with the first two
  * high and medium. Titles already in the library are left out, and a request for nothing but
- * in-library titles fails with AlreadyExists.
+ * in-library titles fails with AlreadyExists. Play now applies to the movie or episode asked
+ * for only; a next episode queued alongside it stays When ready, and a season fails with
+ * InvalidArgument.
  */
 export async function planRequest(
   ctx: ModuleContext,
   target: RequestTargetValue,
   userId: string,
+  mode: RequestModeValue,
   now = new Date(),
 ): Promise<PlannedRequest[]> {
+  if (mode === 'asap' && target.kind === 'season') {
+    throw seasonPlayNowError()
+  }
   const tmdb = resolveTmdb(ctx)
   const today = now.toISOString().slice(0, 10)
 
@@ -187,7 +199,13 @@ export async function planRequest(
       throw titleInLibraryError()
     }
     return [
-      { target, displayTitle: movie.title, priority: 'high', origin: 'viewer' },
+      {
+        target,
+        displayTitle: movie.title,
+        priority: 'high',
+        mode,
+        origin: 'viewer',
+      },
     ]
   }
 
@@ -211,6 +229,8 @@ export async function planRequest(
       target.seasonNumber,
       episodes[index]!,
       'high',
+      'viewer',
+      mode,
     )
     const next = await nextEpisode(
       tmdb,

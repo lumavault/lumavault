@@ -1,5 +1,9 @@
 // Input schemas and parsers shared by every RPC handler, so each field has one rule.
 import { Code, ConnectError } from '@connectrpc/connect'
+import {
+  API_KEY_DESCRIPTION_MAX_LENGTH,
+  API_KEY_NAME_MAX_LENGTH,
+} from '#/auth/constants.js'
 import { MAX_PG_BIGINT, MAX_PG_INT } from '#/db/constants.js'
 import { z } from 'zod'
 
@@ -56,6 +60,31 @@ export function nonNegativeIntSchema(field: string) {
     .int(`${field} must be a whole number`)
     .min(0, `${field} must be non-negative`)
     .max(MAX_PG_INT, `${field} must be at most ${MAX_PG_INT}`)
+}
+
+/** Schema for a new API key. An expiry, when set, must be after now; null means never. */
+export function newApiKeySchema(now: Date) {
+  return z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1, 'name is required')
+      .max(
+        API_KEY_NAME_MAX_LENGTH,
+        `name must be at most ${API_KEY_NAME_MAX_LENGTH} characters`,
+      ),
+    description: z
+      .string()
+      .trim()
+      .max(
+        API_KEY_DESCRIPTION_MAX_LENGTH,
+        `description must be at most ${API_KEY_DESCRIPTION_MAX_LENGTH} characters`,
+      ),
+    expiresAt: z
+      .date()
+      .refine((d) => d > now, 'expires_at must be in the future')
+      .nullable(),
+  })
 }
 
 /** Parses value with schema or throws an InvalidArgument ConnectError. */

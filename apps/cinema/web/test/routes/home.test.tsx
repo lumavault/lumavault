@@ -1,12 +1,27 @@
+import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import {
+  GetMovieResponseSchema,
+  GetSeriesResponseSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CheckRequestableResponseSchema,
+  GetRequestStatusesResponseSchema,
+  RequestStatus,
+  RequestTitleResponseSchema,
+  type RequestTitleRequest,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import {
   continueEpisode,
   continueMovie,
+  makeEpisode,
+  makeFullSeries,
   makeHome,
   makeMovie,
   makeSeries,
   movieItem,
+  partWatched,
   seriesItem,
 } from '#test/support/cinema-data'
 import { renderCinema } from '#test/support/render-cinema'
@@ -235,5 +250,174 @@ describe('Cinema home', () => {
     expect(
       await screen.findByRole('region', { name: 'Featured' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('Not available titles in Continue Watching', () => {
+  const evictedMovie = makeMovie({
+    id: 'm-dune',
+    tmdbId: 438631,
+    title: 'Dune',
+    available: false,
+    progress: partWatched(),
+  })
+  const evictedSeries = makeFullSeries(
+    { id: 's-severance', title: 'Severance', tmdbId: 95396 },
+    [
+      makeEpisode(1, 1, { title: 'Good News About Hell' }),
+      makeEpisode(1, 2, {
+        id: 'e-sev-1-2',
+        title: 'Half Loop',
+        available: false,
+        progress: partWatched(),
+      }),
+    ],
+  )
+
+  function renderNotAvailable() {
+    const requests: RequestTitleRequest[] = []
+    renderCinema({
+      cinemaHandlers: {
+        getHome: () =>
+          makeHome({
+            continueWatching: [
+              continueMovie(evictedMovie),
+              continueEpisode(severance, {
+                id: 'e-sev-1-2',
+                season: 1,
+                episode: 2,
+                title: 'Half Loop',
+                available: false,
+              }),
+            ],
+            series: [severance],
+          }),
+        getMovie: () => create(GetMovieResponseSchema, { movie: evictedMovie }),
+        getSeries: () =>
+          create(GetSeriesResponseSchema, { series: evictedSeries }),
+      },
+      sourcesHandlers: {
+        checkRequestable: () =>
+          create(CheckRequestableResponseSchema, { requestable: true }),
+        getRequestStatuses: (req) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: req.targets.map((target) => ({
+              target,
+              status: requests.length
+                ? RequestStatus.REQUESTED
+                : RequestStatus.NOT_REQUESTED,
+            })),
+          }),
+        requestTitle: (req) => {
+          requests.push(req)
+          return create(RequestTitleResponseSchema)
+        },
+      },
+    })
+    return requests
+  }
+
+  it('dims the card, says Not available, and offers no Play', async () => {
+    renderNotAvailable()
+
+    await screen.findByRole('region', { name: 'Continue Watching' })
+    const card = row('Continue Watching').getByRole('link', {
+      name: 'Dune, not available',
+    })
+    expect(card).toHaveAttribute('href', '/movie/m-dune')
+    expect(within(card).getByText('Not available')).toBeInTheDocument()
+    expect(
+      row('Continue Watching').queryByRole('link', { name: /^Resume / }),
+    ).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Play' })).toBeNull()
+  })
+
+  it('opens the movie page, which requests the movie again', async () => {
+    const requests = renderNotAvailable()
+
+    fireEvent.click(
+      await screen.findByRole('link', { name: 'Dune, not available' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Dune' }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('not-available')).toHaveTextContent(
+      'Not available',
+    )
+    expect(screen.queryByRole('link', { name: /^(Play|Resume)$/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+
+    const request = await screen.findByRole('button', { name: 'When ready' })
+    await waitFor(() => expect(request).toBeEnabled())
+    fireEvent.click(request)
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.target?.target).toEqual({
+      case: 'tmdbMovieId',
+      value: 438631,
+    })
+    expect(await screen.findByText('Requested')).toBeInTheDocument()
+  })
+
+  it('opens the series page, which requests the episode again', async () => {
+    const requests = renderNotAvailable()
+
+    fireEvent.click(
+      await screen.findByRole('link', {
+        name: 'Severance, S1 E2: Half Loop, not available',
+      }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Severance' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('S1 E2 not available')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Resume/ })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: 'Play episode 2, Half Loop' }),
+    ).toBeNull()
+
+    const request = await screen.findByRole('button', {
+      name: 'Request episode 2 when ready',
+    })
+    await waitFor(() => expect(request).toBeEnabled())
+    fireEvent.click(request)
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.target?.target).toEqual({
+      case: 'episode',
+      value: expect.objectContaining({
+        tmdbSeriesId: 95396,
+        seasonNumber: 1,
+        episodeNumber: 2,
+      }),
+    })
+  })
+
+  it('opens the series page from a featured series whose episode is not available', async () => {
+    renderCinema({
+      cinemaHandlers: {
+        getHome: () =>
+          makeHome({
+            heroes: [seriesItem(severance)],
+            continueWatching: [
+              continueEpisode(severance, {
+                id: 'e-sev-1-2',
+                season: 1,
+                episode: 2,
+                title: 'Half Loop',
+                available: false,
+              }),
+            ],
+          }),
+      },
+    })
+
+    const hero = await screen.findByRole('region', { name: 'Featured' })
+    expect(within(hero).getByRole('link', { name: 'Play' })).toHaveAttribute(
+      'href',
+      '/series/s-severance',
+    )
   })
 })

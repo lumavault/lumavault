@@ -6,7 +6,8 @@ import type { DownloadJobRow } from './types.js'
 
 /**
  * Puts downloading jobs whose lease ran out back in the queue, keeping their candidates and
- * attempts, so the next claim retries the same candidate from the start.
+ * attempts, so the next claim retries the same candidate from the start. The relay's copy is
+ * gone with the lease, so Play now viewers see Preparing until the retry serves again.
  */
 export async function requeueExpiredDownloadJobs(
   db: DbOrTx,
@@ -21,6 +22,9 @@ export async function requeueExpiredDownloadJobs(
       leaseExpiresAt: null,
       downloadedBytes: 0n,
       totalBytes: null,
+      servingFormat: null,
+      servingStartedAt: null,
+      stalledAt: null,
     })
     .where(and(eq(t.status, 'downloading'), lt(t.leaseExpiresAt, now)))
     .returning()

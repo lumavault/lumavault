@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs'
 import {
   READ_TICKET_TTL_SECONDS,
+  RELAY_TICKET_TTL_SECONDS,
   UPLOAD_TICKET_TTL_SECONDS,
 } from '#/auth/constants.js'
 import {
   signReadTicket,
+  signRelayTicket,
   signUploadTicket,
   TicketError,
+  verifyRelayTicket,
   verifyTicket,
 } from '#/auth/tickets.js'
 import { describe, expect, it } from 'vitest'
@@ -150,4 +153,65 @@ describe('tickets', () => {
     ).toThrow()
     expect(() => signReadTicket(secret, { chunkSha256: 'ABC' })).toThrow()
   })
+})
+
+interface RelayVectors {
+  secret: string
+  now: number
+  valid: {
+    name: string
+    token: string
+    claims: { k: string; exp: number; job: string; usr: string }
+  }[]
+  invalid: { name: string; token: string; error: TicketError['reason'] }[]
+}
+
+const relayVectors = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../../sdk/testdata/relay-ticket-vectors.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+) as RelayVectors
+const RELAY_NOW = new Date(relayVectors.now * 1000)
+
+describe('relay tickets match the shared vectors', () => {
+  it('mints byte for byte', () => {
+    const [relay] = relayVectors.valid
+    const signed = signRelayTicket(
+      relayVectors.secret,
+      { jobId: relay!.claims.job, userId: relay!.claims.usr },
+      RELAY_NOW,
+    )
+    expect(signed.ticket).toBe(relay!.token)
+    expect(signed.expiresAt.getTime() / 1000).toBe(
+      relayVectors.now + RELAY_TICKET_TTL_SECONDS,
+    )
+  })
+
+  for (const v of relayVectors.valid) {
+    it(`accepts ${v.name}`, () => {
+      expect(
+        verifyRelayTicket(relayVectors.secret, v.token, RELAY_NOW),
+      ).toEqual({
+        kind: 'rl',
+        exp: v.claims.exp,
+        jobId: v.claims.job,
+        userId: v.claims.usr,
+      })
+    })
+  }
+  for (const v of relayVectors.invalid) {
+    it(`rejects ${v.name} as ${v.error}`, () => {
+      try {
+        verifyRelayTicket(relayVectors.secret, v.token, RELAY_NOW)
+        expect.fail('accepted')
+      } catch (err) {
+        expect(err).toBeInstanceOf(TicketError)
+        expect((err as TicketError).reason).toBe(v.error)
+      }
+    })
+  }
 })

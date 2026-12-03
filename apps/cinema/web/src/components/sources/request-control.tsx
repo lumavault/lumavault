@@ -5,6 +5,7 @@ import {
   CheckIcon,
   ClockIcon,
   LoaderCircleIcon,
+  PlayIcon,
   PlusIcon,
   RotateCcwIcon,
 } from 'lucide-react'
@@ -16,44 +17,85 @@ const SIZE_CLASS = {
 
 interface RequestControlProps {
   status: RequestStatus | undefined
+  // Requests the title to watch once it is in the library.
   onRequest: () => void
-  // Screen reader name of the Request button, such as "Request episode 3".
+  // Requests the title to watch right away. Left out for a season, which only waits.
+  onPlayNow?: () => void
+  // What the buttons act on for screen readers, such as "episode 3".
   label?: string
   disabled?: boolean
   size?: keyof typeof SIZE_CLASS
 }
 
-// The Request button, which turns into the request's status once pressed.
+function PlayNowButton({
+  onPlayNow,
+  label,
+  disabled,
+  sizeClass,
+}: {
+  onPlayNow: () => void
+  label?: string
+  disabled: boolean
+  sizeClass: string
+}) {
+  return (
+    <Button
+      disabled={disabled}
+      aria-label={label ? `Play ${label} now` : undefined}
+      onClick={onPlayNow}
+      className={sizeClass}
+    >
+      <PlayIcon aria-hidden className="size-4 fill-current" />
+      Play now
+    </Button>
+  )
+}
+
+// Play now and When ready buttons, which turn into the request's status once pressed.
 export function RequestControl({
   status,
   onRequest,
+  onPlayNow,
   label,
   disabled = false,
   size = 'lg',
 }: RequestControlProps) {
   const sizeClass = SIZE_CLASS[size]
+  // Waits for the status, so a title already on its way is never requested twice by mistake.
+  const playNow = onPlayNow ? (
+    <PlayNowButton
+      onPlayNow={onPlayNow}
+      label={label}
+      disabled={disabled || status === undefined}
+      sizeClass={sizeClass}
+    />
+  ) : null
 
   switch (status) {
     case RequestStatus.REQUESTED:
     case RequestStatus.PREPARING: {
       const preparing = status === RequestStatus.PREPARING
       return (
-        <Button
-          variant="secondary"
-          disabled
-          data-request-status={preparing ? 'preparing' : 'requested'}
-          className={cn(sizeClass, 'disabled:opacity-80')}
-        >
-          {preparing ? (
-            <LoaderCircleIcon
-              aria-hidden
-              className="size-4 animate-spin motion-reduce:animate-none"
-            />
-          ) : (
-            <ClockIcon aria-hidden className="size-4" />
-          )}
-          {preparing ? 'Preparing' : 'Requested'}
-        </Button>
+        <span className="inline-flex flex-wrap items-center gap-3">
+          {/* A Play now request joins the running download, so it stays on offer. */}
+          {playNow}
+          <Button
+            variant="secondary"
+            disabled
+            data-request-status={preparing ? 'preparing' : 'requested'}
+            className={cn(sizeClass, 'disabled:opacity-80')}
+          >
+            {preparing ? (
+              <LoaderCircleIcon
+                aria-hidden
+                className="size-4 animate-spin motion-reduce:animate-none"
+              />
+            ) : (
+              <ClockIcon aria-hidden className="size-4" />
+            )}
+            {preparing ? 'Preparing' : 'Requested'}
+          </Button>
+        </span>
       )
     }
     case RequestStatus.READY:
@@ -70,15 +112,16 @@ export function RequestControl({
       return (
         <span
           data-request-status="unavailable"
-          className="inline-flex items-center gap-3"
+          className="inline-flex flex-wrap items-center gap-3"
         >
           <span className="text-sm font-medium text-muted-foreground">
             Unavailable
           </span>
+          {playNow}
           <Button
             variant="secondary"
             disabled={disabled}
-            aria-label={label ? `${label} again` : undefined}
+            aria-label={label ? `Request ${label} again` : undefined}
             onClick={onRequest}
             className={sizeClass}
           >
@@ -89,17 +132,22 @@ export function RequestControl({
       )
     default:
       return (
-        <Button
-          // Waits for the status, so a title already on its way is never requested twice by mistake.
-          disabled={disabled || status === undefined}
-          aria-label={label}
+        <span
           data-request-status="not-requested"
-          onClick={onRequest}
-          className={sizeClass}
+          className="inline-flex flex-wrap items-center gap-3"
         >
-          <PlusIcon aria-hidden className="size-4" />
-          Request
-        </Button>
+          {playNow}
+          <Button
+            variant={playNow ? 'secondary' : 'default'}
+            disabled={disabled || status === undefined}
+            aria-label={label ? `Request ${label} when ready` : undefined}
+            onClick={onRequest}
+            className={sizeClass}
+          >
+            <PlusIcon aria-hidden className="size-4" />
+            When ready
+          </Button>
+        </span>
       )
   }
 }

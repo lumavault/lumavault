@@ -9,14 +9,17 @@ import {
 import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CinemaSourcesService,
+  RequestMode,
   RequestStatus,
   type RequestTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { RequestTargetSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
+import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import { createSource } from '#/data/cinema/source/create-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
+import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -26,8 +29,11 @@ import {
 import {
   cinemaDownloadJobs,
   cinemaRequests,
+  type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
-import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { setCinemaLibraryCapBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
+import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
+import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
 import {
   createTmdbClient,
   type TmdbEpisodeDetails,
@@ -35,7 +41,11 @@ import {
 } from '#/lib/tmdb/index.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
-import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  appDataHooks,
+  loadModules,
+  type ModuleContext,
+} from '#/server/modules.js'
 import {
   createTestContext,
   signUp,
@@ -48,7 +58,15 @@ import {
 } from '#test/support/db.js'
 import { asc, eq, isNotNull } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 const MOVIE_TMDB_ID = 603
 const SERIES_TMDB_ID = 1396
@@ -67,6 +85,52 @@ let app: Hono
 let alice: TestUser
 let bob: TestUser
 let outsider: TestUser
+let downloader: TestUser
+
+// The one stream the fake add-on offers for any title: a torrent a browser plays directly.
+function playableTorrent(label: string): AddonCandidate {
+  return {
+    source: {
+      kind: 'torrent',
+      infoHash: label.padEnd(40, '0').slice(0, 40),
+      fileIndex: 0,
+      trackers: [],
+    },
+    label,
+    filename: null,
+    resolution: '1080p',
+    releaseType: 'web',
+    upscaled: false,
+    is3d: false,
+    languages: [],
+    multiAudio: false,
+    titleMatch: true,
+    videoCodec: 'h264',
+    audioCodec: 'aac',
+    container: 'mp4',
+    hdr: null,
+    sizeBytes: 2_000_000_000,
+    seeders: 20,
+  }
+}
+
+const fakeAddons: AddonClient = {
+  async getManifest() {
+    throw new Error('not used')
+  },
+  async getStreams() {
+    return [playableTorrent('play-now')]
+  },
+}
+
+// A When ready pick stored on a job by hand, standing in for the candidate worker.
+const WHEN_READY_PICK: StoredCandidate = {
+  sourceId: '00000000-0000-4000-8000-000000000001',
+  sourceName: 'Test Source',
+  streamTitle: 'when-ready',
+  transport: 'https',
+  httpsUrl: 'https://cdn.example.com/movie.mkv',
+}
 
 function episodes(seasonNumber: number): TmdbEpisodeDetails[] {
   return (SEASONS[seasonNumber] ?? []).map((airDate, i) => ({
@@ -153,9 +217,35 @@ function seasonTarget(
   }
 }
 
-function request(user: TestUser, target: RequestTarget | object) {
-  return sourcesClient(user.headers).requestTitle({
+function request(
+  account: TestUser,
+  target: RequestTarget | object,
+  mode = RequestMode.UNSPECIFIED,
+) {
+  return sourcesClient(account.headers).requestTitle({
     target: target as RequestTarget,
+    mode,
+  })
+}
+
+function requestNow(account: TestUser, target: RequestTarget | object) {
+  return request(account, target, RequestMode.ASAP)
+}
+
+async function movieJob() {
+  const [row] = await ctx.db
+    .select()
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.tmdbMovieId, MOVIE_TMDB_ID))
+  return row!
+}
+
+// Waits for the candidates RequestTitle chooses in the background after replying.
+async function waitForCandidates(): Promise<StoredCandidate[]> {
+  return vi.waitFor(async () => {
+    const { candidates } = await movieJob()
+    expect(candidates).not.toBeNull()
+    return candidates!
   })
 }
 
@@ -257,6 +347,18 @@ async function statusesOf(
 beforeAll(async () => {
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
+    async getMovieImdbId(id: number) {
+      return id === MOVIE_TMDB_ID ? 'tt0133093' : null
+    },
+    async getSeriesImdbId(id: number) {
+      return id === SERIES_TMDB_ID ? 'tt0903747' : null
+    },
+    async getMovieOriginalLanguage() {
+      return 'en'
+    },
+    async getSeriesOriginalLanguage() {
+      return 'en'
+    },
     async getMovie(id: number) {
       return id === MOVIE_TMDB_ID
         ? {
@@ -307,12 +409,26 @@ beforeAll(async () => {
 
   database = await createTestDatabase()
   await pushAllSchemas(database)
-  ctx = createTestContext(database, { tmdb })
-  app = createApp(ctx, await loadModules())
+  const modules = await loadModules()
+  ctx = createTestContext(database, {
+    tmdb,
+    addons: fakeAddons,
+    apps: appDataHooks(modules),
+  })
+  app = createApp(ctx, modules)
+  await createSource(ctx.db, {
+    manifestUrl: 'https://addon.example/manifest.json',
+    name: 'Test Source',
+  })
 
   alice = await makeCinemaViewer('alice@example.com')
   bob = await makeCinemaViewer('bob@example.com')
   outsider = await signUp(ctx, 'outsider@example.com')
+  downloader = await signUp(ctx, 'downloader@example.com')
+  await ctx.db
+    .update(user)
+    .set({ role: SUPER_ADMIN_ROLE })
+    .where(eq(user.id, downloader.id))
 })
 
 afterAll(async () => {
@@ -325,6 +441,8 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(cinemaMovies)
+  await ctx.db.delete(iamObjectClaims)
+  await ctx.db.delete(iamInstanceSettings)
 })
 
 describe('RequestTitle', () => {
@@ -538,11 +656,123 @@ describe('RequestTitle', () => {
     expect(await codeOf(request(alice, seasonTarget(7)))).toBe(Code.NotFound)
   })
 
+  it('refuses a request while the library is at its cap and accepts it under the cap', async () => {
+    // One stored 1024-byte file fills a 1024-byte cap exactly.
+    await addEpisodeToLibrary(2, 2)
+    await setCinemaLibraryCapBytes(ctx.db, 1024n)
+    expect(await codeOf(request(alice, movieTarget))).toBe(
+      Code.ResourceExhausted,
+    )
+    expect(await codeOf(request(alice, episodeTarget(1, 1)))).toBe(
+      Code.ResourceExhausted,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+
+    await setCinemaLibraryCapBytes(ctx.db, 1025n)
+    expect(await codeOf(request(alice, movieTarget))).toBe('ok')
+    expect(await codeOf(request(alice, episodeTarget(1, 1)))).toBe('ok')
+    expect(await requestOrigins()).toEqual({
+      movie: 'viewer',
+      S1E1: 'viewer',
+      S1E2: 'automatic',
+    })
+  })
+
+  it('never refuses a request when no cap is set', async () => {
+    await addEpisodeToLibrary(2, 2)
+    expect(await codeOf(request(alice, movieTarget))).toBe('ok')
+  })
+
   it('rejects a missing target and callers without a household', async () => {
     expect(await codeOf(request(alice, {}))).toBe(Code.InvalidArgument)
     expect(await codeOf(request(outsider, movieTarget))).toBe(
       Code.FailedPrecondition,
     )
+  })
+})
+
+describe('RequestTitle with Play now', () => {
+  it('chooses candidates at once and is claimed ahead of an older high-priority job', async () => {
+    await request(alice, episodeTarget(1, 1))
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ candidates: [WHEN_READY_PICK] })
+
+    const reply = await requestNow(bob, movieTarget)
+
+    expect(reply.titles.map((t) => t.status)).toEqual([RequestStatus.REQUESTED])
+    expect((await waitForCandidates()).map((c) => c.streamTitle)).toEqual([
+      'play-now',
+    ])
+    const { task } = await sourcesClient(downloader.headers).claimDownloadJob(
+      {},
+    )
+    expect(task?.target?.target).toEqual({
+      case: 'tmdbMovieId',
+      value: MOVIE_TMDB_ID,
+    })
+    expect(task?.race.map((r) => r.candidateIndex)).toEqual([0])
+  })
+
+  it('rejects a season and queues nothing', async () => {
+    expect(await codeOf(requestNow(alice, seasonTarget(1)))).toBe(
+      Code.InvalidArgument,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('queues the next episode as When ready', async () => {
+    await requestNow(alice, episodeTarget(1, 1))
+    const rows = await ctx.db.select().from(cinemaDownloadJobs)
+    expect(
+      Object.fromEntries(rows.map((r) => [`E${r.episodeNumber}`, r.mode])),
+    ).toEqual({ E1: 'asap', E2: 'when_ready' })
+  })
+
+  it('makes a joined queued job Play now and chooses its candidates again', async () => {
+    await request(alice, movieTarget)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ candidates: [WHEN_READY_PICK] })
+
+    await requestNow(bob, movieTarget)
+
+    expect((await movieJob()).mode).toBe('asap')
+    expect((await waitForCandidates()).map((c) => c.streamTitle)).toEqual([
+      'play-now',
+    ])
+    const modes = await ctx.db
+      .select({ userId: cinemaRequests.userId, mode: cinemaRequests.mode })
+      .from(cinemaRequests)
+    expect(Object.fromEntries(modes.map((m) => [m.userId, m.mode]))).toEqual({
+      [alice.id]: 'when_ready',
+      [bob.id]: 'asap',
+    })
+  })
+
+  it('keeps the candidate of a joined downloading job', async () => {
+    await request(alice, movieTarget)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ candidates: [WHEN_READY_PICK] })
+    await sourcesClient(downloader.headers).claimDownloadJob({})
+
+    await requestNow(bob, movieTarget)
+
+    expect(await movieJob()).toMatchObject({
+      mode: 'asap',
+      status: 'downloading',
+      candidates: [WHEN_READY_PICK],
+      raceWinner: 0,
+    })
+  })
+
+  it("makes a viewer's own When ready request Play now when they ask again", async () => {
+    await request(alice, movieTarget)
+    await requestNow(alice, movieTarget)
+    const [row] = await ctx.db.select().from(cinemaRequests)
+    expect(row!.mode).toBe('asap')
+    await waitForCandidates()
   })
 })
 

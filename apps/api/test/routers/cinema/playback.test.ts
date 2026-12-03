@@ -25,6 +25,7 @@ import {
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
+import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
@@ -41,9 +42,17 @@ import {
 } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { iamClient } from '#test/support/rpc.js'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 let database: TestDatabase
 let gw: TestGateway
@@ -293,6 +302,7 @@ beforeAll(async () => {
 }, 120_000)
 
 beforeEach(async () => {
+  await database.db.delete(cinemaPlaybackEvents)
   await database.db.delete(cinemaWatchProgress)
   await database.db.delete(cinemaMediaFiles)
   await database.db.delete(cinemaEpisodes)
@@ -840,5 +850,87 @@ describe('resume position and duration', () => {
     for (const track of playback.audioTracks) {
       expect(track.id).toMatch(/^[0-9a-f-]{36}$/)
     }
+  })
+})
+
+describe('playback events', () => {
+  async function eventsFor(userId: string) {
+    return database.db
+      .select()
+      .from(cinemaPlaybackEvents)
+      .where(eq(cinemaPlaybackEvents.userId, userId))
+  }
+
+  it('logs one playback event per GetPlayback link', async () => {
+    const movie = await insertMovie()
+    const file = await attachClaimedFile({ movieId: movie.id })
+
+    await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+
+    const events = await eventsFor(alice.id)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      movieId: movie.id,
+      episodeId: null,
+      mediaFileId: file.id,
+      kind: 'playback',
+    })
+  })
+
+  it('logs one offline download event per GetDownload link', async () => {
+    const { episode } = await insertEpisode()
+    const file = await attachClaimedFile({ episodeId: episode.id })
+
+    await cinemaClient(bob.headers).getDownload({
+      target: episodeRef(episode.id),
+    })
+
+    const events = await eventsFor(bob.id)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      movieId: null,
+      episodeId: episode.id,
+      mediaFileId: file.id,
+      kind: 'offline_download',
+    })
+  })
+
+  it('logs nothing when the title has no file', async () => {
+    const movie = await insertMovie()
+
+    expect(
+      await codeOf(
+        cinemaClient(alice.headers).getPlayback({
+          target: movieRef(movie.id),
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(await eventsFor(alice.id)).toHaveLength(0)
+  })
+
+  it('still hands out playback and download links when the event write fails', async () => {
+    const movie = await insertMovie()
+    await attachClaimedFile({ movieId: movie.id })
+    // A constraint no row can meet makes every insert fail without touching the router.
+    await database.db.execute(
+      sql`alter table cinema.playback_events add constraint reject_all check (false) not valid`,
+    )
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const client = cinemaClient(alice.headers)
+      const playback = await client.getPlayback({ target: movieRef(movie.id) })
+      expect(playback.sources).toHaveLength(1)
+      const download = await client.getDownload({ target: movieRef(movie.id) })
+      expect(download.url).not.toBe('')
+      expect(errorSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      errorSpy.mockRestore()
+      await database.db.execute(
+        sql`alter table cinema.playback_events drop constraint reject_all`,
+      )
+    }
+    expect(await eventsFor(alice.id)).toHaveLength(0)
   })
 })
