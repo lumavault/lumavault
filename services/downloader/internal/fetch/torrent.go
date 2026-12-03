@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
+
+	"github.com/anacrolix/torrent"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
@@ -32,12 +36,11 @@ type Torrent struct {
 	PollInterval time.Duration
 }
 
-// Fetch gets the torrent's metadata, reserves space for the chosen file, downloads only that
-// file, and links it into dir. Jobs for other files of the same torrent share it meanwhile.
-// A Play now job's file is offered to the relay, keyed by dir, as soon as it starts
-// downloading instead, and Fetch returns its path in the torrent folder, so conversion reads
-// the relay's file in place. The relay then owns the torrent and the source's disk space until
-// it deletes the file.
+// Fetch gets the torrent's metadata, reserves space for the chosen file and the subtitle files
+// that belong to it, downloads only those, and links them into dir, subtitles under their own
+// folder. Jobs for other files of the same torrent share it meanwhile. A Play now job's file
+// is also offered to the relay, keyed by dir, as soon as it starts downloading, so the relay
+// owns the torrent and the source's disk space until it deletes the file.
 func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (path string, err error) {
 	loc := task.GetLocation().GetTorrent()
 	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
@@ -69,34 +72,54 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if file.Length() <= 0 {
 		return "", errors.New("chosen torrent file is empty")
 	}
-	// Pieces at the file's edges are also written into its neighbors, so reserve room for them.
+	sidecars := t.Sidecars(file)
+	files := append([]*torrent.File{file}, sidecars...)
+	size := sum(files, (*torrent.File).Length)
+	// Pieces at each file's edges are also written into its neighbors, so reserve room for them.
 	// shortcut: the shared copy stays until the last job on the torrent ends, which can be after
 	// this job releases its space, so the cap briefly undercounts while a pack is shared.
-	extra := min(constants.TorrentBoundaryPieces*t.Info().PieceLength, t.Length()-file.Length())
-	if err := space.Reserve(ctx, uint64(file.Length()+extra)); err != nil {
+	extra := min(int64(len(files))*constants.TorrentBoundaryPieces*t.Info().PieceLength, t.Length()-size)
+	if err := space.Reserve(ctx, uint64(size+extra)); err != nil {
 		return "", err
 	}
-	t.Want(file)
+	t.Want(files...)
 	if f.Relay != nil && task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
 		offered = &torrentMedia{t: t, f: file, release: space.DetachSource()}
 		f.Relay.Offer(task.GetJobId(), dir, offered)
 	}
 	if err := f.wait(ctx, counters{
-		file:     file.BytesCompleted,
-		torrent:  t.BytesCompleted,
-		complete: func() bool { return bittorrent.Complete(file) },
-	}, uint64(file.Length()), stall, progress); err != nil {
+		file:    func() int64 { return sum(files, (*torrent.File).BytesCompleted) },
+		torrent: t.BytesCompleted,
+		complete: func() bool {
+			return !slices.ContainsFunc(files, func(w *torrent.File) bool { return !bittorrent.Complete(w) })
+		},
+	}, uint64(size), stall, progress); err != nil {
 		return "", err
 	}
-	if offered != nil {
-		return t.Path(file), nil
-	}
-	// A link outlives the shared copy, which is deleted once the last job drops the torrent.
+	// A link outlives the shared copy, which is deleted once the last job drops the torrent,
+	// and isolates this job's sidecar subtitles from sibling files in a pack.
 	dst := filepath.Join(dir, filepath.Base(t.Path(file)))
 	if err := os.Link(t.Path(file), dst); err != nil {
 		return "", err
 	}
+	for i, s := range sidecars {
+		subDir := filepath.Join(dir, constants.SidecarDirName, strconv.Itoa(i))
+		if err := os.MkdirAll(subDir, constants.JobDirPerm); err != nil {
+			return "", err
+		}
+		if err := os.Link(t.Path(s), filepath.Join(subDir, filepath.Base(t.Path(s)))); err != nil {
+			return "", err
+		}
+	}
 	return dst, nil
+}
+
+func sum(files []*torrent.File, size func(*torrent.File) int64) int64 {
+	var n int64
+	for _, f := range files {
+		n += size(f)
+	}
+	return n
 }
 
 // counters reads one job's download state: its file's bytes, the whole torrent's bytes, and

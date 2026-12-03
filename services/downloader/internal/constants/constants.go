@@ -107,6 +107,25 @@ var (
 	BrowserAudioCodecs      = []string{"aac", "mp3"}
 )
 
+// Subtitle rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+var (
+	// Subtitle codecs ffmpeg can turn into WebVTT. Picture formats such as PGS would need OCR.
+	TextSubtitleCodecs = []string{"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
+	// Loose subtitle files kept with a video.
+	SubtitleExtensions = []string{".srt", ".ass", ".ssa", ".vtt"}
+)
+
+// Subtitles. Tracks are written as WebVTT, the only format the Cinema player and API take.
+const (
+	VTTExt      = ".vtt"
+	VTTMimeType = "text/vtt"
+	// Holds a job's extracted WebVTT tracks until they are attached to its media file.
+	SubtitlesDirName = "subtitles"
+	// Loose subtitle files a torrent ships with its video are linked under the source folder
+	// here, one numbered folder each, so two files with the same name never clash.
+	SidecarDirName = "sidecars"
+)
+
 // Settings for streams that must be re-encoded.
 const (
 	H264Preset         = "veryfast"

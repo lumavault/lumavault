@@ -1,5 +1,6 @@
 // Package worker claims download jobs from the API and runs several at once: fetch, store on
-// the Gateway, then finish or fail each job, renewing its lease while it works.
+// the Gateway, then finish or fail each job, renewing its lease while it works. A finished
+// job's subtitles are attached last, and a subtitle that fails never fails the job.
 package worker
 
 import (
@@ -17,6 +18,7 @@ import (
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 )
@@ -33,9 +35,17 @@ type Uploader interface {
 	Upload(ctx context.Context, path, ticket string) (string, error)
 }
 
-// Converter writes a source file to dst as the standard MP4.
+// Converter writes a source file to dst as the standard MP4, and its text subtitles, with
+// loose subtitle files under its folder, to WebVTT in dir. Subtitles returns the tracks it
+// wrote even when some failed.
 type Converter interface {
 	Convert(ctx context.Context, src, dst string) error
+	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
+}
+
+// SubtitleAttacher adds a WebVTT track to a media file.
+type SubtitleAttacher interface {
+	Attach(ctx context.Context, mediaFileID string, sub convert.Subtitle) error
 }
 
 // Tunnel reports whether traffic leaves through the VPN. Check returns nil only when it does.
@@ -83,6 +93,7 @@ type Worker struct {
 	uploader  Uploader
 	fetcher   fetch.Fetcher
 	converter Converter
+	subtitles SubtitleAttacher
 	tunnel    Tunnel
 	disk      *tempdisk.Disk
 	cfg       Config
@@ -90,7 +101,7 @@ type Worker struct {
 }
 
 // New returns a Worker.
-func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, converter Converter, tunnel Tunnel, cfg Config, log *slog.Logger) *Worker {
+func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, converter Converter, subtitles SubtitleAttacher, tunnel Tunnel, cfg Config, log *slog.Logger) *Worker {
 	if cfg.RaceWindow <= 0 {
 		cfg.RaceWindow = constants.RaceWindow
 	}
@@ -98,7 +109,7 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 		cfg.PlayNowStallTimeout = constants.PlayNowStallTimeout
 	}
 	return &Worker{
-		api: api, uploader: uploader, fetcher: fetcher, converter: converter, tunnel: tunnel,
+		api: api, uploader: uploader, fetcher: fetcher, converter: converter, subtitles: subtitles, tunnel: tunnel,
 		disk: tempdisk.New(cfg.DiskCapBytes), cfg: cfg, log: log,
 	}
 }
@@ -175,18 +186,22 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 	go w.keepLease(jobCtx, stop, jobID, lease, log)
 
 	for {
+		var done *stored
 		var err error
 		stopAnnouncing := w.announceServing(jobCtx, task, lease)
 		if len(task.GetRace()) > 0 {
 			log.Info("job started", "racing", len(task.GetRace()))
-			err = w.race(jobCtx, task, dir, lease, log)
+			done, err = w.race(jobCtx, task, dir, lease, log)
 		} else {
 			log.Info("job started", "location", describe(task.GetLocation()))
-			err = w.attempt(jobCtx, task, dir, lease)
+			done, err = w.attempt(jobCtx, task, dir, lease, log)
 		}
 		stopAnnouncing()
 		if err == nil {
-			log.Info("job finished")
+			// The finished job's lease is gone, so stop renewing it before attaching subtitles.
+			stop(nil)
+			w.attachSubtitles(ctx, done, log)
+			log.Info("job finished", "subtitles", len(done.subtitles))
 			return
 		}
 		if jobCtx.Err() != nil {
@@ -212,22 +227,22 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 }
 
 // attempt fetches one candidate into a fresh temp folder, then stores it.
-func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease) error {
+func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease, log *slog.Logger) (*stored, error) {
 	if err := os.RemoveAll(dir); err != nil {
-		return err
+		return nil, err
 	}
 	srcDir := filepath.Join(dir, constants.SourceDirName)
 	if err := os.MkdirAll(srcDir, constants.JobDirPerm); err != nil {
-		return err
+		return nil, err
 	}
 	space := w.disk.Space()
 	defer space.Close()
 	w.promote(task, srcDir)
 	src, err := w.fetch(ctx, task, srcDir, space, lease.setProgress)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return w.store(ctx, task, dir, srcDir, src, space, lease)
+	return w.store(ctx, task, dir, srcDir, src, space, lease, log)
 }
 
 // fetch gets one candidate's source into srcDir. A Play now candidate fails once it fetches no
@@ -274,19 +289,30 @@ func watchStall(ctx context.Context, stop context.CancelCauseFunc, timeout time.
 	}
 }
 
-// store converts a fetched source to the standard file, uploads that, and finishes the job.
-func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease) error {
+// stored is a finished job's media file and the subtitle tracks waiting to be attached to it.
+type stored struct {
+	mediaFileID string
+	subtitles   []convert.Subtitle
+}
+
+// store converts a fetched source to the standard file, writes its subtitles to WebVTT,
+// uploads the file, and finishes the job.
+func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	path := filepath.Join(dir, convertedName(src))
 	if err := w.converter.Convert(ctx, src, path); err != nil {
-		return fmt.Errorf("convert: %w", err)
+		return nil, fmt.Errorf("convert: %w", err)
+	}
+	subs, err := w.converter.Subtitles(ctx, src, filepath.Join(dir, constants.SubtitlesDirName))
+	if err != nil {
+		log.Warn("some subtitles could not be extracted", "kept", len(subs), "err", err)
 	}
 	if err := os.RemoveAll(srcDir); err != nil {
-		return err
+		return nil, err
 	}
 	space.ReleaseSource()
 	info, err := os.Stat(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
@@ -295,21 +321,37 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	})
 	cancel()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	objectID, err := w.uploader.Upload(ctx, path, prepared.GetUploadTicket())
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Once the object exists, finishing beats leaving it unclaimed, so shutdown does not cut
 	// this call short. A cancelled job is still refused by the API.
 	rpcCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
 	defer cancel()
-	_, err = w.api.FinishDownloadJob(rpcCtx, &cinemav1.FinishDownloadJobRequest{
+	res, err := w.api.FinishDownloadJob(rpcCtx, &cinemav1.FinishDownloadJobRequest{
 		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID,
 	})
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
+}
+
+// attachSubtitles adds each subtitle track to the finished job's media file. A track that
+// fails is logged and skipped, since the title already plays without it.
+func (w *Worker) attachSubtitles(ctx context.Context, done *stored, log *slog.Logger) {
+	for _, sub := range done.subtitles {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := w.subtitles.Attach(ctx, done.mediaFileID, sub); err != nil {
+			log.Warn("could not attach a subtitle", "file", filepath.Base(sub.Path), "language", sub.Language, "err", err)
+		}
+	}
 }
 
 func (w *Worker) fail(ctx context.Context, jobID, token string, cause error) (*cinemav1.DownloadTask, error) {
