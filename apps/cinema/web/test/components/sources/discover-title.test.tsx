@@ -288,6 +288,41 @@ describe('Request on the Discovery title page', () => {
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
   })
 
+  it('opens a library series on Discover so its missing episodes can be requested', async () => {
+    const { statuses, library, requests, history } = renderRequests(
+      '/discover?q=prophecy',
+    )
+    library.set(SERIES.tmdbId, 's-1')
+    statuses.set('episode:1:1', RequestStatus.READY)
+
+    const card = await screen.findByRole('link', { name: 'Dune: Prophecy' })
+    expect(card).toHaveAttribute('href', '/discover/series/90228?q=prophecy')
+    expect(within(card).getByText('In library')).toBeInTheDocument()
+    await openTitle('Dune: Prophecy')
+
+    expect(history.location.pathname).toBe('/discover/series/90228')
+    expect(
+      screen.getByRole('link', { name: 'Open in library' }),
+    ).toHaveAttribute('href', '/series/s-1')
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Request episode 2' }),
+    )
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.target?.target).toEqual({
+      case: 'episode',
+      value: expect.objectContaining({
+        tmdbSeriesId: SERIES.tmdbId,
+        seasonNumber: 1,
+        episodeNumber: 2,
+      }),
+    })
+    expect(
+      screen.getByRole('button', { name: 'Request Season 1' }),
+    ).toBeEnabled()
+  })
+
   it('shows Requested only on the episode the viewer requested', async () => {
     const { requests, queued } = renderRequests('/discover?q=prophecy')
     await openTitle('Dune: Prophecy')

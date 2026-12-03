@@ -53,31 +53,20 @@ function CardBody({
   )
 }
 
-function LibraryCard({
-  result,
-  kind,
-}: {
-  result: CatalogSearchResult
-  kind: DiscoverKind
-}) {
-  const link =
-    kind === 'movie'
-      ? ({
-          to: '/movie/$movieId',
-          params: { movieId: result.libraryId },
-        } as const)
-      : ({
-          to: '/series/$seriesId',
-          params: { seriesId: result.libraryId },
-        } as const)
+function LibraryMovieCard({ result }: { result: CatalogSearchResult }) {
   return (
-    <Link {...link} aria-label={result.title} className={CARD_LINK_CLASS}>
+    <Link
+      to="/movie/$movieId"
+      params={{ movieId: result.libraryId }}
+      aria-label={result.title}
+      className={CARD_LINK_CLASS}
+    >
       <CardBody result={result} badge="In library" />
     </Link>
   )
 }
 
-function OutsideCard({
+function DiscoverTitleCard({
   result,
   kind,
   query,
@@ -88,6 +77,7 @@ function OutsideCard({
 }) {
   const requestable = useRequestable(kind, result.tmdbId)
   const dimmed = requestable === 'no'
+  const inLibrary = result.inLibrary && result.libraryId !== ''
   return (
     <Link
       to="/discover/$kind/$tmdbId"
@@ -97,12 +87,17 @@ function OutsideCard({
       data-requestable={requestable}
       className={CARD_LINK_CLASS}
     >
-      <CardBody result={result} dimmed={dimmed} />
+      <CardBody
+        result={result}
+        badge={inLibrary ? 'In library' : undefined}
+        dimmed={dimmed}
+      />
     </Link>
   )
 }
 
-// Library titles open their usual page; the rest open the Discovery title page.
+// Library movies open their usual page. Everything else, library series included, opens the
+// Discovery title page, so a series' missing episodes stay requestable.
 export function DiscoverCard({
   result,
   query,
@@ -114,8 +109,8 @@ export function DiscoverCard({
   if (!kind) {
     return null
   }
-  if (result.inLibrary && result.libraryId) {
-    return <LibraryCard result={result} kind={kind} />
+  if (kind === 'movie' && result.inLibrary && result.libraryId) {
+    return <LibraryMovieCard result={result} />
   }
-  return <OutsideCard result={result} kind={kind} query={query} />
+  return <DiscoverTitleCard result={result} kind={kind} query={query} />
 }
