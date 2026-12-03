@@ -128,19 +128,19 @@ describe('Player subtitles on desktop', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
     expect(
-      await screen.findByRole('menuitemradio', { name: 'Off' }),
+      await screen.findByRole('option', { name: 'Off' }),
     ).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'English' })).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'English' }),
+      screen.getByRole('option', { name: 'English (CC)' }),
     ).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'French (Forced)' })).toBeNull()
+    fireEvent.click(screen.getByRole('option', { name: 'Show more (1)' }))
     expect(
-      screen.getByRole('menuitemradio', { name: 'English (CC)' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('menuitemradio', { name: 'French (Forced)' }),
+      await screen.findByRole('option', { name: 'French (Forced)' }),
     ).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'English' }))
+    fireEvent.click(screen.getByRole('option', { name: 'English' }))
     await waitFor(() =>
       expect(fetchSpy).toHaveBeenCalledWith(en.url, expect.anything()),
     )
@@ -168,9 +168,7 @@ describe('Player subtitles on desktop', () => {
     expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
-    fireEvent.click(
-      await screen.findByRole('menuitemradio', { name: 'English (CC)' }),
-    )
+    fireEvent.click(await screen.findByRole('option', { name: 'English (CC)' }))
     playTo(video, 2)
     expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
       '[door creaks]',
@@ -234,26 +232,109 @@ describe('Player subtitles on desktop', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
     expect(
-      await screen.findByRole('menuitemradio', { name: 'English (1)' }),
+      await screen.findByRole('option', { name: 'English (1)' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'English (2)' }),
+      screen.getByRole('option', { name: 'English (2)' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'English (CC)' }),
+      screen.getByRole('option', { name: 'English (CC)' }),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: 'Show more (4)' }))
+    expect(
+      await screen.findByRole('option', { name: 'French (European)' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'French (European)' }),
+      screen.getByRole('option', { name: 'French (European, Forced)' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'French (European, Forced)' }),
+      screen.getByRole('option', { name: 'Portuguese (Brazil)' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: 'Portuguese (Brazil)' }),
+      screen.getByRole('option', { name: 'Turkish (Forced)' }),
     ).toBeInTheDocument()
+  })
+
+  it('lists English first, pins the active track, and searches every track after Show more', async () => {
+    const en = makeSubtitleTrack({
+      id: 'en-1',
+      language: 'en',
+      url: 'http://gw/sub/en.vtt',
+    })
+    const fr = makeSubtitleTrack({
+      id: 'fr-1',
+      language: 'fr',
+      url: 'http://gw/sub/fr.vtt',
+    })
+    const de = makeSubtitleTrack({
+      id: 'de-1',
+      language: 'de',
+      url: 'http://gw/sub/de.vtt',
+    })
+    const es = makeSubtitleTrack({
+      id: 'es-1',
+      language: 'es',
+      url: 'http://gw/sub/es.vtt',
+    })
+    mockVttFetch({ [fr.url]: SAMPLE_FR_VTT })
+    window.localStorage.setItem(
+      SUBTITLE_PREF_STORAGE_KEY,
+      JSON.stringify({ enabled: true, language: 'fr' }),
+    )
+
+    renderPlayer(() => playbackResponse({ subtitles: [en, fr, de, es] }))
+    const video = await findVideo()
+    loadVideo(video)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
     expect(
-      screen.getByRole('menuitemradio', { name: 'Turkish (Forced)' }),
+      await screen.findByRole('option', { name: 'English' }),
     ).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'French' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'German' })).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+
+    fireEvent.click(screen.getByRole('option', { name: 'Show more (2)' }))
+    const search = await screen.findByRole('combobox')
+    expect(screen.getByRole('option', { name: 'German' })).toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 'span' } })
+    await waitFor(() =>
+      expect(screen.queryByRole('option', { name: 'German' })).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('option', { name: 'Spanish' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+
+    // Reopening starts from the short list again, now pinning Spanish instead of French.
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    expect(
+      await screen.findByRole('option', { name: 'Spanish' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'French' })).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  it('opens straight to the searchable list when no English tracks exist', async () => {
+    const fr = makeSubtitleTrack({
+      id: 'fr-1',
+      language: 'fr',
+      url: 'http://gw/sub/fr.vtt',
+    })
+    const de = makeSubtitleTrack({
+      id: 'de-1',
+      language: 'de',
+      url: 'http://gw/sub/de.vtt',
+    })
+
+    renderPlayer(() => playbackResponse({ subtitles: [fr, de] }))
+    const video = await findVideo()
+    loadVideo(video)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    expect(await screen.findByRole('combobox')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'French' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'German' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Show more/ })).toBeNull()
   })
 
   it('adjusts caption position as controls hide and show, and stays rendered in full screen', async () => {
@@ -345,7 +426,7 @@ describe('Player subtitles on desktop', () => {
 
     // Selecting Off from the menu turns captions completely off.
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Off' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Off' }))
     expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
   })
 
@@ -427,7 +508,7 @@ describe('Player subtitles on desktop', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
     fireEvent.click(
-      await screen.findByRole('menuitemradio', { name: 'French (Canada)' }),
+      await screen.findByRole('option', { name: 'French (Canada)' }),
     )
     playTo(staleVideo, 2)
     expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
@@ -495,9 +576,7 @@ describe('Player subtitles on desktop', () => {
     playTo(initialVideo, 2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
-    fireEvent.click(
-      await screen.findByRole('menuitemradio', { name: 'English' }),
-    )
+    fireEvent.click(await screen.findByRole('option', { name: 'English' }))
 
     expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
       'Hello & welcome',
@@ -549,9 +628,7 @@ describe('Player subtitles on desktop', () => {
     playTo(initialVideo, 2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
-    fireEvent.click(
-      await screen.findByRole('menuitemradio', { name: 'English' }),
-    )
+    fireEvent.click(await screen.findByRole('option', { name: 'English' }))
 
     expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
       'Hello & welcome',
@@ -591,9 +668,7 @@ describe('Player subtitles on desktop', () => {
     playTo(video, 2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
-    fireEvent.click(
-      await screen.findByRole('menuitemradio', { name: 'English' }),
-    )
+    fireEvent.click(await screen.findByRole('option', { name: 'English' }))
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
     expect(getPlayback).toHaveBeenCalledTimes(2)

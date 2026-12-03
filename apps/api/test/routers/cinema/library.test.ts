@@ -13,6 +13,7 @@ import {
   MediaFileFilter,
   MediaFileKind,
   UnsupportedMediaFormatErrorSchema,
+  type ContinueWatchingItem,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
@@ -155,6 +156,10 @@ function cinemaClient(
       ],
     }),
   )
+}
+
+function cwMovie(entry: ContinueWatchingItem | undefined) {
+  return entry?.item.case === 'movie' ? entry.item.value : undefined
 }
 
 function ftypBytes(
@@ -955,7 +960,7 @@ describe('DeleteMediaFile', () => {
     }
   })
 
-  it('hides a movie from browse after deleting its file while keeping its catalog row and watch progress', async () => {
+  it('hides a movie from library lists after deleting its file but keeps it in Continue Watching and GetMovie as not available', async () => {
     const file = await addMp4('Dune.Part.Two.2024.mp4', 4_000n)
     const [movie] = await database.db
       .insert(cinemaMovies)
@@ -980,6 +985,7 @@ describe('DeleteMediaFile', () => {
     const beforeHome = await viewer.getHome({})
     expect(beforeHome.movies.map((m) => m.id)).toEqual([movie!.id])
     expect(beforeHome.continueWatching).toHaveLength(1)
+    expect(cwMovie(beforeHome.continueWatching[0])?.available).toBe(true)
 
     await cinemaClient(app, superAdmin.headers).deleteMediaFile({
       mediaFileId: file.id,
@@ -987,16 +993,38 @@ describe('DeleteMediaFile', () => {
 
     expect(gateway.objects.has(file.objectId)).toBe(false)
 
-    // Browse hides the movie once no files remain.
+    // Continue Watching keeps the movie with its metadata and progress, marked not available.
     const afterHome = await viewer.getHome({})
+    expect(afterHome.continueWatching).toHaveLength(1)
+    const evicted = afterHome.continueWatching[0]!
+    expect(evicted.progress?.positionMs).toBe(1_800_000n)
+    expect(evicted.item.case).toBe('movie')
+    if (evicted.item.case === 'movie') {
+      expect(evicted.item.value.id).toBe(movie!.id)
+      expect(evicted.item.value.title).toBe('Dune: Part Two')
+      expect(evicted.item.value.addedAt).toBeUndefined()
+      expect(evicted.item.value.available).toBe(false)
+    }
+    expect(
+      await codeOf(
+        viewer.getPlayback({
+          target: { target: { case: 'movieId', value: movie!.id } },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+
+    // Library lists and Recently added hide the movie once no files remain.
     expect(afterHome.heroes).toHaveLength(0)
-    expect(afterHome.continueWatching).toHaveLength(0)
     expect(afterHome.recentlyAdded).toHaveLength(0)
     expect(afterHome.movies).toHaveLength(0)
     expect((await viewer.listMovies({})).movies).toHaveLength(0)
-    expect(await codeOf(viewer.getMovie({ movieId: movie!.id }))).toBe(
-      Code.NotFound,
-    )
+
+    // The title page still loads the movie, marked not available, so it can be requested again.
+    const evictedMovie = (await viewer.getMovie({ movieId: movie!.id })).movie
+    expect(evictedMovie?.title).toBe('Dune: Part Two')
+    expect(evictedMovie?.available).toBe(false)
+    expect(evictedMovie?.addedAt).toBeUndefined()
+    expect(evictedMovie?.progress?.positionMs).toBe(1_800_000n)
 
     // Catalog row and watch progress both survive.
     const [catalogMovie] = await database.db
@@ -1033,9 +1061,11 @@ describe('DeleteMediaFile', () => {
     })
     const restoredHome = await viewer.getHome({})
     expect(restoredHome.continueWatching).toHaveLength(1)
+    expect(cwMovie(restoredHome.continueWatching[0])?.available).toBe(true)
+    expect(restored.movie?.available).toBe(true)
   })
 
-  it('hides an episode and then its series as files are deleted while keeping catalog rows and watch progress', async () => {
+  it('hides an episode and then its series from library lists as files are deleted but keeps them on the series page and in Continue Watching', async () => {
     const [series] = await database.db
       .insert(cinemaSeries)
       .values({
@@ -1089,26 +1119,57 @@ describe('DeleteMediaFile', () => {
       durationMs: 3_000_000n,
     })
 
-    // Deleting episode 2 hides only episode 2 while the series stays visible.
+    // Deleting episode 2 keeps it on the series page, marked not available.
     await admin.deleteMediaFile({ mediaFileId: file2.id })
     const partial = await viewer.getSeries({ seriesId: series!.id })
-    expect(partial.series?.totalEpisodeCount).toBe(1)
+    expect(partial.series?.totalEpisodeCount).toBe(2)
     expect(partial.series?.watchedEpisodeCount).toBe(1)
     expect(
-      partial.series?.seasons.flatMap((s) => s.episodes.map((e) => e.id)),
-    ).toEqual([ep1!.id])
+      partial.series?.seasons.flatMap((s) =>
+        s.episodes.map((e) => [e.id, e.available]),
+      ),
+    ).toEqual([
+      [ep1!.id, true],
+      [ep2!.id, false],
+    ])
 
-    // Deleting the last episode hides the entire series from browse.
+    // The in-progress episode stays in Continue Watching, marked not available.
+    const partialHome = await viewer.getHome({})
+    expect(partialHome.continueWatching).toHaveLength(1)
+    if (partialHome.continueWatching[0]?.item.case === 'episode') {
+      const entry = partialHome.continueWatching[0].item.value
+      expect(entry.seriesTitle).toBe('Severance')
+      expect(entry.episode?.id).toBe(ep2!.id)
+      expect(entry.episode?.title).toBe('Half Loop')
+      expect(entry.episode?.addedAt).toBeUndefined()
+      expect(entry.episode?.available).toBe(false)
+    } else {
+      expect.fail('expected an episode entry')
+    }
+    expect(partialHome.continueWatching[0]?.progress?.positionMs).toBe(600_000n)
+    expect(
+      await codeOf(
+        viewer.getPlayback({
+          target: { target: { case: 'episodeId', value: ep2!.id } },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+
+    // Deleting the last episode hides the entire series from library lists, but Continue
+    // Watching still shows the episode the viewer is on.
     await admin.deleteMediaFile({ mediaFileId: file1.id })
     const afterHome = await viewer.getHome({})
     expect(afterHome.heroes).toHaveLength(0)
-    expect(afterHome.continueWatching).toHaveLength(0)
+    expect(afterHome.continueWatching).toHaveLength(1)
     expect(afterHome.recentlyAdded).toHaveLength(0)
     expect(afterHome.series).toHaveLength(0)
     expect((await viewer.listSeries({})).series).toHaveLength(0)
-    expect(await codeOf(viewer.getSeries({ seriesId: series!.id }))).toBe(
-      Code.NotFound,
-    )
+    const evictedSeries = (await viewer.getSeries({ seriesId: series!.id }))
+      .series
+    expect(evictedSeries?.addedAt).toBeUndefined()
+    expect(
+      evictedSeries?.seasons.flatMap((s) => s.episodes.map((e) => e.available)),
+    ).toEqual([false, false])
 
     // Series, episode, and watch progress rows survive.
     const seriesRows = await database.db
@@ -1142,8 +1203,9 @@ describe('DeleteMediaFile', () => {
       .where(eq(cinemaMediaFiles.id, replacement.id))
 
     const restored = await viewer.getSeries({ seriesId: series!.id })
-    const restoredEp2 = restored.series?.seasons[0]?.episodes[0]
+    const restoredEp2 = restored.series?.seasons[0]?.episodes[1]
     expect(restoredEp2?.id).toBe(ep2!.id)
+    expect(restoredEp2?.available).toBe(true)
     expect(restoredEp2?.progress).toMatchObject({
       positionMs: 600_000n,
       durationMs: 3_000_000n,

@@ -4,19 +4,37 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  DownloadJobStatus,
+  RelayStreamFormat,
+  RequestMode,
+  RequestPriority,
   RequestStatus,
   SourceTransport,
+  type DownloadJobSchema,
+  type DownloadLocationSchema,
+  type DownloadTaskSchema,
+  type EvictionSchema,
+  type LibraryStorageSchema,
   type RequestTarget,
   type SourceCandidateSchema,
   type SourceSchema,
   type SourceTarget,
   type SourceTargetSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
+  DownloadJobRow,
   DownloadJobStatusValue,
   DownloadTarget,
+  RequestModeValue,
+  RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
+import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
+import type {
+  cinemaRelayStreamFormat,
+  StoredCandidate,
+} from '#/db/schemas/cinema/requests.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -32,6 +50,7 @@ import {
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
+import type { LibraryStorage } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
 // A link the add-on refuses or cannot serve needs fixing; a slow or down add-on may recover.
@@ -155,6 +174,19 @@ export function requestTargetFromWire(
   }
 }
 
+/** The stored mode for a wire RequestMode; unspecified means When ready. */
+export function requestModeFromWire(mode: RequestMode): RequestModeValue {
+  return mode === RequestMode.ASAP ? 'asap' : 'when_ready'
+}
+
+/** InvalidArgument error for a Play now request for a whole season. */
+export function seasonPlayNowError(): ConnectError {
+  return new ConnectError(
+    'play now is for a movie or a single episode, not a season',
+    Code.InvalidArgument,
+  )
+}
+
 /** A movie or episode as a SourceTarget message. */
 export function downloadTargetToWire(
   target: DownloadTarget,
@@ -200,4 +232,223 @@ export function requestStatusToWire(
 /** AlreadyExists error for a request whose title is already playable in the library. */
 export function titleInLibraryError(): ConnectError {
   return new ConnectError('title is already in the library', Code.AlreadyExists)
+}
+
+// Neutral on purpose: viewers never learn the cap, usage, or anything about sources.
+export function libraryFullError(): ConnectError {
+  return new ConnectError('Cinema is full right now', Code.ResourceExhausted)
+}
+
+const JOB_STATUS_TO_WIRE: Record<DownloadJobStatusValue, DownloadJobStatus> = {
+  queued: DownloadJobStatus.QUEUED,
+  downloading: DownloadJobStatus.DOWNLOADING,
+  ready: DownloadJobStatus.READY,
+  unavailable: DownloadJobStatus.UNAVAILABLE,
+  cancelled: DownloadJobStatus.CANCELLED,
+}
+
+const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
+  high: RequestPriority.HIGH,
+  medium: RequestPriority.MEDIUM,
+  low: RequestPriority.LOW,
+}
+
+/** A candidate stored on a job as a SourceCandidate message, for Super-Admins only. */
+export function storedCandidateToWire(
+  c: StoredCandidate,
+): MessageInitShape<typeof SourceCandidateSchema> {
+  return {
+    sourceId: c.sourceId,
+    sourceName: c.sourceName,
+    streamTitle: c.streamTitle,
+    transport:
+      c.transport === 'https'
+        ? SourceTransport.HTTPS
+        : SourceTransport.BITTORRENT,
+    resolutionHeight: c.resolutionHeight,
+    sizeBytes: c.sizeBytes === undefined ? undefined : BigInt(c.sizeBytes),
+    seeders: c.seeders,
+  }
+}
+
+/** A job row as a DownloadJob message, for Super-Admins only. */
+export function downloadJobToWire(
+  row: DownloadJobRow,
+): MessageInitShape<typeof DownloadJobSchema> {
+  return {
+    id: row.id,
+    target: downloadTargetToWire(downloadJobTarget(row)),
+    displayTitle: row.displayTitle,
+    priority: PRIORITY_TO_WIRE[row.priority],
+    status: JOB_STATUS_TO_WIRE[row.status],
+    candidates: (row.candidates ?? []).map(storedCandidateToWire),
+    attempts: row.attempts,
+    downloadedBytes: row.downloadedBytes,
+    totalBytes: row.totalBytes ?? undefined,
+    error: row.error ?? '',
+    mediaFileId: row.mediaFileId ?? '',
+    createdAt: timestampFromDate(row.createdAt),
+    updatedAt: timestampFromDate(row.updatedAt),
+  }
+}
+
+/** The candidate a leased job should try next, or null when it has none left. */
+export function nextCandidate(row: DownloadJobRow): StoredCandidate | null {
+  return row.candidates?.[row.attempts] ?? null
+}
+
+function locationToWire(
+  candidate: StoredCandidate,
+): MessageInitShape<typeof DownloadLocationSchema> {
+  return candidate.transport === 'https'
+    ? { location: { case: 'httpsUrl', value: candidate.httpsUrl ?? '' } }
+    : {
+        location: {
+          case: 'torrent',
+          value: {
+            infoHash: candidate.infoHash ?? '',
+            fileIndex: candidate.fileIndex,
+            trackers: candidate.trackers ?? [],
+          },
+        },
+      }
+}
+
+function sizeToWire(candidate: StoredCandidate): bigint | undefined {
+  return candidate.sizeBytes === undefined
+    ? undefined
+    : BigInt(candidate.sizeBytes)
+}
+
+// Fields every task for a leased job carries.
+function leasedTaskBase(row: DownloadJobRow) {
+  return {
+    jobId: row.id,
+    leaseToken: row.leaseToken ?? '',
+    leaseExpiresAt: row.leaseExpiresAt
+      ? timestampFromDate(row.leaseExpiresAt)
+      : undefined,
+    target: downloadTargetToWire(downloadJobTarget(row)),
+    mode: row.mode === 'asap' ? RequestMode.ASAP : RequestMode.WHEN_READY,
+  }
+}
+
+/** A leased job and its next candidate as a DownloadTask message for the downloader. */
+export function downloadTaskToWire(
+  row: DownloadJobRow,
+  candidate: StoredCandidate,
+): MessageInitShape<typeof DownloadTaskSchema> {
+  return {
+    ...leasedTaskBase(row),
+    location: locationToWire(candidate),
+    sizeBytes: sizeToWire(candidate),
+  }
+}
+
+/** The untried candidates a Play now job races, by their index in the job's ranked list. */
+export function raceCandidates(
+  row: DownloadJobRow,
+  count: number,
+): { index: number; candidate: StoredCandidate }[] {
+  return (row.candidates ?? [])
+    .map((candidate, index) => ({ index, candidate }))
+    .slice(row.attempts, row.attempts + count)
+}
+
+/** A leased Play now job as a DownloadTask that races the given candidates. */
+export function raceTaskToWire(
+  row: DownloadJobRow,
+  race: { index: number; candidate: StoredCandidate }[],
+): MessageInitShape<typeof DownloadTaskSchema> {
+  return {
+    ...leasedTaskBase(row),
+    race: race.map(({ index, candidate }) => ({
+      candidateIndex: index,
+      location: locationToWire(candidate),
+      sizeBytes: sizeToWire(candidate),
+    })),
+  }
+}
+
+/** FailedPrecondition error for a downloader call whose job was cancelled or lease lost. */
+export function staleLeaseError(): ConnectError {
+  return new ConnectError(
+    'job was cancelled or its lease was lost',
+    Code.FailedPrecondition,
+  )
+}
+
+/** The shared Cinema library's cap and usage as a LibraryStorage message. */
+export function libraryStorageToWire(
+  storage: LibraryStorage,
+): MessageInitShape<typeof LibraryStorageSchema> {
+  return {
+    capBytes: storage.capBytes ?? undefined,
+    storedBytes: storage.storedBytes,
+    handUploadsInFlightBytes: storage.handUploadsInFlightBytes,
+    downloadsInFlightBytes: storage.downloadsInFlightBytes,
+  }
+}
+
+/** An eviction as an Eviction message. The target is unset once the title left the catalog. */
+export function evictionToWire({
+  eviction,
+  movie,
+  episode,
+  series,
+}: EvictionListItem): MessageInitShape<typeof EvictionSchema> {
+  const target: DownloadTarget | null = movie
+    ? { kind: 'movie', tmdbMovieId: movie.tmdbId }
+    : episode && series
+      ? { kind: 'episode', tmdbSeriesId: series.tmdbId, ...episode }
+      : null
+  return {
+    id: eviction.id,
+    target: target ? downloadTargetToWire(target) : undefined,
+    displayTitle: eviction.displayTitle,
+    sizeBytes: eviction.sizeBytes,
+    lastActivityAt: timestampFromDate(eviction.lastActivityAt),
+    evictedAt: timestampFromDate(eviction.evictedAt),
+  }
+}
+
+/** file or hls: how the relay serves a Play now job. */
+export type RelayStreamFormatValue =
+  (typeof cinemaRelayStreamFormat.enumValues)[number]
+
+const RELAY_FORMAT_TO_WIRE: Record<RelayStreamFormatValue, RelayStreamFormat> =
+  {
+    file: RelayStreamFormat.FILE,
+    hls: RelayStreamFormat.HLS,
+  }
+
+/** The relay format a downloader reports; unspecified is rejected. */
+export function relayStreamFormatFromWire(
+  format: RelayStreamFormat,
+): RelayStreamFormatValue {
+  switch (format) {
+    case RelayStreamFormat.FILE:
+      return 'file'
+    case RelayStreamFormat.HLS:
+      return 'hls'
+    default:
+      throw new ConnectError('format must be file or hls', Code.InvalidArgument)
+  }
+}
+
+/** A stored relay format as a RelayStreamFormat enum value. */
+export function relayStreamFormatToWire(
+  format: RelayStreamFormatValue,
+): RelayStreamFormat {
+  return RELAY_FORMAT_TO_WIRE[format]
+}
+
+/** FailedPrecondition error for a relay call on a job that is not Play now. */
+export function notPlayNowJobError(): ConnectError {
+  return new ConnectError('job is not a Play now job', Code.FailedPrecondition)
+}
+
+/** NotFound error when a title has no Play now job a viewer can watch. */
+export function noRelayPlaybackError(): ConnectError {
+  return new ConnectError('no Play now job for this title', Code.NotFound)
 }

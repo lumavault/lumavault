@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 
 import {
   READ_TICKET_TTL_SECONDS,
+  RELAY_TICKET_TTL_SECONDS,
   TICKET_CLOCK_SKEW_SECONDS,
   TICKET_PREFIX,
   UPLOAD_TICKET_TTL_SECONDS,
@@ -22,10 +23,17 @@ export interface UploadTicketScope {
 /** A read ticket covers one object, or one chunk such as a thumbnail. */
 export type ReadTicketScope = { objectId: string } | { chunkSha256: string }
 
+/** A relay ticket lets one viewer stream one Play now job from the downloader's relay. */
+export interface RelayTicketScope {
+  jobId: string
+  userId: string
+}
+
 export type TicketClaims =
   | { kind: 'up'; exp: number; namespace: number; maxSizeBytes: bigint }
   | { kind: 'rd'; exp: number; objectId: string }
   | { kind: 'rd'; exp: number; chunkSha256: string }
+  | { kind: 'rl'; exp: number; jobId: string; userId: string }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
 
@@ -62,6 +70,23 @@ export function signReadTicket(
     ticket: sign(secret, `{"k":"rd","exp":${exp},${target}}`),
     expiresAt: new Date(exp * 1000),
   }
+}
+
+/**
+ * Signs a 6-hour relay ticket for one viewer and one Play now job. It must be signed with the
+ * relay secret, never the Gateway ticket secret.
+ */
+export function signRelayTicket(
+  secret: string,
+  scope: RelayTicketScope,
+  now: Date = new Date(),
+): SignedTicket {
+  if (!scope.jobId || !scope.userId) {
+    throw new Error('relay tickets need a job and a viewer')
+  }
+  const exp = epochSeconds(now) + RELAY_TICKET_TTL_SECONDS
+  const json = `{"k":"rl","exp":${exp},"job":${JSON.stringify(scope.jobId)},"usr":${JSON.stringify(scope.userId)}}`
+  return { ticket: sign(secret, json), expiresAt: new Date(exp * 1000) }
 }
 
 export class TicketError extends Error {
@@ -125,6 +150,19 @@ export function verifyTicket(
   return claims
 }
 
+/** Checks a relay ticket the way the downloader's relay does: a valid ticket of the relay kind. */
+export function verifyRelayTicket(
+  secret: string,
+  token: string,
+  now: Date = new Date(),
+): Extract<TicketClaims, { kind: 'rl' }> {
+  const claims = verifyTicket(secret, token, now)
+  if (claims.kind !== 'rl') {
+    throw new TicketError('claims', `want a relay ticket, got ${claims.kind}`)
+  }
+  return claims
+}
+
 function toClaims(p: Record<string, unknown>): TicketClaims {
   const exp = p.exp
   if (typeof exp !== 'number' || !Number.isInteger(exp) || exp === 0) {
@@ -157,6 +195,17 @@ function toClaims(p: Record<string, unknown>): TicketClaims {
     return obj !== undefined
       ? { kind: 'rd', exp, objectId: obj }
       : { kind: 'rd', exp, chunkSha256: chk! }
+  }
+  if (p.k === 'rl') {
+    if (
+      typeof p.job !== 'string' ||
+      p.job === '' ||
+      typeof p.usr !== 'string' ||
+      p.usr === ''
+    ) {
+      throw new TicketError('claims', 'relay ticket needs job and usr')
+    }
+    return { kind: 'rl', exp, jobId: p.job, userId: p.usr }
   }
   throw new TicketError('claims', `unknown kind ${String(p.k)}`)
 }

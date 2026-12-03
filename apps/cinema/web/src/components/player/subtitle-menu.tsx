@@ -1,19 +1,27 @@
+import { useRef, useState } from 'react'
 import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@lumavault/ui/components/ui/dropdown-menu'
-import { SubtitlesIcon } from 'lucide-react'
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@lumavault/ui/components/ui/command'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@lumavault/ui/components/ui/popover'
+import { ChevronDownIcon, SubtitlesIcon } from 'lucide-react'
 
-import { subtitleTrackLabel, subtitleTrackLabels } from './subtitle-prefs'
-
-const OFF_TRACK_VALUE = '__off__'
+import { SUBTITLE_SHORT_LIST_LANGUAGE } from './constants'
+import {
+  baseLanguage,
+  subtitleTrackLabel,
+  subtitleTrackLabels,
+} from './subtitle-prefs'
 
 interface SubtitleMenuProps {
   tracks: readonly SubtitleTrack[]
@@ -28,15 +36,44 @@ export function SubtitleMenu({
   onSelectTrack,
   onOpenChange,
 }: SubtitleMenuProps) {
+  const [open, setOpen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const commandRef = useRef<HTMLDivElement>(null)
+
   if (tracks.length === 0) {
     return null
   }
 
   const labels = subtitleTrackLabels(tracks)
+  const shortList = tracks.filter(
+    (track) =>
+      baseLanguage(track.language) === SUBTITLE_SHORT_LIST_LANGUAGE ||
+      track.id === activeTrackId,
+  )
+  const hasShortListLanguage = tracks.some(
+    (track) => baseLanguage(track.language) === SUBTITLE_SHORT_LIST_LANGUAGE,
+  )
+  // Videos with no tracks in the short-list language open straight to the full list.
+  const showAll = expanded || !hasShortListLanguage
+  const visibleTracks = showAll ? tracks : shortList
+  const hiddenCount = tracks.length - shortList.length
+
+  function handleOpenChange(next: boolean) {
+    setOpen(next)
+    if (!next) {
+      setExpanded(false)
+    }
+    onOpenChange(next)
+  }
+
+  function select(trackId: string | null) {
+    onSelectTrack(trackId)
+    handleOpenChange(false)
+  }
 
   return (
-    <DropdownMenu onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger
         render={
           <Button
             type="button"
@@ -47,35 +84,55 @@ export function SubtitleMenu({
         }
       >
         <SubtitlesIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
+      </PopoverTrigger>
+      <PopoverContent
         side="top"
         align="end"
-        className="w-auto min-w-44 max-w-72"
+        className="w-64 p-0"
+        initialFocus={commandRef}
       >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Subtitles</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={activeTrackId ?? OFF_TRACK_VALUE}
-            onValueChange={(value) =>
-              onSelectTrack(value === OFF_TRACK_VALUE ? null : value)
-            }
-          >
-            <DropdownMenuRadioItem value={OFF_TRACK_VALUE} closeOnClick>
-              Off
-            </DropdownMenuRadioItem>
-            {tracks.map((track) => (
-              <DropdownMenuRadioItem
-                key={track.id}
-                value={track.id}
-                closeOnClick
+        <Command ref={commandRef} label="Subtitles">
+          {showAll ? (
+            <CommandInput autoFocus placeholder="Search languages" />
+          ) : null}
+          <CommandList>
+            <CommandEmpty>No subtitles found.</CommandEmpty>
+            <CommandGroup heading="Subtitles">
+              <CommandItem
+                value="Off"
+                data-checked={activeTrackId === null}
+                onSelect={() => select(null)}
               >
-                {labels.get(track.id) ?? subtitleTrackLabel(track)}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+                Off
+              </CommandItem>
+              {visibleTracks.map((track) => {
+                const label = labels.get(track.id) ?? subtitleTrackLabel(track)
+                return (
+                  <CommandItem
+                    key={track.id}
+                    value={label}
+                    keywords={[track.language]}
+                    data-checked={track.id === activeTrackId}
+                    onSelect={() => select(track.id)}
+                  >
+                    {label}
+                  </CommandItem>
+                )
+              })}
+              {!showAll && hiddenCount > 0 ? (
+                <CommandItem
+                  value="Show more"
+                  className="text-muted-foreground [&>svg:last-child]:hidden"
+                  onSelect={() => setExpanded(true)}
+                >
+                  <ChevronDownIcon />
+                  Show more ({hiddenCount})
+                </CommandItem>
+              ) : null}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   )
 }

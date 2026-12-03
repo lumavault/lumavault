@@ -12,7 +12,9 @@ import {
   type LibraryFilterKey,
 } from '#/components/admin/cinema/library-files-card'
 import { DownloadsCard } from '#/components/admin/cinema/sources/downloads-card'
+import { EvictionsCard } from '#/components/admin/cinema/sources/evictions-card'
 import { SourcesCard } from '#/components/admin/cinema/sources/sources-card'
+import { StorageCard } from '#/components/admin/cinema/sources/storage-card'
 import { cinemaUploads } from '#/components/admin/cinema/upload-queue'
 import { rpcErrorMessage } from '#/lib/format'
 import { UploadIcon } from 'lucide-react'
@@ -23,6 +25,7 @@ const DOWNLOADS_REFRESH_MS = 5000
 function AdminCinemaPage() {
   const pagination = useCursorPagination()
   const downloadsPagination = useCursorPagination()
+  const evictionsPagination = useCursorPagination()
   const [filter, setFilter] = React.useState<LibraryFilterKey>('all')
   const [query, setQuery] = React.useState('')
 
@@ -47,6 +50,17 @@ function AdminCinemaPage() {
       placeholderData: (previous) => previous,
       refetchInterval: DOWNLOADS_REFRESH_MS,
     },
+  )
+
+  const storageQuery = useQuery(
+    CinemaSourcesService.method.getLibraryStorage,
+    {},
+  )
+
+  const evictionsQuery = useQuery(
+    CinemaSourcesService.method.listEvictions,
+    { pageSize: PAGE_SIZE, pageToken: evictionsPagination.pageToken },
+    { placeholderData: (previous) => previous },
   )
 
   return (
@@ -111,6 +125,30 @@ function AdminCinemaPage() {
         nextPageToken={jobsQuery.data?.nextPageToken ?? ''}
         onPrevious={downloadsPagination.goPrevious}
         onNext={downloadsPagination.goNext}
+      />
+
+      <StorageCard
+        storage={storageQuery.data?.storage}
+        isPending={storageQuery.isPending}
+        errorMessage={
+          storageQuery.error
+            ? rpcErrorMessage(storageQuery.error, 'Could not load storage.')
+            : undefined
+        }
+      />
+
+      <EvictionsCard
+        evictions={evictionsQuery.data?.evictions ?? []}
+        isPending={evictionsQuery.isPending}
+        errorMessage={
+          evictionsQuery.error
+            ? rpcErrorMessage(evictionsQuery.error, 'Could not load evictions.')
+            : undefined
+        }
+        hasPrevious={evictionsPagination.hasPrevious}
+        nextPageToken={evictionsQuery.data?.nextPageToken ?? ''}
+        onPrevious={evictionsPagination.goPrevious}
+        onNext={evictionsPagination.goNext}
       />
     </div>
   )

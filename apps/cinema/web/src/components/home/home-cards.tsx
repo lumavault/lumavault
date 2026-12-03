@@ -5,6 +5,10 @@ import type {
   SeriesSummary,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Link } from '@tanstack/react-router'
+import {
+  NOT_AVAILABLE_ART_CLASS,
+  NotAvailableLabel,
+} from '#/components/title/not-available'
 import { PlayLink, type PlayTarget } from '#/components/title/play-link'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
@@ -99,6 +103,11 @@ interface ContinueDetails {
   artUrl: string
   label: string
   playable: PlayTarget
+  available: boolean
+  // The title page a not available entry opens, where it can be requested again.
+  page:
+    | { to: '/movie/$movieId'; params: { movieId: string } }
+    | { to: '/series/$seriesId'; params: { seriesId: string } }
 }
 
 function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
@@ -111,10 +120,13 @@ function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
         artUrl: movie.backdropUrl || movie.posterUrl,
         label: `Resume ${movie.title}`,
         playable: { case: 'movieId', value: movie.id },
+        available: movie.available,
+        page: { to: '/movie/$movieId', params: { movieId: movie.id } },
       }
     }
     case 'episode': {
-      const { seriesTitle, seriesBackdropUrl, episode } = entry.item.value
+      const { seriesId, seriesTitle, seriesBackdropUrl, episode } =
+        entry.item.value
       if (!episode) {
         return null
       }
@@ -125,6 +137,8 @@ function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
         artUrl: episode.stillUrl || seriesBackdropUrl,
         label: `Resume ${seriesTitle}, ${code}`,
         playable: { case: 'episodeId', value: episode.id },
+        available: episode.available,
+        page: { to: '/series/$seriesId', params: { seriesId } },
       }
     }
     default:
@@ -132,24 +146,24 @@ function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
   }
 }
 
-// Landscape card that resumes a movie or episode where the viewer left off.
+// Landscape card that resumes a movie or episode where the viewer left off. A title whose file
+// was removed shows dimmed and opens its title page instead.
 export function ContinueCard({ entry }: { entry: ContinueWatchingItem }) {
   const details = continueDetails(entry)
   if (!details) {
     return null
   }
 
-  return (
-    <PlayLink
-      playable={details.playable}
-      aria-label={details.label}
-      className={`${CARD_LINK_CLASS} w-64 sm:w-72 2xl:w-80`}
-    >
+  const className = `${CARD_LINK_CLASS} w-64 sm:w-72 2xl:w-80`
+  const content = (
+    <>
       <TitleArt
         title={details.title}
         src={details.artUrl}
         aspect="backdrop"
-        className={ART_HOVER_CLASS}
+        className={
+          details.available ? ART_HOVER_CLASS : NOT_AVAILABLE_ART_CLASS
+        }
       >
         <ProgressBar
           progress={entry.progress}
@@ -163,7 +177,29 @@ export function ContinueCard({ entry }: { entry: ContinueWatchingItem }) {
             {details.subtitle}
           </span>
         ) : null}
+        {details.available ? null : <NotAvailableLabel className="text-xs" />}
       </div>
+    </>
+  )
+
+  if (!details.available) {
+    return (
+      <Link
+        {...details.page}
+        aria-label={`${details.title}${details.subtitle ? `, ${details.subtitle}` : ''}, not available`}
+        className={className}
+      >
+        {content}
+      </Link>
+    )
+  }
+  return (
+    <PlayLink
+      playable={details.playable}
+      aria-label={details.label}
+      className={className}
+    >
+      {content}
     </PlayLink>
   )
 }

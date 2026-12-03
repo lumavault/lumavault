@@ -209,7 +209,8 @@ export function AirPlayButton({
 interface PlayerControlsProps {
   video: HTMLVideoElement
   state: MediaState
-  src: string
+  // Stream for seek bar frame previews; none means no previews.
+  previewSrc: string | undefined
   nowPlaying: NowPlaying | undefined
   visible: boolean
   onHoverChange: (hovering: boolean) => void
@@ -224,7 +225,7 @@ interface PlayerControlsProps {
 export function PlayerControls({
   video,
   state,
-  src,
+  previewSrc,
   nowPlaying,
   visible,
   onHoverChange,
@@ -260,7 +261,7 @@ export function PlayerControls({
         onPointerLeave={() => onHoverChange(false)}
       >
         <SeekBar
-          src={src}
+          previewSrc={previewSrc}
           currentTime={state.currentTime}
           duration={state.duration}
           bufferedEnd={state.bufferedEnd}

@@ -15,6 +15,7 @@ import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
+  cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
@@ -32,6 +33,7 @@ import {
 import { alias } from 'drizzle-orm/pg-core'
 
 import type {
+  CatalogEpisode,
   ContinueWatchingEpisodeRow,
   EpisodeArtTarget,
   PlayableEpisode,
@@ -49,12 +51,14 @@ interface EpisodeActivity {
   updatedAt: Date
 }
 
-function toPlayableEpisode(row: {
+interface EpisodeQueryRow {
   episode: typeof cinemaEpisodes.$inferSelect
   stillObjectId: string | null
-  addedAt: Date | string
+  addedAt: Date | string | null
   progress: WatchProgressRow | null
-}): PlayableEpisode {
+}
+
+function toCatalogEpisode(row: EpisodeQueryRow): CatalogEpisode {
   return {
     id: row.episode.id,
     seriesId: row.episode.seriesId,
@@ -66,12 +70,13 @@ function toPlayableEpisode(row: {
     runtimeMinutes: row.episode.runtimeMinutes,
     stillObjectId: row.stillObjectId,
     airDate: row.episode.airDate,
-    addedAt: asDate(row.addedAt),
+    addedAt: row.addedAt === null ? null : asDate(row.addedAt),
     progress: row.progress,
   }
 }
 
-function selectPlayableEpisodes(db: DbOrTx, userId: string) {
+// Catalog episodes left joined to their files; library reads add hasFile so episodes with no file stay hidden.
+function selectEpisodes(db: DbOrTx, userId: string) {
   const episodeFiles = db
     .select({
       episodeId: cinemaMediaFiles.episodeId,
@@ -84,7 +89,7 @@ function selectPlayableEpisodes(db: DbOrTx, userId: string) {
     .groupBy(cinemaMediaFiles.episodeId)
     .as('episode_files')
 
-  return db
+  const query = db
     .select({
       episode: cinemaEpisodes,
       stillObjectId: stillClaim.objectId,
@@ -92,7 +97,7 @@ function selectPlayableEpisodes(db: DbOrTx, userId: string) {
       progress: cinemaWatchProgress,
     })
     .from(cinemaEpisodes)
-    .innerJoin(episodeFiles, eq(episodeFiles.episodeId, cinemaEpisodes.id))
+    .leftJoin(episodeFiles, eq(episodeFiles.episodeId, cinemaEpisodes.id))
     .leftJoin(
       cinemaWatchProgress,
       and(
@@ -104,6 +109,7 @@ function selectPlayableEpisodes(db: DbOrTx, userId: string) {
       stillClaim,
       activeClaimOn(stillClaim, cinemaEpisodes.stillObjectId),
     )
+  return { query, hasFile: isNotNull(episodeFiles.episodeId) }
 }
 
 /** All playable episodes of one series ordered by season and episode number ascending. */
@@ -112,18 +118,40 @@ export async function getPlayableEpisodesBySeriesId(
   seriesId: string,
   userId: string,
 ): Promise<PlayableEpisode[]> {
-  const rows = await selectPlayableEpisodes(db, userId)
+  const { query, hasFile } = selectEpisodes(db, userId)
+  const rows = await query
+    .where(and(hasFile, eq(cinemaEpisodes.seriesId, uuid(seriesId))))
+    .orderBy(
+      asc(cinemaEpisodes.seasonNumber),
+      asc(cinemaEpisodes.episodeNumber),
+    )
+    .catch(noRowsOnBadUuid)
+  // Narrows the hasFile rows to playable episodes.
+  return rows.flatMap((row) => {
+    const episode = toCatalogEpisode(row)
+    return episode.addedAt ? [{ ...episode, addedAt: episode.addedAt }] : []
+  })
+}
+
+/** All episodes of one series once in the library, file or not, ordered by season and episode number ascending. */
+export async function getLibraryEpisodesBySeriesId(
+  db: DbOrTx,
+  seriesId: string,
+  userId: string,
+): Promise<CatalogEpisode[]> {
+  const { query } = selectEpisodes(db, userId)
+  const rows = await query
     .where(eq(cinemaEpisodes.seriesId, uuid(seriesId)))
     .orderBy(
       asc(cinemaEpisodes.seasonNumber),
       asc(cinemaEpisodes.episodeNumber),
     )
     .catch(noRowsOnBadUuid)
-  return rows.map(toPlayableEpisode)
+  return rows.map(toCatalogEpisode)
 }
 
 function isAfterEpisode(
-  candidate: PlayableEpisode,
+  candidate: CatalogEpisode,
   seasonNumber: number,
   episodeNumber: number,
 ): boolean {
@@ -135,11 +163,13 @@ function isAfterEpisode(
 }
 
 // Picks the single Continue Watching episode for one series from activity ordered newest first.
+// Episodes come from the catalog, so an episode whose file was removed is still picked rather
+// than skipped, and shows as not available.
 function pickContinueEpisode(
   activity: EpisodeActivity[],
-  episodes: PlayableEpisode[],
+  episodes: CatalogEpisode[],
 ): {
-  episode: PlayableEpisode
+  episode: CatalogEpisode
   progress: WatchProgressRow | null
   activityAt: Date
 } | null {
@@ -150,7 +180,6 @@ function pickContinueEpisode(
       if (ep?.progress) {
         return { episode: ep, progress: ep.progress, activityAt: row.updatedAt }
       }
-      // Episode file was removed; fall back to older activity in this series.
       continue
     }
     if (row.finished) {
@@ -176,7 +205,8 @@ function pickContinueEpisode(
 
 /**
  * In-progress episodes and queued next unwatched episodes after a finished episode, at most
- * one entry per series, ordered by the caller's most recent activity.
+ * one entry per series, ordered by the caller's most recent activity. Episodes whose file was
+ * removed stay listed, with addedAt null.
  */
 export async function getContinueWatchingEpisodes(
   db: DbOrTx,
@@ -220,9 +250,9 @@ export async function getContinueWatchingEpisodes(
   }
 
   const seriesIds = [...activityBySeries.keys()]
-  const [playableRows, seriesHeaders] = await Promise.all([
-    selectPlayableEpisodes(db, options.userId)
-      .where(inArray(cinemaEpisodes.seriesId, seriesIds))
+  const [episodeRows, seriesHeaders] = await Promise.all([
+    selectEpisodes(db, options.userId)
+      .query.where(inArray(cinemaEpisodes.seriesId, seriesIds))
       .orderBy(
         asc(cinemaEpisodes.seasonNumber),
         asc(cinemaEpisodes.episodeNumber),
@@ -230,9 +260,9 @@ export async function getContinueWatchingEpisodes(
     getSeriesHeadersByIds(db, seriesIds),
   ])
 
-  const episodesBySeries = new Map<string, PlayableEpisode[]>()
-  for (const row of playableRows) {
-    const ep = toPlayableEpisode(row)
+  const episodesBySeries = new Map<string, CatalogEpisode[]>()
+  for (const row of episodeRows) {
+    const ep = toCatalogEpisode(row)
     const list = episodesBySeries.get(ep.seriesId) ?? []
     list.push(ep)
     episodesBySeries.set(ep.seriesId, list)
@@ -262,6 +292,29 @@ export async function getContinueWatchingEpisodes(
     return diff !== 0 ? diff : b.episode.id.localeCompare(a.episode.id)
   })
   return results.slice(0, options.limit)
+}
+
+/**
+ * The library episode for a series TMDB ID and episode numbers, with or without a file, or null
+ * when it was never added.
+ */
+export async function getEpisodeIdByTmdbIds(
+  db: DbOrTx,
+  key: { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: cinemaEpisodes.id })
+    .from(cinemaEpisodes)
+    .innerJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .where(
+      and(
+        eq(cinemaSeries.tmdbId, key.tmdbSeriesId),
+        eq(cinemaEpisodes.seasonNumber, key.seasonNumber),
+        eq(cinemaEpisodes.episodeNumber, key.episodeNumber),
+      ),
+    )
+    .limit(1)
+  return row?.id ?? null
 }
 
 /** The series an episode belongs to, or null when the episode does not exist. */
