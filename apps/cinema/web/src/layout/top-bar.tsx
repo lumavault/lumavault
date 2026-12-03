@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
+import { CinemaLogo } from '#/components/brand/cinema-logo'
 import { AccountMenu } from '#/layout/account-menu'
 import { TopBarSearch } from '#/layout/top-bar-search'
 
@@ -36,9 +37,12 @@ export function TopBar() {
       <div className="mx-auto flex h-16 items-center gap-4 px-4 sm:gap-8 sm:px-8 lg:px-12">
         <Link
           to="/"
-          className="rounded-sm text-lg font-extrabold tracking-tight whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex items-center gap-2.5 rounded-sm text-lg font-extrabold tracking-tight whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
-          <span className="hidden sm:inline">LumaVault </span>Cinema
+          <CinemaLogo className="h-5 w-auto shrink-0" />
+          <span>
+            <span className="hidden sm:inline">LumaVault</span> Cinema
+          </span>
         </Link>
         <nav aria-label="Main" className="flex items-center gap-4 sm:gap-6">
           {/* Phones drop this link to make room; the logo also goes Home. */}

@@ -594,6 +594,101 @@ describe('createTmdbClient IMDb ID lookup', () => {
   })
 })
 
+describe('createTmdbClient original language lookup', () => {
+  it('resolves a movie and a series to their original languages', async () => {
+    handler = (req, res) => {
+      if (req.path === '/3/movie/129') {
+        sendJson(res, 200, {
+          id: 129,
+          title: 'Spirited Away',
+          original_language: 'ja',
+        })
+      } else if (req.path === '/3/tv/1396') {
+        sendJson(res, 200, {
+          id: 1396,
+          name: 'Breaking Bad',
+          original_language: 'en',
+        })
+      } else {
+        sendJson(res, 404, { status_code: 34 })
+      }
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    expect(await client.getMovieOriginalLanguage(129)).toBe('ja')
+    expect(await client.getSeriesOriginalLanguage(1396)).toBe('en')
+    expect(requests.map((r) => r.path)).toEqual(['/3/movie/129', '/3/tv/1396'])
+  })
+
+  it('maps Cantonese to Chinese and returns null for no, unknown, or malformed languages and for 404s', async () => {
+    handler = (req, res) => {
+      const bodies: Record<string, unknown> = {
+        '/3/movie/1': { id: 1, original_language: 'cn' },
+        '/3/movie/2': { id: 2, original_language: 'xx' },
+        '/3/movie/3': { id: 3, original_language: null },
+        '/3/movie/4': { id: 4 },
+        '/3/tv/5': { id: 5, original_language: 'english' },
+        '/3/tv/6': { id: 6, original_language: ' FR ' },
+      }
+      const body = bodies[req.path]
+      if (body) {
+        sendJson(res, 200, body)
+      } else {
+        sendJson(res, 404, { status_code: 34 })
+      }
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    expect(await client.getMovieOriginalLanguage(1)).toBe('zh')
+    expect(await client.getMovieOriginalLanguage(2)).toBeNull()
+    expect(await client.getMovieOriginalLanguage(3)).toBeNull()
+    expect(await client.getMovieOriginalLanguage(4)).toBeNull()
+    expect(await client.getSeriesOriginalLanguage(5)).toBeNull()
+    expect(await client.getSeriesOriginalLanguage(6)).toBe('fr')
+    expect(await client.getSeriesOriginalLanguage(999999)).toBeNull()
+    expect(requests).toHaveLength(7)
+
+    expect(await client.getMovieOriginalLanguage(0)).toBeNull()
+    expect(requests).toHaveLength(7)
+  })
+
+  it('serves repeat lookups from the cache and keeps it apart from IMDb IDs', async () => {
+    handler = (req, res) => {
+      sendJson(res, 200, { imdb_id: 'tt0133093', original_language: 'en' })
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    expect(await client.getMovieOriginalLanguage(603)).toBe('en')
+    expect(await client.getMovieOriginalLanguage(603)).toBe('en')
+    expect(await client.getMovieImdbId(603)).toBe('tt0133093')
+    expect(await client.getSeriesOriginalLanguage(603)).toBe('en')
+    expect(requests.map((r) => r.path)).toEqual([
+      '/3/movie/603',
+      '/3/movie/603/external_ids',
+      '/3/tv/603',
+    ])
+  })
+
+  it('does not cache failed lookups', async () => {
+    let attempts = 0
+    handler = (_req, res) => {
+      attempts += 1
+      if (attempts === 1) {
+        sendJson(res, 500, { status_message: 'boom' })
+      } else {
+        sendJson(res, 200, { original_language: 'ko' })
+      }
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    await expectTmdbError(
+      client.getMovieOriginalLanguage(496243),
+      'unavailable',
+    )
+    expect(await client.getMovieOriginalLanguage(496243)).toBe('ko')
+  })
+})
+
 describe('createTmdbClient rate-limit backoff and error mapping', () => {
   it('backs off exponentially on HTTP 429 without Retry-After and succeeds', async () => {
     let attempts = 0

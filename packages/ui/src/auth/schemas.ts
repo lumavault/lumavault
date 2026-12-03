@@ -42,3 +42,17 @@ export const changePasswordSchema = z
     path: ['confirmPassword'],
     message: 'New passwords do not match.',
   })
+
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+})
+
+export const resetPasswordSchema = z
+  .object({
+    newPassword: passwordSchema,
+    confirmPassword: z.string().min(1, 'Confirm your new password.'),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'New passwords do not match.',
+  })

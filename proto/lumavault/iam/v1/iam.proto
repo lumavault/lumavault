@@ -28,6 +28,9 @@ service IamService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Sets an initial password for a signed-in user who does not already have one.
+  rpc SetPassword(SetPasswordRequest) returns (SetPasswordResponse);
+
   // Super-Admin controls.
 
   // Creates a single-use household creation invite for one email address with a preset
@@ -54,6 +57,16 @@ service IamService {
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+
+  // Lists registered background workers and their latest in-memory run status.
+  // Super-Admin only; available only when dev tools are enabled.
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Runs one registered background worker on demand and returns its run result.
+  // Super-Admin only; available only when dev tools are enabled.
+  rpc RunWorker(RunWorkerRequest) returns (RunWorkerResponse);
 
   // Invites and joining a household.
 
@@ -278,6 +291,53 @@ message ListUsersResponse {
   string next_page_token = 2;
 }
 
+enum WorkerRunStatus {
+  WORKER_RUN_STATUS_UNSPECIFIED = 0;
+  WORKER_RUN_STATUS_SUCCEEDED = 1;
+  WORKER_RUN_STATUS_FAILED = 2;
+}
+
+message WorkerRun {
+  WorkerRunStatus status = 1;
+  // Short plain-text summary of what the run changed or why it failed.
+  string summary = 2;
+  google.protobuf.Timestamp started_at = 3;
+  google.protobuf.Timestamp finished_at = 4;
+  uint64 duration_ms = 5;
+}
+
+message Worker {
+  // Stable identifier passed to RunWorker, for example "storage-gc".
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  // Human-readable schedule note, for example "Every 1 hour (24h grace period)".
+  string schedule = 4;
+  // True when the worker accepts ignore_grace_period on RunWorker.
+  bool supports_ignore_grace_period = 5;
+  // True while a manual run is currently executing through the registry.
+  bool running = 6;
+  // Latest completed run recorded in memory since the API started, or unset if none yet.
+  WorkerRun last_run = 7;
+}
+
+message ListWorkersRequest {}
+
+message ListWorkersResponse {
+  repeated Worker workers = 1;
+}
+
+message RunWorkerRequest {
+  string worker_id = 1;
+  // Only valid for workers with supports_ignore_grace_period set.
+  bool ignore_grace_period = 2;
+}
+
+message RunWorkerResponse {
+  Worker worker = 1;
+  WorkerRun run = 2;
+}
+
 // InviteRef names an invite by what its link carries.
 message InviteRef {
   oneof invite {
@@ -442,3 +502,9 @@ message CancelUploadRequest {
 }
 
 message CancelUploadResponse {}
+
+message SetPasswordRequest {
+  string new_password = 1;
+}
+
+message SetPasswordResponse {}

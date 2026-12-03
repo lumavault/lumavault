@@ -25,7 +25,6 @@ import {
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
-import { releaseObject } from '#/services/quotas/index.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
 import {
@@ -35,6 +34,7 @@ import {
   catalogSeriesToWire,
   matchTargetFromWire,
   mediaFileToWire,
+  releaseObjectsBestEffort,
   requireCinemaAccess,
   withCatalogErrors,
   type CatalogMatchTarget,
@@ -204,7 +204,11 @@ export const module: ApiModule = {
         }
         const details = await getMediaFileById(tx, mediaFileId)
         return details
-          ? { details, replacedObjectId: linked.replacedObjectId }
+          ? {
+              details,
+              replacedObjectId: linked.replacedObjectId,
+              replacedSubtitleObjectIds: linked.replacedSubtitleObjectIds,
+            }
           : null
       })
 
@@ -212,10 +216,14 @@ export const module: ApiModule = {
         throw new ConnectError('media file not found', Code.NotFound)
       }
 
-      // Release the replaced object only after the database swap commits so no live row ever
+      // Release replaced objects only after the database swap commits so no live row ever
       // points at a deleted Gateway object.
-      if (outcome.replacedObjectId) {
-        await releaseObject(ctx, outcome.replacedObjectId)
+      const toRelease = [
+        ...(outcome.replacedObjectId ? [outcome.replacedObjectId] : []),
+        ...outcome.replacedSubtitleObjectIds,
+      ]
+      if (toRelease.length > 0) {
+        await releaseObjectsBestEffort(ctx, toRelease)
       }
 
       return {

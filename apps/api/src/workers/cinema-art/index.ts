@@ -136,7 +136,27 @@ export function createCinemaArtWorker(
   }
 }
 
+export const CINEMA_ART_WORKER_ID = 'cinema-art'
+
 let worker: CinemaArtWorker | undefined
+
+function formatArtSummary(summary: ArtSweepSummary): string {
+  const parts: string[] = []
+  if (summary.copied > 0) parts.push(`copied ${summary.copied}`)
+  if (summary.replaced > 0) parts.push(`replaced ${summary.replaced}`)
+  if (summary.cleared > 0) parts.push(`cleared ${summary.cleared}`)
+  if (summary.failed > 0) parts.push(`failed ${summary.failed}`)
+  if (parts.length === 0) {
+    return summary.stoppedByRateLimit
+      ? 'Stopped on TMDB rate limit'
+      : 'No artwork changes needed'
+  }
+  const text = parts.join(', ')
+  const titled = text.charAt(0).toUpperCase() + text.slice(1)
+  return summary.stoppedByRateLimit
+    ? `${titled} (rate-limited by TMDB)`
+    : titled
+}
 
 // Only this entrypoint exports module so loadModules registers the worker once.
 export const module: ApiModule = {
@@ -149,4 +169,19 @@ export const module: ApiModule = {
     await worker?.stop()
     worker = undefined
   },
+  workers: [
+    {
+      id: CINEMA_ART_WORKER_ID,
+      name: 'Cinema art sync',
+      description:
+        'Downloads pending TMDB posters, backdrops, and episode stills into LumaVault storage.',
+      schedule: 'Every 30 seconds',
+      async run(ctx) {
+        const summary = worker
+          ? await worker.runOnce()
+          : await copyPendingCinemaArt(ctx)
+        return formatArtSummary(summary)
+      },
+    },
+  ],
 }

@@ -1,10 +1,29 @@
+import { listSubtitleObjectIdsByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMediaFiles } from '#/db/schemas/cinema.js'
 import { and, eq, ne } from 'drizzle-orm'
 
-import type { LinkMediaFileResult, MediaFileMatchTarget } from './types.js'
+import type {
+  LinkMediaFileResult,
+  MediaFileMatchTarget,
+  MediaFileRow,
+} from './types.js'
+
+/** Locks one media file row FOR UPDATE inside a transaction, returning null when missing. */
+export async function lockMediaFileById(
+  db: DbOrTx,
+  mediaFileId: string,
+): Promise<MediaFileRow | null> {
+  const [row] = await db
+    .select()
+    .from(cinemaMediaFiles)
+    .where(eq(cinemaMediaFiles.id, uuid(mediaFileId)))
+    .for('update')
+    .catch(noRowsOnBadUuid)
+  return row ?? null
+}
 
 export interface LinkMediaFileInput {
   mediaFileId: string
@@ -45,7 +64,12 @@ export async function linkMediaFileToTarget(
       ? current.movieId === input.target.movieId && current.episodeId === null
       : current.episodeId === input.target.episodeId && current.movieId === null
   if (sameTarget) {
-    return { status: 'linked', file: current, replacedObjectId: null }
+    return {
+      status: 'linked',
+      file: current,
+      replacedObjectId: null,
+      replacedSubtitleObjectIds: [],
+    }
   }
 
   const targetColumn =
@@ -58,6 +82,7 @@ export async function linkMediaFileToTarget(
       : input.target.episodeId
 
   let replacedObjectId: string | null = null
+  let replacedSubtitleObjectIds: string[] = []
   if (current.kind === 'original') {
     const [existing] = await db
       .select()
@@ -74,6 +99,11 @@ export async function linkMediaFileToTarget(
       if (!input.replaceExisting) {
         return { status: 'target_occupied' }
       }
+      // Collect attached subtitle object IDs before the cascade removes their rows.
+      replacedSubtitleObjectIds = await listSubtitleObjectIdsByMediaFileId(
+        db,
+        existing.id,
+      )
       // Remove the old original first so the partial unique index accepts the new link.
       await db
         .delete(cinemaMediaFiles)
@@ -96,5 +126,6 @@ export async function linkMediaFileToTarget(
     status: 'linked',
     file: updated!,
     replacedObjectId,
+    replacedSubtitleObjectIds,
   }
 }

@@ -3,6 +3,7 @@ import {
   MediaFileFilter,
   type MediaFile,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardContent,
@@ -14,11 +15,11 @@ import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { DataTable, type RowSelectionState } from '@lumavault/ui/data-table'
 import { DeleteFileDialog } from '#/components/admin/cinema/delete-file-dialog'
 import { MatchDialog } from '#/components/admin/cinema/match-dialog'
 import { createMediaFilesColumns } from '#/components/admin/cinema/media-files-columns'
+import { SubtitlesDialog } from '#/components/admin/cinema/subtitles-dialog'
 import { FilmIcon, Trash2Icon } from 'lucide-react'
 
 export const LIBRARY_FILTERS = {
@@ -57,12 +58,16 @@ export function LibraryFilesCard({
   onNext,
 }: LibraryFilesCardProps) {
   const [matchFile, setMatchFile] = React.useState<MediaFile | null>(null)
+  const [subtitlesFile, setSubtitlesFile] = React.useState<MediaFile | null>(
+    null,
+  )
   const [deleteFiles, setDeleteFiles] = React.useState<MediaFile[]>([])
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
   const columns = React.useMemo(
     () =>
       createMediaFilesColumns({
         onMatch: setMatchFile,
+        onSubtitles: setSubtitlesFile,
         onDelete: (file) => setDeleteFiles([file]),
       }),
     [],
@@ -168,6 +173,13 @@ export function LibraryFilesCard({
           key={matchFile.id}
           file={matchFile}
           onClose={() => setMatchFile(null)}
+        />
+      ) : null}
+      {subtitlesFile ? (
+        <SubtitlesDialog
+          key={subtitlesFile.id}
+          file={subtitlesFile}
+          onClose={() => setSubtitlesFile(null)}
         />
       ) : null}
       <DeleteFileDialog

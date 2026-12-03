@@ -6,6 +6,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   App,
   Role,
+  WorkerRunStatus,
   type HouseholdInviteSchema,
   type HouseholdSchema,
   type HouseholdSummarySchema,
@@ -13,6 +14,8 @@ import {
   type MemberSchema,
   type UsageSchema,
   type UserSchema,
+  type WorkerRunSchema,
+  type WorkerSchema,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import {
   HOUSEHOLD_ADMIN_ROLE,
@@ -33,6 +36,10 @@ import type {
   HouseholdSummary,
   HouseholdView,
 } from '#/services/households/index.js'
+import type {
+  WorkerRunRecord,
+  WorkerSnapshot,
+} from '#/services/workers/index.js'
 
 const APP_TO_WIRE: Record<IamApp, App> = {
   photos: App.PHOTOS,
@@ -190,5 +197,34 @@ export function memberInviteToWire(
     email: i.email,
     role: storedRoleToWire(i.role ?? HOUSEHOLD_MEMBER_ROLE),
     expiresAt: timestampFromDate(i.expiresAt),
+  }
+}
+
+export function workerRunToWire(
+  run: WorkerRunRecord,
+): MessageInitShape<typeof WorkerRunSchema> {
+  return {
+    status:
+      run.status === 'succeeded'
+        ? WorkerRunStatus.SUCCEEDED
+        : WorkerRunStatus.FAILED,
+    summary: run.summary,
+    startedAt: timestampFromDate(run.startedAt),
+    finishedAt: timestampFromDate(run.finishedAt),
+    durationMs: BigInt(run.durationMs),
+  }
+}
+
+export function workerToWire(
+  worker: WorkerSnapshot,
+): MessageInitShape<typeof WorkerSchema> {
+  return {
+    id: worker.id,
+    name: worker.name,
+    description: worker.description,
+    schedule: worker.schedule,
+    supportsIgnoreGracePeriod: worker.supportsIgnoreGracePeriod,
+    running: worker.running,
+    lastRun: worker.lastRun ? workerRunToWire(worker.lastRun) : undefined,
   }
 }

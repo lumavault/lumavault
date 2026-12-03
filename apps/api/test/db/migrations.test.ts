@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -131,6 +132,34 @@ async function migrationCount(
   return res.rows[0]?.n ?? 0
 }
 
+async function writeSchemaMigrations(
+  migrationsDir: string,
+  schema: DbSchema,
+  entries: ReadonlyArray<{ tag: string; when: number; sql: string }>,
+): Promise<void> {
+  const schemaDir = join(migrationsDir, schema)
+  const metaDir = join(schemaDir, 'meta')
+  await rm(schemaDir, { recursive: true, force: true })
+  await mkdir(metaDir, { recursive: true })
+  await writeFile(
+    join(metaDir, '_journal.json'),
+    JSON.stringify({
+      version: '7',
+      dialect: 'postgresql',
+      entries: entries.map((entry, idx) => ({
+        idx,
+        version: '7',
+        when: entry.when,
+        tag: entry.tag,
+        breakpoints: true,
+      })),
+    }),
+  )
+  for (const entry of entries) {
+    await writeFile(join(schemaDir, `${entry.tag}.sql`), entry.sql)
+  }
+}
+
 describe('per-schema migrations', () => {
   it('reaches the full schema on a fresh database and is a no-op on rerun', async () => {
     const fresh = await createTestDatabase()
@@ -236,6 +265,108 @@ describe('per-schema migrations', () => {
       await fresh.drop()
     }
   }, 60_000)
+
+  it('skips rebased migrations with identical SQL even when the journal timestamp moves forward', async () => {
+    const fresh = await createTestDatabase()
+    const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
+    const baselineSql =
+      'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);'
+    const featureSql =
+      'CREATE TABLE "photos"."tags" ("id" integer PRIMARY KEY);'
+    const otherSql =
+      'CREATE TABLE "photos"."albums" ("id" integer PRIMARY KEY);'
+    try {
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        { tag: '0000_baseline', when: 1000, sql: baselineSql },
+        { tag: '0001_feature', when: 2000, sql: featureSql },
+      ])
+      await migrateAll(fresh.pool, { migrationsDir })
+      await fresh.db.execute(sql`insert into photos.tags (id) values (42)`)
+
+      // Rebase moves 0001_feature behind 0001_other with a newer timestamp and identical SQL.
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        { tag: '0000_baseline', when: 1000, sql: baselineSql },
+        { tag: '0001_other', when: 3000, sql: otherSql },
+        { tag: '0002_feature', when: 4000, sql: featureSql },
+      ])
+      await migrateAll(fresh.pool, { migrationsDir })
+
+      expect(await listUserTables(fresh, 'photos')).toEqual([
+        'albums',
+        'items',
+        'tags',
+      ])
+      expect(await migrationCount(fresh, 'photos')).toBe(3)
+      const existing = await fresh.db.execute<{ id: number }>(
+        sql`select id from photos.tags`,
+      )
+      expect(existing.rows).toEqual([{ id: 42 }])
+    } finally {
+      await rm(migrationsDir, { recursive: true, force: true })
+      await fresh.drop()
+    }
+  }, 30_000)
+
+  it('applies unrecorded migrations even when a later timestamp was already applied from another branch', async () => {
+    const fresh = await createTestDatabase()
+    const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
+    const baselineSql =
+      'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);'
+    const worktreeSql =
+      'CREATE TABLE "photos"."from_worktree" ("id" integer PRIMARY KEY);'
+    const mainSql =
+      'CREATE TABLE "photos"."from_main" ("id" integer PRIMARY KEY);'
+    try {
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        { tag: '0000_baseline', when: 1000, sql: baselineSql },
+        { tag: '0001_worktree', when: 5000, sql: worktreeSql },
+      ])
+      await migrateAll(fresh.pool, { migrationsDir })
+
+      // Switching back to a branch whose new migration has an older timestamp must still apply it.
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        { tag: '0000_baseline', when: 1000, sql: baselineSql },
+        { tag: '0001_main', when: 3000, sql: mainSql },
+      ])
+      await migrateAll(fresh.pool, { migrationsDir })
+
+      expect(await listUserTables(fresh, 'photos')).toEqual([
+        'from_main',
+        'from_worktree',
+        'items',
+      ])
+      expect(await migrationCount(fresh, 'photos')).toBe(3)
+    } finally {
+      await rm(migrationsDir, { recursive: true, force: true })
+      await fresh.drop()
+    }
+  }, 30_000)
+
+  it('rolls back the entire pending batch when a later migration fails', async () => {
+    const fresh = await createTestDatabase()
+    const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
+    try {
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        {
+          tag: '0000_good',
+          when: 1000,
+          sql: 'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);',
+        },
+        {
+          tag: '0001_broken',
+          when: 2000,
+          sql: 'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);',
+        },
+      ])
+
+      await expect(migrateAll(fresh.pool, { migrationsDir })).rejects.toThrow()
+      expect(await listUserTables(fresh, 'photos')).toEqual([])
+      expect(await migrationCount(fresh, 'photos')).toBe(0)
+    } finally {
+      await rm(migrationsDir, { recursive: true, force: true })
+      await fresh.drop()
+    }
+  }, 30_000)
 })
 
 describe('baselineExistingDatabase', () => {

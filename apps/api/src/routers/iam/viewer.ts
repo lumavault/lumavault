@@ -9,6 +9,8 @@ import {
 } from '#/data/iam/household/get-household.js'
 import { requireSignedIn } from '#/guards.js'
 import type { ApiModule } from '#/server/modules.js'
+import { requestKey } from '#/server/request.js'
+import { APIError } from 'better-auth/api'
 
 import {
   householdToWire,
@@ -48,6 +50,32 @@ export const module: ApiModule = {
         role: roleToWire(membership.role),
         usage: usageToWire(household),
       }
+    })
+
+    router.rpc(IamService.method.setPassword, async (req, call) => {
+      await requireSignedIn(call, ctx)
+      const headers = call.values.get(requestKey)?.headers ?? call.requestHeader
+      try {
+        await ctx.auth.api.setPassword({
+          body: { newPassword: req.newPassword },
+          headers,
+        })
+      } catch (err) {
+        if (err instanceof APIError) {
+          const code = typeof err.body?.code === 'string' ? err.body.code : ''
+          if (code === 'PASSWORD_ALREADY_SET') {
+            throw new ConnectError(
+              'this account already has a password',
+              Code.FailedPrecondition,
+            )
+          }
+          if (code === 'PASSWORD_TOO_SHORT' || code === 'PASSWORD_TOO_LONG') {
+            throw new ConnectError(err.message, Code.InvalidArgument)
+          }
+        }
+        throw err
+      }
+      return {}
     })
   },
 }

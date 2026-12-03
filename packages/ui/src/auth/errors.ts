@@ -98,3 +98,19 @@ export function mapMagicLinkUrlError(
     'That sign-in link could not be verified. Request a new one.'
   )
 }
+
+export function mapResetPasswordUrlError(
+  errorParam: string | null | undefined,
+): string | null {
+  const normalized = errorParam?.trim().toUpperCase()
+  if (!normalized) {
+    return null
+  }
+  if (normalized === 'INVALID_TOKEN' || normalized === 'TOKEN_EXPIRED') {
+    return 'That password reset link is invalid or has expired. Request a new one.'
+  }
+  return (
+    CODE_MESSAGES[normalized] ??
+    'That password reset link could not be verified. Request a new one.'
+  )
+}

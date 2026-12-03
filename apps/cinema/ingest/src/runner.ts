@@ -38,6 +38,7 @@ export async function runIngest(
   onEvent({ type: 'ready', email, ingestDir: options.ingestDir })
 
   const retryAt = new Map<string, number>()
+  const archiveRetryAt = new Map<string, number>()
   while (!signal.aborted) {
     try {
       await library.checkSuperAdmin(signal)
@@ -45,14 +46,23 @@ export async function runIngest(
       for (const [path, at] of retryAt) {
         if (at <= now) retryAt.delete(path)
       }
+      for (const [mediaFileId, at] of archiveRetryAt) {
+        if (at <= now) archiveRetryAt.delete(mediaFileId)
+      }
       await runIngestSweep(library, options.ingestDir, {
         subtitleDir: options.subtitleDir,
         settleMs,
         now: Date.now,
         retryAt,
+        archiveRetryAt,
         onVideoFailed: (path) => {
           const at = Date.now() + failureRetryMs
           retryAt.set(path, at)
+          return at
+        },
+        onArchiveFailed: (mediaFileId) => {
+          const at = Date.now() + failureRetryMs
+          archiveRetryAt.set(mediaFileId, at)
           return at
         },
         onEvent,

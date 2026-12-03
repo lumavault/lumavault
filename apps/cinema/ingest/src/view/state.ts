@@ -114,6 +114,16 @@ export function reduce(
           ? state.log
           : log('info', `removed ${event.release}, nothing to ingest`),
       }
+    case 'subtitles-imported':
+      return {
+        ...state,
+        log: log(
+          'info',
+          `uploaded ${event.count} archived ${event.count === 1 ? 'subtitle' : 'subtitles'} for ${event.mediaFileId}`,
+        ),
+      }
+    case 'subtitle-warning':
+      return { ...state, log: log('error', firstLine(event.message)) }
     case 'idle':
       return { ...state, nextScanAt: event.nextScanAt }
     case 'error':
@@ -171,6 +181,8 @@ export function stoppingMessage(active: ActiveVideo | null): string {
       return `Quitting: cancelled uploading ${active.name} and released its reservation. It stays in the folder for next time.`
     case 'finishing':
       return `Quitting after ${active.name} is added to the library, which takes a moment.`
+    case 'uploading-subtitles':
+      return `Quitting: archiving remaining subtitles for ${active.name} to upload next time.`
   }
 }
 

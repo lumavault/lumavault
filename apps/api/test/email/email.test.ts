@@ -28,6 +28,11 @@ describe('templates', () => {
       /sign-in link/,
     ],
     [
+      'reset password',
+      (s) => s.sendResetPassword('a@example.com', { url: LINK }),
+      /Reset your LumaVault password/,
+    ],
+    [
       'member invite',
       (s) =>
         s.sendMemberInvite('a@example.com', {

@@ -2,8 +2,8 @@ import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sql } from 'drizzle-orm'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import pg from 'pg'
 
 import {
@@ -85,11 +85,51 @@ export async function hasRecordedMigrations(
   return rowRes.rows[0]?.has_rows === true
 }
 
-/**
- * Applies pending migrations for every schema that has a migrations folder, in order:
- * auth, iam, photos, cinema, arcade. Each schema creates itself via Drizzle's migrator and
- * tracks applied migrations in its own __drizzle_migrations table.
- */
+// Applies every migration whose SQL hash is not yet recorded in the schema's tracking table.
+// Tracking by hash instead of Drizzle's latest created_at watermark lets worktrees sharing one
+// Postgres rebase migrations or merge them out of timestamp order without re-running or skipping DDL.
+async function applySchemaMigrations(
+  db: Db,
+  schema: DbSchema,
+  migrationsFolder: string,
+): Promise<void> {
+  const migrations = readMigrationFiles({ migrationsFolder })
+  await db.execute(sql`create schema if not exists ${sql.identifier(schema)}`)
+  await db.execute(sql`
+    create table if not exists ${sql.identifier(schema)}.${sql.identifier(MIGRATIONS_TABLE)} (
+      id serial primary key,
+      hash text not null,
+      created_at bigint
+    )
+  `)
+  const appliedRes = await db.execute<{ hash: string }>(sql`
+    select hash from ${sql.identifier(schema)}.${sql.identifier(MIGRATIONS_TABLE)}
+  `)
+  const appliedHashes = new Set(appliedRes.rows.map((row) => row.hash))
+  const pending = migrations.filter(
+    (migration) => !appliedHashes.has(migration.hash),
+  )
+  if (pending.length === 0) {
+    return
+  }
+  await db.transaction(async (tx) => {
+    for (const migration of pending) {
+      for (const stmt of migration.sql) {
+        if (stmt.trim()) {
+          await tx.execute(sql.raw(stmt))
+        }
+      }
+      await tx.execute(sql`
+        insert into ${sql.identifier(schema)}.${sql.identifier(MIGRATIONS_TABLE)} ("hash", "created_at")
+        values (${migration.hash}, ${migration.folderMillis})
+      `)
+    }
+  })
+}
+
+// Applies pending migrations for every schema that has a migrations folder, in order:
+// auth, iam, photos, cinema, arcade. Each schema creates itself and tracks applied SQL hashes
+// in its own migrations table.
 export async function migrateAll(
   pool: pg.Pool,
   options: MigrateOptions = {},
@@ -105,11 +145,7 @@ export async function migrateAll(
       }
       const hadMigrations = await hasRecordedMigrations(clientDb, schema)
       try {
-        await migrate(clientDb, {
-          migrationsFolder: folder,
-          migrationsSchema: schema,
-          migrationsTable: MIGRATIONS_TABLE,
-        })
+        await applySchemaMigrations(clientDb, schema, folder)
       } catch (err) {
         if (!hadMigrations && isDuplicateSchemaObject(err)) {
           throw new Error(

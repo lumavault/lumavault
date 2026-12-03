@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <radialGradient id="overhead" cx="512" cy="30" r="660" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#84aec0" stop-opacity="0.28"/>
+      <stop offset="48%" stop-color="#2e4e5c" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090e14" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#overhead)"/>
+</svg>

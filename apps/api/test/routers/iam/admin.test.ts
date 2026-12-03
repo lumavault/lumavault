@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import {
+  App,
+  WorkerRunStatus,
+} from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import {
   HOUSEHOLD_MEMBER_ROLE,
   HOUSEHOLD_OWNER_ROLE,
@@ -15,7 +18,16 @@ import { MAX_PAGE_SIZE } from '#/lib/constants.js'
 import { hashSecret } from '#/lib/secrets.js'
 import { HOUSEHOLD_INVITE_PATH } from '#/routes.js'
 import { createApp } from '#/server/app.js'
-import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  loadModules,
+  workerDefinitions,
+  type ModuleContext,
+} from '#/server/modules.js'
+import { createWorkerRegistry } from '#/services/workers/index.js'
+import { CINEMA_ART_WORKER_ID } from '#/workers/cinema-art/index.js'
+import { CINEMA_MATCHER_WORKER_ID } from '#/workers/cinema-matcher/index.js'
+import { IAM_RESERVATION_SWEEPER_WORKER_ID } from '#/workers/iam-sweeper.js'
+import { STORAGE_GC_WORKER_ID } from '#/workers/storage-gc.js'
 import {
   createTestContext,
   recordingEmail,
@@ -423,5 +435,90 @@ describe('users', () => {
     )
     expect(seen).toEqual(all)
     expect(new Set(seen).size).toBe(seen.length)
+  })
+})
+
+describe('dev-only workers', () => {
+  it('rejects ListWorkers and RunWorker when dev tools are disabled', async () => {
+    const admin = iamClient(app, adminHeaders)
+    expect(await codeOf(admin.listWorkers({}))).toBe(Code.FailedPrecondition)
+    expect(
+      await codeOf(admin.runWorker({ workerId: STORAGE_GC_WORKER_ID })),
+    ).toBe(Code.FailedPrecondition)
+
+    // Non-admins still get PermissionDenied before the dev-tools check.
+    const regular = iamClient(app, owner.headers)
+    expect(await codeOf(regular.listWorkers({}))).toBe(Code.PermissionDenied)
+    expect(
+      await codeOf(regular.runWorker({ workerId: STORAGE_GC_WORKER_ID })),
+    ).toBe(Code.PermissionDenied)
+  })
+
+  it('lists all registered workers and runs them on demand when dev tools are enabled', async () => {
+    const gcCalls: Array<{ gracePeriodMs?: number } | undefined> = []
+    const modules = await loadModules()
+    const devCtx = createTestContext(database, {
+      email,
+      env: { LUMAVAULT_DEV_TOOLS: 'true' },
+      workers: createWorkerRegistry(workerDefinitions(modules)),
+      gateway: {
+        ...ctx.gateway,
+        async runGarbageCollection(options) {
+          gcCalls.push(options)
+          return options?.gracePeriodMs === 0 ? 4 : 0
+        },
+      },
+    })
+    const devApp = createApp(devCtx, modules)
+    const admin = iamClient(devApp, adminHeaders)
+
+    const { workers } = await admin.listWorkers({})
+    expect(workers.map((w) => w.id)).toEqual(
+      expect.arrayContaining([
+        STORAGE_GC_WORKER_ID,
+        IAM_RESERVATION_SWEEPER_WORKER_ID,
+        CINEMA_MATCHER_WORKER_ID,
+        CINEMA_ART_WORKER_ID,
+      ]),
+    )
+    expect(
+      workers.find((w) => w.id === STORAGE_GC_WORKER_ID)
+        ?.supportsIgnoreGracePeriod,
+    ).toBe(true)
+
+    const defaultGc = await admin.runWorker({ workerId: STORAGE_GC_WORKER_ID })
+    expect(gcCalls[0]).toEqual({})
+    expect(defaultGc.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+    expect(defaultGc.run?.summary).toBe('No unreferenced files deleted')
+
+    const forcedGc = await admin.runWorker({
+      workerId: STORAGE_GC_WORKER_ID,
+      ignoreGracePeriod: true,
+    })
+    expect(gcCalls[1]).toEqual({ gracePeriodMs: 0 })
+    expect(forcedGc.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+    expect(forcedGc.run?.summary).toBe(
+      'Deleted 4 unreferenced files (grace period ignored)',
+    )
+
+    const sweep = await admin.runWorker({
+      workerId: IAM_RESERVATION_SWEEPER_WORKER_ID,
+    })
+    expect(sweep.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+
+    const matcher = await admin.runWorker({
+      workerId: CINEMA_MATCHER_WORKER_ID,
+    })
+    expect(matcher.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+
+    const art = await admin.runWorker({ workerId: CINEMA_ART_WORKER_ID })
+    expect(art.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+
+    // Subsequent ListWorkers reflects the in-memory lastRun for each worker.
+    const after = await admin.listWorkers({})
+    const gcAfter = after.workers.find((w) => w.id === STORAGE_GC_WORKER_ID)
+    expect(gcAfter?.lastRun?.summary).toBe(
+      'Deleted 4 unreferenced files (grace period ignored)',
+    )
   })
 })

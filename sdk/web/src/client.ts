@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf'
-import { FieldMaskSchema } from '@bufbuild/protobuf/wkt'
+import { DurationSchema, FieldMaskSchema } from '@bufbuild/protobuf/wkt'
 import {
   Code,
   ConnectError,
@@ -21,6 +21,7 @@ import type {
   ListOptions,
   ListPage,
   LumaVaultClientOptions,
+  RunGarbageCollectionOptions,
   UpdateFields,
   UploadInput,
   UploadOptions,
@@ -166,6 +167,24 @@ export class LumaVaultClient {
   }
 
   /**
+   * Runs one chunk garbage-collection pass on the gateway and returns how many files were
+   * removed. Needs the service key and only succeeds when gateway dev tools are enabled.
+   */
+  async runGarbageCollection(
+    options: RunGarbageCollectionOptions = {},
+  ): Promise<number> {
+    const gracePeriod =
+      options.gracePeriodMs !== undefined
+        ? durationFromMs(options.gracePeriodMs)
+        : undefined
+    const { deletedCount } = await this.#rpc.runGarbageCollection(
+      gracePeriod ? { gracePeriod } : {},
+      { headers: this.#headers() },
+    )
+    return Number(deletedCount)
+  }
+
+  /**
    * Makes a new object with the same bytes, billed separately by whoever commits it. The
    * gateway keeps one copy of each chunk, so this writes only a new manifest. Needs the service key.
    */
@@ -227,4 +246,10 @@ export class LumaVaultClient {
       cursor = page.cursor
     } while (cursor)
   }
+}
+
+function durationFromMs(ms: number) {
+  const seconds = BigInt(Math.trunc(ms / 1000))
+  const nanos = Math.trunc((ms % 1000) * 1_000_000)
+  return create(DurationSchema, { seconds, nanos })
 }

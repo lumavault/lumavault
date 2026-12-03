@@ -1,0 +1,437 @@
+import Connect
+import Foundation
+import LumaVaultApple
+import LumaVaultSDK
+import SwiftProtobuf
+import Testing
+
+@Suite
+struct LumaVaultSessionTests {
+    @Test @MainActor func connectDiscoversPortalAndSurfacesNeedsSetup() async throws {
+        let needsSetup = LockedFlag(true)
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            #expect(request.url?.path == "/api/rpc/lumavault.iam.v1.IamService/GetSetupStatus")
+            var res = Lumavault_Iam_V1_GetSetupStatusResponse()
+            res.needsSetup = needsSetup.get()
+            res.portalURL = "https://portal.example.com/"
+            return (try? .proto(res)) ?? StubResponse(status: 500)
+        }
+        defer { stub.cleanup() }
+
+        let suite = "com.lumavault.tests.connect.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: InMemorySessionStore(),
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: FakeWebAuthPresenter()
+        )
+
+        await session.connect(serverAddress: "example.com")
+        #expect(
+            session.state == .needsSetup(
+                ServerEndpoint(
+                    apiURL: URL(string: "https://api.example.com")!,
+                    portalURL: URL(string: "https://portal.example.com")!,
+                    needsSetup: true
+                )
+            )
+        )
+
+        needsSetup.set(false)
+        await session.connect(serverAddress: "example.com")
+        #expect(
+            session.state == .signedOut(
+                ServerEndpoint(
+                    apiURL: URL(string: "https://api.example.com")!,
+                    portalURL: URL(string: "https://portal.example.com")!,
+                    needsSetup: false
+                )
+            )
+        )
+    }
+
+    @Test @MainActor func signsInThroughPortalPairingAndLoadsViewer() async throws {
+        let store = InMemorySessionStore()
+        let presenter = FakeWebAuthPresenter()
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            switch request.url?.path {
+            case "/api/rpc/lumavault.iam.v1.IamService/GetSetupStatus":
+                var res = Lumavault_Iam_V1_GetSetupStatusResponse()
+                res.needsSetup = false
+                res.portalURL = "https://portal.example.com"
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/StartPairing":
+                var res = Lumavault_Iam_V1_StartPairingResponse()
+                res.pairingID = "pair-123"
+                res.code = "AB23CD"
+                res.deviceSecret = "secret-xyz"
+                res.expiresAt = Google_Protobuf_Timestamp(date: Date().addingTimeInterval(600))
+                res.pollIntervalSeconds = 5
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/PollPairing":
+                var res = Lumavault_Iam_V1_PollPairingResponse()
+                res.status = .approved
+                res.sessionToken = "bearer-tok-1"
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/GetViewer":
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer-tok-1")
+                var res = Lumavault_Iam_V1_GetViewerResponse()
+                res.user.id = "u-1"
+                res.user.name = "Ada"
+                res.user.email = "ada@example.com"
+                res.household.id = "h-1"
+                res.household.name = "Home"
+                res.household.allowance.enabledApps = [.cinema]
+                res.role = .member
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            default:
+                return StubResponse(status: 404)
+            }
+        }
+        defer { stub.cleanup() }
+
+        let suite = "com.lumavault.tests.signin.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: store,
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: presenter
+        )
+
+        await session.connect(serverAddress: "example.com")
+        await session.signInWithPortal(deviceName: "Test iPhone")
+
+        #expect(presenter.startedURLs.map(\.absoluteString) == ["https://portal.example.com/pair?code=AB23CD&app=cinema"])
+        #expect(presenter.startedSchemes == ["lumavault-cinema"])
+        #expect(try store.loadPendingPairing() == nil)
+        #expect(try store.loadSession()?.sessionToken == "bearer-tok-1")
+
+        let viewer = try #require(session.currentViewer)
+        #expect(viewer.user.email == "ada@example.com")
+        #expect(viewer.hasAccess(to: .cinema) == true)
+        #expect(viewer.hasAccess(to: .photos) == false)
+    }
+
+    @Test @MainActor func startsDeviceCodePairingWithoutBrowserAndPollsUntilApproved() async throws {
+        let store = InMemorySessionStore()
+        let presenter = FakeWebAuthPresenter()
+        let pollAttempts = LockedCounter()
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            switch request.url?.path {
+            case "/api/rpc/lumavault.iam.v1.IamService/GetSetupStatus":
+                var res = Lumavault_Iam_V1_GetSetupStatusResponse()
+                res.needsSetup = false
+                res.portalURL = "https://portal.example.com"
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/StartPairing":
+                var res = Lumavault_Iam_V1_StartPairingResponse()
+                res.pairingID = "pair-tv-1"
+                res.code = "TV78XY"
+                res.deviceSecret = "tv-secret"
+                res.expiresAt = Google_Protobuf_Timestamp(date: Date().addingTimeInterval(600))
+                res.pollIntervalSeconds = 3
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/PollPairing":
+                let attempt = pollAttempts.increment()
+                var res = Lumavault_Iam_V1_PollPairingResponse()
+                if attempt == 1 {
+                    res.status = .pending
+                } else {
+                    res.status = .approved
+                    res.sessionToken = "tv-bearer-tok"
+                }
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/GetViewer":
+                var res = Lumavault_Iam_V1_GetViewerResponse()
+                res.user.id = "u-tv"
+                res.user.email = "tv@example.com"
+                res.household.id = "h-1"
+                res.household.name = "Living Room"
+                res.household.allowance.enabledApps = [.cinema]
+                res.role = .member
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            default:
+                return StubResponse(status: 404)
+            }
+        }
+        defer { stub.cleanup() }
+
+        let suite = "com.lumavault.tests.tvpair.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: store,
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: presenter
+        )
+
+        await session.connect(serverAddress: "example.com")
+        await session.startDevicePairing(deviceName: "Living Room Apple TV")
+
+        #expect(presenter.startedURLs.isEmpty)
+        #expect(session.pendingPairingPollInterval == 3)
+        if case .signingIn(_, let code) = session.state {
+            #expect(code == "TV78XY")
+        } else {
+            Issue.record("Expected signingIn state after startDevicePairing")
+        }
+
+        await session.pollPendingPairing()
+        if case .signingIn(_, let code) = session.state {
+            #expect(code == "TV78XY")
+        } else {
+            Issue.record("Expected pending poll to stay in signingIn state")
+        }
+
+        await session.pollPendingPairing()
+        #expect(try store.loadSession()?.sessionToken == "tv-bearer-tok")
+        #expect(session.currentViewer?.user.email == "tv@example.com")
+    }
+
+    @Test @MainActor func magicLinkDeepLinkCancelsAuthSheetAndCompletesPersistedPairing() async throws {
+        let pending = PendingPairing(
+            pairingID: "pair-magic",
+            deviceSecret: "secret-magic",
+            code: "EF45GH",
+            apiURL: URL(string: "https://api.example.com")!,
+            portalURL: URL(string: "https://portal.example.com")!,
+            expiresAt: Date().addingTimeInterval(600),
+            pollIntervalSeconds: 5
+        )
+        let store = InMemorySessionStore(pendingPairing: pending)
+        let presenter = FakeWebAuthPresenter()
+
+        let pollCount = LockedCounter()
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            switch request.url?.path {
+            case "/api/rpc/lumavault.iam.v1.IamService/PollPairing":
+                pollCount.increment()
+                var res = Lumavault_Iam_V1_PollPairingResponse()
+                res.status = .approved
+                res.sessionToken = "magic-bearer-tok"
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/api/rpc/lumavault.iam.v1.IamService/GetViewer":
+                var res = Lumavault_Iam_V1_GetViewerResponse()
+                res.user.id = "u-admin"
+                res.user.email = "admin@example.com"
+                res.user.isSuperAdmin = true
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            default:
+                return StubResponse(status: 404)
+            }
+        }
+        defer { stub.cleanup() }
+
+        let suite = "com.lumavault.tests.magic.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(true, forKey: "com.lumavault.apple.hasLaunched")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: store,
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: presenter
+        )
+
+        await session.handleOpenURL(URL(string: "lumavault-cinema://paired")!)
+        #expect(presenter.cancelCount == 1)
+        #expect(pollCount.get() == 1)
+        #expect(try store.loadSession()?.sessionToken == "magic-bearer-tok")
+
+        // Verify Super-Admin without household matches requireApp defaults.
+        let viewer = try #require(session.currentViewer)
+        #expect(viewer.hasAccess(to: .cinema) == false)
+        #expect(viewer.hasAccess(to: .cinema, allowSuperAdminWithoutHousehold: true) == true)
+        #expect(viewer.hasAccess(to: .photos) == false)
+    }
+
+    @Test func pairingCoordinatorSerializesConcurrentPollsIntoSingleRequest() async throws {
+        let pending = PendingPairing(
+            pairingID: "pair-race",
+            deviceSecret: "secret-race",
+            code: "JK67LM",
+            apiURL: URL(string: "https://api.example.com")!,
+            portalURL: URL(string: "https://portal.example.com")!,
+            expiresAt: Date().addingTimeInterval(600),
+            pollIntervalSeconds: 5
+        )
+        let store = InMemorySessionStore(pendingPairing: pending)
+        let pollCalls = LockedCounter()
+
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            #expect(request.url?.path == "/api/rpc/lumavault.iam.v1.IamService/PollPairing")
+            let call = pollCalls.increment()
+            Thread.sleep(forTimeInterval: 0.05)
+            var res = Lumavault_Iam_V1_PollPairingResponse()
+            if call == 1 {
+                res.status = .approved
+                res.sessionToken = "once-only-token"
+            } else {
+                res.status = .expired
+            }
+            return (try? .proto(res)) ?? StubResponse(status: 500)
+        }
+        defer { stub.cleanup() }
+
+        let coordinator = PairingCoordinator(
+            store: store,
+            clientFactory: APIClientFactory(sessionConfiguration: stub.config)
+        )
+
+        async let first = coordinator.pollOnce()
+        async let second = coordinator.pollOnce()
+        let (a, b) = try await (first, second)
+
+        #expect(pollCalls.get() == 1)
+        if case .approved(let s1) = a, case .approved(let s2) = b {
+            #expect(s1.sessionToken == "once-only-token")
+            #expect(s2.sessionToken == "once-only-token")
+        } else {
+            Issue.record("Expected both coalesced callers to receive the approved session")
+        }
+    }
+
+    @Test @MainActor func healthMonitorMovesToConnectionErrorAndAutoRecovers() async throws {
+        let saved = StoredSession(
+            apiURL: URL(string: "https://api.example.com")!,
+            portalURL: URL(string: "https://portal.example.com")!,
+            sessionToken: "tok-health"
+        )
+        let store = InMemorySessionStore()
+        let healthCalls = LockedCounter()
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            switch request.url?.path {
+            case "/api/rpc/lumavault.iam.v1.IamService/GetViewer":
+                var res = Lumavault_Iam_V1_GetViewerResponse()
+                res.user.id = "u-1"
+                res.user.name = "Ada"
+                res.user.email = "ada@example.com"
+                res.household.id = "h-1"
+                res.household.name = "Home"
+                res.household.allowance.enabledApps = [.cinema]
+                res.role = .member
+                return (try? .proto(res)) ?? StubResponse(status: 500)
+
+            case "/healthz":
+                let n = healthCalls.increment()
+                // Call 1 fails transiently, call 2 succeeds (no outage).
+                // Calls 3 and 4 both return a Cloudflare 530 HTML page (confirmed outage).
+                // Call 5+ returns 200 ok (auto-recovery).
+                if n == 1 || n == 3 || n == 4 {
+                    return StubResponse(
+                        status: 530,
+                        headers: ["Content-Type": "text/html"],
+                        body: Data("<!DOCTYPE html><html><script>cf</script></html>".utf8)
+                    )
+                }
+                return StubResponse(
+                    status: 200,
+                    headers: ["Content-Type": "application/json"],
+                    body: Data("{\"status\":\"ok\"}".utf8)
+                )
+
+            default:
+                return StubResponse(status: 404)
+            }
+        }
+        defer { stub.cleanup() }
+
+        let suite = "com.lumavault.tests.health.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: store,
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: FakeWebAuthPresenter()
+        )
+        try store.saveSession(saved)
+        await session.bootstrap()
+        guard case .signedIn = session.state else {
+            Issue.record("Expected initial signedIn state")
+            return
+        }
+
+        let monitorTask = Task {
+            await session.monitorServerHealth(
+                interval: .milliseconds(25),
+                retryDelay: .milliseconds(10),
+                timeout: 2.0
+            )
+        }
+        defer { monitorTask.cancel() }
+
+        // Wait for the confirmed outage on calls 3 & 4.
+        var sawConnectionError = false
+        for _ in 0..<40 {
+            if case .connectionError(_, let message) = session.state {
+                #expect(!message.contains("<script"))
+                #expect(message.contains("Could not reach the server"))
+                sawConnectionError = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(sawConnectionError == true)
+
+        // Wait for call 5+ to auto-recover back to .signedIn.
+        var recovered = false
+        for _ in 0..<40 {
+            if case .signedIn = session.state {
+                recovered = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(recovered == true)
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+
+    init(_ value: Bool) { self.value = value }
+    func get() -> Bool { lock.withLock { value } }
+    func set(_ newValue: Bool) { lock.withLock { value = newValue } }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    @discardableResult
+    func increment() -> Int {
+        lock.withLock {
+            value += 1
+            return value
+        }
+    }
+
+    func get() -> Int { lock.withLock { value } }
+}

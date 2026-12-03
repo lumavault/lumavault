@@ -81,13 +81,16 @@ function ownsKeys(target: EventTarget | null): boolean {
   )
 }
 
-// Space or K play and pause, arrows seek and change volume, F toggles full screen, M mutes.
+// Space or K play and pause, arrows seek and change volume, F toggles full screen, M mutes, C toggles subtitles.
 export function usePlayerShortcuts(
   video: HTMLVideoElement | null,
   onActivity: () => void,
+  onToggleSubtitles?: () => void,
 ) {
   const onActivityRef = React.useRef(onActivity)
   onActivityRef.current = onActivity
+  const onToggleSubtitlesRef = React.useRef(onToggleSubtitles)
+  onToggleSubtitlesRef.current = onToggleSubtitles
 
   React.useEffect(() => {
     if (!video) {
@@ -112,6 +115,9 @@ export function usePlayerShortcuts(
         ArrowDown: () => changeVolume(video, -1),
         f: toggleFullscreen,
         m: () => toggleMute(video),
+        ...(onToggleSubtitlesRef.current
+          ? { c: () => onToggleSubtitlesRef.current?.() }
+          : {}),
       }
       const action =
         actions[event.key.length === 1 ? event.key.toLowerCase() : event.key]

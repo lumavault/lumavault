@@ -67,3 +67,7 @@ export const seasonDetailsSchema = z.object({
 export const externalIdsSchema = z.object({
   imdb_id: z.string().nullish(),
 })
+
+export const originalLanguageSchema = z.object({
+  original_language: z.string().nullish(),
+})

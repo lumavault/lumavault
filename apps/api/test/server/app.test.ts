@@ -21,6 +21,7 @@ import {
   type ModuleContext,
 } from '#/server/modules.js'
 import { requestKey } from '#/server/request.js'
+import { createWorkerRegistry } from '#/services/workers/index.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const ALLOWED = 'http://localhost:3000'
@@ -49,6 +50,7 @@ function testContext(): ModuleContext {
     trustedOrigins: config.webOrigins,
     passkeyRpID: 'localhost',
     sendMagicLink: async () => {},
+    sendResetPassword: async () => {},
   })
   const email = createEmailService(
     createMailer({ from: config.mailFrom, log: () => {} }),
@@ -65,6 +67,7 @@ function testContext(): ModuleContext {
     gateway,
     addons: createAddonClient(),
     apps: [],
+    workers: createWorkerRegistry([]),
   }
 }
 

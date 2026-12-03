@@ -9,6 +9,7 @@ import { matchUnmatchedMediaFiles } from './sweep.js'
 import type {
   CinemaMatcher,
   CinemaMatcherOptions,
+  MatchRunOptions,
   MatchSweepSummary,
 } from './types.js'
 
@@ -44,10 +45,7 @@ export function createCinemaMatcher(
     return skip
   }
 
-  function runOnce(): Promise<MatchSweepSummary> {
-    if (inFlight) {
-      return inFlight
-    }
+  function startSweep(): Promise<MatchSweepSummary> {
     const sweep = matchUnmatchedMediaFiles(ctx, {
       batchSize,
       now,
@@ -71,6 +69,35 @@ export function createCinemaMatcher(
       })
     inFlight = sweep
     return sweep
+  }
+
+  function runOnce(runOptions?: MatchRunOptions): Promise<MatchSweepSummary> {
+    if (runOptions?.bypassUncertainBackoff) {
+      uncertainUntil.clear()
+      if (!inFlight) {
+        return startSweep()
+      }
+      const prev = inFlight
+      const next = prev
+        .then(() => {
+          if (stopped) {
+            return { matched: 0, skipped: 0, stoppedByCatalogError: false }
+          }
+          uncertainUntil.clear()
+          return startSweep()
+        })
+        .finally(() => {
+          if (inFlight === next) {
+            inFlight = null
+          }
+        })
+      inFlight = next
+      return next
+    }
+    if (inFlight) {
+      return inFlight
+    }
+    return startSweep()
   }
 
   function scheduleLoop(): void {

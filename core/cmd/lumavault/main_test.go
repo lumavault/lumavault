@@ -21,6 +21,7 @@ import (
 	"github.com/lumavault/lumavault/core/gen/go/lumavault/v1/lumavaultv1connect"
 	"github.com/lumavault/lumavault/core/internal/chunkstore"
 	"github.com/lumavault/lumavault/core/internal/metadata"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 var listeningLine = regexp.MustCompile(`msg=listening addr=(\S+)`)
@@ -247,6 +248,55 @@ func TestRunConfigErrors(t *testing.T) {
 		t.Setenv(envGCGracePeriod, "forever")
 		if err := run(context.Background(), nil, io.Discard); err == nil {
 			t.Fatal("want error for bad env duration")
+		}
+	})
+
+	t.Run("bad env dev tools", func(t *testing.T) {
+		t.Setenv(envDevTools, "yes")
+		if err := run(context.Background(), nil, io.Discard); err == nil {
+			t.Fatal("want error for bad env dev tools")
+		}
+	})
+}
+
+func TestDevToolsOnDemandGC(t *testing.T) {
+	t.Run("disabled by default", func(t *testing.T) {
+		base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", t.TempDir(), "-gc-interval", "0")
+		client := lumavaultv1connect.NewStorageServiceClient(
+			connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
+		_, err := client.RunGarbageCollection(context.Background(), &lumavaultv1.RunGarbageCollectionRequest{})
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("RunGarbageCollection without dev tools: got %v, want failed_precondition", err)
+		}
+	})
+
+	t.Run("enabled via env", func(t *testing.T) {
+		dataDir := t.TempDir()
+		ctx := context.Background()
+		cs, err := chunkstore.NewLocalChunkStore(filepath.Join(dataDir, chunkStoreSubdir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		orphan := []byte("dev gc orphan")
+		if _, err := cs.PutChunk(ctx, sha(orphan), bytes.NewReader(orphan)); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(envDevTools, "true")
+		base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0")
+		client := lumavaultv1connect.NewStorageServiceClient(
+			connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
+
+		res, err := client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
+			GracePeriod: durationpb.New(0),
+		})
+		if err != nil {
+			t.Fatalf("RunGarbageCollection with dev tools: %v", err)
+		}
+		if res.GetDeletedCount() != 1 {
+			t.Fatalf("deleted_count = %d, want 1", res.GetDeletedCount())
+		}
+		if _, err := os.Stat(chunkFile(dataDir, sha(orphan))); !os.IsNotExist(err) {
+			t.Fatalf("expected orphan chunk to be removed, stat err = %v", err)
 		}
 	})
 }

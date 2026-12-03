@@ -96,6 +96,10 @@ export interface TmdbClient {
   getMovieImdbId(tmdbId: number): Promise<string | null>
   /** Fetches a TV series' IMDb ID (tt followed by digits), or null when it has none or TMDB reports 404. Cached in memory. */
   getSeriesImdbId(tmdbSeriesId: number): Promise<string | null>
+  /** Fetches a movie's original language as an ISO 639-1 code, or null when unknown or TMDB reports 404. Cached in memory. */
+  getMovieOriginalLanguage(tmdbId: number): Promise<string | null>
+  /** Fetches a TV series' original language as an ISO 639-1 code, or null when unknown or TMDB reports 404. Cached in memory. */
+  getSeriesOriginalLanguage(tmdbSeriesId: number): Promise<string | null>
 }
 
 export interface TmdbClientOptions {

@@ -4,7 +4,10 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
+	"sync"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -13,12 +16,39 @@ import (
 	"github.com/lumavault/lumavault/core/internal/metadata"
 )
 
+// GCFunc runs one chunk garbage-collection sweep with the given grace period and returns the
+// number of deleted files.
+type GCFunc func(ctx context.Context, grace time.Duration) (int, error)
+
 // gateway implements lumavaultv1connect.StorageServiceHandler and the data plane handlers.
 type gateway struct {
 	meta   metadata.MetadataStore
 	chunks chunkstore.ChunkStore
 	// auth is nil when storage ticket checks are off.
 	auth *gatewayAuth
+	// onDemandGC is non-nil only when dev tools enable RunGarbageCollection.
+	onDemandGC     GCFunc
+	defaultGCGrace time.Duration
+	gcMu           sync.Mutex
+}
+
+// WithOnDemandGC enables the dev-only RunGarbageCollection RPC. When run is nil, the handler
+// runs ChunkStore.GarbageCollect directly behind an internal mutex.
+func WithOnDemandGC(defaultGrace time.Duration, run GCFunc) Option {
+	return func(g *gateway) {
+		g.defaultGCGrace = defaultGrace
+		if run != nil {
+			g.onDemandGC = run
+			return
+		}
+		g.onDemandGC = func(ctx context.Context, grace time.Duration) (int, error) {
+			g.gcMu.Lock()
+			defer g.gcMu.Unlock()
+			return g.chunks.GarbageCollect(ctx, func(hash string) (bool, error) {
+				return g.meta.IsChunkReferenced(ctx, hash)
+			}, grace)
+		}
+	}
 }
 
 var _ lumavaultv1connect.StorageServiceHandler = (*gateway)(nil)
