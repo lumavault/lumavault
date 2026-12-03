@@ -3,6 +3,7 @@ import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaSourcesService,
+  RequestMode,
   RequestStatus,
   RequestTargetSchema,
   SourceTargetSchema,
@@ -91,6 +92,10 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
   }
 }
 
+type RequestTargetInit = NonNullable<
+  MessageInitShape<typeof RequestTargetSchema>['target']
+>
+
 // Requests a movie, an episode, or a season, then reloads the statuses on the page.
 export function useRequestTitle() {
   const queryClient = useQueryClient()
@@ -119,11 +124,14 @@ export function useRequestTitle() {
   })
 
   return {
-    request: (
-      target: NonNullable<
-        MessageInitShape<typeof RequestTargetSchema>['target']
-      >,
-    ) => mutation.mutate({ target: { target } }),
+    request: (target: RequestTargetInit) =>
+      mutation.mutate({ target: { target }, mode: RequestMode.WHEN_READY }),
+    // Asks for Play now, then runs onRequested, such as opening the watch page.
+    playNow: (target: RequestTargetInit, onRequested: () => void) =>
+      mutation.mutate(
+        { target: { target }, mode: RequestMode.ASAP },
+        { onSuccess: onRequested },
+      ),
     isPending: mutation.isPending,
   }
 }

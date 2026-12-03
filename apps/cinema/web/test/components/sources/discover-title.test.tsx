@@ -12,6 +12,7 @@ import {
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
   ListCatalogSeasonsResponseSchema,
+  RequestMode,
   RequestStatus,
   RequestTitleResponseSchema,
   type RequestTitleRequest,
@@ -152,7 +153,7 @@ async function refresh() {
   await act(() => vi.advanceTimersByTimeAsync(REQUEST_STATUS_REFRESH_MS))
 }
 
-describe('Request on the Discovery title page', () => {
+describe('When ready on the Discovery title page', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
@@ -165,7 +166,7 @@ describe('Request on the Discovery title page', () => {
       renderRequests('/discover?q=dune')
     await openTitle('Dune: Part Two')
 
-    const request = await screen.findByRole('button', { name: 'Request' })
+    const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
 
@@ -176,6 +177,7 @@ describe('Request on the Discovery title page', () => {
       case: 'tmdbMovieId',
       value: MOVIE.tmdbId,
     })
+    expect(requests[0]?.mode).toBe(RequestMode.WHEN_READY)
 
     statuses.set(`movie:${MOVIE.tmdbId}`, RequestStatus.PREPARING)
     await refresh()
@@ -190,12 +192,12 @@ describe('Request on the Discovery title page', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/movie/m-2'))
   })
 
-  it('says Cinema is full when a request is refused, and Request still works later', async () => {
+  it('says Cinema is full when a request is refused, and When ready still works later', async () => {
     const { cinema, requests } = renderRequests('/discover?q=dune')
     cinema.full = true
     await openTitle('Dune: Part Two')
 
-    const request = await screen.findByRole('button', { name: 'Request' })
+    const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
 
@@ -203,10 +205,10 @@ describe('Request on the Discovery title page', () => {
       await screen.findByText('Cinema is full right now. Try again later.'),
     ).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
-    expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled()
 
     cinema.full = false
-    fireEvent.click(screen.getByRole('button', { name: 'Request' }))
+    fireEvent.click(screen.getByRole('button', { name: 'When ready' }))
     expect(
       await screen.findByRole('button', { name: 'Requested' }),
     ).toBeInTheDocument()
@@ -245,9 +247,14 @@ describe('Request on the Discovery title page', () => {
       'Season 1',
     )
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Request Season 1' }),
-    )
+    // A season only waits for the library; Play now is for single titles.
+    const seasonRequest = await screen.findByRole('button', {
+      name: 'Request Season 1 when ready',
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Play Season 1 now' }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(seasonRequest)
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
       case: 'season',
@@ -265,7 +272,7 @@ describe('Request on the Discovery title page', () => {
       '0 of 4 Ready',
     )
     expect(
-      screen.queryByRole('button', { name: 'Request Season 1' }),
+      screen.queryByRole('button', { name: 'Request Season 1 when ready' }),
     ).not.toBeInTheDocument()
 
     statuses.set('episode:1:1', RequestStatus.READY)
@@ -293,7 +300,9 @@ describe('Request on the Discovery title page', () => {
     await openTitle('Dune: Prophecy')
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Request episode 3' }),
+      await screen.findByRole('button', {
+        name: 'Request episode 3 when ready',
+      }),
     )
 
     await waitFor(() => expect(requests).toHaveLength(1))
@@ -318,13 +327,15 @@ describe('Request on the Discovery title page', () => {
     await refresh()
     expect(screen.getAllByRole('button', { name: 'Requested' })).toHaveLength(1)
     expect(
-      within(fourth!).getByRole('button', { name: 'Request episode 4' }),
+      within(fourth!).getByRole('button', {
+        name: 'Request episode 4 when ready',
+      }),
     ).toBeEnabled()
     expect(screen.getByTestId('season-ready-count')).toHaveTextContent(
       '0 of 4 Ready',
     )
     expect(
-      screen.getByRole('button', { name: 'Request Season 1' }),
+      screen.getByRole('button', { name: 'Request Season 1 when ready' }),
     ).toBeEnabled()
   })
 })

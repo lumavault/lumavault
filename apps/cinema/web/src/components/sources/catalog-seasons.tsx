@@ -16,6 +16,7 @@ import {
 } from '@lumavault/ui/components/ui/select'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useQuery } from '@lumavault/ui/rpc'
+import { useNavigate } from '@tanstack/react-router'
 import { EpisodeArt, EpisodeRowFrame } from '#/components/series/episode-list'
 import { RequestControl } from '#/components/sources/request-control'
 import {
@@ -41,12 +42,14 @@ function CatalogEpisodeRow({
   episode: CatalogEpisodeSummary
   statuses: RequestStatuses
 }) {
-  const { request, isPending } = useRequestTitle()
-  const target = episodeTarget(
-    tmdbSeriesId,
-    seasonNumber,
-    episode.episodeNumber,
-  )
+  const { request, playNow, isPending } = useRequestTitle()
+  const navigate = useNavigate()
+  const { episodeNumber } = episode
+  const target = episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber)
+  const requestTarget = {
+    case: 'episode' as const,
+    value: { tmdbSeriesId, seasonNumber, episodeNumber },
+  }
 
   return (
     <EpisodeRowFrame
@@ -61,16 +64,21 @@ function CatalogEpisodeRow({
             size="sm"
             status={statuses.statusOf(target)}
             disabled={isPending}
-            label={`Request episode ${episode.episodeNumber}`}
-            onRequest={() =>
-              request({
-                case: 'episode',
-                value: {
-                  tmdbSeriesId,
-                  seasonNumber,
-                  episodeNumber: episode.episodeNumber,
-                },
-              })
+            label={`episode ${episodeNumber}`}
+            onRequest={() => request(requestTarget)}
+            onPlayNow={() =>
+              playNow(
+                requestTarget,
+                () =>
+                  void navigate({
+                    to: '/discover/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
+                    params: {
+                      tmdbSeriesId: String(tmdbSeriesId),
+                      seasonNumber: String(seasonNumber),
+                      episodeNumber: String(episodeNumber),
+                    },
+                  }),
+              )
             }
           />
         </div>
@@ -115,7 +123,7 @@ function SeasonRequest({
           size="sm"
           status={RequestStatus.NOT_REQUESTED}
           disabled={isPending}
-          label={`Request ${seasonLabel(seasonNumber)}`}
+          label={seasonLabel(seasonNumber)}
           onRequest={() =>
             request({ case: 'season', value: { tmdbSeriesId, seasonNumber } })
           }

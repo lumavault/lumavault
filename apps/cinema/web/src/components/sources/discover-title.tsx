@@ -3,7 +3,7 @@ import type { CatalogSearchResult } from '@lumavault/sdk/gen/lumavault/cinema/v1
 import { RequestStatus as Status } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
-import { Link, Navigate } from '@tanstack/react-router'
+import { Link, Navigate, useNavigate } from '@tanstack/react-router'
 import { CatalogSeasons } from '#/components/sources/catalog-seasons'
 import {
   useCachedCatalogResult,
@@ -50,13 +50,14 @@ function RequestStatus({ requestable }: { requestable: Requestable }) {
   )
 }
 
-// Request button and status for a movie. Ready opens its library page once the search reloads.
+// Play now and When ready buttons and status for a movie. Ready opens its library page once the search reloads.
 function MovieRequest({ tmdbId }: { tmdbId: number }) {
   const requestable = useRequestable('movie', tmdbId)
   const target = movieTarget(tmdbId)
   const statuses = useRequestStatuses([target])
   const status = statuses.statusOf(target)
-  const { request, isPending } = useRequestTitle()
+  const { request, playNow, isPending } = useRequestTitle()
+  const navigate = useNavigate()
   useRefreshWhenReady(statuses.anyReady)
 
   return (
@@ -65,6 +66,16 @@ function MovieRequest({ tmdbId }: { tmdbId: number }) {
         status={status}
         disabled={isPending || requestable !== 'yes'}
         onRequest={() => request({ case: 'tmdbMovieId', value: tmdbId })}
+        onPlayNow={() =>
+          playNow(
+            { case: 'tmdbMovieId', value: tmdbId },
+            () =>
+              void navigate({
+                to: '/discover/watch/movie/$tmdbId',
+                params: { tmdbId: String(tmdbId) },
+              }),
+          )
+        }
       />
       {status === Status.NOT_REQUESTED ? (
         <div className="order-last basis-full">
