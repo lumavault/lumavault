@@ -509,6 +509,10 @@ message CatalogEpisodeSummary {
   string overview = 3;
   // ISO-8601 date (YYYY-MM-DD), or empty when unknown.
   string air_date = 4;
+  // Episode still link served through the API image proxy, empty when the episode has none.
+  string still_url = 5;
+  // Zero when unknown.
+  uint32 runtime_minutes = 6;
 }
 
 message GetCatalogSeasonRequest {

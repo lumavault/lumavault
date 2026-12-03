@@ -8,6 +8,9 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CheckRequestableResponseSchema,
+  GetRequestStatusesResponseSchema,
+  ListCatalogSeasonsResponseSchema,
+  RequestStatus,
   type CheckRequestableRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
@@ -79,6 +82,14 @@ function renderDiscover(initialPath = '/discover') {
             target.value === REQUESTABLE.tmdbId,
         })
       },
+      getRequestStatuses: (req) =>
+        create(GetRequestStatusesResponseSchema, {
+          titles: req.targets.map((target) => ({
+            target,
+            status: RequestStatus.NOT_REQUESTED,
+          })),
+        }),
+      listCatalogSeasons: () => create(ListCatalogSeasonsResponseSchema),
     },
   })
   return { ...rendered, searches, checks }
@@ -127,7 +138,7 @@ describe('Discover page (/discover)', () => {
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
   })
 
-  it('opens a title that can be requested, with Request turned off', async () => {
+  it('opens a title that can be requested', async () => {
     renderDiscover('/discover?q=dune')
 
     fireEvent.click(await screen.findByRole('link', { name: 'Dune: Part Two' }))
@@ -143,7 +154,9 @@ describe('Discover page (/discover)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Can be requested',
     )
-    expect(screen.getByRole('button', { name: 'Request' })).toBeDisabled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled(),
+    )
     expect(
       screen.getByRole('link', { name: 'Back to results' }),
     ).toHaveAttribute('href', '/discover?q=dune')
@@ -168,9 +181,10 @@ describe('Discover page (/discover)', () => {
 
     fireEvent.click(await screen.findByRole('link', { name: 'Dune: Prophecy' }))
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      "Can't be requested yet",
-    )
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Dune: Prophecy' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(checks).toHaveLength(0)
   })
 

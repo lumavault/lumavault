@@ -12,7 +12,7 @@ export interface NextEpisode {
 }
 
 // Season 0 holds specials, so it goes after the numbered seasons.
-function seasonOrder(seasonNumber: number): number {
+export function seasonOrder(seasonNumber: number): number {
   return seasonNumber === 0 ? Number.MAX_SAFE_INTEGER : seasonNumber
 }
 

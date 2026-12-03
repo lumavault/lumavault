@@ -18,6 +18,7 @@ import {
   requireCinemaAccess,
   withCatalogErrors,
 } from '#/routers/cinema/convert.js'
+import { createCatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import type { ApiModule } from '#/server/modules.js'
 
 import {
@@ -136,6 +137,7 @@ export const module: ApiModule = {
           throw new ConnectError('catalog series not found', Code.NotFound)
         }
         const summaries = catalogSeriesToWire(series).seasons ?? []
+        const imageUrl = createCatalogImageUrlSigner(ctx)
         const seasons = await withCatalogErrors(() =>
           Promise.all(
             summaries.map((s) => tmdb.getSeason(tmdbSeriesId, s.seasonNumber!)),
@@ -147,7 +149,7 @@ export const module: ApiModule = {
             return {
               summary,
               episodes: season
-                ? (catalogSeasonToWire(season).episodes ?? [])
+                ? (catalogSeasonToWire(season, imageUrl).episodes ?? [])
                 : [],
             }
           }),

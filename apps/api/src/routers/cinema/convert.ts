@@ -651,9 +651,10 @@ export function catalogSeriesToWire(
   }
 }
 
-/** TMDB season episode summaries as a GetCatalogSeasonResponse wire message. */
+/** TMDB season episode summaries as a GetCatalogSeasonResponse wire message, with still links that point at the API image proxy. */
 export function catalogSeasonToWire(
   season: TmdbSeasonDetails,
+  imageUrl: CatalogImageUrlSigner,
 ): MessageInitShape<typeof GetCatalogSeasonResponseSchema> {
   const episodes = [...season.episodes]
     .sort((a, b) => a.episodeNumber - b.episodeNumber)
@@ -662,6 +663,8 @@ export function catalogSeasonToWire(
       title: ep.title,
       overview: ep.overview,
       airDate: ep.airDate ?? '',
+      stillUrl: imageUrl('still', ep.stillPath),
+      runtimeMinutes: ep.runtimeMinutes ?? 0,
     }))
   return {
     tmdbSeriesId: season.tmdbSeriesId,
