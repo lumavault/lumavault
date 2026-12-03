@@ -1,9 +1,134 @@
 {
-  "id": "53e198cb-c7b0-4945-b319-332bc6cc780b",
+  "id": "27cdabd3-553a-4a89-b865-59f8556cf371",
   "prevId": "57b7d9ca-8949-4ba9-9010-6523beccd19e",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "iam.api_keys": {
+      "name": "api_keys",
+      "schema": "iam",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "key_hash": {
+          "name": "key_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "short_id": {
+          "name": "short_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "api_keys_owner_idx": {
+          "name": "api_keys_owner_idx",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "api_keys_owner_id_user_id_fk": {
+          "name": "api_keys_owner_id_user_id_fk",
+          "tableFrom": "api_keys",
+          "tableTo": "user",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "owner_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "api_keys_key_hash_unique": {
+          "name": "api_keys_key_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "key_hash"
+          ]
+        },
+        "api_keys_short_id_unique": {
+          "name": "api_keys_short_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "short_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "api_keys_key_hash_is_sha256": {
+          "name": "api_keys_key_hash_is_sha256",
+          "value": "\"iam\".\"api_keys\".\"key_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "api_keys_short_id_is_hex": {
+          "name": "api_keys_short_id_is_hex",
+          "value": "\"iam\".\"api_keys\".\"short_id\" ~ '^[0-9a-f]{16}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "iam.household_invites": {
       "name": "household_invites",
       "schema": "iam",
@@ -309,12 +434,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "cinema_library_cap_bytes": {
-          "name": "cinema_library_cap_bytes",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -332,10 +451,6 @@
         "instance_settings_single_row": {
           "name": "instance_settings_single_row",
           "value": "\"iam\".\"instance_settings\".\"id\" = 1"
-        },
-        "instance_settings_cinema_library_cap_bytes_nonnegative": {
-          "name": "instance_settings_cinema_library_cap_bytes_nonnegative",
-          "value": "\"iam\".\"instance_settings\".\"cinema_library_cap_bytes\" is null or \"iam\".\"instance_settings\".\"cinema_library_cap_bytes\" >= 0"
         }
       },
       "isRLSEnabled": false
