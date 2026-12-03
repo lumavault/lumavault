@@ -165,6 +165,21 @@ describe('claimNextDownloadJob', () => {
     expect(new Set(ids).size).toBe(2)
   })
 
+  it('marks exactly one job downloading per claim', async () => {
+    for (let i = 0; i < 5; i++) {
+      await queue('low')
+    }
+    const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    const rows = await database.db.select().from(cinemaDownloadJobs)
+    const downloading = rows.filter((r) => r.status === 'downloading')
+    expect(downloading.map((r) => r.id).sort()).toEqual(
+      [first!.id, second!.id].sort(),
+    )
+    expect(rows.filter((r) => r.status === 'queued')).toHaveLength(3)
+    expect(first!.leaseToken).not.toBe(second!.leaseToken)
+  })
+
   it('returns null when nothing is waiting', async () => {
     expect(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)).toBeNull()
   })
