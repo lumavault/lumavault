@@ -14,14 +14,17 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useAppForm } from '@lumavault/ui/form'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { unwrap } from '#/lib/auth-result'
 import { toast } from 'sonner'
+
+import { CreatePasswordForm } from './create-password-form'
 
 const LINKED_ACCOUNTS_QUERY_KEY = ['auth', 'linked-accounts'] as const
 
 export function PasswordCard() {
   const authClient = useAuthClient()
+  const queryClient = useQueryClient()
   const linkedAccountsQuery = useQuery({
     queryKey: LINKED_ACCOUNTS_QUERY_KEY,
     retry: false,
@@ -77,8 +80,9 @@ export function PasswordCard() {
       <CardHeader>
         <CardTitle>Password</CardTitle>
         <CardDescription>
-          Update the password for your account. Other devices will be signed
-          out.
+          {hasCredentialAccount || linkedAccountsQuery.isPending
+            ? 'Update the password for your account. Other devices will be signed out.'
+            : 'Set a password so you can also sign in with your email and password.'}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -90,10 +94,16 @@ export function PasswordCard() {
             description={mapAuthError(linkedAccountsQuery.error)}
           />
         ) : !hasCredentialAccount ? (
-          <p className="text-sm text-muted-foreground">
-            This account signs in with magic links or passkeys and does not have
-            a password set.
-          </p>
+          <CreatePasswordForm
+            onSuccess={async () => {
+              await queryClient.invalidateQueries({
+                queryKey: LINKED_ACCOUNTS_QUERY_KEY,
+              })
+              toast.success(
+                'Password created. You can now sign in with your email and password.',
+              )
+            }}
+          />
         ) : (
           <form
             onSubmit={(e) => {

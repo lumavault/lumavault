@@ -65,6 +65,7 @@ describe('createAuth', () => {
       trustedOrigins: ['http://localhost:3000'],
       passkeyRpID: 'localhost',
       sendMagicLink: async () => {},
+      sendResetPassword: async () => {},
     })
 
     const signUp = await allowSignUp(() =>

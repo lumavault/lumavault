@@ -130,6 +130,10 @@ class FakeGateway implements StorageGateway {
   }
 
   async setThumbnail(): Promise<void> {}
+
+  async runGarbageCollection(): Promise<number> {
+    return 0
+  }
 }
 
 function cinemaClient(

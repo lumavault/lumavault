@@ -1,0 +1,165 @@
+package upload
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	lumavaultv1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1"
+	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1/lumavaultv1connect"
+	"github.com/lumavault/lumavault/services/downloader/internal/fakegateway"
+)
+
+// Shared with sdk/web and the Swift SDK, so every client chunks a file the same way.
+const vectorsPath = "../../../../sdk/testdata/chunk-vectors.json"
+
+const testTicket = "upload-ticket"
+
+type vectors struct {
+	ChunkSizeRule []struct {
+		SizeBytes      int64 `json:"sizeBytes"`
+		ChunkSizeBytes int64 `json:"chunkSizeBytes"`
+	} `json:"chunkSizeRule"`
+	Files []struct {
+		Name           string   `json:"name"`
+		SizeBytes      int64    `json:"sizeBytes"`
+		ChunkSizeBytes int64    `json:"chunkSizeBytes"`
+		SHA256         string   `json:"sha256"`
+		ChunkHashes    []string `json:"chunkHashes"`
+	} `json:"files"`
+}
+
+func loadVectors(t *testing.T) vectors {
+	t.Helper()
+	raw, err := os.ReadFile(vectorsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v vectors
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// patternFile writes the vectors' pattern: byte i has value i mod 251.
+func patternFile(t *testing.T, size int64) string {
+	t.Helper()
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	path := filepath.Join(t.TempDir(), "pattern.mkv")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestChunkSizeRuleMatchesVectors(t *testing.T) {
+	for _, c := range loadVectors(t).ChunkSizeRule {
+		if got := ChunkSizeFor(c.SizeBytes); got != c.ChunkSizeBytes {
+			t.Errorf("ChunkSizeFor(%d) = %d, want %d", c.SizeBytes, got, c.ChunkSizeBytes)
+		}
+	}
+}
+
+func TestPlanFileMatchesVectors(t *testing.T) {
+	for _, f := range loadVectors(t).Files {
+		t.Run(f.Name, func(t *testing.T) {
+			plan, err := PlanFile(patternFile(t, f.SizeBytes))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.SizeBytes != f.SizeBytes || plan.ChunkSizeBytes != f.ChunkSizeBytes || plan.SHA256Digest != f.SHA256 {
+				t.Fatalf("plan = %d/%d/%s, want %d/%d/%s", plan.SizeBytes, plan.ChunkSizeBytes, plan.SHA256Digest, f.SizeBytes, f.ChunkSizeBytes, f.SHA256)
+			}
+			if len(plan.ChunkHashes) != len(f.ChunkHashes) {
+				t.Fatalf("got %d chunks, want %d", len(plan.ChunkHashes), len(f.ChunkHashes))
+			}
+			for i, h := range f.ChunkHashes {
+				if plan.ChunkHashes[i] != h {
+					t.Errorf("chunk %d = %s, want %s", i, plan.ChunkHashes[i], h)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanFileRejectsEmptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanFile(path); err == nil {
+		t.Fatal("PlanFile accepted an empty file")
+	}
+}
+
+func newUploader(g *fakegateway.Gateway) *Uploader {
+	client := g.Server.Client()
+	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(client, g.Server.URL)))
+	return New(storage, client, g.Server.URL+"/")
+}
+
+func TestUploadStoresFileAndSkipsKnownChunks(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+
+	// Three chunks minus one byte, with the first chunk already stored.
+	path := patternFile(t, 12582911)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Seed(data[:4194304])
+
+	id, err := newUploader(g).Upload(context.Background(), path, testTicket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, stored, ok := g.Object(id)
+	if !ok {
+		t.Fatalf("object %s not stored", id)
+	}
+	if !bytes.Equal(stored, data) {
+		t.Fatal("stored bytes differ from the file")
+	}
+	if g.Puts() != 2 {
+		t.Errorf("uploaded %d chunks, want 2", g.Puts())
+	}
+	if obj.GetNamespace() != lumavaultv1.Namespace_NAMESPACE_CINEMA || !obj.GetSkipDedup() || obj.GetFilename() != "pattern.mkv" {
+		t.Errorf("commit = %v", obj)
+	}
+}
+
+func TestUploadSendsRepeatedChunkOnce(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+
+	path := filepath.Join(t.TempDir(), "zeros.bin")
+	if err := os.WriteFile(path, make([]byte, 2*4194304), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newUploader(g).Upload(context.Background(), path, testTicket); err != nil {
+		t.Fatal(err)
+	}
+	if g.Puts() != 1 {
+		t.Errorf("uploaded %d chunks, want 1", g.Puts())
+	}
+}
+
+func TestUploadFailsWithWrongTicket(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+
+	if _, err := newUploader(g).Upload(context.Background(), patternFile(t, 1000), "wrong"); err == nil {
+		t.Fatal("upload succeeded with a wrong ticket")
+	}
+}

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17242e"/>
+      <stop offset="100%" stop-color="#080d12"/>
+    </linearGradient>
+    <linearGradient id="body" x1="24" y1="16" x2="24" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#31404e"/>
+      <stop offset="100%" stop-color="#141c24"/>
+    </linearGradient>
+    <linearGradient id="stub" x1="51" y1="16" x2="51" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#0d8a82"/>
+    </linearGradient>
+    <mask id="perfs" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="white"/>
+      <circle cx="43.5" cy="24.5" r="1.9" fill="black"/>
+      <circle cx="43.5" cy="32" r="1.9" fill="black"/>
+      <circle cx="43.5" cy="39.5" r="1.9" fill="black"/>
+    </mask>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <g mask="url(#perfs)">
+    <path d="M10.5 16.5H40.5L42.8 19.4V44.6L40.5 47.5H10.5A4.5 4.5 0 0 1 6 43V37.2A5.2 5.2 0 0 0 6 26.8V21A4.5 4.5 0 0 1 10.5 16.5Z" fill="url(#body)" stroke="#62788c" stroke-opacity="0.45" stroke-width="1.2"/>
+    <path d="M46.5 16.5H53.5A4.5 4.5 0 0 1 58 21V26.8A5.2 5.2 0 0 0 58 37.2V43A4.5 4.5 0 0 1 53.5 47.5H46.5L44.2 44.6V19.4L46.5 16.5Z" fill="url(#stub)"/>
+  </g>
+</svg>

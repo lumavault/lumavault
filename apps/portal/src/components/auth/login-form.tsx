@@ -119,6 +119,12 @@ export function LoginForm({
           title="Setup complete"
           description="Your server and household are ready. Sign in below to continue."
         />
+      ) : notice === 'password-reset' ? (
+        <StatusAlert
+          icon={<CheckCircle2Icon />}
+          title="Password updated"
+          description="Your password has been reset. Sign in below with your new password."
+        />
       ) : null}
 
       {activeError ? (

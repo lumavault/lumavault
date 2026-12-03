@@ -1,9 +1,11 @@
 import type { z } from 'zod'
 
+import { TMDB_LANGUAGE_ALIASES, TMDB_NO_LANGUAGE } from './constants.js'
 import {
   externalIdsSchema,
   movieDetailsSchema,
   movieSearchItemSchema,
+  originalLanguageSchema,
   searchEnvelopeSchema,
   seasonDetailsSchema,
   seriesDetailsSchema,
@@ -21,6 +23,7 @@ import {
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const IMDB_ID_RE = /^tt\d+$/
 const YEAR_PREFIX_RE = /^(\d{4})/
+const LANGUAGE_CODE_RE = /^[a-z]{2}$/
 
 export function normalizeSearchResults(
   body: unknown,
@@ -115,6 +118,16 @@ export function normalizeImdbId(body: unknown): string | null {
   const ids = parseOrUnavailable(externalIdsSchema, body)
   const imdbId = ids.imdb_id?.trim() ?? ''
   return IMDB_ID_RE.test(imdbId) ? imdbId : null
+}
+
+// Returns an ISO 639-1 code, or null when TMDB has no usable original language.
+export function normalizeOriginalLanguage(body: unknown): string | null {
+  const parsed = parseOrUnavailable(originalLanguageSchema, body)
+  const code = parsed.original_language?.trim().toLowerCase() ?? ''
+  if (!LANGUAGE_CODE_RE.test(code) || code === TMDB_NO_LANGUAGE) {
+    return null
+  }
+  return TMDB_LANGUAGE_ALIASES[code] ?? code
 }
 
 function toMovieSearchResult(

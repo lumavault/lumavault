@@ -21,6 +21,12 @@ export interface MagicLinkMessage {
   token: string
 }
 
+export interface ResetPasswordMessage {
+  email: string
+  url: string
+  token: string
+}
+
 export interface AuthDeps {
   db: Db
   /** Drizzle tables Better Auth reads and writes, from src/db/schemas/auth.ts. */
@@ -34,6 +40,8 @@ export interface AuthDeps {
   passkeyRpID: string
   /** Sends a magic-link email through the mailer. */
   sendMagicLink: (message: MagicLinkMessage) => Promise<void>
+  /** Sends a password-reset email through the mailer. */
+  sendResetPassword: (message: ResetPasswordMessage) => Promise<void>
   /**
    * Parent domain for session cookies, for example example.com, when the web apps and API
    * live on different subdomains. Unset keeps cookies on the API host, which already works
@@ -50,7 +58,12 @@ export function createAuth(deps: AuthDeps) {
     basePath: AUTH_BASE_PATH,
     trustedOrigins: deps.trustedOrigins,
     database: drizzleAdapter(deps.db, { provider: 'pg', schema: deps.tables }),
-    emailAndPassword: { enabled: true },
+    emailAndPassword: {
+      enabled: true,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: ({ user, url, token }) =>
+        deps.sendResetPassword({ email: user.email, url, token }),
+    },
     // No cookie cache: every request reads the session row, so bans and revocations apply at once.
     session: { cookieCache: { enabled: false } },
     advanced: deps.cookieDomain

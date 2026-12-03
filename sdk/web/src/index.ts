@@ -5,6 +5,7 @@ export type {
   ListOptions,
   ListPage,
   LumaVaultClientOptions,
+  RunGarbageCollectionOptions,
   UpdateFields,
   UploadInput,
   UploadOptions,

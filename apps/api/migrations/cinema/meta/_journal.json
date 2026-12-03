@@ -22,6 +22,20 @@
       "when": 1796193824301,
       "tag": "0002_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796198141879,
+      "tag": "0003_subtitle_tracks",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796274267757,
+      "tag": "0004_request_origin",
+      "breakpoints": true
     }
   ]
 }

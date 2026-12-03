@@ -4,6 +4,7 @@ import {
   LumaVaultClient,
   type Namespace,
   type ObjectMetadata,
+  type RunGarbageCollectionOptions,
 } from '@lumavault/sdk'
 
 /** What the API needs to know about a stored object to bill it and check its type. */
@@ -46,6 +47,8 @@ export interface StorageGateway {
   delete(objectId: string): Promise<void>
   /** Points an object at a thumbnail chunk that is already uploaded. */
   setThumbnail(objectId: string, chunkSha256: string): Promise<void>
+  /** Runs one chunk GC pass on the Gateway and returns how many files were removed. Dev tools only. */
+  runGarbageCollection(options?: RunGarbageCollectionOptions): Promise<number>
 }
 
 export function createStorageGateway(options: {
@@ -115,6 +118,9 @@ export function createStorageGateway(options: {
     },
     async setThumbnail(objectId, chunkSha256) {
       await client.update(objectId, { thumbnailChunkHash: chunkSha256 })
+    },
+    async runGarbageCollection(gcOptions) {
+      return client.runGarbageCollection(gcOptions)
     },
   }
 }

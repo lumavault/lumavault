@@ -12,7 +12,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
-import { Player, type ProgressReport } from './player'
+import { Player, type ProgressReport, type RefreshedPlayback } from './player'
 import type { NowPlaying } from './player-controls'
 import { PlayerMessage } from './player-message'
 
@@ -67,7 +67,7 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
   if (playback.isPending) {
     return <FullScreenSpinner className="bg-black" />
   }
-  if (playback.isError) {
+  if (!playback.data) {
     if (isNoPlayableSource(playback.error)) {
       return <NoSourceMessage />
     }
@@ -86,23 +86,25 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
 
   const nextEpisode = playback.data.nextEpisode
 
-  const refreshSource = async () => {
+  const refreshPlayback = async (): Promise<RefreshedPlayback> => {
     const result = await playback.refetch()
-    const fresh = result.data?.sources[0]
-    if (result.isError || !fresh) {
+    const data = result.data
+    const fresh = data?.sources[0]
+    if (result.isError || !data || !fresh) {
       throw result.error ?? new Error('no playback source')
     }
-    return fresh
+    return { source: fresh, subtitles: data.subtitles }
   }
 
   return (
     <Player
       initialSource={source}
+      initialSubtitles={playback.data.subtitles}
       resumePositionMs={playback.data.resumePositionMs}
       onReportProgress={(report: ProgressReport) =>
         reportProgress({ target: { target }, ...report })
       }
-      onRefreshSource={refreshSource}
+      onRefreshPlayback={refreshPlayback}
       nowPlaying={nowPlayingOf(playback.data)}
       nextEpisode={nextEpisode}
       onPlayNext={

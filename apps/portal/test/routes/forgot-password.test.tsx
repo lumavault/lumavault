@@ -1,0 +1,77 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { createFakeAuthClient, renderPortal } from '#test/support/render-portal'
+import { describe, expect, it, vi } from 'vitest'
+
+describe('Forgot password route (/forgot-password)', () => {
+  it('requests a password reset email and shows confirmation', async () => {
+    const requestPasswordReset = vi.fn(async () => ({
+      data: { status: true },
+    }))
+    const authClient = createFakeAuthClient({ requestPasswordReset })
+
+    renderPortal({
+      initialPath: '/forgot-password',
+      unauthenticated: true,
+      authClient,
+    })
+
+    expect(await screen.findByText('Reset your password')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'ada@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+
+    expect(await screen.findByText('Check your email')).toBeInTheDocument()
+    expect(requestPasswordReset).toHaveBeenCalledWith({
+      email: 'ada@example.com',
+      redirectTo: 'http://localhost:3000/reset-password',
+    })
+  })
+
+  it('validates the email before submitting', async () => {
+    const requestPasswordReset = vi.fn(async () => ({
+      data: { status: true },
+    }))
+    const authClient = createFakeAuthClient({ requestPasswordReset })
+
+    renderPortal({
+      initialPath: '/forgot-password',
+      unauthenticated: true,
+      authClient,
+    })
+
+    expect(await screen.findByText('Reset your password')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+
+    expect(
+      await screen.findByText('Enter a valid email address.'),
+    ).toBeInTheDocument()
+    expect(requestPasswordReset).not.toHaveBeenCalled()
+  })
+
+  it('displays an error alert when the request fails', async () => {
+    const requestPasswordReset = vi.fn(async () => ({
+      error: { status: 429, message: 'Too many requests' },
+    }))
+    const authClient = createFakeAuthClient({ requestPasswordReset })
+
+    renderPortal({
+      initialPath: '/forgot-password',
+      unauthenticated: true,
+      authClient,
+    })
+
+    expect(await screen.findByText('Reset your password')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'ada@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Too many attempts. Wait a moment and try again.'),
+      ).toBeInTheDocument()
+    })
+  })
+})

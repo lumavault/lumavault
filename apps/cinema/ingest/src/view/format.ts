@@ -26,6 +26,7 @@ export const STEP_LABELS: Record<VideoStep, string> = {
   hashing: 'hashing',
   uploading: 'uploading',
   finishing: 'adding to library',
+  'uploading-subtitles': 'uploading subtitles',
 }
 
 /**
@@ -58,6 +59,14 @@ export function createPlainPrinter(write: (line: string) => void) {
       case 'removed':
         if (!event.hadVideos)
           write(`removed ${event.release} with nothing to ingest`)
+        break
+      case 'subtitles-imported':
+        write(
+          `uploaded ${event.count} archived ${event.count === 1 ? 'subtitle' : 'subtitles'} for media file ${event.mediaFileId}`,
+        )
+        break
+      case 'subtitle-warning':
+        write(`subtitle warning: ${event.message}`)
         break
       case 'error':
         write(`ingest pass failed: ${event.message}`)
