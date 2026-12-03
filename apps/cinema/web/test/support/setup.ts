@@ -33,4 +33,9 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = ResizeObserverStub
 }
 
+// jsdom does not implement scrollIntoView, which cmdk calls when moving the highlight.
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}
+
 window.scrollTo = vi.fn()
