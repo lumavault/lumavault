@@ -6,12 +6,10 @@ import {
   getActiveDownloadJob,
   getLatestDownloadJobs,
 } from '#/data/cinema/download-job/get-download-job.js'
-import type {
-  DownloadJobRow,
-  NewDownloadJob,
-} from '#/data/cinema/download-job/types.js'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { raiseDownloadJobPriority } from '#/data/cinema/download-job/update-download-job.js'
 import { createOrRaiseRequest } from '#/data/cinema/request/create-request.js'
+import { getJobIdsWithViewerRequests } from '#/data/cinema/request/get-request.js'
 import type { DbOrTx } from '#/db/index.js'
 import { parseInput, positiveIntSchema } from '#/lib/validation.js'
 import {
@@ -33,16 +31,17 @@ import {
   planRequest,
   resolveTmdb,
   targetKey,
+  type PlannedRequest,
 } from './request-plan.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 
-// Joins the title's active job or queues one, then records the viewer's request. When the
+// Joins the title's active job or queues one, then records the request with its origin. When the
 // active job finishes between the insert and the read, the second pass queues a new one.
 async function joinOrQueueJob(
   tx: DbOrTx,
   userId: string,
-  job: NewDownloadJob,
+  job: PlannedRequest,
 ): Promise<DownloadJobRow> {
   for (let pass = 0; pass < 2; pass++) {
     const row =
@@ -54,6 +53,7 @@ async function joinOrQueueJob(
         userId,
         jobId: row.id,
         priority: job.priority,
+        origin: job.origin,
       })
       return row
     }
@@ -77,11 +77,18 @@ export const module: ApiModule = {
         }
         return joined
       })
+      // Titles queued for the viewer, such as the next episode, stay out of the reply.
       return {
-        titles: jobs.map((job, i) => ({
-          target: downloadTargetToWire(job.target),
-          status: requestStatusToWire(false, rows[i]!.status),
-        })),
+        titles: jobs.flatMap((job, i) =>
+          job.origin === 'viewer'
+            ? [
+                {
+                  target: downloadTargetToWire(job.target),
+                  status: requestStatusToWire(false, rows[i]!.status),
+                },
+              ]
+            : [],
+        ),
       }
     })
 
@@ -94,8 +101,15 @@ export const module: ApiModule = {
           inLibraryKeys(ctx.db, targets, viewer.userId),
           getLatestDownloadJobs(ctx.db, targets),
         ])
+        // A job only queued for someone, never asked for by a viewer, looks untouched.
+        const asked = await getJobIdsWithViewerRequests(
+          ctx.db,
+          jobs.map((job) => job.id),
+        )
         const jobStatus = new Map(
-          jobs.map((job) => [targetKey(downloadJobTarget(job)), job.status]),
+          jobs
+            .filter((job) => asked.has(job.id))
+            .map((job) => [targetKey(downloadJobTarget(job)), job.status]),
         )
         return {
           titles: targets.map((target) => {

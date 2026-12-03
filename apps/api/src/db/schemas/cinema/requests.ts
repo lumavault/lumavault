@@ -28,6 +28,13 @@ export const cinemaRequestPriority = cinemaSchema.enum('request_priority', [
   'low',
 ])
 
+// Whether a viewer asked for the title or it was queued for them, such as the episode after
+// one they asked for. Only viewer requests show as requested.
+export const cinemaRequestOrigin = cinemaSchema.enum('request_origin', [
+  'viewer',
+  'automatic',
+])
+
 export const cinemaRequestMode = cinemaSchema.enum('request_mode', [
   'when_ready',
 ])
@@ -157,6 +164,7 @@ export const cinemaRequests = cinemaSchema.table(
       .references(() => cinemaDownloadJobs.id, { onDelete: 'cascade' }),
     priority: cinemaRequestPriority('priority').notNull(),
     mode: cinemaRequestMode('mode').notNull().default('when_ready'),
+    origin: cinemaRequestOrigin('origin').notNull().default('viewer'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

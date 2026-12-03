@@ -7,6 +7,7 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import { getPlayableEpisodesBySeriesId } from '#/data/cinema/episode/get-episode.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import type { RequestOriginValue } from '#/data/cinema/request/types.js'
 import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
@@ -19,6 +20,9 @@ import { withCatalogErrors } from '#/routers/cinema/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { titleInLibraryError, type RequestTargetValue } from './convert.js'
+
+/** A title to queue, and whether the viewer asked for it or it was queued for them. */
+export type PlannedRequest = NewDownloadJob & { origin: RequestOriginValue }
 
 /** A stable key for one movie or episode, for set lookups. */
 export function targetKey(target: DownloadTarget): string {
@@ -89,7 +93,8 @@ function episodeJob(
   seasonNumber: number,
   episode: TmdbEpisodeDetails,
   priority: NewDownloadJob['priority'],
-): NewDownloadJob {
+  origin: RequestOriginValue = 'viewer',
+): PlannedRequest {
   return {
     target: {
       kind: 'episode',
@@ -99,6 +104,7 @@ function episodeJob(
     },
     displayTitle: `${series.title} S${pad2(seasonNumber)}E${pad2(episode.episodeNumber)}`,
     priority,
+    origin,
   }
 }
 
@@ -165,7 +171,7 @@ export async function planRequest(
   target: RequestTargetValue,
   userId: string,
   now = new Date(),
-): Promise<NewDownloadJob[]> {
+): Promise<PlannedRequest[]> {
   const tmdb = resolveTmdb(ctx)
   const today = now.toISOString().slice(0, 10)
 
@@ -180,7 +186,9 @@ export async function planRequest(
     if (library.has(targetKey(target))) {
       throw titleInLibraryError()
     }
-    return [{ target, displayTitle: movie.title, priority: 'high' }]
+    return [
+      { target, displayTitle: movie.title, priority: 'high', origin: 'viewer' },
+    ]
   }
 
   const [series, episodes] = await Promise.all([
@@ -213,7 +221,13 @@ export async function planRequest(
     )
     const following =
       next && hasAired(next.episode, today)
-        ? episodeJob(series, next.seasonNumber, next.episode, 'medium')
+        ? episodeJob(
+            series,
+            next.seasonNumber,
+            next.episode,
+            'medium',
+            'automatic',
+          )
         : null
     const jobs = following ? [requested, following] : [requested]
     const library = await inLibraryKeys(
