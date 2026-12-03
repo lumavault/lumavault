@@ -5,10 +5,12 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   DownloadJobStatus,
+  RequestMode,
   RequestPriority,
   RequestStatus,
   SourceTransport,
   type DownloadJobSchema,
+  type DownloadLocationSchema,
   type DownloadTaskSchema,
   type LibraryStorageSchema,
   type RequestTarget,
@@ -22,6 +24,7 @@ import type {
   DownloadJobRow,
   DownloadJobStatusValue,
   DownloadTarget,
+  RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
@@ -165,6 +168,19 @@ export function requestTargetFromWire(
   }
 }
 
+/** The stored mode for a wire RequestMode; unspecified means When ready. */
+export function requestModeFromWire(mode: RequestMode): RequestModeValue {
+  return mode === RequestMode.ASAP ? 'asap' : 'when_ready'
+}
+
+/** InvalidArgument error for a Play now request for a whole season. */
+export function seasonPlayNowError(): ConnectError {
+  return new ConnectError(
+    'play now is for a movie or a single episode, not a season',
+    Code.InvalidArgument,
+  )
+}
+
 /** A movie or episode as a SourceTarget message. */
 export function downloadTargetToWire(
   target: DownloadTarget,
@@ -270,11 +286,31 @@ export function nextCandidate(row: DownloadJobRow): StoredCandidate | null {
   return row.candidates?.[row.attempts] ?? null
 }
 
-/** A leased job and its next candidate as a DownloadTask message for the downloader. */
-export function downloadTaskToWire(
-  row: DownloadJobRow,
+function locationToWire(
   candidate: StoredCandidate,
-): MessageInitShape<typeof DownloadTaskSchema> {
+): MessageInitShape<typeof DownloadLocationSchema> {
+  return candidate.transport === 'https'
+    ? { location: { case: 'httpsUrl', value: candidate.httpsUrl ?? '' } }
+    : {
+        location: {
+          case: 'torrent',
+          value: {
+            infoHash: candidate.infoHash ?? '',
+            fileIndex: candidate.fileIndex,
+            trackers: candidate.trackers ?? [],
+          },
+        },
+      }
+}
+
+function sizeToWire(candidate: StoredCandidate): bigint | undefined {
+  return candidate.sizeBytes === undefined
+    ? undefined
+    : BigInt(candidate.sizeBytes)
+}
+
+// Fields every task for a leased job carries.
+function leasedTaskBase(row: DownloadJobRow) {
   return {
     jobId: row.id,
     leaseToken: row.leaseToken ?? '',
@@ -282,23 +318,43 @@ export function downloadTaskToWire(
       ? timestampFromDate(row.leaseExpiresAt)
       : undefined,
     target: downloadTargetToWire(downloadJobTarget(row)),
-    location:
-      candidate.transport === 'https'
-        ? { location: { case: 'httpsUrl', value: candidate.httpsUrl ?? '' } }
-        : {
-            location: {
-              case: 'torrent',
-              value: {
-                infoHash: candidate.infoHash ?? '',
-                fileIndex: candidate.fileIndex,
-                trackers: candidate.trackers ?? [],
-              },
-            },
-          },
-    sizeBytes:
-      candidate.sizeBytes === undefined
-        ? undefined
-        : BigInt(candidate.sizeBytes),
+  }
+}
+
+/** A leased job and its next candidate as a DownloadTask message for the downloader. */
+export function downloadTaskToWire(
+  row: DownloadJobRow,
+  candidate: StoredCandidate,
+): MessageInitShape<typeof DownloadTaskSchema> {
+  return {
+    ...leasedTaskBase(row),
+    location: locationToWire(candidate),
+    sizeBytes: sizeToWire(candidate),
+  }
+}
+
+/** The untried candidates a Play now job races, by their index in the job's ranked list. */
+export function raceCandidates(
+  row: DownloadJobRow,
+  count: number,
+): { index: number; candidate: StoredCandidate }[] {
+  return (row.candidates ?? [])
+    .map((candidate, index) => ({ index, candidate }))
+    .slice(row.attempts, row.attempts + count)
+}
+
+/** A leased Play now job as a DownloadTask that races the given candidates. */
+export function raceTaskToWire(
+  row: DownloadJobRow,
+  race: { index: number; candidate: StoredCandidate }[],
+): MessageInitShape<typeof DownloadTaskSchema> {
+  return {
+    ...leasedTaskBase(row),
+    race: race.map(({ index, candidate }) => ({
+      candidateIndex: index,
+      location: locationToWire(candidate),
+      sizeBytes: sizeToWire(candidate),
+    })),
   }
 }
 

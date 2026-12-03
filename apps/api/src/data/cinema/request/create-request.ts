@@ -1,4 +1,7 @@
-import type { RequestPriorityValue } from '#/data/cinema/download-job/types.js'
+import type {
+  RequestModeValue,
+  RequestPriorityValue,
+} from '#/data/cinema/download-job/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaRequests } from '#/db/schemas/cinema/requests.js'
 import { and, eq, gt } from 'drizzle-orm'
@@ -7,7 +10,7 @@ import type { RequestOriginValue } from './types.js'
 
 /**
  * Records a viewer's request for a job's title. Asking again keeps one row, raises its
- * priority when the new one is higher, and turns an automatic row into a viewer row when the
+ * priority when the new one is higher, makes it Play now when the new one is, and turns an automatic row into a viewer row when the
  * viewer now asks themselves. A viewer row never goes back to automatic.
  */
 export async function createOrRaiseRequest(
@@ -16,6 +19,7 @@ export async function createOrRaiseRequest(
     userId: string
     jobId: string
     priority: RequestPriorityValue
+    mode: RequestModeValue
     origin: RequestOriginValue
   },
 ): Promise<void> {
@@ -34,6 +38,9 @@ export async function createOrRaiseRequest(
       .update(t)
       .set({ origin: 'viewer' })
       .where(and(sameRow, eq(t.origin, 'automatic')))
+  }
+  if (input.mode === 'asap') {
+    await db.update(t).set({ mode: 'asap' }).where(sameRow)
   }
   await db
     .update(t)

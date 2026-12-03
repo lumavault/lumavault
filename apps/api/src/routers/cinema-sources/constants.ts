@@ -7,3 +7,6 @@ export const MAX_DOWNLOAD_ATTEMPTS = 3
 
 // Longest downloader error message kept on a job.
 export const MAX_DOWNLOAD_ERROR_LENGTH = 1000
+
+// Candidates a Play now claim hands out to race; the downloader keeps the fastest.
+export const RACE_CANDIDATE_COUNT = 3
