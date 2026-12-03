@@ -38,3 +38,5 @@ export const API_KEY_PREFIX = 'lvk_'
 export const API_KEY_SHORT_ID_BYTES = 8
 // A busy key writes its last-used time at most this often.
 export const API_KEY_LAST_USED_THROTTLE_MS = 60 * 1000
+export const API_KEY_NAME_MAX_LENGTH = 50
+export const API_KEY_DESCRIPTION_MAX_LENGTH = 500
