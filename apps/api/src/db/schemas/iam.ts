@@ -108,6 +108,10 @@ export const iamInstanceSettings = iamSchema.table(
   {
     id: smallint('id').primaryKey().default(INSTANCE_SETTINGS_ID),
     setupCompletedAt: timestamp('setup_completed_at', { withTimezone: true }),
+    // Storage cap for the shared Cinema library. Null means no cap and no eviction.
+    cinemaLibraryCapBytes: bigint('cinema_library_cap_bytes', {
+      mode: 'bigint',
+    }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -116,6 +120,10 @@ export const iamInstanceSettings = iamSchema.table(
     check(
       'instance_settings_single_row',
       sql`${t.id} = ${sql.raw(String(INSTANCE_SETTINGS_ID))}`,
+    ),
+    check(
+      'instance_settings_cinema_library_cap_bytes_nonnegative',
+      sql`${t.cinemaLibraryCapBytes} is null or ${t.cinemaLibraryCapBytes} >= 0`,
     ),
   ],
 )

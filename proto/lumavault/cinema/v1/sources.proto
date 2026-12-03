@@ -74,6 +74,22 @@ service CinemaSourcesService {
   // that is ready or unavailable fails with FAILED_PRECONDITION.
   rpc CancelDownloadJob(CancelDownloadJobRequest) returns (CancelDownloadJobResponse);
 
+  // Library storage. Restricted to Super-Admins.
+
+  // Returns the shared library's storage cap and how much of it is used.
+  rpc GetLibraryStorage(GetLibraryStorageRequest) returns (GetLibraryStorageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Sets the shared library's storage cap, or clears it when no cap is given. With no cap,
+  // nothing is evicted and nothing is refused for space.
+  rpc SetLibraryStorageCap(SetLibraryStorageCapRequest) returns (SetLibraryStorageCapResponse);
+
+  // Lists files evicted to keep the library under its cap, newest first.
+  rpc ListEvictions(ListEvictionsRequest) returns (ListEvictionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Downloader. Accepts any Super-Admin session or API key. Every call after a claim names
   // the job and its lease token; a stale token means the downloader must stop that job.
 
@@ -361,6 +377,58 @@ message CancelDownloadJobRequest {
 
 message CancelDownloadJobResponse {
   DownloadJob job = 1;
+}
+
+// How full the shared Cinema library is. Usage is the sum of the three byte counts.
+message LibraryStorage {
+  // Unset when no cap is set.
+  optional uint64 cap_bytes = 1;
+  // Every stored shared Cinema object: videos, subtitles, and art.
+  uint64 stored_bytes = 2;
+  // Hand uploads reserved but not finished.
+  uint64 hand_uploads_in_flight_bytes = 3;
+  // Expected size of downloading jobs that have no stored file yet.
+  uint64 downloads_in_flight_bytes = 4;
+}
+
+message GetLibraryStorageRequest {}
+
+message GetLibraryStorageResponse {
+  LibraryStorage storage = 1;
+}
+
+message SetLibraryStorageCapRequest {
+  // Unset clears the cap.
+  optional uint64 cap_bytes = 1;
+}
+
+message SetLibraryStorageCapResponse {
+  LibraryStorage storage = 1;
+}
+
+// A file the eviction worker deleted. The catalog entry and watch progress stay, so the
+// title can be requested again.
+message Eviction {
+  string id = 1;
+  // Unset once the title is no longer in the catalog.
+  SourceTarget target = 2;
+  // Title saved at eviction time, for display.
+  string display_title = 3;
+  // Video and subtitles freed.
+  uint64 size_bytes = 4;
+  // Latest of when the file was added and when a link to it was last handed out.
+  google.protobuf.Timestamp last_activity_at = 5;
+  google.protobuf.Timestamp evicted_at = 6;
+}
+
+message ListEvictionsRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListEvictionsResponse {
+  repeated Eviction evictions = 1;
+  string next_page_token = 2;
 }
 
 // Where to fetch a BitTorrent candidate.
