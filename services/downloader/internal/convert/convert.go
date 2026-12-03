@@ -27,6 +27,13 @@ type Stream struct {
 	PixelFormat     string
 	Channels        int
 	AttachedPicture bool
+	// Language is the stream's language tag as the file gives it, lowercase, or empty.
+	Language string
+	// Title is the stream's title tag. For subtitles it also names CC, Audio Description,
+	// and Commentary tracks that the file marks only by their flags.
+	Title   string
+	Default bool
+	Forced  bool
 }
 
 // Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
@@ -79,12 +86,13 @@ func Probe(ctx context.Context, path string) ([]Stream, error) {
 	}
 	var parsed struct {
 		Streams []struct {
-			Index       int            `json:"index"`
-			CodecType   string         `json:"codec_type"`
-			CodecName   string         `json:"codec_name"`
-			PixFmt      string         `json:"pix_fmt"`
-			Channels    int            `json:"channels"`
-			Disposition map[string]int `json:"disposition"`
+			Index       int               `json:"index"`
+			CodecType   string            `json:"codec_type"`
+			CodecName   string            `json:"codec_name"`
+			PixFmt      string            `json:"pix_fmt"`
+			Channels    int               `json:"channels"`
+			Tags        map[string]string `json:"tags"`
+			Disposition map[string]int    `json:"disposition"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal([]byte(out.String()), &parsed); err != nil {
@@ -92,6 +100,14 @@ func Probe(ctx context.Context, path string) ([]Stream, error) {
 	}
 	streams := make([]Stream, len(parsed.Streams))
 	for i, s := range parsed.Streams {
+		tags := make(map[string]string, len(s.Tags))
+		for k, v := range s.Tags {
+			tags[strings.ToLower(k)] = strings.TrimSpace(v)
+		}
+		title := tags["title"]
+		if s.CodecType == "subtitle" {
+			title = subtitleTitle(title, s.Disposition)
+		}
 		streams[i] = Stream{
 			Index:           s.Index,
 			Type:            s.CodecType,
@@ -99,6 +115,10 @@ func Probe(ctx context.Context, path string) ([]Stream, error) {
 			PixelFormat:     s.PixFmt,
 			Channels:        s.Channels,
 			AttachedPicture: s.Disposition["attached_pic"] == 1,
+			Language:        strings.ToLower(tags["language"]),
+			Title:           title,
+			Default:         s.Disposition["default"] == 1,
+			Forced:          s.Disposition["forced"] == 1,
 		}
 	}
 	return streams, nil
@@ -113,7 +133,7 @@ func CanCopyVideo(s Stream) bool {
 }
 
 // Args returns ffmpeg arguments that write the first real video stream and every audio stream
-// to a faststart MP4. Subtitles, fonts, and cover art are left out.
+// to a faststart MP4. Fonts and cover art are left out, and Subtitles writes subtitles apart.
 func Args(src, dst string, streams []Stream) ([]string, error) {
 	vi := slices.IndexFunc(streams, func(s Stream) bool { return s.Type == "video" && !s.AttachedPicture })
 	if vi < 0 {

@@ -117,6 +117,31 @@ func TestTorrentFetchesOnlyTheChosenFile(t *testing.T) {
 	}
 }
 
+func TestTorrentFetchesTheChosenFilesSubtitles(t *testing.T) {
+	files := []seedtest.File{
+		{Path: "Show.S01E01.mkv", Data: randomBytes(200_001)},
+		{Path: "Show.S01E01.en.srt", Data: []byte("1\n00:00:00,000 --> 00:00:01,000\nOne\n")},
+		{Path: "Show.S01E02.mkv", Data: randomBytes(200_003)},
+		{Path: "Show.S01E02.en.srt", Data: []byte("1\n00:00:00,000 --> 00:00:01,000\nTwo\n")},
+	}
+	seed := seedtest.Start(t, files, seedtest.Options{Name: "Show S01", PieceLength: testPieceLength})
+	dir := t.TempDir()
+	index := uint32(2)
+	if _, err := leecher(t).Fetch(context.Background(), torrentTask(seed.InfoHash, &index, seed.Tracker), dir, &fakeSpace{}, noProgress); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, constants.SidecarDirName, "0", "Show.S01E02.en.srt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, files[3].Data) {
+		t.Errorf("subtitle = %q, want the episode's own", got)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, constants.SidecarDirName)); len(entries) != 1 {
+		t.Errorf("linked %d subtitle files, want only the chosen episode's", len(entries))
+	}
+}
+
 func TestTorrentWithoutIndexPicksTheLargestVideo(t *testing.T) {
 	files := []seedtest.File{
 		{Path: "extras.iso", Data: randomBytes(300_000)},

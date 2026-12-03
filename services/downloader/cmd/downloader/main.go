@@ -25,6 +25,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 	"github.com/lumavault/lumavault/services/downloader/internal/relay"
+	"github.com/lumavault/lumavault/services/downloader/internal/subtitles"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 	"github.com/lumavault/lumavault/services/downloader/internal/vpn"
 	"github.com/lumavault/lumavault/services/downloader/internal/worker"
@@ -94,11 +95,13 @@ func main() {
 	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own.
 	httpClient := &http.Client{}
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.gatewayURL)))
+	uploader := upload.New(storage, httpClient, cfg.gatewayURL)
 	w := worker.New(
 		api.New(httpClient, cfg.apiURL, cfg.apiKey),
-		upload.New(storage, httpClient, cfg.gatewayURL),
+		uploader,
 		fetcher,
 		convert.New(cfg.conversions),
+		subtitles.New(api.NewIAM(httpClient, cfg.apiURL, cfg.apiKey), api.NewCinema(httpClient, cfg.apiURL, cfg.apiKey), uploader),
 		tunnel,
 		worker.Config{
 			Jobs: cfg.jobs, Dir: cfg.dir, DiskCapBytes: cfg.diskCap,

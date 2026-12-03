@@ -51,6 +51,8 @@ func TestConversionConstantsMatchIngest(t *testing.T) {
 		"BROWSER_VIDEO_CODECS":       constants.BrowserVideoCodecs,
 		"BROWSER_H264_PIXEL_FORMATS": constants.BrowserH264PixelFormats,
 		"BROWSER_AUDIO_CODECS":       constants.BrowserAudioCodecs,
+		"TEXT_SUBTITLE_CODECS":       constants.TextSubtitleCodecs,
+		"SUBTITLE_EXTENSIONS":        constants.SubtitleExtensions,
 	}
 	for name, want := range sets {
 		if got := tsSet(t, src, name); !slices.Equal(got, want) {

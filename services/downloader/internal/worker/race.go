@@ -87,9 +87,9 @@ func (r *racer) stop(cause error) error {
 // or all have failed. It keeps the one that fetched the most bytes, deletes the others, and
 // reports the winner. The winner then fetches to the end and is stored like any candidate.
 // Losers are not failed attempts; when none fetched a byte, the race itself fails.
-func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease, ready <-chan struct{}, log *slog.Logger) error {
+func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease, ready <-chan struct{}, log *slog.Logger) (*stored, error) {
 	if err := os.RemoveAll(dir); err != nil {
-		return err
+		return nil, err
 	}
 	racers := make([]*racer, 0, len(task.GetRace()))
 	stopAll := func(cause error, except *racer) {
@@ -106,7 +106,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 		r, err := w.startRacer(ctx, task, c, dir)
 		if err != nil {
 			stopAll(err, nil)
-			return err
+			return nil, err
 		}
 		racers = append(racers, r)
 	}
@@ -114,7 +114,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 	winner, err := w.pickWinner(ctx, racers)
 	if winner == nil {
 		stopAll(err, nil)
-		return err
+		return nil, err
 	}
 	stopAll(errLostRace, winner)
 	defer winner.space.Close()
@@ -129,19 +129,19 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 	if err != nil {
 		winner.cancel(err)
 		<-winner.done
-		return fmt.Errorf("report race winner: %w", err)
+		return nil, fmt.Errorf("report race winner: %w", err)
 	}
 	lease.renewed(res.GetLeaseExpiresAt().AsTime())
 	w.promote(task, winner.dir)
 
 	<-winner.done
 	if winner.err != nil {
-		return winner.err
+		return nil, winner.err
 	}
 	if err := waitReady(ctx, ready); err != nil {
-		return err
+		return nil, err
 	}
-	return w.store(ctx, winner.task, dir, winner.dir, winner.src, winner.space, lease)
+	return w.store(ctx, winner.task, dir, winner.dir, winner.src, winner.space, lease, log)
 }
 
 // startRacer starts fetching one raced candidate into its own folder.

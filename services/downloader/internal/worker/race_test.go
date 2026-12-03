@@ -193,7 +193,7 @@ func (s stepFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, _ stri
 func TestPlayNowCandidateFailsAfter30SecondsWithoutProgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Progress every 29 seconds keeps it alive; the candidate fails 30 seconds after the last.
-		w := New(nil, nil, stepFetcher{gaps: []time.Duration{29 * time.Second, 29 * time.Second}}, nil, nil, Config{}, nil)
+		w := New(nil, nil, stepFetcher{gaps: []time.Duration{29 * time.Second, 29 * time.Second}}, nil, nil, nil, Config{}, nil)
 		asap := &cinemav1.DownloadTask{Mode: cinemav1.RequestMode_REQUEST_MODE_ASAP}
 		began := time.Now()
 		_, err := w.fetch(t.Context(), asap, t.TempDir(), nil, func(uint64, uint64) {})
@@ -208,7 +208,7 @@ func TestPlayNowCandidateFailsAfter30SecondsWithoutProgress(t *testing.T) {
 
 func TestWhenReadyCandidateIgnoresThePlayNowTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := New(nil, nil, stepFetcher{}, nil, nil, Config{}, nil)
+		w := New(nil, nil, stepFetcher{}, nil, nil, nil, Config{}, nil)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 		defer cancel()
 		_, err := w.fetch(ctx, &cinemav1.DownloadTask{}, t.TempDir(), nil, func(uint64, uint64) {})
