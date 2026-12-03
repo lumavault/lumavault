@@ -1,7 +1,7 @@
+import { TtlCache } from '#/lib/cache.js'
 import { retryHttp } from '#/lib/retry.js'
 import { isBearerToken } from '#/lib/secrets.js'
 
-import { TtlCache } from './cache.js'
 import {
   IMDB_ID_CACHE_MAX_ENTRIES,
   IMDB_ID_CACHE_TTL_MS,

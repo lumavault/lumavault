@@ -36,5 +36,15 @@ export const streamSchema = z.object({
     .nullish(),
 })
 
+export const metaEnvelopeSchema = z.object({
+  meta: z.object({ videos: z.array(z.unknown()).nullish() }).nullish(),
+})
+
+export const videoSchema = z.object({
+  season: z.number().int().nonnegative(),
+  episode: z.number().int().positive(),
+  released: z.string().nullish(),
+})
+
 export type ManifestPayload = z.infer<typeof manifestSchema>
 export type StreamPayload = z.infer<typeof streamSchema>

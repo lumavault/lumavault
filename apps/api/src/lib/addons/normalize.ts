@@ -25,19 +25,23 @@ import {
 } from './hints.js'
 import {
   manifestSchema,
+  metaEnvelopeSchema,
   streamSchema,
   streamsEnvelopeSchema,
+  videoSchema,
   type StreamPayload,
 } from './schemas.js'
 import {
   AddonError,
   type AddonCandidate,
   type AddonCandidateSource,
+  type AddonEpisode,
   type AddonManifest,
   type AddonMediaKind,
 } from './types.js'
 
 const MEDIA_KINDS: readonly AddonMediaKind[] = ['movie', 'series']
+const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/
 
 /** Checks a manifest and keeps only what callers need. Throws unless it serves streams. */
 export function normalizeManifest(body: unknown): AddonManifest {
@@ -85,11 +89,13 @@ export function normalizeManifest(body: unknown): AddonManifest {
 
 /**
  * Turns a stream list into candidates, silently skipping streams that cannot be used. The
- * title is the requested movie or series name, checked against each stream's name.
+ * title is the requested movie or series name, checked against each stream's name, and the
+ * year is a movie's release year, or null for a series.
  */
 export function normalizeStreams(
   body: unknown,
   title: string,
+  year: number | null,
 ): AddonCandidate[] {
   const envelope = parseOrInvalid(streamsEnvelopeSchema, body)
   const candidates: AddonCandidate[] = []
@@ -98,7 +104,7 @@ export function normalizeStreams(
     if (!parsed.success) {
       continue
     }
-    const candidate = toCandidate(parsed.data, title)
+    const candidate = toCandidate(parsed.data, title, year)
     if (candidate) {
       candidates.push(candidate)
     }
@@ -106,9 +112,29 @@ export function normalizeStreams(
   return candidates
 }
 
+/** Reads a Cinemeta series entry into its episodes, skipping any without a number. */
+export function normalizeEpisodes(body: unknown): AddonEpisode[] {
+  const videos = parseOrInvalid(metaEnvelopeSchema, body).meta?.videos ?? []
+  const episodes: AddonEpisode[] = []
+  for (const raw of videos) {
+    const parsed = videoSchema.safeParse(raw)
+    if (!parsed.success) {
+      continue
+    }
+    const released = DATE_PREFIX_RE.exec(parsed.data.released ?? '')
+    episodes.push({
+      season: parsed.data.season,
+      episode: parsed.data.episode,
+      released: released ? released[0] : null,
+    })
+  }
+  return episodes
+}
+
 function toCandidate(
   stream: StreamPayload,
   title: string,
+  year: number | null,
 ): AddonCandidate | null {
   const source = toSource(stream)
   if (!source) {
@@ -134,7 +160,11 @@ function toCandidate(
     languages: parseLanguages(hints, title),
     multiAudio: isMultiAudio(hints),
     // The filename names the exact file, so it beats a pack name in the stream title.
-    titleMatch: matchesTitle(filename ? [filename] : body.split('\n'), title),
+    titleMatch: matchesTitle(
+      filename ? [filename] : body.split('\n'),
+      title,
+      year,
+    ),
     videoCodec: parseVideoCodec(text),
     audioCodec: parseAudioCodec(text),
     container: parseContainer(label, filename),
