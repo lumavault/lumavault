@@ -20,6 +20,9 @@ export type IamApp = (typeof IAM_APPS)[number]
 // Secrets such as invite tokens and device secrets are stored as lowercase hex SHA-256.
 export const SECRET_HASH_PATTERN = '^[0-9a-f]{64}$'
 
+// The short id inside an API key: 8 random bytes as lowercase hex, shown in the Portal list.
+export const API_KEY_SHORT_ID_PATTERN = '^[0-9a-f]{16}$'
+
 // The instance settings table holds exactly one row with this ID.
 export const INSTANCE_SETTINGS_ID = 1
 

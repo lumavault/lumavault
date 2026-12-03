@@ -955,7 +955,7 @@ describe('DeleteMediaFile', () => {
     }
   })
 
-  it('hides a movie from browse after deleting its file while keeping its catalog row and watch progress', async () => {
+  it('hides a movie from library lists after deleting its file but keeps it in Continue Watching as not available', async () => {
     const file = await addMp4('Dune.Part.Two.2024.mp4', 4_000n)
     const [movie] = await database.db
       .insert(cinemaMovies)
@@ -980,6 +980,7 @@ describe('DeleteMediaFile', () => {
     const beforeHome = await viewer.getHome({})
     expect(beforeHome.movies.map((m) => m.id)).toEqual([movie!.id])
     expect(beforeHome.continueWatching).toHaveLength(1)
+    expect(beforeHome.continueWatching[0]?.available).toBe(true)
 
     await cinemaClient(app, superAdmin.headers).deleteMediaFile({
       mediaFileId: file.id,
@@ -987,10 +988,28 @@ describe('DeleteMediaFile', () => {
 
     expect(gateway.objects.has(file.objectId)).toBe(false)
 
-    // Browse hides the movie once no files remain.
+    // Continue Watching keeps the movie with its metadata and progress, marked not available.
     const afterHome = await viewer.getHome({})
+    expect(afterHome.continueWatching).toHaveLength(1)
+    const evicted = afterHome.continueWatching[0]!
+    expect(evicted.available).toBe(false)
+    expect(evicted.progress?.positionMs).toBe(1_800_000n)
+    expect(evicted.item.case).toBe('movie')
+    if (evicted.item.case === 'movie') {
+      expect(evicted.item.value.id).toBe(movie!.id)
+      expect(evicted.item.value.title).toBe('Dune: Part Two')
+      expect(evicted.item.value.addedAt).toBeUndefined()
+    }
+    expect(
+      await codeOf(
+        viewer.getPlayback({
+          target: { target: { case: 'movieId', value: movie!.id } },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+
+    // Library lists and Recently added hide the movie once no files remain.
     expect(afterHome.heroes).toHaveLength(0)
-    expect(afterHome.continueWatching).toHaveLength(0)
     expect(afterHome.recentlyAdded).toHaveLength(0)
     expect(afterHome.movies).toHaveLength(0)
     expect((await viewer.listMovies({})).movies).toHaveLength(0)
@@ -1033,9 +1052,10 @@ describe('DeleteMediaFile', () => {
     })
     const restoredHome = await viewer.getHome({})
     expect(restoredHome.continueWatching).toHaveLength(1)
+    expect(restoredHome.continueWatching[0]?.available).toBe(true)
   })
 
-  it('hides an episode and then its series as files are deleted while keeping catalog rows and watch progress', async () => {
+  it('hides an episode and then its series from library lists as files are deleted but keeps the current episode in Continue Watching', async () => {
     const [series] = await database.db
       .insert(cinemaSeries)
       .values({
@@ -1098,11 +1118,37 @@ describe('DeleteMediaFile', () => {
       partial.series?.seasons.flatMap((s) => s.episodes.map((e) => e.id)),
     ).toEqual([ep1!.id])
 
-    // Deleting the last episode hides the entire series from browse.
+    // The in-progress episode stays in Continue Watching, marked not available.
+    const partialHome = await viewer.getHome({})
+    expect(partialHome.continueWatching).toHaveLength(1)
+    expect(partialHome.continueWatching[0]?.available).toBe(false)
+    if (partialHome.continueWatching[0]?.item.case === 'episode') {
+      const entry = partialHome.continueWatching[0].item.value
+      expect(entry.seriesTitle).toBe('Severance')
+      expect(entry.episode?.id).toBe(ep2!.id)
+      expect(entry.episode?.title).toBe('Half Loop')
+      expect(entry.episode?.addedAt).toBeUndefined()
+    } else {
+      expect.fail('expected an episode entry')
+    }
+    expect(partialHome.continueWatching[0]?.progress?.positionMs).toBe(
+      600_000n,
+    )
+    expect(
+      await codeOf(
+        viewer.getPlayback({
+          target: { target: { case: 'episodeId', value: ep2!.id } },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+
+    // Deleting the last episode hides the entire series from library lists, but Continue
+    // Watching still shows the episode the viewer is on.
     await admin.deleteMediaFile({ mediaFileId: file1.id })
     const afterHome = await viewer.getHome({})
     expect(afterHome.heroes).toHaveLength(0)
-    expect(afterHome.continueWatching).toHaveLength(0)
+    expect(afterHome.continueWatching).toHaveLength(1)
+    expect(afterHome.continueWatching[0]?.available).toBe(false)
     expect(afterHome.recentlyAdded).toHaveLength(0)
     expect(afterHome.series).toHaveLength(0)
     expect((await viewer.listSeries({})).series).toHaveLength(0)

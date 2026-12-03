@@ -32,6 +32,7 @@ import {
 import { alias } from 'drizzle-orm/pg-core'
 
 import type {
+  CatalogMovie,
   ContinueWatchingMovie,
   MovieArtTarget,
   PlayableMovie,
@@ -54,13 +55,15 @@ function playableMovieFiles(db: DbOrTx) {
     .as('movie_files')
 }
 
-function toPlayableMovie(row: {
+interface MovieQueryRow {
   movie: typeof cinemaMovies.$inferSelect
   posterObjectId: string | null
   backdropObjectId: string | null
-  addedAt: Date | string
+  addedAt: Date | string | null
   progress: WatchProgressRow | null
-}): PlayableMovie {
+}
+
+function toCatalogMovie(row: MovieQueryRow): CatalogMovie {
   return {
     id: row.movie.id,
     tmdbId: row.movie.tmdbId,
@@ -71,12 +74,21 @@ function toPlayableMovie(row: {
     posterObjectId: row.posterObjectId,
     backdropObjectId: row.backdropObjectId,
     createdAt: row.movie.createdAt,
-    addedAt: asDate(row.addedAt),
+    addedAt: row.addedAt === null ? null : asDate(row.addedAt),
     progress: row.progress,
   }
 }
 
-function selectPlayableMovies(db: DbOrTx, userId: string) {
+// Narrows rows from a query filtered on hasMovieFile to playable movies.
+function toPlayableMovies(rows: MovieQueryRow[]): PlayableMovie[] {
+  return rows.flatMap((row) => {
+    const movie = toCatalogMovie(row)
+    return movie.addedAt ? [{ ...movie, addedAt: movie.addedAt }] : []
+  })
+}
+
+// Catalog movies left joined to their files; library reads add hasFile so movies with no file stay hidden.
+function selectMovies(db: DbOrTx, userId: string) {
   const movieFiles = playableMovieFiles(db)
   const query = db
     .select({
@@ -87,7 +99,7 @@ function selectPlayableMovies(db: DbOrTx, userId: string) {
       progress: cinemaWatchProgress,
     })
     .from(cinemaMovies)
-    .innerJoin(movieFiles, eq(movieFiles.movieId, cinemaMovies.id))
+    .leftJoin(movieFiles, eq(movieFiles.movieId, cinemaMovies.id))
     .leftJoin(
       cinemaWatchProgress,
       and(
@@ -103,7 +115,7 @@ function selectPlayableMovies(db: DbOrTx, userId: string) {
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaMovies.backdropObjectId),
     )
-  return { query, movieFiles }
+  return { query, movieFiles, hasFile: isNotNull(movieFiles.movieId) }
 }
 
 /** One playable movie with the caller's progress, or null when missing or it has no files. */
@@ -112,12 +124,12 @@ export async function getPlayableMovieById(
   movieId: string,
   userId: string,
 ): Promise<PlayableMovie | null> {
-  const { query } = selectPlayableMovies(db, userId)
-  const [row] = await query
-    .where(eq(cinemaMovies.id, uuid(movieId)))
+  const { query, hasFile } = selectMovies(db, userId)
+  const rows = await query
+    .where(and(hasFile, eq(cinemaMovies.id, uuid(movieId))))
     .limit(1)
     .catch(noRowsOnBadUuid)
-  return row ? toPlayableMovie(row) : null
+  return toPlayableMovies(rows)[0] ?? null
 }
 
 /** Library movie IDs keyed by TMDB ID, for only the given movies that have a playable file. */
@@ -146,11 +158,12 @@ export async function getPlayableMoviesPage(
     limit: number
   },
 ): Promise<PlayableMovie[]> {
-  const { query } = selectPlayableMovies(db, options.userId)
+  const { query, hasFile } = selectMovies(db, options.userId)
   const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(
       and(
+        hasFile,
         pattern ? ilike(cinemaMovies.title, pattern) : undefined,
         options.after
           ? keysetAfterTz(
@@ -163,7 +176,7 @@ export async function getPlayableMoviesPage(
     )
     .orderBy(...keysetOrder(cinemaMovies.createdAt, cinemaMovies.id))
     .limit(options.limit)
-  return rows.map(toPlayableMovie)
+  return toPlayableMovies(rows)
 }
 
 /** Playable movies ordered by most recently added media file first. */
@@ -171,19 +184,23 @@ export async function getRecentlyAddedMovies(
   db: DbOrTx,
   options: { userId: string; limit: number },
 ): Promise<PlayableMovie[]> {
-  const { query, movieFiles } = selectPlayableMovies(db, options.userId)
+  const { query, movieFiles, hasFile } = selectMovies(db, options.userId)
   const rows = await query
+    .where(hasFile)
     .orderBy(desc(movieFiles.addedAt), desc(cinemaMovies.id))
     .limit(options.limit)
-  return rows.map(toPlayableMovie)
+  return toPlayableMovies(rows)
 }
 
-/** Playable movies the caller started and has not finished, ordered by latest progress update. */
+/**
+ * Movies the caller started and has not finished, ordered by latest progress update. Movies
+ * whose file was removed stay listed as not available.
+ */
 export async function getContinueWatchingMovies(
   db: DbOrTx,
   options: { userId: string; limit: number },
 ): Promise<ContinueWatchingMovie[]> {
-  const { query } = selectPlayableMovies(db, options.userId)
+  const { query } = selectMovies(db, options.userId)
   const rows = await query
     .where(
       and(
@@ -196,8 +213,16 @@ export async function getContinueWatchingMovies(
     .limit(options.limit)
 
   return rows.flatMap((row) => {
-    const movie = toPlayableMovie(row)
-    return movie.progress ? [{ movie, progress: movie.progress }] : []
+    const movie = toCatalogMovie(row)
+    return movie.progress
+      ? [
+          {
+            movie,
+            progress: movie.progress,
+            available: movie.addedAt !== null,
+          },
+        ]
+      : []
   })
 }
 

@@ -1,8 +1,6 @@
 import * as React from 'react'
-import { timestampDate } from '@bufbuild/protobuf/wkt'
 import type {
   Episode,
-  PlaybackSource,
   SubtitleTrack,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
@@ -30,7 +28,9 @@ import {
   type NowPlaying,
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
+import { canPlayHlsNatively, useHls, type HlsFailure } from './use-hls'
 import { useMediaState } from './use-media-state'
+import { useStillPreparing } from './use-still-preparing'
 import { useSubtitles } from './use-subtitles'
 
 export interface ProgressReport {
@@ -38,13 +38,21 @@ export interface ProgressReport {
   durationMs: bigint
 }
 
+// A stream link: a file the browser plays with byte ranges, or an HLS playlist.
+export interface PlayerSource {
+  url: string
+  // When the link stops working. A missing time counts as already expired.
+  expiresAt?: Date
+  format: 'file' | 'hls'
+}
+
 export interface RefreshedPlayback {
-  source: PlaybackSource
+  source: PlayerSource
   subtitles: SubtitleTrack[]
 }
 
 interface PlayerProps {
-  initialSource: PlaybackSource
+  initialSource: PlayerSource
   initialSubtitles: SubtitleTrack[]
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
@@ -53,6 +61,11 @@ interface PlayerProps {
   nowPlaying?: NowPlaying
   nextEpisode?: Episode
   onPlayNext?: () => void
+  // The link points at a title that is still downloading. Any stream error then asks for a
+  // new link, and the seek bar shows no frame previews, which would fetch far-off parts first.
+  relay?: boolean
+  // Called while the video waits for data; resolves true to show "Still preparing".
+  onCheckWaiting?: () => Promise<boolean>
 }
 
 type PlayerFailure = 'unsupported' | 'failed'
@@ -68,11 +81,11 @@ interface Position {
   durationMs: number
 }
 
-function hasExpired(source: PlaybackSource): boolean {
+function hasExpired(source: PlayerSource): boolean {
   if (!source.expiresAt) {
     return true
   }
-  return timestampDate(source.expiresAt).getTime() <= Date.now()
+  return source.expiresAt.getTime() <= Date.now()
 }
 
 export function Player({
@@ -84,6 +97,8 @@ export function Player({
   nowPlaying,
   nextEpisode,
   onPlayNext,
+  relay = false,
+  onCheckWaiting,
 }: PlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
@@ -147,6 +162,10 @@ export function Player({
   }, [capture, report])
 
   const state = useMediaState(video)
+  const waitingForData = state.waiting && !state.paused
+  const stillPreparing = useStillPreparing(waitingForData, onCheckWaiting)
+  const [nativeHls] = React.useState(canPlayHlsNatively)
+  const playWithHlsJs = source.format === 'hls' && !nativeHls
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
@@ -228,17 +247,31 @@ export function Player({
     }
   }
 
-  const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
-    if (!refreshedRef.current && hasExpired(source)) {
+  // Fetches a new link once and resumes at the same time, if the link may be what failed.
+  const handleStreamFailure = (failure: PlayerFailure) => {
+    if (!refreshedRef.current && (relay || hasExpired(source))) {
       refreshedRef.current = true
       void reload()
       return
     }
+    setFailure(failure)
+  }
+
+  const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
     const code = event.currentTarget.error?.code
     const cannotDecode =
       code === MEDIA_ERR_SRC_NOT_SUPPORTED || code === MEDIA_ERR_DECODE
-    setFailure(cannotDecode ? 'unsupported' : 'failed')
+    handleStreamFailure(cannotDecode ? 'unsupported' : 'failed')
   }
+
+  useHls(
+    video,
+    playWithHlsJs ? source.url : undefined,
+    (hlsFailure: HlsFailure) =>
+      hlsFailure === 'unsupported'
+        ? setFailure('unsupported')
+        : handleStreamFailure('failed'),
+  )
 
   if (failure === 'unsupported') {
     return (
@@ -273,7 +306,7 @@ export function Player({
       <video
         key={attempt}
         ref={attachVideo}
-        src={source.url}
+        src={playWithHlsJs ? undefined : source.url}
         playsInline
         controls={nativeControls}
         preload="auto"
@@ -317,9 +350,14 @@ export function Player({
           controlsVisible={controls.visible}
         />
       ) : null}
-      {recovering || (state.waiting && !state.paused) ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      {recovering || waitingForData ? (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
           <Spinner className="size-10 text-white" />
+          {stillPreparing ? (
+            <p role="status" className="text-base text-white/90">
+              Still preparing
+            </p>
+          ) : null}
         </div>
       ) : null}
       {nativeControls ? (
@@ -337,7 +375,7 @@ export function Player({
         <PlayerControls
           video={video}
           state={state}
-          src={source.url}
+          previewSrc={relay ? undefined : source.url}
           nowPlaying={nowPlaying}
           visible={controls.visible}
           onHoverChange={controls.setHovering}

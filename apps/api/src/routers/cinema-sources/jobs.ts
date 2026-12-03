@@ -1,0 +1,59 @@
+import { Code, ConnectError } from '@connectrpc/connect'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { getDownloadJobById } from '#/data/cinema/download-job/get-download-job-by-id.js'
+import { getDownloadJobPage } from '#/data/cinema/download-job/get-download-job-page.js'
+import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
+import { requireSuperAdmin } from '#/guards.js'
+import { paged } from '#/lib/paging.js'
+import { parseInput, requiredUuidSchema, uuidSchema } from '#/lib/validation.js'
+import type { ApiModule } from '#/server/modules.js'
+
+import { downloadJobToWire } from './convert.js'
+
+const jobIdSchema = requiredUuidSchema('job_id')
+
+export const module: ApiModule = {
+  name: 'cinema-sources-job-admin',
+  rpc(router, ctx) {
+    router.rpc(
+      CinemaSourcesService.method.listDownloadJobs,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const { rows, nextPageToken } = await paged(
+          req,
+          (after, limit) => {
+            if (after) {
+              parseInput(uuidSchema, after.id, 'page_token is not valid')
+            }
+            return getDownloadJobPage(ctx.db, { after, limit })
+          },
+          (row) => ({ createdAt: row.createdAt, id: row.id }),
+        )
+        return { jobs: rows.map(downloadJobToWire), nextPageToken }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.cancelDownloadJob,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const jobId = parseInput(jobIdSchema, req.jobId)
+        const cancelled = await cancelDownloadJob(ctx.db, jobId)
+        if (cancelled) {
+          return { job: downloadJobToWire(cancelled) }
+        }
+        const job = await getDownloadJobById(ctx.db, jobId)
+        if (!job) {
+          throw new ConnectError('no such download job', Code.NotFound)
+        }
+        if (job.status !== 'cancelled') {
+          throw new ConnectError(
+            `download job is already ${job.status}`,
+            Code.FailedPrecondition,
+          )
+        }
+        return { job: downloadJobToWire(job) }
+      },
+    )
+  },
+}

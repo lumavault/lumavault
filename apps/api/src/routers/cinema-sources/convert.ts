@@ -4,19 +4,27 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  DownloadJobStatus,
+  RequestPriority,
   RequestStatus,
   SourceTransport,
+  type DownloadJobSchema,
+  type DownloadTaskSchema,
   type RequestTarget,
   type SourceCandidateSchema,
   type SourceSchema,
   type SourceTarget,
   type SourceTargetSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
+  DownloadJobRow,
   DownloadJobStatusValue,
   DownloadTarget,
+  RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
+import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -200,4 +208,102 @@ export function requestStatusToWire(
 /** AlreadyExists error for a request whose title is already playable in the library. */
 export function titleInLibraryError(): ConnectError {
   return new ConnectError('title is already in the library', Code.AlreadyExists)
+}
+
+const JOB_STATUS_TO_WIRE: Record<DownloadJobStatusValue, DownloadJobStatus> = {
+  queued: DownloadJobStatus.QUEUED,
+  downloading: DownloadJobStatus.DOWNLOADING,
+  ready: DownloadJobStatus.READY,
+  unavailable: DownloadJobStatus.UNAVAILABLE,
+  cancelled: DownloadJobStatus.CANCELLED,
+}
+
+const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
+  high: RequestPriority.HIGH,
+  medium: RequestPriority.MEDIUM,
+  low: RequestPriority.LOW,
+}
+
+/** A candidate stored on a job as a SourceCandidate message, for Super-Admins only. */
+export function storedCandidateToWire(
+  c: StoredCandidate,
+): MessageInitShape<typeof SourceCandidateSchema> {
+  return {
+    sourceId: c.sourceId,
+    sourceName: c.sourceName,
+    streamTitle: c.streamTitle,
+    transport:
+      c.transport === 'https'
+        ? SourceTransport.HTTPS
+        : SourceTransport.BITTORRENT,
+    resolutionHeight: c.resolutionHeight,
+    sizeBytes: c.sizeBytes === undefined ? undefined : BigInt(c.sizeBytes),
+    seeders: c.seeders,
+  }
+}
+
+/** A job row as a DownloadJob message, for Super-Admins only. */
+export function downloadJobToWire(
+  row: DownloadJobRow,
+): MessageInitShape<typeof DownloadJobSchema> {
+  return {
+    id: row.id,
+    target: downloadTargetToWire(downloadJobTarget(row)),
+    displayTitle: row.displayTitle,
+    priority: PRIORITY_TO_WIRE[row.priority],
+    status: JOB_STATUS_TO_WIRE[row.status],
+    candidates: (row.candidates ?? []).map(storedCandidateToWire),
+    attempts: row.attempts,
+    downloadedBytes: row.downloadedBytes,
+    totalBytes: row.totalBytes ?? undefined,
+    error: row.error ?? '',
+    mediaFileId: row.mediaFileId ?? '',
+    createdAt: timestampFromDate(row.createdAt),
+    updatedAt: timestampFromDate(row.updatedAt),
+  }
+}
+
+/** The candidate a leased job should try next, or null when it has none left. */
+export function nextCandidate(row: DownloadJobRow): StoredCandidate | null {
+  return row.candidates?.[row.attempts] ?? null
+}
+
+/** A leased job and its next candidate as a DownloadTask message for the downloader. */
+export function downloadTaskToWire(
+  row: DownloadJobRow,
+  candidate: StoredCandidate,
+): MessageInitShape<typeof DownloadTaskSchema> {
+  return {
+    jobId: row.id,
+    leaseToken: row.leaseToken ?? '',
+    leaseExpiresAt: row.leaseExpiresAt
+      ? timestampFromDate(row.leaseExpiresAt)
+      : undefined,
+    target: downloadTargetToWire(downloadJobTarget(row)),
+    location:
+      candidate.transport === 'https'
+        ? { location: { case: 'httpsUrl', value: candidate.httpsUrl ?? '' } }
+        : {
+            location: {
+              case: 'torrent',
+              value: {
+                infoHash: candidate.infoHash ?? '',
+                fileIndex: candidate.fileIndex,
+                trackers: candidate.trackers ?? [],
+              },
+            },
+          },
+    sizeBytes:
+      candidate.sizeBytes === undefined
+        ? undefined
+        : BigInt(candidate.sizeBytes),
+  }
+}
+
+/** FailedPrecondition error for a downloader call whose job was cancelled or lease lost. */
+export function staleLeaseError(): ConnectError {
+  return new ConnectError(
+    'job was cancelled or its lease was lost',
+    Code.FailedPrecondition,
+  )
 }
