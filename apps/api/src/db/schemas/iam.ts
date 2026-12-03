@@ -1,4 +1,5 @@
 import {
+  API_KEY_SHORT_ID_PATTERN,
   DEFAULT_MEMBER_LIMIT,
   IAM_APPS,
   INSTANCE_SETTINGS_ID,
@@ -23,7 +24,7 @@ import { organization, user } from './auth.js'
 import { iamSchema } from './namespaces.js'
 
 // Every table in the iam Postgres schema: household allowances and storage accounting,
-// invites, upload reservations and claims, and Apple TV pairing.
+// invites, upload reservations and claims, Apple TV pairing, and Super-Admin API keys.
 
 // Enums
 
@@ -280,5 +281,40 @@ export const iamPairingRequests = iamSchema.table(
       .on(t.code)
       .where(sql`${t.status} = 'pending'`),
     index('pairing_requests_requester_ip_idx').on(t.requesterIp, t.createdAt),
+  ],
+)
+
+// API keys
+
+// Long-lived keys a Super-Admin creates for background tools. Only the SHA-256 of the full key
+// is stored; the short id is the readable part of the key, so the Portal can tell keys apart.
+// A null expiry means the key never expires.
+export const iamApiKeys = iamSchema.table(
+  'api_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    keyHash: text('key_hash').notNull().unique(),
+    shortId: text('short_id').notNull().unique(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  },
+  (t) => [
+    check(
+      'api_keys_key_hash_is_sha256',
+      sql`${t.keyHash} ~ ${sql.raw(`'${SECRET_HASH_PATTERN}'`)}`,
+    ),
+    check(
+      'api_keys_short_id_is_hex',
+      sql`${t.shortId} ~ ${sql.raw(`'${API_KEY_SHORT_ID_PATTERN}'`)}`,
+    ),
+    index('api_keys_owner_idx').on(t.ownerId),
   ],
 )
