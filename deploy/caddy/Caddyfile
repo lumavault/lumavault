@@ -42,3 +42,9 @@ http://api.{$LUMAVAULT_DOMAIN} {
 http://storage.{$LUMAVAULT_DOMAIN} {
 	import upstream localhost:{$GATEWAY_PORT:8080}
 }
+
+# The downloader's Play now relay. Its port is published on the host outside the VPN, and it
+# checks a token on every request itself.
+http://relay.{$LUMAVAULT_DOMAIN} {
+	import upstream localhost:{$RELAY_PORT:8081}
+}

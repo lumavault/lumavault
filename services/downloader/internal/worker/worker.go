@@ -43,6 +43,21 @@ type Tunnel interface {
 	Check(ctx context.Context) error
 }
 
+// Relay serves Play now files to the player. The torrent fetcher offers it each Play now file;
+// the worker picks the one to serve, reports when it can be served and whether the player is
+// stalled, and ends each job's use of the relay.
+type Relay interface {
+	// Promote picks the fetch, by its folder, whose offered file the job serves.
+	Promote(jobID, key string)
+	// WaitServable returns once the job serves a file whose start is on disk.
+	WaitServable(ctx context.Context, jobID string) error
+	Stalled(jobID string) bool
+	// Drop deletes the job's file at once, after a failed candidate.
+	Drop(jobID string)
+	// Retire keeps the job's file a while after the job ends, then deletes it.
+	Retire(jobID string)
+}
+
 // Config sets how the worker paces itself.
 type Config struct {
 	// Jobs is how many jobs run at once.
@@ -58,6 +73,8 @@ type Config struct {
 	// RaceWindow and PlayNowStallTimeout default to the constants when unset.
 	RaceWindow          time.Duration
 	PlayNowStallTimeout time.Duration
+	// Relay serves Play now jobs, nil when the worker serves none.
+	Relay Relay
 }
 
 // Worker runs download jobs.
@@ -146,6 +163,12 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 		}
 	}()
 
+	if w.cfg.Relay != nil {
+		// A job that ends with its file served keeps it for the player a while. Dropped files
+		// are gone already, so this does nothing for them.
+		defer w.cfg.Relay.Retire(jobID)
+	}
+
 	jobCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	lease := newLease(task)
@@ -153,6 +176,7 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 
 	for {
 		var err error
+		stopAnnouncing := w.announceServing(jobCtx, task, lease)
 		if len(task.GetRace()) > 0 {
 			log.Info("job started", "racing", len(task.GetRace()))
 			err = w.race(jobCtx, task, dir, lease, log)
@@ -160,6 +184,7 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 			log.Info("job started", "location", describe(task.GetLocation()))
 			err = w.attempt(jobCtx, task, dir, lease)
 		}
+		stopAnnouncing()
 		if err == nil {
 			log.Info("job finished")
 			return
@@ -169,6 +194,9 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 			return
 		}
 		log.Warn("candidate failed", "err", err)
+		if w.cfg.Relay != nil {
+			w.cfg.Relay.Drop(jobID)
+		}
 		next, ferr := w.fail(ctx, jobID, lease.token(), err)
 		if ferr != nil {
 			log.Warn("could not report the failure; the lease will expire", "err", ferr)
@@ -194,6 +222,7 @@ func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir s
 	}
 	space := w.disk.Space()
 	defer space.Close()
+	w.promote(task, srcDir)
 	src, err := w.fetch(ctx, task, srcDir, space, lease.setProgress)
 	if err != nil {
 		return err
@@ -305,6 +334,9 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 		}
 		downloaded, total := l.progress()
 		req := &cinemav1.ReportDownloadProgressRequest{JobId: jobID, LeaseToken: l.token(), DownloadedBytes: downloaded}
+		if w.cfg.Relay != nil {
+			req.Stalled = w.cfg.Relay.Stalled(jobID)
+		}
 		if total > 0 {
 			req.TotalBytes = &total
 		}
@@ -325,6 +357,49 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 			return
 		default:
 			l.renewed(res.GetLeaseExpiresAt().AsTime())
+		}
+	}
+}
+
+// promote tells the relay to serve the file a Play now fetch into dir offers: the plain
+// candidate's, or a race winner's.
+func (w *Worker) promote(task *cinemav1.DownloadTask, dir string) {
+	if w.cfg.Relay != nil && task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		w.cfg.Relay.Promote(task.GetJobId(), dir)
+	}
+}
+
+// announceServing tells the API, in the background, once the relay can serve a Play now
+// candidate's file, so it hands out links. Call the returned func when the candidate ends.
+func (w *Worker) announceServing(ctx context.Context, task *cinemav1.DownloadTask, l *lease) (stop func()) {
+	if w.cfg.Relay == nil || task.GetMode() != cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		return func() {}
+	}
+	ctx, stop = context.WithCancel(ctx)
+	go w.startServing(ctx, task.GetJobId(), l)
+	return stop
+}
+
+// startServing waits for the relay, then calls StartServingDownload, retrying on the progress
+// timer until the call gets through or ctx ends.
+func (w *Worker) startServing(ctx context.Context, jobID string, l *lease) {
+	if err := w.cfg.Relay.WaitServable(ctx, jobID); err != nil {
+		return
+	}
+	for {
+		rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+		_, err := w.api.StartServingDownload(rpcCtx, &cinemav1.StartServingDownloadRequest{
+			JobId: jobID, LeaseToken: l.token(), Format: cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_FILE,
+		})
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		w.log.Warn("could not report the file is ready to serve", "job", jobID, "err", err)
+		select {
+		case <-time.After(w.cfg.ProgressInterval):
+		case <-ctx.Done():
+			return
 		}
 	}
 }

@@ -22,6 +22,11 @@ services:
       FIREWALL_OUTBOUND_SUBNETS: ${LUMAVAULT_HOST_IP:-0.250.250.254}/32
       # Loopback only, so just the downloader, which shares this network, can read it.
       HTTP_CONTROL_SERVER_ADDRESS: 127.0.0.1:8000
+      # The Play now relay answers players on the Docker network, outside the tunnel.
+      FIREWALL_INPUT_PORTS: "8081"
+    # The relay, published on the host's loopback only, where Caddy (or a dev browser) reaches it.
+    ports:
+      - 127.0.0.1:${RELAY_PORT:-8081}:8081
     volumes:
       - ./services/downloader/gluetun/auth.toml:/gluetun/auth/config.toml:ro
     restart: unless-stopped
@@ -37,6 +42,9 @@ services:
       LUMAVAULT_GATEWAY_URL: http://${LUMAVAULT_HOST_IP:-0.250.250.254}:${GATEWAY_PORT:-8080}
       LUMAVAULT_DOWNLOADER_API_KEY: ${LUMAVAULT_DOWNLOADER_API_KEY:?set LUMAVAULT_DOWNLOADER_API_KEY in .env}
       LUMAVAULT_DOWNLOADER_HOME_IP: ${LUMAVAULT_DOWNLOADER_HOME_IP:?set LUMAVAULT_DOWNLOADER_HOME_IP in .env}
+      # Checks Play now relay links; must match the API's.
+      LUMAVAULT_RELAY_SECRET: ${LUMAVAULT_RELAY_SECRET:?set LUMAVAULT_RELAY_SECRET to the API's relay secret}
+      LUMAVAULT_RELAY_PORT: "8081"
     volumes:
       - downloader-data:/data
     restart: unless-stopped
