@@ -17,10 +17,11 @@ import {
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
+import { and, desc, eq, ilike, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type {
+  CatalogSeriesSummary,
   PlayableSeriesSummary,
   SeriesArtTarget,
   SeriesHeader,
@@ -29,7 +30,9 @@ import type {
 const posterClaim = alias(iamObjectClaims, 'series_poster_claim')
 const backdropClaim = alias(iamObjectClaims, 'series_backdrop_claim')
 
-function playableSeriesStats(db: DbOrTx, userId: string) {
+// Per-series episode counts and latest file time. withFile counts only episodes with a file,
+// which also drops series with none; otherwise every episode once in the library counts.
+function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
   return db
     .select({
       seriesId: cinemaEpisodes.seriesId,
@@ -46,7 +49,7 @@ function playableSeriesStats(db: DbOrTx, userId: string) {
         ),
     })
     .from(cinemaEpisodes)
-    .innerJoin(
+    .leftJoin(
       cinemaMediaFiles,
       eq(cinemaMediaFiles.episodeId, cinemaEpisodes.id),
     )
@@ -57,18 +60,21 @@ function playableSeriesStats(db: DbOrTx, userId: string) {
         eq(cinemaWatchProgress.userId, userId),
       ),
     )
+    .where(withFile ? isNotNull(cinemaMediaFiles.id) : undefined)
     .groupBy(cinemaEpisodes.seriesId)
     .as('series_stats')
 }
 
-function toPlayableSeriesSummary(row: {
+interface SeriesQueryRow {
   series: typeof cinemaSeries.$inferSelect
   posterObjectId: string | null
   backdropObjectId: string | null
   watchedEpisodeCount: number
   totalEpisodeCount: number
-  addedAt: Date | string
-}): PlayableSeriesSummary {
+  addedAt: Date | string | null
+}
+
+function toCatalogSeriesSummary(row: SeriesQueryRow): CatalogSeriesSummary {
   return {
     id: row.series.id,
     tmdbId: row.series.tmdbId,
@@ -80,12 +86,20 @@ function toPlayableSeriesSummary(row: {
     watchedEpisodeCount: Number(row.watchedEpisodeCount),
     totalEpisodeCount: Number(row.totalEpisodeCount),
     createdAt: row.series.createdAt,
-    addedAt: asDate(row.addedAt),
+    addedAt: row.addedAt === null ? null : asDate(row.addedAt),
   }
 }
 
-function selectPlayableSeries(db: DbOrTx, userId: string) {
-  const stats = playableSeriesStats(db, userId)
+// Narrows rows from a query on stats with withFile to playable series.
+function toPlayableSeries(rows: SeriesQueryRow[]): PlayableSeriesSummary[] {
+  return rows.flatMap((row) => {
+    const series = toCatalogSeriesSummary(row)
+    return series.addedAt ? [{ ...series, addedAt: series.addedAt }] : []
+  })
+}
+
+function selectSeries(db: DbOrTx, userId: string, withFile: boolean) {
+  const stats = seriesStats(db, userId, withFile)
   const query = db
     .select({
       series: cinemaSeries,
@@ -142,12 +156,26 @@ export async function getPlayableSeriesById(
   seriesId: string,
   userId: string,
 ): Promise<PlayableSeriesSummary | null> {
-  const { query } = selectPlayableSeries(db, userId)
+  const { query } = selectSeries(db, userId, true)
+  const rows = await query
+    .where(eq(cinemaSeries.id, uuid(seriesId)))
+    .limit(1)
+    .catch(noRowsOnBadUuid)
+  return toPlayableSeries(rows)[0] ?? null
+}
+
+/** One series once in the library, with caller counts over all its episodes, or null when missing. addedAt is null when no episode has a file. */
+export async function getLibrarySeriesById(
+  db: DbOrTx,
+  seriesId: string,
+  userId: string,
+): Promise<CatalogSeriesSummary | null> {
+  const { query } = selectSeries(db, userId, false)
   const [row] = await query
     .where(eq(cinemaSeries.id, uuid(seriesId)))
     .limit(1)
     .catch(noRowsOnBadUuid)
-  return row ? toPlayableSeriesSummary(row) : null
+  return row ? toCatalogSeriesSummary(row) : null
 }
 
 /** Library series IDs keyed by TMDB ID, for only the given series with at least one playable episode. */
@@ -180,7 +208,7 @@ export async function getPlayableSeriesPage(
     limit: number
   },
 ): Promise<PlayableSeriesSummary[]> {
-  const { query } = selectPlayableSeries(db, options.userId)
+  const { query } = selectSeries(db, options.userId, true)
   const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(
@@ -197,7 +225,7 @@ export async function getPlayableSeriesPage(
     )
     .orderBy(...keysetOrder(cinemaSeries.createdAt, cinemaSeries.id))
     .limit(options.limit)
-  return rows.map(toPlayableSeriesSummary)
+  return toPlayableSeries(rows)
 }
 
 /** Playable series ordered by most recently added episode media file first. */
@@ -205,11 +233,11 @@ export async function getRecentlyAddedSeries(
   db: DbOrTx,
   options: { userId: string; limit: number },
 ): Promise<PlayableSeriesSummary[]> {
-  const { query, stats } = selectPlayableSeries(db, options.userId)
+  const { query, stats } = selectSeries(db, options.userId, true)
   const rows = await query
     .orderBy(desc(stats.addedAt), desc(cinemaSeries.id))
     .limit(options.limit)
-  return rows.map(toPlayableSeriesSummary)
+  return toPlayableSeries(rows)
 }
 
 /** Keyset-paged series whose poster or backdrop needs copying, replacing, or clearing. */

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   RequestStatus,
@@ -129,12 +130,19 @@ export function useRequestTitle() {
 }
 
 // Once something on the page is Ready, its title is in the library: reload the cached searches
-// so the page can open it as a library title.
+// and the library pages, so a title that was not available can be played again.
 export function useRefreshWhenReady(anyReady: boolean) {
+  const queryClient = useQueryClient()
   const refreshCatalogResults = useRefreshCatalogResults()
   React.useEffect(() => {
     if (anyReady) {
       void refreshCatalogResults()
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaService,
+          cardinality: undefined,
+        }),
+      })
     }
-  }, [anyReady, refreshCatalogResults])
+  }, [anyReady, refreshCatalogResults, queryClient])
 }
