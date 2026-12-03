@@ -40,6 +40,11 @@ public struct HeroSlide: Identifiable, Equatable, Sendable {
     }
 }
 
+public enum ContinueWatchingAction: Equatable, Sendable {
+    case play(PlaybackTarget)
+    case openDetails(CinemaDetailRoute)
+}
+
 public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -48,6 +53,8 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
     public let progressFraction: Double
     public let target: PlaybackTarget
     public let detailRoute: CinemaDetailRoute?
+    // False when the title's file was removed from the library; metadata and progress stay.
+    public let isAvailable: Bool
 
     public init(
         id: String,
@@ -56,7 +63,8 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
         artURL: String,
         progressFraction: Double,
         target: PlaybackTarget,
-        detailRoute: CinemaDetailRoute? = nil
+        detailRoute: CinemaDetailRoute? = nil,
+        isAvailable: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -65,6 +73,19 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
         self.progressFraction = progressFraction
         self.target = target
         self.detailRoute = detailRoute
+        self.isAvailable = isAvailable
+    }
+
+    // A not available movie has no details page (GetMovie returns NotFound), so it has no action.
+    // A not available episode opens its series, which may still have other episodes to play.
+    public var primaryAction: ContinueWatchingAction? {
+        if isAvailable {
+            return .play(target)
+        }
+        if case .episode = target, let detailRoute {
+            return .openDetails(detailRoute)
+        }
+        return nil
     }
 }
 
@@ -225,7 +246,8 @@ public final class CinemaHomeViewModel {
                     artURL: artURL,
                     progressFraction: fraction,
                     target: .movie(id: movie.id),
-                    detailRoute: .movie(id: movie.id)
+                    detailRoute: entry.available ? .movie(id: movie.id) : nil,
+                    isAvailable: entry.available
                 )
 
             case .episode(let cwEpisode):
@@ -248,7 +270,8 @@ public final class CinemaHomeViewModel {
                     artURL: artURL,
                     progressFraction: fraction,
                     target: .episode(id: episode.id),
-                    detailRoute: cwEpisode.seriesID.isEmpty ? nil : .series(id: cwEpisode.seriesID)
+                    detailRoute: cwEpisode.seriesID.isEmpty ? nil : .series(id: cwEpisode.seriesID),
+                    isAvailable: entry.available
                 )
 
             case nil:
@@ -284,7 +307,8 @@ public final class CinemaHomeViewModel {
     ) -> [String: String] {
         var result: [String: String] = [:]
         for entry in items {
-            if case .episode(let cwEpisode) = entry.item,
+            if entry.available,
+               case .episode(let cwEpisode) = entry.item,
                cwEpisode.hasEpisode,
                result[cwEpisode.seriesID] == nil {
                 result[cwEpisode.seriesID] = cwEpisode.episode.id

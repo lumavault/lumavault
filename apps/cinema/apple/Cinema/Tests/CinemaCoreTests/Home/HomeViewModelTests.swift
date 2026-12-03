@@ -55,6 +55,7 @@ struct HomeViewModelTests {
 
         var cwItem = Lumavault_Cinema_V1_ContinueWatchingItem()
         cwItem.episode = cwEpisode
+        cwItem.available = true
         cwItem.progress.positionMs = 1_500_000
         cwItem.progress.durationMs = 3_000_000
         response.continueWatching = [cwItem]
@@ -88,10 +89,75 @@ struct HomeViewModelTests {
         #expect(content.continueWatching[0].subtitle == "S1 E2 • Half Loop")
         #expect(content.continueWatching[0].artURL == cwEpisode.seriesBackdropURL)
         #expect(content.continueWatching[0].progressFraction == 0.5)
+        #expect(content.continueWatching[0].isAvailable == true)
+        #expect(content.continueWatching[0].primaryAction == .play(.episode(id: "ep-2")))
 
         // Movie and series poster cards route to their detail screens.
         #expect(content.movies.first?.route == .movie(id: "m-1"))
         #expect(content.series.first?.route == .series(id: "s-resumed"))
+    }
+
+    @Test @MainActor func marksNotAvailableItemsAndDisablesPlay() async {
+        var response = Lumavault_Cinema_V1_GetHomeResponse()
+
+        var movie = Lumavault_Cinema_V1_Movie()
+        movie.id = "m-gone"
+        movie.title = "Arrival"
+        movie.releaseYear = 2016
+        movie.backdropURL = "https://storage.example.com/v1/stream/m-gone-bg?token=t1"
+        var movieItem = Lumavault_Cinema_V1_ContinueWatchingItem()
+        movieItem.movie = movie
+        movieItem.available = false
+        movieItem.progress.positionMs = 600_000
+        movieItem.progress.durationMs = 6_000_000
+
+        var series = Lumavault_Cinema_V1_SeriesSummary()
+        series.id = "s-1"
+        series.title = "Severance"
+        var hero = Lumavault_Cinema_V1_CatalogItem()
+        hero.series = series
+        response.heroes = [hero]
+
+        var cwEpisode = Lumavault_Cinema_V1_ContinueWatchingEpisode()
+        cwEpisode.seriesID = "s-1"
+        cwEpisode.seriesTitle = "Severance"
+        cwEpisode.episode.id = "ep-gone"
+        cwEpisode.episode.seasonNumber = 1
+        cwEpisode.episode.episodeNumber = 3
+        cwEpisode.episode.stillURL = "https://storage.example.com/v1/stream/ep-gone-still?token=t1"
+        var episodeItem = Lumavault_Cinema_V1_ContinueWatchingItem()
+        episodeItem.episode = cwEpisode
+        episodeItem.available = false
+
+        response.continueWatching = [movieItem, episodeItem]
+
+        let viewModel = CinemaHomeViewModel(client: FakeHomeCinemaClient(result: .success(response)))
+        await viewModel.loadIfNeeded()
+
+        guard case .loaded(let content) = viewModel.state else {
+            Issue.record("Expected loaded state")
+            return
+        }
+
+        // Both stay listed with their metadata, art, and progress, marked not available.
+        #expect(content.continueWatching.count == 2)
+        let movieCard = content.continueWatching[0]
+        #expect(movieCard.isAvailable == false)
+        #expect(movieCard.title == "Arrival")
+        #expect(movieCard.artURL == movie.backdropURL)
+        #expect(movieCard.progressFraction == 0.1)
+
+        // Play is disabled: the movie has no action, the episode only opens its series.
+        #expect(movieCard.primaryAction == nil)
+        #expect(movieCard.detailRoute == nil)
+        let episodeCard = content.continueWatching[1]
+        #expect(episodeCard.isAvailable == false)
+        #expect(episodeCard.artURL == cwEpisode.episode.stillURL)
+        #expect(episodeCard.primaryAction == .openDetails(.series(id: "s-1")))
+
+        // The series hero does not resume a not available episode.
+        #expect(content.heroes[0].primaryAction == .openSeries(id: "s-1"))
+        #expect(content.heroes[0].isResume == false)
     }
 
     @Test @MainActor func capsHeroesAtFiveAndShowsEmptyStateWhenLibraryIsEmpty() async {
