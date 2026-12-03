@@ -205,8 +205,11 @@ const (
 	RelayStallAfter = 10 * time.Second
 	// The API hands out links once this much of the file's start is on disk.
 	RelayServableBytes = 2 << 20
+	// Tail bytes prioritized alongside the start so MP4 moov atoms and MKV cues at EOF are
+	// already on disk when the relay probes the file.
+	RelayServableTailBytes = 256 << 10
 	// How often the relay checks whether a job's start is on disk.
-	RelayPollInterval = time.Second
+	RelayPollInterval = 200 * time.Millisecond
 	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.
 	RelayReadHeaderTimeout = 10 * time.Second
 	// Paths under /v1/jobs/<job id>/.

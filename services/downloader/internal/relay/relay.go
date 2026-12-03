@@ -136,6 +136,29 @@ func (r *Relay) Promote(jobID, key string) {
 	}
 }
 
+// CandidateReady reports whether the offered file for jobID under key has both its start and
+// tail bytes on disk, so a Play now race can pick it without waiting out the full race window.
+func (r *Relay) CandidateReady(jobID, key string) bool {
+	r.mu.Lock()
+	j := r.jobs[jobID]
+	var m Media
+	if j != nil {
+		if j.key == key {
+			m = j.media
+		} else {
+			m = j.pending[key]
+		}
+	}
+	r.mu.Unlock()
+	if m == nil {
+		return false
+	}
+	size := m.Size()
+	head := min(constants.RelayServableBytes, size)
+	tail := min(constants.RelayServableTailBytes, size)
+	return m.Ready(0, head) && m.Ready(size-tail, tail)
+}
+
 // Withdraw deletes an offered file whose fetch failed, unless the job serves it, in which case
 // the worker's Drop or Retire ends it.
 func (r *Relay) Withdraw(jobID, key string, m Media) {

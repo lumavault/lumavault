@@ -418,3 +418,20 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 		t.Fatalf("a file smaller than 2 MiB: format = %v, err = %v", format, err)
 	}
 }
+
+func TestCandidateReadyChecksHeadAndTail(t *testing.T) {
+	r, _ := newTestRelay(t)
+	if r.CandidateReady(testJob, "race-0") {
+		t.Fatal("ready with no offered file")
+	}
+	data := make([]byte, 3<<20)
+	m := newFakeMedia(t, data, constants.RelayServableBytes)
+	r.Offer(testJob, "race-0", m)
+	if r.CandidateReady(testJob, "race-0") {
+		t.Fatal("ready when tail is still missing")
+	}
+	m.fill()
+	if !r.CandidateReady(testJob, "race-0") {
+		t.Fatal("not ready once head and tail are on disk")
+	}
+}

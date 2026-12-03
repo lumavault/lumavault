@@ -49,6 +49,9 @@ type Client struct {
 	// open holds every torrent some job is using. Jobs for files of the same torrent, such
 	// as two episodes of one season pack, share its entry.
 	open map[metainfo.Hash]*shared
+	// activeAsap counts Play now fetches currently downloading. While positive, When ready
+	// files are paused so Play now gets full BitTorrent bandwidth.
+	activeAsap int
 }
 
 // shared is one open torrent and what its jobs want from it.
@@ -56,8 +59,9 @@ type shared struct {
 	t     *torrent.Torrent
 	dir   string
 	users int
-	// wanted counts the jobs downloading each file.
-	wanted map[*torrent.File]int
+	// bgWanted and asapWanted count When ready and Play now jobs downloading each file.
+	bgWanted   map[*torrent.File]int
+	asapWanted map[*torrent.File]int
 }
 
 // New starts the client and its listener.
@@ -96,16 +100,18 @@ func (c *Client) Close() error {
 // Torrent is one job's use of a torrent. Drop it when the job is done with it.
 type Torrent struct {
 	*torrent.Torrent
-	c     *Client
-	s     *shared
-	ih    metainfo.Hash
-	files []*torrent.File
-	once  sync.Once
+	c          *Client
+	s          *shared
+	ih         metainfo.Hash
+	files      []*torrent.File
+	asap       bool
+	asapActive bool
+	once       sync.Once
 }
 
 // Add opens a torrent from its info hash and trackers, or joins it when another job already
 // has it open. Its files live under the client folder until the last job drops it. Nothing
-// downloads until a job asks for a file with Want.
+// downloads until a job asks for a file with Want or WantPlayNow.
 func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 	var ih metainfo.Hash
 	if err := ih.FromHexString(strings.TrimSpace(infoHash)); err != nil {
@@ -120,7 +126,12 @@ func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 			Storage:            fileStorage(dir),
 			DisallowDataUpload: true,
 		})
-		s = &shared{t: t, dir: dir, wanted: map[*torrent.File]int{}}
+		s = &shared{
+			t:          t,
+			dir:        dir,
+			bgWanted:   map[*torrent.File]int{},
+			asapWanted: map[*torrent.File]int{},
+		}
 		c.open[ih] = s
 	}
 	s.users++
@@ -134,14 +145,98 @@ func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 	return &Torrent{Torrent: s.t, c: c, s: s, ih: ih}, nil
 }
 
-// Want starts downloading files for this job without changing any other file. Call it once.
+// Want starts downloading files for a When ready job without changing any other file. While a
+// Play now fetch is active, the files stay paused until Play now finishes. Call it once.
 func (t *Torrent) Want(files ...*torrent.File) {
 	t.c.mu.Lock()
 	defer t.c.mu.Unlock()
 	t.files = files
 	for _, f := range files {
-		t.s.wanted[f]++
+		t.s.bgWanted[f]++
+		if t.c.activeAsap == 0 || t.s.asapWanted[f] > 0 {
+			f.Download()
+		}
+	}
+}
+
+// WantPlayNow starts downloading video and sidecars for a Play now job, pauses all When ready
+// files across open torrents, and prioritizes the video's start and end pieces so probing and
+// playback begin immediately. Call EndPlayNow when the fetch returns.
+func (t *Torrent) WantPlayNow(video *torrent.File, sidecars ...*torrent.File) {
+	files := append([]*torrent.File{video}, sidecars...)
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	t.asap = true
+	t.asapActive = true
+	t.files = files
+	t.c.activeAsap++
+	if t.c.activeAsap == 1 {
+		t.c.pauseBackgroundLocked()
+	}
+	for _, f := range files {
+		t.s.asapWanted[f]++
 		f.Download()
+	}
+	prioritizeRange(t.Torrent, video, 0, min(constants.RelayServableBytes, video.Length()), torrent.PiecePriorityNow)
+	tail := min(constants.RelayServableTailBytes, video.Length())
+	prioritizeRange(t.Torrent, video, video.Length()-tail, tail, torrent.PiecePriorityNow)
+}
+
+// EndPlayNow releases this fetch's Play now bandwidth hold, resuming paused When ready files
+// once no other Play now fetch is active. Safe to call more than once.
+func (t *Torrent) EndPlayNow() {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	t.endPlayNowLocked()
+}
+
+func (t *Torrent) endPlayNowLocked() {
+	if !t.asapActive {
+		return
+	}
+	t.asapActive = false
+	t.c.activeAsap--
+	if t.c.activeAsap == 0 {
+		t.c.resumeBackgroundLocked()
+	}
+}
+
+// Paused reports whether this When ready torrent is currently paused for an active Play now fetch.
+func (t *Torrent) Paused() bool {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	return !t.asap && t.c.activeAsap > 0
+}
+
+func (c *Client) pauseBackgroundLocked() {
+	for _, s := range c.open {
+		for f := range s.bgWanted {
+			if s.asapWanted[f] == 0 {
+				f.SetPriority(torrent.PiecePriorityNone)
+			}
+		}
+	}
+}
+
+func (c *Client) resumeBackgroundLocked() {
+	for _, s := range c.open {
+		for f := range s.bgWanted {
+			if s.asapWanted[f] == 0 {
+				f.SetPriority(torrent.PiecePriorityNormal)
+			}
+		}
+	}
+}
+
+func prioritizeRange(t *torrent.Torrent, f *torrent.File, off, n int64, prio torrent.PiecePriority) {
+	if n <= 0 || f.Length() <= 0 {
+		return
+	}
+	pieceLen := t.Info().PieceLength
+	start := f.Offset() + off
+	end := f.Offset() + min(off+n, f.Length()) - 1
+	for i := start / pieceLen; i <= end/pieceLen; i++ {
+		t.Piece(int(i)).SetPriority(prio)
 	}
 }
 
@@ -152,10 +247,26 @@ func (t *Torrent) Drop() error {
 	t.once.Do(func() {
 		t.c.mu.Lock()
 		defer t.c.mu.Unlock()
-		for _, f := range t.files {
-			if t.s.wanted[f]--; t.s.wanted[f] == 0 {
-				delete(t.s.wanted, f)
-				f.SetPriority(torrent.PiecePriorityNone)
+		if t.asap {
+			for _, f := range t.files {
+				if t.s.asapWanted[f]--; t.s.asapWanted[f] == 0 {
+					delete(t.s.asapWanted, f)
+					if t.s.bgWanted[f] == 0 || t.c.activeAsap > 1 {
+						f.SetPriority(torrent.PiecePriorityNone)
+					} else {
+						f.SetPriority(torrent.PiecePriorityNormal)
+					}
+				}
+			}
+			t.endPlayNowLocked()
+		} else {
+			for _, f := range t.files {
+				if t.s.bgWanted[f]--; t.s.bgWanted[f] == 0 {
+					delete(t.s.bgWanted, f)
+					if t.s.asapWanted[f] == 0 {
+						f.SetPriority(torrent.PiecePriorityNone)
+					}
+				}
 			}
 		}
 		if t.s.users--; t.s.users > 0 {
