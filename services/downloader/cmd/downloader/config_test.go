@@ -5,19 +5,28 @@ import (
 	"testing"
 )
 
-func TestParseConfigDefaults(t *testing.T) {
+const testHomeIP = "203.0.113.7"
+
+func setRequired(t *testing.T) {
+	t.Helper()
 	t.Setenv(envAPIKey, "secret")
+	t.Setenv(envHomeIP, testHomeIP)
+}
+
+func TestParseConfigDefaults(t *testing.T) {
+	setRequired(t)
 	cfg, err := parseConfig(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" {
+	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" ||
+		cfg.vpnControlURL != defaultVPNControlURL || cfg.homeIP.String() != testHomeIP {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
 
 func TestParseConfigFlagBeatsEnv(t *testing.T) {
-	t.Setenv(envAPIKey, "secret")
+	setRequired(t)
 	t.Setenv(envJobs, "2")
 	cfg, err := parseConfig([]string{"-jobs", "3"})
 	if err != nil {
@@ -40,10 +49,13 @@ func TestParseConfigRejects(t *testing.T) {
 		"zero conversions": {args: []string{"-conversions", "0"}},
 		"bad disk cap":     {args: []string{"-disk-cap", "lots"}},
 		"zero disk cap":    {env: map[string]string{envDiskCap: "0GiB"}},
+		"missing home ip":  {env: map[string]string{envHomeIP: ""}},
+		"bad home ip":      {args: []string{"-home-ip", "home"}},
+		"bad vpn url":      {args: []string{"-vpn-control-url", "127.0.0.1:8000"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(envAPIKey, "secret")
+			setRequired(t)
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}
@@ -55,7 +67,7 @@ func TestParseConfigRejects(t *testing.T) {
 }
 
 func TestParseConfigDiskCapAndAllowList(t *testing.T) {
-	t.Setenv(envAPIKey, "secret")
+	setRequired(t)
 	t.Setenv(envAllowList, " 127.0.0.1, ,cdn.lan ,10.0.0.0/8")
 	cfg, err := parseConfig([]string{"-disk-cap", "512MiB"})
 	if err != nil {

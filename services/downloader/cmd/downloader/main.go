@@ -21,6 +21,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
+	"github.com/lumavault/lumavault/services/downloader/internal/vpn"
 	"github.com/lumavault/lumavault/services/downloader/internal/worker"
 )
 
@@ -38,6 +39,14 @@ func main() {
 
 	if err := convert.CheckTools(); err != nil {
 		log.Error("conversion tools missing", "err", err)
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// The VPN is required: without a tunnel the downloader exits before claiming anything.
+	tunnel := vpn.New(&http.Client{}, cfg.vpnControlURL, cfg.homeIP)
+	if err := tunnel.WaitUp(ctx, constants.VPNStartupWait, constants.VPNStartupRetry); err != nil {
+		log.Error("refusing to start without the VPN", "err", err)
 		os.Exit(1)
 	}
 	guard, err := netguard.New(cfg.allowList)
@@ -58,6 +67,7 @@ func main() {
 		upload.New(storage, httpClient, cfg.gatewayURL),
 		fetcher,
 		convert.New(cfg.conversions),
+		tunnel,
 		worker.Config{
 			Jobs: cfg.jobs, Dir: cfg.dir, DiskCapBytes: cfg.diskCap,
 			PollInterval: defaultPollInterval, ProgressInterval: defaultProgressInterval,
@@ -65,8 +75,6 @@ func main() {
 		log,
 	)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap)
 	w.Run(ctx)
 	log.Info("downloader stopped")

@@ -11,6 +11,8 @@ const (
 	defaultDiskCap          = "200GiB"
 	defaultPollInterval     = 10 * time.Second
 	defaultProgressInterval = 15 * time.Second
+	// gluetun's control server, reached over loopback because the downloader shares its network.
+	defaultVPNControlURL = "http://127.0.0.1:8000"
 
 	envAPIURL      = "LUMAVAULT_API_URL"
 	envGatewayURL  = "LUMAVAULT_GATEWAY_URL"
@@ -19,6 +21,8 @@ const (
 	envConversions = "LUMAVAULT_DOWNLOADER_CONVERSIONS"
 	envDiskCap     = "LUMAVAULT_DOWNLOADER_DISK_CAP"
 	envAllowList   = "LUMAVAULT_DOWNLOADER_ALLOW_LIST"
+	envVPNControl  = "LUMAVAULT_DOWNLOADER_VPN_CONTROL_URL"
+	envHomeIP      = "LUMAVAULT_DOWNLOADER_HOME_IP"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
 	envAPIKey = "LUMAVAULT_DOWNLOADER_API_KEY"
 )

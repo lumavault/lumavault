@@ -1,0 +1,45 @@
+# The Cinema downloader behind the Surfshark VPN, started by make dev. It shares the vpn
+# service's network, so all of its traffic leaves through the WireGuard tunnel; only the API
+# and Gateway on the host bypass it. Settings come from the gitignored .env file, listed in
+# .env.example.
+name: lumavault-downloader
+
+services:
+  vpn:
+    image: qmcgaw/gluetun:v3.41.3
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: surfshark
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: ${SURFSHARK_WIREGUARD_PRIVATE_KEY:?set SURFSHARK_WIREGUARD_PRIVATE_KEY in .env}
+      WIREGUARD_ADDRESSES: ${SURFSHARK_WIREGUARD_ADDRESSES:?set SURFSHARK_WIREGUARD_ADDRESSES in .env}
+      SERVER_COUNTRIES: ${SURFSHARK_SERVER_COUNTRIES:-}
+      # The only destination outside the tunnel: the host running the API and Gateway.
+      # Everything else is dropped when the tunnel is down.
+      FIREWALL_OUTBOUND_SUBNETS: ${LUMAVAULT_HOST_IP:-0.250.250.254}/32
+      # Loopback only, so just the downloader, which shares this network, can read it.
+      HTTP_CONTROL_SERVER_ADDRESS: 127.0.0.1:8000
+    volumes:
+      - ./services/downloader/gluetun/auth.toml:/gluetun/auth/config.toml:ro
+    restart: unless-stopped
+
+  downloader:
+    build: ./services/downloader
+    network_mode: service:vpn
+    depends_on:
+      vpn:
+        condition: service_healthy
+    environment:
+      LUMAVAULT_API_URL: http://${LUMAVAULT_HOST_IP:-0.250.250.254}:${PORT:-4000}
+      LUMAVAULT_GATEWAY_URL: http://${LUMAVAULT_HOST_IP:-0.250.250.254}:${GATEWAY_PORT:-8080}
+      LUMAVAULT_DOWNLOADER_API_KEY: ${LUMAVAULT_DOWNLOADER_API_KEY:?set LUMAVAULT_DOWNLOADER_API_KEY in .env}
+      LUMAVAULT_DOWNLOADER_HOME_IP: ${LUMAVAULT_DOWNLOADER_HOME_IP:?set LUMAVAULT_DOWNLOADER_HOME_IP in .env}
+    volumes:
+      - downloader-data:/data
+    restart: unless-stopped
+
+volumes:
+  downloader-data:
