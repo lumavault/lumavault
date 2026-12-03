@@ -28,11 +28,15 @@ function fakeDeps(
     uploadError?: Error
     addSubtitleError?: Error
     listSubtitlesError?: Error
+    uploadErrorOnCall?: number
     superAdmin?: boolean
     shortBy?: bigint
   } = {},
 ) {
   const calls: string[] = []
+  let reserveSeq = 0
+  let uploadSeq = 0
+  let lastAddMediaFileReq: unknown = null
   const deps = {
     iam: {
       async getViewer() {
@@ -45,8 +49,12 @@ function fakeDeps(
         }
       },
       async prepareUpload(req: { sizeBytes: bigint; sharedLibrary: boolean }) {
+        reserveSeq += 1
         calls.push(`prepareUpload ${req.sizeBytes} shared=${req.sharedLibrary}`)
-        return { reservationId: 'res-1', uploadTicket: 'ticket-1' }
+        return {
+          reservationId: `res-${reserveSeq}`,
+          uploadTicket: `ticket-${reserveSeq}`,
+        }
       },
       async cancelUpload(req: { reservationId: string }) {
         calls.push(`cancelUpload ${req.reservationId}`)
@@ -54,7 +62,12 @@ function fakeDeps(
       },
     },
     cinema: {
-      async addMediaFile(req: { reservationId: string; objectId: string }) {
+      async addMediaFile(req: {
+        reservationId: string
+        objectId: string
+        audioTracks?: unknown[]
+      }) {
+        lastAddMediaFileReq = req
         calls.push(`addMediaFile ${req.reservationId} ${req.objectId}`)
         return { file: { id: 'media-1' } }
       },
@@ -89,20 +102,31 @@ function fakeDeps(
           onProgress?: (p: { phase: string; percentage: number }) => void
         },
       ) {
+        uploadSeq += 1
         calls.push(
           `upload ${blob.size} ${options.ticket} ${options.filename} mime=${options.mimeType}`,
         )
         options.onProgress?.({ phase: 'hashing', percentage: 100 })
         options.onProgress?.({ phase: 'uploading', percentage: 50 })
-        if (overrides.uploadError) throw overrides.uploadError
+        if (
+          overrides.uploadError &&
+          (overrides.uploadErrorOnCall === undefined ||
+            overrides.uploadErrorOnCall === uploadSeq)
+        ) {
+          throw overrides.uploadError
+        }
         return {
-          id: 'obj-1',
+          id: `obj-${uploadSeq}`,
           sizeBytes: BigInt(blob.size) - (overrides.shortBy ?? 0n),
         }
       },
     },
   }
-  return { calls, deps: deps as unknown as LibraryDeps }
+  return {
+    calls,
+    getLastAddMediaFileReq: () => lastAddMediaFileReq,
+    deps: deps as unknown as LibraryDeps,
+  }
 }
 
 describe('createLibrary', () => {
@@ -244,5 +268,103 @@ describe('createLibrary', () => {
         }).deps,
       ).hasMediaFile('media-1'),
     ).rejects.toThrow('down')
+  })
+
+  it('uploads fMP4 audio renditions and passes audioTracks with objectIds to AddMediaFile', async () => {
+    const audio1 = join(dir, 'movie.audio.1.mp4')
+    const audio2 = join(dir, 'movie.audio.2.mp4')
+    await writeFile(audio1, new Uint8Array(256))
+    await writeFile(audio2, new Uint8Array(512))
+
+    const { calls, getLastAddMediaFileReq, deps } = fakeDeps()
+    const id = await createLibrary(deps).addVideo(mp4, 'Movie.mp4', {
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          renditionPath: audio1,
+          renditionFilename: 'Movie.audio.1.mp4',
+        },
+        {
+          streamIndex: 2,
+          language: 'es',
+          label: 'Spanish',
+          codec: 'aac',
+          channels: 6,
+          isDefault: false,
+          renditionPath: audio2,
+          renditionFilename: 'Movie.audio.2.mp4',
+        },
+      ],
+    })
+
+    expect(id).toBe('media-1')
+    expect(calls).toEqual([
+      'prepareUpload 1234 shared=true',
+      'upload 1234 ticket-1 Movie.mp4 mime=video/mp4',
+      'prepareUpload 256 shared=true',
+      'upload 256 ticket-2 Movie.audio.1.mp4 mime=video/mp4',
+      'prepareUpload 512 shared=true',
+      'upload 512 ticket-3 Movie.audio.2.mp4 mime=video/mp4',
+      'addMediaFile res-1 obj-1',
+    ])
+    expect(getLastAddMediaFileReq()).toEqual({
+      reservationId: 'res-1',
+      objectId: 'obj-1',
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          objectId: 'obj-2',
+        },
+        {
+          streamIndex: 2,
+          language: 'es',
+          label: 'Spanish',
+          codec: 'aac',
+          channels: 6,
+          isDefault: false,
+          objectId: 'obj-3',
+        },
+      ],
+    })
+  })
+
+  it('cancels all reservations when an audio rendition upload fails', async () => {
+    const audio1 = join(dir, 'movie.audio.1.mp4')
+    await writeFile(audio1, new Uint8Array(256))
+
+    const { calls, deps } = fakeDeps({
+      uploadError: new Error('audio upload failed'),
+      uploadErrorOnCall: 2,
+    })
+
+    await expect(
+      createLibrary(deps).addVideo(mp4, 'Movie.mp4', {
+        audioTracks: [
+          {
+            streamIndex: 1,
+            language: 'en',
+            label: 'English',
+            codec: 'aac',
+            channels: 2,
+            isDefault: true,
+            renditionPath: audio1,
+            renditionFilename: 'Movie.audio.1.mp4',
+          },
+        ],
+      }),
+    ).rejects.toThrow('audio upload failed')
+
+    expect(calls).toContain('cancelUpload res-1')
+    expect(calls).toContain('cancelUpload res-2')
   })
 })

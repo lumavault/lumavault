@@ -11,15 +11,22 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runIngestSweep } from '#/sweep.js'
-import type { AddSubtitleInput, IngestEvent, Library } from '#/types.js'
+import type { AddSubtitleInput, IngestEvent, Library, PreparedAudioTrack } from '#/types.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 interface RecordedSubtitle extends Omit<AddSubtitleInput, 'vttPath'> {
   vtt: string
 }
 
+interface StoredAudioTrack extends PreparedAudioTrack {
+  renditionData: Buffer | null
+}
+
 class FakeLibrary implements Library {
-  videos = new Map<string, { filename: string; data: Buffer }>()
+  videos = new Map<
+    string,
+    { filename: string; data: Buffer; audioTracks: StoredAudioTrack[] }
+  >()
   subtitles: RecordedSubtitle[] = []
   failWith: Error | null = null
   onAddSubtitle?: (input: AddSubtitleInput) => Promise<void> | void
@@ -27,10 +34,27 @@ class FakeLibrary implements Library {
   async checkSuperAdmin(): Promise<string> {
     return 'admin@example.com'
   }
-  async addVideo(path: string, filename: string): Promise<string> {
+  async addVideo(
+    path: string,
+    filename: string,
+    options?: { audioTracks?: PreparedAudioTrack[] },
+  ): Promise<string> {
     if (this.failWith) throw this.failWith
     const id = randomUUID()
-    this.videos.set(id, { filename, data: await readFile(path) })
+    const audioTracks: StoredAudioTrack[] = []
+    for (const track of options?.audioTracks ?? []) {
+      audioTracks.push({
+        ...track,
+        renditionData: track.renditionPath
+          ? await readFile(track.renditionPath)
+          : null,
+      })
+    }
+    this.videos.set(id, {
+      filename,
+      data: await readFile(path),
+      audioTracks,
+    })
     return id
   }
   async hasMediaFile(mediaFileId: string): Promise<boolean> {
@@ -286,5 +310,121 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
     )
     expect(summary).toEqual({ ingested: 0, failed: 0, removed: 1 })
     expect(await readdir(root)).toEqual(['Fresh.2022'])
+  })
+
+  it('packages multi-audio videos as fMP4 with per-track audio renditions and sanitized languages', async () => {
+    const mkv = join(root, 'Dual.Audio.2024.mkv')
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc=duration=1:size=64x64:rate=10',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:duration=1',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=880:duration=1',
+      '-map',
+      '0',
+      '-map',
+      '1',
+      '-map',
+      '2',
+      '-c:v',
+      'mpeg4',
+      '-c:a:0',
+      'ac3',
+      '-c:a:1',
+      'aac',
+      '-metadata:s:a:0',
+      'language=eng',
+      '-metadata:s:a:0',
+      'title=English',
+      '-metadata:s:a:1',
+      'language=123',
+      '-metadata:s:a:1',
+      'title=Commentary',
+      mkv,
+    ])
+
+    const summary = await runIngestSweep(
+      library,
+      root,
+      options({ subtitleDir }),
+    )
+    expect(summary).toEqual({ ingested: 1, failed: 0, removed: 1 })
+
+    const [, video] = [...library.videos][0]!
+    expect(video.data.includes(Buffer.from('moof'))).toBe(true)
+    expect(video.audioTracks).toHaveLength(2)
+    expect(
+      video.audioTracks.map(
+        ({
+          streamIndex,
+          language,
+          label,
+          codec,
+          channels,
+          isDefault,
+          renditionFilename,
+        }) => ({
+          streamIndex,
+          language,
+          label,
+          codec,
+          channels,
+          isDefault,
+          renditionFilename,
+        }),
+      ),
+    ).toEqual([
+      {
+        streamIndex: 1,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 1,
+        isDefault: true,
+        renditionFilename: 'Dual.Audio.2024.audio.1.mp4',
+      },
+      {
+        streamIndex: 2,
+        language: '',
+        label: 'Commentary',
+        codec: 'aac',
+        channels: 1,
+        isDefault: false,
+        renditionFilename: 'Dual.Audio.2024.audio.2.mp4',
+      },
+    ])
+
+    for (const track of video.audioTracks) {
+      expect(track.renditionData).not.toBeNull()
+      expect(track.renditionData!.includes(Buffer.from('moof'))).toBe(true)
+      const streams = JSON.parse(
+        execFileSync(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-print_format',
+            'json',
+            '-show_streams',
+            '-i',
+            'pipe:0',
+          ],
+          { input: track.renditionData! },
+        ).toString(),
+      ).streams as { codec_type: string; codec_name: string }[]
+      expect(streams).toHaveLength(1)
+      expect(streams[0]?.codec_type).toBe('audio')
+      expect(streams[0]?.codec_name).toBe('aac')
+    }
   })
 })

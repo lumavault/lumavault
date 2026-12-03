@@ -48,12 +48,13 @@ export function createLibrary(deps: LibraryDeps): Library {
       return user.email
     },
 
-    async addVideo(path, filename, { signal, onProgress } = {}) {
+    async addVideo(path, filename, { signal, onProgress, audioTracks } = {}) {
       const file = new FileRangeBlob(path, MP4_MIME_TYPE)
       const prepared = await deps.iam.prepareUpload(
         { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
         { signal },
       )
+      const reservationsToCancel = [prepared.reservationId]
       try {
         const object = await deps.storage.upload(file, {
           namespace: Namespace.CINEMA,
@@ -69,20 +70,68 @@ export function createLibrary(deps: LibraryDeps): Library {
             `stored ${object.sizeBytes} bytes of ${file.size}; keeping the source to retry`,
           )
         }
+
+        const wireAudioTracks = []
+        for (const track of audioTracks ?? []) {
+          let objectId = ''
+          if (track.renditionPath) {
+            const audioFile = new FileRangeBlob(
+              track.renditionPath,
+              MP4_MIME_TYPE,
+            )
+            const audioPrepared = await deps.iam.prepareUpload(
+              {
+                app: App.CINEMA,
+                sizeBytes: BigInt(audioFile.size),
+                sharedLibrary: true,
+              },
+              { signal },
+            )
+            reservationsToCancel.push(audioPrepared.reservationId)
+            const audioObject = await deps.storage.upload(audioFile, {
+              namespace: Namespace.CINEMA,
+              ticket: audioPrepared.uploadTicket,
+              filename:
+                track.renditionFilename ??
+                `${filename}.audio.${track.streamIndex}.mp4`,
+              mimeType: MP4_MIME_TYPE,
+              signal,
+            })
+            if (audioObject.sizeBytes !== BigInt(audioFile.size)) {
+              throw new Error(
+                `stored ${audioObject.sizeBytes} bytes of ${audioFile.size} for audio stream ${track.streamIndex}; keeping the source to retry`,
+              )
+            }
+            objectId = audioObject.id
+          }
+          wireAudioTracks.push({
+            streamIndex: track.streamIndex,
+            language: track.language,
+            label: track.label,
+            codec: track.codec,
+            channels: track.channels,
+            isDefault: track.isDefault,
+            objectId,
+          })
+        }
+
         onProgress?.('finishing', null)
         // No signal: once the object exists, finishing beats leaving an unclaimed object behind.
         const res = await deps.cinema.addMediaFile({
           reservationId: prepared.reservationId,
           objectId: object.id,
+          audioTracks: wireAudioTracks,
         })
         if (!res.file) {
           throw new Error('AddMediaFile returned no file')
         }
         return res.file.id
       } catch (err) {
-        await deps.iam
-          .cancelUpload({ reservationId: prepared.reservationId })
-          .catch(() => {})
+        await Promise.all(
+          reservationsToCancel.map((reservationId) =>
+            deps.iam.cancelUpload({ reservationId }).catch(() => {}),
+          ),
+        )
         throw err
       }
     },
