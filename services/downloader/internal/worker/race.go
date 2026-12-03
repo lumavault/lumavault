@@ -132,6 +132,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 		return fmt.Errorf("report race winner: %w", err)
 	}
 	lease.renewed(res.GetLeaseExpiresAt().AsTime())
+	w.promote(task, winner.dir)
 
 	<-winner.done
 	if winner.err != nil {

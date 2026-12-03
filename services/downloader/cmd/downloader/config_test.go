@@ -11,6 +11,7 @@ func setRequired(t *testing.T) {
 	t.Helper()
 	t.Setenv(envAPIKey, "secret")
 	t.Setenv(envHomeIP, testHomeIP)
+	t.Setenv(envRelaySecret, "relay-secret-0123456789abcdef0123")
 }
 
 func TestParseConfigDefaults(t *testing.T) {
@@ -20,7 +21,7 @@ func TestParseConfigDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" ||
-		cfg.vpnControlURL != defaultVPNControlURL || cfg.homeIP.String() != testHomeIP {
+		cfg.vpnControlURL != defaultVPNControlURL || cfg.homeIP.String() != testHomeIP || cfg.relayPort != defaultRelayPort {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
@@ -54,6 +55,9 @@ func TestParseConfigRejects(t *testing.T) {
 		"bad vpn url":      {args: []string{"-vpn-control-url", "127.0.0.1:8000"}},
 		"port too high":    {args: []string{"-torrent-port", "70000"}},
 		"bad port env":     {env: map[string]string{envTorrentPort: "any"}},
+		"no relay secret":  {env: map[string]string{envRelaySecret: ""}},
+		"short secret":     {env: map[string]string{envRelaySecret: "short"}},
+		"zero relay port":  {args: []string{"-relay-port", "0"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

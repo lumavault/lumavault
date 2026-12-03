@@ -48,6 +48,15 @@ docker compose -f docker-compose.downloader.yml exec vpn wget -qO- http://127.0.
 
 Never commit `.env`.
 
+## Play now relay
+
+The relay lets a viewer watch a Play now title while it downloads. It listens on port 8081 inside the container. gluetun publishes that port on the host's loopback only (`RELAY_PORT`, default 8081), outside the tunnel, and Caddy routes `relay.<domain>` to it in production.
+
+- Every request needs a relay token for the job in its path, signed by the API with `LUMAVAULT_RELAY_SECRET`. Anything else gets 403. The downloader refuses to start without the secret; `make dev` sets a development one.
+- The player's reads go first: while the player waits on a part, the rest of that file's download pauses.
+- The relay never logs query strings, since they carry the token.
+- After a Play now job finishes or is cancelled, its file stays for 6 hours, counted against the disk cap, then is deleted.
+
 ## Running it on its own
 
 `docker compose -f docker-compose.downloader.yml up --build` starts only the VPN and the downloader, against an API and Gateway already running on the host. The binary itself refuses to start unless it can reach gluetun's control server and the tunnel is up, so running it outside this container setup does not work.

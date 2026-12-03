@@ -58,6 +58,10 @@ type fakeAPI struct {
 	onWinner func(jobID string)
 	badAuth  int
 	done     chan string
+	// serving counts StartServingDownload calls per job, and stalled holds each job's last
+	// reported stall flag.
+	serving map[string]int
+	stalled map[string]bool
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -70,6 +74,8 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		failures:   map[string][]string{},
 		winners:    map[string][]uint32{},
 		done:       make(chan string, 16),
+		serving:    map[string]int{},
+		stalled:    map[string]bool{},
 	}
 }
 
@@ -106,6 +112,7 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	defer a.mu.Unlock()
 	a.reports++
 	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
+	a.stalled[req.GetJobId()] = req.GetStalled()
 	return &cinemav1.ReportDownloadProgressResponse{
 		LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)),
 		Cancelled:      a.cancelled[req.GetJobId()],
@@ -213,6 +220,7 @@ type options struct {
 	tunnel       Tunnel
 	raceWindow   time.Duration
 	playNowStall time.Duration
+	relay        Relay
 }
 
 // fakeTunnel is up until set down.
@@ -257,6 +265,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.tunnel, Config{
 		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
+		Relay: opt.relay,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())

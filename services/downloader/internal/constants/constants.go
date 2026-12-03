@@ -165,3 +165,34 @@ const (
 	// candidate index.
 	RaceDirPrefix = "race-"
 )
+
+// Play now relay tokens, minted by apps/api in src/auth/tickets.ts in the Gateway ticket format
+// under a secret only the API and the relay hold.
+const (
+	RelayTokenPrefix    = "v1."
+	RelayTokenKind      = "rl"
+	RelayTokenClockSkew = 30 * time.Second
+	RelayMinSecretBytes = 32
+	// Query parameter that carries the token, so a video element can use the link as is.
+	RelayTokenParam = "token"
+)
+
+// Play now relay.
+const (
+	// The relay keeps a job's file this long after the job finishes or is cancelled, the life
+	// of a relay link, then deletes it.
+	RelayKeepAfterJob = 6 * time.Hour
+	// A player read waiting this long for bytes marks the job stalled on its progress report.
+	RelayStallAfter = 10 * time.Second
+	// The API hands out links once this much of the file's start is on disk.
+	RelayServableBytes = 2 << 20
+	// How often the relay checks whether a job's start is on disk.
+	RelayPollInterval = time.Second
+	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.
+	RelayReadHeaderTimeout = 10 * time.Second
+	// Paths under /v1/jobs/<job id>/.
+	RelayJobsPrefix  = "/v1/jobs/"
+	RelayStreamName  = "stream"
+	RelayHLSName     = "index.m3u8"
+	RelayHLSNotReady = "HLS is not served yet"
+)

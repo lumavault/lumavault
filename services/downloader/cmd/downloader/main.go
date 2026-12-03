@@ -5,7 +5,10 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,6 +24,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
+	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 	"github.com/lumavault/lumavault/services/downloader/internal/vpn"
 	"github.com/lumavault/lumavault/services/downloader/internal/worker"
@@ -61,9 +65,30 @@ func main() {
 		os.Exit(1)
 	}
 	defer torrents.Close()
+	player, err := relay.New([]byte(cfg.relaySecret), nil)
+	if err != nil {
+		log.Error("invalid relay secret", "err", err)
+		os.Exit(2)
+	}
+	// The relay port is published to the host outside the tunnel, so the player reaches it
+	// through Caddy. The relay itself never logs requests, since their query strings hold tokens.
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.relayPort))
+	if err != nil {
+		log.Error("could not start the relay", "err", err)
+		os.Exit(1)
+	}
+	relayServer := &http.Server{Handler: player, ReadHeaderTimeout: constants.RelayReadHeaderTimeout}
+	go func() {
+		if err := relayServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("relay stopped", "err", err)
+			stop()
+		}
+	}()
+	// Streams run for hours, so shutdown closes them rather than waiting.
+	defer relayServer.Close()
 	fetcher := fetch.ByLocation{
 		HTTPS:   fetch.HTTPS{Client: guard.Client(http.DefaultTransport.(*http.Transport))},
-		Torrent: fetch.Torrent{Client: torrents},
+		Torrent: fetch.Torrent{Client: torrents, Relay: player},
 	}
 
 	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own.
@@ -78,11 +103,12 @@ func main() {
 		worker.Config{
 			Jobs: cfg.jobs, Dir: cfg.dir, DiskCapBytes: cfg.diskCap,
 			PollInterval: defaultPollInterval, ProgressInterval: defaultProgressInterval,
+			Relay: player,
 		},
 		log,
 	)
 
-	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort)
+	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort)
 	w.Run(ctx)
 	log.Info("downloader stopped")
 }
