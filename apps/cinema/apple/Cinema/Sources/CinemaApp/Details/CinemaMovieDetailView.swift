@@ -86,15 +86,21 @@ public struct CinemaMovieDetailView: View {
                                 }
 
                                 HStack(spacing: 16) {
-                                    Button {
-                                        router.play(.movie(id: movie.id))
-                                    } label: {
-                                        Label(movie.isResumable ? "Resume" : "Play", systemImage: "play.fill")
-                                            #if !os(tvOS)
-                                            .frame(maxWidth: isRegularWidth ? nil : .infinity, minHeight: 22)
-                                            #endif
+                                    if movie.isAvailable {
+                                        Button {
+                                            router.play(.movie(id: movie.id))
+                                        } label: {
+                                            Label(movie.isResumable ? "Resume" : "Play", systemImage: "play.fill")
+                                                #if !os(tvOS)
+                                                .frame(maxWidth: isRegularWidth ? nil : .infinity, minHeight: 22)
+                                                #endif
+                                        }
+                                        .cinemaPrimaryButton()
+                                    } else {
+                                        Text("Not available")
+                                            .font(.headline)
+                                            .foregroundStyle(CinemaTheme.mutedForeground)
                                     }
-                                    .cinemaPrimaryButton()
 
                                     Menu {
                                         Button {

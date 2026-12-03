@@ -45,3 +45,22 @@ export interface StoredServerObject {
   mimeType: string
   filename: string
 }
+
+export interface ServerObjectClaim {
+  app: IamApp
+  objectId: string
+  bytes: bigint
+}
+
+/** How full a shared library is. usedBytes is the sum of the three in-use parts. */
+export interface LibraryStorage {
+  /** Null when no cap is set. */
+  capBytes: bigint | null
+  /** Every unreleased shared object: videos, subtitles, and art. */
+  storedBytes: bigint
+  /** Pending shared upload reservations. */
+  handUploadsInFlightBytes: bigint
+  /** Expected size of downloads with no stored file yet, as the app's hook reports it. */
+  downloadsInFlightBytes: bigint
+  usedBytes: bigint
+}

@@ -1,0 +1,2 @@
+ALTER TABLE "iam"."instance_settings" ADD COLUMN "cinema_library_cap_bytes" bigint;--> statement-breakpoint
+ALTER TABLE "iam"."instance_settings" ADD CONSTRAINT "instance_settings_cinema_library_cap_bytes_nonnegative" CHECK ("iam"."instance_settings"."cinema_library_cap_bytes" is null or "iam"."instance_settings"."cinema_library_cap_bytes" >= 0);

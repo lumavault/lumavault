@@ -27,6 +27,7 @@ export function makeMovie(
     runtimeMinutes: 116,
     posterUrl: `https://art.test/${init.id}/poster`,
     backdropUrl: `https://art.test/${init.id}/backdrop`,
+    available: true,
     ...init,
   })
 }
@@ -71,7 +72,13 @@ export function continueMovie(movie: Movie): ContinueWatchingItem {
 
 export function continueEpisode(
   series: SeriesSummary,
-  episode: { id: string; season: number; episode: number; title: string },
+  episode: {
+    id: string
+    season: number
+    episode: number
+    title: string
+    available?: boolean
+  },
 ): ContinueWatchingItem {
   return create(ContinueWatchingItemSchema, {
     item: {
@@ -86,6 +93,7 @@ export function continueEpisode(
           seasonNumber: episode.season,
           episodeNumber: episode.episode,
           title: episode.title,
+          available: episode.available ?? true,
         }),
       },
     },
@@ -129,13 +137,14 @@ export function makeEpisode(
     overview: `What happens in ${season}.${episode}.`,
     runtimeMinutes: 52,
     stillUrl: `https://art.test/e-${season}-${episode}/still`,
+    available: true,
     ...init,
   })
 }
 
 // Builds a series whose seasons hold the given episodes, grouped by season number.
 export function makeFullSeries(
-  init: { id: string; title: string },
+  init: { id: string; title: string; tmdbId?: number },
   episodes: Episode[],
 ): Series {
   const seasons = new Map<number, Episode[]>()

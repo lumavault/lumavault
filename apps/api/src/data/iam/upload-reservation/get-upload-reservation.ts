@@ -1,7 +1,8 @@
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { iamUploadReservations } from '#/db/schemas/iam.js'
-import { and, asc, eq, lt, sql } from 'drizzle-orm'
+import type { IamApp } from '#/iam/constants.js'
+import { and, asc, eq, isNull, lt, sql, sum } from 'drizzle-orm'
 
 import type { UploadReservation } from './types.js'
 
@@ -54,4 +55,22 @@ export async function getExpiredUploadReservationsForUpdate(
     .orderBy(asc(iamUploadReservations.id))
     .limit(limit)
     .for('update', { skipLocked: true })
+}
+
+/** Total size of an app's pending shared library reservations, which hold no household bytes. */
+export async function getSharedLibraryReservedBytes(
+  db: DbOrTx,
+  app: IamApp,
+): Promise<bigint> {
+  const [row] = await db
+    .select({ bytes: sum(iamUploadReservations.bytes) })
+    .from(iamUploadReservations)
+    .where(
+      and(
+        eq(iamUploadReservations.app, app),
+        isNull(iamUploadReservations.householdId),
+        eq(iamUploadReservations.status, 'pending'),
+      ),
+    )
+  return BigInt(row?.bytes ?? 0)
 }

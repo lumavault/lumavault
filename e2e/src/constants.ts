@@ -9,6 +9,10 @@ export const FLOW_TICKET_SECRET =
   'lumaflow-fixed-ticket-secret-0123456789abcdef0123'
 export const FLOW_SERVICE_KEY =
   'lumaflow-fixed-service-key-0123456789abcdef012345'
+export const FLOW_RELAY_SECRET =
+  'lumaflow-fixed-relay-secret-0123456789abcdef01234'
+// No relay runs in flows; the API only needs an address to build links.
+export const FLOW_RELAY_URL = 'http://localhost:8081'
 
 export const DATABASE_NAME = 'main'
 export const GATEWAY_DIR_NAME = 'gateway'

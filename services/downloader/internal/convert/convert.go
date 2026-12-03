@@ -1,0 +1,200 @@
+// Package convert turns a downloaded video into the standard file: a faststart MP4 that
+// browsers play. It ports the ingest conversion rule from apps/cinema/ingest/src/ffmpeg.ts,
+// copying video and audio that browsers already play and re-encoding the rest to H.264 and AAC.
+package convert
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+)
+
+// ErrNoVideo marks a file with no video stream to convert.
+var ErrNoVideo = errors.New("file has no video stream")
+
+// Stream is one probed stream, with the fields the conversion rule needs.
+type Stream struct {
+	Index           int
+	Type            string
+	Codec           string
+	PixelFormat     string
+	Channels        int
+	AttachedPicture bool
+}
+
+// Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
+// step. Every job, whatever its source, shares one Converter.
+type Converter struct {
+	slots chan struct{}
+}
+
+// New returns a Converter that runs at most n conversions at once.
+func New(n int) *Converter {
+	return &Converter{slots: make(chan struct{}, n)}
+}
+
+// CheckTools reports an error when ffmpeg or ffprobe is not on PATH.
+func CheckTools() error {
+	for _, bin := range []string{constants.FFmpegBinary, constants.FFprobeBinary} {
+		if _, err := exec.LookPath(bin); err != nil {
+			return fmt.Errorf("%s not found on PATH: %w", bin, err)
+		}
+	}
+	return nil
+}
+
+// Convert waits for a free slot, then writes src to dst as the standard MP4.
+func (c *Converter) Convert(ctx context.Context, src, dst string) error {
+	select {
+	case c.slots <- struct{}{}:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	defer func() { <-c.slots }()
+
+	streams, err := Probe(ctx, src)
+	if err != nil {
+		return err
+	}
+	args, err := Args(src, dst, streams)
+	if err != nil {
+		return err
+	}
+	return run(ctx, constants.FFmpegBinary, args, nil)
+}
+
+// Probe reads a media file's streams with ffprobe.
+func Probe(ctx context.Context, path string) ([]Stream, error) {
+	var out strings.Builder
+	args := []string{"-v", "error", "-print_format", "json", "-show_streams", path}
+	if err := run(ctx, constants.FFprobeBinary, args, &out); err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Streams []struct {
+			Index       int            `json:"index"`
+			CodecType   string         `json:"codec_type"`
+			CodecName   string         `json:"codec_name"`
+			PixFmt      string         `json:"pix_fmt"`
+			Channels    int            `json:"channels"`
+			Disposition map[string]int `json:"disposition"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal([]byte(out.String()), &parsed); err != nil {
+		return nil, fmt.Errorf("read ffprobe output: %w", err)
+	}
+	streams := make([]Stream, len(parsed.Streams))
+	for i, s := range parsed.Streams {
+		streams[i] = Stream{
+			Index:           s.Index,
+			Type:            s.CodecType,
+			Codec:           s.CodecName,
+			PixelFormat:     s.PixFmt,
+			Channels:        s.Channels,
+			AttachedPicture: s.Disposition["attached_pic"] == 1,
+		}
+	}
+	return streams, nil
+}
+
+// CanCopyVideo reports whether a video stream plays in browsers when copied into MP4 as-is.
+func CanCopyVideo(s Stream) bool {
+	if !slices.Contains(constants.BrowserVideoCodecs, s.Codec) {
+		return false
+	}
+	return s.Codec != "h264" || slices.Contains(constants.BrowserH264PixelFormats, s.PixelFormat)
+}
+
+// Args returns ffmpeg arguments that write the first real video stream and every audio stream
+// to a faststart MP4. Subtitles, fonts, and cover art are left out.
+func Args(src, dst string, streams []Stream) ([]string, error) {
+	vi := slices.IndexFunc(streams, func(s Stream) bool { return s.Type == "video" && !s.AttachedPicture })
+	if vi < 0 {
+		return nil, ErrNoVideo
+	}
+	video := streams[vi]
+	var audio []Stream
+	for _, s := range streams {
+		if s.Type == "audio" {
+			audio = append(audio, s)
+		}
+	}
+
+	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(video.Index)}
+	for _, a := range audio {
+		args = append(args, "-map", "0:"+strconv.Itoa(a.Index))
+	}
+	args = append(args, "-map_chapters", "0", "-sn", "-dn")
+
+	if CanCopyVideo(video) {
+		args = append(args, "-c:v", "copy")
+		// Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
+		if video.Codec == "hevc" {
+			args = append(args, "-tag:v", "hvc1")
+		}
+	} else {
+		args = append(args, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF, "-pix_fmt", "yuv420p")
+	}
+
+	for i, a := range audio {
+		n := strconv.Itoa(i)
+		if slices.Contains(constants.BrowserAudioCodecs, a.Codec) {
+			args = append(args, "-c:a:"+n, "copy")
+			continue
+		}
+		channels := a.Channels
+		if channels == 0 {
+			channels = constants.DefaultAudioChannels
+		}
+		channels = min(channels, constants.AACMaxChannels)
+		bitrate := constants.AACStereoBitrate
+		if channels > 2 {
+			bitrate = constants.AACSurroundBitrate
+		}
+		args = append(args, "-c:a:"+n, "aac", "-ac:a:"+n, strconv.Itoa(channels), "-b:a:"+n, bitrate)
+	}
+	// Browsers play the first audio track, so make sure it is marked default.
+	if len(audio) > 0 {
+		args = append(args, "-disposition:a:0", "default")
+	}
+	return append(args, "-movflags", "+faststart", "-f", "mp4", dst), nil
+}
+
+// run runs a tool, killing it when ctx ends, and explains a failure with its error output.
+func run(ctx context.Context, bin string, args []string, stdout *strings.Builder) error {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = constants.FFmpegWaitDelay
+	if stdout != nil {
+		cmd.Stdout = stdout
+	}
+	stderr := &tail{max: constants.FFmpegStderrTailBytes}
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return fmt.Errorf("%s failed: %w: %s", bin, err, strings.TrimSpace(string(stderr.buf)))
+	}
+	return nil
+}
+
+// tail keeps the last max bytes written to it.
+type tail struct {
+	max int
+	buf []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = t.buf[over:]
+	}
+	return len(p), nil
+}
