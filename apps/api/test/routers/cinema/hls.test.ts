@@ -236,10 +236,11 @@ describe('Cinema HLS playlists', () => {
           mediaFileId: mediaFile!.id,
           streamIndex: 1,
           language: 'fr',
-          label: 'French',
+          // Same label and a second default flag, to check NAME stays unique and only one DEFAULT=YES is emitted.
+          label: 'English Main',
           codec: 'aac',
           channels: 2,
-          isDefault: false,
+          isDefault: true,
           objectId: frObjId,
         },
         {
@@ -271,7 +272,7 @@ describe('Cinema HLS playlists', () => {
       'NAME="English Main",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES',
     )
     expect(masterBody).toContain(
-      'NAME="French",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES',
+      'NAME="English Main (2)",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES',
     )
     expect(masterBody).not.toContain('Spanish No Rendition')
     expect(masterBody).toContain('#EXT-X-STREAM-INF:BANDWIDTH=5000000,AUDIO="audio"')

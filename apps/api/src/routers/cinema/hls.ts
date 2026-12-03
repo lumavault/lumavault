@@ -86,12 +86,22 @@ function renderMasterPlaylist(
   expSeconds: number,
 ): string {
   const lines = ['#EXTM3U', '#EXT-X-VERSION:7']
+  // HLS requires unique NAME values and at most one DEFAULT=YES within a group.
+  const usedNames = new Set<string>()
+  let defaultEmitted = false
   for (const track of tracks) {
-    const name = escapeHlsAttr(
+    let name = escapeHlsAttr(
       track.label || track.language || `Track ${track.streamIndex + 1}`,
     )
+    if (usedNames.has(name)) {
+      name = `${name} (${track.streamIndex + 1})`
+    }
+    usedNames.add(name)
     const language = escapeHlsAttr(track.language || 'und')
-    const isDefault = track.isDefault ? 'YES' : 'NO'
+    const isDefault = track.isDefault && !defaultEmitted ? 'YES' : 'NO'
+    if (track.isDefault) {
+      defaultEmitted = true
+    }
     const uri = signHlsPath(
       apiUrl,
       secret,
