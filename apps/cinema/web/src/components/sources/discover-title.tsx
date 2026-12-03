@@ -1,4 +1,3 @@
-import * as React from 'react'
 import type { CatalogSearchResult } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
@@ -16,7 +15,7 @@ import {
 import { TitleHeader } from '#/components/title/title-header'
 import { ArrowLeftIcon, LibraryIcon, SearchIcon } from 'lucide-react'
 
-// Details for a title that is not in the library yet. A series lists its episodes to request.
+// Details for a title on Discover. A series lists its episodes to request, even once in the library.
 function DiscoverTitle({
   result,
   kind,
@@ -68,7 +67,8 @@ function DiscoverTitle({
   )
 }
 
-// Library titles redirect to their usual page; a title missing from cached searches asks for a new search.
+// Library movies redirect to their usual page. Library series stay, so their missing episodes
+// can be requested. A title missing from cached searches asks for a new search.
 export function CachedDiscoverTitle({
   kind,
   tmdbId,
@@ -79,8 +79,6 @@ export function CachedDiscoverTitle({
   query: string
 }) {
   const result = useCachedCatalogResult(kind, tmdbId)
-  // A series that reaches the library while open stays here, so its other episodes stay in view.
-  const [openedInLibrary] = React.useState(() => Boolean(result?.inLibrary))
 
   if (!result) {
     return (
@@ -100,20 +98,11 @@ export function CachedDiscoverTitle({
       </div>
     )
   }
-  if (result.inLibrary && result.libraryId) {
-    if (kind === 'series' && !openedInLibrary) {
-      return <DiscoverTitle result={result} kind={kind} query={query} />
-    }
-    return kind === 'movie' ? (
+  if (kind === 'movie' && result.inLibrary && result.libraryId) {
+    return (
       <Navigate
         to="/movie/$movieId"
         params={{ movieId: result.libraryId }}
-        replace
-      />
-    ) : (
-      <Navigate
-        to="/series/$seriesId"
-        params={{ seriesId: result.libraryId }}
         replace
       />
     )
