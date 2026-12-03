@@ -26,6 +26,7 @@ import {
   type MediaFileSchema,
   type MovieSchema,
   type PlayableRef,
+  type PlaybackCapabilities,
   type PlaybackSourceSchema,
   type SeasonSchema,
   type SeriesSchema,
@@ -83,7 +84,11 @@ import { releaseObject } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
-import { FINISH_THRESHOLD_PERCENT, PERCENT_SCALE } from './constants.js'
+import {
+  FINISH_THRESHOLD_PERCENT,
+  HLS_MIME_TYPE,
+  PERCENT_SCALE,
+} from './constants.js'
 
 export type ArtUrlSigner = (objectId: string | null) => string
 
@@ -369,6 +374,28 @@ export function subtitleTrackToWire(
     expiresAt: timestampFromDate(signed.expiresAt),
     addedAt: timestampFromDate(track.addedAt),
   }
+}
+
+/** A signed HLS master playlist URL as a CinemaService PlaybackSource. */
+export function hlsPlaybackSourceToWire(
+  signed: SignedMediaUrl,
+): MessageInitShape<typeof PlaybackSourceSchema> {
+  return {
+    url: signed.url,
+    mimeType: HLS_MIME_TYPE,
+    expiresAt: timestampFromDate(signed.expiresAt),
+  }
+}
+
+/** True when the client capabilities declare support for HLS playback. */
+export function supportsHlsContainer(
+  capabilities: PlaybackCapabilities | undefined,
+): boolean {
+  return (
+    capabilities?.containers.some(
+      (container) => container.toLowerCase() === 'hls',
+    ) ?? false
+  )
 }
 
 /** An audio track row as a CinemaService AudioTrack message. */
