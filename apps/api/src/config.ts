@@ -36,6 +36,8 @@ function schema(isTest: boolean) {
     LUMAVAULT_TICKET_SECRET: secret(isTest),
     LUMAVAULT_SERVICE_KEY: secret(isTest),
     BETTER_AUTH_SECRET: secret(isTest),
+    LUMAVAULT_RELAY_SECRET: secret(isTest),
+    LUMAVAULT_RELAY_URL: z.url(),
     LUMAVAULT_API_URL: z.url().optional(),
     LUMAVAULT_WEB_ORIGINS: originList,
     LUMAVAULT_PORTAL_URL: z.url(),
@@ -62,6 +64,10 @@ export interface Config {
   ticketSecret: string
   serviceKey: string
   authSecret: string
+  /** Signs Play now relay links. Shared only with the downloader's relay, never the Gateway. */
+  relaySecret: string
+  /** Public address of the downloader's relay, where Play now links point. */
+  relayUrl: string
   /** Public origin of this server, used for Better Auth callbacks. */
   apiUrl: string
   /** Web app origins allowed to call the API with cookies. */
@@ -100,6 +106,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     ticketSecret: e.LUMAVAULT_TICKET_SECRET,
     serviceKey: e.LUMAVAULT_SERVICE_KEY,
     authSecret: e.BETTER_AUTH_SECRET,
+    relaySecret: e.LUMAVAULT_RELAY_SECRET,
+    relayUrl: new URL(e.LUMAVAULT_RELAY_URL).origin,
     apiUrl: new URL(e.LUMAVAULT_API_URL ?? `http://localhost:${e.PORT}`).origin,
     webOrigins: e.LUMAVAULT_WEB_ORIGINS,
     portalUrl: e.LUMAVAULT_PORTAL_URL,

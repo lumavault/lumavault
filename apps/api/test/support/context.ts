@@ -37,6 +37,8 @@ export const TEST_ENV = {
   LUMAVAULT_TICKET_SECRET: 'test-ticket-secret-that-is-32-bytes-or-more',
   LUMAVAULT_SERVICE_KEY: 'test-service-key',
   BETTER_AUTH_SECRET: 'test-auth-secret-that-is-32-bytes-or-more',
+  LUMAVAULT_RELAY_SECRET: 'test-relay-secret-that-is-32-bytes-or-more',
+  LUMAVAULT_RELAY_URL: 'https://relay.example.test',
   LUMAVAULT_WEB_ORIGINS: TEST_APP_ORIGINS.join(','),
   LUMAVAULT_PORTAL_URL: TEST_WEB_ORIGIN,
 }

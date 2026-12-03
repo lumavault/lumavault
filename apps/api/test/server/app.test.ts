@@ -34,6 +34,8 @@ const testEnv = {
   LUMAVAULT_TICKET_SECRET: 't',
   LUMAVAULT_SERVICE_KEY: 's',
   BETTER_AUTH_SECRET: 'a',
+  LUMAVAULT_RELAY_SECRET: 'r',
+  LUMAVAULT_RELAY_URL: 'http://localhost:8081',
   LUMAVAULT_WEB_ORIGINS: `${ALLOWED}, http://localhost:3001/`,
   LUMAVAULT_PORTAL_URL: 'http://localhost:3000',
 }

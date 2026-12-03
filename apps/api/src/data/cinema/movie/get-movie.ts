@@ -132,6 +132,19 @@ export async function getPlayableMovieById(
   return toPlayableMovies(rows)[0] ?? null
 }
 
+/** The library movie for a TMDB ID, with or without a file, or null when it was never added. */
+export async function getMovieIdByTmdbId(
+  db: DbOrTx,
+  tmdbId: number,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: cinemaMovies.id })
+    .from(cinemaMovies)
+    .where(eq(cinemaMovies.tmdbId, tmdbId))
+    .limit(1)
+  return row?.id ?? null
+}
+
 /** Library movie IDs keyed by TMDB ID, for only the given movies that have a playable file. */
 export async function getPlayableMovieIdsByTmdbIds(
   db: DbOrTx,
