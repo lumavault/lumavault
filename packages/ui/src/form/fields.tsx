@@ -1,4 +1,6 @@
-import type * as React from 'react'
+import * as React from 'react'
+import { Button } from '#components/ui/button'
+import { Calendar } from '#components/ui/calendar'
 import { Checkbox } from '#components/ui/checkbox'
 import { FormField } from '#components/ui/custom/form-field'
 import {
@@ -13,6 +15,7 @@ import {
   FieldLabel,
 } from '#components/ui/field'
 import { Input } from '#components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '#components/ui/popover'
 import {
   Select,
   SelectContent,
@@ -23,6 +26,7 @@ import {
 } from '#components/ui/select'
 import { Textarea } from '#components/ui/textarea'
 import { cn } from '#lib/utils'
+import { CalendarIcon } from 'lucide-react'
 
 import { useFieldContext } from './context'
 
@@ -313,6 +317,98 @@ export function SelectField<T extends string | number = string>({
           </SelectGroup>
         </SelectContent>
       </Select>
+    </FormField>
+  )
+}
+
+export interface DateFieldProps {
+  id?: string
+  label: React.ReactNode
+  description?: React.ReactNode
+  placeholder?: string
+  disablePast?: boolean
+  disabled?: boolean
+  className?: string
+  fieldClassName?: string
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+function startOfToday(): Date {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return today
+}
+
+export function DateField({
+  id,
+  label,
+  description,
+  placeholder = 'Pick a date',
+  disablePast,
+  disabled,
+  className,
+  fieldClassName,
+}: DateFieldProps) {
+  const field = useFieldContext<Date | null>()
+  const [open, setOpen] = React.useState(false)
+  const inputId = id ?? `${field.form.formId}-${field.name}`
+  const isInvalid = field.state.meta.isTouched && !field.state.meta.isValid
+  const value = field.state.value
+
+  return (
+    <FormField
+      id={inputId}
+      label={label}
+      description={description}
+      invalid={isInvalid}
+      errors={normalizeFieldErrors(field.state.meta.errors)}
+      disabled={disabled}
+      className={fieldClassName}
+    >
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next)
+          if (!next) {
+            field.handleBlur()
+          }
+        }}
+      >
+        <PopoverTrigger
+          render={
+            <Button
+              variant="outline"
+              id={inputId}
+              aria-invalid={isInvalid || undefined}
+              disabled={disabled}
+              className={cn(
+                'w-full justify-start px-2.5 font-normal',
+                className,
+              )}
+            />
+          }
+        >
+          <CalendarIcon data-icon="inline-start" />
+          {value ? (
+            dateFormat.format(value)
+          ) : (
+            <span className="text-muted-foreground">{placeholder}</span>
+          )}
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-0" align="start">
+          <Calendar
+            mode="single"
+            selected={value ?? undefined}
+            defaultMonth={value ?? undefined}
+            disabled={disablePast ? { before: startOfToday() } : undefined}
+            onSelect={(date) => {
+              field.handleChange(date ?? null)
+              setOpen(false)
+            }}
+          />
+        </PopoverContent>
+      </Popover>
     </FormField>
   )
 }

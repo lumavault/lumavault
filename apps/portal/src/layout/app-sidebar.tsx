@@ -42,6 +42,7 @@ import {
   FilmIcon,
   HardDriveIcon,
   HomeIcon,
+  KeyRoundIcon,
   LogOutIcon,
   MailIcon,
   TvIcon,
@@ -67,6 +68,7 @@ export const ADMIN_NAV: readonly NavItem[] = [
   { title: 'Households', to: '/admin/households', icon: Building2Icon },
   { title: 'Invites', to: '/admin/invites', icon: MailIcon },
   { title: 'Users', to: '/admin/users', icon: UsersIcon },
+  { title: 'API keys', to: '/admin/api-keys', icon: KeyRoundIcon },
   { title: 'Cinema', to: '/admin/cinema', icon: FilmIcon },
 ]
 

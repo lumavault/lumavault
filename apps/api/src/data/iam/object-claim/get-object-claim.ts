@@ -1,6 +1,7 @@
 import type { DbOrTx } from '#/db/index.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, eq, inArray, isNull, sum } from 'drizzle-orm'
+import type { IamApp } from '#/iam/constants.js'
+import { and, eq, isNull, sum } from 'drizzle-orm'
 
 import type { ObjectClaim } from './types.js'
 
@@ -49,4 +50,22 @@ export async function getActiveObjectClaimForUpdate(
     )
     .for('update')
   return claim ?? null
+}
+
+/** Total size of an app's unreleased shared library objects, which bill no household. */
+export async function getSharedLibraryStoredBytes(
+  db: DbOrTx,
+  app: IamApp,
+): Promise<bigint> {
+  const [row] = await db
+    .select({ bytes: sum(iamObjectClaims.bytes) })
+    .from(iamObjectClaims)
+    .where(
+      and(
+        eq(iamObjectClaims.app, app),
+        isNull(iamObjectClaims.householdId),
+        isNull(iamObjectClaims.releasedAt),
+      ),
+    )
+  return BigInt(row?.bytes ?? 0)
 }

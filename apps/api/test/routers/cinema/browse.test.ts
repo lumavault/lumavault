@@ -332,7 +332,7 @@ describe('empty library and hidden unmatched or zero-file titles', () => {
     expect(series.nextPageToken).toBe('')
   })
 
-  it('hides unmatched files, zero-file movies, zero-file series, and zero-file episodes', async () => {
+  it('hides zero-file titles from lists but returns them from GetMovie and GetSeries as not available', async () => {
     // Unmatched media file.
     await attachFile({ filename: 'Unmatched.Movie.mp4' })
 
@@ -378,15 +378,21 @@ describe('empty library and hidden unmatched or zero-file titles', () => {
       partialSeries.id,
     ])
 
-    expect(await codeOf(client.getMovie({ movieId: emptyMovie.id }))).toBe(
-      Code.NotFound,
-    )
+    // Title pages still load titles whose file is gone, marked not available.
+    const gotEmptyMovie = (await client.getMovie({ movieId: emptyMovie.id }))
+      .movie
+    expect(gotEmptyMovie?.available).toBe(false)
+    expect(gotEmptyMovie?.addedAt).toBeUndefined()
     expect(await codeOf(client.getMovie({ movieId: randomUUID() }))).toBe(
       Code.NotFound,
     )
-    expect(await codeOf(client.getSeries({ seriesId: emptySeries.id }))).toBe(
-      Code.NotFound,
-    )
+    const gotEmptySeries = (
+      await client.getSeries({ seriesId: emptySeries.id })
+    ).series
+    expect(gotEmptySeries?.addedAt).toBeUndefined()
+    expect(
+      gotEmptySeries?.seasons[0]?.episodes.map((e) => e.available),
+    ).toEqual([false])
     expect(await codeOf(client.getSeries({ seriesId: randomUUID() }))).toBe(
       Code.NotFound,
     )
@@ -403,12 +409,16 @@ describe('empty library and hidden unmatched or zero-file titles', () => {
       Code.InvalidArgument,
     )
 
+    // The series page counts and lists every episode, the missing one not available.
     const detail = await client.getSeries({ seriesId: partialSeries.id })
-    expect(detail.series?.totalEpisodeCount).toBe(1)
-    expect(detail.series?.watchedEpisodeCount).toBe(0)
+    expect(detail.series?.totalEpisodeCount).toBe(2)
+    expect(detail.series?.watchedEpisodeCount).toBe(1)
     expect(detail.series?.seasons).toHaveLength(1)
-    expect(detail.series?.seasons[0]?.episodes.map((e) => e.id)).toEqual([
-      playableEp.id,
+    expect(
+      detail.series?.seasons[0]?.episodes.map((e) => [e.id, e.available]),
+    ).toEqual([
+      [playableEp.id, true],
+      [missingEp.id, false],
     ])
   })
 })
@@ -531,8 +541,8 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
     })
     await attachFile({ episodeId: onlyEp.id, addedAt: t(1) })
 
-    // Alice: in-progress on Movie 1 at T=100, finished S1E2 of Andor at T=200 (queues S2E1,
-    // skipping unavailable S1E3), finished Movie 2 at T=250 (excluded), finished Mini Series at T=300 (excluded).
+    // Alice: in-progress on Movie 1 at T=100, finished S1E2 of Andor at T=200 (queues S1E3,
+    // not available since it has no file), finished Movie 2 at T=250 (excluded), finished Mini Series at T=300 (excluded).
     await setProgress({
       userId: alice.id,
       movieId: movies[0]!.id,
@@ -621,16 +631,19 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
       ),
     ).toEqual(['Andor', 'Movie 5', 'Movie 4', 'Movie 3', 'Movie 2'])
 
-    // Alice's Continue Watching: S2E1 queued from finished S1E2 (t200), then Movie 1 (t100).
+    // Alice's Continue Watching: S1E3 queued from finished S1E2 (t200) without skipping its
+    // missing file, then Movie 1 (t100).
     expect(aliceHome.continueWatching).toHaveLength(2)
     const firstCw = aliceHome.continueWatching[0]!
     expect(firstCw.item.case).toBe('episode')
     if (firstCw.item.case === 'episode') {
       expect(firstCw.item.value.seriesId).toBe(show.id)
       expect(firstCw.item.value.seriesTitle).toBe('Andor')
-      expect(firstCw.item.value.episode?.id).toBe(s2e1.id)
-      expect(firstCw.item.value.episode?.id).not.toBe(s1e3Missing.id)
+      expect(firstCw.item.value.episode?.id).toBe(s1e3Missing.id)
+      expect(firstCw.item.value.episode?.id).not.toBe(s2e1.id)
       expect(firstCw.item.value.episode?.progress).toBeUndefined()
+      expect(firstCw.item.value.episode?.addedAt).toBeUndefined()
+      expect(firstCw.item.value.episode?.available).toBe(false)
     }
     expect(firstCw.progress).toBeUndefined()
 
@@ -638,6 +651,7 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
     expect(secondCw.item.case).toBe('movie')
     if (secondCw.item.case === 'movie') {
       expect(secondCw.item.value.id).toBe(movies[0]!.id)
+      expect(secondCw.item.value.available).toBe(true)
     }
     expect(secondCw.progress?.positionMs).toBe(90_000n)
 

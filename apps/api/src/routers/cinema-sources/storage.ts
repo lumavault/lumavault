@@ -1,0 +1,67 @@
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { getDownloadJobInFlightBytes } from '#/data/cinema/download-job/get-download-job-in-flight-bytes.js'
+import { getEvictionPage } from '#/data/cinema/eviction/get-eviction-page.js'
+import { requireSuperAdmin } from '#/guards.js'
+import { paged } from '#/lib/paging.js'
+import {
+  parseInput,
+  parseNonNegativeBigint,
+  uuidSchema,
+} from '#/lib/validation.js'
+import type { ApiModule } from '#/server/modules.js'
+import {
+  getCinemaLibraryStorage,
+  setCinemaLibraryCap,
+} from '#/services/quotas/index.js'
+
+import { evictionToWire, libraryStorageToWire } from './convert.js'
+
+export const module: ApiModule = {
+  name: 'cinema-sources-storage',
+  // Downloads with no stored file yet count toward the shared library cap.
+  appData: {
+    app: 'cinema',
+    sharedLibraryInFlightBytes: getDownloadJobInFlightBytes,
+  },
+  rpc(router, ctx) {
+    router.rpc(
+      CinemaSourcesService.method.getLibraryStorage,
+      async (_req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const storage = await getCinemaLibraryStorage(ctx)
+        return { storage: libraryStorageToWire(storage) }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.setLibraryStorageCap,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const capBytes =
+          req.capBytes === undefined
+            ? null
+            : parseNonNegativeBigint(req.capBytes, 'cap_bytes')
+        const storage = await setCinemaLibraryCap(ctx, capBytes)
+        return { storage: libraryStorageToWire(storage) }
+      },
+    )
+
+    router.rpc(CinemaSourcesService.method.listEvictions, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const { rows, nextPageToken } = await paged(
+        req,
+        (after, limit) => {
+          if (after) {
+            parseInput(uuidSchema, after.id, 'page_token is not valid')
+          }
+          return getEvictionPage(ctx.db, { after, limit })
+        },
+        (item) => ({
+          createdAt: item.eviction.evictedAt,
+          id: item.eviction.id,
+        }),
+      )
+      return { evictions: rows.map(evictionToWire), nextPageToken }
+    })
+  },
+}

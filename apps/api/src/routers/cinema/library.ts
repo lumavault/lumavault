@@ -13,7 +13,6 @@ import {
 import type { NewAudioTrack } from '#/data/cinema/audio/types.js'
 import { replaceAudioTracks } from '#/data/cinema/audio/update-audio-tracks.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
-import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import {
   getMediaFileByHlsVideoObjectId,
   getMediaFileById,
@@ -26,10 +25,7 @@ import {
   updateMediaFileHlsVideo,
   updateMediaFileObjectId,
 } from '#/data/cinema/media-file/update-media-file.js'
-import {
-  getSubtitleTrackByObjectId,
-  listSubtitleObjectIdsByMediaFileId,
-} from '#/data/cinema/subtitle/get-subtitle.js'
+import { getSubtitleTrackByObjectId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { getActiveObjectClaim } from '#/data/iam/object-claim/get-object-claim.js'
 import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-reservation.js'
 import { isUniqueViolation } from '#/db/errors.js'
@@ -48,11 +44,8 @@ import {
   uuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
-import {
-  finishUpload,
-  releaseObject,
-  type FinishedUpload,
-} from '#/services/quotas/index.js'
+import { removeMediaFile } from '#/services/cinema-library/index.js'
+import { finishUpload, type FinishedUpload } from '#/services/quotas/index.js'
 
 import {
   audioTrackToWire,
@@ -76,13 +69,6 @@ const audioObjectIdSchema = requiredObjectIdSchema('audio_tracks.object_id')
 const mediaFileIdSchema = requiredUuidSchema('media_file_id')
 const streamIndexSchema = nonNegativeIntSchema('stream_index')
 const channelsSchema = positiveIntSchema('channels')
-
-async function releaseObjects(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
-  objectIds: readonly string[],
-): Promise<void> {
-  await Promise.all(objectIds.map((id) => releaseObject(ctx, id)))
-}
 
 async function finishSharedCinemaReservation(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
@@ -884,64 +870,7 @@ export const module: ApiModule = {
       await requireSuperAdmin(call, ctx)
       const mediaFileId = parseInput(mediaFileIdSchema, req.mediaFileId)
 
-      const existing = await getMediaFileById(ctx.db, mediaFileId)
-      if (!existing) {
-        return {}
-      }
-
-      const initialSubtitles = await listSubtitleObjectIdsByMediaFileId(
-        ctx.db,
-        mediaFileId,
-      )
-      const released = new Set<string>()
-      // Release objects before deleting the row so a failed Gateway delete stays retryable.
-      for (const subtitleObjectId of initialSubtitles) {
-        await releaseObject(ctx, subtitleObjectId)
-        released.add(subtitleObjectId)
-      }
-      const audioObjectIds = await listAudioTrackObjectIdsByMediaFileIds(
-        ctx.db,
-        [mediaFileId],
-      )
-      const initialMediaObjects = [
-        existing.file.objectId,
-        ...(existing.file.hlsVideoObjectId
-          ? [existing.file.hlsVideoObjectId]
-          : []),
-        ...audioObjectIds,
-      ]
-      await releaseObjects(ctx, initialMediaObjects)
-      for (const id of initialMediaObjects) {
-        released.add(id)
-      }
-
-      // Lock the media file row while deleting so any subtitle or HLS video added concurrently is caught.
-      const lateObjects = await ctx.db.transaction(async (tx) => {
-        const locked = await lockMediaFileById(tx, mediaFileId)
-        if (!locked) {
-          return []
-        }
-        const remainingSubtitles = await listSubtitleObjectIdsByMediaFileId(
-          tx,
-          mediaFileId,
-        )
-        // A concurrent update may have swapped objects since they were released above.
-        const remainingAudio = await listAudioTrackObjectIdsByMediaFileIds(tx, [
-          mediaFileId,
-        ])
-        const extra = [
-          ...remainingSubtitles,
-          locked.objectId,
-          ...(locked.hlsVideoObjectId ? [locked.hlsVideoObjectId] : []),
-          ...remainingAudio,
-        ]
-        await deleteMediaFile(tx, mediaFileId)
-        return extra.filter((id) => !released.has(id))
-      })
-
-      if (lateObjects.length > 0) {
-        await releaseObjectsBestEffort(ctx, lateObjects)
-      }
+      await removeMediaFile(ctx, mediaFileId)
       return {}
     })
   },

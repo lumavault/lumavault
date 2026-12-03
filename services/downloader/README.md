@@ -1,0 +1,53 @@
+# Cinema downloader
+
+The downloader claims Cinema download jobs from the API, fetches each file over HTTPS or BitTorrent, converts it with ffmpeg, and stores it on the Storage Gateway.
+
+All of its traffic goes through the Surfshark VPN. It runs inside the network of a [gluetun](https://github.com/qdm12/gluetun) container, so the WireGuard tunnel is its only way out. Only the API and Gateway on your host bypass the tunnel. If the tunnel drops, gluetun's firewall (the kill switch) blocks everything else, and the downloader stops claiming jobs until the tunnel is back.
+
+`make dev` starts the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: `make dev` refuses to start until the VPN settings below are in `.env`.
+
+## How the VPN is enforced
+
+- The downloader shares gluetun's network, so it has no route of its own.
+- gluetun allows one destination outside the tunnel: the host IP running the API and Gateway.
+- On startup the downloader asks gluetun's control server whether the tunnel is running and for its public IP. It exits if the tunnel is not up, if there is no public IP yet, or if the public IP is your home IP. It waits up to 2 minutes for the tunnel first.
+- Before every job claim it checks again, and claims nothing while the check fails.
+- Surfshark has no port forwarding, so no peer can connect in. The downloader also never uploads to peers.
+
+## Setup
+
+1. Get a WireGuard key from Surfshark:
+   1. Log in to Surfshark and open VPN, then Manual setup, then Desktop or mobile, then WireGuard.
+   2. Choose "I don't have a key pair", name it, and generate a new key pair.
+   3. Copy the private key.
+   4. Pick any location and download its config file. Copy the IPv4 address from its `Address` line, such as `10.14.0.2/16`. It is the same for every Surfshark server.
+2. Copy `.env.example` to `.env` at the repo root and fill in:
+   - `SURFSHARK_WIREGUARD_PRIVATE_KEY` and `SURFSHARK_WIREGUARD_ADDRESSES` from step 1.
+   - `SURFSHARK_SERVER_COUNTRIES`, such as `Netherlands`. Empty picks any server.
+   - `LUMAVAULT_DOWNLOADER_HOME_IP`: your home public IP, from `curl https://api.ipify.org` with the VPN off.
+   - `LUMAVAULT_HOST_IP`: the host as Docker sees it. Check with `docker run --rm alpine getent hosts host.docker.internal`.
+   - `LUMAVAULT_DOWNLOADER_API_KEY`: leave it as `placeholder` for now. The key is created in the Portal, which only runs under `make dev`, so step 5 replaces it.
+3. Start everything:
+
+```bash
+make dev
+```
+
+   Downloader and VPN logs are prefixed `[downloader]`. If the tunnel does not come up, the downloader does not start and `make dev` stops.
+
+4. Check the public IP is a Surfshark address, not your home IP:
+
+```bash
+docker compose -f docker-compose.downloader.yml exec vpn wget -qO- http://127.0.0.1:8000/v1/publicip/ip
+```
+
+5. Give the downloader a real API key. Until then it logs failed claims and downloads nothing.
+   1. Open the Portal. On a fresh database, finish first-run setup to create the Super-Admin.
+   2. As the Super-Admin, create an API key at `/admin/api-keys`.
+   3. Put it in `.env` as `LUMAVAULT_DOWNLOADER_API_KEY`, then stop `make dev` with Ctrl-C and start it again.
+
+Never commit `.env`.
+
+## Running it on its own
+
+`docker compose -f docker-compose.downloader.yml up --build` starts only the VPN and the downloader, against an API and Gateway already running on the host. The binary itself refuses to start unless it can reach gluetun's control server and the tunnel is up, so running it outside this container setup does not work.

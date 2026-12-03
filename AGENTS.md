@@ -14,14 +14,22 @@ Each agent conversation works in its own git worktree, mapped to one Linear issu
 2. Run review subagents on it (for example `/ponytail-audit`). Post one `[AGENT]` comment per finding on the doc, quoting the line it refers to and the proposed change.
 3. The user reviews the draft and the findings in one pass, leaving inline comments.
 4. Address the comments: `list_comments`, reply in-thread to every thread whose latest comment does not start with `[AGENT]`, and update the doc. Repeat until the user approves.
-5. For scoping docs, create the issues (`save_issue`) only after approval. Never create issues before that, except idea issues (below).
+5. For scoping docs, create the issues (`save_issue`) only after approval. Never create issues before that, except unscoped backlog stubs (below).
 
-**Ideas and future features:** record any feature that is not ready for scoping as an idea issue, so it is not forgotten. Linear is the only place ideas live, not `docs/`, TODO comments, or chat.
+**Labels and priorities:** classify backlog work with one label from the `Type` group and a priority (`Urgent` for active blockers, `High` for missing table-stakes or security/leak gaps, `Medium` for near-term roadmap work, `Low` for nice-to-haves).
 
-- Create it in the matching project's Backlog with the `idea` label. Check `list_issues` first to avoid duplicates.
+- `Feature`: new user-facing or admin capability.
+- `Improvement`: UX polish, performance, or SDK parity on an existing feature.
+- `Cleanup`: code refactoring, tech debt, or removing hardcoded plumbing.
+- `Hardening`: security, abuse or leak prevention, observability, or CI/test contract safety.
+- `Bug`: broken behavior or regression.
+
+**Unscoped backlog stubs:** record any future work that is not ready for scoping in Linear so it is not forgotten, never in `docs/`, TODO comments, or chat.
+
+- Create it in the matching project's Backlog with its `Type` label, the `needs-scoping` label, and a priority. Check `list_issues` first to avoid duplicates. Do not use the retired `idea` label.
 - A title and one or two sentences are enough. Skip the issue template.
-- When a milestone finishes, review that project's idea issues with the user: promote, keep, or cancel each one.
-- To promote an idea, write a scoping doc for it. After approval, turn the idea issue into the real issue (drop the label, fill in the template) or close it as a duplicate of the new issues.
+- When a milestone finishes, review that project's `needs-scoping` issues with the user: promote, reprioritize, keep, or cancel each one.
+- To promote a stub, write a scoping doc for it. After approval, turn it into a scoped issue (drop `needs-scoping`, keep its `Type` label, fill in the template) or close it as a duplicate of the new issues.
 
 **Comment prefix:** every comment or reply an agent posts in Linear starts with `[AGENT] `. User comments have no prefix.
 
@@ -39,7 +47,7 @@ Each agent conversation works in its own git worktree, mapped to one Linear issu
 | **`6. LumaVault Arcade`**                                    | `P-LUM-5` | `proto/lumavault/arcade/v1/arcade.proto`, `apps/api/src/db/schemas/arcade.ts`, `apps/api/migrations/arcade/`, `apps/api/src/routers/arcade.ts`, their mirrored tests in `apps/api/test/`, `apps/arcade/`                                                                                                                                                                                                                                                                                           |
 | **`7. Distributed Systems Upgrades (Paxos & Chunkservers)`** | `P-LUM-6` | `proto/lumavault/v1/paxos.proto`, `proto/lumavault/v1/chunk.proto`, `core/internal/consensus/`, `core/internal/chunkserver/`                                                                                                                                                                                                                                                                                                                                        |
 | **`8. Forkable E2E Flow Harness`**                           | `P-LUM-8` | `tools/lumaflow/`, `e2e/`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| **`9. LumaVault Cinema Sources`**                            | `P-LUM-9` | `proto/lumavault/cinema/v1/sources.proto`, `apps/api/src/db/schemas/cinema/`, the Cinema Sources migrations in `apps/api/migrations/cinema/`, `apps/api/src/routers/cinema-sources/`, `apps/api/src/data/cinema/source/`, `apps/api/src/data/cinema/request/`, `apps/api/src/data/cinema/download-job/`, `apps/api/src/workers/cinema-sources-*/`, `apps/api/src/lib/addons/`, their mirrored tests in `apps/api/test/`, `apps/cinema/web/src/components/sources/`, the Cinema Discovery route, their mirrored tests in `apps/cinema/web/test/`, `apps/portal/src/components/admin/cinema/sources/`, its mirrored tests in `apps/portal/test/` |
+| **`9. LumaVault Cinema Sources`**                            | `P-LUM-9` | `proto/lumavault/cinema/v1/sources.proto`, `apps/api/src/db/schemas/cinema/`, the Cinema Sources migrations in `apps/api/migrations/cinema/`, `apps/api/src/routers/cinema-sources/`, `apps/api/src/data/cinema/source/`, `apps/api/src/data/cinema/request/`, `apps/api/src/data/cinema/download-job/`, `apps/api/src/data/cinema/eviction/`, `apps/api/src/data/cinema/playback-event/`, `apps/api/src/services/cinema-library/`, `apps/api/src/workers/cinema-sources-*/`, `apps/api/src/lib/addons/`, their mirrored tests in `apps/api/test/`, `apps/cinema/web/src/components/sources/`, the Cinema Discovery route, their mirrored tests in `apps/cinema/web/test/`, `apps/portal/src/components/admin/cinema/sources/`, its mirrored tests in `apps/portal/test/` |
 | **`10. LumaVault Downloader`**                               | `P-LUM-9` | `services/downloader/` (Go module in `go.work`, outside the pure Storage Core), `buf.gen.go.downloader.yaml` |
 
 ## 2. Core Architectural Invariants
@@ -147,7 +155,7 @@ Better:
 
 Linear's GitHub integration handles issue status and PR links automatically when the branch name matches the issue's `gitBranchName`: the PR is linked, the issue moves to In Progress / In Review, and to Done on merge. Do not update status or attach PR links by hand.
 
-1. **Branch first.** Before editing repo files, get the issue's `gitBranchName` (`get_issue`; ask the user which `LUM-XX` if unclear) and run `git fetch origin && git checkout -B <gitBranchName> origin/main`. Work with no issue (tooling, docs, CI) uses `chore/<slug>`, `docs/<slug>`, or `ci/<slug>` instead. `.githooks/` rejects any other branch name and any commit or push to `main` (enable with `git config core.hooksPath .githooks`).
+1. **Branch first.** Before editing repo files, get the issue's `gitBranchName` (`get_issue`; ask the user which `LUM-XX` if unclear) and run `git fetch origin && git checkout -B <gitBranchName> origin/main`. Work with no issue uses `chore/<slug>`, `docs/<slug>`, or `ci/<slug>` for tooling, docs, and CI, and `qol/<slug>` for small quality-of-life improvements to the product. `.githooks/` rejects any other branch name and any commit or push to `main` (enable with `git config core.hooksPath .githooks`).
 2. **Verify.** Run `make lint` and `make test`.
 3. **Commit.** Every commit message and PR title uses one of these forms. Add the Linear issue ID in parentheses when there is one.
    - `feat(<feature>): <description> (<ticket>)` for new behavior, for example `feat(web-sdk): add chunk planning and hashing (LUM-21)`.

@@ -17,6 +17,7 @@ export const AUDIO_CODEC_PROBES: Record<string, string> = {
   flac: 'audio/mp4; codecs="flac"',
 }
 
+// MIME type a browser with built-in HLS support, such as Safari, reports it can play.
 export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 
 export const CONTAINER_PROBES: Record<string, string> = {
@@ -28,6 +29,9 @@ export const CONTAINER_PROBES: Record<string, string> = {
 // MediaError codes meaning the browser cannot decode the file, rather than failing to fetch it.
 export const MEDIA_ERR_DECODE = 3
 export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4
+
+// While a relay stream waits for data, how often the player asks whether it is still preparing.
+export const RELAY_WAIT_CHECK_INTERVAL_MS = 5_000
 
 // Controls fade out after this long without pointer movement while playing.
 export const CONTROLS_HIDE_DELAY_MS = 3_000
@@ -45,6 +49,9 @@ export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)'
 
 // Browser-local storage key for the viewer's subtitle language and toggle state.
 export const SUBTITLE_PREF_STORAGE_KEY = 'lumavault.cinema.subtitles'
+
+// Base language whose tracks the subtitle picker lists before Show more.
+export const SUBTITLE_SHORT_LIST_LANGUAGE = 'en'
 
 // LocalStorage key for persisting the user's preferred audio language subtag.
 export const AUDIO_LANGUAGE_STORAGE_KEY = 'lumavault:cinema:audio-language'

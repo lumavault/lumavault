@@ -2,8 +2,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createLibrary, type LibraryDeps } from '#/library.js'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  createLibrary,
+  createLibraryFromConfig,
+  type LibraryDeps,
+} from '#/library.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let dir: string
 let mp4: string
@@ -15,6 +19,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllGlobals()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -217,13 +222,33 @@ describe('createLibrary', () => {
     expect(calls.at(-1)).toBe('cancelUpload res-1')
   })
 
-  it('accepts only a Super-Admin token', async () => {
+  it('accepts only a Super-Admin API key', async () => {
     expect(await createLibrary(fakeDeps().deps).checkSuperAdmin()).toBe(
       'admin@example.com',
     )
     await expect(
       createLibrary(fakeDeps({ superAdmin: false }).deps).checkSuperAdmin(),
     ).rejects.toThrow('not a Super-Admin')
+  })
+
+  it('signs API calls with the API key in x-api-key', async () => {
+    const seen: Headers[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      seen.push(new Headers(init.headers))
+      return Response.json({
+        user: { email: 'admin@example.com', isSuperAdmin: true },
+      })
+    })
+    const library = createLibraryFromConfig({
+      apiUrl: 'http://api.test',
+      gatewayUrl: 'http://gateway.test',
+      apiKey: 'lvk_abc_secret',
+    })
+
+    expect(await library.checkSuperAdmin()).toBe('admin@example.com')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.get('x-api-key')).toBe('lvk_abc_secret')
+    expect(seen[0]?.has('authorization')).toBe(false)
   })
 
   it('uploads a WebVTT subtitle with explicit text/vtt MIME type and cancels on failure', async () => {

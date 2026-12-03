@@ -2,16 +2,16 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   getContinueWatchingEpisodes,
-  getPlayableEpisodesBySeriesId,
+  getLibraryEpisodesBySeriesId,
 } from '#/data/cinema/episode/get-episode.js'
 import {
   getContinueWatchingMovies,
-  getPlayableMovieById,
+  getLibraryMovieById,
   getPlayableMoviesPage,
   getRecentlyAddedMovies,
 } from '#/data/cinema/movie/get-movie.js'
 import {
-  getPlayableSeriesById,
+  getLibrarySeriesById,
   getPlayableSeriesPage,
   getRecentlyAddedSeries,
 } from '#/data/cinema/series/get-series.js'
@@ -154,7 +154,7 @@ export const module: ApiModule = {
     router.rpc(CinemaService.method.getMovie, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const movieId = parseInput(movieIdSchema, req.movieId)
-      const movie = await getPlayableMovieById(ctx.db, movieId, viewer.userId)
+      const movie = await getLibraryMovieById(ctx.db, movieId, viewer.userId)
       if (!movie) {
         throw new ConnectError('movie not found', Code.NotFound)
       }
@@ -164,15 +164,11 @@ export const module: ApiModule = {
     router.rpc(CinemaService.method.getSeries, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const seriesId = parseInput(seriesIdSchema, req.seriesId)
-      const series = await getPlayableSeriesById(
-        ctx.db,
-        seriesId,
-        viewer.userId,
-      )
+      const series = await getLibrarySeriesById(ctx.db, seriesId, viewer.userId)
       if (!series) {
         throw new ConnectError('series not found', Code.NotFound)
       }
-      const episodes = await getPlayableEpisodesBySeriesId(
+      const episodes = await getLibraryEpisodesBySeriesId(
         ctx.db,
         series.id,
         viewer.userId,

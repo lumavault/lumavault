@@ -11,7 +11,7 @@ const (
 	TargetMaxChunks   = 256
 )
 
-// Gateway data plane and credentials.
+// Gateway data plane and credentials. Storage Tickets go in the Authorization header.
 const (
 	ChunksPath          = "v1/chunks/"
 	AuthorizationHeader = "Authorization"
@@ -33,3 +33,135 @@ const JobDirPerm = 0o700
 
 // Path under the API URL where apps/api serves Connect RPCs.
 const RPCPrefix = "/api/rpc"
+
+// Header that carries the API key on every API call.
+const APIKeyHeader = "x-api-key"
+
+// Temp disk. A job reserves this many times its source size, since the source and its
+// converted copy sit on disk together until conversion ends.
+const ConversionSpaceFactor = 2
+
+// Names inside a job's temp folder. The source goes in its own subfolder so its name never
+// clashes with the converted file.
+const (
+	SourceDirName = "source"
+	// Holds one folder per open torrent, shared by every job using it. Job folders are named
+	// by job ID, a UUID, so they never clash with it.
+	TorrentsDirName = "torrents"
+	// Used when a link's path gives no usable file name.
+	DefaultSourceName = "video"
+	ConvertedExt      = ".mp4"
+)
+
+// HTTPS fetching.
+const (
+	// Redirects followed before a link is given up on, the same limit as net/http.
+	MaxRedirects        = 10
+	DialTimeout         = 30 * time.Second
+	TLSHandshakeTimeout = 30 * time.Second
+	ResponseTimeout     = 60 * time.Second
+	// A download that receives no bytes for this long fails, so a stalled server cannot hold
+	// a job forever while its lease keeps renewing.
+	StallTimeout = 2 * time.Minute
+	HTTPSScheme  = "https"
+)
+
+// Address ranges no link may reach unless the allow-list names them, the same as the API's
+// add-on client in apps/api/src/lib/addons/constants.ts.
+var BlockedIPv4Subnets = []string{
+	"0.0.0.0/8",
+	"10.0.0.0/8",
+	"100.64.0.0/10",
+	"127.0.0.0/8",
+	"169.254.0.0/16",
+	"172.16.0.0/12",
+	"192.0.0.0/24",
+	"192.0.2.0/24",
+	"192.168.0.0/16",
+	"198.18.0.0/15",
+	"198.51.100.0/24",
+	"203.0.113.0/24",
+	"224.0.0.0/4",
+	"240.0.0.0/4",
+}
+
+// IPv6 is allowed only inside global unicast space, which leaves out unspecified, loopback,
+// unique-local, link-local, multicast, and IPv4-mapped forms.
+const GlobalIPv6Subnet = "2000::/3"
+
+// Carve-outs inside global unicast: IETF protocol space, documentation, 6to4, and the newer
+// documentation block.
+var BlockedGlobalIPv6Subnets = []string{
+	"2001::/23",
+	"2001:db8::/32",
+	"2002::/16",
+	"3fff::/20",
+}
+
+// Conversion rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+var (
+	// Video codecs current browsers play from MP4 without re-encoding.
+	BrowserVideoCodecs = []string{"h264", "hevc", "av1"}
+	// 10-bit H.264 decodes in almost no browser, so only these pixel formats are copied as-is.
+	BrowserH264PixelFormats = []string{"yuv420p", "yuvj420p"}
+	BrowserAudioCodecs      = []string{"aac", "mp3"}
+)
+
+// Settings for streams that must be re-encoded.
+const (
+	H264Preset         = "veryfast"
+	H264CRF            = "20"
+	AACStereoBitrate   = "192k"
+	AACSurroundBitrate = "384k"
+	AACMaxChannels     = 6
+	// Channels assumed when ffprobe does not report them.
+	DefaultAudioChannels = 2
+	// Keep this much of ffmpeg's error output to explain a failed conversion.
+	FFmpegStderrTailBytes = 2000
+	FFmpegBinary          = "ffmpeg"
+	FFprobeBinary         = "ffprobe"
+	// How long ffmpeg gets to exit after its job is cancelled before it is killed outright.
+	FFmpegWaitDelay = 5 * time.Second
+)
+
+// VPN check. The downloader shares gluetun's network, so gluetun's control server is on
+// loopback and answers whether the tunnel is up and which public IP traffic leaves from.
+const (
+	VPNStatusPath   = "/v1/vpn/status"
+	VPNPublicIPPath = "/v1/publicip/ip"
+	VPNStatusUp     = "running"
+	// Bounds each control server call.
+	VPNCheckTimeout = 10 * time.Second
+	// How long startup waits for the tunnel and its public IP before giving up, since gluetun
+	// looks up its public IP a moment after the tunnel connects.
+	VPNStartupWait  = 2 * time.Minute
+	VPNStartupRetry = 5 * time.Second
+)
+
+// BitTorrent fetching.
+const (
+	// A torrent that gets no metadata or no new bytes for this long fails its candidate, so the
+	// API hands back the next one. Play now jobs use PlayNowStallTimeout as well.
+	TorrentStallTimeout = 5 * time.Minute
+	// How often a running torrent download checks its progress.
+	TorrentPollInterval = time.Second
+	// Pieces that straddle the chosen file and its neighbors are written to both, so a job
+	// reserves room for this many extra pieces beyond the file itself.
+	TorrentBoundaryPieces = 2
+)
+
+// Extensions of files picked when a torrent candidate names no file, largest first.
+var VideoExtensions = []string{".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg"}
+
+// Play now jobs.
+const (
+	// How long a Play now claim fetches its raced candidates side by side before keeping the one
+	// that moved the most bytes.
+	RaceWindow = 15 * time.Second
+	// A Play now candidate that fetches no new bytes for this long fails, so the next is tried
+	// while the viewer waits.
+	PlayNowStallTimeout = 30 * time.Second
+	// Each raced candidate fetches into its own folder in the job folder, named this plus its
+	// candidate index.
+	RaceDirPrefix = "race-"
+)

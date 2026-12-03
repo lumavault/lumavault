@@ -1,10 +1,12 @@
 import * as React from 'react'
+import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
   type GetPlaybackResponse,
   type PlayableRef,
+  type PlaybackSource,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
@@ -12,7 +14,13 @@ import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
-import { Player, type ProgressReport, type RefreshedPlayback } from './player'
+import { HLS_MIME_TYPE } from './constants'
+import {
+  Player,
+  type PlayerSource,
+  type ProgressReport,
+  type RefreshedPlayback,
+} from './player'
 import type { NowPlaying } from './player-controls'
 import { PlayerMessage } from './player-message'
 
@@ -38,6 +46,15 @@ function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
   return {
     title: series.title,
     detail: `${episodeCode(episode.seasonNumber, episode.episodeNumber)} ${episode.title}`,
+  }
+}
+
+// Library sources are HLS playlists or files played with byte ranges, told apart by MIME type.
+function toPlayerSource(source: PlaybackSource): PlayerSource {
+  return {
+    url: source.url,
+    expiresAt: source.expiresAt ? timestampDate(source.expiresAt) : undefined,
+    format: source.mimeType === HLS_MIME_TYPE ? 'hls' : 'file',
   }
 }
 
@@ -93,12 +110,12 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     if (result.isError || !data || !fresh || !fresh[0]) {
       throw result.error ?? new Error('no playback source')
     }
-    return { sources: fresh, subtitles: data.subtitles }
+    return { sources: fresh.map(toPlayerSource), subtitles: data.subtitles }
   }
 
   return (
     <Player
-      initialSources={sources}
+      initialSources={sources.map(toPlayerSource)}
       initialSubtitles={playback.data.subtitles}
       initialAudioTracks={audioTracks}
       resumePositionMs={playback.data.resumePositionMs}

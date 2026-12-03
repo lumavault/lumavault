@@ -5,7 +5,7 @@ import { formatClock } from '#/lib/format'
 import { useFramePreview } from './use-frame-preview'
 
 interface SeekBarProps {
-  src: string | undefined
+  previewSrc: string | undefined
   currentTime: number
   duration: number
   bufferedEnd: number
@@ -21,7 +21,7 @@ function percent(value: number, duration: number) {
 
 // The scrubber: shows played and buffered time, previews the hovered frame, and seeks on release.
 export function SeekBar({
-  src,
+  previewSrc,
   currentTime,
   duration,
   bufferedEnd,
@@ -29,7 +29,7 @@ export function SeekBar({
 }: SeekBarProps) {
   const trackRef = React.useRef<HTMLDivElement>(null)
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
-  const { preview, hasFrame } = useFramePreview(src, canvasRef)
+  const { preview, hasFrame } = useFramePreview(previewSrc, canvasRef)
   const [hoverTime, setHoverTime] = React.useState<number | null>(null)
   const [dragTime, setDragTime] = React.useState<number | null>(null)
 
@@ -111,7 +111,7 @@ export function SeekBar({
             left: `clamp(${PREVIEW_WIDTH / 2}px, ${percent(previewTime ?? 0, duration)}, calc(100% - ${PREVIEW_WIDTH / 2}px))`,
           }}
         >
-          {src ? (
+          {previewSrc ? (
             <canvas
               ref={canvasRef}
               width={PREVIEW_WIDTH}

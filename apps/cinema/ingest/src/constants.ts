@@ -81,6 +81,9 @@ export const FFMPEG_STDERR_TAIL_CHARS = 2_000
 // Where the API mounts its Connect services.
 export const RPC_PREFIX = '/api/rpc'
 
+// Header that carries the API key on every API call.
+export const API_KEY_HEADER = 'x-api-key'
+
 export const MP4_MIME_TYPE = 'video/mp4'
 export const VTT_MIME_TYPE = 'text/vtt'
 export const AUDIO_MP4_MIME_TYPE = 'audio/mp4'

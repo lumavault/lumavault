@@ -4,7 +4,7 @@ import { z } from 'zod'
 const librarySchema = z.object({
   LUMAVAULT_API_URL: z.url(),
   LUMAVAULT_GATEWAY_URL: z.url(),
-  LUMAVAULT_INGEST_TOKEN: z.string().trim().min(1),
+  LUMAVAULT_INGEST_API_KEY: z.string().trim().min(1),
 })
 
 const schema = librarySchema.extend({
@@ -15,8 +15,8 @@ const schema = librarySchema.extend({
 export interface LibraryConfig {
   apiUrl: string
   gatewayUrl: string
-  /** Bearer session token of a Super-Admin. */
-  token: string
+  /** API key owned by a Super-Admin. */
+  apiKey: string
 }
 
 export interface IngestConfig extends LibraryConfig {
@@ -31,7 +31,7 @@ function formatConfigError(error: z.ZodError): Error {
   return new Error(`invalid config:\n  ${problems.join('\n  ')}`)
 }
 
-/** Reads API, Gateway, and token settings from the environment for library CLI commands. */
+/** Reads API, Gateway, and API key settings from the environment for library CLI commands. */
 export function loadLibraryConfig(
   env: Record<string, string | undefined>,
 ): LibraryConfig {
@@ -43,7 +43,7 @@ export function loadLibraryConfig(
   return {
     apiUrl: e.LUMAVAULT_API_URL,
     gatewayUrl: e.LUMAVAULT_GATEWAY_URL,
-    token: e.LUMAVAULT_INGEST_TOKEN,
+    apiKey: e.LUMAVAULT_INGEST_API_KEY,
   }
 }
 
@@ -66,7 +66,7 @@ export function loadConfig(
   return {
     apiUrl: e.LUMAVAULT_API_URL,
     gatewayUrl: e.LUMAVAULT_GATEWAY_URL,
-    token: e.LUMAVAULT_INGEST_TOKEN,
+    apiKey: e.LUMAVAULT_INGEST_API_KEY,
     ingestDir,
     subtitleDir,
   }

@@ -11,6 +11,7 @@ public enum CinemaTheme {
     public static let mutedForeground = Color(red: 0.620, green: 0.675, blue: 0.725)
     public static let border = Color.white.opacity(0.10)
     public static let secondarySurface = Color.white.opacity(0.14)
+    public static let unavailableArtOpacity = 0.4
 }
 
 public struct CinemaPrimaryButtonStyle: ButtonStyle {

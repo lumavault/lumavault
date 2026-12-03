@@ -307,12 +307,10 @@ describe('Player controls', () => {
       })
       expect(screen.queryByRole('button', { name: 'AirPlay' })).toBeNull()
     } finally {
-      delete (
-        HTMLMediaElement.prototype as unknown as Record<string, unknown>
-      ).webkitShowPlaybackTargetPicker
-      delete (
-        HTMLMediaElement.prototype as unknown as Record<string, unknown>
-      ).webkitCurrentPlaybackTargetIsWireless
+      delete (HTMLMediaElement.prototype as unknown as Record<string, unknown>)
+        .webkitShowPlaybackTargetPicker
+      delete (HTMLMediaElement.prototype as unknown as Record<string, unknown>)
+        .webkitCurrentPlaybackTargetIsWireless
     }
   })
 })

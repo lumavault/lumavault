@@ -16,6 +16,7 @@ import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 
 import type { LibraryConfig } from './config.js'
 import {
+  API_KEY_HEADER,
   LIST_MEDIA_FILES_PAGE_SIZE,
   MP4_MIME_TYPE,
   RPC_PREFIX,
@@ -144,7 +145,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       const { user } = await deps.iam.getViewer({}, { signal })
       if (!user?.isSuperAdmin) {
         throw new Error(
-          `${user?.email ?? 'this token'} is not a Super-Admin, so it cannot add to the shared library`,
+          `${user?.email ?? 'this API key'} is not a Super-Admin, so it cannot add to the shared library`,
         )
       }
       return user.email
@@ -371,15 +372,15 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 }
 
-/** A Library that signs every API call with the configured bearer token. */
+/** A Library that signs every API call with the configured API key. */
 export function createLibraryFromConfig(config: LibraryConfig): Library {
-  const bearer: Interceptor = (next) => (req) => {
-    req.header.set('Authorization', `Bearer ${config.token}`)
+  const apiKey: Interceptor = (next) => (req) => {
+    req.header.set(API_KEY_HEADER, config.apiKey)
     return next(req)
   }
   const transport = createConnectTransport({
     baseUrl: `${config.apiUrl.replace(/\/+$/, '')}${RPC_PREFIX}`,
-    interceptors: [bearer],
+    interceptors: [apiKey],
   })
   return createLibrary({
     iam: createClient(IamService, transport),

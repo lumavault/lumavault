@@ -68,6 +68,20 @@ service IamService {
   // Super-Admin only; available only when dev tools are enabled.
   rpc RunWorker(RunWorkerRequest) returns (RunWorkerResponse);
 
+  // Creates a long-lived API key for background tools, owned by the caller. The key is
+  // returned only here. Super-Admin only, and only from a signed-in session.
+  rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
+
+  // Lists every API key on the server, expired ones included, newest first. Never returns
+  // a key itself. Super-Admin only, and only from a signed-in session.
+  rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Deletes an API key so it stops working at once. Super-Admin only, and only from a
+  // signed-in session.
+  rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyResponse);
+
   // Invites and joining a household.
 
   // Describes an invite before it is used: who sent it and which household. Works signed
@@ -337,6 +351,52 @@ message RunWorkerResponse {
   Worker worker = 1;
   WorkerRun run = 2;
 }
+
+// ApiKeyOwner is the Super-Admin who created an API key. The key acts as them.
+message ApiKeyOwner {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+}
+
+// ApiKey describes a stored API key. The key itself is never stored, so never listed.
+message ApiKey {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  // The public part of the key, after the lvk_ prefix, so a key can be told apart.
+  string short_id = 4;
+  ApiKeyOwner owner = 5;
+  google.protobuf.Timestamp created_at = 6;
+  // Unset when the key never expires.
+  google.protobuf.Timestamp expires_at = 7;
+  // Unset when the key was never used. Updated at most every few minutes.
+  google.protobuf.Timestamp last_used_at = 8;
+}
+
+message CreateApiKeyRequest {
+  string name = 1;
+  string description = 2;
+  // Unset for a key that never expires. Must not be in the past.
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+message CreateApiKeyResponse {
+  // The full key. The only time it is returned; the server stores only its hash.
+  string key = 1;
+}
+
+message ListApiKeysRequest {}
+
+message ListApiKeysResponse {
+  repeated ApiKey api_keys = 1;
+}
+
+message RevokeApiKeyRequest {
+  string api_key_id = 1;
+}
+
+message RevokeApiKeyResponse {}
 
 // InviteRef names an invite by what its link carries.
 message InviteRef {

@@ -656,7 +656,7 @@ describe('HLS playback and audio track selection', () => {
 
     const video = await findVideo()
     expect(video.getAttribute('src')).toBeNull()
-    expect(FakeHls.instances).toHaveLength(1)
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
 
     const hls = FakeHls.instances[0]!
     act(() => {

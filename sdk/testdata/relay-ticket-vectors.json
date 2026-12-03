@@ -1,0 +1,64 @@
+{
+  "secret": "lumavault-test-relay-secret-0123456789abcdef",
+  "now": 1800000000,
+  "skewSeconds": 30,
+  "valid": [
+    {
+      "name": "relay",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE4MDAwMjE2MDAsImpvYiI6IjBiNmY2YzFlLTVmMWEtNGMzMy05ZDhlLTJhN2I0YzVkNmU3ZiIsInVzciI6InVzZXItMTIzIn0.Ca9B-HSGnNCniuzmxmTanpy7n1YqD9hAvy6VZzBt5ho",
+      "claims": {
+        "k": "rl",
+        "exp": 1800021600,
+        "job": "0b6f6c1e-5f1a-4c33-9d8e-2a7b4c5d6e7f",
+        "usr": "user-123"
+      }
+    },
+    {
+      "name": "expired within clock skew",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE3OTk5OTk5NzAsImpvYiI6IjBiNmY2YzFlLTVmMWEtNGMzMy05ZDhlLTJhN2I0YzVkNmU3ZiIsInVzciI6InVzZXItMTIzIn0.EER4q3O4r-yPooceaIT7XTWeb18g3aaANuQt1DR0-1E",
+      "claims": {
+        "k": "rl",
+        "exp": 1799999970,
+        "job": "0b6f6c1e-5f1a-4c33-9d8e-2a7b4c5d6e7f",
+        "usr": "user-123"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing signature",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE4MDAwMjE2MDAsImpvYiI6IjBiNmY2YzFlLTVmMWEtNGMzMy05ZDhlLTJhN2I0YzVkNmU3ZiIsInVzciI6InVzZXItMTIzIn0",
+      "error": "malformed"
+    },
+    {
+      "name": "signature changed",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE4MDAwMjE2MDAsImpvYiI6IjBiNmY2YzFlLTVmMWEtNGMzMy05ZDhlLTJhN2I0YzVkNmU3ZiIsInVzciI6InVzZXItMTIzIn0.Ca9B-HSGnNCniuzmxmTanpy7n1YqD9hAvy6VZzBt5hA",
+      "error": "signature"
+    },
+    {
+      "name": "signed with another secret",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE4MDAwMjE2MDAsImpvYiI6IjBiNmY2YzFlLTVmMWEtNGMzMy05ZDhlLTJhN2I0YzVkNmU3ZiIsInVzciI6InVzZXItMTIzIn0.FcNpAZLOmocymSRRV2OrVjLXyv11MBOC2sfCSoXNg4I",
+      "error": "signature"
+    },
+    {
+      "name": "expired",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE3OTk5OTk5NjksImpvYiI6IjBiNmY2YzFlLTVmMWEtNGMzMy05ZDhlLTJhN2I0YzVkNmU3ZiIsInVzciI6InVzZXItMTIzIn0.sxOUKeZFmEyHhTjPeb32KKymTJCHxklxUPn1hiOjXIE",
+      "error": "expired"
+    },
+    {
+      "name": "storage read ticket",
+      "token": "v1.eyJrIjoicmQiLCJleHAiOjE4MDAwMDAwNjAsIm9iaiI6Im9iai0xMjMifQ.xNBpHRQ1HDlVlk8tXB2NzR1QYugLNRLQzk8R-djhJoU",
+      "error": "claims"
+    },
+    {
+      "name": "missing job",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE4MDAwMDAwNjAsInVzciI6InVzZXItMTIzIn0.E8ftPbtLlj8ZeC-JNK8f9xWkqqemXhwdsdfgP-N3PT8",
+      "error": "claims"
+    },
+    {
+      "name": "missing viewer",
+      "token": "v1.eyJrIjoicmwiLCJleHAiOjE4MDAwMDAwNjAsImpvYiI6IjBiNmY2YzFlLTVmMWEtNGMzMy05ZDhlLTJhN2I0YzVkNmU3ZiJ9.fhTSsAFOrBSL-KJum1ptz7jEnYZtORAkBghV333KWfY",
+      "error": "claims"
+    }
+  ]
+}

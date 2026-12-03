@@ -1,6 +1,7 @@
 import * as React from 'react'
 import type { AudioTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import Hls, { type MediaPlaylist } from 'hls.js'
+import type Hls from 'hls.js'
+import type { MediaPlaylist } from 'hls.js'
 
 import { AUDIO_LANGUAGE_STORAGE_KEY } from './constants'
 
@@ -281,8 +282,10 @@ export function useAudioTracks({
       setActiveIndex(data.id)
     }
 
-    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, sync)
-    hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, onSwitched)
+    // hls.js is loaded lazily, so read its event names from the instance's class.
+    const { Events } = hls.constructor as typeof Hls
+    hls.on(Events.AUDIO_TRACKS_UPDATED, sync)
+    hls.on(Events.AUDIO_TRACK_SWITCHED, onSwitched)
     if (hls.audioTracks.length > 0) {
       sync()
     } else {
@@ -291,8 +294,8 @@ export function useAudioTracks({
     }
 
     return () => {
-      hls.off(Hls.Events.AUDIO_TRACKS_UPDATED, sync)
-      hls.off(Hls.Events.AUDIO_TRACK_SWITCHED, onSwitched)
+      hls.off(Events.AUDIO_TRACKS_UPDATED, sync)
+      hls.off(Events.AUDIO_TRACK_SWITCHED, onSwitched)
     }
   }, [hls, sourceKey])
 
