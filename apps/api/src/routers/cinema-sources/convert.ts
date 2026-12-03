@@ -31,9 +31,8 @@ import {
   matchTargetFromWire,
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
+import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
 import { z } from 'zod'
-
-import { RESOLUTION_HEIGHTS } from './constants.js'
 
 // A link the add-on refuses or cannot serve needs fixing; a slow or down add-on may recover.
 const ADDON_ERROR_CODES: Record<AddonErrorReason, Code> = {

@@ -1,10 +1,13 @@
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { requireSuperAdmin } from '#/guards.js'
-import { requireCinemaAccess } from '#/routers/cinema/convert.js'
+import {
+  requireCinemaAccess,
+  withCatalogErrors,
+} from '#/routers/cinema/convert.js'
 import type { ApiModule } from '#/server/modules.js'
+import { fetchSourceStreams } from '#/services/cinema-sources/index.js'
 
 import { candidateToWire, sourceTargetFromWire } from './convert.js'
-import { fetchSourceStreams } from './fan-out.js'
 
 export const module: ApiModule = {
   name: 'cinema-sources-availability',
@@ -14,7 +17,8 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireCinemaAccess(call, ctx)
         const target = sourceTargetFromWire(req.target)
-        const results = await fetchSourceStreams(ctx, target)
+        const results =
+          (await withCatalogErrors(() => fetchSourceStreams(ctx, target))) ?? []
         // Only yes or no leaves the server: no source names, stream titles, or links.
         return {
           requestable: results.some((r) => r.candidates.length > 0),
@@ -27,7 +31,8 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const target = sourceTargetFromWire(req.target)
-        const results = await fetchSourceStreams(ctx, target)
+        const results =
+          (await withCatalogErrors(() => fetchSourceStreams(ctx, target))) ?? []
         return {
           candidates: results.flatMap((r) =>
             r.candidates.map((c) => candidateToWire(r.source, c)),

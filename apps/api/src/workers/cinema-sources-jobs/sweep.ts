@@ -1,0 +1,175 @@
+import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import { getUnrankedDownloadJobs } from '#/data/cinema/download-job/get-unranked-download-job.js'
+import type {
+  DownloadJobRow,
+  DownloadTarget,
+} from '#/data/cinema/download-job/types.js'
+import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
+import {
+  markDownloadJobUnavailable,
+  setDownloadJobCandidates,
+} from '#/data/cinema/download-job/update-unranked-download-job.js'
+import type { SourceRow } from '#/data/cinema/source/types.js'
+import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
+import { rankCandidates, type AddonCandidate } from '#/lib/addons/index.js'
+import type { TmdbClient } from '#/lib/tmdb/index.js'
+import type { ModuleContext } from '#/server/modules.js'
+import {
+  fetchSourceStreams,
+  RESOLUTION_HEIGHTS,
+  tmdbClientFor,
+} from '#/services/cinema-sources/index.js'
+
+import {
+  CANDIDATE_BATCH_SIZE,
+  NO_ACCEPTABLE_CANDIDATE_REASON,
+  NO_LOOKUP_REASON,
+  STORED_CANDIDATE_COUNT,
+} from './constants.js'
+
+export interface CandidateSweepSummary {
+  /** Downloading jobs whose lease expired, put back in the queue. */
+  requeued: number
+  /** Queued jobs that got a ranked candidate list. */
+  ranked: number
+  /** Queued jobs that ended Unavailable. */
+  unavailable: number
+  /** Queued jobs left for the next pass because no source answered. */
+  waiting: number
+  /** Queued jobs left for the next pass after an error, such as a TMDB failure. */
+  failed: number
+}
+
+export interface CandidateSweepOptions {
+  batchSize?: number
+  now?: () => Date
+  shouldStop?: () => boolean
+  onError?: (err: unknown) => void
+}
+
+type JobOutcome = 'ranked' | 'unavailable' | 'waiting' | 'unchanged'
+
+/** Runs one pass: requeue expired leases, then rank a batch of queued jobs. */
+export async function chooseCandidatesForQueuedJobs(
+  ctx: ModuleContext,
+  options: CandidateSweepOptions = {},
+): Promise<CandidateSweepSummary> {
+  const now = options.now ?? (() => new Date())
+  const summary: CandidateSweepSummary = {
+    requeued: 0,
+    ranked: 0,
+    unavailable: 0,
+    waiting: 0,
+    failed: 0,
+  }
+
+  const requeued = await requeueExpiredDownloadJobs(ctx.db, now())
+  summary.requeued = requeued.length
+
+  const jobs = await getUnrankedDownloadJobs(
+    ctx.db,
+    options.batchSize ?? CANDIDATE_BATCH_SIZE,
+  )
+  for (const job of jobs) {
+    if (options.shouldStop?.()) {
+      break
+    }
+    try {
+      const outcome = await chooseForJob(ctx, job)
+      if (outcome !== 'unchanged') {
+        summary[outcome] += 1
+      }
+    } catch (err) {
+      options.onError?.(err)
+      summary.failed += 1
+    }
+  }
+  return summary
+}
+
+async function chooseForJob(
+  ctx: ModuleContext,
+  job: DownloadJobRow,
+): Promise<JobOutcome> {
+  const target = downloadJobTarget(job)
+  const results = await fetchSourceStreams(ctx, target)
+  if (results === null) {
+    return endUnavailable(ctx, job, NO_LOOKUP_REASON)
+  }
+  // With no source enabled, or every source down, try again on the next pass.
+  const answered = results.filter((r) => r.error === null)
+  if (answered.length === 0) {
+    return 'waiting'
+  }
+
+  const sourceOf = new Map<AddonCandidate, SourceRow>()
+  for (const r of answered) {
+    for (const candidate of r.candidates) {
+      sourceOf.set(candidate, r.source)
+    }
+  }
+  if (sourceOf.size === 0) {
+    return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
+  }
+
+  const originalLanguage = await originalLanguageOf(tmdbClientFor(ctx), target)
+  // Track B only queues When ready jobs, which ignore the ASAP floor's year and runtime.
+  const ranked = rankCandidates([...sourceOf.keys()], {
+    mode: 'when_ready',
+    originalLanguage,
+    releaseYear: null,
+    runtimeMinutes: null,
+  }).slice(0, STORED_CANDIDATE_COUNT)
+  if (ranked.length === 0) {
+    return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
+  }
+
+  const stored = ranked.map((c) => toStoredCandidate(sourceOf.get(c)!, c))
+  const row = await setDownloadJobCandidates(ctx.db, job.id, stored)
+  return row ? 'ranked' : 'unchanged'
+}
+
+async function endUnavailable(
+  ctx: ModuleContext,
+  job: DownloadJobRow,
+  reason: string,
+): Promise<JobOutcome> {
+  const row = await markDownloadJobUnavailable(ctx.db, job.id, reason)
+  return row ? 'unavailable' : 'unchanged'
+}
+
+function originalLanguageOf(
+  tmdb: TmdbClient,
+  target: DownloadTarget,
+): Promise<string | null> {
+  return target.kind === 'movie'
+    ? tmdb.getMovieOriginalLanguage(target.tmdbMovieId)
+    : tmdb.getSeriesOriginalLanguage(target.tmdbSeriesId)
+}
+
+function toStoredCandidate(
+  source: SourceRow,
+  candidate: AddonCandidate,
+): StoredCandidate {
+  const base = {
+    sourceId: source.id,
+    sourceName: source.name,
+    streamTitle: candidate.label,
+    resolutionHeight: candidate.resolution
+      ? RESOLUTION_HEIGHTS[candidate.resolution]
+      : undefined,
+    sizeBytes: candidate.sizeBytes ?? undefined,
+    seeders: candidate.seeders ?? undefined,
+  }
+  const link = candidate.source
+  if (link.kind === 'url') {
+    return { ...base, transport: 'https', httpsUrl: link.url }
+  }
+  return {
+    ...base,
+    transport: 'bittorrent',
+    infoHash: link.infoHash,
+    fileIndex: link.fileIndex ?? undefined,
+    trackers: link.trackers,
+  }
+}

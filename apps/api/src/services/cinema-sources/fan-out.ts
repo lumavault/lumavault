@@ -1,5 +1,6 @@
-// Asks every enabled source add-on for streams of one title. Shared by CheckRequestable and
-// ListCandidates; it registers no RPCs itself.
+// Asks every enabled source add-on for streams of one title. Shared by the availability RPCs
+// and the candidate worker.
+import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import { listEnabledSources } from '#/data/cinema/source/get-source.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import { recordSourceCheck } from '#/data/cinema/source/update-source.js'
@@ -8,32 +9,37 @@ import {
   type AddonCandidate,
   type AddonStreamTarget,
 } from '#/lib/addons/index.js'
-import { createTmdbClient } from '#/lib/tmdb/index.js'
-import {
-  withCatalogErrors,
-  type CatalogMatchTarget,
-} from '#/routers/cinema/convert.js'
+import { createTmdbClient, type TmdbClient } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { SOURCE_CHECK_TIMEOUT_MS } from './constants.js'
 
-/** What one enabled source offered. Empty when it failed or timed out. */
+/** What one enabled source offered. Empty when it failed or timed out, with error set. */
 export interface SourceStreams {
   source: SourceRow
   candidates: AddonCandidate[]
+  error: string | null
+}
+
+/** The context's TMDB client, or one built from config when tests did not inject one. */
+export function tmdbClientFor(
+  ctx: Pick<ModuleContext, 'tmdb' | 'config'>,
+): TmdbClient {
+  return ctx.tmdb ?? createTmdbClient({ apiKey: ctx.config.tmdbApiKey })
 }
 
 /**
  * Asks every enabled source in parallel and records each one's health. A slow or broken
- * source counts as offering nothing. A title without an IMDb ID or a TMDB entry asks no source.
+ * source counts as offering nothing. Returns null for a title without an IMDb ID or a TMDB
+ * entry, since add-ons cannot look it up. TMDB failures are thrown as TmdbError.
  */
 export async function fetchSourceStreams(
   ctx: ModuleContext,
-  target: CatalogMatchTarget,
-): Promise<SourceStreams[]> {
-  const streamTarget = await toStreamTarget(ctx, target)
+  target: DownloadTarget,
+): Promise<SourceStreams[] | null> {
+  const streamTarget = await toStreamTarget(tmdbClientFor(ctx), target)
   if (!streamTarget) {
-    return []
+    return null
   }
   const sources = await listEnabledSources(ctx.db)
   return Promise.all(
@@ -43,27 +49,22 @@ export async function fetchSourceStreams(
 
 // Looks up the IMDb ID add-ons need and the TMDB name used to check each stream's title.
 async function toStreamTarget(
-  ctx: ModuleContext,
-  target: CatalogMatchTarget,
+  tmdb: TmdbClient,
+  target: DownloadTarget,
 ): Promise<AddonStreamTarget | null> {
-  const tmdb = ctx.tmdb ?? createTmdbClient({ apiKey: ctx.config.tmdbApiKey })
   if (target.kind === 'movie') {
-    const [imdbId, movie] = await withCatalogErrors(() =>
-      Promise.all([
-        tmdb.getMovieImdbId(target.tmdbMovieId),
-        tmdb.getMovie(target.tmdbMovieId),
-      ]),
-    )
+    const [imdbId, movie] = await Promise.all([
+      tmdb.getMovieImdbId(target.tmdbMovieId),
+      tmdb.getMovie(target.tmdbMovieId),
+    ])
     return imdbId && movie
       ? { kind: 'movie', imdbId, title: movie.title }
       : null
   }
-  const [imdbId, series] = await withCatalogErrors(() =>
-    Promise.all([
-      tmdb.getSeriesImdbId(target.tmdbSeriesId),
-      tmdb.getSeries(target.tmdbSeriesId),
-    ]),
-  )
+  const [imdbId, series] = await Promise.all([
+    tmdb.getSeriesImdbId(target.tmdbSeriesId),
+    tmdb.getSeries(target.tmdbSeriesId),
+  ])
   return imdbId && series
     ? {
         kind: 'series',
@@ -91,7 +92,7 @@ async function askSource(
     error = err instanceof Error ? err.message : String(err)
   }
   await recordSourceCheck(ctx.db, source.id, { checkedAt: new Date(), error })
-  return { source, candidates }
+  return { source, candidates, error }
 }
 
 // Caps the whole call, retries included, so one stuck source cannot hold up the reply.
