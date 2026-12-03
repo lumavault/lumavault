@@ -1,4 +1,4 @@
-import CinemaCore
+@testable import CinemaCore
 import Connect
 import Foundation
 import LumaVaultSDK
@@ -52,7 +52,8 @@ struct BrowseViewModelTests {
         #expect(viewModel.items.first?.route == .series(id: "s-1"))
 
         viewModel.updateSearch("sev")
-        try await Task.sleep(for: .milliseconds(80))
+        let search = try #require(viewModel.debounceTask)
+        await search.value
         #expect(viewModel.items.map(\.title) == ["Severance"])
         #expect(viewModel.hasMore == false)
         #expect(client.lastSeriesQuery() == "sev")

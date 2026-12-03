@@ -45,7 +45,8 @@ public final class CinemaBrowseViewModel {
     private let debounceDuration: Duration
     private var requestGeneration = 0
     private var hasLoadedOnce = false
-    private var debounceTask: Task<Void, Never>?
+    // Internal so tests can await the pending search instead of sleeping past the debounce.
+    private(set) var debounceTask: Task<Void, Never>?
 
     public init(
         client: any CinemaLibraryClient,
