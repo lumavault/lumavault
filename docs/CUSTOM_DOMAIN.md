@@ -11,6 +11,7 @@ each subdomain to the right service.
 | `cinema.<your domain>`  | The Cinema web app                             |
 | `api.<your domain>`     | The API on port 4000                           |
 | `storage.<your domain>` | The Storage Gateway on port 8080 (media bytes) |
+| `relay.<your domain>`   | The downloader's Play now relay on port 8081   |
 
 The Storage Gateway must be public too: browsers stream video and download files from it
 directly, using short-lived signed links that the API hands out.
@@ -57,6 +58,9 @@ Optional settings:
   which you can read at http://localhost:8025 on this machine.
 - `TMDB_API_KEY` turns on Cinema catalog lookups.
 
+`make prod` also starts the Cinema downloader behind the VPN, so it needs the VPN settings from
+[the downloader setup](../services/downloader/README.md#setup) too.
+
 ## 4. Create the tunnel, once
 
 ```bash
@@ -64,7 +68,8 @@ make prod-tunnel
 ```
 
 A browser opens: sign in to Cloudflare and pick your domain. The command then creates a tunnel
-named `lumavault` and the four subdomain records pointing at it. Running it again is harmless.
+named `lumavault` and the five subdomain records pointing at it. Running it again is harmless,
+and adds any record a newer version needs.
 
 ## 5. Run
 
