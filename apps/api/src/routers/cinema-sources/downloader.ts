@@ -21,6 +21,7 @@ import { detectMediaContainer } from '#/lib/media-container.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
 import {
   nonNegativeBigintSchema,
+  nonNegativeIntSchema,
   parseInput,
   requiredObjectIdSchema,
   requiredUuidSchema,
@@ -44,17 +45,15 @@ import {
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
 } from './constants.js'
-import {
-  downloadTaskToWire,
-  nextCandidate,
-  staleLeaseError,
-} from './convert.js'
+import { downloadTaskToWire, staleLeaseError } from './convert.js'
+import { claimedTask, recordRaceWinner } from './race.js'
 
 const leaseSchema = z.object({
   jobId: requiredUuidSchema('job_id'),
   leaseToken: requiredUuidSchema('lease_token'),
 })
 const objectIdSchema = requiredObjectIdSchema('object_id')
+const candidateIndexSchema = nonNegativeIntSchema('candidate_index')
 const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
   error: 'size_bytes must be positive',
 })
@@ -190,9 +189,9 @@ export const module: ApiModule = {
           if (!row) {
             return {}
           }
-          const candidate = nextCandidate(row)
-          if (candidate) {
-            return { task: downloadTaskToWire(row, candidate) }
+          const task = claimedTask(row)
+          if (task) {
+            return { task }
           }
           await updateLeasedDownloadJob(
             ctx.db,
@@ -200,6 +199,25 @@ export const module: ApiModule = {
             { status: 'unavailable', error: 'no candidates left to try' },
           )
         }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.reportRaceWinner,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const candidateIndex = parseInput(
+          candidateIndexSchema,
+          req.candidateIndex,
+        )
+        const row = await recordRaceWinner(
+          ctx.db,
+          lease,
+          candidateIndex,
+          leaseExpiry(),
+        )
+        return { leaseExpiresAt: timestampFromDate(row.leaseExpiresAt!) }
       },
     )
 
@@ -302,9 +320,11 @@ export const module: ApiModule = {
           if (!job) {
             throw staleLeaseError()
           }
+          // A race that failed before any winner means none of its candidates moved bytes.
+          const raceLost = job.mode === 'asap' && job.raceWinner === null
           const attempts = job.attempts + 1
           const candidate = job.candidates?.[attempts]
-          if (attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
+          if (raceLost || attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
             await updateLeasedDownloadJob(tx, lease, {
               status: 'unavailable',
               attempts,
