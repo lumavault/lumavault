@@ -52,3 +52,6 @@ export const SUBTITLE_PREF_STORAGE_KEY = 'lumavault.cinema.subtitles'
 
 // Base language whose tracks the subtitle picker lists before Show more.
 export const SUBTITLE_SHORT_LIST_LANGUAGE = 'en'
+
+// LocalStorage key for persisting the user's preferred audio language subtag.
+export const AUDIO_LANGUAGE_STORAGE_KEY = 'lumavault:cinema:audio-language'

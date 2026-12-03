@@ -35,7 +35,11 @@ const hls = vi.hoisted(() => ({
 
 vi.mock('hls.js', () => {
   class FakeHls {
-    static Events = { ERROR: 'hlsError' }
+    static Events = {
+      ERROR: 'hlsError',
+      AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
+      AUDIO_TRACK_SWITCHED: 'hlsAudioTrackSwitched',
+    }
     static isSupported() {
       return hls.supported
     }
@@ -43,6 +47,9 @@ vi.mock('hls.js', () => {
     attachMedia = vi.fn()
     destroy = vi.fn()
     errorHandlers: ErrorHandler[] = []
+    audioTracks = []
+    audioTrack = -1
+    off = vi.fn()
     constructor() {
       hls.instances.push(this)
     }
@@ -80,11 +87,12 @@ function renderRelayPlayer(
   } = {},
 ) {
   const onRefreshPlayback =
-    options.onRefreshPlayback ?? vi.fn(async () => ({ source, subtitles: [] }))
+    options.onRefreshPlayback ??
+    vi.fn(async () => ({ sources: [source], subtitles: [] }))
   const rootRoute = createRootRoute({
     component: () => (
       <Player
-        initialSource={source}
+        initialSources={[source]}
         initialSubtitles={[]}
         resumePositionMs={0n}
         onReportProgress={() => {}}
@@ -219,7 +227,7 @@ describe('Player with a relay stream', () => {
       'https://relay.example.test/v1/jobs/j1/index.m3u8?token=b',
     )
     const onRefreshPlayback = vi.fn(async () => ({
-      source: second,
+      sources: [second],
       subtitles: [],
     }))
     renderRelayPlayer(first, { onRefreshPlayback })
@@ -248,7 +256,7 @@ describe('Player with a relay stream', () => {
   it('shows the error when the new link fails too', async () => {
     browserPlaysHls(false)
     const onRefreshPlayback = vi.fn(async () => ({
-      source: relaySource('hls'),
+      sources: [relaySource('hls')],
       subtitles: [],
     }))
     renderRelayPlayer(relaySource('hls'), { onRefreshPlayback })

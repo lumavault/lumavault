@@ -13,6 +13,7 @@ import {
 import { cn } from '@lumavault/ui/lib/utils'
 import {
   AirplayIcon,
+  AudioLinesIcon,
   GaugeIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -39,6 +40,7 @@ import {
 import { PlayerBackButton } from './player-message'
 import { SeekBar } from './seek-bar'
 import { SubtitleMenu } from './subtitle-menu'
+import type { AudioTracksState, SelectableAudioTrack } from './use-audio-tracks'
 import type { MediaState } from './use-media-state'
 
 export interface NowPlaying {
@@ -144,6 +146,61 @@ function VolumeControl({
   )
 }
 
+export function AudioMenu({
+  tracks,
+  activeIndex,
+  onSelect,
+  onOpenChange,
+  side = 'top',
+  align = 'end',
+  triggerClassName,
+}: {
+  tracks: SelectableAudioTrack[]
+  activeIndex: number
+  onSelect: (index: number) => void
+  onOpenChange?: (open: boolean) => void
+  side?: 'top' | 'bottom'
+  align?: 'start' | 'end'
+  triggerClassName?: string
+}) {
+  if (tracks.length < 2) {
+    return null
+  }
+  return (
+    <DropdownMenu onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger
+        render={
+          <ControlButton
+            aria-label="Audio track"
+            className={triggerClassName}
+          />
+        }
+      >
+        <AudioLinesIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side={side} align={align} className="min-w-40">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Audio</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={String(activeIndex)}
+            onValueChange={(value) => onSelect(Number(value))}
+          >
+            {tracks.map((track) => (
+              <DropdownMenuRadioItem
+                key={track.index}
+                value={String(track.index)}
+                closeOnClick
+              >
+                {track.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 function SpeedMenu({
   video,
   rate,
@@ -211,6 +268,7 @@ interface PlayerControlsProps {
   state: MediaState
   // Stream for seek bar frame previews; none means no previews.
   previewSrc: string | undefined
+  audioTracks: AudioTracksState
   nowPlaying: NowPlaying | undefined
   visible: boolean
   onHoverChange: (hovering: boolean) => void
@@ -226,6 +284,7 @@ export function PlayerControls({
   video,
   state,
   previewSrc,
+  audioTracks,
   nowPlaying,
   visible,
   onHoverChange,
@@ -302,6 +361,12 @@ export function PlayerControls({
             tracks={subtitleTracks}
             activeTrackId={activeSubtitleTrackId}
             onSelectTrack={onSelectSubtitleTrack}
+            onOpenChange={onMenuOpenChange}
+          />
+          <AudioMenu
+            tracks={audioTracks.tracks}
+            activeIndex={audioTracks.activeIndex}
+            onSelect={audioTracks.selectTrack}
             onOpenChange={onMenuOpenChange}
           />
           <SpeedMenu

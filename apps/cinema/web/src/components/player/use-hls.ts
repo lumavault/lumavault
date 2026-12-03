@@ -1,8 +1,10 @@
 import * as React from 'react'
+import type Hls from 'hls.js'
 
 import { HLS_MIME_TYPE } from './constants'
 
-export type HlsFailure = 'unsupported' | 'failed'
+// rejected means the server refused the link, so a fresh link may fix it.
+export type HlsFailure = 'unsupported' | 'failed' | 'rejected'
 
 // Safari plays HLS itself; other browsers need hls.js.
 export function canPlayHlsNatively(): boolean {
@@ -10,11 +12,13 @@ export function canPlayHlsNatively(): boolean {
 }
 
 // Plays an HLS playlist through hls.js, loading the library only when a playlist needs it.
+// Returns the attached hls.js instance, or null while none is playing.
 export function useHls(
   video: HTMLVideoElement | null,
   url: string | undefined,
   onFailure: (failure: HlsFailure) => void,
-) {
+): Hls | null {
+  const [instance, setInstance] = React.useState<Hls | null>(null)
   const onFailureRef = React.useRef(onFailure)
   onFailureRef.current = onFailure
 
@@ -34,15 +38,22 @@ export function useHls(
           return
         }
         const hls = new Hls()
-        destroy = () => hls.destroy()
+        destroy = () => {
+          hls.destroy()
+          setInstance(null)
+        }
         // hls.js retries network errors itself and reports fatal only once it gives up.
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (data.fatal) {
-            onFailureRef.current('failed')
+            const status = data.response?.code
+            onFailureRef.current(
+              status === 401 || status === 403 ? 'rejected' : 'failed',
+            )
           }
         })
         hls.loadSource(url)
         hls.attachMedia(video)
+        setInstance(hls)
       })
       .catch(() => {
         if (!cancelled) {
@@ -54,4 +65,6 @@ export function useHls(
       destroy?.()
     }
   }, [video, url])
+
+  return instance
 }
