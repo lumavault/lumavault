@@ -1,10 +1,15 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createObjectClaim } from '#/data/iam/object-claim/create-object-claim.js'
 import { isUniqueViolation } from '#/db/errors.js'
+import type { DbOrTx } from '#/db/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { APP_NAMESPACE } from './constants.js'
-import type { StoredServerObject, StoreServerObjectInput } from './types.js'
+import type {
+  ServerObjectClaim,
+  StoredServerObject,
+  StoreServerObjectInput,
+} from './types.js'
 
 type Deps = Pick<ModuleContext, 'db' | 'gateway'>
 
@@ -40,20 +45,16 @@ export async function storeServerObject(
   })
 
   try {
-    await createObjectClaim(ctx.db, {
+    await claimServerObject(ctx.db, {
       objectId: stored.id,
-      householdId: null,
-      uploadedBy: null,
-      reservationId: null,
       app: input.app,
       bytes: stored.sizeBytes,
     })
   } catch (err) {
-    if (isUniqueViolation(err)) {
-      throw new ConnectError('object is already claimed', Code.AlreadyExists)
+    if (!(err instanceof ConnectError)) {
+      // Remove the uploaded object so a failed DB write leaves no unrecorded orphan.
+      await ctx.gateway.delete(stored.id).catch(() => {})
     }
-    // Remove the uploaded object so a failed DB write leaves no unrecorded orphan.
-    await ctx.gateway.delete(stored.id).catch(() => {})
     throw err
   }
 
@@ -63,5 +64,31 @@ export async function storeServerObject(
     sha256Digest: stored.sha256Digest,
     mimeType: stored.mimeType,
     filename: stored.filename,
+  }
+}
+
+/**
+ * Claims an object the server already stored, such as a downloaded Cinema file, with no
+ * household billed and no uploader. Takes a transaction so the claim commits with the app rows
+ * that use the object. Fails with AlreadyExists when the object is already claimed.
+ */
+export async function claimServerObject(
+  db: DbOrTx,
+  input: ServerObjectClaim,
+): Promise<void> {
+  try {
+    await createObjectClaim(db, {
+      objectId: input.objectId,
+      householdId: null,
+      uploadedBy: null,
+      reservationId: null,
+      app: input.app,
+      bytes: input.bytes,
+    })
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      throw new ConnectError('object is already claimed', Code.AlreadyExists)
+    }
+    throw err
   }
 }

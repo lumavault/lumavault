@@ -118,7 +118,10 @@ export function useMediaState(video: HTMLVideoElement | null): MediaState {
         'webkitplaybacktargetavailabilitychanged',
         onAirPlayAvailability,
       )
-      video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', update)
+      video.addEventListener(
+        'webkitcurrentplaybacktargetiswirelesschanged',
+        update,
+      )
     }
     return () => {
       for (const name of MEDIA_EVENTS) {

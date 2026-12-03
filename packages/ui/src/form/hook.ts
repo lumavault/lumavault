@@ -3,6 +3,7 @@ import { createFormHook } from '@tanstack/react-form'
 import { fieldContext, formContext } from './context'
 import {
   CheckboxField,
+  DateField,
   PasswordField,
   SelectField,
   TextareaField,
@@ -25,6 +26,7 @@ export const {
     TextareaField,
     CheckboxField,
     SelectField,
+    DateField,
   },
   formComponents: {
     SubmitButton,

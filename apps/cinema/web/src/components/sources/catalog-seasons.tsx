@@ -17,6 +17,7 @@ import {
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useQuery } from '@lumavault/ui/rpc'
 import { EpisodeArt, EpisodeRowFrame } from '#/components/series/episode-list'
+import { EpisodeRequest } from '#/components/sources/episode-request'
 import { RequestControl } from '#/components/sources/request-control'
 import {
   episodeTarget,
@@ -41,13 +42,6 @@ function CatalogEpisodeRow({
   episode: CatalogEpisodeSummary
   statuses: RequestStatuses
 }) {
-  const { request, isPending } = useRequestTitle()
-  const target = episodeTarget(
-    tmdbSeriesId,
-    seasonNumber,
-    episode.episodeNumber,
-  )
-
   return (
     <EpisodeRowFrame
       episodeNumber={episode.episodeNumber}
@@ -57,21 +51,11 @@ function CatalogEpisodeRow({
       art={<EpisodeArt title={episode.title} src={episode.stillUrl} />}
       trailing={
         <div className="shrink-0 self-center">
-          <RequestControl
-            size="sm"
-            status={statuses.statusOf(target)}
-            disabled={isPending}
-            label={`Request episode ${episode.episodeNumber}`}
-            onRequest={() =>
-              request({
-                case: 'episode',
-                value: {
-                  tmdbSeriesId,
-                  seasonNumber,
-                  episodeNumber: episode.episodeNumber,
-                },
-              })
-            }
+          <EpisodeRequest
+            tmdbSeriesId={tmdbSeriesId}
+            seasonNumber={seasonNumber}
+            episodeNumber={episode.episodeNumber}
+            statuses={statuses}
           />
         </div>
       }
@@ -115,7 +99,7 @@ function SeasonRequest({
           size="sm"
           status={RequestStatus.NOT_REQUESTED}
           disabled={isPending}
-          label={`Request ${seasonLabel(seasonNumber)}`}
+          label={seasonLabel(seasonNumber)}
           onRequest={() =>
             request({ case: 'season', value: { tmdbSeriesId, seasonNumber } })
           }

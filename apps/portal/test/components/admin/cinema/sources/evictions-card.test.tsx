@@ -1,0 +1,103 @@
+import { create, type MessageInitShape } from '@bufbuild/protobuf'
+import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  EvictionSchema,
+  ListEvictionsResponseSchema,
+  ListSourcesResponseSchema,
+  type ListEvictionsRequest,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { fireEvent, screen, within } from '@testing-library/react'
+import { formatDateTime } from '#/lib/format'
+import { renderPortal } from '#test/support/render-portal'
+import { superAdminViewer } from '#test/support/viewers'
+import { describe, expect, it } from 'vitest'
+
+const GIB = 1024n * 1024n * 1024n
+const HEAT_LAST_ACTIVITY = new Date('2026-09-14T18:30:00Z')
+
+type EvictionInit = MessageInitShape<typeof EvictionSchema>
+
+const HEAT: EvictionInit = {
+  id: 'ev-heat',
+  target: { target: { case: 'tmdbMovieId', value: 949 } },
+  displayTitle: 'Heat (1995)',
+  sizeBytes: 12n * GIB,
+  lastActivityAt: timestampFromDate(HEAT_LAST_ACTIVITY),
+  evictedAt: timestampFromDate(new Date('2026-12-01T03:00:00Z')),
+}
+
+const DUNE: EvictionInit = {
+  id: 'ev-dune',
+  displayTitle: 'Dune S01E02',
+  sizeBytes: 3n * GIB,
+  lastActivityAt: timestampFromDate(new Date('2026-08-02T09:00:00Z')),
+  evictedAt: timestampFromDate(new Date('2026-11-30T03:00:00Z')),
+}
+
+function renderEvictions(pages: Record<string, ListEvictionsResponseInit>) {
+  const calls = { list: [] as ListEvictionsRequest[] }
+  renderPortal({
+    initialPath: '/admin/cinema',
+    iamHandlers: { getViewer: () => superAdminViewer() },
+    cinemaHandlers: {
+      listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
+    },
+    sourcesHandlers: {
+      listSources: () => create(ListSourcesResponseSchema, {}),
+      listEvictions: (req) => {
+        calls.list.push(req)
+        return create(ListEvictionsResponseSchema, pages[req.pageToken] ?? {})
+      },
+    },
+  })
+  return calls
+}
+
+type ListEvictionsResponseInit = MessageInitShape<
+  typeof ListEvictionsResponseSchema
+>
+
+function evictionsCard() {
+  const card = screen
+    .getByText('Evictions', { selector: '[data-slot="card-title"]' })
+    .closest<HTMLElement>('[data-slot="card"]')
+  if (!card) throw new Error('Evictions card not found')
+  return within(card)
+}
+
+describe('Cinema evictions card', () => {
+  it('lists each eviction with its title, size, and last activity', async () => {
+    const calls = renderEvictions({ '': { evictions: [HEAT, DUNE] } })
+
+    expect(await screen.findByText('Heat (1995)')).toBeInTheDocument()
+    expect(calls.list[0]?.pageToken).toBe('')
+
+    const heat = screen.getByRole('row', { name: /^Heat/ })
+    expect(within(heat).getByText('12 GB')).toBeInTheDocument()
+    expect(
+      within(heat).getByText(formatDateTime(HEAT_LAST_ACTIVITY)),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /^Dune/ })).toBeInTheDocument()
+  })
+
+  it('says when nothing has been evicted', async () => {
+    renderEvictions({})
+
+    expect(await screen.findByText('Nothing evicted yet.')).toBeInTheDocument()
+  })
+
+  it('pages through older evictions', async () => {
+    const calls = renderEvictions({
+      '': { evictions: [HEAT], nextPageToken: 'page-2' },
+      'page-2': { evictions: [DUNE] },
+    })
+    await screen.findByText('Heat (1995)')
+
+    fireEvent.click(evictionsCard().getByRole('button', { name: 'Next' }))
+
+    expect(await screen.findByText('Dune S01E02')).toBeInTheDocument()
+    expect(calls.list.at(-1)?.pageToken).toBe('page-2')
+    expect(screen.queryByText('Heat (1995)')).not.toBeInTheDocument()
+  })
+})

@@ -100,6 +100,8 @@ jobs:
       LUMAVAULT_TICKET_SECRET: ci-only-ticket-secret-0123456789abcdef
       LUMAVAULT_SERVICE_KEY: ci-only-service-key-0123456789abcdef
       BETTER_AUTH_SECRET: ci-only-better-auth-secret-0123456789abcdef
+      LUMAVAULT_RELAY_SECRET: ci-only-relay-secret-0123456789abcdef
+      LUMAVAULT_RELAY_URL: http://localhost:8081
       LUMAVAULT_PORTAL_URL: http://localhost:3000
       LUMAVAULT_WEB_ORIGINS: http://localhost:3000
       SMTP_URL: smtp://localhost:1025

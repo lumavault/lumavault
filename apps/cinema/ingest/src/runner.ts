@@ -19,8 +19,8 @@ export interface RunnerOptions {
 }
 
 /**
- * Checks the token, then sweeps the ingest folder on an interval until the signal aborts.
- * Each pass re-checks the token, which also keeps the session from expiring while idle.
+ * Checks the API key, then sweeps the ingest folder on an interval until the signal aborts.
+ * Each pass re-checks that the key's owner is still a Super-Admin.
  * A video that fails waits failureRetryMs before it is tried again.
  */
 export async function runIngest(

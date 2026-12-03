@@ -135,11 +135,15 @@ function seriesDetails(): TmdbSeriesDetails {
   }
 }
 
-async function queue(target: DownloadTarget): Promise<DownloadJobRow> {
+async function queue(
+  target: DownloadTarget,
+  mode: DownloadJobRow['mode'] = 'when_ready',
+): Promise<DownloadJobRow> {
   const row = await createDownloadJobIfNoneActive(database.db, {
     target,
     displayTitle: 'Title',
     priority: 'high',
+    mode,
   })
   return row!
 }
@@ -252,6 +256,48 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(
       (await readJob(job.id)).candidates!.map((c) => c.streamTitle),
     ).toEqual(['english'])
+  })
+
+  it('ranks a Play now job with the watchable floor, ahead of When ready jobs', async () => {
+    streams.set(ALPHA_URL, [
+      candidate('https-link'),
+      torrent('mkv-many', 80),
+      torrent('mp4-few', 5, {
+        container: 'mp4',
+        videoCodec: 'h264',
+        audioCodec: 'aac',
+      }),
+      torrent('hevc', 90, { videoCodec: 'hevc' }),
+      // Too small for the movie's 136 minutes, so only the runtime from TMDB rules it out.
+      torrent('tiny', 99, { sizeBytes: 100_000_000 }),
+    ])
+    const whenReady = await queue({ kind: 'movie', tmdbMovieId: 604 })
+    const asap = await queue(
+      { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
+      'asap',
+    )
+
+    const summary = await chooseCandidatesForQueuedJobs(ctx, { batchSize: 1 })
+
+    expect(summary.ranked).toBe(1)
+    expect((await readJob(whenReady.id)).candidates).toBeNull()
+    expect(
+      (await readJob(asap.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['mp4-few', 'mkv-many'])
+  })
+
+  it('gives a Play now job the When ready pick when nothing is watchable', async () => {
+    streams.set(ALPHA_URL, [candidate('https-link')])
+    const job = await queue(
+      { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
+      'asap',
+    )
+
+    expect((await chooseCandidatesForQueuedJobs(ctx)).ranked).toBe(1)
+
+    const row = await readJob(job.id)
+    expect(row.mode).toBe('asap')
+    expect(row.candidates!.map((c) => c.streamTitle)).toEqual(['https-link'])
   })
 
   it('ends a job Unavailable when no candidate is acceptable', async () => {

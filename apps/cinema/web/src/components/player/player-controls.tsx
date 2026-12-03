@@ -40,10 +40,7 @@ import {
 import { PlayerBackButton } from './player-message'
 import { SeekBar } from './seek-bar'
 import { SubtitleMenu } from './subtitle-menu'
-import type {
-  AudioTracksState,
-  SelectableAudioTrack,
-} from './use-audio-tracks'
+import type { AudioTracksState, SelectableAudioTrack } from './use-audio-tracks'
 import type { MediaState } from './use-media-state'
 
 export interface NowPlaying {
@@ -173,7 +170,10 @@ export function AudioMenu({
     <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         render={
-          <ControlButton aria-label="Audio track" className={triggerClassName} />
+          <ControlButton
+            aria-label="Audio track"
+            className={triggerClassName}
+          />
         }
       >
         <AudioLinesIcon />
@@ -266,6 +266,7 @@ export function AirPlayButton({
 interface PlayerControlsProps {
   video: HTMLVideoElement
   state: MediaState
+  // Stream for seek bar frame previews; none means no previews.
   previewSrc: string | undefined
   audioTracks: AudioTracksState
   nowPlaying: NowPlaying | undefined
@@ -319,7 +320,7 @@ export function PlayerControls({
         onPointerLeave={() => onHoverChange(false)}
       >
         <SeekBar
-          src={previewSrc}
+          previewSrc={previewSrc}
           currentTime={state.currentTime}
           duration={state.duration}
           bufferedEnd={state.bufferedEnd}

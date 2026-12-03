@@ -155,8 +155,9 @@ describe('Discover page (/discover)', () => {
       'Can be requested',
     )
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled(),
     )
+    expect(screen.getByRole('button', { name: 'Play now' })).toBeEnabled()
     expect(
       screen.getByRole('link', { name: 'Back to results' }),
     ).toHaveAttribute('href', '/discover?q=dune')
@@ -173,7 +174,8 @@ describe('Discover page (/discover)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Not available to request right now',
     )
-    expect(screen.getByRole('button', { name: 'Request' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'When ready' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Play now' })).toBeDisabled()
   })
 
   it('shows a series without checking it', async () => {

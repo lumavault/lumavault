@@ -52,7 +52,11 @@ struct BrowseViewModelTests {
         #expect(viewModel.items.first?.route == .series(id: "s-1"))
 
         viewModel.updateSearch("sev")
-        try await Task.sleep(for: .milliseconds(80))
+        // Poll instead of sleeping a fixed time: slow CI runners can take well over the debounce to run the fetch.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while viewModel.items.count != 1, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(viewModel.items.map(\.title) == ["Severance"])
         #expect(viewModel.hasMore == false)
         #expect(client.lastSeriesQuery() == "sev")

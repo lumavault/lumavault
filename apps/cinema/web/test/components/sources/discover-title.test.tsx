@@ -12,6 +12,7 @@ import {
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
   ListCatalogSeasonsResponseSchema,
+  RequestMode,
   RequestStatus,
   RequestTitleResponseSchema,
   type RequestTitleRequest,
@@ -57,6 +58,8 @@ function renderRequests(initialPath: string) {
   const requests: RequestTitleRequest[] = []
   // Next episodes the server queues on its own. Viewers never see these.
   const queued = new Set<string>()
+  // Set by a test to refuse requests as the server does when the library is full.
+  const cinema = { full: false }
   const inLibrary = (result: CatalogSearchResult) => {
     const libraryId = library.get(result.tmdbId)
     return libraryId
@@ -106,6 +109,9 @@ function renderRequests(initialPath: string) {
         }),
       requestTitle: (req) => {
         requests.push(req)
+        if (cinema.full) {
+          throw new ConnectError('full', Code.ResourceExhausted)
+        }
         const target = req.target?.target
         if (target?.case === 'tmdbMovieId' && library.has(target.value)) {
           throw new ConnectError('in library', Code.AlreadyExists)
@@ -135,7 +141,7 @@ function renderRequests(initialPath: string) {
       },
     },
   })
-  return { ...rendered, statuses, library, requests, queued }
+  return { ...rendered, statuses, library, requests, queued, cinema }
 }
 
 async function openTitle(name: string) {
@@ -147,7 +153,7 @@ async function refresh() {
   await act(() => vi.advanceTimersByTimeAsync(REQUEST_STATUS_REFRESH_MS))
 }
 
-describe('Request on the Discovery title page', () => {
+describe('When ready on the Discovery title page', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
@@ -160,7 +166,7 @@ describe('Request on the Discovery title page', () => {
       renderRequests('/discover?q=dune')
     await openTitle('Dune: Part Two')
 
-    const request = await screen.findByRole('button', { name: 'Request' })
+    const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
 
@@ -171,6 +177,7 @@ describe('Request on the Discovery title page', () => {
       case: 'tmdbMovieId',
       value: MOVIE.tmdbId,
     })
+    expect(requests[0]?.mode).toBe(RequestMode.WHEN_READY)
 
     statuses.set(`movie:${MOVIE.tmdbId}`, RequestStatus.PREPARING)
     await refresh()
@@ -183,6 +190,29 @@ describe('Request on the Discovery title page', () => {
     library.set(MOVIE.tmdbId, 'm-2')
     await refresh()
     await waitFor(() => expect(history.location.pathname).toBe('/movie/m-2'))
+  })
+
+  it('says Cinema is full when a request is refused, and When ready still works later', async () => {
+    const { cinema, requests } = renderRequests('/discover?q=dune')
+    cinema.full = true
+    await openTitle('Dune: Part Two')
+
+    const request = await screen.findByRole('button', { name: 'When ready' })
+    await waitFor(() => expect(request).toBeEnabled())
+    fireEvent.click(request)
+
+    expect(
+      await screen.findByText('Cinema is full right now. Try again later.'),
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
+    expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled()
+
+    cinema.full = false
+    fireEvent.click(screen.getByRole('button', { name: 'When ready' }))
+    expect(
+      await screen.findByRole('button', { name: 'Requested' }),
+    ).toBeInTheDocument()
+    expect(requests).toHaveLength(2)
   })
 
   it('offers Request again when a movie is Unavailable', async () => {
@@ -217,9 +247,14 @@ describe('Request on the Discovery title page', () => {
       'Season 1',
     )
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Request Season 1' }),
-    )
+    // A season only waits for the library; Play now is for single titles.
+    const seasonRequest = await screen.findByRole('button', {
+      name: 'Request Season 1 when ready',
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Play Season 1 now' }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(seasonRequest)
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
       case: 'season',
@@ -237,7 +272,7 @@ describe('Request on the Discovery title page', () => {
       '0 of 4 Ready',
     )
     expect(
-      screen.queryByRole('button', { name: 'Request Season 1' }),
+      screen.queryByRole('button', { name: 'Request Season 1 when ready' }),
     ).not.toBeInTheDocument()
 
     statuses.set('episode:1:1', RequestStatus.READY)
@@ -260,12 +295,49 @@ describe('Request on the Discovery title page', () => {
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
   })
 
+  it('opens a library series on Discover so its missing episodes can be requested', async () => {
+    const { statuses, library, requests, history } = renderRequests(
+      '/discover?q=prophecy',
+    )
+    library.set(SERIES.tmdbId, 's-1')
+    statuses.set('episode:1:1', RequestStatus.READY)
+
+    const card = await screen.findByRole('link', { name: 'Dune: Prophecy' })
+    expect(card).toHaveAttribute('href', '/discover/series/90228?q=prophecy')
+    expect(within(card).getByText('In library')).toBeInTheDocument()
+    await openTitle('Dune: Prophecy')
+
+    expect(history.location.pathname).toBe('/discover/series/90228')
+    expect(
+      screen.getByRole('link', { name: 'Open in library' }),
+    ).toHaveAttribute('href', '/series/s-1')
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Request episode 2' }),
+    )
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.target?.target).toEqual({
+      case: 'episode',
+      value: expect.objectContaining({
+        tmdbSeriesId: SERIES.tmdbId,
+        seasonNumber: 1,
+        episodeNumber: 2,
+      }),
+    })
+    expect(
+      screen.getByRole('button', { name: 'Request Season 1' }),
+    ).toBeEnabled()
+  })
+
   it('shows Requested only on the episode the viewer requested', async () => {
     const { requests, queued } = renderRequests('/discover?q=prophecy')
     await openTitle('Dune: Prophecy')
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Request episode 3' }),
+      await screen.findByRole('button', {
+        name: 'Request episode 3 when ready',
+      }),
     )
 
     await waitFor(() => expect(requests).toHaveLength(1))
@@ -290,13 +362,15 @@ describe('Request on the Discovery title page', () => {
     await refresh()
     expect(screen.getAllByRole('button', { name: 'Requested' })).toHaveLength(1)
     expect(
-      within(fourth!).getByRole('button', { name: 'Request episode 4' }),
+      within(fourth!).getByRole('button', {
+        name: 'Request episode 4 when ready',
+      }),
     ).toBeEnabled()
     expect(screen.getByTestId('season-ready-count')).toHaveTextContent(
       '0 of 4 Ready',
     )
     expect(
-      screen.getByRole('button', { name: 'Request Season 1' }),
+      screen.getByRole('button', { name: 'Request Season 1 when ready' }),
     ).toBeEnabled()
   })
 })

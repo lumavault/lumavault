@@ -1,9 +1,7 @@
 import * as React from 'react'
-import { timestampDate } from '@bufbuild/protobuf/wkt'
 import type {
   AudioTrack,
   Episode,
-  PlaybackSource,
   SubtitleTrack,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
@@ -12,7 +10,6 @@ import { useMediaQuery } from '#/lib/media-query'
 
 import { CaptionOverlay } from './caption-overlay'
 import {
-  CONTAINER_PROBES,
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROGRESS_REPORT_INTERVAL_MS,
@@ -34,8 +31,9 @@ import {
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
 import { useAudioTracks } from './use-audio-tracks'
-import { useHls } from './use-hls'
+import { canPlayHlsNatively, useHls, type HlsFailure } from './use-hls'
 import { useMediaState } from './use-media-state'
+import { useStillPreparing } from './use-still-preparing'
 import { useSubtitles } from './use-subtitles'
 
 export interface ProgressReport {
@@ -43,13 +41,22 @@ export interface ProgressReport {
   durationMs: bigint
 }
 
+// A stream link: a file the browser plays with byte ranges, or an HLS playlist.
+export interface PlayerSource {
+  url: string
+  // When the link stops working. A missing time counts as already expired.
+  expiresAt?: Date
+  format: 'file' | 'hls'
+}
+
 export interface RefreshedPlayback {
-  sources: PlaybackSource[]
+  // Best source first; an HLS playlist may be followed by its file as a fallback.
+  sources: PlayerSource[]
   subtitles: SubtitleTrack[]
 }
 
 interface PlayerProps {
-  initialSources: PlaybackSource[]
+  initialSources: PlayerSource[]
   initialSubtitles: SubtitleTrack[]
   initialAudioTracks?: AudioTrack[]
   resumePositionMs: bigint
@@ -59,6 +66,11 @@ interface PlayerProps {
   nowPlaying?: NowPlaying
   nextEpisode?: Episode
   onPlayNext?: () => void
+  // The link points at a title that is still downloading. Any stream error then asks for a
+  // new link, and the seek bar shows no frame previews, which would fetch far-off parts first.
+  relay?: boolean
+  // Called while the video waits for data; resolves true to show "Still preparing".
+  onCheckWaiting?: () => Promise<boolean>
 }
 
 type PlayerFailure = 'unsupported' | 'failed'
@@ -74,11 +86,11 @@ interface Position {
   durationMs: number
 }
 
-function hasExpired(source: PlaybackSource): boolean {
+function hasExpired(source: PlayerSource): boolean {
   if (!source.expiresAt) {
     return true
   }
-  return timestampDate(source.expiresAt).getTime() <= Date.now()
+  return source.expiresAt.getTime() <= Date.now()
 }
 
 export function Player({
@@ -91,6 +103,8 @@ export function Player({
   nowPlaying,
   nextEpisode,
   onPlayNext,
+  relay = false,
+  onCheckWaiting,
 }: PlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
@@ -102,9 +116,11 @@ export function Player({
   const settingsRef = React.useRef<ViewerSettings | null>(null)
   const [sources, setSources] = React.useState(initialSources)
   const source = sources[0]!
-  const previewSrc =
-    source.mimeType === CONTAINER_PROBES.hls
-      ? sources.find((s) => s.mimeType !== CONTAINER_PROBES.hls)?.url
+  // Frame previews seek a file, so an HLS source borrows its fallback file when there is one.
+  const previewSrc = relay
+    ? undefined
+    : source.format === 'hls'
+      ? sources.find((s) => s.format === 'file')?.url
       : source.url
   // Bumped on every reload so the video element starts over, even with the same link.
   const [attempt, setAttempt] = React.useState(0)
@@ -159,6 +175,10 @@ export function Player({
   }, [capture, report])
 
   const state = useMediaState(video)
+  const waitingForData = state.waiting && !state.paused
+  const stillPreparing = useStillPreparing(waitingForData, onCheckWaiting)
+  const [nativeHls] = React.useState(canPlayHlsNatively)
+  const playWithHlsJs = source.format === 'hls' && !nativeHls
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
@@ -217,40 +237,6 @@ export function Player({
     }
   }
 
-  // An HLS stream that fails falls back to the progressive file before showing an error.
-  const fail = (kind: PlayerFailure) => {
-    const fallback = sources.filter((s) => s.mimeType !== CONTAINER_PROBES.hls)
-    if (source.mimeType === CONTAINER_PROBES.hls && fallback.length > 0) {
-      rememberPlayback()
-      setSources(fallback)
-      setAttempt((value) => value + 1)
-      return
-    }
-    setFailure(kind)
-  }
-
-  const { hls, useHlsJs } = useHls({
-    video,
-    source,
-    attempt,
-    hasExpired,
-    onExpired: () => {
-      if (refreshedRef.current) {
-        return false
-      }
-      refreshedRef.current = true
-      void reload()
-      return true
-    },
-    onError: fail,
-  })
-  const audioTracks = useAudioTracks({
-    video,
-    hls,
-    protoTracks: initialAudioTracks ?? [],
-    sourceKey: `${source.url}:${attempt}`,
-  })
-
   const handleLoadedMetadata = (
     event: React.SyntheticEvent<HTMLVideoElement>,
   ) => {
@@ -279,17 +265,55 @@ export function Player({
     }
   }
 
-  const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
-    if (!refreshedRef.current && hasExpired(source)) {
+  // An HLS playlist that fails falls back to its file, if any, before showing an error.
+  const fallBackToFile = (): boolean => {
+    const files = sources.filter((s) => s.format === 'file')
+    if (source.format !== 'hls' || files.length === 0) {
+      return false
+    }
+    rememberPlayback()
+    setSources(files)
+    setAttempt((value) => value + 1)
+    return true
+  }
+
+  // Fetches a new link once and resumes at the same time, if the link may be what failed.
+  const handleStreamFailure = (failure: PlayerFailure, rejected = false) => {
+    if (!refreshedRef.current && (relay || rejected || hasExpired(source))) {
       refreshedRef.current = true
       void reload()
       return
     }
+    if (fallBackToFile()) {
+      return
+    }
+    setFailure(failure)
+  }
+
+  const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
     const code = event.currentTarget.error?.code
     const cannotDecode =
       code === MEDIA_ERR_SRC_NOT_SUPPORTED || code === MEDIA_ERR_DECODE
-    fail(cannotDecode ? 'unsupported' : 'failed')
+    handleStreamFailure(cannotDecode ? 'unsupported' : 'failed')
   }
+
+  const hls = useHls(
+    video,
+    playWithHlsJs ? source.url : undefined,
+    (hlsFailure: HlsFailure) => {
+      if (hlsFailure !== 'unsupported') {
+        handleStreamFailure('failed', hlsFailure === 'rejected')
+      } else if (!fallBackToFile()) {
+        setFailure('unsupported')
+      }
+    },
+  )
+  const audioTracks = useAudioTracks({
+    video,
+    hls,
+    protoTracks: initialAudioTracks ?? [],
+    sourceKey: `${source.url}:${attempt}`,
+  })
 
   if (failure === 'unsupported') {
     return (
@@ -324,7 +348,7 @@ export function Player({
       <video
         key={attempt}
         ref={attachVideo}
-        src={useHlsJs ? undefined : source.url}
+        src={playWithHlsJs ? undefined : source.url}
         playsInline
         controls={nativeControls}
         preload="auto"
@@ -368,9 +392,14 @@ export function Player({
           controlsVisible={controls.visible}
         />
       ) : null}
-      {recovering || (state.waiting && !state.paused) ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      {recovering || waitingForData ? (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
           <Spinner className="size-10 text-white" />
+          {stillPreparing ? (
+            <p role="status" className="text-base text-white/90">
+              Still preparing
+            </p>
+          ) : null}
         </div>
       ) : null}
       {nativeControls ? (

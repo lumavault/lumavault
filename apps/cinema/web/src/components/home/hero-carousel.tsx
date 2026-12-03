@@ -64,7 +64,8 @@ function heroDetails(hero: CatalogItem): HeroDetails | null {
   }
 }
 
-// The episode of this series the viewer is part way through, if any.
+// The episode of this series the viewer is part way through, if any. One that is not available
+// is left out, so Play opens the series page instead.
 function resumeEpisodeId(
   seriesId: string,
   continueWatching: ContinueWatchingItem[],
@@ -74,7 +75,8 @@ function resumeEpisodeId(
       entry.item.case === 'episode' &&
       entry.item.value.seriesId === seriesId
     ) {
-      return entry.item.value.episode?.id
+      const episode = entry.item.value.episode
+      return episode?.available ? episode.id : undefined
     }
   }
   return undefined

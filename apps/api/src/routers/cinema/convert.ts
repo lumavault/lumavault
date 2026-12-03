@@ -37,8 +37,8 @@ import {
 import { signReadTicket } from '#/auth/tickets.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import type {
+  CatalogEpisode,
   ContinueWatchingEpisodeRow,
-  PlayableEpisode,
 } from '#/data/cinema/episode/types.js'
 import type {
   MediaContainerValue,
@@ -49,10 +49,14 @@ import type {
   PlayableOriginalFile,
 } from '#/data/cinema/media-file/types.js'
 import type {
+  CatalogMovie,
   ContinueWatchingMovie,
   PlayableMovie,
 } from '#/data/cinema/movie/types.js'
-import type { PlayableSeriesSummary } from '#/data/cinema/series/types.js'
+import type {
+  CatalogSeriesSummary,
+  PlayableSeriesSummary,
+} from '#/data/cinema/series/types.js'
 import type { SubtitleTrackRow } from '#/data/cinema/subtitle/types.js'
 import type {
   WatchProgressRow,
@@ -435,9 +439,9 @@ export function progressToWire(
   }
 }
 
-/** A playable movie row as a CinemaService Movie message. */
+/** A movie row as a CinemaService Movie message, not available with added_at unset when it has no file. */
 export function movieToWire(
-  movie: PlayableMovie,
+  movie: CatalogMovie,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof MovieSchema> {
   return {
@@ -450,11 +454,12 @@ export function movieToWire(
     posterUrl: artUrl(movie.posterObjectId),
     backdropUrl: artUrl(movie.backdropObjectId),
     progress: movie.progress ? progressToWire(movie.progress) : undefined,
-    addedAt: timestampFromDate(movie.addedAt),
+    addedAt: movie.addedAt ? timestampFromDate(movie.addedAt) : undefined,
+    available: movie.addedAt !== null,
   }
 }
 
-function seriesBaseFields(series: PlayableSeriesSummary, artUrl: ArtUrlSigner) {
+function seriesBaseFields(series: CatalogSeriesSummary, artUrl: ArtUrlSigner) {
   return {
     id: series.id,
     tmdbId: series.tmdbId,
@@ -465,7 +470,7 @@ function seriesBaseFields(series: PlayableSeriesSummary, artUrl: ArtUrlSigner) {
     backdropUrl: artUrl(series.backdropObjectId),
     watchedEpisodeCount: series.watchedEpisodeCount,
     totalEpisodeCount: series.totalEpisodeCount,
-    addedAt: timestampFromDate(series.addedAt),
+    addedAt: series.addedAt ? timestampFromDate(series.addedAt) : undefined,
   }
 }
 
@@ -477,9 +482,9 @@ export function seriesSummaryToWire(
   return seriesBaseFields(series, artUrl)
 }
 
-/** A playable episode row as a CinemaService Episode message. */
+/** An episode row as a CinemaService Episode message, not available with added_at unset when it has no file. */
 export function episodeToWire(
-  episode: PlayableEpisode,
+  episode: CatalogEpisode,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof EpisodeSchema> {
   return {
@@ -493,12 +498,13 @@ export function episodeToWire(
     stillUrl: artUrl(episode.stillObjectId),
     airDate: episode.airDate ?? '',
     progress: episode.progress ? progressToWire(episode.progress) : undefined,
-    addedAt: timestampFromDate(episode.addedAt),
+    addedAt: episode.addedAt ? timestampFromDate(episode.addedAt) : undefined,
+    available: episode.addedAt !== null,
   }
 }
 
 function groupSeasons(
-  episodes: PlayableEpisode[],
+  episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof SeasonSchema>[] {
   const seasons: {
@@ -519,10 +525,10 @@ function groupSeasons(
   return seasons
 }
 
-/** A playable series with its episodes grouped into ascending seasons. */
+/** A series with its episodes, file or not, grouped into ascending seasons. */
 export function seriesToWire(
-  series: PlayableSeriesSummary,
-  episodes: PlayableEpisode[],
+  series: CatalogSeriesSummary,
+  episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof SeriesSchema> {
   return {
@@ -548,7 +554,7 @@ export function catalogItemToWire(
   }
 }
 
-/** An in-progress movie or episode entry wrapped as a CinemaService ContinueWatchingItem. */
+/** An in-progress movie or episode entry, file or not, wrapped as a CinemaService ContinueWatchingItem. */
 export function continueWatchingItemToWire(
   entry:
     | { kind: 'movie'; item: ContinueWatchingMovie }

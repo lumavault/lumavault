@@ -15,6 +15,7 @@ export {
   STORED_CANDIDATE_COUNT,
 } from './constants.js'
 export {
+  chooseCandidatesForJob,
   chooseCandidatesForQueuedJobs,
   type CandidateSweepOptions,
   type CandidateSweepSummary,

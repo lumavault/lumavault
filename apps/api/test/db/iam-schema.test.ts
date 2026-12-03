@@ -196,6 +196,17 @@ describe('instance settings', () => {
       'instance_settings_single_row',
     )
   })
+
+  it('has no Cinema library cap by default and rejects a negative one', async () => {
+    const [row] = await database.db.select().from(iamInstanceSettings)
+    expect(row?.cinemaLibraryCapBytes).toBeNull()
+    await expectConstraint(
+      database.db
+        .update(iamInstanceSettings)
+        .set({ cinemaLibraryCapBytes: -1n }),
+      'instance_settings_cinema_library_cap_bytes_nonnegative',
+    )
+  })
 })
 
 describe('db push', () => {
