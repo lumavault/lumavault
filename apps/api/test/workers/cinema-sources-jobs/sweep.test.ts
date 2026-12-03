@@ -1,0 +1,373 @@
+import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import type {
+  DownloadJobRow,
+  DownloadTarget,
+} from '#/data/cinema/download-job/types.js'
+import { claimNextDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
+import { createSource } from '#/data/cinema/source/create-source.js'
+import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
+import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import { cinemaSources } from '#/db/schemas/cinema/sources.js'
+import {
+  AddonError,
+  type AddonCandidate,
+  type AddonClient,
+} from '#/lib/addons/index.js'
+import {
+  createTmdbClient,
+  type TmdbMovieDetails,
+  type TmdbSeriesDetails,
+} from '#/lib/tmdb/index.js'
+import {
+  loadModules,
+  workerDefinitions,
+  type ModuleContext,
+} from '#/server/modules.js'
+import {
+  chooseCandidatesForQueuedJobs,
+  CINEMA_SOURCES_JOBS_WORKER_ID,
+  NO_ACCEPTABLE_CANDIDATE_REASON,
+  NO_LOOKUP_REASON,
+} from '#/workers/cinema-sources-jobs/index.js'
+import { createTestContext } from '#test/support/context.js'
+import {
+  createTestDatabase,
+  pushAllSchemas,
+  type TestDatabase,
+} from '#test/support/db.js'
+import { eq } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+// TMDB IDs the fake TMDB client knows. Anything else has no IMDb ID.
+const MOVIE_TMDB_ID = 603
+const SERIES_TMDB_ID = 1396
+const UNKNOWN_TMDB_ID = 999
+
+const ALPHA_URL = 'https://alpha.example/manifest.json'
+const BETA_URL = 'https://beta.example/manifest.json'
+
+function candidate(
+  label: string,
+  overrides: Partial<AddonCandidate> = {},
+): AddonCandidate {
+  return {
+    source: { kind: 'url', url: `https://cdn.example/${label}.mkv` },
+    label,
+    filename: null,
+    resolution: '1080p',
+    releaseType: 'web',
+    upscaled: false,
+    is3d: false,
+    languages: [],
+    multiAudio: false,
+    titleMatch: true,
+    videoCodec: null,
+    audioCodec: null,
+    container: null,
+    hdr: null,
+    sizeBytes: null,
+    seeders: null,
+    ...overrides,
+  }
+}
+
+function torrent(
+  label: string,
+  seeders: number,
+  overrides: Partial<AddonCandidate> = {},
+): AddonCandidate {
+  return candidate(label, {
+    source: {
+      kind: 'torrent',
+      infoHash: label.padEnd(40, '0').slice(0, 40),
+      fileIndex: 2,
+      trackers: ['udp://tracker.example:1337'],
+    },
+    seeders,
+    sizeBytes: 2_000_000_000,
+    ...overrides,
+  })
+}
+
+// What each fake add-on answers, by manifest URL. An Error is thrown instead.
+let streams: Map<string, AddonCandidate[] | Error>
+// Runs while an add-on is asked, to change the job mid-pass.
+let onAsk: (() => Promise<void>) | null
+
+const fakeAddons: AddonClient = {
+  async getManifest() {
+    throw new Error('not used')
+  },
+  async getStreams(manifestUrl) {
+    await onAsk?.()
+    const answer = streams.get(manifestUrl) ?? []
+    if (answer instanceof Error) {
+      throw answer
+    }
+    return answer
+  },
+}
+
+let database: TestDatabase
+let ctx: ModuleContext
+
+function movieDetails(): TmdbMovieDetails {
+  return {
+    tmdbId: MOVIE_TMDB_ID,
+    title: 'The Matrix',
+    overview: '',
+    releaseYear: 1999,
+    runtimeMinutes: 136,
+    posterPath: null,
+    backdropPath: null,
+  }
+}
+
+function seriesDetails(): TmdbSeriesDetails {
+  return {
+    tmdbId: SERIES_TMDB_ID,
+    title: 'Breaking Bad',
+    overview: '',
+    firstAirYear: 2008,
+    posterPath: null,
+    backdropPath: null,
+    seasons: [],
+  }
+}
+
+async function queue(target: DownloadTarget): Promise<DownloadJobRow> {
+  const row = await createDownloadJobIfNoneActive(database.db, {
+    target,
+    displayTitle: 'Title',
+    priority: 'high',
+  })
+  return row!
+}
+
+async function readJob(id: string): Promise<DownloadJobRow> {
+  const [row] = await database.db
+    .select()
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.id, id))
+  return row!
+}
+
+beforeAll(async () => {
+  const tmdb = {
+    ...createTmdbClient({ apiKey: 'unused' }),
+    async getMovieImdbId(id: number) {
+      return id === MOVIE_TMDB_ID ? 'tt0133093' : null
+    },
+    async getSeriesImdbId(id: number) {
+      return id === SERIES_TMDB_ID ? 'tt0903747' : null
+    },
+    async getMovie(id: number) {
+      return id === MOVIE_TMDB_ID ? movieDetails() : null
+    },
+    async getSeries(id: number) {
+      return id === SERIES_TMDB_ID ? seriesDetails() : null
+    },
+    async getMovieOriginalLanguage() {
+      return 'ja'
+    },
+    async getSeriesOriginalLanguage() {
+      return 'en'
+    },
+  }
+  database = await createTestDatabase()
+  await pushAllSchemas(database)
+  ctx = createTestContext(database, { tmdb, addons: fakeAddons })
+})
+
+afterAll(async () => {
+  await database?.drop()
+})
+
+beforeEach(async () => {
+  streams = new Map()
+  onAsk = null
+  await database.db.delete(cinemaDownloadJobs)
+  await database.db.delete(cinemaSources)
+  await createSource(ctx.db, { manifestUrl: ALPHA_URL, name: 'Alpha' })
+  await createSource(ctx.db, { manifestUrl: BETA_URL, name: 'Beta' })
+})
+
+describe('chooseCandidatesForQueuedJobs', () => {
+  it('stores the top three candidates from two add-ons, best first', async () => {
+    streams.set(ALPHA_URL, [
+      candidate('alpha-720p', { resolution: '720p' }),
+      candidate('alpha-cam', { releaseType: 'cam', resolution: null }),
+    ])
+    streams.set(BETA_URL, [
+      torrent('beta-few', 10),
+      torrent('beta-many', 50),
+      torrent('beta-other-film', 90, { titleMatch: false }),
+      torrent('beta-french-dub', 99, { languages: ['fr'] }),
+      torrent('beta-480p', 200, { resolution: '480p' }),
+    ])
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    const summary = await chooseCandidatesForQueuedJobs(ctx)
+
+    expect(summary).toMatchObject({ ranked: 1, unavailable: 0, waiting: 0 })
+    const stored = (await readJob(job.id)).candidates!
+    expect(stored.map((c) => c.streamTitle)).toEqual([
+      'beta-many',
+      'beta-few',
+      'alpha-720p',
+    ])
+    expect(stored[0]).toMatchObject({
+      sourceName: 'Beta',
+      transport: 'bittorrent',
+      infoHash: 'beta-many'.padEnd(40, '0'),
+      fileIndex: 2,
+      trackers: ['udp://tracker.example:1337'],
+      resolutionHeight: 1080,
+      sizeBytes: 2_000_000_000,
+      seeders: 50,
+    })
+    expect(stored[2]).toMatchObject({
+      sourceName: 'Alpha',
+      transport: 'https',
+      httpsUrl: 'https://cdn.example/alpha-720p.mkv',
+      resolutionHeight: 720,
+    })
+    expect((await readJob(job.id)).status).toBe('queued')
+  })
+
+  it('ranks an episode job against the series original language', async () => {
+    streams.set(ALPHA_URL, [
+      candidate('spanish', { languages: ['es'] }),
+      candidate('english', { languages: ['en'] }),
+    ])
+    const job = await queue({
+      kind: 'episode',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    expect(
+      (await readJob(job.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['english'])
+  })
+
+  it('ends a job Unavailable when no candidate is acceptable', async () => {
+    streams.set(ALPHA_URL, [candidate('cam', { releaseType: 'cam' })])
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    const summary = await chooseCandidatesForQueuedJobs(ctx)
+
+    expect(summary.unavailable).toBe(1)
+    const row = await readJob(job.id)
+    expect(row.status).toBe('unavailable')
+    expect(row.error).toBe(NO_ACCEPTABLE_CANDIDATE_REASON)
+    expect(row.candidates).toBeNull()
+  })
+
+  it('ends a job Unavailable when sources cannot look the title up', async () => {
+    const job = await queue({ kind: 'movie', tmdbMovieId: UNKNOWN_TMDB_ID })
+
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    const row = await readJob(job.id)
+    expect(row.status).toBe('unavailable')
+    expect(row.error).toBe(NO_LOOKUP_REASON)
+  })
+
+  it('leaves a job queued when every source fails or none is enabled', async () => {
+    streams.set(ALPHA_URL, new AddonError('timeout', 'slow'))
+    streams.set(BETA_URL, new AddonError('unavailable', 'down'))
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    expect((await chooseCandidatesForQueuedJobs(ctx)).waiting).toBe(1)
+
+    const [alpha, beta] = await database.db.select().from(cinemaSources)
+    await setSourceEnabled(ctx.db, alpha!.id, false)
+    await setSourceEnabled(ctx.db, beta!.id, false)
+    expect((await chooseCandidatesForQueuedJobs(ctx)).waiting).toBe(1)
+
+    const row = await readJob(job.id)
+    expect(row.status).toBe('queued')
+    expect(row.candidates).toBeNull()
+  })
+
+  it('leaves a job cancelled while its sources were asked alone', async () => {
+    streams.set(ALPHA_URL, [candidate('good')])
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    onAsk = async () => {
+      await database.db
+        .update(cinemaDownloadJobs)
+        .set({ status: 'cancelled' })
+        .where(eq(cinemaDownloadJobs.id, job.id))
+    }
+
+    const summary = await chooseCandidatesForQueuedJobs(ctx)
+
+    expect(summary.ranked).toBe(0)
+    const row = await readJob(job.id)
+    expect(row.status).toBe('cancelled')
+    expect(row.candidates).toBeNull()
+  })
+
+  it('returns a job with an expired lease to the queue', async () => {
+    streams.set(ALPHA_URL, [candidate('good')])
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    const other = await queue({ kind: 'movie', tmdbMovieId: 604 })
+    await chooseCandidatesForQueuedJobs(ctx)
+    // The unknown title ended Unavailable; give it candidates and a live lease by hand.
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'queued', candidates: [], error: null })
+      .where(eq(cinemaDownloadJobs.id, other.id))
+
+    const now = new Date('2030-01-01T00:00:00Z')
+    const expired = await claimNextDownloadJob(
+      database.db,
+      new Date(now.getTime() - 1_000),
+    )
+    const live = await claimNextDownloadJob(
+      database.db,
+      new Date(now.getTime() + 60_000),
+    )
+    expect(expired!.id).toBe(job.id)
+    expect(live!.id).toBe(other.id)
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ attempts: 1, downloadedBytes: 500n, totalBytes: 1_000n })
+      .where(eq(cinemaDownloadJobs.id, job.id))
+
+    const summary = await chooseCandidatesForQueuedJobs(ctx, {
+      now: () => now,
+    })
+
+    expect(summary.requeued).toBe(1)
+    const requeued = await readJob(job.id)
+    expect(requeued).toMatchObject({
+      status: 'queued',
+      leaseToken: null,
+      leaseExpiresAt: null,
+      attempts: 1,
+      downloadedBytes: 0n,
+      totalBytes: null,
+    })
+    expect(requeued.candidates).toHaveLength(1)
+    expect((await readJob(other.id)).status).toBe('downloading')
+
+    const reclaimed = await claimNextDownloadJob(database.db, now)
+    expect(reclaimed!.id).toBe(job.id)
+    expect(reclaimed!.leaseToken).not.toBe(expired!.leaseToken)
+  })
+})
+
+describe('cinema-sources-jobs module', () => {
+  it('registers the worker like the other cinema workers', async () => {
+    const modules = await loadModules()
+    expect(modules.map((m) => m.name)).toContain('cinema-sources-jobs')
+    expect(workerDefinitions(modules).map((w) => w.id)).toContain(
+      CINEMA_SOURCES_JOBS_WORKER_ID,
+    )
+  })
+})

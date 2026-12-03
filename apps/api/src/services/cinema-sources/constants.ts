@@ -1,6 +1,6 @@
 import type { AddonResolution } from '#/lib/addons/index.js'
 
-// How long one availability check waits for each source before counting it as a miss.
+// How long one fan-out waits for each source before counting it as a miss.
 export const SOURCE_CHECK_TIMEOUT_MS = 5_000
 
 // Vertical pixel count for each resolution label an add-on reports.
