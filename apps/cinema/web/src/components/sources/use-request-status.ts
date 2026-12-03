@@ -82,7 +82,11 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
     ]),
   )
   return {
-    statusOf: (target) => byKey.get(targetKey(target)),
+    // The server leaves out titles a viewer did not request, such as the episode it queues next.
+    statusOf: (target) =>
+      query.data
+        ? (byKey.get(targetKey(target)) ?? RequestStatus.NOT_REQUESTED)
+        : undefined,
     anyReady: [...byKey.values()].includes(RequestStatus.READY),
   }
 }

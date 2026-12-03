@@ -17,7 +17,7 @@ import {
   type RequestTitleRequest,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
 import { makeMovie } from '#test/support/cinema-data'
 import { renderCinema } from '#test/support/render-cinema'
@@ -55,6 +55,8 @@ function renderRequests(initialPath: string) {
   const statuses = new Map<string, RequestStatus>()
   const library = new Map<number, string>()
   const requests: RequestTitleRequest[] = []
+  // Next episodes the server queues on its own. Viewers never see these.
+  const queued = new Set<string>()
   const inLibrary = (result: CatalogSearchResult) => {
     const libraryId = library.get(result.tmdbId)
     return libraryId
@@ -85,8 +87,8 @@ function renderRequests(initialPath: string) {
       listCatalogSeasons: () =>
         create(ListCatalogSeasonsResponseSchema, {
           seasons: [2, 1].map((seasonNumber) => ({
-            summary: { seasonNumber, episodeCount: 3 },
-            episodes: [1, 2, 3].map((episodeNumber) => ({
+            summary: { seasonNumber, episodeCount: 4 },
+            episodes: [1, 2, 3, 4].map((episodeNumber) => ({
               episodeNumber,
               title: `Chapter ${seasonNumber}.${episodeNumber}`,
             })),
@@ -94,10 +96,11 @@ function renderRequests(initialPath: string) {
         }),
       getRequestStatuses: (req) =>
         create(GetRequestStatusesResponseSchema, {
-          titles: req.targets.map((target) => ({
-            target,
-            status: statuses.get(keyOf(target)) ?? RequestStatus.NOT_REQUESTED,
-          })),
+          // Like the server, leaves out titles no viewer requested, including queued next episodes.
+          titles: req.targets.flatMap((target) => {
+            const status = statuses.get(keyOf(target))
+            return status === undefined ? [] : [{ target, status }]
+          }),
         }),
       requestTitle: (req) => {
         requests.push(req)
@@ -113,7 +116,7 @@ function renderRequests(initialPath: string) {
                   `episode:${target.value.seasonNumber}:${target.value.episodeNumber}`,
                 ]
               : target?.case === 'season'
-                ? [1, 2, 3].map(
+                ? [1, 2, 3, 4].map(
                     (episode) =>
                       `episode:${target.value.seasonNumber}:${episode}`,
                   )
@@ -121,11 +124,16 @@ function renderRequests(initialPath: string) {
         for (const key of keys) {
           statuses.set(key, RequestStatus.REQUESTED)
         }
+        if (target?.case === 'episode') {
+          queued.add(
+            `episode:${target.value.seasonNumber}:${target.value.episodeNumber + 1}`,
+          )
+        }
         return create(RequestTitleResponseSchema)
       },
     },
   })
-  return { ...rendered, statuses, library, requests }
+  return { ...rendered, statuses, library, requests, queued }
 }
 
 async function openTitle(name: string) {
@@ -214,11 +222,11 @@ describe('Request on the Discovery title page', () => {
     })
     await waitFor(() =>
       expect(screen.getAllByRole('button', { name: 'Requested' })).toHaveLength(
-        3,
+        4,
       ),
     )
     expect(screen.getByTestId('season-ready-count')).toHaveTextContent(
-      '0 of 3 Ready',
+      '0 of 4 Ready',
     )
     expect(
       screen.queryByRole('button', { name: 'Request Season 1' }),
@@ -234,7 +242,7 @@ describe('Request on the Discovery title page', () => {
       screen.getByRole('button', { name: 'Preparing' }),
     ).toBeInTheDocument()
     expect(screen.getByTestId('season-ready-count')).toHaveTextContent(
-      '1 of 3 Ready',
+      '1 of 4 Ready',
     )
     // The series stays here so the other episodes stay in view.
     expect(
@@ -244,30 +252,43 @@ describe('Request on the Discovery title page', () => {
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
   })
 
-  it('requests a single episode', async () => {
-    const { requests } = renderRequests('/discover?q=prophecy')
+  it('shows Requested only on the episode the viewer requested', async () => {
+    const { requests, queued } = renderRequests('/discover?q=prophecy')
     await openTitle('Dune: Prophecy')
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Request episode 2' }),
+      await screen.findByRole('button', { name: 'Request episode 3' }),
     )
 
-    expect(
-      await screen.findByRole('button', { name: 'Requested' }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
       case: 'episode',
       value: expect.objectContaining({
         tmdbSeriesId: SERIES.tmdbId,
         seasonNumber: 1,
-        episodeNumber: 2,
+        episodeNumber: 3,
       }),
     })
+    const [third, fourth] = within(
+      screen.getByRole('list', { name: 'Episodes' }),
+    )
+      .getAllByRole('listitem')
+      .slice(2)
+    expect(
+      await within(third!).findByRole('button', { name: 'Requested' }),
+    ).toBeDisabled()
+    // The server queued episode 4 too, but the page shows nothing for it.
+    expect(queued).toContain('episode:1:4')
+    await refresh()
+    expect(screen.getAllByRole('button', { name: 'Requested' })).toHaveLength(1)
+    expect(
+      within(fourth!).getByRole('button', { name: 'Request episode 4' }),
+    ).toBeEnabled()
     expect(screen.getByTestId('season-ready-count')).toHaveTextContent(
-      '0 of 3 Ready',
+      '0 of 4 Ready',
     )
     expect(
       screen.getByRole('button', { name: 'Request Season 1' }),
-    ).toBeInTheDocument()
+    ).toBeEnabled()
   })
 })
