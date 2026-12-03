@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestParseConfigDefaults(t *testing.T) {
 	t.Setenv(envToken, "secret")
@@ -8,7 +11,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.jobs != defaultJobs || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.token != "secret" {
+	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.token != "secret" {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
@@ -30,11 +33,13 @@ func TestParseConfigRejects(t *testing.T) {
 		env  map[string]string
 		args []string
 	}{
-		"missing token":      {env: map[string]string{envToken: ""}},
-		"zero jobs":          {args: []string{"-jobs", "0"}},
-		"bad jobs env":       {env: map[string]string{envJobs: "many"}},
-		"bad api url":        {args: []string{"-api-url", "localhost:4000"}},
-		"missing local file": {args: []string{"-local-file", "/does/not/exist"}},
+		"missing token":    {env: map[string]string{envToken: ""}},
+		"zero jobs":        {args: []string{"-jobs", "0"}},
+		"bad jobs env":     {env: map[string]string{envJobs: "many"}},
+		"bad api url":      {args: []string{"-api-url", "localhost:4000"}},
+		"zero conversions": {args: []string{"-conversions", "0"}},
+		"bad disk cap":     {args: []string{"-disk-cap", "lots"}},
+		"zero disk cap":    {env: map[string]string{envDiskCap: "0GiB"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -46,5 +51,31 @@ func TestParseConfigRejects(t *testing.T) {
 				t.Fatal("parseConfig accepted it")
 			}
 		})
+	}
+}
+
+func TestParseConfigDiskCapAndAllowList(t *testing.T) {
+	t.Setenv(envToken, "secret")
+	t.Setenv(envAllowList, " 127.0.0.1, ,cdn.lan ,10.0.0.0/8")
+	cfg, err := parseConfig([]string{"-disk-cap", "512MiB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.diskCap != 512<<20 {
+		t.Errorf("diskCap = %d", cfg.diskCap)
+	}
+	if want := []string{"127.0.0.1", "cdn.lan", "10.0.0.0/8"}; !slices.Equal(cfg.allowList, want) {
+		t.Errorf("allowList = %v, want %v", cfg.allowList, want)
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]uint64{"200GiB": 200 << 30, "1TiB": 1 << 40, "1024": 1024, "8 B": 8} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v, want %d", in, got, err, want)
+		}
+	}
+	if _, err := parseSize("99999999999TiB"); err == nil {
+		t.Error("accepted an overflowing size")
 	}
 }

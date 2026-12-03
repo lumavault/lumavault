@@ -5,9 +5,11 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
+	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 )
 
 var (
@@ -27,12 +30,19 @@ type Uploader interface {
 	Upload(ctx context.Context, path, ticket string) (string, error)
 }
 
+// Converter writes a source file to dst as the standard MP4.
+type Converter interface {
+	Convert(ctx context.Context, src, dst string) error
+}
+
 // Config sets how the worker paces itself.
 type Config struct {
 	// Jobs is how many jobs run at once.
 	Jobs int
-	// Dir holds one temp folder per running job.
+	// Dir holds one temp folder per running job. Run empties it first.
 	Dir string
+	// DiskCapBytes caps the temp space all running jobs reserve together.
+	DiskCapBytes uint64
 	// PollInterval is the wait before asking again when the queue was empty.
 	PollInterval time.Duration
 	// ProgressInterval is how often a running job reports progress, which renews its lease.
@@ -41,21 +51,30 @@ type Config struct {
 
 // Worker runs download jobs.
 type Worker struct {
-	api      cinemav1connect.CinemaSourcesServiceClient
-	uploader Uploader
-	fetcher  fetch.Fetcher
-	cfg      Config
-	log      *slog.Logger
+	api       cinemav1connect.CinemaSourcesServiceClient
+	uploader  Uploader
+	fetcher   fetch.Fetcher
+	converter Converter
+	disk      *tempdisk.Disk
+	cfg       Config
+	log       *slog.Logger
 }
 
 // New returns a Worker.
-func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, cfg Config, log *slog.Logger) *Worker {
-	return &Worker{api: api, uploader: uploader, fetcher: fetcher, cfg: cfg, log: log}
+func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, converter Converter, cfg Config, log *slog.Logger) *Worker {
+	return &Worker{
+		api: api, uploader: uploader, fetcher: fetcher, converter: converter,
+		disk: tempdisk.New(cfg.DiskCapBytes), cfg: cfg, log: log,
+	}
 }
 
-// Run claims and runs jobs until ctx is cancelled, then waits for running jobs to stop. Jobs
-// stopped by shutdown are not failed; their leases expire and the API queues them again.
+// Run deletes temp files a crash left behind, then claims and runs jobs until ctx is
+// cancelled, and waits for running jobs to stop. Jobs stopped by shutdown are not failed;
+// their leases expire and the API queues them again.
 func (w *Worker) Run(ctx context.Context) {
+	if err := tempdisk.Sweep(w.cfg.Dir); err != nil {
+		w.log.Warn("could not delete leftover temp files", "dir", w.cfg.Dir, "err", err)
+	}
 	slots := make(chan struct{}, w.cfg.Jobs)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -135,18 +154,30 @@ func (w *Worker) runJob(ctx context.Context, task *cinemav1.DownloadTask) {
 	}
 }
 
-// attempt fetches one candidate into a fresh temp folder, stores it, and finishes the job.
+// attempt fetches one candidate into a fresh temp folder, converts it to the standard file,
+// stores that, and finishes the job.
 func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
+	srcDir := filepath.Join(dir, constants.SourceDirName)
+	if err := os.MkdirAll(srcDir, constants.JobDirPerm); err != nil {
 		return err
 	}
-	path, err := w.fetcher.Fetch(ctx, task, dir, lease.setProgress)
+	space := w.disk.Space()
+	defer space.Close()
+	src, err := w.fetcher.Fetch(ctx, task, srcDir, space, lease.setProgress)
 	if err != nil {
 		return err
 	}
+	path := filepath.Join(dir, convertedName(src))
+	if err := w.converter.Convert(ctx, src, path); err != nil {
+		return fmt.Errorf("convert: %w", err)
+	}
+	if err := os.RemoveAll(srcDir); err != nil {
+		return err
+	}
+	space.ReleaseSource()
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -219,6 +250,16 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 			l.renewed(res.GetLeaseExpiresAt().AsTime())
 		}
 	}
+}
+
+// convertedName is the source's name with the standard file's extension.
+func convertedName(src string) string {
+	base := filepath.Base(src)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "" {
+		stem = constants.DefaultSourceName
+	}
+	return stem + constants.ConvertedExt
 }
 
 func describe(loc *cinemav1.DownloadLocation) string {

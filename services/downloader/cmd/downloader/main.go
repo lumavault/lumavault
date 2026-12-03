@@ -17,7 +17,9 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1/lumavaultv1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/api"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
+	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 	"github.com/lumavault/lumavault/services/downloader/internal/worker"
 )
@@ -34,11 +36,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	var fetcher fetch.Fetcher = fetch.Unsupported{}
-	if cfg.localFile != "" {
-		fetcher = fetch.LocalFile{Path: cfg.localFile}
-	} else {
-		log.Warn("no local file set, so every job will fail until fetching exists", "env", envLocalFile)
+	if err := convert.CheckTools(); err != nil {
+		log.Error("conversion tools missing", "err", err)
+		os.Exit(1)
+	}
+	guard, err := netguard.New(cfg.allowList)
+	if err != nil {
+		log.Error("invalid allow-list", "err", err)
+		os.Exit(2)
+	}
+	fetcher := fetch.ByLocation{
+		HTTPS:   fetch.HTTPS{Client: guard.Client(http.DefaultTransport.(*http.Transport))},
+		Torrent: fetch.Unsupported{},
 	}
 
 	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own.
@@ -48,13 +57,17 @@ func main() {
 		api.New(httpClient, cfg.apiURL, cfg.token),
 		upload.New(storage, httpClient, cfg.gatewayURL),
 		fetcher,
-		worker.Config{Jobs: cfg.jobs, Dir: cfg.dir, PollInterval: defaultPollInterval, ProgressInterval: defaultProgressInterval},
+		convert.New(cfg.conversions),
+		worker.Config{
+			Jobs: cfg.jobs, Dir: cfg.dir, DiskCapBytes: cfg.diskCap,
+			PollInterval: defaultPollInterval, ProgressInterval: defaultProgressInterval,
+		},
 		log,
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs)
+	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap)
 	w.Run(ctx)
 	log.Info("downloader stopped")
 }

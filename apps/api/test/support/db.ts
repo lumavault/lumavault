@@ -7,68 +7,43 @@ import {
 import { createDatabase, loadSchemaModules, type Database } from '#/db/index.js'
 import { pushSchema } from 'drizzle-kit/api'
 import pg from 'pg'
-import { inject } from 'vitest'
 
 // Postgres error code sent to connections ended by drop database with (force).
 const ADMIN_SHUTDOWN = '57P01'
 
 export interface TestDatabase extends Database {
   url: string
-  /** Closes the pool. The database itself is dropped by the global teardown. */
+  /** Closes the pool and drops the database. */
   drop(): Promise<void>
 }
 
 /**
  * Creates an empty database on the TEST_DATABASE_URL server. Each test file gets its own,
- * so parallel runs and parallel worktrees never share data. The name starts with the run id
- * so the global teardown drops only this run's databases.
+ * so parallel runs and parallel worktrees never share data.
  */
 export async function createTestDatabase(): Promise<TestDatabase> {
-  const serverUrl = testServerUrl()
+  const serverUrl = process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL
   const name =
-    runPrefix(inject('testRunId')) +
-    randomUUID().replaceAll('-', '').slice(0, 20)
+    TEST_DATABASE_PREFIX + randomUUID().replaceAll('-', '').slice(0, 20)
   await withServer(serverUrl, (c) => c.query(`create database "${name}"`))
 
   const url = new URL(serverUrl)
   url.pathname = `/${name}`
   const database = createDatabase(url.toString())
-  // pool.end resolves before sockets close, so a forced drop can still kill a closing client.
+  // pool.end resolves before sockets close, so the forced drop below can kill a closing client.
   database.pool.on('connect', (client) =>
     client.on('error', ignoreAdminShutdown),
   )
   return {
     ...database,
     url: url.toString(),
-    drop: () => database.close(),
+    async drop() {
+      await database.close()
+      await withServer(serverUrl, (c) =>
+        c.query(`drop database if exists "${name}" with (force)`),
+      )
+    },
   }
-}
-
-/** Drops every database a test run created. Called once by the global teardown. */
-export async function dropRunDatabases(runId: string): Promise<void> {
-  const serverUrl = testServerUrl()
-  const res = await withServer(serverUrl, (c) =>
-    c.query<{ datname: string }>(
-      'select datname from pg_database where starts_with(datname, $1)',
-      [runPrefix(runId)],
-    ),
-  )
-  // Drops running together share one checkpoint instead of waiting on one each.
-  await Promise.all(
-    res.rows.map(({ datname }) =>
-      withServer(serverUrl, (c) =>
-        c.query(`drop database if exists "${datname}" with (force)`),
-      ),
-    ),
-  )
-}
-
-function testServerUrl(): string {
-  return process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL
-}
-
-function runPrefix(runId: string): string {
-  return `${TEST_DATABASE_PREFIX}${runId}_`
 }
 
 function ignoreAdminShutdown(err: Error & { code?: string }): void {
