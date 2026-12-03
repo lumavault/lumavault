@@ -40,8 +40,6 @@ export interface PlayableMovie extends CatalogMovie {
 export interface ContinueWatchingMovie {
   movie: CatalogMovie
   progress: WatchProgressRow
-  /** False when the movie has no media file left to play. */
-  available: boolean
 }
 
 /** A movie row whose stored poster or backdrop needs copying, replacing, or clearing. */

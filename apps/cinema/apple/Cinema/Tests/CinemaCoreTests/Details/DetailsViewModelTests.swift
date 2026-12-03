@@ -16,6 +16,7 @@ struct DetailsViewModelTests {
         movie.progress.positionMs = 1_200_000
         movie.progress.durationMs = 9_300_000
         movie.progress.finished = false
+        movie.available = true
 
         var getRes = Lumavault_Cinema_V1_GetMovieResponse()
         getRes.movie = movie
@@ -30,6 +31,7 @@ struct DetailsViewModelTests {
         }
         #expect(initial.isResumable == true)
         #expect(initial.isWatched == false)
+        #expect(initial.isAvailable == true)
 
         await viewModel.toggleWatched()
         guard case .loaded(let watched) = viewModel.state else {
@@ -39,6 +41,31 @@ struct DetailsViewModelTests {
         #expect(watched.isWatched == true)
         #expect(watched.isResumable == false)
         #expect(client.lastWatchedCall() == WatchedCall(target: .movie(id: "m-1"), watched: true))
+    }
+
+    @Test @MainActor func movieDetailLoadsANotAvailableMovie() async {
+        var movie = Lumavault_Cinema_V1_Movie()
+        movie.id = "m-gone"
+        movie.title = "Arrival"
+        movie.progress.positionMs = 600_000
+        movie.progress.durationMs = 6_000_000
+
+        var getRes = Lumavault_Cinema_V1_GetMovieResponse()
+        getRes.movie = movie
+
+        let viewModel = MovieDetailViewModel(
+            movieID: "m-gone",
+            client: FakeDetailsCinemaClient(movieResponse: .success(getRes))
+        )
+        await viewModel.loadIfNeeded()
+        guard case .loaded(let model) = viewModel.state else {
+            Issue.record("Expected loaded movie")
+            return
+        }
+        // The page keeps metadata and progress but offers no Play.
+        #expect(model.isAvailable == false)
+        #expect(model.title == "Arrival")
+        #expect(model.isResumable == true)
     }
 
     @Test @MainActor func movieDetailMapsNotFoundErrorCleanly() async {

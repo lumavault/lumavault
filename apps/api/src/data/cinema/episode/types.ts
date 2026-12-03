@@ -46,8 +46,6 @@ export interface ContinueWatchingEpisodeRow {
   seriesPosterObjectId: string | null
   seriesBackdropObjectId: string | null
   episode: CatalogEpisode
-  /** False when the episode has no media file left to play. */
-  available: boolean
   /** Null when the entry is a queued next unwatched episode. */
   progress: WatchProgressRow | null
   /** Activity timestamp used to order Continue Watching across movies and series. */

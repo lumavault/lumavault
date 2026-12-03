@@ -145,6 +145,20 @@ export async function getMovieIdByTmdbId(
   return row?.id ?? null
 }
 
+/** One movie once in the library, with the caller's progress, or null when missing. addedAt is null when its file was removed. */
+export async function getLibraryMovieById(
+  db: DbOrTx,
+  movieId: string,
+  userId: string,
+): Promise<CatalogMovie | null> {
+  const { query } = selectMovies(db, userId)
+  const [row] = await query
+    .where(eq(cinemaMovies.id, uuid(movieId)))
+    .limit(1)
+    .catch(noRowsOnBadUuid)
+  return row ? toCatalogMovie(row) : null
+}
+
 /** Library movie IDs keyed by TMDB ID, for only the given movies that have a playable file. */
 export async function getPlayableMovieIdsByTmdbIds(
   db: DbOrTx,
@@ -207,7 +221,7 @@ export async function getRecentlyAddedMovies(
 
 /**
  * Movies the caller started and has not finished, ordered by latest progress update. Movies
- * whose file was removed stay listed as not available.
+ * whose file was removed stay listed, with addedAt null.
  */
 export async function getContinueWatchingMovies(
   db: DbOrTx,
@@ -227,15 +241,7 @@ export async function getContinueWatchingMovies(
 
   return rows.flatMap((row) => {
     const movie = toCatalogMovie(row)
-    return movie.progress
-      ? [
-          {
-            movie,
-            progress: movie.progress,
-            available: movie.addedAt !== null,
-          },
-        ]
-      : []
+    return movie.progress ? [{ movie, progress: movie.progress }] : []
   })
 }
 
