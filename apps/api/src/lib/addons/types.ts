@@ -31,7 +31,13 @@ export interface AddonManifest {
 
 /** What to ask for. The title is the movie or series name, used to check each stream. */
 export type AddonStreamTarget =
-  | { kind: 'movie'; imdbId: string; title: string }
+  | {
+      kind: 'movie'
+      imdbId: string
+      title: string
+      /** Release year from TMDB, to turn away a different film that shares the name. */
+      year: number | null
+    }
   | {
       kind: 'series'
       imdbId: string
@@ -39,6 +45,14 @@ export type AddonStreamTarget =
       season: number
       episode: number
     }
+
+/** One series episode as Cinemeta numbers it. */
+export interface AddonEpisode {
+  season: number
+  episode: number
+  /** UTC air date (YYYY-MM-DD), or null when unknown. */
+  released: string | null
+}
 
 export type AddonCandidateSource =
   | { kind: 'url'; url: string }
@@ -131,6 +145,8 @@ export interface AddonClient {
     manifestUrl: string,
     target: AddonStreamTarget,
   ): Promise<AddonCandidate[]>
+  /** Lists a series' episodes from Cinemeta, numbered the way stream add-ons expect. Cached in memory. */
+  getSeriesEpisodes(imdbId: string): Promise<AddonEpisode[]>
 }
 
 export interface AddonClientOptions {
@@ -139,6 +155,8 @@ export interface AddonClientOptions {
    * Each entry is a hostname, an IP address, or a CIDR range such as 10.0.0.0/8.
    */
   allowList?: string[]
+  /** Cinemeta's base URL. Tests point it at a local server. */
+  cinemetaUrl?: string
   timeoutMs?: number
   maxResponseBytes?: number
   maxRedirects?: number

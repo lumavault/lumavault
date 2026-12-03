@@ -9,6 +9,7 @@ export type {
   AddonClient,
   AddonClientOptions,
   AddonContainer,
+  AddonEpisode,
   AddonErrorReason,
   AddonHdr,
   AddonManifest,

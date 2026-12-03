@@ -113,6 +113,8 @@ const LEADING_ARTICLES: ReadonlySet<string> = new Set(['the', 'a', 'an'])
 const AFTER_TITLE_RE =
   /^(?:(?:19|20)\d{2}|\d{3,4}[pi]|[48]k|uhd|s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|ep\d{1,4}|\d{2,4}|season|complete|extended|unrated|remastered|proper|repack|imax|bluray|web|webrip|webdl|hdtv|dvdrip|hdrip|brrip|bdrip|remux|cam|hdcam|ts|hdts|tc|telesync|telecine|dvdscr|multi|dual)$/
 
+const YEAR_RE = /^(?:19|20)\d{2}$/
+
 const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(TB|TiB|GB|GiB|MB|MiB)\b/i
 const SIZE_UNITS: Record<string, number> = {
   mb: 1024 ** 2,
@@ -217,9 +219,15 @@ export function isMultiAudio(text: string): boolean {
 
 /**
  * True when any line names the requested title followed by a year, episode, quality word,
- * or nothing. So "The.Matrix.Reloaded.2003" does not match a request for The Matrix.
+ * or nothing. So "The.Matrix.Reloaded.2003" does not match a request for The Matrix. With a
+ * movie's release year, a different year after the title is refused too, so "F1.2026.Miami"
+ * does not match the 2025 film F1.
  */
-export function matchesTitle(lines: string[], title: string): boolean {
+export function matchesTitle(
+  lines: string[],
+  title: string,
+  year: number | null = null,
+): boolean {
   const wanted = titleWords(title)
   if (wanted.length === 0) {
     return true
@@ -231,7 +239,10 @@ export function matchesTitle(lines: string[], title: string): boolean {
     )
     for (const start of occurrences(got, wanted)) {
       const next = got[start + wanted.length]
-      if (next === undefined || AFTER_TITLE_RE.test(next)) {
+      if (
+        next === undefined ||
+        (AFTER_TITLE_RE.test(next) && yearFits(next, year))
+      ) {
         return true
       }
     }
@@ -272,6 +283,16 @@ function words(text: string): string[] {
     .replace(/['’`]/g, '')
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
+}
+
+// Release names carry IMDb's year, the first showing anywhere. A festival premiere can put
+// that a year before TMDB's release date, never after it.
+function yearFits(word: string, year: number | null): boolean {
+  if (year === null || !YEAR_RE.test(word)) {
+    return true
+  }
+  const named = Number(word)
+  return named === year || named === year - 1
 }
 
 function titleWords(title: string): string[] {
