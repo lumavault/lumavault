@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	apiToken     = "admin-token"
+	apiKey       = "lvk_abc_secret"
 	uploadTicket = "upload-ticket"
 	waitTimeout  = 10 * time.Second
 )
@@ -67,13 +67,13 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 
 func (a *fakeAPI) authed(ctx context.Context) error {
 	info, ok := connect.CallInfoForServerContext(ctx)
-	if ok && info.RequestHeader().Get(constants.AuthorizationHeader) == constants.BearerPrefix+apiToken {
+	if ok && info.RequestHeader().Get(constants.APIKeyHeader) == apiKey && info.RequestHeader().Get(constants.AuthorizationHeader) == "" {
 		return nil
 	}
 	a.mu.Lock()
 	a.badAuth++
 	a.mu.Unlock()
-	return connect.NewError(connect.CodeUnauthenticated, "no session")
+	return connect.NewError(connect.CodeUnauthenticated, "invalid API key")
 }
 
 func (a *fakeAPI) ClaimDownloadJob(ctx context.Context, _ *cinemav1.ClaimDownloadJobRequest) (*cinemav1.ClaimDownloadJobResponse, error) {
@@ -212,7 +212,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	gw := fakegateway.New(uploadTicket)
 	t.Cleanup(gw.Server.Close)
 
-	client := api.New(apiSrv.Client(), apiSrv.URL, apiToken)
+	client := api.New(apiSrv.Client(), apiSrv.URL, apiKey)
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(
 		connecthttp.NewTransport(gw.Server.Client(), gw.Server.URL)))
 	dir := opt.dir
@@ -288,7 +288,7 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 		t.Errorf("stored %d bytes as %s (%s), want the local file", len(stored), obj.GetFilename(), obj.GetMimeType())
 	}
 	if api.badAuth != 0 {
-		t.Errorf("%d calls arrived without the bearer token", api.badAuth)
+		t.Errorf("%d calls arrived without the API key", api.badAuth)
 	}
 	h.assertTempEmpty(t)
 }

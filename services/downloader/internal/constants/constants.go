@@ -11,7 +11,7 @@ const (
 	TargetMaxChunks   = 256
 )
 
-// Gateway data plane and credentials.
+// Gateway data plane and credentials. Storage Tickets go in the Authorization header.
 const (
 	ChunksPath          = "v1/chunks/"
 	AuthorizationHeader = "Authorization"
@@ -33,6 +33,9 @@ const JobDirPerm = 0o700
 
 // Path under the API URL where apps/api serves Connect RPCs.
 const RPCPrefix = "/api/rpc"
+
+// Header that carries the API key on every API call.
+const APIKeyHeader = "x-api-key"
 
 // Temp disk. A job reserves this many times its source size, since the source and its
 // converted copy sit on disk together until conversion ends.
