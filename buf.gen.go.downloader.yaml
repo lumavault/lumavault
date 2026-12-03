@@ -1,6 +1,6 @@
-# Go stubs for services/downloader: the Gateway's StorageService and the Cinema sources RPCs it
+# Go stubs for services/downloader: the Gateway's StorageService, plus the Cinema and IAM RPCs it
 # calls on apps/api. Kept apart from buf.gen.go.yaml so core/gen stays Storage Core only. Run with:
-# buf generate --template buf.gen.go.downloader.yaml --path proto/lumavault/v1/storage.proto --path proto/lumavault/cinema/v1
+# buf generate --template buf.gen.go.downloader.yaml --path proto/lumavault/v1/storage.proto --path proto/lumavault/cinema/v1 --path proto/lumavault/iam/v1
 version: v2
 managed:
   enabled: true

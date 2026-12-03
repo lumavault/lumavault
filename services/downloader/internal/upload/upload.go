@@ -165,6 +165,10 @@ func withTicket(ctx context.Context, ticket string) context.Context {
 }
 
 func mimeTypeFor(path string) string {
+	// The API takes subtitles only as text/vtt, which the system tables may not list.
+	if strings.EqualFold(filepath.Ext(path), constants.VTTExt) {
+		return constants.VTTMimeType
+	}
 	if t := mime.TypeByExtension(filepath.Ext(path)); t != "" {
 		return t
 	}

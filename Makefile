@@ -6,8 +6,8 @@ PNPM ?= pnpm
 PROTO_SRCS := $(shell find proto -name '*.proto')
 PROTO_STAMP := core/gen/.proto-stamp
 
-# Protos services/downloader calls: the Gateway's StorageService and the Cinema sources RPCs.
-DOWNLOADER_PROTO_PATHS := --path proto/lumavault/v1/storage.proto --path proto/lumavault/cinema/v1
+# Protos services/downloader calls: the Gateway's StorageService, the Cinema RPCs, and IamService uploads.
+DOWNLOADER_PROTO_PATHS := --path proto/lumavault/v1/storage.proto --path proto/lumavault/cinema/v1 --path proto/lumavault/iam/v1
 
 # pnpm writes this file on every successful install.
 JS_DEPS := node_modules/.modules.yaml
