@@ -1,4 +1,8 @@
-import type { AddonReleaseType, AddonResolution } from './types.js'
+import type {
+  AddonReleaseType,
+  AddonResolution,
+  AddonVideoCodec,
+} from './types.js'
 
 // Limits for every add-on call. The timeout covers one attempt, redirects included.
 export const DEFAULT_ADDON_TIMEOUT_MS = 10_000
@@ -174,3 +178,36 @@ export const PREFERRED_RESOLUTIONS: readonly AddonResolution[] = [
 
 // Language every title is accepted in besides its original language.
 export const FALLBACK_LANGUAGE = 'en'
+
+// The ASAP watchable floor from the quality spike. Sizes are GiB per hour of runtime.
+export const ASAP_MIN_SEEDERS = 3
+export const ASAP_MIN_GIB_PER_HOUR = 0.4
+export const ASAP_UNKNOWN_RESOLUTION_MIN_GIB_PER_HOUR = 1
+// Films released before this year may play at a lower resolution or from a DVD.
+export const ASAP_OLD_FILM_BEFORE_YEAR = 1970
+
+export const ASAP_RESOLUTIONS: ReadonlySet<AddonResolution> = new Set([
+  '4320p',
+  '2160p',
+  '1440p',
+  '1080p',
+  '720p',
+])
+export const ASAP_OLD_FILM_RESOLUTIONS: ReadonlySet<AddonResolution> = new Set([
+  ...ASAP_RESOLUTIONS,
+  '576p',
+])
+
+// Disc releases, the only ones ASAP trusts when the name gives no resolution.
+export const DISC_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
+  'bluray',
+  'remux',
+  'dvd',
+])
+
+// The relay cannot re-encode video at play speed, so ASAP never picks these.
+export const REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> = new Set([
+  'hevc',
+  'xvid',
+  'divx',
+])
