@@ -88,3 +88,22 @@ func TestSweepEmptiesTheFolder(t *testing.T) {
 		t.Errorf("Sweep of a missing folder: %v", err)
 	}
 }
+
+func TestDetachSourceOutlivesClose(t *testing.T) {
+	d := New(100)
+	s := d.Space()
+	if err := s.Reserve(context.Background(), 30); err != nil {
+		t.Fatal(err)
+	}
+	release := s.DetachSource()
+	s.ReleaseSource()
+	s.Close()
+	if d.Used() != 30 {
+		t.Fatalf("used = %d after Close, want the detached source's 30", d.Used())
+	}
+	release()
+	release()
+	if d.Used() != 0 {
+		t.Fatalf("used = %d after release, want 0", d.Used())
+	}
+}

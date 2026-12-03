@@ -11,15 +11,28 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runIngestSweep } from '#/sweep.js'
-import type { AddSubtitleInput, IngestEvent, Library } from '#/types.js'
+import type { AddSubtitleInput, IngestEvent, Library, PreparedAudioTrack } from '#/types.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 interface RecordedSubtitle extends Omit<AddSubtitleInput, 'vttPath'> {
   vtt: string
 }
 
+interface StoredAudioTrack extends PreparedAudioTrack {
+  renditionData: Buffer | null
+}
+
 class FakeLibrary implements Library {
-  videos = new Map<string, { filename: string; data: Buffer }>()
+  videos = new Map<
+    string,
+    {
+      filename: string
+      data: Buffer
+      hlsVideoFilename?: string
+      hlsVideoData: Buffer | null
+      audioTracks: StoredAudioTrack[]
+    }
+  >()
   subtitles: RecordedSubtitle[] = []
   failWith: Error | null = null
   onAddSubtitle?: (input: AddSubtitleInput) => Promise<void> | void
@@ -27,10 +40,35 @@ class FakeLibrary implements Library {
   async checkSuperAdmin(): Promise<string> {
     return 'admin@example.com'
   }
-  async addVideo(path: string, filename: string): Promise<string> {
+  async addVideo(
+    path: string,
+    filename: string,
+    options?: {
+      audioTracks?: PreparedAudioTrack[]
+      hlsVideoPath?: string
+      hlsVideoFilename?: string
+    },
+  ): Promise<string> {
     if (this.failWith) throw this.failWith
     const id = randomUUID()
-    this.videos.set(id, { filename, data: await readFile(path) })
+    const audioTracks: StoredAudioTrack[] = []
+    for (const track of options?.audioTracks ?? []) {
+      audioTracks.push({
+        ...track,
+        renditionData: track.renditionPath
+          ? await readFile(track.renditionPath)
+          : null,
+      })
+    }
+    this.videos.set(id, {
+      filename,
+      data: await readFile(path),
+      hlsVideoFilename: options?.hlsVideoFilename,
+      hlsVideoData: options?.hlsVideoPath
+        ? await readFile(options.hlsVideoPath)
+        : null,
+      audioTracks,
+    })
     return id
   }
   async hasMediaFile(mediaFileId: string): Promise<boolean> {
@@ -49,6 +87,13 @@ class FakeLibrary implements Library {
     })
     return randomUUID()
   }
+  async listMediaFiles() {
+    return []
+  }
+  async getMediaFileStream() {
+    return { url: '', audioTracks: [], hasHlsVideo: false }
+  }
+  async updateMediaFileAudio() {}
 }
 
 function hasFfmpeg(): boolean {
@@ -286,5 +331,164 @@ describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
     )
     expect(summary).toEqual({ ingested: 0, failed: 0, removed: 1 })
     expect(await readdir(root)).toEqual(['Fresh.2022'])
+  })
+
+  it('keeps progressive MP4 main file and produces clean video-only and segmented audio-only fMP4s for multi-audio videos', async () => {
+    const meta = join(root, 'chapters.txt')
+    await writeFile(
+      meta,
+      ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=5000\ntitle=Intro\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=5000\nEND=9000\ntitle=Main\n',
+    )
+    const mkv = join(root, 'Dual.Audio.2024.mkv')
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc=duration=9:size=64x64:rate=10',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:duration=9',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=880:duration=9',
+      '-i',
+      meta,
+      '-map',
+      '0',
+      '-map',
+      '1',
+      '-map',
+      '2',
+      '-map_chapters',
+      '3',
+      '-c:v',
+      'mpeg4',
+      '-c:a:0',
+      'ac3',
+      '-c:a:1',
+      'aac',
+      '-metadata:s:a:0',
+      'language=eng',
+      '-metadata:s:a:0',
+      'title=English',
+      '-metadata:s:a:1',
+      'language=123',
+      '-metadata:s:a:1',
+      'title=Commentary',
+      mkv,
+    ])
+    await rm(meta)
+
+    const summary = await runIngestSweep(
+      library,
+      root,
+      options({ subtitleDir }),
+    )
+    expect(summary).toEqual({ ingested: 1, failed: 0, removed: 1 })
+
+    const [, video] = [...library.videos][0]!
+    // Main progressive MP4 stays faststart (not fragmented).
+    expect(video.data.includes(Buffer.from('moof'))).toBe(false)
+
+    // Clean video-only fMP4 has only the video stream and zero audio/data/chapter streams.
+    expect(video.hlsVideoFilename).toBe('Dual.Audio.2024.video.mp4')
+    expect(video.hlsVideoData).not.toBeNull()
+    expect(video.hlsVideoData!.includes(Buffer.from('moof'))).toBe(true)
+    const probeBuffer = async (name: string, data: Buffer) => {
+      const p = join(root, name)
+      await writeFile(p, data)
+      try {
+        return JSON.parse(
+          execFileSync('ffprobe', [
+            '-v',
+            'error',
+            '-print_format',
+            'json',
+            '-show_streams',
+            '-show_chapters',
+            p,
+          ]).toString(),
+        ) as {
+          streams: { codec_type: string; codec_name: string }[]
+          chapters: unknown[]
+        }
+      } finally {
+        await rm(p, { force: true })
+      }
+    }
+    const hlsVideoProbe = await probeBuffer('probe-video.mp4', video.hlsVideoData!)
+    expect(hlsVideoProbe.streams).toHaveLength(1)
+    expect(hlsVideoProbe.streams[0]?.codec_type).toBe('video')
+    expect(hlsVideoProbe.streams[0]?.codec_name).toBe('h264')
+    expect(hlsVideoProbe.chapters).toHaveLength(0)
+
+    expect(video.audioTracks).toHaveLength(2)
+    expect(
+      video.audioTracks.map(
+        ({
+          streamIndex,
+          language,
+          label,
+          codec,
+          channels,
+          isDefault,
+          renditionFilename,
+        }) => ({
+          streamIndex,
+          language,
+          label,
+          codec,
+          channels,
+          isDefault,
+          renditionFilename,
+        }),
+      ),
+    ).toEqual([
+      {
+        streamIndex: 1,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 1,
+        isDefault: true,
+        renditionFilename: 'Dual.Audio.2024.audio.1.mp4',
+      },
+      {
+        streamIndex: 2,
+        language: '',
+        label: 'Commentary',
+        codec: 'aac',
+        channels: 1,
+        isDefault: false,
+        renditionFilename: 'Dual.Audio.2024.audio.2.mp4',
+      },
+    ])
+
+    for (const track of video.audioTracks) {
+      expect(track.renditionData).not.toBeNull()
+      // 9-second audio split with 4-second frag_duration produces multiple moof segments.
+      let moofCount = 0
+      let searchFrom = 0
+      while (true) {
+        const idx = track.renditionData!.indexOf('moof', searchFrom)
+        if (idx === -1) break
+        moofCount += 1
+        searchFrom = idx + 4
+      }
+      expect(moofCount).toBeGreaterThanOrEqual(2)
+      const audioProbe = await probeBuffer(
+        `probe-audio-${track.streamIndex}.mp4`,
+        track.renditionData!,
+      )
+      expect(audioProbe.streams).toHaveLength(1)
+      expect(audioProbe.streams[0]?.codec_type).toBe('audio')
+      expect(audioProbe.streams[0]?.codec_name).toBe('aac')
+      expect(audioProbe.chapters).toHaveLength(0)
+    }
   })
 })

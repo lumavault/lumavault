@@ -102,6 +102,15 @@ service CinemaService {
   // succeeds. Titles with no remaining files disappear from browse while keeping progress.
   rpc DeleteMediaFile(DeleteMediaFileRequest) returns (DeleteMediaFileResponse);
 
+  // Returns a short-lived signed stream URL and recorded audio tracks for one media file.
+  rpc GetMediaFileStream(GetMediaFileStreamRequest) returns (GetMediaFileStreamResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Replaces a media file's recorded audio tracks in place, optionally swapping its stored
+  // video object while preserving its ID, catalog match, and subtitle tracks.
+  rpc UpdateMediaFileAudio(UpdateMediaFileAudioRequest) returns (UpdateMediaFileAudioResponse);
+
   // Finishes a shared-library Cinema upload reservation, verifies the stored object is valid
   // WebVTT with MIME type text/vtt, and attaches it as a subtitle track on a media file.
   rpc AddSubtitleTrack(AddSubtitleTrackRequest) returns (AddSubtitleTrackResponse);
@@ -312,7 +321,8 @@ message PlaybackSource {
   // Storage Gateway stream URL supporting HTTP 206 byte-range requests, with a short-lived
   // read ticket minted by CinemaService embedded in the token query parameter.
   string url = 1;
-  // MIME type of the stream, for example "video/mp4" or "video/quicktime".
+  // MIME type of the stream, for example "video/mp4", "video/quicktime", or
+  // "application/vnd.apple.mpegurl" for HLS playlists.
   string mime_type = 2;
   google.protobuf.Timestamp expires_at = 3;
 }
@@ -331,6 +341,18 @@ message SubtitleTrack {
   string url = 6;
   google.protobuf.Timestamp expires_at = 7;
   google.protobuf.Timestamp added_at = 8;
+}
+
+// AudioTrack describes one audio stream available for a playable media file.
+message AudioTrack {
+  string id = 1;
+  uint32 stream_index = 2;
+  // Optional BCP-47 language code, empty when unknown.
+  string language = 3;
+  string label = 4;
+  string codec = 5;
+  uint32 channels = 6;
+  bool is_default = 7;
 }
 
 message GetPlaybackRequest {
@@ -353,6 +375,7 @@ message GetPlaybackResponse {
   Episode next_episode = 7;
   // Active WebVTT subtitle tracks attached to the played media file.
   repeated SubtitleTrack subtitles = 8;
+  repeated AudioTrack audio_tracks = 9;
 }
 
 message GetDownloadRequest {
@@ -441,11 +464,33 @@ message MediaFile {
   google.protobuf.Timestamp added_at = 9;
 }
 
+// AudioTrackInput registers an audio stream discovered on an uploaded media file.
+message AudioTrackInput {
+  uint32 stream_index = 1;
+  // Optional BCP-47 language code.
+  string language = 2;
+  string label = 3;
+  string codec = 4;
+  uint32 channels = 5;
+  bool is_default = 6;
+  // Optional claimed object ID for an extracted audio rendition.
+  string object_id = 7;
+  // Optional reservation ID from IamService.PrepareUpload for a newly uploaded audio rendition.
+  string reservation_id = 8;
+}
+
 message AddMediaFileRequest {
   // Reservation ID from IamService.PrepareUpload with shared_library set to true.
   string reservation_id = 1;
   // Object ID returned by StorageService.CommitObject.
   string object_id = 2;
+  repeated AudioTrackInput audio_tracks = 3;
+  // Optional reservation ID from IamService.PrepareUpload for a demuxed video-only fMP4
+  // used for HLS playback. Must be paired with hls_video_object_id.
+  string hls_video_reservation_id = 4;
+  // Optional object ID returned by StorageService.CommitObject for the demuxed HLS video.
+  // Must be paired with hls_video_reservation_id.
+  string hls_video_object_id = 5;
 }
 
 message AddMediaFileResponse {
@@ -565,6 +610,42 @@ message DeleteMediaFileRequest {
 }
 
 message DeleteMediaFileResponse {}
+
+message GetMediaFileStreamRequest {
+  string media_file_id = 1;
+}
+
+message GetMediaFileStreamResponse {
+  // Storage Gateway stream URL supporting HTTP 206 byte-range requests, with a short-lived
+  // read ticket minted by CinemaService embedded in the token query parameter.
+  string url = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  repeated AudioTrack audio_tracks = 3;
+  // True when a demuxed video-only fMP4 object is already stored for HLS playback.
+  bool has_hls_video = 4;
+}
+
+message UpdateMediaFileAudioRequest {
+  string media_file_id = 1;
+  // Optional reservation ID from IamService.PrepareUpload when swapping the video object.
+  // Must be paired with object_id.
+  string reservation_id = 2;
+  // Optional object ID returned by StorageService.CommitObject when swapping the video object.
+  // Must be paired with reservation_id.
+  string object_id = 3;
+  repeated AudioTrackInput audio_tracks = 4;
+  // Optional reservation ID from IamService.PrepareUpload for a demuxed video-only fMP4
+  // used for HLS playback. Must be paired with hls_video_object_id.
+  string hls_video_reservation_id = 5;
+  // Optional object ID returned by StorageService.CommitObject for the demuxed HLS video.
+  // Must be paired with hls_video_reservation_id.
+  string hls_video_object_id = 6;
+}
+
+message UpdateMediaFileAudioResponse {
+  MediaFile file = 1;
+  repeated AudioTrack audio_tracks = 2;
+}
 
 message AddSubtitleTrackRequest {
   string media_file_id = 1;

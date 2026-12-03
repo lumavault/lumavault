@@ -16,7 +16,7 @@ load_env
 : "${PORT:=4000}"
 : "${PORTAL_PORT:=3000}"
 : "${CINEMA_PORT:=3002}"
-# The downloader's Play now relay, which make dev does not start.
+# The downloader's Play now relay, published on localhost by docker-compose.downloader.yml.
 : "${RELAY_PORT:=8081}"
 
 # Postgres from docker-compose.yml, with the same default credentials.
@@ -85,13 +85,13 @@ stop_dev() {
   stop_all
 }
 trap stop_dev EXIT
-start downloader env GATEWAY_PORT="${GATEWAY_PORT}" docker compose -f docker-compose.downloader.yml up --build
+start downloader env GATEWAY_PORT="${GATEWAY_PORT}" RELAY_PORT="${RELAY_PORT}" docker compose -f docker-compose.downloader.yml up --build
 
 echo "Gateway  http://localhost:${GATEWAY_PORT}"
 echo "API      http://localhost:${PORT}"
 [[ -f apps/portal/package.json ]] && echo "Portal   ${LUMAVAULT_PORTAL_URL}"
 [[ -f apps/cinema/web/package.json ]] && echo "Cinema   http://localhost:${CINEMA_PORT}"
 echo "Mailpit  http://localhost:8025"
-echo "Downloader through the VPN (logs prefixed [downloader])"
+echo "Downloader through the VPN (logs prefixed [downloader]), Play now relay ${LUMAVAULT_RELAY_URL}"
 
 wait_for_services

@@ -79,6 +79,64 @@ export interface AddSubtitleInput {
   isForced: boolean
 }
 
+/** An audio stream from the converted MP4, with an optional extracted fMP4 rendition. */
+export interface PreparedAudioTrack {
+  streamIndex: number
+  /** Canonical BCP-47 language tag, or empty string when unknown or unrecognized. */
+  language: string
+  label: string
+  codec: string
+  channels: number
+  isDefault: boolean
+  renditionPath?: string
+  renditionFilename?: string
+}
+
+/** Summary of a media file in the shared library, returned by ListMediaFiles. */
+export interface ListedMediaFile {
+  id: string
+  objectId: string
+  filename: string
+  sizeBytes: bigint
+}
+
+/** One audio track already recorded on a media file in the library. */
+export interface RecordedAudioTrack {
+  id: string
+  streamIndex: number
+  language: string
+  label: string
+  codec: string
+  channels: number
+  isDefault: boolean
+}
+
+/** Signed Storage Gateway stream URL, recorded audio tracks, and HLS video status for one media file. */
+export interface MediaFileStream {
+  url: string
+  audioTracks: RecordedAudioTrack[]
+  hasHlsVideo: boolean
+}
+
+/** Input for updating a media file's audio tracks and optionally swapping its video or HLS video object. */
+export interface UpdateMediaFileAudioInput {
+  mediaFileId: string
+  videoPath?: string
+  videoFilename?: string
+  hlsVideoPath?: string
+  hlsVideoFilename?: string
+  audioTracks: PreparedAudioTrack[]
+}
+
+/** Totals reported at the end of a backfill-audio run. */
+export interface BackfillAudioSummary {
+  scanned: number
+  skipped: number
+  recordedSingle: number
+  remuxedMulti: number
+  failed: number
+}
+
 /**
  * Steps of adding a video to the library. Finishing is the AddMediaFile call, which runs to the
  * end even when the tool is stopping.
@@ -103,6 +161,9 @@ export interface Library {
       signal?: AbortSignal
       /** Percent is 0 to 100, or null for a step that cannot measure it. */
       onProgress?: (step: UploadStep, percent: number | null) => void
+      audioTracks?: PreparedAudioTrack[]
+      hlsVideoPath?: string
+      hlsVideoFilename?: string
     },
   ): Promise<string>
   /**
@@ -118,6 +179,21 @@ export interface Library {
     input: AddSubtitleInput,
     options?: { signal?: AbortSignal },
   ): Promise<string>
+  /** Lists every media file in the shared library by paginating ListMediaFiles. */
+  listMediaFiles(options?: { signal?: AbortSignal }): Promise<ListedMediaFile[]>
+  /** Returns a short-lived signed stream URL and current audio tracks for one media file. */
+  getMediaFileStream(
+    mediaFileId: string,
+    signal?: AbortSignal,
+  ): Promise<MediaFileStream>
+  /**
+   * Replaces a media file's recorded audio tracks in place, uploading a replacement video and
+   * any extracted audio renditions first. Cancels all upload reservations on failure.
+   */
+  updateMediaFileAudio(
+    input: UpdateMediaFileAudioInput,
+    options?: { signal?: AbortSignal },
+  ): Promise<void>
 }
 
 /** What a video is doing right now. */

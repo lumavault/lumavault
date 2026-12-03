@@ -107,6 +107,25 @@ var (
 	BrowserAudioCodecs      = []string{"aac", "mp3"}
 )
 
+// Subtitle rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+var (
+	// Subtitle codecs ffmpeg can turn into WebVTT. Picture formats such as PGS would need OCR.
+	TextSubtitleCodecs = []string{"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
+	// Loose subtitle files kept with a video.
+	SubtitleExtensions = []string{".srt", ".ass", ".ssa", ".vtt"}
+)
+
+// Subtitles. Tracks are written as WebVTT, the only format the Cinema player and API take.
+const (
+	VTTExt      = ".vtt"
+	VTTMimeType = "text/vtt"
+	// Holds a job's extracted WebVTT tracks until they are attached to its media file.
+	SubtitlesDirName = "subtitles"
+	// Loose subtitle files a torrent ships with its video are linked under the source folder
+	// here, one numbered folder each, so two files with the same name never clash.
+	SidecarDirName = "sidecars"
+)
+
 // Settings for streams that must be re-encoded.
 const (
 	H264Preset         = "veryfast"
@@ -141,7 +160,7 @@ const (
 // BitTorrent fetching.
 const (
 	// A torrent that gets no metadata or no new bytes for this long fails its candidate, so the
-	// API hands back the next one. Background jobs only; Play now will want a shorter limit.
+	// API hands back the next one. Play now jobs use PlayNowStallTimeout as well.
 	TorrentStallTimeout = 5 * time.Minute
 	// How often a running torrent download checks its progress.
 	TorrentPollInterval = time.Second
@@ -152,3 +171,74 @@ const (
 
 // Extensions of files picked when a torrent candidate names no file, largest first.
 var VideoExtensions = []string{".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg"}
+
+// Play now jobs.
+const (
+	// How long a Play now claim fetches its raced candidates side by side before keeping the one
+	// that moved the most bytes.
+	RaceWindow = 15 * time.Second
+	// A Play now candidate that fetches no new bytes for this long fails, so the next is tried
+	// while the viewer waits.
+	PlayNowStallTimeout = 30 * time.Second
+	// Each raced candidate fetches into its own folder in the job folder, named this plus its
+	// candidate index.
+	RaceDirPrefix = "race-"
+)
+
+// Play now relay tokens, minted by apps/api in src/auth/tickets.ts in the Gateway ticket format
+// under a secret only the API and the relay hold.
+const (
+	RelayTokenPrefix    = "v1."
+	RelayTokenKind      = "rl"
+	RelayTokenClockSkew = 30 * time.Second
+	RelayMinSecretBytes = 32
+	// Query parameter that carries the token, so a video element can use the link as is.
+	RelayTokenParam = "token"
+)
+
+// Play now relay.
+const (
+	// The relay keeps a job's file this long after the job finishes or is cancelled, the life
+	// of a relay link, then deletes it.
+	RelayKeepAfterJob = 6 * time.Hour
+	// A player read waiting this long for bytes marks the job stalled on its progress report.
+	RelayStallAfter = 10 * time.Second
+	// The API hands out links once this much of the file's start is on disk.
+	RelayServableBytes = 2 << 20
+	// How often the relay checks whether a job's start is on disk.
+	RelayPollInterval = time.Second
+	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.
+	RelayReadHeaderTimeout = 10 * time.Second
+	// Paths under /v1/jobs/<job id>/.
+	RelayJobsPrefix       = "/v1/jobs/"
+	RelayStreamName       = "stream"
+	RelayHLSName          = "index.m3u8"
+	RelayHLSInitName      = "init.mp4"
+	RelayHLSSegmentPrefix = "seg-"
+	RelayHLSSegmentExt    = ".m4s"
+	// CORS header so hls.js on the Cinema origin can fetch playlists and segments from relay.
+	RelayCORSAllowOrigin = "*"
+)
+
+// Play now relay probe and HLS settings.
+const (
+	// Target length of each HLS segment. Exact boundaries follow keyframes when indexed.
+	RelayHLSTargetSegmentDuration = 6 * time.Second
+	// Minimum trailing segment length before merging it into the previous segment.
+	RelayHLSMinTailSegmentDuration = time.Second
+	// Fixed video timescale so init.mp4 and every on-demand segment agree on timestamps.
+	RelayHLSVideoTimescale = 90000
+	// Audio sample rate assumed when ffprobe does not report one.
+	RelayHLSDefaultAudioSampleRate = 48000
+	// Bounds probing and on-demand segment generation.
+	RelayProbeTimeout   = 60 * time.Second
+	RelaySegmentTimeout = 2 * time.Minute
+	// Content types for HLS responses.
+	RelayHLSPlaylistContentType = "application/vnd.apple.mpegurl"
+	RelayHLSInitContentType     = "video/mp4"
+	RelayHLSSegmentContentType  = "video/iso.segment"
+)
+
+// Video codecs the relay can serve without re-encoding video. Matches C.2's
+// REENCODE_VIDEO_CODECS: HEVC, XviD, DivX, and 10-bit H.264 fail the candidate instead.
+var RelayVideoCodecs = []string{"h264", "av1"}

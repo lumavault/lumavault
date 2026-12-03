@@ -14,6 +14,7 @@ import {
   NoPlayableSourceErrorSchema,
   PlayableRefSchema,
   UnsupportedMediaFormatErrorSchema,
+  type AudioTrackSchema,
   type CatalogItemSchema,
   type CatalogSearchResultSchema,
   type ContinueWatchingItemSchema,
@@ -25,6 +26,7 @@ import {
   type MediaFileSchema,
   type MovieSchema,
   type PlayableRef,
+  type PlaybackCapabilities,
   type PlaybackSourceSchema,
   type SeasonSchema,
   type SeriesSchema,
@@ -33,6 +35,7 @@ import {
   type WatchProgressSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { signReadTicket } from '#/auth/tickets.js'
+import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import type {
   CatalogEpisode,
   ContinueWatchingEpisodeRow,
@@ -81,7 +84,11 @@ import { releaseObject } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
-import { FINISH_THRESHOLD_PERCENT, PERCENT_SCALE } from './constants.js'
+import {
+  FINISH_THRESHOLD_PERCENT,
+  HLS_MIME_TYPE,
+  PERCENT_SCALE,
+} from './constants.js'
 
 export type ArtUrlSigner = (objectId: string | null) => string
 
@@ -366,6 +373,43 @@ export function subtitleTrackToWire(
     url: signed.url,
     expiresAt: timestampFromDate(signed.expiresAt),
     addedAt: timestampFromDate(track.addedAt),
+  }
+}
+
+/** A signed HLS master playlist URL as a CinemaService PlaybackSource. */
+export function hlsPlaybackSourceToWire(
+  signed: SignedMediaUrl,
+): MessageInitShape<typeof PlaybackSourceSchema> {
+  return {
+    url: signed.url,
+    mimeType: HLS_MIME_TYPE,
+    expiresAt: timestampFromDate(signed.expiresAt),
+  }
+}
+
+/** True when the client capabilities declare support for HLS playback. */
+export function supportsHlsContainer(
+  capabilities: PlaybackCapabilities | undefined,
+): boolean {
+  return (
+    capabilities?.containers.some(
+      (container) => container.toLowerCase() === 'hls',
+    ) ?? false
+  )
+}
+
+/** An audio track row as a CinemaService AudioTrack message. */
+export function audioTrackToWire(
+  track: AudioTrackRow,
+): MessageInitShape<typeof AudioTrackSchema> {
+  return {
+    id: track.id,
+    streamIndex: track.streamIndex,
+    language: track.language ?? '',
+    label: track.label,
+    codec: track.codec,
+    channels: track.channels,
+    isDefault: track.isDefault,
   }
 }
 

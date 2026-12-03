@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,19 +54,31 @@ type fakeAPI struct {
 	downloaded map[string]uint64
 	finished   map[string]string
 	failures   map[string][]string
-	badAuth    int
-	done       chan string
+	// winners holds each race winner reported. onWinner runs as each is reported, under mu.
+	winners  map[string][]uint32
+	onWinner func(jobID string)
+	badAuth  int
+	done     chan string
+	// serving counts StartServingDownload calls per job, servingFormat holds its last format,
+	// and stalled holds each job's last reported stall flag.
+	serving       map[string]int
+	servingFormat map[string]cinemav1.RelayStreamFormat
+	stalled       map[string]bool
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 	return &fakeAPI{
-		queue:      tasks,
-		nextTasks:  map[string][]*cinemav1.DownloadTask{},
-		cancelled:  map[string]bool{},
-		downloaded: map[string]uint64{},
-		finished:   map[string]string{},
-		failures:   map[string][]string{},
-		done:       make(chan string, 16),
+		queue:         tasks,
+		nextTasks:     map[string][]*cinemav1.DownloadTask{},
+		cancelled:     map[string]bool{},
+		downloaded:    map[string]uint64{},
+		finished:      map[string]string{},
+		failures:      map[string][]string{},
+		winners:       map[string][]uint32{},
+		done:          make(chan string, 16),
+		serving:       map[string]int{},
+		servingFormat: map[string]cinemav1.RelayStreamFormat{},
+		stalled:       map[string]bool{},
 	}
 }
 
@@ -102,10 +115,24 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	defer a.mu.Unlock()
 	a.reports++
 	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
+	a.stalled[req.GetJobId()] = req.GetStalled()
 	return &cinemav1.ReportDownloadProgressResponse{
 		LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)),
 		Cancelled:      a.cancelled[req.GetJobId()],
 	}, nil
+}
+
+func (a *fakeAPI) ReportRaceWinner(ctx context.Context, req *cinemav1.ReportRaceWinnerRequest) (*cinemav1.ReportRaceWinnerResponse, error) {
+	if err := a.authed(ctx); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.winners[req.GetJobId()] = append(a.winners[req.GetJobId()], req.GetCandidateIndex())
+	if a.onWinner != nil {
+		a.onWinner(req.GetJobId())
+	}
+	return &cinemav1.ReportRaceWinnerResponse{LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
 func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.PrepareDownloadUploadRequest) (*cinemav1.PrepareDownloadUploadResponse, error) {
@@ -174,6 +201,70 @@ func (copyConverter) Convert(_ context.Context, src, dst string) error {
 	return os.WriteFile(dst, data, 0o600)
 }
 
+func (copyConverter) Subtitles(context.Context, string, string) ([]convert.Subtitle, error) {
+	return nil, nil
+}
+
+// subtitleConverter copies the source and writes the given subtitle tracks into dir, then
+// reports err as some tracks having failed.
+type subtitleConverter struct {
+	copyConverter
+	tracks []convert.Subtitle
+	err    error
+}
+
+func (c subtitleConverter) Subtitles(_ context.Context, _, dir string) ([]convert.Subtitle, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	var out []convert.Subtitle
+	for i, sub := range c.tracks {
+		sub.Path = filepath.Join(dir, strconv.Itoa(i)+".vtt")
+		if err := os.WriteFile(sub.Path, []byte("WEBVTT\n"), 0o600); err != nil {
+			return nil, err
+		}
+		out = append(out, sub)
+	}
+	return out, c.err
+}
+
+// fakeAttacher records each subtitle attached, failing every one when err is set.
+type fakeAttacher struct {
+	mu       sync.Mutex
+	attached map[string][]convert.Subtitle
+	err      error
+	calls    chan struct{}
+}
+
+func newFakeAttacher(err error) *fakeAttacher {
+	return &fakeAttacher{attached: map[string][]convert.Subtitle{}, err: err, calls: make(chan struct{}, 16)}
+}
+
+func (f *fakeAttacher) Attach(_ context.Context, mediaFileID string, sub convert.Subtitle) error {
+	defer func() { f.calls <- struct{}{} }()
+	if _, err := os.Stat(sub.Path); err != nil {
+		return err
+	}
+	if f.err != nil {
+		return f.err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attached[mediaFileID] = append(f.attached[mediaFileID], sub)
+	return nil
+}
+
+func (f *fakeAttacher) waitCalls(t *testing.T, want int) {
+	t.Helper()
+	for range want {
+		select {
+		case <-f.calls:
+		case <-time.After(waitTimeout):
+			t.Fatal("timed out waiting for subtitles to be attached")
+		}
+	}
+}
+
 // localFetcher copies one local file into the job's folder for every candidate.
 type localFetcher struct{ path string }
 
@@ -191,9 +282,13 @@ func (l localFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir s
 }
 
 type options struct {
-	converter Converter
-	dir       string
-	tunnel    Tunnel
+	converter    Converter
+	subtitles    SubtitleAttacher
+	dir          string
+	tunnel       Tunnel
+	raceWindow   time.Duration
+	playNowStall time.Duration
+	relay        Relay
 }
 
 // fakeTunnel is up until set down.
@@ -222,6 +317,9 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	if opt.tunnel == nil {
 		opt.tunnel = &fakeTunnel{}
 	}
+	if opt.subtitles == nil {
+		opt.subtitles = newFakeAttacher(nil)
+	}
 	server := connect.NewServer()
 	cinemav1connect.RegisterCinemaSourcesServiceHandler(server, fake)
 	mux := http.NewServeMux()
@@ -235,8 +333,10 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(
 		connecthttp.NewTransport(gw.Server.Client(), gw.Server.URL)))
 	dir := opt.dir
-	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.tunnel, Config{
+	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.subtitles, opt.tunnel, Config{
 		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond,
+		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
+		Relay: opt.relay,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -308,6 +408,55 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 	}
 	if api.badAuth != 0 {
 		t.Errorf("%d calls arrived without the API key", api.badAuth)
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestFinishedJobAttachesItsSubtitles(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	attacher := newFakeAttacher(nil)
+	tracks := []convert.Subtitle{{Language: "en", Default: true}, {Language: "fr", Label: "Signs"}}
+	h := start(t, api, localFetcher{path}, 1, options{
+		converter: subtitleConverter{tracks: tracks, err: errors.New("one picture track skipped")},
+		subtitles: attacher,
+	})
+	h.waitDone(t, 1)
+	attacher.waitCalls(t, len(tracks))
+	h.shutdown()
+
+	got := attacher.attached["file-job-1"]
+	if len(got) != len(tracks) {
+		t.Fatalf("attached %d tracks to the media file, want %d", len(got), len(tracks))
+	}
+	for i := range got {
+		got[i].Path = ""
+		if got[i] != tracks[i] {
+			t.Errorf("track %d = %+v, want %+v", i, got[i], tracks[i])
+		}
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestFailedSubtitleLeavesTheJobFinished(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	attacher := newFakeAttacher(errors.New("gateway down"))
+	h := start(t, api, localFetcher{path}, 1, options{
+		converter: subtitleConverter{tracks: []convert.Subtitle{{Language: "en"}}},
+		subtitles: attacher,
+	})
+	h.waitDone(t, 1)
+	attacher.waitCalls(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	if _, _, ok := h.gateway.Object(api.finished["job-1"]); !ok {
+		t.Error("job did not finish with its stored file")
+	}
+	if len(api.failures["job-1"]) != 0 {
+		t.Errorf("job failed: %v", api.failures["job-1"])
 	}
 	h.assertTempEmpty(t)
 }

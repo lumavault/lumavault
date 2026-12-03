@@ -12,6 +12,7 @@ export async function createMediaFile(
     .insert(cinemaMediaFiles)
     .values({
       objectId: input.objectId,
+      hlsVideoObjectId: input.hlsVideoObjectId ?? null,
       filename: input.filename,
       container: input.container,
       kind: 'original',

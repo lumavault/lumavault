@@ -109,3 +109,27 @@ export function parseNonNegativeBigint(value: bigint, field: string): bigint {
     `${field} must be between 0 and ${MAX_PG_BIGINT}`,
   )
 }
+
+/**
+ * Normalizes a BCP-47, ISO 639-2/B, or ISO 639-2/T language tag to its canonical BCP-47 form.
+ * Treats empty strings and und (undetermined) as null, and rejects malformed tags.
+ */
+export function normalizeLanguageCode(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return null
+  }
+  let locale: Intl.Locale
+  try {
+    locale = new Intl.Locale(trimmed)
+  } catch {
+    throw new ConnectError(
+      'language must be a valid BCP-47 tag',
+      Code.InvalidArgument,
+    )
+  }
+  if (locale.language === 'und') {
+    return null
+  }
+  return locale.toString()
+}

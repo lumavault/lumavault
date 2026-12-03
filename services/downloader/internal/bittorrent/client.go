@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,10 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 )
+
+// Sample clips shipped with releases, the same pattern as SAMPLE_RE in
+// apps/cinema/ingest/src/constants.ts.
+var samplePattern = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])sample(?:$|[\s._\-\])])`)
 
 // Config sets up the client.
 type Config struct {
@@ -91,11 +96,11 @@ func (c *Client) Close() error {
 // Torrent is one job's use of a torrent. Drop it when the job is done with it.
 type Torrent struct {
 	*torrent.Torrent
-	c    *Client
-	s    *shared
-	ih   metainfo.Hash
-	file *torrent.File
-	once sync.Once
+	c     *Client
+	s     *shared
+	ih    metainfo.Hash
+	files []*torrent.File
+	once  sync.Once
 }
 
 // Add opens a torrent from its info hash and trackers, or joins it when another job already
@@ -129,13 +134,15 @@ func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 	return &Torrent{Torrent: s.t, c: c, s: s, ih: ih}, nil
 }
 
-// Want starts downloading f for this job without changing any other file. Call it once.
-func (t *Torrent) Want(f *torrent.File) {
+// Want starts downloading files for this job without changing any other file. Call it once.
+func (t *Torrent) Want(files ...*torrent.File) {
 	t.c.mu.Lock()
 	defer t.c.mu.Unlock()
-	t.file = f
-	t.s.wanted[f]++
-	f.Download()
+	t.files = files
+	for _, f := range files {
+		t.s.wanted[f]++
+		f.Download()
+	}
 }
 
 // Drop ends this job's use. Its file stops downloading unless another job wants it, and the
@@ -145,10 +152,10 @@ func (t *Torrent) Drop() error {
 	t.once.Do(func() {
 		t.c.mu.Lock()
 		defer t.c.mu.Unlock()
-		if t.file != nil {
-			if t.s.wanted[t.file]--; t.s.wanted[t.file] == 0 {
-				delete(t.s.wanted, t.file)
-				t.file.SetPriority(torrent.PiecePriorityNone)
+		for _, f := range t.files {
+			if t.s.wanted[f]--; t.s.wanted[f] == 0 {
+				delete(t.s.wanted, f)
+				f.SetPriority(torrent.PiecePriorityNone)
 			}
 		}
 		if t.s.users--; t.s.users > 0 {
@@ -201,6 +208,43 @@ func (t *Torrent) ChooseFile(index *uint32) (*torrent.File, error) {
 	return nil, fmt.Errorf("file index %d not found in the torrent", i)
 }
 
+// Sidecars returns the loose subtitle files that belong to video, by the ingest tool's rule in
+// apps/cinema/ingest/src/scan.ts: every subtitle file when the torrent has one video, otherwise
+// those beside it named after it, such as Show.S01E02.en.srt beside Show.S01E02.mkv.
+func (t *Torrent) Sidecars(video *torrent.File) []*torrent.File {
+	files := t.Files()
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.DisplayPath()
+	}
+	var out []*torrent.File
+	for _, i := range sidecarIndexes(paths, slices.Index(files, video)) {
+		out = append(out, files[i])
+	}
+	return out
+}
+
+// sidecarIndexes returns the indexes of the subtitle paths that belong to the video at paths[video].
+func sidecarIndexes(paths []string, video int) []int {
+	var videos, subs []int
+	for i, path := range paths {
+		switch {
+		case isVideo(path) && !isSample(path):
+			videos = append(videos, i)
+		case slices.Contains(constants.SubtitleExtensions, strings.ToLower(filepath.Ext(path))):
+			subs = append(subs, i)
+		}
+	}
+	if len(videos) == 1 && videos[0] == video {
+		return subs
+	}
+	dir, stem := splitStem(paths[video])
+	return slices.DeleteFunc(subs, func(i int) bool {
+		d, name := splitStem(paths[i])
+		return d != dir || (name != stem && !strings.HasPrefix(name, stem+"."))
+	})
+}
+
 // Path is where a file of this torrent is written on disk.
 func (t *Torrent) Path(f *torrent.File) string {
 	fi := f.FileInfo()
@@ -239,4 +283,16 @@ func filePath(opts storage.FilePathMakerOpts) string {
 
 func isVideo(path string) bool {
 	return slices.Contains(constants.VideoExtensions, strings.ToLower(filepath.Ext(path)))
+}
+
+// isSample reports whether a video is a sample clip by its name or folder.
+func isSample(path string) bool {
+	dir, stem := splitStem(path)
+	return samplePattern.MatchString(stem) || samplePattern.MatchString(filepath.Base(dir))
+}
+
+// splitStem returns a torrent path's folder and its file name without the extension.
+func splitStem(path string) (string, string) {
+	base := filepath.Base(path)
+	return filepath.Dir(path), strings.TrimSuffix(base, filepath.Ext(base))
 }

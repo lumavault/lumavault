@@ -519,9 +519,11 @@ message DownloadTask {
   // Set for Play now and Wait for quality jobs: race these candidates, keep the fastest, and
   // report it with ReportRaceWinner. Location and size are unset when this is set.
   repeated RaceCandidate race = 7;
+  // The job's mode. Play now jobs give up on a candidate sooner when it makes no progress.
+  RequestMode mode = 8;
   // Set for upgrade jobs: the stored copy being replaced. The downloader fails the candidate
   // instead of uploading when the new copy is not a higher preset or its duration is off.
-  UpgradeBaseline upgrade = 8;
+  UpgradeBaseline upgrade = 9;
 }
 
 // The stored copy an upgrade job replaces.

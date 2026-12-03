@@ -16,6 +16,8 @@ type Progress func(downloaded, total uint64)
 // Space reserves temp disk for a source before it is written, waiting while the cap is full.
 type Space interface {
 	Reserve(ctx context.Context, sourceBytes uint64) error
+	// DetachSource keeps the source's share held past the attempt, until release is called.
+	DetachSource() (release func())
 }
 
 // Fetcher downloads a task's candidate into dir and returns the path of the source file. It

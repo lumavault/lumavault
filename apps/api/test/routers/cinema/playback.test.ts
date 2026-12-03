@@ -13,11 +13,12 @@ import {
   NoPlayableSourceErrorSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { READ_TICKET_TTL_SECONDS, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { verifyTicket } from '#/auth/tickets.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
@@ -26,7 +27,7 @@ import {
 } from '#/db/schemas/cinema.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
-import { RPC_PREFIX } from '#/routes.js'
+import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import {
@@ -225,6 +226,7 @@ async function attachClaimedFile(options: {
   container?: 'mp4' | 'mov'
   sizeBytes?: bigint
   releasedAt?: Date | null
+  hlsVideoObjectId?: string | null
 }) {
   const objectId = `obj-${randomUUID()}`
   await database.db.insert(iamObjectClaims).values({
@@ -233,10 +235,18 @@ async function attachClaimedFile(options: {
     bytes: options.sizeBytes ?? 4096n,
     releasedAt: options.releasedAt ?? null,
   })
+  if (options.hlsVideoObjectId) {
+    await database.db.insert(iamObjectClaims).values({
+      objectId: options.hlsVideoObjectId,
+      app: 'cinema',
+      bytes: options.sizeBytes ?? 4096n,
+    })
+  }
   const [row] = await database.db
     .insert(cinemaMediaFiles)
     .values({
       objectId,
+      hlsVideoObjectId: options.hlsVideoObjectId ?? null,
       filename: options.filename ?? 'movie.mp4',
       movieId: options.movieId ?? null,
       episodeId: options.episodeId ?? null,
@@ -771,6 +781,241 @@ describe('resume position and duration', () => {
     const last = await client.getPlayback({ target: episodeRef(seasonTwo.id) })
     expect(last.episode?.seasonNumber).toBe(2)
     expect(last.nextEpisode).toBeUndefined()
+  })
+
+  it('returns audioTracks ordered by isDefault desc then streamIndex asc', async () => {
+    const movie = await insertMovie({ title: 'Multi Audio' })
+    const file = await attachClaimedFile({ movieId: movie.id })
+
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: file.id,
+        streamIndex: 2,
+        language: 'fr',
+        label: 'French',
+        codec: 'ac3',
+        channels: 6,
+        isDefault: false,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 0,
+        language: null,
+        label: 'Commentary',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 1,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+      },
+    ])
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+
+    expect(
+      playback.audioTracks.map((t) => ({
+        streamIndex: t.streamIndex,
+        language: t.language,
+        label: t.label,
+        codec: t.codec,
+        channels: t.channels,
+        isDefault: t.isDefault,
+      })),
+    ).toEqual([
+      {
+        streamIndex: 1,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+      },
+      {
+        streamIndex: 0,
+        language: '',
+        label: 'Commentary',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+      },
+      {
+        streamIndex: 2,
+        language: 'fr',
+        label: 'French',
+        codec: 'ac3',
+        channels: 6,
+        isDefault: false,
+      },
+    ])
+    for (const track of playback.audioTracks) {
+      expect(track.id).toMatch(/^[0-9a-f-]{36}$/)
+    }
+  })
+
+  it('returns HLS master playlist source first when capabilities include hls, hlsVideoObjectId is set, and >= 2 audio renditions exist', async () => {
+    const movie = await insertMovie({ title: 'Multi Audio HLS' })
+    const file = await attachClaimedFile({
+      movieId: movie.id,
+      hlsVideoObjectId: `obj-hls-video-${randomUUID()}`,
+    })
+    const enObj = `obj-audio-en-${randomUUID()}`
+    const frObj = `obj-audio-fr-${randomUUID()}`
+
+    await database.db.insert(iamObjectClaims).values([
+      { objectId: enObj, app: 'cinema', bytes: 1024n },
+      { objectId: frObj, app: 'cinema', bytes: 1024n },
+    ])
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: file.id,
+        streamIndex: 0,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+        objectId: enObj,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 1,
+        language: 'fr',
+        label: 'French',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+        objectId: frObj,
+      },
+    ])
+
+    const client = cinemaClient(alice.headers)
+    const beforeMs = Date.now()
+    const withHls = await client.getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['mp4', 'hls'] },
+    })
+
+    expect(withHls.sources).toHaveLength(2)
+    const [hlsSource, mp4Source] = withHls.sources
+    expect(hlsSource!.mimeType).toBe('application/vnd.apple.mpegurl')
+    expect(mp4Source!.mimeType).toBe('video/mp4')
+
+    const hlsUrl = new URL(hlsSource!.url)
+    expect(hlsUrl.pathname).toBe(`${CINEMA_HLS_PATH}/${file.id}/master.m3u8`)
+    expect(hlsUrl.searchParams.get('exp')).toBeTruthy()
+    expect(hlsUrl.searchParams.get('sig')).toBeTruthy()
+
+    const expiresAtMs = timestampDate(hlsSource!.expiresAt!).getTime()
+    expect(expiresAtMs).toBeGreaterThanOrEqual(
+      beforeMs + (READ_TICKET_TTL_SECONDS - 5) * 1000,
+    )
+
+    const playlistRes = await app.request(`${hlsUrl.pathname}${hlsUrl.search}`)
+    expect(playlistRes.status).toBe(200)
+    expect(playlistRes.headers.get('content-type')).toBe(
+      'application/vnd.apple.mpegurl',
+    )
+    const playlistBody = await playlistRes.text()
+    expect(playlistBody).toContain('#EXTM3U')
+    expect(playlistBody).toContain('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio"')
+    expect(playlistBody).toContain('NAME="English"')
+    expect(playlistBody).toContain('NAME="French"')
+
+    const withoutHls = await client.getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['mp4'] },
+    })
+    expect(withoutHls.sources).toHaveLength(1)
+    expect(withoutHls.sources[0]!.mimeType).toBe('video/mp4')
+  })
+
+  it('returns only progressive MP4 source when fewer than 2 audio tracks have rendition objectIds', async () => {
+    const movie = await insertMovie({ title: 'Single Rendition' })
+    const file = await attachClaimedFile({ movieId: movie.id })
+    const enObj = `obj-audio-only-en-${randomUUID()}`
+
+    await database.db
+      .insert(iamObjectClaims)
+      .values({ objectId: enObj, app: 'cinema', bytes: 1024n })
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: file.id,
+        streamIndex: 0,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+        objectId: enObj,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 1,
+        language: 'es',
+        label: 'Spanish',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+        objectId: null,
+      },
+    ])
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['hls', 'mp4'] },
+    })
+    expect(playback.sources).toHaveLength(1)
+    expect(playback.sources[0]!.mimeType).toBe('video/mp4')
+  })
+
+  it('returns only progressive MP4 source when hlsVideoObjectId is null even with >= 2 audio renditions', async () => {
+    const movie = await insertMovie({ title: 'Missing HLS Video' })
+    const file = await attachClaimedFile({ movieId: movie.id })
+    const enObj = `obj-audio-nohls-en-${randomUUID()}`
+    const frObj = `obj-audio-nohls-fr-${randomUUID()}`
+
+    await database.db.insert(iamObjectClaims).values([
+      { objectId: enObj, app: 'cinema', bytes: 1024n },
+      { objectId: frObj, app: 'cinema', bytes: 1024n },
+    ])
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: file.id,
+        streamIndex: 0,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+        objectId: enObj,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 1,
+        language: 'fr',
+        label: 'French',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+        objectId: frObj,
+      },
+    ])
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['hls', 'mp4'] },
+    })
+    expect(playback.sources).toHaveLength(1)
+    expect(playback.sources[0]!.mimeType).toBe('video/mp4')
   })
 })
 

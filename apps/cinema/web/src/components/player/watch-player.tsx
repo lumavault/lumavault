@@ -14,6 +14,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
+import { HLS_MIME_TYPE } from './constants'
 import {
   Player,
   type PlayerSource,
@@ -48,12 +49,12 @@ function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
   }
 }
 
-// Library files always play as files with byte ranges.
+// Library sources are HLS playlists or files played with byte ranges, told apart by MIME type.
 function toPlayerSource(source: PlaybackSource): PlayerSource {
   return {
     url: source.url,
     expiresAt: source.expiresAt ? timestampDate(source.expiresAt) : undefined,
-    format: 'file',
+    format: source.mimeType === HLS_MIME_TYPE ? 'hls' : 'file',
   }
 }
 
@@ -95,8 +96,8 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     )
   }
 
-  const source = playback.data.sources[0]
-  if (!source) {
+  const { sources, audioTracks } = playback.data
+  if (!sources[0]) {
     return <NoSourceMessage />
   }
 
@@ -105,17 +106,18 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
   const refreshPlayback = async (): Promise<RefreshedPlayback> => {
     const result = await playback.refetch()
     const data = result.data
-    const fresh = data?.sources[0]
-    if (result.isError || !data || !fresh) {
+    const fresh = data?.sources
+    if (result.isError || !data || !fresh || !fresh[0]) {
       throw result.error ?? new Error('no playback source')
     }
-    return { source: toPlayerSource(fresh), subtitles: data.subtitles }
+    return { sources: fresh.map(toPlayerSource), subtitles: data.subtitles }
   }
 
   return (
     <Player
-      initialSource={toPlayerSource(source)}
+      initialSources={sources.map(toPlayerSource)}
       initialSubtitles={playback.data.subtitles}
+      initialAudioTracks={audioTracks}
       resumePositionMs={playback.data.resumePositionMs}
       onReportProgress={(report: ProgressReport) =>
         reportProgress({ target: { target }, ...report })

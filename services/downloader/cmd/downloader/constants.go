@@ -10,8 +10,10 @@ const (
 	defaultConversions = 1
 	defaultDiskCap     = "200GiB"
 	// 0 lets the OS pick a free port for BitTorrent peers.
-	defaultTorrentPort      = 0
-	maxPort                 = 65535
+	defaultTorrentPort = 0
+	maxPort            = 65535
+	// Matches RELAY_PORT in scripts/dev.sh, which the API's default relay link points at.
+	defaultRelayPort        = 8081
 	defaultPollInterval     = 10 * time.Second
 	defaultProgressInterval = 15 * time.Second
 	// gluetun's control server, reached over loopback because the downloader shares its network.
@@ -27,8 +29,10 @@ const (
 	envVPNControl  = "LUMAVAULT_DOWNLOADER_VPN_CONTROL_URL"
 	envHomeIP      = "LUMAVAULT_DOWNLOADER_HOME_IP"
 	envTorrentPort = "LUMAVAULT_DOWNLOADER_TORRENT_PORT"
+	envRelayPort   = "LUMAVAULT_RELAY_PORT"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
-	envAPIKey = "LUMAVAULT_DOWNLOADER_API_KEY"
+	envAPIKey      = "LUMAVAULT_DOWNLOADER_API_KEY"
+	envRelaySecret = "LUMAVAULT_RELAY_SECRET"
 )
 
 // Size suffixes accepted by -disk-cap. Longest first, so GiB is not read as B.
