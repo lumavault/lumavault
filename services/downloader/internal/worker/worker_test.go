@@ -9,8 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,13 +27,15 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1/lumavaultv1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/api"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fakegateway"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
+	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
 
 const (
-	apiToken     = "admin-token"
+	apiKey       = "lvk_abc_secret"
 	uploadTicket = "upload-ticket"
 	waitTimeout  = 10 * time.Second
 )
@@ -43,32 +49,39 @@ type fakeAPI struct {
 	nextTasks map[string][]*cinemav1.DownloadTask
 	cancelled map[string]bool
 	reports   int
-	finished  map[string]string
-	failures  map[string][]string
-	badAuth   int
-	done      chan string
+	// downloaded is the last byte count each job reported.
+	downloaded map[string]uint64
+	finished   map[string]string
+	failures   map[string][]string
+	// winners holds each race winner reported. onWinner runs as each is reported, under mu.
+	winners  map[string][]uint32
+	onWinner func(jobID string)
+	badAuth  int
+	done     chan string
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 	return &fakeAPI{
-		queue:     tasks,
-		nextTasks: map[string][]*cinemav1.DownloadTask{},
-		cancelled: map[string]bool{},
-		finished:  map[string]string{},
-		failures:  map[string][]string{},
-		done:      make(chan string, 16),
+		queue:      tasks,
+		nextTasks:  map[string][]*cinemav1.DownloadTask{},
+		cancelled:  map[string]bool{},
+		downloaded: map[string]uint64{},
+		finished:   map[string]string{},
+		failures:   map[string][]string{},
+		winners:    map[string][]uint32{},
+		done:       make(chan string, 16),
 	}
 }
 
 func (a *fakeAPI) authed(ctx context.Context) error {
 	info, ok := connect.CallInfoForServerContext(ctx)
-	if ok && info.RequestHeader().Get(constants.AuthorizationHeader) == constants.BearerPrefix+apiToken {
+	if ok && info.RequestHeader().Get(constants.APIKeyHeader) == apiKey && info.RequestHeader().Get(constants.AuthorizationHeader) == "" {
 		return nil
 	}
 	a.mu.Lock()
 	a.badAuth++
 	a.mu.Unlock()
-	return connect.NewError(connect.CodeUnauthenticated, "no session")
+	return connect.NewError(connect.CodeUnauthenticated, "invalid API key")
 }
 
 func (a *fakeAPI) ClaimDownloadJob(ctx context.Context, _ *cinemav1.ClaimDownloadJobRequest) (*cinemav1.ClaimDownloadJobResponse, error) {
@@ -92,10 +105,24 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reports++
+	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
 	return &cinemav1.ReportDownloadProgressResponse{
 		LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)),
 		Cancelled:      a.cancelled[req.GetJobId()],
 	}, nil
+}
+
+func (a *fakeAPI) ReportRaceWinner(ctx context.Context, req *cinemav1.ReportRaceWinnerRequest) (*cinemav1.ReportRaceWinnerResponse, error) {
+	if err := a.authed(ctx); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.winners[req.GetJobId()] = append(a.winners[req.GetJobId()], req.GetCandidateIndex())
+	if a.onWinner != nil {
+		a.onWinner(req.GetJobId())
+	}
+	return &cinemav1.ReportRaceWinnerResponse{LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
 func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.PrepareDownloadUploadRequest) (*cinemav1.PrepareDownloadUploadResponse, error) {
@@ -153,9 +180,67 @@ type harness struct {
 	stopped chan struct{}
 }
 
+// copyConverter stands in for ffmpeg by copying the source unchanged.
+type copyConverter struct{}
+
+func (copyConverter) Convert(_ context.Context, src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o600)
+}
+
+// localFetcher copies one local file into the job's folder for every candidate.
+type localFetcher struct{ path string }
+
+func (l localFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+	data, err := os.ReadFile(l.path)
+	if err != nil {
+		return "", err
+	}
+	if err := space.Reserve(ctx, uint64(len(data))); err != nil {
+		return "", err
+	}
+	progress(uint64(len(data)), uint64(len(data)))
+	dst := filepath.Join(dir, filepath.Base(l.path))
+	return dst, os.WriteFile(dst, data, 0o600)
+}
+
+type options struct {
+	converter    Converter
+	dir          string
+	tunnel       Tunnel
+	raceWindow   time.Duration
+	playNowStall time.Duration
+}
+
+// fakeTunnel is up until set down.
+type fakeTunnel struct{ down atomic.Bool }
+
+func (f *fakeTunnel) Check(context.Context) error {
+	if f.down.Load() {
+		return errors.New("tunnel down")
+	}
+	return nil
+}
+
 // start runs a Worker against the fake API and a fake Gateway until the test ends.
-func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int) *harness {
+func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ...options) *harness {
 	t.Helper()
+	opt := options{converter: copyConverter{}}
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	if opt.converter == nil {
+		opt.converter = copyConverter{}
+	}
+	if opt.dir == "" {
+		opt.dir = t.TempDir()
+	}
+	if opt.tunnel == nil {
+		opt.tunnel = &fakeTunnel{}
+	}
 	server := connect.NewServer()
 	cinemav1connect.RegisterCinemaSourcesServiceHandler(server, fake)
 	mux := http.NewServeMux()
@@ -165,12 +250,13 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int) *harnes
 	gw := fakegateway.New(uploadTicket)
 	t.Cleanup(gw.Server.Close)
 
-	client := api.New(apiSrv.Client(), apiSrv.URL, apiToken)
+	client := api.New(apiSrv.Client(), apiSrv.URL, apiKey)
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(
 		connecthttp.NewTransport(gw.Server.Client(), gw.Server.URL)))
-	dir := t.TempDir()
-	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, Config{
-		Jobs: jobs, Dir: dir, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond,
+	dir := opt.dir
+	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.tunnel, Config{
+		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond,
+		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -226,7 +312,7 @@ func localFile(t *testing.T, size int) (string, []byte) {
 func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 	path, data := localFile(t, 5*1024*1024)
 	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
-	h := start(t, api, fetch.LocalFile{Path: path}, 6)
+	h := start(t, api, localFetcher{path}, 6)
 	h.waitDone(t, 1)
 	h.shutdown()
 	api.mu.Lock()
@@ -241,7 +327,7 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 		t.Errorf("stored %d bytes as %s (%s), want the local file", len(stored), obj.GetFilename(), obj.GetMimeType())
 	}
 	if api.badAuth != 0 {
-		t.Errorf("%d calls arrived without the bearer token", api.badAuth)
+		t.Errorf("%d calls arrived without the API key", api.badAuth)
 	}
 	h.assertTempEmpty(t)
 }
@@ -254,7 +340,7 @@ type blockingFetcher struct {
 	started chan struct{}
 }
 
-func (b *blockingFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir string, progress fetch.Progress) (string, error) {
+func (b *blockingFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir string, _ fetch.Space, progress fetch.Progress) (string, error) {
 	if err := os.WriteFile(filepath.Join(dir, "partial"), []byte("x"), 0o600); err != nil {
 		return "", err
 	}
@@ -269,6 +355,25 @@ func (b *blockingFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, d
 	b.running--
 	b.mu.Unlock()
 	return "", ctx.Err()
+}
+
+func TestClaimsNothingWhileTunnelIsDown(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	tunnel := &fakeTunnel{}
+	tunnel.down.Store(true)
+	h := start(t, api, localFetcher{path}, 1, options{tunnel: tunnel})
+
+	time.Sleep(100 * time.Millisecond)
+	api.mu.Lock()
+	queued := len(api.queue)
+	api.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("claimed a job while the tunnel was down")
+	}
+
+	tunnel.down.Store(false)
+	h.waitDone(t, 1)
 }
 
 func TestCancelledJobStopsAndCleansUp(t *testing.T) {
@@ -335,20 +440,20 @@ func TestRunsAtMostJobsAtOnce(t *testing.T) {
 }
 
 // failFirst fails candidates whose link is "bad" and copies the local file for the rest.
-type failFirst struct{ local fetch.LocalFile }
+type failFirst struct{ local localFetcher }
 
-func (f failFirst) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, progress fetch.Progress) (string, error) {
+func (f failFirst) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
 	if task.GetLocation().GetHttpsUrl() == "bad" {
 		return "", errors.New("source refused")
 	}
-	return f.local.Fetch(ctx, task, dir, progress)
+	return f.local.Fetch(ctx, task, dir, space, progress)
 }
 
 func TestFailedCandidateMovesToNext(t *testing.T) {
 	path, _ := localFile(t, 1000)
 	api := newFakeAPI(task("job-1", "bad"))
 	api.nextTasks["job-1"] = []*cinemav1.DownloadTask{task("job-1", "good")}
-	h := start(t, api, failFirst{fetch.LocalFile{Path: path}}, 6)
+	h := start(t, api, failFirst{localFetcher{path}}, 6)
 	h.waitDone(t, 1)
 	h.shutdown()
 	api.mu.Lock()
@@ -374,4 +479,114 @@ func TestJobWithNoCandidatesLeftEnds(t *testing.T) {
 		t.Errorf("failures = %v", got)
 	}
 	h.assertTempEmpty(t)
+}
+
+func TestRunDeletesLeftoversFromACrash(t *testing.T) {
+	dir := t.TempDir()
+	left := filepath.Join(dir, "old-job", constants.SourceDirName)
+	if err := os.MkdirAll(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(left, "movie.mkv"), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := start(t, newFakeAPI(), fetch.Unsupported{}, 1, options{dir: dir})
+	deadline := time.Now().Add(waitTimeout)
+	for {
+		if entries, _ := os.ReadDir(dir); len(entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("leftover temp files were not deleted on startup")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.shutdown()
+}
+
+// TestHTTPSJobEndsWithStandardMP4 runs a job end to end: a local HTTPS server serves an MKV that
+// browsers cannot play, and the Gateway ends up with an H.264 and AAC MP4.
+func TestHTTPSJobEndsWithStandardMP4(t *testing.T) {
+	if err := convert.CheckTools(); err != nil {
+		t.Skipf("skipping: %v (install ffmpeg to run the end-to-end conversion test)", err)
+	}
+	src := filepath.Join(t.TempDir(), "movie.mkv")
+	gen := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=10",
+		"-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "ac3", src)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("make sample: %v: %s", err, out)
+	}
+	files := http.NewServeMux()
+	files.HandleFunc("/films/movie.mkv", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, src) })
+	files.Handle("/go", http.RedirectHandler("/films/movie.mkv", http.StatusFound))
+	srv := httptest.NewTLSServer(files)
+	defer srv.Close()
+
+	guard, err := netguard.New([]string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetcher := fetch.ByLocation{
+		HTTPS:   fetch.HTTPS{Client: guard.Client(srv.Client().Transport.(*http.Transport))},
+		Torrent: fetch.Unsupported{},
+	}
+	api := newFakeAPI(task("job-1", srv.URL+"/go"))
+	h := start(t, api, fetcher, 6, options{converter: convert.New(1)})
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	if f := api.failures["job-1"]; len(f) != 0 {
+		t.Fatalf("job failed: %v", f)
+	}
+	obj, stored, ok := h.gateway.Object(api.finished["job-1"])
+	if !ok {
+		t.Fatal("no object stored")
+	}
+	if obj.GetFilename() != "movie.mp4" || obj.GetMimeType() != "video/mp4" {
+		t.Errorf("stored %s (%s)", obj.GetFilename(), obj.GetMimeType())
+	}
+	out := filepath.Join(t.TempDir(), "stored.mp4")
+	if err := os.WriteFile(out, stored, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	streams, err := convert.Probe(context.Background(), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codecs []string
+	for _, s := range streams {
+		codecs = append(codecs, s.Codec)
+	}
+	if !slices.Equal(codecs, []string{"h264", "aac"}) {
+		t.Errorf("stored codecs %v, want h264 and aac", codecs)
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestHTTPSJobToPrivateAddressFails(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	guard, err := netguard.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetcher := fetch.HTTPS{Client: guard.Client(srv.Client().Transport.(*http.Transport))}
+	api := newFakeAPI(withSize(task("job-1", srv.URL+"/movie.mkv"), 10))
+	h := start(t, api, fetcher, 1)
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	if f := api.failures["job-1"]; len(f) != 1 || !strings.Contains(f[0], netguard.ErrBlocked.Error()) {
+		t.Errorf("failures = %v, want the private address refused", f)
+	}
+	h.assertTempEmpty(t)
+}
+
+func withSize(t *cinemav1.DownloadTask, n uint64) *cinemav1.DownloadTask {
+	t.SizeBytes = &n
+	return t
 }

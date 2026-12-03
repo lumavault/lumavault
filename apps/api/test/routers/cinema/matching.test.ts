@@ -1123,9 +1123,10 @@ describe('MatchMediaFile', () => {
 
     const oldMovieId =
       first.file!.match.case === 'movie' ? first.file!.match.value.movieId : ''
-    expect(await codeOf(client.getMovie({ movieId: oldMovieId }))).toBe(
-      Code.NotFound,
-    )
+    // The old movie keeps its catalog row, now without a file.
+    expect(
+      (await client.getMovie({ movieId: oldMovieId })).movie?.available,
+    ).toBe(false)
 
     const asOtherMovie = await client.matchMediaFile({
       mediaFileId: file.id,

@@ -1,8 +1,9 @@
 import * as React from 'react'
 
 // Draws the frame at a hovered time by seeking a hidden copy of the stream, one seek at a time.
+// Does nothing without a stream.
 export function useFramePreview(
-  src: string,
+  src: string | undefined,
   canvasRef: React.RefObject<HTMLCanvasElement | null>,
 ) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
@@ -41,7 +42,7 @@ export function useFramePreview(
   }, [])
 
   const ensureVideo = React.useCallback(() => {
-    if (videoRef.current) {
+    if (videoRef.current || !src) {
       return videoRef.current
     }
     const video = document.createElement('video')
@@ -72,6 +73,9 @@ export function useFramePreview(
   const preview = React.useCallback(
     (seconds: number) => {
       const video = ensureVideo()
+      if (!video) {
+        return
+      }
       pendingRef.current = seconds
       if (
         !seekingRef.current &&

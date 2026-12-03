@@ -29,13 +29,15 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Returns full details and the caller's watch progress for one movie.
+  // Returns full details and the caller's watch progress for one movie, including a movie whose
+  // file was removed (marked not available). NotFound only for a movie never in the library.
   rpc GetMovie(GetMovieRequest) returns (GetMovieResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
   // Returns full details for one series along with its seasons, episodes, and the caller's
-  // watch progress on each episode.
+  // watch progress on each episode. Episodes whose file was removed stay listed, marked not
+  // available.
   rpc GetSeries(GetSeriesRequest) returns (GetSeriesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -151,6 +153,11 @@ message Movie {
   // Unset when the caller has no recorded progress for this movie.
   WatchProgress progress = 9;
   google.protobuf.Timestamp added_at = 10;
+  // True when the movie has a media file to play. False when its file was removed, for example
+  // evicted to free space: metadata, art, and progress stay, added_at is unset, and GetPlayback
+  // fails until the movie is back in the library. Only GetMovie and GetHome's continue_watching
+  // return movies that are not available.
+  bool available = 11;
 }
 
 message SeriesSummary {
@@ -181,9 +188,14 @@ message Episode {
   // Unset when the caller has no recorded progress for this episode.
   WatchProgress progress = 10;
   google.protobuf.Timestamp added_at = 11;
+  // True when the episode has a media file to play. False when its file was removed, for example
+  // evicted to free space: metadata, art, and progress stay, added_at is unset, and GetPlayback
+  // fails until the episode is back in the library. Only GetSeries and GetHome's
+  // continue_watching return episodes that are not available.
+  bool available = 12;
 }
 
-// Season groups a series's available episodes by season number.
+// Season groups a series's episodes by season number.
 message Season {
   uint32 season_number = 1;
   repeated Episode episodes = 2;
@@ -224,6 +236,8 @@ message ContinueWatchingItem {
     ContinueWatchingEpisode episode = 2;
   }
   WatchProgress progress = 3;
+  reserved 4;
+  reserved "available";
 }
 
 message GetHomeRequest {}

@@ -1,12 +1,14 @@
 // Conversions between IamService wire types and the API's own values. Shared by the IAM
 // router files; it registers no RPCs itself.
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   App,
   Role,
   WorkerRunStatus,
+  type ApiKeySchema,
+  type CreateApiKeyRequest,
   type HouseholdInviteSchema,
   type HouseholdSchema,
   type HouseholdSummarySchema,
@@ -29,6 +31,7 @@ import type { Invitation } from '#/data/auth/invitation/types.js'
 import type { MemberWithUser } from '#/data/auth/member/types.js'
 import type { Organization } from '#/data/auth/organization/types.js'
 import type { User } from '#/data/auth/user/types.js'
+import type { ApiKeyListing } from '#/data/iam/api-key/types.js'
 import type { HouseholdInvite } from '#/data/iam/household-invite/types.js'
 import type { Household } from '#/data/iam/household/types.js'
 import type { IamApp } from '#/iam/constants.js'
@@ -134,6 +137,36 @@ export function usageToWire(
     usedBytes: h.usedBytes,
     reservedBytes: h.reservedBytes,
     remainingBytes: left > 0n ? left : 0n,
+  }
+}
+
+/** A listed API key as an IamService ApiKey. The key and its hash never leave the API. */
+export function apiKeyToWire({
+  apiKey,
+  owner,
+}: ApiKeyListing): MessageInitShape<typeof ApiKeySchema> {
+  return {
+    id: apiKey.id,
+    name: apiKey.name,
+    description: apiKey.description,
+    shortId: apiKey.shortId,
+    owner,
+    createdAt: timestampFromDate(apiKey.createdAt),
+    expiresAt: apiKey.expiresAt
+      ? timestampFromDate(apiKey.expiresAt)
+      : undefined,
+    lastUsedAt: apiKey.lastUsedAt
+      ? timestampFromDate(apiKey.lastUsedAt)
+      : undefined,
+  }
+}
+
+/** The fields of a CreateApiKey request, before validation. An unset expiry means never. */
+export function newApiKeyFromWire(req: CreateApiKeyRequest) {
+  return {
+    name: req.name,
+    description: req.description,
+    expiresAt: req.expiresAt ? timestampDate(req.expiresAt) : null,
   }
 }
 

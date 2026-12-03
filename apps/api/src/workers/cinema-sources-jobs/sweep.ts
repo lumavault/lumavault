@@ -11,7 +11,11 @@ import {
 } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
-import { rankCandidates, type AddonCandidate } from '#/lib/addons/index.js'
+import {
+  rankCandidates,
+  type AddonCandidate,
+  type CandidateContext,
+} from '#/lib/addons/index.js'
 import type { TmdbClient } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
@@ -75,7 +79,7 @@ export async function chooseCandidatesForQueuedJobs(
       break
     }
     try {
-      const outcome = await chooseForJob(ctx, job)
+      const outcome = await chooseCandidatesForJob(ctx, job)
       if (outcome !== 'unchanged') {
         summary[outcome] += 1
       }
@@ -87,7 +91,12 @@ export async function chooseCandidatesForQueuedJobs(
   return summary
 }
 
-async function chooseForJob(
+/**
+ * Asks every enabled source for one queued job and stores its ranked candidates, or ends it
+ * Unavailable. The sweep runs it for each queued job, and RequestTitle runs it at once for a
+ * new Play now job. Running it twice for one job is safe: only the first result is stored.
+ */
+export async function chooseCandidatesForJob(
   ctx: ModuleContext,
   job: DownloadJobRow,
 ): Promise<JobOutcome> {
@@ -112,14 +121,15 @@ async function chooseForJob(
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
   }
 
-  const originalLanguage = await originalLanguageOf(tmdbClientFor(ctx), target)
-  // Track B only queues When ready jobs, which ignore the ASAP floor's year and runtime.
-  const ranked = rankCandidates([...sourceOf.keys()], {
-    mode: 'when_ready',
-    originalLanguage,
-    releaseYear: null,
-    runtimeMinutes: null,
-  }).slice(0, STORED_CANDIDATE_COUNT)
+  const context = await candidateContextFor(tmdbClientFor(ctx), job, target)
+  const offered = [...sourceOf.keys()]
+  let ranked = rankCandidates(offered, context)
+  // With nothing watchable, a Play now job still downloads the When ready pick, and the viewer
+  // waits for the stored file instead.
+  if (ranked.length === 0 && context.mode === 'asap') {
+    ranked = rankCandidates(offered, { ...context, mode: 'when_ready' })
+  }
+  ranked = ranked.slice(0, STORED_CANDIDATE_COUNT)
   if (ranked.length === 0) {
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
   }
@@ -136,6 +146,47 @@ async function endUnavailable(
 ): Promise<JobOutcome> {
   const row = await markDownloadJobUnavailable(ctx.db, job.id, reason)
   return row ? 'unavailable' : 'unchanged'
+}
+
+// The ranking inputs for a job. Only Play now needs the release year and runtime, for the
+// watchable floor, so When ready jobs skip those TMDB calls.
+async function candidateContextFor(
+  tmdb: TmdbClient,
+  job: DownloadJobRow,
+  target: DownloadTarget,
+): Promise<CandidateContext> {
+  const [originalLanguage, details] = await Promise.all([
+    originalLanguageOf(tmdb, target),
+    job.mode === 'asap' ? releaseDetailsOf(tmdb, target) : null,
+  ])
+  return {
+    mode: job.mode,
+    originalLanguage,
+    releaseYear: details?.releaseYear ?? null,
+    runtimeMinutes: details?.runtimeMinutes ?? null,
+  }
+}
+
+// A movie's release year and runtime, or an episode's air year and runtime.
+async function releaseDetailsOf(
+  tmdb: TmdbClient,
+  target: DownloadTarget,
+): Promise<{ releaseYear: number | null; runtimeMinutes: number | null }> {
+  if (target.kind === 'movie') {
+    const movie = await tmdb.getMovie(target.tmdbMovieId)
+    return {
+      releaseYear: movie?.releaseYear ?? null,
+      runtimeMinutes: movie?.runtimeMinutes ?? null,
+    }
+  }
+  const season = await tmdb.getSeason(target.tmdbSeriesId, target.seasonNumber)
+  const episode = season?.episodes.find(
+    (e) => e.episodeNumber === target.episodeNumber,
+  )
+  return {
+    releaseYear: episode?.airDate ? Number(episode.airDate.slice(0, 4)) : null,
+    runtimeMinutes: episode?.runtimeMinutes ?? null,
+  }
 }
 
 function originalLanguageOf(

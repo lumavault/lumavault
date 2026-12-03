@@ -30,6 +30,21 @@ export async function requireSignedIn(
   return viewer
 }
 
+/** A signed-in user calling with a session, not an API key, for RPCs a key must never reach. */
+export async function requireSession(
+  input: GuardInput,
+  ctx: ModuleContext,
+): Promise<Viewer> {
+  const viewer = await requireSignedIn(input, ctx)
+  if (viewer.authMethod !== 'session') {
+    throw new ConnectError(
+      'requires a signed-in session',
+      Code.PermissionDenied,
+    )
+  }
+  return viewer
+}
+
 /** The server owner, whatever household they are in. */
 export async function requireSuperAdmin(
   input: GuardInput,

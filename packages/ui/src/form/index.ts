@@ -7,11 +7,13 @@ export {
 } from './context'
 export {
   CheckboxField,
+  DateField,
   PasswordField,
   SelectField,
   TextareaField,
   TextField,
   type CheckboxFieldProps,
+  type DateFieldProps,
   type PasswordFieldProps,
   type SelectFieldItem,
   type SelectFieldProps,

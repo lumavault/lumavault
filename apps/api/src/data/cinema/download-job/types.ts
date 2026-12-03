@@ -1,6 +1,7 @@
 import type {
   cinemaDownloadJobs,
   cinemaDownloadJobStatus,
+  cinemaRequestMode,
   cinemaRequestPriority,
 } from '#/db/schemas/cinema/requests.js'
 
@@ -10,6 +11,9 @@ export type DownloadJobRow = typeof cinemaDownloadJobs.$inferSelect
 /** high, medium, or low; Postgres orders them high first. */
 export type RequestPriorityValue =
   (typeof cinemaRequestPriority.enumValues)[number]
+
+/** when_ready or asap (Play now); Postgres orders asap last, so claims sort it descending. */
+export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 export type DownloadJobStatusValue =
   (typeof cinemaDownloadJobStatus.enumValues)[number]
@@ -29,6 +33,7 @@ export interface NewDownloadJob {
   target: DownloadTarget
   displayTitle: string
   priority: RequestPriorityValue
+  mode: RequestModeValue
 }
 
 /** Identifies a job held by one downloader. */
@@ -48,5 +53,10 @@ export type LeasedDownloadJobChanges = Partial<
     | 'totalBytes'
     | 'leaseExpiresAt'
     | 'mediaFileId'
+    | 'candidates'
+    | 'raceWinner'
+    | 'servingFormat'
+    | 'servingStartedAt'
+    | 'stalledAt'
   >
 >

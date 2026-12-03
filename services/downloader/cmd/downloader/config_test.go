@@ -1,20 +1,32 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+const testHomeIP = "203.0.113.7"
+
+func setRequired(t *testing.T) {
+	t.Helper()
+	t.Setenv(envAPIKey, "secret")
+	t.Setenv(envHomeIP, testHomeIP)
+}
 
 func TestParseConfigDefaults(t *testing.T) {
-	t.Setenv(envToken, "secret")
+	setRequired(t)
 	cfg, err := parseConfig(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.jobs != defaultJobs || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.token != "secret" {
+	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" ||
+		cfg.vpnControlURL != defaultVPNControlURL || cfg.homeIP.String() != testHomeIP {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
 
 func TestParseConfigFlagBeatsEnv(t *testing.T) {
-	t.Setenv(envToken, "secret")
+	setRequired(t)
 	t.Setenv(envJobs, "2")
 	cfg, err := parseConfig([]string{"-jobs", "3"})
 	if err != nil {
@@ -30,15 +42,22 @@ func TestParseConfigRejects(t *testing.T) {
 		env  map[string]string
 		args []string
 	}{
-		"missing token":      {env: map[string]string{envToken: ""}},
-		"zero jobs":          {args: []string{"-jobs", "0"}},
-		"bad jobs env":       {env: map[string]string{envJobs: "many"}},
-		"bad api url":        {args: []string{"-api-url", "localhost:4000"}},
-		"missing local file": {args: []string{"-local-file", "/does/not/exist"}},
+		"missing API key":  {env: map[string]string{envAPIKey: ""}},
+		"zero jobs":        {args: []string{"-jobs", "0"}},
+		"bad jobs env":     {env: map[string]string{envJobs: "many"}},
+		"bad api url":      {args: []string{"-api-url", "localhost:4000"}},
+		"zero conversions": {args: []string{"-conversions", "0"}},
+		"bad disk cap":     {args: []string{"-disk-cap", "lots"}},
+		"zero disk cap":    {env: map[string]string{envDiskCap: "0GiB"}},
+		"missing home ip":  {env: map[string]string{envHomeIP: ""}},
+		"bad home ip":      {args: []string{"-home-ip", "home"}},
+		"bad vpn url":      {args: []string{"-vpn-control-url", "127.0.0.1:8000"}},
+		"port too high":    {args: []string{"-torrent-port", "70000"}},
+		"bad port env":     {env: map[string]string{envTorrentPort: "any"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(envToken, "secret")
+			setRequired(t)
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}
@@ -46,5 +65,43 @@ func TestParseConfigRejects(t *testing.T) {
 				t.Fatal("parseConfig accepted it")
 			}
 		})
+	}
+}
+
+func TestParseConfigTorrentPort(t *testing.T) {
+	setRequired(t)
+	cfg, err := parseConfig(nil)
+	if err != nil || cfg.torrentPort != 0 {
+		t.Fatalf("default port = %d, %v; want 0", cfg.torrentPort, err)
+	}
+	t.Setenv(envTorrentPort, "51413")
+	if cfg, err = parseConfig(nil); err != nil || cfg.torrentPort != 51413 {
+		t.Errorf("env port = %d, %v; want 51413", cfg.torrentPort, err)
+	}
+}
+
+func TestParseConfigDiskCapAndAllowList(t *testing.T) {
+	setRequired(t)
+	t.Setenv(envAllowList, " 127.0.0.1, ,cdn.lan ,10.0.0.0/8")
+	cfg, err := parseConfig([]string{"-disk-cap", "512MiB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.diskCap != 512<<20 {
+		t.Errorf("diskCap = %d", cfg.diskCap)
+	}
+	if want := []string{"127.0.0.1", "cdn.lan", "10.0.0.0/8"}; !slices.Equal(cfg.allowList, want) {
+		t.Errorf("allowList = %v, want %v", cfg.allowList, want)
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]uint64{"200GiB": 200 << 30, "1TiB": 1 << 40, "1024": 1024, "8 B": 8} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v, want %d", in, got, err, want)
+		}
+	}
+	if _, err := parseSize("99999999999TiB"); err == nil {
+		t.Error("accepted an overflowing size")
 	}
 }

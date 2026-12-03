@@ -131,8 +131,8 @@ export type UploadStep = 'hashing' | 'uploading' | 'finishing'
 /** The shared Cinema library, reached as a Super-Admin through the public API. */
 export interface Library {
   /**
-   * Returns the signed-in user's email, or throws when the token is invalid or not a
-   * Super-Admin. Each call also keeps the session from expiring while idle.
+   * Returns the email of the API key's owner, or throws when the key is invalid or its
+   * owner is not a Super-Admin.
    */
   checkSuperAdmin(signal?: AbortSignal): Promise<string>
   /**

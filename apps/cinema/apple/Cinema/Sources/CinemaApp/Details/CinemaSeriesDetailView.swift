@@ -75,22 +75,28 @@ public struct CinemaSeriesDetailView: View {
 
                             VStack(alignment: .leading, spacing: 16) {
                                 if let next = series.nextEpisode {
-                                    Button {
-                                        router.play(.episode(id: next.episode.id))
-                                    } label: {
-                                        let code = CinemaFormatting.episodeCode(
-                                            season: next.episode.seasonNumber,
-                                            episode: next.episode.episodeNumber
-                                        )
-                                        Label(
-                                            "\(next.isResume ? "Resume" : "Play") \(code)",
-                                            systemImage: "play.fill"
-                                        )
-                                        #if !os(tvOS)
-                                        .frame(maxWidth: isRegularWidth ? nil : .infinity)
-                                        #endif
+                                    let code = CinemaFormatting.episodeCode(
+                                        season: next.episode.seasonNumber,
+                                        episode: next.episode.episodeNumber
+                                    )
+                                    if next.episode.available {
+                                        Button {
+                                            router.play(.episode(id: next.episode.id))
+                                        } label: {
+                                            Label(
+                                                "\(next.isResume ? "Resume" : "Play") \(code)",
+                                                systemImage: "play.fill"
+                                            )
+                                            #if !os(tvOS)
+                                            .frame(maxWidth: isRegularWidth ? nil : .infinity)
+                                            #endif
+                                        }
+                                        .cinemaPrimaryButton()
+                                    } else {
+                                        Text("\(code) not available")
+                                            .font(.headline)
+                                            .foregroundStyle(CinemaTheme.mutedForeground)
                                     }
-                                    .cinemaPrimaryButton()
                                 }
 
                                 if !series.overview.isEmpty {
@@ -337,7 +343,8 @@ private struct TVEpisodeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Button(action: onPlay) {
+            // A not available episode stays focusable for its context menu but does not play.
+            Button(action: { if episode.available { onPlay() } }) {
                 ZStack(alignment: .bottomLeading) {
                     SignedArtView(
                         urlString: episode.stillURL,
@@ -348,6 +355,7 @@ private struct TVEpisodeCard: View {
                         aspectRatio: 16 / 9
                     )
                     .frame(width: stillWidth, height: stillHeight)
+                    .opacity(episode.available ? 1 : CinemaTheme.unavailableArtOpacity)
 
                     if progressFraction > 0 && !isWatched {
                         LinearGradient(
@@ -378,8 +386,10 @@ private struct TVEpisodeCard: View {
             }
             .buttonStyle(.card)
             .contextMenu {
-                Button(action: onPlay) {
-                    Label(isResumable ? "Resume" : "Play", systemImage: "play.fill")
+                if episode.available {
+                    Button(action: onPlay) {
+                        Label(isResumable ? "Resume" : "Play", systemImage: "play.fill")
+                    }
                 }
 
                 Button(action: onToggleWatched) {
@@ -392,7 +402,7 @@ private struct TVEpisodeCard: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("EPISODE \(episode.episodeNumber)")
+                Text(episode.available ? "EPISODE \(episode.episodeNumber)" : "EPISODE \(episode.episodeNumber) • NOT AVAILABLE")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(CinemaTheme.mutedForeground)
 
@@ -460,6 +470,9 @@ private struct EpisodeRow: View {
         if isRegularWidth && !episode.airDate.isEmpty {
             parts.append(episode.airDate)
         }
+        if !episode.available {
+            parts.append("Not available")
+        }
         return parts.filter { !$0.isEmpty }.joined(separator: " • ")
     }
 
@@ -500,6 +513,7 @@ private struct EpisodeRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(!episode.available)
 
                 Menu {
                     Button(action: onToggleWatched) {
@@ -530,6 +544,7 @@ private struct EpisodeRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
+                .disabled(!episode.available)
             }
         }
         .padding(.vertical, 14)
@@ -546,16 +561,19 @@ private struct EpisodeRow: View {
                 aspectRatio: 16 / 9
             )
             .frame(width: stillWidth, height: stillHeight)
+            .opacity(episode.available ? 1 : CinemaTheme.unavailableArtOpacity)
 
-            Image(systemName: "play.fill")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(Color.black.opacity(0.55), in: Circle())
-                .overlay(
-                    Circle()
-                        .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                )
+            if episode.available {
+                Image(systemName: "play.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Color.black.opacity(0.55), in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                    )
+            }
         }
         .overlay(alignment: .bottom) {
             // Keep the progress bar strictly inside the fixed thumbnail bounds so its

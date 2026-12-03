@@ -1,171 +1,9 @@
 {
-  "id": "80d79ffb-c658-4f43-a970-d2aa4e9e5eb2",
+  "id": "e77020fa-6b70-4100-b059-022cda66015d",
   "prevId": "5b5d2b90-8f71-48f8-b086-257c40c2720c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
-    "cinema.audio_tracks": {
-      "name": "audio_tracks",
-      "schema": "cinema",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "media_file_id": {
-          "name": "media_file_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "stream_index": {
-          "name": "stream_index",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "codec": {
-          "name": "codec",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "channels": {
-          "name": "channels",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 2
-        },
-        "is_default": {
-          "name": "is_default",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "object_id": {
-          "name": "object_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "audio_tracks_media_file_stream_index_unique": {
-          "name": "audio_tracks_media_file_stream_index_unique",
-          "columns": [
-            {
-              "expression": "media_file_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "stream_index",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "audio_tracks_media_file_id_idx": {
-          "name": "audio_tracks_media_file_id_idx",
-          "columns": [
-            {
-              "expression": "media_file_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "audio_tracks_media_file_id_media_files_id_fk": {
-          "name": "audio_tracks_media_file_id_media_files_id_fk",
-          "tableFrom": "audio_tracks",
-          "tableTo": "media_files",
-          "schemaTo": "cinema",
-          "columnsFrom": [
-            "media_file_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "audio_tracks_object_id_object_claims_object_id_fk": {
-          "name": "audio_tracks_object_id_object_claims_object_id_fk",
-          "tableFrom": "audio_tracks",
-          "tableTo": "object_claims",
-          "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "audio_tracks_object_id_unique": {
-          "name": "audio_tracks_object_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "object_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "audio_tracks_stream_index_nonnegative": {
-          "name": "audio_tracks_stream_index_nonnegative",
-          "value": "\"cinema\".\"audio_tracks\".\"stream_index\" >= 0"
-        },
-        "audio_tracks_channels_positive": {
-          "name": "audio_tracks_channels_positive",
-          "value": "\"cinema\".\"audio_tracks\".\"channels\" > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "cinema.episodes": {
       "name": "episodes",
       "schema": "cinema",
@@ -1685,6 +1523,266 @@
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
+    },
+    "cinema.evictions": {
+      "name": "evictions",
+      "schema": "cinema",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "movie_id": {
+          "name": "movie_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "episode_id": {
+          "name": "episode_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "display_title": {
+          "name": "display_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_activity_at": {
+          "name": "last_activity_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evicted_at": {
+          "name": "evicted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "evictions_evicted_at_idx": {
+          "name": "evictions_evicted_at_idx",
+          "columns": [
+            {
+              "expression": "evicted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "evictions_movie_id_movies_id_fk": {
+          "name": "evictions_movie_id_movies_id_fk",
+          "tableFrom": "evictions",
+          "tableTo": "movies",
+          "schemaTo": "cinema",
+          "columnsFrom": [
+            "movie_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "evictions_episode_id_episodes_id_fk": {
+          "name": "evictions_episode_id_episodes_id_fk",
+          "tableFrom": "evictions",
+          "tableTo": "episodes",
+          "schemaTo": "cinema",
+          "columnsFrom": [
+            "episode_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "evictions_at_most_one_target": {
+          "name": "evictions_at_most_one_target",
+          "value": "not (\"cinema\".\"evictions\".\"movie_id\" is not null and \"cinema\".\"evictions\".\"episode_id\" is not null)"
+        },
+        "evictions_size_bytes_nonnegative": {
+          "name": "evictions_size_bytes_nonnegative",
+          "value": "\"cinema\".\"evictions\".\"size_bytes\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "cinema.playback_events": {
+      "name": "playback_events",
+      "schema": "cinema",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "movie_id": {
+          "name": "movie_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "episode_id": {
+          "name": "episode_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "media_file_id": {
+          "name": "media_file_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "playback_event_kind",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "playback_events_media_file_created_at_idx": {
+          "name": "playback_events_media_file_created_at_idx",
+          "columns": [
+            {
+              "expression": "media_file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"cinema\".\"playback_events\".\"media_file_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "playback_events_user_id_user_id_fk": {
+          "name": "playback_events_user_id_user_id_fk",
+          "tableFrom": "playback_events",
+          "tableTo": "user",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "playback_events_movie_id_movies_id_fk": {
+          "name": "playback_events_movie_id_movies_id_fk",
+          "tableFrom": "playback_events",
+          "tableTo": "movies",
+          "schemaTo": "cinema",
+          "columnsFrom": [
+            "movie_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "playback_events_episode_id_episodes_id_fk": {
+          "name": "playback_events_episode_id_episodes_id_fk",
+          "tableFrom": "playback_events",
+          "tableTo": "episodes",
+          "schemaTo": "cinema",
+          "columnsFrom": [
+            "episode_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "playback_events_media_file_id_media_files_id_fk": {
+          "name": "playback_events_media_file_id_media_files_id_fk",
+          "tableFrom": "playback_events",
+          "tableTo": "media_files",
+          "schemaTo": "cinema",
+          "columnsFrom": [
+            "media_file_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "playback_events_exactly_one_target": {
+          "name": "playback_events_exactly_one_target",
+          "value": "(\"cinema\".\"playback_events\".\"movie_id\" is not null) <> (\"cinema\".\"playback_events\".\"episode_id\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
     }
   },
   "enums": {
@@ -1745,6 +1843,14 @@
         "high",
         "medium",
         "low"
+      ]
+    },
+    "cinema.playback_event_kind": {
+      "name": "playback_event_kind",
+      "schema": "cinema",
+      "values": [
+        "playback",
+        "offline_download"
       ]
     }
   },
