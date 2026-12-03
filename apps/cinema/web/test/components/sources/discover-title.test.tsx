@@ -91,6 +91,8 @@ function renderRequests(initialPath: string) {
             episodes: [1, 2, 3, 4].map((episodeNumber) => ({
               episodeNumber,
               title: `Chapter ${seasonNumber}.${episodeNumber}`,
+              runtimeMinutes: 52,
+              stillUrl: `/api/cinema/catalog-images/still/s${seasonNumber}e${episodeNumber}.jpg`,
             })),
           })),
         }),
@@ -205,6 +207,12 @@ describe('Request on the Discovery title page', () => {
 
     const episodes = await screen.findByRole('list', { name: 'Episodes' })
     expect(episodes).toHaveTextContent('Chapter 1.1')
+    // Rows match the library series page: still art and runtime.
+    expect(episodes).toHaveTextContent('52m')
+    expect(episodes.querySelector('img')).toHaveAttribute(
+      'src',
+      '/api/cinema/catalog-images/still/s1e1.jpg',
+    )
     expect(screen.getByRole('combobox', { name: 'Season' })).toHaveTextContent(
       'Season 1',
     )

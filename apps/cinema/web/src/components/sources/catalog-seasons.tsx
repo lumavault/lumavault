@@ -16,6 +16,7 @@ import {
 } from '@lumavault/ui/components/ui/select'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useQuery } from '@lumavault/ui/rpc'
+import { EpisodeArt, EpisodeRowFrame } from '#/components/series/episode-list'
 import { RequestControl } from '#/components/sources/request-control'
 import {
   episodeTarget,
@@ -48,37 +49,33 @@ function CatalogEpisodeRow({
   )
 
   return (
-    <li className="flex items-start gap-4 border-b border-border py-4 last:border-b-0 sm:gap-6">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h3 className="text-row min-w-0 truncate">
-          <span className="text-foreground/60">{episode.episodeNumber}.</span>{' '}
-          {episode.title}
-        </h3>
-        {episode.overview ? (
-          <p className="line-clamp-3 max-w-prose text-sm text-pretty text-foreground/75">
-            {episode.overview}
-          </p>
-        ) : null}
-      </div>
-      <div className="shrink-0 self-center">
-        <RequestControl
-          size="sm"
-          status={statuses.statusOf(target)}
-          disabled={isPending}
-          label={`Request episode ${episode.episodeNumber}`}
-          onRequest={() =>
-            request({
-              case: 'episode',
-              value: {
-                tmdbSeriesId,
-                seasonNumber,
-                episodeNumber: episode.episodeNumber,
-              },
-            })
-          }
-        />
-      </div>
-    </li>
+    <EpisodeRowFrame
+      episodeNumber={episode.episodeNumber}
+      title={episode.title}
+      overview={episode.overview}
+      runtimeMinutes={episode.runtimeMinutes}
+      art={<EpisodeArt title={episode.title} src={episode.stillUrl} />}
+      trailing={
+        <div className="shrink-0 self-center">
+          <RequestControl
+            size="sm"
+            status={statuses.statusOf(target)}
+            disabled={isPending}
+            label={`Request episode ${episode.episodeNumber}`}
+            onRequest={() =>
+              request({
+                case: 'episode',
+                value: {
+                  tmdbSeriesId,
+                  seasonNumber,
+                  episodeNumber: episode.episodeNumber,
+                },
+              })
+            }
+          />
+        </div>
+      }
+    />
   )
 }
 

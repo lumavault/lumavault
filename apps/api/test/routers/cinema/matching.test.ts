@@ -628,7 +628,14 @@ describe('SearchCatalog, GetCatalogSeries, and GetCatalogSeason', () => {
         },
       ],
     })
-    expect(JSON.stringify(season)).not.toContain('s01e01-still')
+    // Stills come back as signed links to the API image proxy, never TMDB links.
+    expect(season.episodes[0]!.runtimeMinutes).toBe(57)
+    expect(season.episodes[0]!.stillUrl).toMatch(
+      new RegExp(
+        `^${ctx.config.apiUrl}${CINEMA_CATALOG_IMAGE_PATH}/still/s01e01-still\\.jpg\\?sig=`,
+      ),
+    )
+    expect(JSON.stringify(season)).not.toContain('tmdb.org')
 
     const specials = await getClient.getCatalogSeason({
       tmdbSeriesId: 95396,

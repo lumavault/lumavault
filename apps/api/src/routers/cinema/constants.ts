@@ -10,6 +10,7 @@ export const PERCENT_SCALE = 100n
 export const CATALOG_IMAGE_SIZES = {
   poster: 'w500',
   backdrop: 'w1280',
+  still: 'w300',
 } as const
 
 // Largest single image the proxy will fetch and hold.

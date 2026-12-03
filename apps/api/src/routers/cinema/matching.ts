@@ -176,7 +176,7 @@ export const module: ApiModule = {
       if (!season) {
         throw new ConnectError('catalog season not found', Code.NotFound)
       }
-      return catalogSeasonToWire(season)
+      return catalogSeasonToWire(season, createCatalogImageUrlSigner(ctx))
     })
 
     router.rpc(CinemaService.method.matchMediaFile, async (req, call) => {

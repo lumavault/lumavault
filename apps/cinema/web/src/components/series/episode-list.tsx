@@ -1,3 +1,4 @@
+import type * as React from 'react'
 import type { Episode } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
@@ -55,58 +56,107 @@ function EpisodeMenu({ episode }: { episode: Episode }) {
   )
 }
 
-function EpisodeRow({ episode }: { episode: Episode }) {
-  const runtime = formatRuntime(episode.runtimeMinutes)
-  const watched = Boolean(episode.progress?.finished)
+const EPISODE_ART_CLASS = 'relative w-32 shrink-0 sm:w-48'
 
+// The row layout shared by library episodes and episodes that can be requested from Discover.
+export function EpisodeRowFrame({
+  episodeNumber,
+  title,
+  overview,
+  runtimeMinutes,
+  art,
+  badge,
+  trailing,
+}: {
+  episodeNumber: number
+  title: string
+  overview: string
+  runtimeMinutes: number
+  art: React.ReactNode
+  badge?: React.ReactNode
+  trailing: React.ReactNode
+}) {
+  const runtime = formatRuntime(runtimeMinutes)
   return (
     <li className="flex items-start gap-4 border-b border-border py-4 last:border-b-0 sm:gap-6">
-      <PlayLink
-        playable={{ case: 'episodeId', value: episode.id }}
-        aria-label={`Play episode ${episode.episodeNumber}, ${episode.title}`}
-        className="group/episode relative w-32 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:w-48"
-      >
-        <TitleArt
-          title={episode.title}
-          src={episode.stillUrl}
-          aspect="backdrop"
-          decorative
-        >
-          <span className="absolute inset-0 flex items-center justify-center bg-scrim/40 opacity-0 transition-opacity group-hover/episode:opacity-100 group-focus-visible/episode:opacity-100 motion-reduce:transition-none">
-            <PlayIcon className="size-8 fill-current" />
-          </span>
-          <ProgressBar
-            progress={episode.progress}
-            className="absolute inset-x-0 bottom-0"
-          />
-        </TitleArt>
-      </PlayLink>
+      {art}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-baseline gap-3">
           <h3 className="text-row min-w-0 truncate">
-            <span className="text-foreground/60">{episode.episodeNumber}.</span>{' '}
-            {episode.title}
+            <span className="text-foreground/60">{episodeNumber}.</span> {title}
           </h3>
-          {watched ? (
-            <CheckIcon
-              aria-label="Watched"
-              className="size-4 shrink-0 self-center text-primary"
-            />
-          ) : null}
+          {badge}
           {runtime ? (
             <span className="ml-auto shrink-0 text-sm text-foreground/60">
               {runtime}
             </span>
           ) : null}
         </div>
-        {episode.overview ? (
+        {overview ? (
           <p className="line-clamp-3 max-w-prose text-sm text-pretty text-foreground/75">
-            {episode.overview}
+            {overview}
           </p>
         ) : null}
       </div>
-      <EpisodeMenu episode={episode} />
+      {trailing}
     </li>
+  )
+}
+
+// Episode art without a play link, for episodes not in the library yet.
+export function EpisodeArt({ title, src }: { title: string; src: string }) {
+  return (
+    <TitleArt
+      title={title}
+      src={src}
+      aspect="backdrop"
+      decorative
+      className={EPISODE_ART_CLASS}
+    />
+  )
+}
+
+function EpisodeRow({ episode }: { episode: Episode }) {
+  const watched = Boolean(episode.progress?.finished)
+
+  return (
+    <EpisodeRowFrame
+      episodeNumber={episode.episodeNumber}
+      title={episode.title}
+      overview={episode.overview}
+      runtimeMinutes={episode.runtimeMinutes}
+      art={
+        <PlayLink
+          playable={{ case: 'episodeId', value: episode.id }}
+          aria-label={`Play episode ${episode.episodeNumber}, ${episode.title}`}
+          className={`group/episode ${EPISODE_ART_CLASS} rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background`}
+        >
+          <TitleArt
+            title={episode.title}
+            src={episode.stillUrl}
+            aspect="backdrop"
+            decorative
+          >
+            <span className="absolute inset-0 flex items-center justify-center bg-scrim/40 opacity-0 transition-opacity group-hover/episode:opacity-100 group-focus-visible/episode:opacity-100 motion-reduce:transition-none">
+              <PlayIcon className="size-8 fill-current" />
+            </span>
+            <ProgressBar
+              progress={episode.progress}
+              className="absolute inset-x-0 bottom-0"
+            />
+          </TitleArt>
+        </PlayLink>
+      }
+      badge={
+        watched ? (
+          <CheckIcon
+            aria-label="Watched"
+            className="size-4 shrink-0 self-center text-primary"
+          />
+        ) : null
+      }
+      trailing={<EpisodeMenu episode={episode} />}
+    />
   )
 }
 
