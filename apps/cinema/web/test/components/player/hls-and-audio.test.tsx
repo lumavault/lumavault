@@ -672,10 +672,103 @@ describe('HLS playback and audio track selection', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
     expect(
-      await screen.findByRole('menuitemradio', { name: 'Turkish (Stereo AAC)' }),
+      await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
     ).toHaveAttribute('aria-checked', 'true')
     expect(
-      await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
+      await screen.findByRole('menuitemradio', { name: 'Turkish (Stereo AAC)' }),
     ).toBeInTheDocument()
+  })
+
+  it('falls back to ffprobe default when neither saved language nor English is present, then first track', async () => {
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        audioTracks: [
+          create(AudioTrackSchema, {
+            id: 'a-fr',
+            streamIndex: 1,
+            language: 'fr',
+            label: '',
+            codec: 'aac',
+            channels: 2,
+            isDefault: false,
+          }),
+          create(AudioTrackSchema, {
+            id: 'a-ja',
+            streamIndex: 2,
+            language: 'ja',
+            label: '',
+            codec: 'aac',
+            channels: 6,
+            isDefault: true,
+          }),
+        ],
+      }),
+    )
+
+    await findVideo()
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+    const hls = FakeHls.instances[0]!
+    act(() => {
+      hls.audioTracks = [
+        { id: 0, name: 'fr', lang: 'fr', default: false },
+        { id: 1, name: 'ja', lang: 'ja', default: true },
+      ]
+      hls.audioTrack = 0
+      hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+        audioTracks: hls.audioTracks,
+      })
+    })
+
+    expect(hls.audioTrack).toBe(1)
+    fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
+    expect(
+      await screen.findByRole('menuitemradio', { name: 'Japanese (5.1 AAC)' }),
+    ).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('falls back to the first track when no saved language, English, or default track matches', async () => {
+    window.localStorage.setItem(AUDIO_LANGUAGE_STORAGE_KEY, 'de')
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        audioTracks: [
+          create(AudioTrackSchema, {
+            id: 'a-fr',
+            streamIndex: 1,
+            language: 'fr',
+            label: '',
+            codec: 'aac',
+            channels: 2,
+            isDefault: false,
+          }),
+          create(AudioTrackSchema, {
+            id: 'a-es',
+            streamIndex: 2,
+            language: 'es',
+            label: '',
+            codec: 'aac',
+            channels: 2,
+            isDefault: false,
+          }),
+        ],
+      }),
+    )
+
+    await findVideo()
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+    const hls = FakeHls.instances[0]!
+    act(() => {
+      hls.audioTracks = [
+        { id: 0, name: 'fr', lang: 'fr', default: false },
+        { id: 1, name: 'es', lang: 'es', default: false },
+      ]
+      hls.audioTrack = 1
+      hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+        audioTracks: hls.audioTracks,
+      })
+    })
+
+    expect(hls.audioTrack).toBe(0)
   })
 })

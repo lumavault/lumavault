@@ -55,3 +55,6 @@ export const SUBTITLE_SHORT_LIST_LANGUAGE = 'en'
 
 // LocalStorage key for persisting the user's preferred audio language subtag.
 export const AUDIO_LANGUAGE_STORAGE_KEY = 'lumavault:cinema:audio-language'
+
+// Fallback audio language when no saved user preference matches.
+export const DEFAULT_AUDIO_FALLBACK_LANGUAGE = 'en'
