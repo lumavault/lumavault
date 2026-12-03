@@ -16,6 +16,7 @@ import (
 
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1/lumavaultv1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/api"
+	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
@@ -54,9 +55,15 @@ func main() {
 		log.Error("invalid allow-list", "err", err)
 		os.Exit(2)
 	}
+	torrents, err := bittorrent.New(bittorrent.Config{Port: cfg.torrentPort, Dir: cfg.dir, Guard: guard, Log: log})
+	if err != nil {
+		log.Error("could not start the BitTorrent client", "err", err)
+		os.Exit(1)
+	}
+	defer torrents.Close()
 	fetcher := fetch.ByLocation{
 		HTTPS:   fetch.HTTPS{Client: guard.Client(http.DefaultTransport.(*http.Transport))},
-		Torrent: fetch.Unsupported{},
+		Torrent: fetch.Torrent{Client: torrents},
 	}
 
 	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own.
@@ -75,7 +82,7 @@ func main() {
 		log,
 	)
 
-	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap)
+	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort)
 	w.Run(ctx)
 	log.Info("downloader stopped")
 }

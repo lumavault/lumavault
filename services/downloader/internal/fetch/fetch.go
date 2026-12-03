@@ -1,5 +1,4 @@
-// Package fetch gets a job's source file into its temp folder. HTTPS links are fetched here.
-// BitTorrent comes later and plugs into the same Fetcher.
+// Package fetch gets a job's source file into its temp folder, from an HTTPS link or a torrent.
 package fetch
 
 import (

@@ -52,6 +52,8 @@ func TestParseConfigRejects(t *testing.T) {
 		"missing home ip":  {env: map[string]string{envHomeIP: ""}},
 		"bad home ip":      {args: []string{"-home-ip", "home"}},
 		"bad vpn url":      {args: []string{"-vpn-control-url", "127.0.0.1:8000"}},
+		"port too high":    {args: []string{"-torrent-port", "70000"}},
+		"bad port env":     {env: map[string]string{envTorrentPort: "any"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -63,6 +65,18 @@ func TestParseConfigRejects(t *testing.T) {
 				t.Fatal("parseConfig accepted it")
 			}
 		})
+	}
+}
+
+func TestParseConfigTorrentPort(t *testing.T) {
+	setRequired(t)
+	cfg, err := parseConfig(nil)
+	if err != nil || cfg.torrentPort != 0 {
+		t.Fatalf("default port = %d, %v; want 0", cfg.torrentPort, err)
+	}
+	t.Setenv(envTorrentPort, "51413")
+	if cfg, err = parseConfig(nil); err != nil || cfg.torrentPort != 51413 {
+		t.Errorf("env port = %d, %v; want 51413", cfg.torrentPort, err)
 	}
 }
 

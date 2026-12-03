@@ -3,12 +3,15 @@ package main
 import "time"
 
 const (
-	defaultAPIURL           = "http://localhost:4000"
-	defaultGatewayURL       = "http://localhost:8080"
-	defaultDir              = ".lumavault/downloader"
-	defaultJobs             = 6
-	defaultConversions      = 1
-	defaultDiskCap          = "200GiB"
+	defaultAPIURL      = "http://localhost:4000"
+	defaultGatewayURL  = "http://localhost:8080"
+	defaultDir         = ".lumavault/downloader"
+	defaultJobs        = 6
+	defaultConversions = 1
+	defaultDiskCap     = "200GiB"
+	// 0 lets the OS pick a free port for BitTorrent peers.
+	defaultTorrentPort      = 0
+	maxPort                 = 65535
 	defaultPollInterval     = 10 * time.Second
 	defaultProgressInterval = 15 * time.Second
 	// gluetun's control server, reached over loopback because the downloader shares its network.
@@ -23,6 +26,7 @@ const (
 	envAllowList   = "LUMAVAULT_DOWNLOADER_ALLOW_LIST"
 	envVPNControl  = "LUMAVAULT_DOWNLOADER_VPN_CONTROL_URL"
 	envHomeIP      = "LUMAVAULT_DOWNLOADER_HOME_IP"
+	envTorrentPort = "LUMAVAULT_DOWNLOADER_TORRENT_PORT"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
 	envAPIKey = "LUMAVAULT_DOWNLOADER_API_KEY"
 )

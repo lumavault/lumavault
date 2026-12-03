@@ -49,20 +49,23 @@ type fakeAPI struct {
 	nextTasks map[string][]*cinemav1.DownloadTask
 	cancelled map[string]bool
 	reports   int
-	finished  map[string]string
-	failures  map[string][]string
-	badAuth   int
-	done      chan string
+	// downloaded is the last byte count each job reported.
+	downloaded map[string]uint64
+	finished   map[string]string
+	failures   map[string][]string
+	badAuth    int
+	done       chan string
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 	return &fakeAPI{
-		queue:     tasks,
-		nextTasks: map[string][]*cinemav1.DownloadTask{},
-		cancelled: map[string]bool{},
-		finished:  map[string]string{},
-		failures:  map[string][]string{},
-		done:      make(chan string, 16),
+		queue:      tasks,
+		nextTasks:  map[string][]*cinemav1.DownloadTask{},
+		cancelled:  map[string]bool{},
+		downloaded: map[string]uint64{},
+		finished:   map[string]string{},
+		failures:   map[string][]string{},
+		done:       make(chan string, 16),
 	}
 }
 
@@ -98,6 +101,7 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reports++
+	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
 	return &cinemav1.ReportDownloadProgressResponse{
 		LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)),
 		Cancelled:      a.cancelled[req.GetJobId()],
