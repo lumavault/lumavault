@@ -52,10 +52,10 @@ struct HomeViewModelTests {
         cwEpisode.episode.seasonNumber = 1
         cwEpisode.episode.episodeNumber = 2
         cwEpisode.episode.title = "Half Loop"
+        cwEpisode.episode.available = true
 
         var cwItem = Lumavault_Cinema_V1_ContinueWatchingItem()
         cwItem.episode = cwEpisode
-        cwItem.available = true
         cwItem.progress.positionMs = 1_500_000
         cwItem.progress.durationMs = 3_000_000
         response.continueWatching = [cwItem]
@@ -107,7 +107,6 @@ struct HomeViewModelTests {
         movie.backdropURL = "https://storage.example.com/v1/stream/m-gone-bg?token=t1"
         var movieItem = Lumavault_Cinema_V1_ContinueWatchingItem()
         movieItem.movie = movie
-        movieItem.available = false
         movieItem.progress.positionMs = 600_000
         movieItem.progress.durationMs = 6_000_000
 
@@ -127,7 +126,6 @@ struct HomeViewModelTests {
         cwEpisode.episode.stillURL = "https://storage.example.com/v1/stream/ep-gone-still?token=t1"
         var episodeItem = Lumavault_Cinema_V1_ContinueWatchingItem()
         episodeItem.episode = cwEpisode
-        episodeItem.available = false
 
         response.continueWatching = [movieItem, episodeItem]
 
@@ -147,9 +145,8 @@ struct HomeViewModelTests {
         #expect(movieCard.artURL == movie.backdropURL)
         #expect(movieCard.progressFraction == 0.1)
 
-        // Play is disabled: the movie has no action, the episode only opens its series.
-        #expect(movieCard.primaryAction == nil)
-        #expect(movieCard.detailRoute == nil)
+        // Play is disabled: each opens its details page, which shows it as not available.
+        #expect(movieCard.primaryAction == .openDetails(.movie(id: "m-gone")))
         let episodeCard = content.continueWatching[1]
         #expect(episodeCard.isAvailable == false)
         #expect(episodeCard.artURL == cwEpisode.episode.stillURL)

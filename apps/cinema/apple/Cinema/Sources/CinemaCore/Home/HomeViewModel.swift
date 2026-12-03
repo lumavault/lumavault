@@ -76,13 +76,12 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
         self.isAvailable = isAvailable
     }
 
-    // A not available movie has no details page (GetMovie returns NotFound), so it has no action.
-    // A not available episode opens its series, which may still have other episodes to play.
+    // A not available title opens its details page, which shows it as not available.
     public var primaryAction: ContinueWatchingAction? {
         if isAvailable {
             return .play(target)
         }
-        if case .episode = target, let detailRoute {
+        if let detailRoute {
             return .openDetails(detailRoute)
         }
         return nil
@@ -246,8 +245,8 @@ public final class CinemaHomeViewModel {
                     artURL: artURL,
                     progressFraction: fraction,
                     target: .movie(id: movie.id),
-                    detailRoute: entry.available ? .movie(id: movie.id) : nil,
-                    isAvailable: entry.available
+                    detailRoute: .movie(id: movie.id),
+                    isAvailable: movie.available
                 )
 
             case .episode(let cwEpisode):
@@ -271,7 +270,7 @@ public final class CinemaHomeViewModel {
                     progressFraction: fraction,
                     target: .episode(id: episode.id),
                     detailRoute: cwEpisode.seriesID.isEmpty ? nil : .series(id: cwEpisode.seriesID),
-                    isAvailable: entry.available
+                    isAvailable: episode.available
                 )
 
             case nil:
@@ -307,9 +306,9 @@ public final class CinemaHomeViewModel {
     ) -> [String: String] {
         var result: [String: String] = [:]
         for entry in items {
-            if entry.available,
-               case .episode(let cwEpisode) = entry.item,
+            if case .episode(let cwEpisode) = entry.item,
                cwEpisode.hasEpisode,
+               cwEpisode.episode.available,
                result[cwEpisode.seriesID] == nil {
                 result[cwEpisode.seriesID] = cwEpisode.episode.id
             }

@@ -133,6 +133,23 @@ export async function getPlayableEpisodesBySeriesId(
   })
 }
 
+/** All episodes of one series once in the library, file or not, ordered by season and episode number ascending. */
+export async function getLibraryEpisodesBySeriesId(
+  db: DbOrTx,
+  seriesId: string,
+  userId: string,
+): Promise<CatalogEpisode[]> {
+  const { query } = selectEpisodes(db, userId)
+  const rows = await query
+    .where(eq(cinemaEpisodes.seriesId, uuid(seriesId)))
+    .orderBy(
+      asc(cinemaEpisodes.seasonNumber),
+      asc(cinemaEpisodes.episodeNumber),
+    )
+    .catch(noRowsOnBadUuid)
+  return rows.map(toCatalogEpisode)
+}
+
 function isAfterEpisode(
   candidate: CatalogEpisode,
   seasonNumber: number,
@@ -147,7 +164,7 @@ function isAfterEpisode(
 
 // Picks the single Continue Watching episode for one series from activity ordered newest first.
 // Episodes come from the catalog, so an episode whose file was removed is still picked rather
-// than skipped, and the caller marks it not available.
+// than skipped, and shows as not available.
 function pickContinueEpisode(
   activity: EpisodeActivity[],
   episodes: CatalogEpisode[],
@@ -189,7 +206,7 @@ function pickContinueEpisode(
 /**
  * In-progress episodes and queued next unwatched episodes after a finished episode, at most
  * one entry per series, ordered by the caller's most recent activity. Episodes whose file was
- * removed stay listed as not available.
+ * removed stay listed, with addedAt null.
  */
 export async function getContinueWatchingEpisodes(
   db: DbOrTx,
@@ -265,7 +282,6 @@ export async function getContinueWatchingEpisodes(
         seriesTitle: header.title,
         seriesPosterObjectId: header.posterObjectId,
         seriesBackdropObjectId: header.backdropObjectId,
-        available: picked.episode.addedAt !== null,
         ...picked,
       })
     }

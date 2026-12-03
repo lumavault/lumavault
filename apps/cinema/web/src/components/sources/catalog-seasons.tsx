@@ -16,8 +16,8 @@ import {
 } from '@lumavault/ui/components/ui/select'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useQuery } from '@lumavault/ui/rpc'
-import { useNavigate } from '@tanstack/react-router'
 import { EpisodeArt, EpisodeRowFrame } from '#/components/series/episode-list'
+import { EpisodeRequest } from '#/components/sources/episode-request'
 import { RequestControl } from '#/components/sources/request-control'
 import {
   episodeTarget,
@@ -42,15 +42,6 @@ function CatalogEpisodeRow({
   episode: CatalogEpisodeSummary
   statuses: RequestStatuses
 }) {
-  const { request, playNow, isPending } = useRequestTitle()
-  const navigate = useNavigate()
-  const { episodeNumber } = episode
-  const target = episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber)
-  const requestTarget = {
-    case: 'episode' as const,
-    value: { tmdbSeriesId, seasonNumber, episodeNumber },
-  }
-
   return (
     <EpisodeRowFrame
       episodeNumber={episode.episodeNumber}
@@ -60,26 +51,11 @@ function CatalogEpisodeRow({
       art={<EpisodeArt title={episode.title} src={episode.stillUrl} />}
       trailing={
         <div className="shrink-0 self-center">
-          <RequestControl
-            size="sm"
-            status={statuses.statusOf(target)}
-            disabled={isPending}
-            label={`episode ${episodeNumber}`}
-            onRequest={() => request(requestTarget)}
-            onPlayNow={() =>
-              playNow(
-                requestTarget,
-                () =>
-                  void navigate({
-                    to: '/discover/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
-                    params: {
-                      tmdbSeriesId: String(tmdbSeriesId),
-                      seasonNumber: String(seasonNumber),
-                      episodeNumber: String(episodeNumber),
-                    },
-                  }),
-              )
-            }
+          <EpisodeRequest
+            tmdbSeriesId={tmdbSeriesId}
+            seasonNumber={seasonNumber}
+            episodeNumber={episode.episodeNumber}
+            statuses={statuses}
           />
         </div>
       }

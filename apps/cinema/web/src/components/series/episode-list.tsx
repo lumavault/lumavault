@@ -7,6 +7,18 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@lumavault/ui/components/ui/dropdown-menu'
+import { cn } from '@lumavault/ui/lib/utils'
+import { EpisodeRequest } from '#/components/sources/episode-request'
+import {
+  episodeTarget,
+  useRefreshWhenReady,
+  useRequestStatuses,
+  type RequestStatuses,
+} from '#/components/sources/use-request-status'
+import {
+  NOT_AVAILABLE_ART_CLASS,
+  NotAvailableLabel,
+} from '#/components/title/not-available'
 import { PlayLink } from '#/components/title/play-link'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
@@ -47,10 +59,12 @@ function EpisodeMenu({ episode }: { episode: Episode }) {
           {watched ? <RotateCcwIcon /> : <CheckIcon />}
           {watched ? 'Mark unwatched' : 'Mark watched'}
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => download(playable)}>
-          <DownloadIcon />
-          Download
-        </DropdownMenuItem>
+        {episode.available ? (
+          <DropdownMenuItem onClick={() => download(playable)}>
+            <DownloadIcon />
+            Download
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -103,15 +117,83 @@ export function EpisodeRowFrame({
   )
 }
 
-// Episode art without a play link, for episodes not in the library yet.
-export function EpisodeArt({ title, src }: { title: string; src: string }) {
+// Episode art without a play link, for episodes not in the library or not available.
+export function EpisodeArt({
+  title,
+  src,
+  className,
+  children,
+}: {
+  title: string
+  src: string
+  className?: string
+  children?: React.ReactNode
+}) {
   return (
     <TitleArt
       title={title}
       src={src}
       aspect="backdrop"
       decorative
-      className={EPISODE_ART_CLASS}
+      className={cn(EPISODE_ART_CLASS, className)}
+    >
+      {children}
+    </TitleArt>
+  )
+}
+
+function WatchedBadge() {
+  return (
+    <CheckIcon
+      aria-label="Watched"
+      className="size-4 shrink-0 self-center text-primary"
+    />
+  )
+}
+
+// An episode whose file was removed: dimmed art, Not available, and a Request button.
+function NotAvailableEpisodeRow({
+  episode,
+  tmdbSeriesId,
+  statuses,
+}: {
+  episode: Episode
+  tmdbSeriesId: number
+  statuses: RequestStatuses
+}) {
+  return (
+    <EpisodeRowFrame
+      episodeNumber={episode.episodeNumber}
+      title={episode.title}
+      overview={episode.overview}
+      runtimeMinutes={episode.runtimeMinutes}
+      art={
+        <EpisodeArt
+          title={episode.title}
+          src={episode.stillUrl}
+          className={NOT_AVAILABLE_ART_CLASS}
+        >
+          <ProgressBar
+            progress={episode.progress}
+            className="absolute inset-x-0 bottom-0"
+          />
+        </EpisodeArt>
+      }
+      badge={episode.progress?.finished ? <WatchedBadge /> : null}
+      trailing={
+        <div className="flex shrink-0 flex-col items-end gap-2 self-center">
+          <NotAvailableLabel />
+          <div className="flex items-center gap-1">
+            <EpisodeRequest
+              tmdbSeriesId={tmdbSeriesId}
+              seasonNumber={episode.seasonNumber}
+              episodeNumber={episode.episodeNumber}
+              statuses={statuses}
+            />
+            <EpisodeMenu episode={episode} />
+          </div>
+        </div>
+      }
     />
   )
 }
@@ -147,25 +229,46 @@ function EpisodeRow({ episode }: { episode: Episode }) {
           </TitleArt>
         </PlayLink>
       }
-      badge={
-        watched ? (
-          <CheckIcon
-            aria-label="Watched"
-            className="size-4 shrink-0 self-center text-primary"
-          />
-        ) : null
-      }
+      badge={watched ? <WatchedBadge /> : null}
       trailing={<EpisodeMenu episode={episode} />}
     />
   )
 }
 
-export function EpisodeList({ episodes }: { episodes: Episode[] }) {
+export function EpisodeList({
+  episodes,
+  tmdbSeriesId,
+}: {
+  episodes: Episode[]
+  tmdbSeriesId: number
+}) {
+  const statuses = useRequestStatuses(
+    episodes
+      .filter((episode) => !episode.available)
+      .map((episode) =>
+        episodeTarget(
+          tmdbSeriesId,
+          episode.seasonNumber,
+          episode.episodeNumber,
+        ),
+      ),
+  )
+  useRefreshWhenReady(statuses.anyReady)
+
   return (
     <ol aria-label="Episodes" className="flex flex-col">
-      {episodes.map((episode) => (
-        <EpisodeRow key={episode.id} episode={episode} />
-      ))}
+      {episodes.map((episode) =>
+        episode.available ? (
+          <EpisodeRow key={episode.id} episode={episode} />
+        ) : (
+          <NotAvailableEpisodeRow
+            key={episode.id}
+            episode={episode}
+            tmdbSeriesId={tmdbSeriesId}
+            statuses={statuses}
+          />
+        ),
+      )}
     </ol>
   )
 }
