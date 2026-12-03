@@ -1,6 +1,8 @@
 // Reads quality, release, and language hints from the free text add-ons put in stream names.
 import { FLAG_LANGUAGES, WORD_LANGUAGES } from './constants.js'
 import type {
+  AddonAudioCodec,
+  AddonContainer,
   AddonHdr,
   AddonReleaseType,
   AddonResolution,
@@ -47,10 +49,42 @@ const PRE_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
   'screener',
 ])
 
+// Codec words often touch other text, as in HEVC10bit, x 265, or AVC_, so these check only
+// that no letter sits beside the word. Codecs a browser cannot play come first, so a name
+// that mentions two is never read as playable.
 const CODEC_PATTERNS: ReadonlyArray<readonly [RegExp, AddonVideoCodec]> = [
-  [/\bav1\b/i, 'av1'],
-  [/\b(?:hevc|[xh]\.?265)\b/i, 'hevc'],
-  [/\b(?:avc|[xh]\.?264)\b/i, 'h264'],
+  [/(?<![a-z])(?:hevc(?![a-z])|[xh][ ._]?265(?!\d))/i, 'hevc'],
+  [/(?<![a-z])xvid(?![a-z])/i, 'xvid'],
+  [/(?<![a-z])divx(?![a-z])/i, 'divx'],
+  [/(?<![a-z])av1(?!\d)/i, 'av1'],
+  [/(?<![a-z])(?:avc(?![a-z])|[xh][ ._]?264(?!\d))/i, 'h264'],
+]
+
+// AAC comes last so a name listing AAC beside another track is not read as browser-safe.
+const AUDIO_PATTERNS: ReadonlyArray<readonly [RegExp, AddonAudioCodec]> = [
+  [/(?<![a-z])true-?hd(?![a-z])/i, 'truehd'],
+  [/(?<![a-z])dts(?![a-z])/i, 'dts'],
+  [
+    /(?<![a-z])(?:e-?ac-?3(?!\d)|ddp(?![a-z])|dd\+|dolby[ ._-]?digital[ ._-]?plus)/i,
+    'eac3',
+  ],
+  [
+    /(?<![a-z])(?:ac-?3(?!\d)|dd(?=[ ._]?[1-7][ ._]?[01](?!\d))|dolby[ ._-]?digital)/i,
+    'ac3',
+  ],
+  [/(?<![a-z])flac(?![a-z])/i, 'flac'],
+  [/(?<![a-z])opus(?![a-z])/i, 'opus'],
+  [/(?<![a-z])mp3(?![a-z])/i, 'mp3'],
+  [/(?<![a-z])aac(?![a-z])/i, 'aac'],
+]
+
+// A line that ends in a video file extension names the file itself.
+const CONTAINER_PATTERNS: ReadonlyArray<readonly [RegExp, AddonContainer]> = [
+  [/\.(?:mp4|m4v)\s*$/im, 'mp4'],
+  [/\.mkv\s*$/im, 'mkv'],
+  [/\.webm\s*$/im, 'webm'],
+  [/\.avi\s*$/im, 'avi'],
+  [/\.m2?ts\s*$/im, 'ts'],
 ]
 
 const HDR_PATTERNS: ReadonlyArray<readonly [RegExp, AddonHdr]> = [
@@ -118,6 +152,21 @@ export function parseResolution(text: string): AddonResolution | null {
 
 export function parseVideoCodec(text: string): AddonVideoCodec | null {
   return firstMatch(CODEC_PATTERNS, text)
+}
+
+export function parseAudioCodec(text: string): AddonAudioCodec | null {
+  return firstMatch(AUDIO_PATTERNS, text)
+}
+
+/** Container from the file name, or else from a line of the stream text that names a file. */
+export function parseContainer(
+  label: string,
+  filename: string | null,
+): AddonContainer | null {
+  return (
+    firstMatch(CONTAINER_PATTERNS, filename ?? '') ??
+    firstMatch(CONTAINER_PATTERNS, label)
+  )
 }
 
 export function parseHdr(text: string): AddonHdr | null {

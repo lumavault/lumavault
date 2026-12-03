@@ -3,14 +3,17 @@ export { isNonPublicAddress } from './address.js'
 export { rankCandidates } from './pick.js'
 export { AddonError } from './types.js'
 export type {
+  AddonAudioCodec,
   AddonCandidate,
   AddonCandidateSource,
   AddonClient,
   AddonClientOptions,
+  AddonContainer,
   AddonErrorReason,
   AddonHdr,
   AddonManifest,
   AddonMediaKind,
+  AddonPickMode,
   AddonReleaseType,
   AddonResolution,
   AddonResolver,
