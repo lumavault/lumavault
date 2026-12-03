@@ -3,7 +3,7 @@ import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, gt, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNotNull, sql } from 'drizzle-orm'
 
 import { isActiveJob } from './get-download-job.js'
 import type {
@@ -71,19 +71,25 @@ export async function claimNextDownloadJob(
   leaseExpiresAt: Date,
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
-  const next = db
-    .select({ id: t.id })
-    .from(t)
-    .where(and(eq(t.status, 'queued'), isNotNull(t.candidates)))
-    .orderBy(desc(t.mode), asc(t.priority), asc(t.createdAt), asc(t.id))
-    .limit(1)
-    .for('update', { skipLocked: true })
-  const [row] = await db
-    .update(t)
-    .set({ status: 'downloading', leaseToken: randomUUID(), leaseExpiresAt })
-    .where(and(inArray(t.id, next), eq(t.status, 'queued')))
-    .returning()
-  return row ?? null
+  // Pick and lock first, then update by id: an IN subquery can be re-run per row and claim many jobs.
+  return db.transaction(async (tx) => {
+    const [next] = await tx
+      .select({ id: t.id })
+      .from(t)
+      .where(and(eq(t.status, 'queued'), isNotNull(t.candidates)))
+      .orderBy(desc(t.mode), asc(t.priority), asc(t.createdAt), asc(t.id))
+      .limit(1)
+      .for('update', { skipLocked: true })
+    if (!next) {
+      return null
+    }
+    const [row] = await tx
+      .update(t)
+      .set({ status: 'downloading', leaseToken: randomUUID(), leaseExpiresAt })
+      .where(and(eq(t.id, next.id), eq(t.status, 'queued')))
+      .returning()
+    return row ?? null
+  })
 }
 
 /**
