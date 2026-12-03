@@ -62,6 +62,8 @@ function candidate(
     multiAudio: false,
     titleMatch: true,
     videoCodec: null,
+    audioCodec: null,
+    container: null,
     hdr: null,
     sizeBytes: null,
     seeders: null,

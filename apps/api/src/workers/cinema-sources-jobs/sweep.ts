@@ -113,8 +113,12 @@ async function chooseForJob(
   }
 
   const originalLanguage = await originalLanguageOf(tmdbClientFor(ctx), target)
+  // Track B only queues When ready jobs, which ignore the ASAP floor's year and runtime.
   const ranked = rankCandidates([...sourceOf.keys()], {
+    mode: 'when_ready',
     originalLanguage,
+    releaseYear: null,
+    runtimeMinutes: null,
   }).slice(0, STORED_CANDIDATE_COUNT)
   if (ranked.length === 0) {
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
