@@ -6,18 +6,18 @@ import (
 )
 
 func TestParseConfigDefaults(t *testing.T) {
-	t.Setenv(envToken, "secret")
+	t.Setenv(envAPIKey, "secret")
 	cfg, err := parseConfig(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.token != "secret" {
+	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
 
 func TestParseConfigFlagBeatsEnv(t *testing.T) {
-	t.Setenv(envToken, "secret")
+	t.Setenv(envAPIKey, "secret")
 	t.Setenv(envJobs, "2")
 	cfg, err := parseConfig([]string{"-jobs", "3"})
 	if err != nil {
@@ -33,7 +33,7 @@ func TestParseConfigRejects(t *testing.T) {
 		env  map[string]string
 		args []string
 	}{
-		"missing token":    {env: map[string]string{envToken: ""}},
+		"missing API key":  {env: map[string]string{envAPIKey: ""}},
 		"zero jobs":        {args: []string{"-jobs", "0"}},
 		"bad jobs env":     {env: map[string]string{envJobs: "many"}},
 		"bad api url":      {args: []string{"-api-url", "localhost:4000"}},
@@ -43,7 +43,7 @@ func TestParseConfigRejects(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(envToken, "secret")
+			t.Setenv(envAPIKey, "secret")
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}
@@ -55,7 +55,7 @@ func TestParseConfigRejects(t *testing.T) {
 }
 
 func TestParseConfigDiskCapAndAllowList(t *testing.T) {
-	t.Setenv(envToken, "secret")
+	t.Setenv(envAPIKey, "secret")
 	t.Setenv(envAllowList, " 127.0.0.1, ,cdn.lan ,10.0.0.0/8")
 	cfg, err := parseConfig([]string{"-disk-cap", "512MiB"})
 	if err != nil {

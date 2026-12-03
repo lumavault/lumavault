@@ -54,7 +54,7 @@ func main() {
 	httpClient := &http.Client{}
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.gatewayURL)))
 	w := worker.New(
-		api.New(httpClient, cfg.apiURL, cfg.token),
+		api.New(httpClient, cfg.apiURL, cfg.apiKey),
 		upload.New(storage, httpClient, cfg.gatewayURL),
 		fetcher,
 		convert.New(cfg.conversions),

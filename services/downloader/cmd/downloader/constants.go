@@ -20,7 +20,7 @@ const (
 	envDiskCap     = "LUMAVAULT_DOWNLOADER_DISK_CAP"
 	envAllowList   = "LUMAVAULT_DOWNLOADER_ALLOW_LIST"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
-	envToken = "LUMAVAULT_DOWNLOADER_TOKEN"
+	envAPIKey = "LUMAVAULT_DOWNLOADER_API_KEY"
 )
 
 // Size suffixes accepted by -disk-cap. Longest first, so GiB is not read as B.

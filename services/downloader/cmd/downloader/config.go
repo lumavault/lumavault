@@ -16,8 +16,8 @@ import (
 type config struct {
 	apiURL     string
 	gatewayURL string
-	// token is a Super-Admin session token, or an API key once those exist.
-	token       string
+	// apiKey is an API key owned by a Super-Admin.
+	apiKey      string
 	dir         string
 	jobs        int
 	conversions int
@@ -53,7 +53,7 @@ func parseConfig(args []string) (config, error) {
 	if fs.NArg() > 0 {
 		return cfg, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
-	cfg.token = os.Getenv(envToken)
+	cfg.apiKey = os.Getenv(envAPIKey)
 	if cfg.diskCap, err = parseSize(diskCap); err != nil {
 		return cfg, fmt.Errorf("-disk-cap: %w", err)
 	}
@@ -64,8 +64,8 @@ func parseConfig(args []string) (config, error) {
 	}
 
 	switch {
-	case cfg.token == "":
-		return cfg, fmt.Errorf("%s is required", envToken)
+	case cfg.apiKey == "":
+		return cfg, fmt.Errorf("%s is required: create an API key in the Portal's Super-Admin area", envAPIKey)
 	case !isHTTPURL(cfg.apiURL):
 		return cfg, errors.New("-api-url must be an http or https URL")
 	case !isHTTPURL(cfg.gatewayURL):
