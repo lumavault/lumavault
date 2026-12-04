@@ -2,6 +2,7 @@ import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  EvictionFactorKind,
   EvictionSchema,
   ListEvictionsResponseSchema,
   ListSourcesResponseSchema,
@@ -25,6 +26,21 @@ const HEAT: EvictionInit = {
   sizeBytes: 12n * GIB,
   lastActivityAt: timestampFromDate(HEAT_LAST_ACTIVITY),
   evictedAt: timestampFromDate(new Date('2026-12-01T03:00:00Z')),
+}
+
+const ALIEN: EvictionInit = {
+  id: 'ev-alien',
+  displayTitle: 'Alien (1979)',
+  sizeBytes: 9n * GIB,
+  lastActivityAt: timestampFromDate(new Date('2026-07-01T12:00:00Z')),
+  evictedAt: timestampFromDate(new Date('2026-12-02T03:00:00Z')),
+  keepScore: 0.4,
+  factors: [
+    { kind: EvictionFactorKind.FAIR_SHARE, value: -1.5 },
+    { kind: EvictionFactorKind.PLAYS, value: 0 },
+    { kind: EvictionFactorKind.REQUESTS, value: 2 },
+    { kind: EvictionFactorKind.RECENTLY_ADDED, value: 0.2 },
+  ],
 }
 
 const DUNE: EvictionInit = {
@@ -79,6 +95,31 @@ describe('Cinema evictions card', () => {
       within(heat).getByText(formatDateTime(HEAT_LAST_ACTIVITY)),
     ).toBeInTheDocument()
     expect(screen.getByRole('row', { name: /^Dune/ })).toBeInTheDocument()
+  })
+
+  it('shows the top reasons for a ranked eviction and none for an old one', async () => {
+    renderEvictions({ '': { evictions: [ALIEN, HEAT] } })
+
+    const alien = await screen.findByRole('row', { name: /^Alien/ })
+    expect(
+      within(alien).getByText('Requester over fair share'),
+    ).toBeInTheDocument()
+    expect(within(alien).getByText('Not played recently')).toBeInTheDocument()
+    expect(
+      within(alien).getByText('Nobody partway through'),
+    ).toBeInTheDocument()
+    expect(within(alien).queryByText('No requests')).not.toBeInTheDocument()
+    expect(
+      within(alien).queryByText('Not added recently'),
+    ).not.toBeInTheDocument()
+
+    const heat = screen.getByRole('row', { name: /^Heat/ })
+    expect(
+      within(heat).queryByText('Not played recently'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(heat).queryByText('Requester over fair share'),
+    ).not.toBeInTheDocument()
   })
 
   it('says when nothing has been evicted', async () => {
