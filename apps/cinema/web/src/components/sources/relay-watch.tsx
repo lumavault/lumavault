@@ -1,6 +1,11 @@
+import * as React from 'react'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CinemaService,
+  type GetPlaybackResponse,
+  type PlayableRef,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   RelayPlaybackState,
@@ -10,13 +15,19 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useMutation, useQuery, useTransport } from '@lumavault/ui/rpc'
+import { detectPlaybackCapabilities } from '#/components/player/capabilities'
 import { usePlayNowReport } from '#/components/player/play-now-report'
-import { Player, type PlayerSource } from '#/components/player/player'
+import {
+  Player,
+  type PlayerSource,
+  type RefreshedPlayback,
+} from '#/components/player/player'
 import type { NowPlaying } from '#/components/player/player-controls'
 import {
   PlayerBackButton,
   PlayerMessage,
 } from '#/components/player/player-message'
+import { toRefreshedPlayback } from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import { useCachedCatalogResult } from '#/components/sources/discover'
 import { episodeCode } from '#/lib/format'
@@ -65,10 +76,17 @@ function PreparingScreen({ still }: { still: boolean }) {
   )
 }
 
-// Waits until a Play now title can be watched, then plays it, saving progress to its library title.
+// Waits until a Play now title can be watched, then plays it, saving progress to its library
+// title. Once the download is stored, it moves to the library copy at the same position.
 export function RelayWatch({ target }: { target: SourceTarget }) {
   const transport = useTransport()
   const client = createClient(CinemaSourcesService, transport)
+  const cinema = createClient(CinemaService, transport)
+  const [capabilities] = React.useState(detectPlaybackCapabilities)
+  // The relay stops answering once the job is stored, so the library title is kept from its replies.
+  const libraryTargetRef = React.useRef<PlayableRef | undefined>(undefined)
+  const storedRef = React.useRef(false)
+  const [library, setLibrary] = React.useState<GetPlaybackResponse | null>(null)
   const nowPlaying = useNowPlaying(target)
   const timings = usePlayNowReport(target)
   const playback = useQuery(
@@ -119,31 +137,73 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     )
   }
 
-  const libraryTarget = playback.data.libraryTarget
-  return (
-    <Player
-      relay
-      initialSources={[source]}
-      initialSubtitles={playback.data.subtitles}
-      resumePositionMs={0n}
-      nowPlaying={nowPlaying}
-      timings={timings}
-      onReportProgress={(report) => {
-        if (libraryTarget) {
-          reportProgress({ target: libraryTarget, ...report })
-        }
-      }}
-      onRefreshPlayback={async () => {
+  libraryTargetRef.current ??= playback.data.libraryTarget
+
+  const refreshPlayback = async (): Promise<RefreshedPlayback> => {
+    if (!storedRef.current) {
+      try {
         const response = await client.getRelayPlayback({ target })
+        libraryTargetRef.current ??= response.libraryTarget
         const fresh = toPlayerSource(response)
         if (!fresh) {
           throw new Error('relay link not ready')
         }
         return { sources: [fresh], subtitles: response.subtitles }
+      } catch (err) {
+        if (
+          !libraryTargetRef.current ||
+          ConnectError.from(err).code !== Code.NotFound
+        ) {
+          throw err
+        }
+      }
+    }
+    const response = await cinema.getPlayback({
+      target: libraryTargetRef.current,
+      capabilities,
+    })
+    const fresh = toRefreshedPlayback(response)
+    storedRef.current = true
+    setLibrary(response)
+    return fresh
+  }
+
+  const checkFile = async () => {
+    const libraryTarget = libraryTargetRef.current
+    if (!libraryTarget) {
+      return ''
+    }
+    const { mediaFileId } = await cinema.getPlaybackFile({
+      target: libraryTarget,
+    })
+    // The next link comes from the library once the download is stored.
+    storedRef.current ||= mediaFileId !== ''
+    return mediaFileId
+  }
+
+  return (
+    <Player
+      relay={!library}
+      initialSources={[source]}
+      initialSubtitles={playback.data.subtitles}
+      originalLanguage={library?.originalLanguage}
+      resumePositionMs={0n}
+      nowPlaying={nowPlaying}
+      timings={library ? undefined : timings}
+      onReportProgress={(report) => {
+        const libraryTarget = libraryTargetRef.current
+        if (libraryTarget) {
+          reportProgress({ target: libraryTarget, ...report })
+        }
       }}
-      onCheckWaiting={async () =>
-        (await client.getRelayPlayback({ target })).state ===
-        RelayPlaybackState.STILL_PREPARING
+      onRefreshPlayback={refreshPlayback}
+      onCheckFile={checkFile}
+      onCheckWaiting={
+        library
+          ? undefined
+          : async () =>
+              (await client.getRelayPlayback({ target })).state ===
+              RelayPlaybackState.STILL_PREPARING
       }
     />
   )

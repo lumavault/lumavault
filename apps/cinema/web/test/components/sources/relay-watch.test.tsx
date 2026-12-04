@@ -4,6 +4,8 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CatalogKind,
   CatalogSearchResultSchema,
+  GetPlaybackFileResponseSchema,
+  GetPlaybackResponseSchema,
   ReportProgressResponseSchema,
   SearchCatalogResponseSchema,
   type ReportProgressRequest,
@@ -25,7 +27,10 @@ import {
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { PLAY_NOW_REPORT_DELAY_MS } from '#/components/player/constants'
+import {
+  FILE_CHECK_INTERVAL_MS,
+  PLAY_NOW_REPORT_DELAY_MS,
+} from '#/components/player/constants'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import { renderCinema } from '#test/support/render-cinema'
 import {
@@ -54,6 +59,7 @@ const SERIES = create(CatalogSearchResultSchema, {
 
 const HOUR_MS = 60 * 60 * 1000
 const RELAY_URL = 'https://relay.example.test/v1/jobs/j1/stream?token=a'
+const LIBRARY_URL = 'http://localhost:8080/v1/objects/o1/stream?token=b'
 const FORBIDDEN_WORDS =
   /torrent|magnet|add-?on|source|seeder|relay|stream link|https?:\/\//i
 
@@ -82,6 +88,8 @@ function renderPlayNow(
   const relayCalls: GetRelayPlaybackRequest[] = []
   const reports: ReportProgressRequest[] = []
   const relay = { answer }
+  // The library file once the download is stored, empty before.
+  const library = { fileId: '' }
 
   const rendered = renderCinema({
     initialPath,
@@ -91,6 +99,21 @@ function renderPlayNow(
       reportProgress: (req) => {
         reports.push(req)
         return create(ReportProgressResponseSchema)
+      },
+      getPlaybackFile: () =>
+        create(GetPlaybackFileResponseSchema, { mediaFileId: library.fileId }),
+      getPlayback: (req) => {
+        expect(req.target?.target).toEqual({ case: 'movieId', value: 'm-9' })
+        return create(GetPlaybackResponseSchema, {
+          sources: [
+            {
+              url: LIBRARY_URL,
+              mimeType: 'video/mp4',
+              expiresAt: timestampFromDate(new Date(Date.now() + 6 * HOUR_MS)),
+            },
+          ],
+          mediaFileId: library.fileId,
+        })
       },
     },
     sourcesHandlers: {
@@ -160,7 +183,15 @@ function renderPlayNow(
       },
     },
   })
-  return { ...rendered, statuses, requests, relayCalls, reports, relay }
+  return {
+    ...rendered,
+    statuses,
+    requests,
+    relayCalls,
+    reports,
+    relay,
+    library,
+  }
 }
 
 async function openTitle(name: string) {
@@ -306,6 +337,63 @@ describe('Play now', () => {
     loadVideo(fresh)
     expect(fresh.currentTime).toBe(600)
     expect(relayCalls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('moves to the stored copy at the same position once the download is stored', async () => {
+    const { library, reports, router } = renderPlayNow(
+      '/discover/watch/movie/693134',
+      { state: 'ready', url: RELAY_URL },
+    )
+
+    const relayed = await findVideo()
+    loadVideo(relayed)
+    setPlaying(relayed, true)
+    playTo(relayed, 600)
+    await advance(FILE_CHECK_INTERVAL_MS)
+    expect(relayed).toHaveAttribute('src', RELAY_URL)
+
+    library.fileId = 'f1'
+    await advance(FILE_CHECK_INTERVAL_MS)
+    const stored = await waitFor(() => {
+      const video = document.querySelector('main video')
+      expect(video).toHaveAttribute('src', LIBRARY_URL)
+      return video as HTMLVideoElement
+    })
+    loadVideo(stored)
+    expect(stored.currentTime).toBe(600)
+    // The stored copy is the one that was playing, so nothing is announced.
+    expect(screen.queryByText('Quality upgraded')).toBeNull()
+    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
+
+    playTo(stored, 640)
+    await router.navigate({ to: '/' })
+    await waitFor(() => expect(reports.length).toBeGreaterThan(0))
+    expect(reports.at(-1)!.target?.target).toEqual({
+      case: 'movieId',
+      value: 'm-9',
+    })
+  })
+
+  it('plays the stored copy when the link fails after the download is stored', async () => {
+    const { relay, library } = renderPlayNow('/discover/watch/movie/693134', {
+      state: 'ready',
+      url: RELAY_URL,
+    })
+
+    const relayed = await findVideo()
+    loadVideo(relayed)
+    playTo(relayed, 300)
+    relay.answer = { state: 'none' }
+    library.fileId = 'f1'
+    failVideo(relayed, 2)
+
+    const stored = await waitFor(() => {
+      const video = document.querySelector('main video')
+      expect(video).toHaveAttribute('src', LIBRARY_URL)
+      return video as HTMLVideoElement
+    })
+    loadVideo(stored)
+    expect(stored.currentTime).toBe(300)
   })
 
   it('says the title is not ready when there is nothing to play', async () => {
