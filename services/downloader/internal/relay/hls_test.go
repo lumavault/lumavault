@@ -86,6 +86,11 @@ func TestDecideFormat(t *testing.T) {
 			want: FormatHLS,
 		},
 		{
+			name: "mp4 h264 aac with a later original-language track uses hls",
+			info: probeInfo{formatName: "mov,mp4,m4a,3gp,3g2,mj2", video: probeStream{codec: "h264", pixelFormat: "yuv420p"}, audio: aac, audioNotFirst: true},
+			want: FormatHLS,
+		},
+		{
 			name: "mkv h264 aac uses hls",
 			info: probeInfo{formatName: "matroska,webm", video: probeStream{codec: "h264", pixelFormat: "yuv420p"}, audio: aac},
 			want: FormatHLS,
@@ -127,6 +132,33 @@ func TestDecideFormat(t *testing.T) {
 			}
 			if err != nil || got != tc.want {
 				t.Fatalf("got (%v, %v), want (%v, nil)", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseProbePicksOriginalLanguageAudio(t *testing.T) {
+	raw := []byte(`{"format":{"format_name":"matroska,webm"},"streams":[
+		{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},
+		{"index":1,"codec_type":"audio","codec_name":"aac","tags":{"language":"tam"}},
+		{"index":2,"codec_type":"audio","codec_name":"aac","tags":{"language":"tel"}},
+		{"index":3,"codec_type":"audio","codec_name":"aac","tags":{"language":"hin"}}]}`)
+	for _, tc := range []struct {
+		name, language string
+		index          int
+		notFirst       bool
+	}{
+		{"matched", "hi", 3, true},
+		{"unmatched", "en", 1, false},
+		{"unknown", "", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info, err := parseProbe(raw, tc.language)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.audio == nil || info.audio.index != tc.index || info.audioNotFirst != tc.notFirst {
+				t.Fatalf("audio = %+v, notFirst = %v, want index %d, notFirst %v", info.audio, info.audioNotFirst, tc.index, tc.notFirst)
 			}
 		})
 	}
@@ -208,7 +240,7 @@ func TestMKVWithAC3ServesIndexedHLSAndFarAheadSegments(t *testing.T) {
 	m.readyUntil = int64(len(mkv))
 	m.mu.Unlock()
 
-	format, err := r.WaitServable(context.Background(), testJob)
+	format, err := r.WaitServable(context.Background(), testJob, "")
 	if err != nil {
 		t.Fatalf("WaitServable failed: %v", err)
 	}
@@ -272,7 +304,7 @@ func TestMKVWithAC3ServesIndexedHLSAndFarAheadSegments(t *testing.T) {
 	if err := os.WriteFile(combined, append(append([]byte(nil), initRec.Body.Bytes()...), seg2Rec.Body.Bytes()...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	probed, err := probeURL(context.Background(), combined)
+	probed, err := probeURL(context.Background(), combined, "")
 	if err != nil {
 		t.Fatalf("ffprobe on init.mp4+seg-2.m4s failed: %v", err)
 	}
@@ -298,7 +330,7 @@ func TestMP4WithAC3MoovAtEndServesHLS(t *testing.T) {
 	}
 	r, clock := newTestRelay(t)
 	serve(r, newDemandMedia("movie.mp4", mp4, int64(len(mp4))))
-	format, err := r.WaitServable(context.Background(), testJob)
+	format, err := r.WaitServable(context.Background(), testJob, "")
 	if err != nil || format != FormatHLS {
 		t.Fatalf("WaitServable = (%v, %v), want FormatHLS", format, err)
 	}
@@ -325,7 +357,7 @@ func TestUnindexedMKVServesGrowingEventPlaylist(t *testing.T) {
 	r, clock := newTestRelay(t)
 	m := newDemandMedia("nocues.mkv", mkv, int64(len(mkv)))
 	serve(r, m)
-	format, err := r.WaitServable(context.Background(), testJob)
+	format, err := r.WaitServable(context.Background(), testJob, "")
 	if err != nil || format != FormatHLS {
 		t.Fatalf("WaitServable = (%v, %v), want FormatHLS", format, err)
 	}
@@ -372,7 +404,7 @@ func TestUnsupportedVideoFailsWaitServable(t *testing.T) {
 	bad := makeTestVideo(t, "xvid.mkv", 2, "mpeg4", "yuv420p", "aac", nil)
 	r, _ := newTestRelay(t)
 	serve(r, newDemandMedia("xvid.mkv", bad, int64(len(bad))))
-	_, err := r.WaitServable(context.Background(), testJob)
+	_, err := r.WaitServable(context.Background(), testJob, "")
 	if !errors.Is(err, ErrUnsupportedVideo) {
 		t.Fatalf("err = %v, want ErrUnsupportedVideo", err)
 	}

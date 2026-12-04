@@ -831,6 +831,9 @@ message DownloadTask {
   // Set for upgrade jobs: the stored copy being replaced. The downloader fails the candidate
   // instead of uploading when the new copy is not a higher preset or its duration is off.
   UpgradeBaseline upgrade = 9;
+  // The title's original language as an ISO 639-1 code, empty when unknown. The downloader
+  // plays the audio track in this language first.
+  string original_language = 10;
 }
 
 // The stored copy an upgrade job replaces.

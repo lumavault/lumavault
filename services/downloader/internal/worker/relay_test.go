@@ -192,7 +192,7 @@ type fakeRelay struct {
 	servable chan struct{}
 }
 
-func (f *fakeRelay) WaitServable(ctx context.Context, jobID string) (relay.Format, error) {
+func (f *fakeRelay) WaitServable(ctx context.Context, jobID, _ string) (relay.Format, error) {
 	f.record("wait " + jobID)
 	if f.servable != nil {
 		select {

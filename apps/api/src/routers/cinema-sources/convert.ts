@@ -381,6 +381,7 @@ function leasedTaskBase(row: DownloadJobRow) {
       : undefined,
     target: downloadTargetToWire(downloadJobTarget(row)),
     mode: row.mode === 'asap' ? RequestMode.ASAP : RequestMode.WHEN_READY,
+    originalLanguage: row.originalLanguage ?? '',
   }
 }
 

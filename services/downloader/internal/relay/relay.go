@@ -290,9 +290,10 @@ func (r *Relay) serveBridge(w http.ResponseWriter, req *http.Request) {
 }
 
 // WaitServable waits until the job serves a file whose start is on disk, probes the real file,
-// and prepares HLS when the browser cannot play it directly. It returns ErrUnsupportedVideo
-// when the video stream needs re-encoding so the worker can fail the candidate.
-func (r *Relay) WaitServable(ctx context.Context, jobID string) (Format, error) {
+// and prepares HLS when the browser cannot play it directly or would play an audio track other
+// than the one in language. It returns ErrUnsupportedVideo when the video stream needs
+// re-encoding so the worker can fail the candidate.
+func (r *Relay) WaitServable(ctx context.Context, jobID, language string) (Format, error) {
 	interval := r.PollInterval
 	if interval <= 0 {
 		interval = constants.RelayPollInterval
@@ -318,7 +319,7 @@ func (r *Relay) WaitServable(ctx context.Context, jobID string) (Format, error) 
 			if err != nil {
 				return 0, err
 			}
-			info, err := probeURL(ctx, localURL)
+			info, err := probeURL(ctx, localURL, language)
 			if err != nil {
 				return 0, err
 			}

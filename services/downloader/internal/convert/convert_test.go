@@ -3,6 +3,7 @@ package convert
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -16,7 +17,7 @@ func TestArgsCopiesWhatBrowsersPlay(t *testing.T) {
 		{Index: 1, Type: "video", Codec: "hevc", PixelFormat: "yuv420p10le"},
 		{Index: 2, Type: "audio", Codec: "aac", Channels: 2},
 		{Index: 3, Type: "subtitle", Codec: "subrip"},
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func TestArgsReencodesTheRest(t *testing.T) {
 		{Index: 0, Type: "video", Codec: "h264", PixelFormat: "yuv420p10le"},
 		{Index: 1, Type: "audio", Codec: "dts", Channels: 8},
 		{Index: 2, Type: "audio", Codec: "ac3"},
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +49,56 @@ func TestArgsReencodesTheRest(t *testing.T) {
 	}
 }
 
+func TestArgsPutsOriginalLanguageAudioFirst(t *testing.T) {
+	streams := []Stream{
+		{Index: 0, Type: "video", Codec: "h264", PixelFormat: "yuv420p"},
+		{Index: 1, Type: "audio", Codec: "aac", Language: "tam", Default: true},
+		{Index: 2, Type: "audio", Codec: "aac", Language: "tel"},
+		{Index: 3, Type: "audio", Codec: "aac", Language: "hin"},
+	}
+	for _, tc := range []struct {
+		name, language, maps string
+	}{
+		{"matched", "hi", "-map 0:0 -map 0:3 -map 0:1 -map 0:2"},
+		{"unmatched", "en", "-map 0:0 -map 0:1 -map 0:2 -map 0:3"},
+		{"unknown", "", "-map 0:0 -map 0:1 -map 0:2 -map 0:3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args, err := Args("in.mkv", "out.mp4", slices.Clone(streams), tc.language)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(args, " ")
+			if !strings.Contains(got, tc.maps+" -map_chapters") {
+				t.Errorf("args =\n%s\nwant maps %q", got, tc.maps)
+			}
+			if !strings.Contains(got, "-disposition:a:0 default -disposition:a:1 0 -disposition:a:2 0") {
+				t.Errorf("only the first audio track should be default:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestSameLanguage(t *testing.T) {
+	for _, tc := range []struct {
+		tag, want string
+		same      bool
+	}{
+		{"hin", "hi", true},
+		{"hi-IN", "hi", true},
+		{"fre", "fr", true},
+		{"tam", "hi", false},
+		{"", "hi", false},
+		{"und", "", false},
+	} {
+		if got := SameLanguage(tc.tag, tc.want); got != tc.same {
+			t.Errorf("SameLanguage(%q, %q) = %v, want %v", tc.tag, tc.want, got, tc.same)
+		}
+	}
+}
+
 func TestArgsNeedsVideo(t *testing.T) {
-	_, err := Args("in", "out", []Stream{{Index: 0, Type: "audio", Codec: "aac"}})
+	_, err := Args("in", "out", []Stream{{Index: 0, Type: "audio", Codec: "aac"}}, "")
 	if !errors.Is(err, ErrNoVideo) {
 		t.Errorf("err = %v", err)
 	}
@@ -73,7 +122,7 @@ func TestConvertMakesStandardMP4(t *testing.T) {
 		t.Fatalf("make sample: %v: %s", err, out)
 	}
 	dst := filepath.Join(dir, "out.mp4")
-	if err := New(1).Convert(context.Background(), src, dst); err != nil {
+	if err := New(1).Convert(context.Background(), src, dst, ""); err != nil {
 		t.Fatal(err)
 	}
 	streams, err := Probe(context.Background(), dst)
@@ -86,5 +135,36 @@ func TestConvertMakesStandardMP4(t *testing.T) {
 	}
 	if !slices.Equal(codecs, []string{"h264", "aac"}) {
 		t.Errorf("codecs = %v, want h264 and aac", codecs)
+	}
+}
+
+func TestConvertMakesOriginalLanguageTheDefaultAudio(t *testing.T) {
+	RequireTools(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in.mkv")
+	gen := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=10",
+		"-f", "lavfi", "-i", "sine=duration=1", "-map", "0", "-map", "1", "-map", "1", "-map", "1",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+		"-metadata:s:a:0", "language=tam", "-metadata:s:a:1", "language=tel", "-metadata:s:a:2", "language=hin",
+		"-disposition:a:0", "default", src)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("make sample: %v: %s", err, out)
+	}
+	dst := filepath.Join(dir, "out.mp4")
+	if err := New(1).Convert(context.Background(), src, dst, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	streams, err := Probe(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range streams {
+		if s.Type == "audio" {
+			got = append(got, fmt.Sprintf("%s:%v", s.Language, s.Default))
+		}
+	}
+	if want := []string{"hin:true", "tam:false", "tel:false"}; !slices.Equal(got, want) {
+		t.Errorf("audio = %v, want %v", got, want)
 	}
 }

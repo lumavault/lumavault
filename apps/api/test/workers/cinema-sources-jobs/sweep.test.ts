@@ -330,9 +330,9 @@ describe('chooseCandidatesForQueuedJobs', () => {
 
     await chooseCandidatesForQueuedJobs(ctx)
 
-    expect(
-      (await readJob(job.id)).candidates!.map((c) => c.streamTitle),
-    ).toEqual(['english'])
+    const row = await readJob(job.id)
+    expect(row.candidates!.map((c) => c.streamTitle)).toEqual(['english'])
+    expect(row.originalLanguage).toBe('en')
   })
 
   it('ranks a Play now job with the watchable floor, ahead of When ready jobs', async () => {

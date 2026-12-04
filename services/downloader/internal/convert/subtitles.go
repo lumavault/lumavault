@@ -153,6 +153,14 @@ func CleanLanguage(raw string) string {
 	return strings.Join(parts, "-")
 }
 
+// SameLanguage reports whether a stream's language tag, such as hin or hi-IN, names the same
+// language as want, such as hi. Empty or unknown tags never match.
+func SameLanguage(tag, want string) bool {
+	a, _, _ := strings.Cut(CleanLanguage(tag), "-")
+	b, _, _ := strings.Cut(CleanLanguage(want), "-")
+	return a != "" && a == b
+}
+
 // findSidecars lists the subtitle files anywhere under dir. The fetcher only puts the video and
 // the subtitle files that belong to it there.
 func findSidecars(dir string) ([]string, error) {

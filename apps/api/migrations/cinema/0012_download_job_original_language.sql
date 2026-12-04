@@ -1,0 +1,1 @@
+ALTER TABLE "cinema"."download_jobs" ADD COLUMN "original_language" text;

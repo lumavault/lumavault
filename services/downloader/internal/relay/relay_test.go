@@ -396,7 +396,7 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	r, _ := newTestRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.WaitServable(ctx, testJob); err == nil {
+	if _, err := r.WaitServable(ctx, testJob, ""); err == nil {
 		t.Fatal("servable with no file")
 	}
 	smallMP4 := makeTestVideo(t, "small.mp4", 2, "libx264", "yuv420p", "aac", nil)
@@ -405,16 +405,16 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	serve(r, big)
 	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.WaitServable(ctx, testJob); err == nil {
+	if _, err := r.WaitServable(ctx, testJob, ""); err == nil {
 		t.Fatal("servable with only 1 MiB on disk")
 	}
 	big.fill()
-	if format, err := r.WaitServable(context.Background(), testJob); err != nil || format != FormatFile {
+	if format, err := r.WaitServable(context.Background(), testJob, ""); err != nil || format != FormatFile {
 		t.Fatalf("format = %v, err = %v; want FormatFile", format, err)
 	}
 	small := newFakeMedia(t, smallMP4, int64(len(smallMP4)))
 	serve(r, small)
-	if format, err := r.WaitServable(context.Background(), testJob); err != nil || format != FormatFile {
+	if format, err := r.WaitServable(context.Background(), testJob, ""); err != nil || format != FormatFile {
 		t.Fatalf("a file smaller than 2 MiB: format = %v, err = %v", format, err)
 	}
 }

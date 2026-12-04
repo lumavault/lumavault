@@ -57,8 +57,9 @@ func CheckTools() error {
 	return nil
 }
 
-// Convert waits for a free slot, then writes src to dst as the standard MP4.
-func (c *Converter) Convert(ctx context.Context, src, dst string) error {
+// Convert waits for a free slot, then writes src to dst as the standard MP4, with the audio
+// track in language, an ISO 639-1 code or empty, first.
+func (c *Converter) Convert(ctx context.Context, src, dst, language string) error {
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
@@ -70,7 +71,7 @@ func (c *Converter) Convert(ctx context.Context, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	args, err := Args(src, dst, streams)
+	args, err := Args(src, dst, streams, language)
 	if err != nil {
 		return err
 	}
@@ -133,8 +134,10 @@ func CanCopyVideo(s Stream) bool {
 }
 
 // Args returns ffmpeg arguments that write the first real video stream and every audio stream
-// to a faststart MP4. Fonts and cover art are left out, and Subtitles writes subtitles apart.
-func Args(src, dst string, streams []Stream) ([]string, error) {
+// to a faststart MP4. The first audio stream in language, when there is one, goes first, since
+// that is the track browsers play. Fonts and cover art are left out, and Subtitles writes
+// subtitles apart.
+func Args(src, dst string, streams []Stream, language string) ([]string, error) {
 	vi := slices.IndexFunc(streams, func(s Stream) bool { return s.Type == "video" && !s.AttachedPicture })
 	if vi < 0 {
 		return nil, ErrNoVideo
@@ -145,6 +148,10 @@ func Args(src, dst string, streams []Stream) ([]string, error) {
 		if s.Type == "audio" {
 			audio = append(audio, s)
 		}
+	}
+	if i := slices.IndexFunc(audio, func(s Stream) bool { return SameLanguage(s.Language, language) }); i > 0 {
+		preferred := audio[i]
+		audio = slices.Insert(slices.Delete(audio, i, i+1), 0, preferred)
 	}
 
 	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(video.Index)}
@@ -180,9 +187,13 @@ func Args(src, dst string, streams []Stream) ([]string, error) {
 		}
 		args = append(args, "-c:a:"+n, "aac", "-ac:a:"+n, strconv.Itoa(channels), "-b:a:"+n, bitrate)
 	}
-	// Browsers play the first audio track, so make sure it is marked default.
-	if len(audio) > 0 {
-		args = append(args, "-disposition:a:0", "default")
+	// Browsers play the first audio track, so make sure it alone is marked default.
+	for i := range audio {
+		disposition := "0"
+		if i == 0 {
+			disposition = "default"
+		}
+		args = append(args, "-disposition:a:"+strconv.Itoa(i), disposition)
 	}
 	return append(args, "-movflags", "+faststart", "-f", "mp4", dst), nil
 }
