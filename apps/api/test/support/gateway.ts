@@ -35,6 +35,8 @@ export async function startTestGateway(
         LUMAVAULT_TICKET_SECRET: TEST_ENV.LUMAVAULT_TICKET_SECRET,
         LUMAVAULT_SERVICE_KEY: TEST_ENV.LUMAVAULT_SERVICE_KEY,
         LUMAVAULT_GC_INTERVAL: '0',
+        // The production reserve is far larger than free disk on dev machines and CI runners.
+        LUMAVAULT_FREE_SPACE_RESERVE: '0',
         ...extraEnv,
       },
       stdio: ['ignore', 'pipe', 'inherit'],
