@@ -7,7 +7,7 @@ import {
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
-import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
+import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
 import type { StorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
@@ -205,7 +205,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
-  await ctx.db.delete(iamInstanceSettings)
+  await ctx.db.delete(iamSharedLibraryCaps)
   await ctx.db.delete(cinemaSources)
   await createSource(ctx.db, { manifestUrl: MANIFEST_URL, name: 'Alpha' })
 })

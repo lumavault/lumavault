@@ -1,6 +1,7 @@
 export { LumaVaultClient } from './client.js'
 export type { StreamUrlOptions } from './urls.js'
 export type {
+  DiskUsage,
   DownloadOptions,
   ListOptions,
   ListPage,

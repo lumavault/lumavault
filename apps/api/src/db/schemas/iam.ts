@@ -54,6 +54,11 @@ function enabledAppsCheck(table: string, column: PgColumn) {
   return check(`${table}_enabled_apps_known`, sql`${column} <@ ${allowed}`)
 }
 
+// Postgres passes a check whose value is null, so this also fits nullable columns.
+function nonnegativeCheck(table: string, column: PgColumn) {
+  return check(`${table}_${column.name}_nonnegative`, sql`${column} >= 0`)
+}
+
 // One row per Better Auth organization: the allowance the Super-Admin grants, and the
 // household's storage accounting. Reserved bytes belong to uploads not yet finished.
 export const iamHouseholds = iamSchema.table(
@@ -89,15 +94,9 @@ export const iamHouseholds = iamSchema.table(
   },
   (t) => [
     enabledAppsCheck('households', t.enabledApps),
-    check(
-      'households_storage_cap_bytes_nonnegative',
-      sql`${t.storageCapBytes} >= 0`,
-    ),
-    check('households_used_bytes_nonnegative', sql`${t.usedBytes} >= 0`),
-    check(
-      'households_reserved_bytes_nonnegative',
-      sql`${t.reservedBytes} >= 0`,
-    ),
+    nonnegativeCheck('households', t.storageCapBytes),
+    nonnegativeCheck('households', t.usedBytes),
+    nonnegativeCheck('households', t.reservedBytes),
     check('households_member_limit_positive', sql`${t.memberLimit} >= 1`),
   ],
 )
@@ -109,10 +108,9 @@ export const iamInstanceSettings = iamSchema.table(
   {
     id: smallint('id').primaryKey().default(INSTANCE_SETTINGS_ID),
     setupCompletedAt: timestamp('setup_completed_at', { withTimezone: true }),
-    // Storage cap for the shared Cinema library. Null means no cap and no eviction.
-    cinemaLibraryCapBytes: bigint('cinema_library_cap_bytes', {
-      mode: 'bigint',
-    }),
+    // Billed bytes that households, shared libraries, and system storage all draw from. Null
+    // means the Super-Admin has not set a limit yet.
+    storageLimitBytes: bigint('storage_limit_bytes', { mode: 'bigint' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -122,11 +120,22 @@ export const iamInstanceSettings = iamSchema.table(
       'instance_settings_single_row',
       sql`${t.id} = ${sql.raw(String(INSTANCE_SETTINGS_ID))}`,
     ),
-    check(
-      'instance_settings_cinema_library_cap_bytes_nonnegative',
-      sql`${t.cinemaLibraryCapBytes} is null or ${t.cinemaLibraryCapBytes} >= 0`,
-    ),
+    nonnegativeCheck('instance_settings', t.storageLimitBytes),
   ],
+)
+
+// The most an app's instance-wide shared library may hold. An app with no row has no cap.
+export const iamSharedLibraryCaps = iamSchema.table(
+  'shared_library_caps',
+  {
+    app: iamApp('app').primaryKey(),
+    capBytes: bigint('cap_bytes', { mode: 'bigint' }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [nonnegativeCheck('shared_library_caps', t.capBytes)],
 )
 
 // Invites
@@ -172,10 +181,7 @@ export const iamHouseholdInvites = iamSchema.table(
       'household_invites_token_hash_is_sha256',
       sql`${t.tokenHash} ~ ${sql.raw(`'${SECRET_HASH_PATTERN}'`)}`,
     ),
-    check(
-      'household_invites_storage_cap_bytes_nonnegative',
-      sql`${t.storageCapBytes} >= 0`,
-    ),
+    nonnegativeCheck('household_invites', t.storageCapBytes),
     check(
       'household_invites_member_limit_positive',
       sql`${t.memberLimit} >= 1`,
@@ -240,7 +246,7 @@ export const iamObjectClaims = iamSchema.table(
     releasedAt: timestamp('released_at', { withTimezone: true }),
   },
   (t) => [
-    check('object_claims_bytes_nonnegative', sql`${t.bytes} >= 0`),
+    nonnegativeCheck('object_claims', t.bytes),
     index('object_claims_household_uploader_idx').on(
       t.householdId,
       t.uploadedBy,
@@ -281,10 +287,7 @@ export const iamPairingRequests = iamSchema.table(
       'pairing_requests_device_secret_hash_is_sha256',
       sql`${t.deviceSecretHash} ~ ${sql.raw(`'${SECRET_HASH_PATTERN}'`)}`,
     ),
-    check(
-      'pairing_requests_failed_attempts_nonnegative',
-      sql`${t.failedAttempts} >= 0`,
-    ),
+    nonnegativeCheck('pairing_requests', t.failedAttempts),
     uniqueIndex('pairing_requests_pending_code_unique')
       .on(t.code)
       .where(sql`${t.status} = 'pending'`),

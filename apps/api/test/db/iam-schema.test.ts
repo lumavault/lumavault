@@ -8,6 +8,7 @@ import {
   iamInstanceSettings,
   iamObjectClaims,
   iamPairingRequests,
+  iamSharedLibraryCaps,
 } from '#/db/schemas/iam.js'
 import { DEFAULT_MEMBER_LIMIT } from '#/iam/constants.js'
 import {
@@ -197,14 +198,32 @@ describe('instance settings', () => {
     )
   })
 
-  it('has no Cinema library cap by default and rejects a negative one', async () => {
+  it('has no storage limit by default and rejects a negative one', async () => {
     const [row] = await database.db.select().from(iamInstanceSettings)
-    expect(row?.cinemaLibraryCapBytes).toBeNull()
+    expect(row?.storageLimitBytes).toBeNull()
+    await expectConstraint(
+      database.db.update(iamInstanceSettings).set({ storageLimitBytes: -1n }),
+      'instance_settings_storage_limit_bytes_nonnegative',
+    )
+  })
+})
+
+describe('shared library caps', () => {
+  it('keeps one cap per app and rejects a negative one', async () => {
+    await database.db
+      .insert(iamSharedLibraryCaps)
+      .values({ app: 'cinema', capBytes: 0n })
     await expectConstraint(
       database.db
-        .update(iamInstanceSettings)
-        .set({ cinemaLibraryCapBytes: -1n }),
-      'instance_settings_cinema_library_cap_bytes_nonnegative',
+        .insert(iamSharedLibraryCaps)
+        .values({ app: 'cinema', capBytes: 1n }),
+      'shared_library_caps_pkey',
+    )
+    await expectConstraint(
+      database.db
+        .insert(iamSharedLibraryCaps)
+        .values({ app: 'arcade', capBytes: -1n }),
+      'shared_library_caps_cap_bytes_nonnegative',
     )
   })
 })

@@ -20,8 +20,8 @@ import {
 } from '#/db/schemas/cinema/requests.js'
 import { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
 import {
-  iamInstanceSettings,
   iamObjectClaims,
+  iamSharedLibraryCaps,
   iamUploadReservations,
 } from '#/db/schemas/iam.js'
 import type { StorageGateway, StoredObject } from '#/lib/storage-gateway.js'
@@ -106,6 +106,9 @@ class FakeGateway implements StorageGateway {
 
   async runGarbageCollection() {
     return 0
+  }
+  async getDiskUsage(): Promise<never> {
+    throw new Error('not used')
   }
 }
 
@@ -241,7 +244,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
   await ctx.db.delete(iamUploadReservations)
-  await ctx.db.delete(iamInstanceSettings)
+  await ctx.db.delete(iamSharedLibraryCaps)
 })
 
 describe('library usage', () => {
