@@ -1,0 +1,134 @@
+import type { DbOrTx } from '#/db/index.js'
+import {
+  cinemaEpisodes,
+  cinemaMediaFiles,
+  cinemaMovies,
+  cinemaSeries,
+} from '#/db/schemas/cinema.js'
+import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm'
+
+import type { UpgradableMediaFile, UpgradableMediaFileFilter } from './types.js'
+
+/**
+ * Downloaded files stored below the upgrade preset, added after addedAfter, not checked since
+ * checkedBefore, and whose title has no queued or downloading job. Never-checked files come
+ * first, then the longest unchecked. Hand uploads have no job pointing at them and no recorded
+ * quality, so they never match.
+ */
+export async function getUpgradableMediaFiles(
+  db: DbOrTx,
+  filter: UpgradableMediaFileFilter,
+): Promise<UpgradableMediaFile[]> {
+  const f = cinemaMediaFiles
+  const job = cinemaDownloadJobs
+  const rows = await db
+    .select({
+      file: {
+        id: f.id,
+        matchedPreset: f.matchedPreset,
+        durationMs: f.durationMs,
+      },
+      movie: { tmdbId: cinemaMovies.tmdbId, title: cinemaMovies.title },
+      episode: {
+        seasonNumber: cinemaEpisodes.seasonNumber,
+        episodeNumber: cinemaEpisodes.episodeNumber,
+      },
+      series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
+    })
+    .from(f)
+    .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
+    .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, f.episodeId))
+    .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .where(
+      and(
+        isNotNull(f.matchedPreset),
+        isNotNull(f.durationMs),
+        // The enum is declared best first, so a lower preset sorts greater.
+        gt(f.matchedPreset, filter.upgradePreset),
+        gt(f.addedAt, filter.addedAfter),
+        or(
+          isNull(f.upgradeCheckedAt),
+          lt(f.upgradeCheckedAt, filter.checkedBefore),
+        ),
+        or(isNotNull(cinemaMovies.id), isNotNull(cinemaSeries.id)),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(job)
+            .where(eq(job.mediaFileId, f.id)),
+        ),
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(job)
+            .where(
+              and(
+                inArray(job.status, ['queued', 'downloading']),
+                or(
+                  eq(job.tmdbMovieId, cinemaMovies.tmdbId),
+                  and(
+                    eq(job.tmdbSeriesId, cinemaSeries.tmdbId),
+                    eq(job.seasonNumber, cinemaEpisodes.seasonNumber),
+                    eq(job.episodeNumber, cinemaEpisodes.episodeNumber),
+                  ),
+                ),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(
+      sql`${f.upgradeCheckedAt} asc nulls first`,
+      asc(f.addedAt),
+      asc(f.id),
+    )
+    .limit(filter.limit)
+
+  return rows.flatMap<UpgradableMediaFile>(
+    ({ file, movie, episode, series }) => {
+      const base = {
+        mediaFileId: file.id,
+        matchedPreset: file.matchedPreset!,
+        durationMs: file.durationMs!,
+      }
+      if (movie) {
+        return [
+          {
+            ...base,
+            target: { kind: 'movie', tmdbMovieId: movie.tmdbId },
+            title: movie.title,
+          },
+        ]
+      }
+      if (episode && series) {
+        return [
+          {
+            ...base,
+            target: {
+              kind: 'episode',
+              tmdbSeriesId: series.tmdbId,
+              seasonNumber: episode.seasonNumber,
+              episodeNumber: episode.episodeNumber,
+            },
+            title: series.title,
+          },
+        ]
+      }
+      return []
+    },
+  )
+}
