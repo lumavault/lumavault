@@ -77,3 +77,6 @@ export const FILE_CHECK_INTERVAL_MS = 60_000
 
 // How long "Quality upgraded" stays up after the player switches to a better copy.
 export const QUALITY_NOTICE_MS = 5_000
+
+// Subtitle tracks from a relay HLS playlist get this id prefix and their playlist position.
+export const HLS_SUBTITLE_TRACK_ID_PREFIX = 'hls-'

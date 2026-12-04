@@ -49,6 +49,8 @@ vi.mock('hls.js', () => {
     errorHandlers: ErrorHandler[] = []
     audioTracks = []
     audioTrack = -1
+    subtitleTracks = []
+    subtitleTrack = -1
     off = vi.fn()
     constructor() {
       hls.instances.push(this)
