@@ -155,10 +155,11 @@ Better:
 
 Linear's GitHub integration handles issue status and PR links automatically when the branch name matches the issue's `gitBranchName`: the PR is linked, the issue moves to In Progress / In Review, and to Done on merge. Do not update status or attach PR links by hand.
 
-1. **Branch first.** Before editing repo files, get the issue's `gitBranchName` (`get_issue`; ask the user which `LUM-XX` if unclear) and run `git fetch origin && git checkout -B <gitBranchName> origin/main`. Work with no issue uses `chore/<slug>`, `docs/<slug>`, or `ci/<slug>` for tooling, docs, and CI, and `qol/<slug>` for small quality-of-life improvements to the product. `.githooks/` rejects any other branch name and any commit or push to `main` (enable with `git config core.hooksPath .githooks`).
+1. **Branch first.** Before editing repo files, get the issue's `gitBranchName` (`get_issue`; ask the user which `LUM-XX` if unclear) and run `git fetch origin && git checkout -B <gitBranchName> origin/main`. Work with no issue uses `chore/<slug>`, `docs/<slug>`, or `ci/<slug>` for tooling, docs, and CI, `qol/<slug>` for small quality-of-life improvements to the product, and `bug/<slug>` for bug fixes. `.githooks/` rejects any other branch name and any commit or push to `main` (enable with `git config core.hooksPath .githooks`).
 2. **Verify.** Run `make lint` and `make test`.
 3. **Commit.** Every commit message and PR title uses one of these forms. Add the Linear issue ID in parentheses when there is one.
    - `feat(<feature>): <description> (<ticket>)` for new behavior, for example `feat(web-sdk): add chunk planning and hashing (LUM-21)`.
+   - `fix(<feature>): <description> (<ticket>)` for bug fixes, for example `fix(cinema-sources): keep binge-drop episodes apart`.
    - `chore: <description> (<ticket>)` for tooling, CI, dependencies, and cleanup.
    - `docs: <description> (<ticket>)` for documentation only.
 4. **Open a PR.** `git push -u origin HEAD`, then `gh pr create` with a title in the same format. Leave it open for user review and CI. Never push to `main` or merge your own PR.
