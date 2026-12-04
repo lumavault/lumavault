@@ -409,6 +409,9 @@ message TitleRequestStatus {
   ViewerStep step = 3;
   // Whole percent downloaded, set only while downloading with a known total size.
   optional uint32 percent = 4;
+  // Mode of the title's queued or downloading job, so every viewer sees what is running.
+  // Unspecified when no job is active.
+  RequestMode mode = 5;
 }
 
 // One of the caller's own requests.
@@ -523,6 +526,8 @@ message GetRelayPlaybackResponse {
   // Subtitles attached to the library file, set only when the state is ready. Empty while the
   // title is still downloading, since tracks are attached once the download finishes.
   repeated SubtitleTrack subtitles = 6;
+  // Mode of the job being served: Play now or Wait for quality.
+  RequestMode mode = 7;
 }
 
 message ListCatalogSeasonsRequest {

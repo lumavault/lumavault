@@ -3,7 +3,11 @@ import {
   NoPlayableSourceErrorSchema,
   type ReportProgressRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import {
+  FILE_CHECK_INTERVAL_MS,
+  QUALITY_NOTICE_MS,
+} from '#/components/player/constants'
 import {
   findVideo,
   playbackResponse,
@@ -297,5 +301,69 @@ describe('WatchPlayer', () => {
     unmount()
 
     expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('quality upgrades', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    })
+  })
+
+  async function nextCheck() {
+    await act(() => vi.advanceTimersByTimeAsync(FILE_CHECK_INTERVAL_MS))
+  }
+
+  it('moves to a better copy at the same position and says so', async () => {
+    let fileId = 'f1'
+    const { getPlayback } = renderPlayer(
+      () =>
+        fileId === 'f1'
+          ? playbackResponse({ url: 'http://gw/low', mediaFileId: 'f1' })
+          : playbackResponse({ url: 'http://gw/high', mediaFileId: 'f2' }),
+      '/watch/movie/m1',
+      () => fileId,
+    )
+
+    const low = await findVideo()
+    loadVideo(low)
+    setPlaying(low, true)
+    playTo(low, 1800)
+
+    await nextCheck()
+    expect(getPlayback).toHaveBeenCalledTimes(1)
+    expect(low).toHaveAttribute('src', 'http://gw/low')
+
+    fileId = 'f2'
+    await nextCheck()
+    const high = await waitFor(() => {
+      const video = screen.getByRole('main').querySelector('video')
+      expect(video).toHaveAttribute('src', 'http://gw/high')
+      return video!
+    })
+    loadVideo(high)
+    expect(high.currentTime).toBe(1800)
+    expect(screen.getByRole('status')).toHaveTextContent('Quality upgraded')
+
+    await act(() => vi.advanceTimersByTimeAsync(QUALITY_NOTICE_MS))
+    expect(screen.queryByText('Quality upgraded')).toBeNull()
+  })
+
+  it('does not check while paused', async () => {
+    const files = vi.fn(() => 'f2')
+    renderPlayer(
+      () => playbackResponse({ mediaFileId: 'f1' }),
+      '/watch/movie/m1',
+      files,
+    )
+
+    const video = await findVideo()
+    loadVideo(video)
+    fireEvent.pause(video)
+    await nextCheck()
+
+    expect(files).not.toHaveBeenCalled()
   })
 })

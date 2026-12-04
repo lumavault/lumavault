@@ -563,6 +563,28 @@ describe('rankCandidates by preset', () => {
       'torrent-720p',
     ])
   })
+
+  it('ranks HEVC after relay-servable codecs for Wait for quality', () => {
+    const list = [
+      torrent('hevc-web', {
+        releaseType: 'web',
+        videoCodec: 'hevc',
+        ...sized(6),
+      }),
+      torrent('h264-bluray', {
+        releaseType: 'bluray',
+        videoCodec: 'h264',
+        ...sized(8),
+      }),
+    ]
+    expect(
+      labels(rankCandidates(list, byPreset('1080p', { relayFirst: true }))),
+    ).toEqual(['h264-bluray', 'hevc-web'])
+    expect(labels(rankCandidates(list, byPreset('1080p')))).toEqual([
+      'hevc-web',
+      'h264-bluray',
+    ])
+  })
 })
 
 describe('matchPreset', () => {

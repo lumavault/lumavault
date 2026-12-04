@@ -30,6 +30,9 @@ type gateway struct {
 	onDemandGC     GCFunc
 	defaultGCGrace time.Duration
 	gcMu           sync.Mutex
+	// disk is nil when the server was built without WithDiskUsage.
+	disk         *DiskMeter
+	reserveBytes uint64
 }
 
 // WithOnDemandGC enables the RunGarbageCollection RPC. When run is nil, the handler

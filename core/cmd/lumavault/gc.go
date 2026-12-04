@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lumavault/lumavault/core/internal/chunkstore"
+	"github.com/lumavault/lumavault/core/internal/gateway"
 	"github.com/lumavault/lumavault/core/internal/metadata"
 )
 
@@ -15,15 +16,18 @@ type gcCoordinator struct {
 	mu     sync.Mutex
 	chunks chunkstore.ChunkStore
 	meta   metadata.MetadataStore
+	// disk walks again after each sweep so reported usage drops soon after GC frees space.
+	disk *gateway.DiskMeter
 }
 
-func newGCCoordinator(chunks chunkstore.ChunkStore, meta metadata.MetadataStore) *gcCoordinator {
-	return &gcCoordinator{chunks: chunks, meta: meta}
+func newGCCoordinator(chunks chunkstore.ChunkStore, meta metadata.MetadataStore, disk *gateway.DiskMeter) *gcCoordinator {
+	return &gcCoordinator{chunks: chunks, meta: meta, disk: disk}
 }
 
 func (g *gcCoordinator) sweep(ctx context.Context, grace time.Duration) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.disk.Refresh()
 	isReferenced := func(hash string) (bool, error) {
 		return g.meta.IsChunkReferenced(ctx, hash)
 	}

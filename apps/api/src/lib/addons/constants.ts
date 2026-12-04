@@ -192,9 +192,9 @@ export const FALLBACK_LANGUAGE = 'en'
 // Ranked candidates stored per job, matching the 3 attempts a job gets.
 export const STORED_CANDIDATE_COUNT = 3
 
-// The preset When ready jobs rank by, and Play now falls back to, until the Super-Admin
-// setting from D.8 replaces it.
-export const WHEN_READY_PRESET = '1080p' satisfies LadderPreset
+// The preset Play now falls back to when no candidate is watchable. Other modes rank by the
+// Super-Admin's quality settings.
+export const PLAY_NOW_FALLBACK_PRESET = '1080p' satisfies LadderPreset
 
 // The ASAP watchable floor from the quality spike. Sizes are GiB per hour of runtime.
 export const ASAP_MIN_SEEDERS = 3
@@ -222,16 +222,14 @@ export const DISC_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
   'dvd',
 ])
 
-// The relay cannot re-encode video at play speed, so ASAP never picks these.
+// The relay serves only video every supported browser plays, and cannot re-encode at play
+// speed, so ASAP never picks these and Wait for quality ranks them after relay-servable ones.
+// HEVC is here because Firefox cannot play it and Chrome only with hardware support.
 export const REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> = new Set([
   'hevc',
   'xvid',
   'divx',
 ])
-
-// The ingest rule re-encodes these, so the relay cannot serve them while they download.
-export const INGEST_REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> =
-  new Set(['xvid', 'divx'])
 
 // Quality presets, best first. Picking steps down this list when nothing matches, and an
 // upgrade counts only when it climbs it. 4K Remux is opt-in and never a step-down target.

@@ -22,3 +22,6 @@ export const MAX_PLAYBACK_EVENTS_PER_VIEWER = 200
 // An upgraded title's old copy is released this long after the swap: the 6-hour read ticket
 // lifetime, plus 5 minutes for a GetPlayback read that raced the swap.
 export const REPLACED_COPY_RELEASE_DELAY_MS = (6 * 60 + 5) * 60 * 1000
+
+// A viewer's Requests page keeps finished requests this long after their job ends.
+export const MY_FINISHED_REQUESTS_MS = 30 * 24 * 60 * 60 * 1000

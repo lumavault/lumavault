@@ -4,6 +4,9 @@ const (
 	// controlPlaneReadMaxBytes caps a single Connect-RPC request message at 1 MiB.
 	controlPlaneReadMaxBytes = 1 << 20
 
+	// statBlockBytes is the unit of Stat_t.Blocks on Linux and macOS, as du counts it.
+	statBlockBytes = 512
+
 	contentTypeJSON        = "application/json"
 	contentTypeOctetStream = "application/octet-stream"
 
