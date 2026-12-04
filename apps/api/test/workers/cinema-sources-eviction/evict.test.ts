@@ -9,7 +9,10 @@ import {
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
+import {
+  cinemaEvictions,
+  cinemaPlaybackEvents,
+} from '#/db/schemas/cinema/storage.js'
 import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import type { StorageGateway } from '#/lib/storage-gateway.js'
 import {
@@ -33,7 +36,8 @@ import { asc } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
-const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
 const FILE_BYTES = 950n
 
 let database: TestDatabase
@@ -102,6 +106,28 @@ async function addProgress(movieId: string, daysAgo: number) {
   })
 }
 
+async function addPilot(daysAgo: number): Promise<string> {
+  const [series] = await ctx.db
+    .insert(cinemaSeries)
+    .values({ tmdbId: nextTmdbId++, title: 'Pilot Show' })
+    .returning()
+  const [episode] = await ctx.db
+    .insert(cinemaEpisodes)
+    .values({
+      seriesId: series!.id,
+      tmdbId: nextTmdbId++,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      title: 'Pilot',
+    })
+    .returning()
+  return addFile(
+    { episodeId: episode!.id },
+    { tmdbSeriesId: series!.tmdbId, seasonNumber: 1, episodeNumber: 1 },
+    daysAgo,
+  )
+}
+
 beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
@@ -127,6 +153,7 @@ afterAll(async () => {
 beforeEach(async () => {
   deletedObjects = []
   await ctx.db.delete(cinemaEvictions)
+  await ctx.db.delete(cinemaPlaybackEvents)
   await ctx.db.delete(cinemaWatchProgress)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
@@ -138,8 +165,8 @@ beforeEach(async () => {
 })
 
 describe('evictColdFiles', () => {
-  it('frees a library over 90% of its cap down to under 80%, coldest first', async () => {
-    // Partly watched last week, so protected even though it is the oldest.
+  it('frees a library over 90% of its cap down to under 80%, lowest keep score first', async () => {
+    // Partly watched last week, so its bonus keeps it even though it is the oldest.
     const protectedMovie = await addMovie('Protected', 120)
     await addProgress(protectedMovie.movieId, 7)
 
@@ -190,6 +217,11 @@ describe('evictColdFiles', () => {
       .select()
       .from(cinemaEvictions)
       .orderBy(asc(cinemaEvictions.lastActivityAt))
+    // Cold files with no bonus score only their last activity, so no factors are recorded.
+    for (const e of evictions) {
+      expect(e.keepScore).toBeGreaterThan(0)
+      expect(e.factors).toEqual([])
+    }
     expect(
       evictions.map((e) => ({
         title: e.displayTitle,
@@ -261,5 +293,65 @@ describe('evictColdFiles', () => {
     )
     expect(deletedObjects).toEqual([])
     expect(await ctx.db.select().from(cinemaEvictions)).toEqual([])
+  })
+
+  it('never evicts a file played 2 hours ago or one with an active job, and stops without error', async () => {
+    const played = await addMovie('Playing', 60)
+    await ctx.db.insert(cinemaPlaybackEvents).values({
+      userId: viewerId,
+      movieId: played.movieId,
+      mediaFileId: played.fileId,
+      kind: 'playback',
+      createdAt: ago(2 * HOUR_MS),
+    })
+    const busy = await addMovie('Busy', 120)
+    await ctx.db.insert(cinemaDownloadJobs).values({
+      tmdbMovieId: busy.tmdbId,
+      displayTitle: 'Busy',
+      priority: 'low',
+      status: 'queued',
+    })
+    await addMovie('Cold', 60)
+    await addPilot(60)
+
+    // Far over the cap, so only the hard blocks keep anything.
+    await setCinemaLibraryCap(ctx, 1_000n)
+    const errors: unknown[] = []
+    const summary = await evictColdFiles(ctx, {
+      now: () => NOW,
+      onError: (err) => errors.push(err),
+    })
+
+    expect(errors).toEqual([])
+    expect(summary).toMatchObject({
+      usedBytesBefore: 3_800n,
+      usedBytesAfter: 1_900n,
+      evicted: 2,
+      skipped: 0,
+      failed: 0,
+    })
+    const remaining = await ctx.db
+      .select({ id: cinemaMediaFiles.id })
+      .from(cinemaMediaFiles)
+    expect(remaining.map((r) => r.id).sort()).toEqual(
+      [played.fileId, busy.fileId].sort(),
+    )
+
+    // The cold movie goes before the equally cold pilot, whose bonus is recorded.
+    const evictions = await ctx.db
+      .select()
+      .from(cinemaEvictions)
+      .orderBy(asc(cinemaEvictions.keepScore))
+    expect(evictions.map((e) => e.displayTitle)).toEqual([
+      'Cold',
+      'Pilot Show S01E01',
+    ])
+    expect(evictions[1]!.factors).toEqual([
+      { kind: 'pilot', value: expect.any(Number) },
+    ])
+
+    // The next pass finds only hard-blocked files and does nothing.
+    const again = await evictColdFiles(ctx, { now: () => NOW })
+    expect(again).toMatchObject({ evicted: 0, skipped: 0, failed: 0 })
   })
 })
