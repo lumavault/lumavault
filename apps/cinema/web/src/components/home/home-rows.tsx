@@ -1,4 +1,8 @@
-import type { GetHomeResponse } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import * as React from 'react'
+import type {
+  ContinueWatchingItem,
+  GetHomeResponse,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CatalogCard,
   ContinueCard,
@@ -8,22 +12,42 @@ import {
 } from '#/components/home/home-cards'
 import { MediaRow } from '#/components/home/media-row'
 
+function continueKey(entry: ContinueWatchingItem): string | undefined {
+  return entry.item.case === 'movie'
+    ? entry.item.value.id
+    : entry.item.value?.episode?.id
+}
+
 // The rows under the hero. Rows with nothing in them are left out.
 export function HomeRows({ home }: { home: GetHomeResponse }) {
+  const [expandedContinueId, setExpandedContinueId] = React.useState<
+    string | null
+  >(null)
+
   return (
     <div className="flex flex-col gap-8 pb-16 sm:gap-10">
       {home.continueWatching.length > 0 ? (
         <MediaRow title="Continue Watching">
-          {home.continueWatching.map((entry) => (
-            <ContinueCard
-              key={
-                entry.item.case === 'movie'
-                  ? entry.item.value.id
-                  : entry.item.value?.episode?.id
-              }
-              entry={entry}
-            />
-          ))}
+          {home.continueWatching.map((entry) => {
+            const id = continueKey(entry)
+            return (
+              <ContinueCard
+                key={id}
+                entry={entry}
+                expanded={Boolean(id) && expandedContinueId === id}
+                onToggle={() =>
+                  setExpandedContinueId((current) =>
+                    current === id ? null : (id ?? null),
+                  )
+                }
+                onCollapse={() =>
+                  setExpandedContinueId((current) =>
+                    current === id ? null : current,
+                  )
+                }
+              />
+            )
+          })}
         </MediaRow>
       ) : null}
       {home.recentlyAdded.length > 0 ? (

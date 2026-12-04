@@ -128,21 +128,52 @@ describe('Cinema home', () => {
     ).toBeInTheDocument()
   })
 
-  it('opens the player from Continue Watching with progress shown', async () => {
+  it('expands a Continue Watching card on click with Play and title page links', async () => {
     renderHome()
 
     await screen.findByRole('region', { name: 'Continue Watching' })
-    const episode = row('Continue Watching').getByRole('link', {
-      name: 'Resume Severance, S1 E3',
+    const continueRow = row('Continue Watching')
+    const episode = continueRow.getByRole('button', {
+      name: 'Severance, S1 E3',
     })
-    expect(episode).toHaveAttribute('href', '/watch/episode/e-sev-1-3')
+    expect(episode).toHaveAttribute('aria-expanded', 'false')
     expect(episode).toHaveTextContent('S1 E3: In Perpetuity')
     expect(
       within(episode).getByRole('progressbar', { name: '50% watched' }),
     ).toBeInTheDocument()
+    expect(continueRow.queryByRole('link', { name: 'Play' })).toBeNull()
+    expect(continueRow.queryByRole('link', { name: 'Go to series' })).toBeNull()
+
+    fireEvent.click(episode)
+    expect(episode).toHaveAttribute('aria-expanded', 'true')
+    expect(continueRow.getByRole('link', { name: 'Play' })).toHaveAttribute(
+      'href',
+      '/watch/episode/e-sev-1-3',
+    )
     expect(
-      row('Continue Watching').getByRole('link', { name: 'Resume Arrival' }),
-    ).toHaveAttribute('href', '/watch/movie/m-arrival')
+      continueRow.getByRole('link', { name: 'Go to series' }),
+    ).toHaveAttribute('href', '/series/s-severance')
+
+    const movie = continueRow.getByRole('button', { name: 'Arrival' })
+    fireEvent.click(movie)
+    expect(episode).toHaveAttribute('aria-expanded', 'false')
+    expect(movie).toHaveAttribute('aria-expanded', 'true')
+    expect(continueRow.getByRole('link', { name: 'Play' })).toHaveAttribute(
+      'href',
+      '/watch/movie/m-arrival',
+    )
+    expect(
+      continueRow.getByRole('link', { name: 'Go to movie' }),
+    ).toHaveAttribute('href', '/movie/m-arrival')
+
+    fireEvent.keyDown(movie, { key: 'Escape' })
+    expect(movie).toHaveAttribute('aria-expanded', 'false')
+    expect(continueRow.queryByRole('link', { name: 'Play' })).toBeNull()
+
+    fireEvent.click(movie)
+    expect(movie).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.pointerDown(document.body)
+    expect(movie).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('plays a movie card and opens the page for a series card', async () => {
