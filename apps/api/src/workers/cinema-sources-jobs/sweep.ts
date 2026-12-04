@@ -219,6 +219,10 @@ export function toStoredCandidate(
       : undefined,
     sizeBytes: candidate.sizeBytes ?? undefined,
     seeders: candidate.seeders ?? undefined,
+    packScope: candidate.packScope ?? undefined,
+    releaseType: candidate.releaseType ?? undefined,
+    releaseGroup: candidate.releaseGroup ?? undefined,
+    bingeGroup: candidate.bingeGroup ?? undefined,
   }
   const link = candidate.source
   if (link.kind === 'url') {

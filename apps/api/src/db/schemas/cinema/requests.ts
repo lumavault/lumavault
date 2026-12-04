@@ -1,3 +1,4 @@
+import type { AddonPackScope, AddonReleaseType } from '#/lib/addons/types.js'
 import { sql } from 'drizzle-orm'
 import {
   bigint,
@@ -97,6 +98,10 @@ export interface StoredCandidate {
   resolutionHeight?: number
   sizeBytes?: number
   seeders?: number
+  packScope?: AddonPackScope
+  releaseType?: AddonReleaseType
+  releaseGroup?: string
+  bingeGroup?: string
 }
 
 // Download jobs

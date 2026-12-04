@@ -1,4 +1,8 @@
-import type { MessageInitShape } from '@bufbuild/protobuf'
+import {
+  fromJson,
+  type JsonValue,
+  type MessageInitShape,
+} from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
@@ -6,8 +10,13 @@ import {
   type TorrentFileChoiceSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
+import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
-import type { NewDownloadJobEvent } from '#/data/cinema/download-job-event/types.js'
+import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
+import type {
+  DownloadJobEventItem,
+  NewDownloadJobEvent,
+} from '#/data/cinema/download-job-event/types.js'
 import {
   getDownloadJobById,
   getLeasedDownloadJobForUpdate,
@@ -32,8 +41,16 @@ import type {
 } from '#/data/cinema/media-file/types.js'
 import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
 import { createPendingReleases } from '#/data/cinema/pending-release/create-pending-release.js'
+import type { ReleaseHistoryTarget } from '#/data/cinema/release-history/types.js'
+import {
+  recordReleaseFailure,
+  recordReleaseSuccess,
+} from '#/data/cinema/release-history/upsert-release-history.js'
+import type { DbOrTx } from '#/db/index.js'
+import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { requireSuperAdmin } from '#/guards.js'
-import { isHigherPreset } from '#/lib/addons/index.js'
+import { INFO_HASH_RE } from '#/lib/addons/constants.js'
+import { isHigherPreset, type AddonPackScope } from '#/lib/addons/index.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
@@ -62,6 +79,7 @@ import {
   DOWNLOAD_LEASE_MS,
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
+  RACE_CANDIDATE_COUNT,
   REPLACED_COPY_RELEASE_DELAY_MS,
 } from './constants.js'
 import {
@@ -69,6 +87,7 @@ import {
   downloadStepToWire,
   downloadTaskToWire,
   notRelayJobError,
+  raceCandidates,
   relayStreamFormatFromWire,
   relayStreamFormatToWire,
   staleLeaseError,
@@ -192,6 +211,141 @@ function replacesStoredCopy(
   return from === 'play_now' || isHigherPreset(to, from)
 }
 
+const VIDEO_FILE_RE = /\.(?:mkv|mp4|m4v|avi|webm|m2?ts|mov|wmv)$/i
+const SAMPLE_FILE_RE = /(?:^|[/._\s-])sample(?:[/._\s-]|$)/i
+
+function releaseHistoryTarget(
+  job: DownloadJobRow,
+  packScope: AddonPackScope | null,
+): ReleaseHistoryTarget {
+  if (job.tmdbMovieId !== null) {
+    return { kind: 'movie', tmdbMovieId: job.tmdbMovieId }
+  }
+  return {
+    kind: 'series',
+    tmdbSeriesId: job.tmdbSeriesId!,
+    // Multi-season packs apply to every season of the show.
+    seasonNumber: packScope === 'series' ? null : job.seasonNumber,
+  }
+}
+
+function isTorrentCandidate(
+  candidate: StoredCandidate | undefined,
+): candidate is StoredCandidate & { infoHash: string } {
+  return (
+    candidate !== undefined &&
+    candidate.transport === 'bittorrent' &&
+    typeof candidate.infoHash === 'string' &&
+    INFO_HASH_RE.test(candidate.infoHash)
+  )
+}
+
+// Counts stalls and confirms multi-file pack membership from the winning attempt's events.
+function inspectWinningAttemptEvents(
+  events: DownloadJobEventItem[],
+  isEpisode: boolean,
+  initialPackScope: AddonPackScope | null,
+): { stallCount: number; packScope: AddonPackScope | null } {
+  let startIndex = 0
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]!.event.kind === 'attempt_started') {
+      startIndex = i
+      break
+    }
+  }
+  const attemptEvents = events.slice(startIndex)
+
+  let stallCount = 0
+  let latestFileChosen: DownloadJobEventItem | null = null
+  for (const item of attemptEvents) {
+    if (item.event.kind === 'stall_started') {
+      stallCount += 1
+    } else if (item.event.kind === 'file_chosen') {
+      latestFileChosen = item
+    }
+  }
+
+  let packScope = initialPackScope
+  if (isEpisode && latestFileChosen) {
+    const parsed = fromJson(
+      DOWNLOAD_JOB_EVENT_SCHEMAS.file_chosen,
+      latestFileChosen.event.details as JsonValue,
+    )
+    const videoFiles = (parsed.choice?.files ?? []).filter(
+      (f) => VIDEO_FILE_RE.test(f.path) && !SAMPLE_FILE_RE.test(f.path),
+    )
+    if (videoFiles.length > 1 && packScope !== 'series') {
+      packScope = 'season'
+    } else if (videoFiles.length === 1) {
+      packScope = 'episode'
+    }
+  }
+
+  return { stallCount, packScope }
+}
+
+async function recordFinishedRelease(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  quality: MediaFileQuality,
+  container: 'mp4' | 'mov',
+): Promise<void> {
+  const candidate = job.candidates?.[job.attempts]
+  if (!isTorrentCandidate(candidate)) {
+    return
+  }
+  const events = await getDownloadJobEvents(tx, job.id)
+  const { stallCount, packScope } = inspectWinningAttemptEvents(
+    events,
+    job.tmdbSeriesId !== null,
+    candidate.packScope ?? null,
+  )
+  await recordReleaseSuccess(tx, {
+    target: releaseHistoryTarget(job, packScope),
+    infoHash: candidate.infoHash,
+    stallCount,
+    sourceId: candidate.sourceId,
+    trackers: candidate.trackers,
+    packScope,
+    matchedPreset: quality.matchedPreset,
+    videoCodec: quality.videoCodec,
+    container,
+    releaseType: candidate.releaseType ?? null,
+    releaseGroup: candidate.releaseGroup ?? null,
+    bingeGroup: candidate.bingeGroup ?? null,
+    servingFormat: job.servingFormat,
+  })
+}
+
+async function recordFailedReleases(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  raceLost: boolean,
+): Promise<void> {
+  const failedCandidates: StoredCandidate[] = raceLost
+    ? raceCandidates(job, RACE_CANDIDATE_COUNT).map((r) => r.candidate)
+    : job.candidates?.[job.attempts]
+      ? [job.candidates[job.attempts]!]
+      : []
+
+  for (const candidate of failedCandidates) {
+    if (!isTorrentCandidate(candidate)) {
+      continue
+    }
+    const packScope = candidate.packScope ?? null
+    await recordReleaseFailure(tx, {
+      target: releaseHistoryTarget(job, packScope),
+      infoHash: candidate.infoHash,
+      sourceId: candidate.sourceId,
+      trackers: candidate.trackers,
+      packScope,
+      releaseType: candidate.releaseType ?? null,
+      releaseGroup: candidate.releaseGroup ?? null,
+      bingeGroup: candidate.bingeGroup ?? null,
+    })
+  }
+}
+
 /**
  * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
  * in one transaction. When the title already has a file the new copy either replaces it, with
@@ -246,6 +400,7 @@ async function finishJob(
         error: null,
       })
       await finished(current.id)
+      await recordFinishedRelease(tx, locked, quality, container)
       return { mediaFileId: current.id, duplicate: true }
     }
 
@@ -294,6 +449,7 @@ async function finishJob(
       error: null,
     })
     await finished(file.id)
+    await recordFinishedRelease(tx, locked, quality, container)
     return { mediaFileId: file.id, duplicate: false }
   })
 }
@@ -546,6 +702,7 @@ export const module: ApiModule = {
           }
           // A race that failed before any winner means none of its candidates moved bytes.
           const raceLost = isRelayMode(job.mode) && job.raceWinner === null
+          await recordFailedReleases(tx, job, raceLost)
           const attempts = job.attempts + 1
           const candidate = job.candidates?.[attempts]
           const failed: NewDownloadJobEvent = {

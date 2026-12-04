@@ -582,6 +582,43 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(reclaimed!.id).toBe(job.id)
     expect(reclaimed!.leaseToken).not.toBe(expired!.leaseToken)
   })
+
+  it('stores packScope, releaseType, releaseGroup, and bingeGroup on ranked candidates', async () => {
+    streams.set(ALPHA_URL, [
+      candidate('season-pack', {
+        source: {
+          kind: 'torrent',
+          infoHash: 'a'.repeat(40),
+          fileIndex: 0,
+          trackers: ['udp://tracker.example:80'],
+        },
+        packScope: 'season',
+        releaseType: 'web',
+        releaseGroup: 'FLUX',
+        bingeGroup: 'torrentio|1080p|FLUX',
+      }),
+    ])
+    const job = await queue({
+      kind: 'episode',
+      tmdbSeriesId: 1396,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    })
+
+    expect((await chooseCandidatesForQueuedJobs(ctx)).ranked).toBe(1)
+
+    const row = await readJob(job.id)
+    expect(row.candidates).toEqual([
+      expect.objectContaining({
+        transport: 'bittorrent',
+        infoHash: 'a'.repeat(40),
+        packScope: 'season',
+        releaseType: 'web',
+        releaseGroup: 'FLUX',
+        bingeGroup: 'torrentio|1080p|FLUX',
+      }),
+    ])
+  })
 })
 
 describe('cinema-sources-jobs module', () => {

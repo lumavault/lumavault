@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
+import { recordReleaseSuccess } from '#/data/cinema/release-history/upsert-release-history.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -8,6 +10,7 @@ import {
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
+import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import {
   cinemaDownloadJobs,
   cinemaRequests,
@@ -172,6 +175,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   deletedObjects = []
+  await ctx.db.delete(cinemaReleaseHistory)
   await ctx.db.delete(cinemaEvictions)
   await ctx.db.delete(cinemaPlaybackEvents)
   await ctx.db.delete(cinemaWatchProgress)
@@ -394,5 +398,38 @@ describe('evictColdFiles', () => {
     // The next pass finds only hard-blocked files and does nothing.
     const again = await evictColdFiles(ctx, { now: () => NOW })
     expect(again).toMatchObject({ evicted: 0, skipped: 0, failed: 0 })
+  })
+
+  it('keeps release_history rows after evicting a movie media file', async () => {
+    const cold = await addMovie('Cold History', 60)
+    await recordReleaseSuccess(ctx.db, {
+      target: { kind: 'movie', tmdbMovieId: cold.tmdbId },
+      infoHash: 'a'.repeat(40),
+      matchedPreset: '1080p',
+      releaseGroup: 'FLUX',
+      now: NOW,
+    })
+
+    await setCinemaLibraryCap(ctx, 100n)
+    const summary = await evictColdFiles(ctx, { now: () => NOW })
+    expect(summary.evicted).toBe(1)
+
+    const remainingFiles = await ctx.db
+      .select({ id: cinemaMediaFiles.id })
+      .from(cinemaMediaFiles)
+    expect(remainingFiles).toEqual([])
+
+    const history = await getReleaseHistoryForTarget(ctx.db, {
+      kind: 'movie',
+      tmdbMovieId: cold.tmdbId,
+    })
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({
+      tmdbMovieId: cold.tmdbId,
+      infoHash: 'a'.repeat(40),
+      status: 'good',
+      matchedPreset: '1080p',
+      releaseGroup: 'FLUX',
+    })
   })
 })
