@@ -1,13 +1,24 @@
 import * as React from 'react'
+import { Button } from '@lumavault/ui/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@lumavault/ui/components/ui/dropdown-menu'
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
 import { CinemaLogo } from '#/components/brand/cinema-logo'
 import { AccountMenu } from '#/layout/account-menu'
 import { TopBarSearch } from '#/layout/top-bar-search'
+import { MenuIcon } from 'lucide-react'
 
 // TanStack marks the current link with data-status=active.
 const NAV_LINK_CLASS =
   'rounded-sm text-sm font-medium text-foreground/70 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[status=active]:text-foreground'
+
+const MOBILE_ITEM_CLASS =
+  'data-[status=active]:font-semibold data-[status=active]:text-foreground'
 
 function useScrolled(): boolean {
   const [scrolled, setScrolled] = React.useState(false)
@@ -18,6 +29,70 @@ function useScrolled(): boolean {
     return () => window.removeEventListener('scroll', update)
   }, [])
   return scrolled
+}
+
+function MobileNavMenu() {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            aria-label="Navigation menu"
+            className="rounded-full md:hidden"
+          />
+        }
+      >
+        <MenuIcon className="size-5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44">
+        <DropdownMenuItem
+          render={
+            <Link
+              to="/"
+              className={MOBILE_ITEM_CLASS}
+              activeOptions={{ exact: true, includeSearch: false }}
+            />
+          }
+        >
+          Home
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          render={
+            <Link
+              to="/browse"
+              search={{ tab: 'movies' }}
+              className={MOBILE_ITEM_CLASS}
+            />
+          }
+        >
+          Movies
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          render={
+            <Link
+              to="/browse"
+              search={{ tab: 'series' }}
+              className={MOBILE_ITEM_CLASS}
+            />
+          }
+        >
+          Series
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          render={<Link to="/discover" className={MOBILE_ITEM_CLASS} />}
+        >
+          Discover
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          render={<Link to="/requests" className={MOBILE_ITEM_CLASS} />}
+        >
+          Requests
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 // Sits over full-bleed art at the top of a page, then turns solid once the page scrolls.
@@ -34,21 +109,23 @@ export function TopBar() {
           : 'bg-linear-to-b from-scrim/85 to-transparent',
       )}
     >
-      <div className="mx-auto flex h-16 items-center gap-4 px-4 sm:gap-8 sm:px-8 lg:px-12">
+      <div className="relative mx-auto flex h-16 items-center gap-4 px-4 sm:px-6 md:gap-6 lg:gap-8 lg:px-12">
         <Link
           to="/"
-          className="flex items-center gap-2.5 rounded-sm text-lg font-extrabold tracking-tight whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex shrink-0 items-center gap-2.5 rounded-sm text-lg font-extrabold tracking-tight whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <CinemaLogo className="h-5 w-auto shrink-0" />
           <span>
-            <span className="hidden sm:inline">LumaVault</span> Cinema
+            <span className="hidden lg:inline">LumaVault</span> Cinema
           </span>
         </Link>
-        <nav aria-label="Main" className="flex items-center gap-4 sm:gap-6">
-          {/* Phones drop this link to make room; the logo also goes Home. */}
+        <nav
+          aria-label="Main"
+          className="hidden items-center gap-5 md:flex lg:gap-6"
+        >
           <Link
             to="/"
-            className={cn(NAV_LINK_CLASS, 'hidden sm:inline')}
+            className={NAV_LINK_CLASS}
             activeOptions={{ exact: true, includeSearch: false }}
           >
             Home
@@ -74,9 +151,10 @@ export function TopBar() {
             Requests
           </Link>
         </nav>
-        <div className="ml-auto flex items-center gap-2 sm:gap-4">
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2 lg:gap-4">
           <TopBarSearch />
           <AccountMenu />
+          <MobileNavMenu />
         </div>
       </div>
     </header>
