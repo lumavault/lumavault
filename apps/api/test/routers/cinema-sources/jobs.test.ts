@@ -1,0 +1,262 @@
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Client,
+} from '@connectrpc/connect'
+import { createConnectTransport } from '@connectrpc/connect-web'
+import {
+  CandidateDropReason,
+  CandidateOutcome,
+  CinemaSourcesService,
+  DownloadStep,
+  FileChoiceReason,
+  RequestMode,
+  RequestPriority,
+  SourceTransport,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import { user } from '#/db/schemas/auth.js'
+import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import { RPC_PREFIX } from '#/routes.js'
+import { createApp } from '#/server/app.js'
+import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  createTestContext,
+  signUp,
+  type TestUser,
+} from '#test/support/context.js'
+import {
+  createTestDatabase,
+  pushAllSchemas,
+  type TestDatabase,
+} from '#test/support/db.js'
+import { eq } from 'drizzle-orm'
+import type { Hono } from 'hono'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+let database: TestDatabase
+let ctx: ModuleContext
+let app: Hono
+let admin: TestUser
+let viewer: TestUser
+
+function sourcesClient(headers: Headers): Client<typeof CinemaSourcesService> {
+  return createClient(
+    CinemaSourcesService,
+    createConnectTransport({
+      baseUrl: `http://api.test${RPC_PREFIX}`,
+      fetch: async (input, init) => app.request(new Request(input, init)),
+      interceptors: [
+        (next) => (req) => {
+          headers.forEach((value, key) => req.header.set(key, value))
+          return next(req)
+        },
+      ],
+    }),
+  )
+}
+
+async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
+  try {
+    await promise
+    return 'ok'
+  } catch (err) {
+    return ConnectError.from(err).code
+  }
+}
+
+async function queueJob(): Promise<string> {
+  const [row] = await ctx.db
+    .insert(cinemaDownloadJobs)
+    .values({
+      tmdbMovieId: 603,
+      displayTitle: 'The Matrix',
+      priority: 'high',
+      mode: 'asap',
+      downloaderStep: 'downloading',
+    })
+    .returning()
+  return row!.id
+}
+
+beforeAll(async () => {
+  database = await createTestDatabase()
+  await pushAllSchemas(database)
+  ctx = createTestContext(database)
+  app = createApp(ctx, await loadModules())
+  admin = await signUp(ctx, 'jobs-admin@example.com')
+  await ctx.db
+    .update(user)
+    .set({ role: SUPER_ADMIN_ROLE })
+    .where(eq(user.id, admin.id))
+  viewer = await signUp(ctx, 'jobs-viewer@example.com')
+}, 120_000)
+
+afterAll(async () => {
+  await database?.drop()
+})
+
+beforeEach(async () => {
+  await ctx.db.delete(cinemaDownloadJobs)
+})
+
+describe('GetDownloadJobEvents', () => {
+  it('returns every event oldest first with typed details and the account name', async () => {
+    const jobId = await queueJob()
+    await createDownloadJobEvents(ctx.db, [
+      {
+        jobId,
+        kind: 'requested',
+        details: {
+          mode: RequestMode.ASAP,
+          priority: RequestPriority.HIGH,
+        },
+        userId: viewer.id,
+      },
+      {
+        jobId,
+        kind: 'ranked',
+        details: {
+          mode: RequestMode.ASAP,
+          candidates: [
+            {
+              candidate: {
+                sourceName: 'Test Source',
+                streamTitle: 'Kept',
+                transport: SourceTransport.BITTORRENT,
+                sizeBytes: 5_000_000_000n,
+              },
+              verdict: { outcome: CandidateOutcome.KEPT, rank: 0 },
+            },
+            {
+              candidate: { sourceName: 'Test Source', streamTitle: 'Cam' },
+              verdict: {
+                outcome: CandidateOutcome.DROPPED,
+                dropReason: CandidateDropReason.RELEASE_TYPE,
+              },
+            },
+          ],
+        },
+      },
+      {
+        jobId,
+        kind: 'race_finished',
+        details: {
+          winnerIndex: 1,
+          racers: [
+            { candidateIndex: 0, downloadedBytes: 10n, error: 'no peers' },
+            {
+              candidateIndex: 1,
+              downloadedBytes: 900n,
+              firstByteMs: 1200,
+              bytesPerSecond: 300n,
+            },
+          ],
+        },
+      },
+      {
+        jobId,
+        kind: 'file_chosen',
+        details: {
+          choice: {
+            candidateIndex: 0,
+            files: [
+              { index: 0, path: 'sample.mkv', sizeBytes: 10n },
+              { index: 1, path: 'movie.mkv', sizeBytes: 900n },
+            ],
+            chosenIndex: 1,
+            reason: FileChoiceReason.LARGEST_VIDEO,
+          },
+        },
+      },
+      {
+        jobId,
+        kind: 'first_frame',
+        details: { firstFrameMs: 4200 },
+        userId: viewer.id,
+      },
+    ])
+
+    const { events } = await sourcesClient(admin.headers).getDownloadJobEvents({
+      jobId,
+    })
+    expect(events.map((e) => e.details.case)).toEqual([
+      'requested',
+      'ranked',
+      'raceFinished',
+      'fileChosen',
+      'firstFrame',
+    ])
+    expect(events[0]).toMatchObject({
+      userId: viewer.id,
+      userName: 'jobs-viewer',
+      details: { value: { mode: RequestMode.ASAP } },
+    })
+    expect(events[1]?.userId).toBe('')
+    expect(events[1]?.details).toMatchObject({
+      value: {
+        candidates: [
+          {
+            candidate: { streamTitle: 'Kept', sizeBytes: 5_000_000_000n },
+            verdict: { outcome: CandidateOutcome.KEPT, rank: 0 },
+          },
+          {
+            verdict: {
+              outcome: CandidateOutcome.DROPPED,
+              dropReason: CandidateDropReason.RELEASE_TYPE,
+            },
+          },
+        ],
+      },
+    })
+    expect(events[2]?.details).toMatchObject({
+      value: {
+        winnerIndex: 1,
+        racers: [{ error: 'no peers' }, { firstByteMs: 1200 }],
+      },
+    })
+    expect(events[3]?.details).toMatchObject({
+      value: { choice: { chosenIndex: 1, files: [{}, { path: 'movie.mkv' }] } },
+    })
+    expect(events[4]?.details).toMatchObject({ value: { firstFrameMs: 4200 } })
+    expect(events[4]?.occurredAt).toBeDefined()
+  })
+
+  it('fails with NotFound for an unknown job and InvalidArgument for a bad ID', async () => {
+    const client = sourcesClient(admin.headers)
+    expect(
+      await codeOf(
+        client.getDownloadJobEvents({
+          jobId: '00000000-0000-4000-8000-000000000000',
+        }),
+      ),
+    ).toBe(Code.NotFound)
+    expect(await codeOf(client.getDownloadJobEvents({ jobId: 'nope' }))).toBe(
+      Code.InvalidArgument,
+    )
+  })
+
+  it('is refused for anyone but a Super-Admin', async () => {
+    const jobId = await queueJob()
+    expect(
+      await codeOf(
+        sourcesClient(viewer.headers).getDownloadJobEvents({ jobId }),
+      ),
+    ).toBe(Code.PermissionDenied)
+    expect(
+      await codeOf(
+        sourcesClient(new Headers()).getDownloadJobEvents({ jobId }),
+      ),
+    ).toBe(Code.Unauthenticated)
+  })
+})
+
+describe('ListDownloadJobs', () => {
+  it('includes the step the downloader last reported', async () => {
+    await queueJob()
+    const { jobs } = await sourcesClient(admin.headers).listDownloadJobs({})
+    expect(jobs[0]?.step).toBe(DownloadStep.DOWNLOADING)
+  })
+})

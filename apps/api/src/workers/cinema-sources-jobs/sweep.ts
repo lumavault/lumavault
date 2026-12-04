@@ -1,18 +1,9 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import {
-  CandidateOutcome,
-  RequestMode,
-  CandidateDropReason as WireDropReason,
-  type CandidateVerdictSchema,
-  type RankedEventSchema,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import type { RankedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { getUnrankedDownloadJobs } from '#/data/cinema/download-job/get-unranked-download-job.js'
-import type {
-  DownloadJobRow,
-  RequestModeValue,
-} from '#/data/cinema/download-job/types.js'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import {
   markDownloadJobUnavailable,
@@ -23,17 +14,18 @@ import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import {
   rankCandidates,
   type AddonCandidate,
-  type CandidateDropReason,
   type CandidateRanking,
-  type RankedCandidate,
 } from '#/lib/addons/index.js'
-import { candidateToWire } from '#/routers/cinema-sources/convert.js'
+import {
+  rankingToWire,
+  requestModeToWire,
+} from '#/routers/cinema-sources/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
   candidateContextFor,
   fetchSourceStreams,
   loadQualitySettings,
-  presetForMode,
+  rankingRulesFor,
   RESOLUTION_HEIGHTS,
   tmdbClientFor,
 } from '#/services/cinema-sources/index.js'
@@ -67,27 +59,6 @@ export interface CandidateSweepOptions {
 type JobOutcome = 'ranked' | 'unavailable' | 'waiting' | 'unchanged'
 
 type RankedEventInit = MessageInitShape<typeof RankedEventSchema>
-
-const MODE_TO_WIRE: Record<RequestModeValue, RequestMode> = {
-  when_ready: RequestMode.WHEN_READY,
-  asap: RequestMode.ASAP,
-  wait_for_quality: RequestMode.WAIT_FOR_QUALITY,
-}
-
-// The wire list names the two Play now floor rules as one reason.
-const DROP_REASON_TO_WIRE: Record<CandidateDropReason, WireDropReason> = {
-  wrong_title: WireDropReason.WRONG_TITLE,
-  stereo_3d: WireDropReason.THREE_D,
-  upscaled: WireDropReason.UPSCALED,
-  release_type: WireDropReason.RELEASE_TYPE,
-  language: WireDropReason.LANGUAGE,
-  not_torrent: WireDropReason.NOT_TORRENT,
-  few_seeders: WireDropReason.TOO_FEW_SEEDERS,
-  unknown_size: WireDropReason.UNKNOWN_SIZE,
-  needs_reencode: WireDropReason.NEEDS_REENCODING,
-  low_bitrate: WireDropReason.BELOW_PLAY_NOW_FLOOR,
-  low_resolution: WireDropReason.BELOW_PLAY_NOW_FLOOR,
-}
 
 /** Runs one pass: requeue expired leases, then rank a batch of queued jobs. */
 export async function chooseCandidatesForQueuedJobs(
@@ -167,17 +138,17 @@ export async function chooseCandidatesForJob(
   }
   if (sourceOf.size === 0) {
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON, {
-      mode: MODE_TO_WIRE[job.mode],
+      mode: requestModeToWire(job.mode),
       sourceErrors,
     })
   }
 
   const settings = await loadQualitySettings(ctx.db)
-  const context = await candidateContextFor(tmdbClientFor(ctx), target, {
-    preset: presetForMode(job.mode, settings),
-    // Wait for quality watches from the relay, so it prefers candidates the relay can serve.
-    relayFirst: job.mode === 'wait_for_quality',
-  })
+  const context = await candidateContextFor(
+    tmdbClientFor(ctx),
+    target,
+    rankingRulesFor(job.mode, settings),
+  )
   const ranking = rankCandidates([...sourceOf.keys()], context)
   const ranked = rankedEvent(job, ranking, sourceOf, sourceErrors)
   const stored = ranking.candidates
@@ -227,37 +198,10 @@ function rankedEvent(
   sourceErrors: RankedEventInit['sourceErrors'],
 ): RankedEventInit {
   return {
-    mode: MODE_TO_WIRE[job.mode],
-    candidates: ranking.candidates.map((r) => ({
-      candidate: candidateToWire(sourceOf.get(r.candidate)!, r.candidate),
-      verdict: verdictToWire(r, ranking.usedFallback),
-    })),
+    mode: requestModeToWire(job.mode),
+    candidates: rankingToWire(ranking, sourceOf),
     fallbackUsed: ranking.usedFallback,
     sourceErrors,
-  }
-}
-
-// Wire ranks count from 0, the picker's from 1.
-function verdictToWire(
-  r: RankedCandidate,
-  usedFallback: boolean,
-): MessageInitShape<typeof CandidateVerdictSchema> {
-  const v = r.verdict
-  switch (v.kind) {
-    case 'stored':
-      return {
-        outcome: usedFallback
-          ? CandidateOutcome.KEPT_BY_FALLBACK
-          : CandidateOutcome.KEPT,
-        rank: v.rank - 1,
-      }
-    case 'not_stored':
-      return { outcome: CandidateOutcome.NOT_STORED, rank: v.rank - 1 }
-    case 'dropped':
-      return {
-        outcome: CandidateOutcome.DROPPED,
-        dropReason: DROP_REASON_TO_WIRE[v.reason],
-      }
   }
 }
 

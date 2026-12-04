@@ -1,9 +1,14 @@
 // Conversions and shared errors between CinemaSourcesService wire types and the API's own values.
 // Shared by the Cinema Sources router files; it registers no RPCs itself.
-import type { MessageInitShape } from '@bufbuild/protobuf'
+import {
+  fromJson,
+  type JsonValue,
+  type MessageInitShape,
+} from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  CandidateOutcome,
   DownloadJobStatus,
   DownloadStep,
   EvictionFactorKind,
@@ -15,6 +20,10 @@ import {
   SourceTransport,
   VideoCodec,
   ViewerStep,
+  CandidateDropReason as WireDropReason,
+  type CandidateVerdictSchema,
+  type DownloadJobEvent,
+  type DownloadJobEventSchema,
   type DownloadJobSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
@@ -23,6 +32,7 @@ import {
   type MyRequestSchema,
   type QualityPresets,
   type QualityPresetsSchema,
+  type RankedCandidateSchema,
   type RequestTarget,
   type SourceCandidateSchema,
   type SourceSchema,
@@ -31,6 +41,11 @@ import {
   type StoredQuality,
   type TitleRequestStatusSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
+import type {
+  DownloadJobEventItem,
+  DownloadJobEventKindValue,
+} from '#/data/cinema/download-job-event/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
   DownloadJobRow,
@@ -54,6 +69,9 @@ import {
   AddonError,
   type AddonCandidate,
   type AddonErrorReason,
+  type CandidateDropReason,
+  type CandidateRanking,
+  type RankedCandidate,
 } from '#/lib/addons/index.js'
 import {
   nonNegativeBigintSchema,
@@ -138,6 +156,56 @@ export function candidateToWire(
     sizeBytes:
       candidate.sizeBytes === null ? undefined : BigInt(candidate.sizeBytes),
     seeders: candidate.seeders ?? undefined,
+  }
+}
+
+// The wire list names the two Play now floor rules as one reason.
+const DROP_REASON_TO_WIRE: Record<CandidateDropReason, WireDropReason> = {
+  wrong_title: WireDropReason.WRONG_TITLE,
+  stereo_3d: WireDropReason.THREE_D,
+  upscaled: WireDropReason.UPSCALED,
+  release_type: WireDropReason.RELEASE_TYPE,
+  language: WireDropReason.LANGUAGE,
+  not_torrent: WireDropReason.NOT_TORRENT,
+  few_seeders: WireDropReason.TOO_FEW_SEEDERS,
+  unknown_size: WireDropReason.UNKNOWN_SIZE,
+  needs_reencode: WireDropReason.NEEDS_REENCODING,
+  low_bitrate: WireDropReason.BELOW_PLAY_NOW_FLOOR,
+  low_resolution: WireDropReason.BELOW_PLAY_NOW_FLOOR,
+}
+
+/** Every offered stream with its verdict, in ranked order, for Super-Admins only. */
+export function rankingToWire(
+  ranking: CandidateRanking,
+  sourceOf: ReadonlyMap<AddonCandidate, SourceRow>,
+): MessageInitShape<typeof RankedCandidateSchema>[] {
+  return ranking.candidates.map((r) => ({
+    candidate: candidateToWire(sourceOf.get(r.candidate)!, r.candidate),
+    verdict: verdictToWire(r, ranking.usedFallback),
+  }))
+}
+
+// Wire ranks count from 0, the picker's from 1.
+function verdictToWire(
+  r: RankedCandidate,
+  usedFallback: boolean,
+): MessageInitShape<typeof CandidateVerdictSchema> {
+  const v = r.verdict
+  switch (v.kind) {
+    case 'stored':
+      return {
+        outcome: usedFallback
+          ? CandidateOutcome.KEPT_BY_FALLBACK
+          : CandidateOutcome.KEPT,
+        rank: v.rank - 1,
+      }
+    case 'not_stored':
+      return { outcome: CandidateOutcome.NOT_STORED, rank: v.rank - 1 }
+    case 'dropped':
+      return {
+        outcome: CandidateOutcome.DROPPED,
+        dropReason: DROP_REASON_TO_WIRE[v.reason],
+      }
   }
 }
 
@@ -460,6 +528,55 @@ export function downloadJobToWire(
     mediaFileId: row.mediaFileId ?? '',
     createdAt: timestampFromDate(row.createdAt),
     updatedAt: timestampFromDate(row.updatedAt),
+    step: downloadStepToWire(row.downloaderStep),
+  }
+}
+
+type EventCase = NonNullable<DownloadJobEvent['details']['case']>
+
+const EVENT_CASES: Record<DownloadJobEventKindValue, EventCase> = {
+  ranked: 'ranked',
+  requeued: 'requeued',
+  requested: 'requested',
+  joined: 'joined',
+  claimed: 'claimed',
+  attempt_started: 'attemptStarted',
+  step_changed: 'stepChanged',
+  race_finished: 'raceFinished',
+  file_chosen: 'fileChosen',
+  attempt_failed: 'attemptFailed',
+  released: 'released',
+  serving_started: 'servingStarted',
+  stall_started: 'stallStarted',
+  stall_ended: 'stallEnded',
+  finished: 'finished',
+  unavailable: 'unavailable',
+  cancelled: 'cancelled',
+  first_frame: 'firstFrame',
+  buffering: 'buffering',
+}
+
+/** A stored event as a DownloadJobEvent message, for Super-Admins only. */
+export function downloadJobEventToWire({
+  event,
+  user,
+}: DownloadJobEventItem): MessageInitShape<typeof DownloadJobEventSchema> {
+  const value = fromJson(
+    DOWNLOAD_JOB_EVENT_SCHEMAS[event.kind],
+    event.details as JsonValue,
+    // Rows written by an older build may carry fields this build no longer knows.
+    { ignoreUnknownFields: true },
+  )
+  return {
+    id: String(event.id),
+    occurredAt: timestampFromDate(event.occurredAt),
+    userId: event.userId ?? '',
+    userName: user?.name ?? '',
+    // The kind picks both the case and the schema the details were stored with.
+    details: {
+      case: EVENT_CASES[event.kind],
+      value,
+    } as DownloadJobEvent['details'],
   }
 }
 
