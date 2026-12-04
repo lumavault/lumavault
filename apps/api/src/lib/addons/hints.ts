@@ -4,6 +4,7 @@ import type {
   AddonAudioCodec,
   AddonContainer,
   AddonHdr,
+  AddonPackScope,
   AddonReleaseType,
   AddonResolution,
   AddonVideoCodec,
@@ -111,9 +112,173 @@ const LEADING_ARTICLES: ReadonlySet<string> = new Set(['the', 'a', 'an'])
 // season marker, a bare episode number of two or more digits, or a release word. A single
 // digit is left out so Toy Story 2 does not match a request for Toy Story.
 const AFTER_TITLE_RE =
-  /^(?:(?:19|20)\d{2}|\d{3,4}[pi]|[48]k|uhd|s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|ep\d{1,4}|\d{2,4}|season|complete|extended|unrated|remastered|proper|repack|imax|bluray|web|webrip|webdl|hdtv|dvdrip|hdrip|brrip|bdrip|remux|cam|hdcam|ts|hdts|tc|telesync|telecine|dvdscr|multi|dual)$/
+  /^(?:(?:19|20)\d{2}|\d{3,4}[pi]|[48]k|uhd|s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|ep\d{1,4}|\d{2,4}|seasons?|complete|extended|unrated|remastered|proper|repack|imax|bluray|web|webrip|webdl|hdtv|dvdrip|hdrip|brrip|bdrip|remux|cam|hdcam|ts|hdts|tc|telesync|telecine|dvdscr|multi|dual)$/
 
 const YEAR_RE = /^(?:19|20)\d{2}$/
+const VIDEO_EXTENSION_RE = /\.(?:mkv|mp4|m4v|avi|webm|m2?ts|mov|wmv)$/i
+
+// Multi-season ranges such as S01-S05, S01-05, S01E01-S05E16, or Seasons 1-5.
+const MULTI_SEASON_S_RE =
+  /\bS(\d{1,2})(?:E\d{1,4})?\s*(?:-|~|to|&|\+)\s*S?(\d{1,2})(?:E\d{1,4})?\b/i
+const STANDALONE_SEASON_S_RE = /\bS(\d{1,2})(?![ ._-]?E\d)\b/gi
+const MULTI_SEASON_WORD_RE =
+  /\bSeasons?[ ._-]?(\d{1,2})\s*(?:-|~|to|&|\+|,)\s*(?:Season[ ._-]?)?(\d{1,2})\b/i
+const COMPLETE_SERIES_RE =
+  /\b(?:complete[ ._-]+series|full[ ._-]+series|all[ ._-]+seasons|series[ ._-]+complete)\b/i
+const YEAR_RANGE_RE = /\b(?:19|20)\d{2}\s*[-~]\s*(?:19|20)\d{2}\b/
+
+// Episode ranges such as S01E01-E10, S01E01-10, Ep 01-12, or (01-28).
+const SEASON_EPISODE_RANGE_RE =
+  /\bS\d{1,2}[ ._-]?E(\d{1,4})\s*(?:-|~|to)\s*E?(\d{1,4})\b/i
+const EPISODE_WORD_RANGE_RE =
+  /\b(?:episodes?|ep|e)[ ._-]?(\d{1,4})\s*(?:-|~|to)\s*(?:ep|e)?[ ._-]?(\d{1,4})\b/i
+const BARE_EPISODE_RANGE_RE =
+  /(?<![\d-])(?:^|[\s([._])(\d{2,4})\s*(?:-|~)\s*(\d{2,4})(?=$|[\s)\]._])(?!-\d)/g
+const BATCH_RE = /\bbatch\b/i
+
+// Single-episode markers: S01E02, 1x02, Episode 2, or anime " - 01 ".
+const SINGLE_EPISODE_PATTERNS: readonly RegExp[] = [
+  /\bS\d{1,2}[ ._-]?E\d{1,4}\b/i,
+  /\b\d{1,2}x\d{1,3}\b/i,
+  /\b(?:episode|ep)[ ._-]?\d{1,4}\b/i,
+  /\s-\s\d{2,4}(?:v\d)?(?:\s|\[|\(|\.[a-z0-9]{2,4}$|$)/i,
+]
+const LEADING_EPISODE_NUMBER_RE = /^(?:e|ep)?[ ._-]?\d{2,3}(?:\s*[-._ ]|$)/i
+const SINGLE_SEASON_PATTERNS: readonly RegExp[] = [
+  /\bS\d{1,2}\b/i,
+  /\bSeason[ ._-]?\d{1,2}\b/i,
+  /\bComplete[ ._-]?Season\b/i,
+]
+
+// Release indicators required before a trailing -GROUP tag so hyphenated titles like
+// "Spider-Man" or "01 - Pilot" are never read as a release group.
+const RELEASE_INDICATOR_RE =
+  /\b(?:(?:19|20)\d{2}|\d{3,4}[pi]|[48]k|uhd|s\d{1,2}(?:e\d{1,4})?|\d{1,2}x\d{1,3}|blu-?ray|bd-?rip|br-?rip|remux|web(?:[ ._-]?(?:dl|rip))?|hdtv|pdtv|sdtv|tv-?rip|dvd(?:-?rip|scr)?|hd-?rip|hd-?cam|cam(?:-?rip)?|hd-?ts|telesync|hd-?tc|telecine|x264|x265|h[ ._-]?264|h[ ._-]?265|hevc|avc|av1|xvid|divx|aac|ac-?3|e-?ac-?3|ddp?|dts|true-?hd|flac|opus|mp3|hdr10?(?:\+|plus)?|dovi|dv|10bit|8bit|proper|repack)\b/i
+const INLINE_METADATA_RE =
+  /(?:\s*[\u{1F464}\u{1F4BE}\u{2699}]|\s+seed(?:er)?s?\s*[:=]?\s*\d+).*$/u
+const TRAILING_BRACKETS_RE = /(?:\s*(?:\[[^\]]*\]|\([^)]*\)))+$/
+const TRAILING_GROUP_RE = /^(.*?)(?:\s*-\s*)([A-Za-z0-9]{2,32})$/
+const LEADING_GROUP_RE = /^\[([A-Za-z0-9][A-Za-z0-9._-]{1,31})\]/
+const EPISODE_OR_VERSION_TOKEN_RE =
+  /^(?:s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|ep\d{1,4}|v\d+)$/i
+const NON_GROUP_TOKENS: ReadonlySet<string> = new Set([
+  'dl',
+  'rip',
+  'ray',
+  'bluray',
+  'bdrip',
+  'brrip',
+  'web',
+  'webdl',
+  'webrip',
+  'hdtv',
+  'pdtv',
+  'sdtv',
+  'tvrip',
+  'dvd',
+  'dvdrip',
+  'hdrip',
+  'remux',
+  'cam',
+  'hdcam',
+  'ts',
+  'hdts',
+  'tc',
+  'hdtc',
+  'scr',
+  'screener',
+  'dvdscr',
+  'telesync',
+  'telecine',
+  'repack',
+  'proper',
+  'real',
+  'rerip',
+  'internal',
+  'extended',
+  'unrated',
+  'remastered',
+  'directors',
+  'cut',
+  'theatrical',
+  'imax',
+  'complete',
+  'batch',
+  'multi',
+  'dual',
+  'dub',
+  'dubbed',
+  'sub',
+  'subs',
+  'subbed',
+  'raw',
+  'raws',
+  '4320p',
+  '2160p',
+  '1440p',
+  '1080p',
+  '1080i',
+  '720p',
+  '576p',
+  '576i',
+  '540p',
+  '480p',
+  '480i',
+  '400p',
+  '360p',
+  '4k',
+  '8k',
+  'uhd',
+  'hd',
+  'fhd',
+  'qhd',
+  'sd',
+  'x264',
+  'x265',
+  'h264',
+  'h265',
+  'hevc',
+  'avc',
+  'av1',
+  'xvid',
+  'divx',
+  'mpeg2',
+  'vc1',
+  'vp9',
+  '10bit',
+  '8bit',
+  '12bit',
+  'hdr',
+  'hdr10',
+  'hdr10plus',
+  'dv',
+  'dovi',
+  'sdr',
+  'hlg',
+  '3d',
+  'sbs',
+  'hsbs',
+  'ou',
+  'hou',
+  'aac',
+  'ac3',
+  'eac3',
+  'dd',
+  'ddp',
+  'dts',
+  'dtshd',
+  'truehd',
+  'atmos',
+  'flac',
+  'opus',
+  'mp3',
+  'lpcm',
+  'pcm',
+  'ma',
+  'es',
+  'plus',
+  'bit',
+])
 
 const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(TB|TiB|GB|GiB|MB|MiB)\b/i
 const SIZE_UNITS: Record<string, number> = {
@@ -221,7 +386,8 @@ export function isMultiAudio(text: string): boolean {
  * True when any line names the requested title followed by a year, episode, quality word,
  * or nothing. So "The.Matrix.Reloaded.2003" does not match a request for The Matrix. With a
  * movie's release year, a different year after the title is refused too, so "F1.2026.Miami"
- * does not match the 2025 film F1.
+ * does not match the 2025 film F1. For season or series pack paths whose file basename omits
+ * the series name (such as Show.Name.S01.1080p/01 - Pilot.mkv), parent folders are checked too.
  */
 export function matchesTitle(
   lines: string[],
@@ -233,21 +399,85 @@ export function matchesTitle(
     return true
   }
   return lines.some((line) => {
-    const base = line.split('/').pop() ?? line
-    const got = words(
-      base.replace(BRACKETED_RE, ' ').replace(FILE_EXTENSION_RE, ''),
-    )
-    for (const start of occurrences(got, wanted)) {
-      const next = got[start + wanted.length]
-      if (
-        next === undefined ||
-        (AFTER_TITLE_RE.test(next) && yearFits(next, year))
-      ) {
-        return true
-      }
+    const segments = line.split('/')
+    const base = segments[segments.length - 1] ?? line
+    if (matchesSegment(base, wanted, year)) {
+      return true
     }
-    return false
+    if (segments.length <= 1) {
+      return false
+    }
+    const parents = segments.slice(0, -1)
+    const isPackPath =
+      hasEpisodeMarker(base) || parents.some((parent) => hasPackMarker(parent))
+    return (
+      isPackPath &&
+      parents.some((parent) => matchesSegment(parent, wanted, year))
+    )
   })
+}
+
+/**
+ * Classifies a torrent stream as a single episode, season pack, or complete series pack
+ * from its torrent title line and file index, without treating a single-episode folder
+ * holding a sample clip as a pack.
+ */
+export function parsePackScope(
+  torrentTitle: string,
+  fileIndex: number | null,
+  filename: string | null = null,
+): AddonPackScope | null {
+  const cleaned = torrentTitle.replace(SITE_RE, ' ').trim()
+  if (!cleaned) {
+    return filename && fileIndex === null && hasEpisodeMarker(filename)
+      ? 'episode'
+      : null
+  }
+  if (isSeriesPackTitle(cleaned)) {
+    return 'series'
+  }
+  const epRange = episodeRangeSpan(cleaned)
+  if (epRange !== null) {
+    return epRange >= 2 ? 'season' : 'episode'
+  }
+  if (BATCH_RE.test(cleaned)) {
+    return 'season'
+  }
+  if (hasSingleEpisodeMarker(cleaned)) {
+    return 'episode'
+  }
+  if (SINGLE_SEASON_PATTERNS.some((re) => re.test(cleaned))) {
+    return 'season'
+  }
+  if (fileIndex !== null && filename && hasEpisodeMarker(filename)) {
+    return 'season'
+  }
+  return null
+}
+
+/**
+ * Reads the release group from a trailing -GROUP tag or leading [Group] anime tag,
+ * checking the torrent title first and falling back to the file path.
+ */
+export function parseReleaseGroup(
+  torrentTitle: string,
+  filename: string | null = null,
+): string | null {
+  const fromTitle = extractReleaseGroup(torrentTitle)
+  if (fromTitle) {
+    return fromTitle
+  }
+  if (!filename) {
+    return null
+  }
+  const segments = filename.split('/').filter(Boolean)
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const found = extractReleaseGroup(segments[i] ?? '')
+    if (found) {
+      return found
+    }
+  }
+  return null
 }
 
 export function parseSize(text: string): number | null {
@@ -321,6 +551,157 @@ function withoutTitle(all: string[], title: string[]): string[] {
     title.forEach((_, j) => skip.add(start + j))
   }
   return all.filter((_, i) => !skip.has(i))
+}
+
+function matchesSegment(
+  segment: string,
+  wanted: string[],
+  year: number | null,
+): boolean {
+  const got = words(
+    segment.replace(BRACKETED_RE, ' ').replace(FILE_EXTENSION_RE, ''),
+  )
+  for (const start of occurrences(got, wanted)) {
+    const next = got[start + wanted.length]
+    if (
+      next === undefined ||
+      (AFTER_TITLE_RE.test(next) && yearFits(next, year))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function isSeriesPackTitle(text: string): boolean {
+  if (COMPLETE_SERIES_RE.test(text)) {
+    return true
+  }
+  const sRange = MULTI_SEASON_S_RE.exec(text)
+  if (sRange?.[1] && sRange[2]) {
+    const start = Number(sRange[1])
+    const end = Number(sRange[2])
+    if (end > start && end <= 60) {
+      return true
+    }
+  }
+  const wordRange = MULTI_SEASON_WORD_RE.exec(text)
+  if (wordRange?.[1] && wordRange[2]) {
+    const start = Number(wordRange[1])
+    const end = Number(wordRange[2])
+    if (end > start && end <= 60) {
+      return true
+    }
+  }
+  const seasons = new Set<number>()
+  for (const match of text.matchAll(STANDALONE_SEASON_S_RE)) {
+    if (match[1]) {
+      seasons.add(Number(match[1]))
+    }
+  }
+  if (seasons.size >= 2) {
+    return true
+  }
+  return (
+    /\bcomplete\b/i.test(text) &&
+    YEAR_RANGE_RE.test(text) &&
+    !SINGLE_SEASON_PATTERNS.some((re) => re.test(text))
+  )
+}
+
+function episodeRangeSpan(text: string): number | null {
+  for (const re of [SEASON_EPISODE_RANGE_RE, EPISODE_WORD_RANGE_RE]) {
+    const match = re.exec(text)
+    if (match?.[1] && match[2]) {
+      const start = Number(match[1])
+      const end = Number(match[2])
+      if (end > start) {
+        return end - start
+      }
+    }
+  }
+  for (const match of text.matchAll(BARE_EPISODE_RANGE_RE)) {
+    const start = Number(match[1])
+    const end = Number(match[2])
+    const looksLikeYear = (n: number) => n >= 1900 && n <= 2099
+    if (
+      !looksLikeYear(start) &&
+      !looksLikeYear(end) &&
+      end - start >= 2 &&
+      end <= 2000
+    ) {
+      return end - start
+    }
+  }
+  return null
+}
+
+function hasSingleEpisodeMarker(text: string): boolean {
+  return SINGLE_EPISODE_PATTERNS.some((re) => re.test(text))
+}
+
+function hasEpisodeMarker(filename: string): boolean {
+  const base = filename.split('/').pop() ?? filename
+  return hasSingleEpisodeMarker(base) || LEADING_EPISODE_NUMBER_RE.test(base)
+}
+
+function hasPackMarker(segment: string): boolean {
+  const cleaned = segment.replace(SITE_RE, ' ').trim()
+  if (!cleaned) {
+    return false
+  }
+  return (
+    isSeriesPackTitle(cleaned) ||
+    BATCH_RE.test(cleaned) ||
+    (episodeRangeSpan(cleaned) ?? 0) >= 2 ||
+    SINGLE_SEASON_PATTERNS.some((re) => re.test(cleaned))
+  )
+}
+
+function extractReleaseGroup(raw: string): string | null {
+  const cleaned = raw
+    .trim()
+    .replace(INLINE_METADATA_RE, '')
+    .trim()
+    .replace(VIDEO_EXTENSION_RE, '')
+    .trim()
+  if (!cleaned) {
+    return null
+  }
+  const tail = cleaned.replace(TRAILING_BRACKETS_RE, '').trim()
+  const trailing = TRAILING_GROUP_RE.exec(tail)
+  if (trailing?.[1] && trailing[2]) {
+    const prefix = trailing[1]
+    const group = trailing[2]
+    if (isValidReleaseGroup(group) && RELEASE_INDICATOR_RE.test(prefix)) {
+      return group
+    }
+  }
+  const leading = LEADING_GROUP_RE.exec(cleaned)
+  if (leading?.[1]) {
+    const group = leading[1]
+    if (isValidReleaseGroup(group) && !isSiteName(group)) {
+      return group
+    }
+  }
+  return null
+}
+
+function isValidReleaseGroup(token: string): boolean {
+  if (!/[a-z]/i.test(token)) {
+    return false
+  }
+  const lower = token.toLowerCase()
+  return (
+    !NON_GROUP_TOKENS.has(lower) &&
+    !(lower in WORD_LANGUAGES) &&
+    !EPISODE_OR_VERSION_TOKEN_RE.test(lower)
+  )
+}
+
+function isSiteName(token: string): boolean {
+  SITE_RE.lastIndex = 0
+  return SITE_RE.test(token)
 }
 
 function firstMatch<T>(

@@ -120,7 +120,11 @@ function playableTorrent(label: string): AddonCandidate {
     container: 'mp4',
     hdr: null,
     sizeBytes: 2_000_000_000,
+    sizeScope: 'file',
     seeders: 20,
+    packScope: null,
+    releaseGroup: null,
+    bingeGroup: null,
   }
 }
 

@@ -213,7 +213,11 @@ describe('getStreams', () => {
         container: null,
         hdr: 'dolby_vision',
         sizeBytes: Math.round(18.5 * 1024 ** 3),
+        sizeScope: 'file',
         seeders: 42,
+        packScope: null,
+        releaseGroup: null,
+        bingeGroup: null,
       },
       {
         source: { kind: 'url', url: 'https://cdn.example/matrix.mp4' },
@@ -231,7 +235,11 @@ describe('getStreams', () => {
         container: 'mp4',
         hdr: null,
         sizeBytes: 2_000_000_000,
+        sizeScope: 'file',
         seeders: null,
+        packScope: null,
+        releaseGroup: null,
+        bingeGroup: null,
       },
     ])
   })
@@ -283,7 +291,11 @@ describe('getStreams', () => {
         container: null,
         hdr: null,
         sizeBytes: 350 * 1024 ** 2,
+        sizeScope: 'file',
         seeders: 7,
+        packScope: 'episode',
+        releaseGroup: null,
+        bingeGroup: null,
       },
     ])
   })

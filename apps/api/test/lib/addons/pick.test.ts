@@ -29,7 +29,11 @@ function candidate(
     container: null,
     hdr: null,
     sizeBytes: null,
+    sizeScope: null,
     seeders: 10,
+    packScope: null,
+    releaseGroup: null,
+    bingeGroup: null,
     ...overrides,
   }
 }

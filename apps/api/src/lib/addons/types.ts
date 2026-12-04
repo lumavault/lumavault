@@ -91,6 +91,10 @@ export type AddonAudioCodec =
 /** File format, from the file extension. */
 export type AddonContainer = 'mp4' | 'mkv' | 'webm' | 'avi' | 'ts'
 export type AddonHdr = 'dolby_vision' | 'hdr10plus' | 'hdr10' | 'hdr'
+/** Whether a torrent stream is a single episode, a season pack, or a complete series pack. */
+export type AddonPackScope = 'episode' | 'season' | 'series'
+/** Whether sizeBytes measures one selected file or the whole pack torrent. */
+export type AddonSizeScope = 'file' | 'pack'
 
 /** One place a title can be fetched from. Server-side only: viewers never see these. */
 export interface AddonCandidate {
@@ -115,7 +119,11 @@ export interface AddonCandidate {
   container: AddonContainer | null
   hdr: AddonHdr | null
   sizeBytes: number | null
+  sizeScope: AddonSizeScope | null
   seeders: number | null
+  packScope: AddonPackScope | null
+  releaseGroup: string | null
+  bingeGroup: string | null
 }
 
 /**
