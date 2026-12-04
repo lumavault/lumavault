@@ -19,6 +19,7 @@ SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
 .PHONY: proto build test lint ci check-api-dist run dev prod prod-build prod-tunnel flows flows-ui clean \
+	db-backup db-restore \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
 proto:
@@ -107,6 +108,14 @@ prod-build:
 
 prod-tunnel:
 	./scripts/prod.sh tunnel
+
+# Copy the local Postgres to the offsite backup now, or fill an empty local Postgres from it.
+# Both need LUMAVAULT_BACKUP_DATABASE_URL in .env. See docs/BACKUPS.md.
+db-backup:
+	docker compose run --rm db-backup backup
+
+db-restore:
+	docker compose run --rm db-backup restore
 
 # Run LumaVault E2E flows locally. Install browser binaries once with:
 # pnpm --filter @lumavault/lumaflow exec playwright install chromium
