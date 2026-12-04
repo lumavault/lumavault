@@ -14,12 +14,14 @@ import {
   isHigherPreset,
   matchPreset,
   rankCandidates,
+  STORED_CANDIDATE_COUNT,
   type AddonCandidate,
   type LadderPreset,
 } from '#/lib/addons/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { episodeDisplayTitle } from '#/services/cinema-library/index.js'
 import {
+  candidateContextFor,
   fetchSourceStreams,
   tmdbClientFor,
 } from '#/services/cinema-sources/index.js'
@@ -28,10 +30,7 @@ import {
   releaseObject,
 } from '#/services/quotas/index.js'
 import { evictionShouldStart } from '#/workers/cinema-sources-eviction/index.js'
-import {
-  STORED_CANDIDATE_COUNT,
-  toStoredCandidate,
-} from '#/workers/cinema-sources-jobs/index.js'
+import { toStoredCandidate } from '#/workers/cinema-sources-jobs/index.js'
 
 import {
   RELEASE_BATCH_SIZE,
@@ -168,19 +167,18 @@ async function upgradeFile(
   }
   let better: AddonCandidate[] = []
   if (sourceOf.size > 0) {
-    const tmdb = tmdbClientFor(ctx)
-    const runtimeMinutes = Number(file.durationMs) / 60_000
-    const ranked = rankCandidates([...sourceOf.keys()], {
+    const context = await candidateContextFor(tmdbClientFor(ctx), file.target, {
       preset: upgradePreset,
       relayFirst: false,
-      originalLanguage:
-        file.target.kind === 'movie'
-          ? await tmdb.getMovieOriginalLanguage(file.target.tmdbMovieId)
-          : await tmdb.getSeriesOriginalLanguage(file.target.tmdbSeriesId),
-      releaseYear: null,
+    })
+    // The stored copy's own duration judges sizes better than the TMDB runtime.
+    const runtimeMinutes = Number(file.durationMs) / 60_000
+    better = rankCandidates([...sourceOf.keys()], {
+      ...context,
       runtimeMinutes,
     })
-    better = ranked
+      .candidates.filter((r) => r.verdict.kind !== 'dropped')
+      .map((r) => r.candidate)
       .filter((c) => climbs(matchPreset(c, runtimeMinutes), file.matchedPreset))
       .slice(0, STORED_CANDIDATE_COUNT)
   }
