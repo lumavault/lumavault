@@ -35,13 +35,14 @@ export const cinemaRequestOrigin = cinemaSchema.enum('request_origin', [
   'automatic',
 ])
 
-// Declared When ready first, so ordering by mode descending hands out Play now jobs first.
+// asap is Play now. Play now and Wait for quality are claimed in one tier, ahead of When ready.
 export const cinemaRequestMode = cinemaSchema.enum('request_mode', [
   'when_ready',
   'asap',
+  'wait_for_quality',
 ])
 
-// How the relay serves a Play now job's file: as is, or as an HLS playlist.
+// How the relay serves a Play now or Wait for quality job's file: as is, or as an HLS playlist.
 export const cinemaRelayStreamFormat = cinemaSchema.enum(
   'relay_stream_format',
   ['file', 'hls'],
@@ -205,8 +206,15 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .where(
         sql`${t.tmdbSeriesId} is not null and ${t.status} in ('queued', 'downloading')`,
       ),
+    // Play now and Wait for quality first (false sorts before true), then priority, then age.
+    // Every key is written as SQL because drizzle-kit reads all keys of an expression index as
+    // expressions, and plain columns here would show as a change on every push.
     index('download_jobs_claim_idx')
-      .on(t.mode.desc(), t.priority, t.createdAt)
+      .on(
+        sql`(${t.mode} = 'when_ready')`,
+        sql`${t.priority}`,
+        sql`${t.createdAt}`,
+      )
       .where(sql`${t.status} = 'queued'`),
     index('download_jobs_created_at_idx').on(t.createdAt, t.id),
   ],
