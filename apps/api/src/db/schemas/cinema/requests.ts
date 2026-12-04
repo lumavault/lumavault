@@ -53,6 +53,43 @@ export const cinemaDownloadJobStatus = cinemaSchema.enum(
   ['queued', 'downloading', 'ready', 'unavailable', 'cancelled'],
 )
 
+// What the downloader last reported doing with a job. Steps the API works out from other
+// columns, such as finding a copy or waiting in line, are not stored.
+export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
+  'connecting',
+  'downloading',
+  'preparing_playback',
+  'converting',
+  'saving',
+])
+
+// What a download job event records. Requested and joined name the viewer, cancelled names
+// who cancelled, and first frame and buffering come from a viewer's player.
+export const cinemaDownloadJobEventKind = cinemaSchema.enum(
+  'download_job_event_kind',
+  [
+    'ranked',
+    'requeued',
+    'requested',
+    'joined',
+    'claimed',
+    'attempt_started',
+    'step_changed',
+    'race_finished',
+    'file_chosen',
+    'attempt_failed',
+    'released',
+    'serving_started',
+    'stall_started',
+    'stall_ended',
+    'finished',
+    'unavailable',
+    'cancelled',
+    'first_frame',
+    'buffering',
+  ],
+)
+
 // One ranked candidate chosen for a job. Exactly one of httpsUrl or infoHash is set.
 export interface StoredCandidate {
   sourceId: string
@@ -94,6 +131,8 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .default(sql`'0'`),
     totalBytes: bigint('total_bytes', { mode: 'bigint' }),
     error: text('error'),
+    // Null when no downloader holds the job.
+    downloaderStep: cinemaDownloadStep('downloader_step'),
     // Fastest mode among the job's requests; a Play now request makes the job Play now.
     mode: cinemaRequestMode('mode').notNull().default('when_ready'),
     // Index of the candidate that won the Play now race, null until reported.
@@ -197,5 +236,40 @@ export const cinemaRequests = cinemaSchema.table(
   (t) => [
     unique('requests_user_job_unique').on(t.userId, t.jobId),
     index('requests_job_id_idx').on(t.jobId),
+  ],
+)
+
+// Download job events
+
+// Append-only log of what happened to a job, kept as long as the job. Each row is written in
+// the same transaction as the change it records. The identity ID keeps events from one
+// transaction in order, since they share a timestamp.
+export const cinemaDownloadJobEvents = cinemaSchema.table(
+  'download_job_events',
+  {
+    id: bigint('id', { mode: 'number' })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => cinemaDownloadJobs.id, { onDelete: 'cascade' }),
+    kind: cinemaDownloadJobEventKind('kind').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    // The kind's event message from sources.proto in its JSON form.
+    details: jsonb('details')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    // The viewer or Super-Admin the event is about, when there is one.
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    index('download_job_events_job_id_occurred_at_idx').on(
+      t.jobId,
+      t.occurredAt,
+      t.id,
+    ),
   ],
 )
