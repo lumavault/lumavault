@@ -1159,6 +1159,23 @@ describe('ListMediaFiles', () => {
     )
     expect(pagedMatched.map((f) => f.id)).toEqual([f2.id, f4.id, f5.id])
 
+    const moviesOnly = await client.listMediaFiles({
+      filter: MediaFileFilter.MOVIES,
+    })
+    expect(moviesOnly.files.map((f) => f.id)).toEqual([f2.id, f5.id])
+
+    const bySeries = await client.listMediaFiles({ seriesId: series!.id })
+    expect(bySeries.files.map((f) => f.id)).toEqual([f4.id])
+
+    const byMovieTitle = await client.listMediaFiles({
+      filter: MediaFileFilter.MOVIES,
+      query: 'part two',
+    })
+    expect(byMovieTitle.files.map((f) => f.id)).toEqual([f2.id])
+
+    const bySeriesTitle = await client.listMediaFiles({ query: 'severance' })
+    expect(bySeriesTitle.files.map((f) => f.id)).toEqual([f4.id])
+
     // Read-only RPC also works via HTTP GET.
     const viaGet = await cinemaClient(app, superAdmin.headers, {
       useHttpGet: true,
@@ -1223,6 +1240,9 @@ describe('ListMediaFiles', () => {
     )
     expect(
       await codeOf(client.listMediaFiles({ filter: 99 as MediaFileFilter })),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(client.listMediaFiles({ seriesId: 'not-a-uuid' })),
     ).toBe(Code.InvalidArgument)
   })
 })

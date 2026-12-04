@@ -4,9 +4,11 @@ import type { UploadOptions } from '@lumavault/sdk'
 import {
   AddMediaFileResponseSchema,
   ListMediaFilesResponseSchema,
+  ListSeriesResponseSchema,
   MediaContainer,
   MediaFileFilter,
   type ListMediaFilesRequest,
+  type ListSeriesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   App,
@@ -35,7 +37,7 @@ vi.mock('@lumavault/sdk', async (importOriginal) => {
 
 const GIB = 1024n ** 3n
 
-const LIBRARY = create(ListMediaFilesResponseSchema, {
+const MOVIE_FILES = create(ListMediaFilesResponseSchema, {
   files: [
     {
       id: 'file-1',
@@ -45,9 +47,32 @@ const LIBRARY = create(ListMediaFilesResponseSchema, {
       container: MediaContainer.MOV,
       match: {
         case: 'movie',
-        value: { movieId: 'm-1', tmdbId: 1, title: 'Dune', releaseYear: 2021 },
+        value: {
+          movieId: 'm-1',
+          tmdbId: 1,
+          title: 'Dune',
+          releaseYear: 2021,
+          posterUrl: 'http://gw.test/v1/stream/poster-dune',
+        },
       },
     },
+  ],
+})
+
+const SERIES_LIST = create(ListSeriesResponseSchema, {
+  series: [
+    {
+      id: 's-1',
+      tmdbId: 2,
+      title: 'The Bear',
+      firstAirYear: 2022,
+      totalEpisodeCount: 2,
+    },
+  ],
+})
+
+const SERIES_EPISODE_FILES = create(ListMediaFilesResponseSchema, {
+  files: [
     {
       id: 'file-2',
       objectId: 'obj-2',
@@ -68,11 +93,42 @@ const LIBRARY = create(ListMediaFilesResponseSchema, {
       },
     },
     {
+      id: 'file-2b',
+      objectId: 'obj-2b',
+      filename: 'the-bear-2x01.mp4',
+      sizeBytes: GIB,
+      container: MediaContainer.MP4,
+      match: {
+        case: 'episode',
+        value: {
+          seriesId: 's-1',
+          episodeId: 'e-2',
+          tmdbSeriesId: 2,
+          seriesTitle: 'The Bear',
+          seasonNumber: 2,
+          episodeNumber: 1,
+          episodeTitle: 'Beef',
+        },
+      },
+    },
+  ],
+})
+
+const UNMATCHED_FILES = create(ListMediaFilesResponseSchema, {
+  files: [
+    {
       id: 'file-3',
       objectId: 'obj-3',
       filename: 'home-movie.mp4',
       sizeBytes: 512n * 1024n * 1024n,
       container: MediaContainer.MP4,
+    },
+    {
+      id: 'file-4',
+      objectId: 'obj-4',
+      filename: 'mystery-clip.mov',
+      sizeBytes: GIB,
+      container: MediaContainer.MOV,
     },
   ],
 })
@@ -85,12 +141,13 @@ interface Calls {
   prepare: PrepareUploadRequest[]
   cancel: CancelUploadRequest[]
   list: ListMediaFilesRequest[]
+  listSeries: ListSeriesRequest[]
 }
 
 function renderCinema(
   options: { addMediaFile?: () => never } = {},
 ): Calls & ReturnType<typeof renderPortal> {
-  const calls: Calls = { prepare: [], cancel: [], list: [] }
+  const calls: Calls = { prepare: [], cancel: [], list: [], listSeries: [] }
   const rendered = renderPortal({
     initialPath: '/admin/cinema',
     iamHandlers: {
@@ -110,7 +167,13 @@ function renderCinema(
     cinemaHandlers: {
       listMediaFiles: (req) => {
         calls.list.push(req)
-        return LIBRARY
+        if (req.seriesId) return SERIES_EPISODE_FILES
+        if (req.filter === MediaFileFilter.UNMATCHED) return UNMATCHED_FILES
+        return MOVIE_FILES
+      },
+      listSeries: (req) => {
+        calls.listSeries.push(req)
+        return SERIES_LIST
       },
       addMediaFile:
         options.addMediaFile ??
@@ -160,32 +223,40 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('lists library files with size and match status and filters them', async () => {
-    const { list } = renderCinema()
+  it('browses matched movies, expands series by season inline, and shows unmatched files in a table', async () => {
+    const { list, listSeries } = renderCinema()
 
-    expect(await screen.findByText('dune.mov')).toBeInTheDocument()
+    expect(await screen.findByText('Dune')).toBeInTheDocument()
+    expect(screen.getByText('(2021)')).toBeInTheDocument()
     expect(screen.getByText('8 GB')).toBeInTheDocument()
-    expect(screen.getByText('Dune (2021)')).toBeInTheDocument()
-    expect(screen.getByText('The Bear S01E02')).toBeInTheDocument()
-    expect(screen.getByText('1.5 GB')).toBeInTheDocument()
-    expect(
-      within(screen.getByRole('row', { name: /home-movie\.mp4/ })).getByText(
-        'Unmatched',
-      ),
-    ).toBeInTheDocument()
+    expect(screen.getByText('dune.mov')).toBeInTheDocument()
     expect(document.querySelector('a[href="/admin/cinema"]')).toHaveTextContent(
       'Cinema',
     )
-    expect(list[0]?.filter).toBe(MediaFileFilter.ALL)
+    expect(list[0]?.filter).toBe(MediaFileFilter.MOVIES)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Series' }))
+    expect(await screen.findByText('The Bear')).toBeInTheDocument()
+    expect(screen.getByText('2 episodes')).toBeInTheDocument()
+    expect(listSeries).toHaveLength(1)
+
+    const seriesToggle = screen.getByRole('button', { name: /The Bear/ })
+    expect(seriesToggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(seriesToggle)
+    expect(seriesToggle).toHaveAttribute('aria-expanded', 'true')
+
+    const season1 = await screen.findByRole('region', { name: 'Season 1' })
+    expect(within(season1).getByText('S01E02')).toBeInTheDocument()
+    expect(within(season1).getByText('Hands')).toBeInTheDocument()
+    expect(within(season1).getByText('the-bear-1x02.mp4')).toBeInTheDocument()
+    const season2 = screen.getByRole('region', { name: 'Season 2' })
+    expect(within(season2).getByText('S02E01')).toBeInTheDocument()
+    expect(within(season2).getByText('Beef')).toBeInTheDocument()
+    expect(list.at(-1)?.seriesId).toBe('s-1')
 
     fireEvent.click(screen.getByRole('tab', { name: 'Unmatched' }))
-    await waitFor(() =>
-      expect(list.at(-1)?.filter).toBe(MediaFileFilter.UNMATCHED),
-    )
-    fireEvent.click(screen.getByRole('tab', { name: 'Matched' }))
-    await waitFor(() =>
-      expect(list.at(-1)?.filter).toBe(MediaFileFilter.MATCHED),
-    )
+    expect(await screen.findByText('home-movie.mp4')).toBeInTheDocument()
+    expect(list.at(-1)?.filter).toBe(MediaFileFilter.UNMATCHED)
   })
 
   it('shows the Sources card below the library files', async () => {
@@ -199,20 +270,21 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     ).toBeTruthy()
   })
 
-  it('searches filenames on the server as you type and selects rows', async () => {
+  it('searches unmatched filenames on the server as you type and selects rows', async () => {
     const { list } = renderCinema()
 
-    expect(await screen.findByText('dune.mov')).toBeInTheDocument()
-    expect(list[0]?.query).toBe('')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Unmatched' }))
+    expect(await screen.findByText('home-movie.mp4')).toBeInTheDocument()
+    expect(list.at(-1)?.query).toBe('')
 
     fireEvent.change(
       screen.getByRole('searchbox', { name: 'Search by filename' }),
-      { target: { value: ' dune ' } },
+      { target: { value: ' home ' } },
     )
     // Searches once typing pauses, with no button press.
-    await waitFor(() => expect(list.at(-1)?.query).toBe('dune'))
+    await waitFor(() => expect(list.at(-1)?.query).toBe('home'))
     expect(list.at(-1)?.pageToken).toBe('')
-    expect(screen.getByRole('searchbox')).toHaveValue(' dune ')
+    expect(screen.getByRole('searchbox')).toHaveValue(' home ')
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.getByRole('searchbox')).toHaveValue('')
@@ -223,10 +295,10 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     fireEvent.click(
       screen.getByRole('checkbox', { name: 'Select all rows on this page' }),
     )
-    expect(screen.getByText('3 selected')).toBeInTheDocument()
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
 
     fireEvent.change(screen.getByRole('searchbox'), {
-      target: { value: 'bear' },
+      target: { value: 'mystery' },
     })
     // Enter searches right away.
     fireEvent.submit(screen.getByRole('searchbox').closest('form')!)

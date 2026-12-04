@@ -203,6 +203,8 @@ export function mediaFileFilterFromWire(
       return 'unmatched'
     case MediaFileFilter.MATCHED:
       return 'matched'
+    case MediaFileFilter.MOVIES:
+      return 'movies'
     default:
       throw new ConnectError('filter is not valid', Code.InvalidArgument)
   }
@@ -231,8 +233,10 @@ export function unsupportedMediaFormatError(
 /** A library media file with its size and optional movie or episode match as a wire MediaFile. */
 export function mediaFileToWire(
   details: MediaFileDetails,
+  artUrl?: ArtUrlSigner,
 ): MessageInitShape<typeof MediaFileSchema> {
-  const { file, sizeBytes, movie, episode, series } = details
+  const { file, sizeBytes, movie, moviePosterObjectId, episode, series } =
+    details
   return {
     id: file.id,
     objectId: file.objectId,
@@ -248,6 +252,7 @@ export function mediaFileToWire(
             tmdbId: movie.tmdbId,
             title: movie.title,
             releaseYear: movie.releaseYear ?? 0,
+            posterUrl: artUrl ? artUrl(moviePosterObjectId) : '',
           },
         }
       : episode && series

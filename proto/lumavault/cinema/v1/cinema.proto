@@ -450,6 +450,7 @@ enum MediaFileFilter {
   MEDIA_FILE_FILTER_ALL = 1;
   MEDIA_FILE_FILTER_UNMATCHED = 2;
   MEDIA_FILE_FILTER_MATCHED = 3;
+  MEDIA_FILE_FILTER_MOVIES = 4;
 }
 
 message MatchedMovie {
@@ -457,6 +458,8 @@ message MatchedMovie {
   int32 tmdb_id = 2;
   string title = 3;
   uint32 release_year = 4;
+  // Signed Gateway URL for the stored poster, or empty while art is unavailable.
+  string poster_url = 5;
 }
 
 message MatchedEpisode {
@@ -522,8 +525,10 @@ message ListMediaFilesRequest {
   MediaFileFilter filter = 1;
   int32 page_size = 2;
   string page_token = 3;
-  // Matches filenames containing this text, case-insensitively. Empty lists every file.
+  // Matches filenames or matched movie and series titles containing this text, case-insensitively. Empty lists every file.
   string query = 4;
+  // When set, restricts results to episode files matched to this library series ID.
+  string series_id = 5;
 }
 
 message ListMediaFilesResponse {

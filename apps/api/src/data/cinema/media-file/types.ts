@@ -29,13 +29,14 @@ export type NewMediaFile = Pick<
 > & { quality?: MediaFileQuality }
 
 /** Match filter for listing library media files. */
-export type MediaFileFilterMode = 'all' | 'unmatched' | 'matched'
+export type MediaFileFilterMode = 'all' | 'unmatched' | 'matched' | 'movies'
 
 /** A media file joined with its object claim size and optional movie or episode match. */
 export interface MediaFileDetails {
   file: MediaFileRow
   sizeBytes: bigint
   movie: typeof cinemaMovies.$inferSelect | null
+  moviePosterObjectId: string | null
   episode: typeof cinemaEpisodes.$inferSelect | null
   series: typeof cinemaSeries.$inferSelect | null
 }

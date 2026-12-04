@@ -92,12 +92,13 @@ describe('Cinema file delete', () => {
 
   it('deletes the selected files after one confirmation and clears the selection', async () => {
     const deletes = renderLibrary()
-    await screen.findByText('dune.mov')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Unmatched' }))
+    await screen.findByText('home-movie.mp4')
     expect(
       screen.queryByRole('button', { name: 'Delete selected' }),
     ).not.toBeInTheDocument()
 
-    selectRow('dune.mov')
+    selectRow('home-movie.mp4')
     selectRow('the-bear.mp4')
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }))
 
@@ -110,22 +111,22 @@ describe('Cinema file delete', () => {
 
     expect(await screen.findByText('Deleted 2 files.')).toBeInTheDocument()
     expect(deletes.map((d) => d.mediaFileId)).toEqual([
-      'file-dune',
+      'file-home',
       'file-bear',
     ])
     await waitFor(() =>
       expect(screen.queryByText('the-bear.mp4')).not.toBeInTheDocument(),
     )
-    expect(screen.queryByText('dune.mov')).not.toBeInTheDocument()
-    expect(screen.getByText('home-movie.mp4')).toBeInTheDocument()
+    expect(screen.queryByText('home-movie.mp4')).not.toBeInTheDocument()
     expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
   })
 
   it('keeps failed files selected and in the dialog so a retry only deletes those', async () => {
     const deletes = renderLibrary({ failIds: ['file-home'] })
-    await screen.findByText('dune.mov')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Unmatched' }))
+    await screen.findByText('home-movie.mp4')
 
-    selectRow('dune.mov')
+    selectRow('the-bear.mp4')
     selectRow('home-movie.mp4')
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }))
     const dialog = await screen.findByRole('alertdialog', {
@@ -139,12 +140,14 @@ describe('Cinema file delete', () => {
       await screen.findByText('Could not delete 1 of 2 files.'),
     ).toBeInTheDocument()
     expect(
-      await screen.findByRole('alertdialog', { name: 'Delete home-movie.mp4?' }),
+      await screen.findByRole('alertdialog', {
+        name: 'Delete home-movie.mp4?',
+      }),
     ).toBeInTheDocument()
     expect(screen.getByText('1 selected')).toBeInTheDocument()
     expect(deletes.map((d) => d.mediaFileId)).toEqual([
-      'file-dune',
       'file-home',
+      'file-bear',
     ])
   })
 })

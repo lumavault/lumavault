@@ -49,6 +49,7 @@ import { finishUpload, type FinishedUpload } from '#/services/quotas/index.js'
 
 import {
   audioTrackToWire,
+  createArtUrlSigner,
   createMediaUrlSigner,
   mediaFileFilterFromWire,
   mediaFileToWire,
@@ -67,6 +68,7 @@ const audioReservationIdSchema = requiredUuidSchema(
 )
 const audioObjectIdSchema = requiredObjectIdSchema('audio_tracks.object_id')
 const mediaFileIdSchema = requiredUuidSchema('media_file_id')
+const seriesIdSchema = requiredUuidSchema('series_id')
 const streamIndexSchema = nonNegativeIntSchema('stream_index')
 const channelsSchema = positiveIntSchema('channels')
 
@@ -391,6 +393,7 @@ export const module: ApiModule = {
   name: 'cinema-library',
   rpc(router, ctx) {
     const signMediaUrl = createMediaUrlSigner(ctx)
+    const artUrl = createArtUrlSigner(ctx)
 
     router.rpc(CinemaService.method.addMediaFile, async (req, call) => {
       const viewer = await requireSuperAdmin(call, ctx)
@@ -514,6 +517,7 @@ export const module: ApiModule = {
           file: row,
           sizeBytes: finished.bytes,
           movie: null,
+          moviePosterObjectId: null,
           episode: null,
           series: null,
         }),
@@ -524,18 +528,27 @@ export const module: ApiModule = {
       await requireSuperAdmin(call, ctx)
       const filter = mediaFileFilterFromWire(req.filter)
       const query = req.query.trim() || undefined
+      const seriesId = req.seriesId
+        ? parseInput(seriesIdSchema, req.seriesId)
+        : undefined
       const { rows, nextPageToken } = await paged(
         req,
         (after, limit) => {
           if (after) {
             parseInput(uuidSchema, after.id, 'page_token is not valid')
           }
-          return getMediaFilePage(ctx.db, { filter, query, after, limit })
+          return getMediaFilePage(ctx.db, {
+            filter,
+            query,
+            seriesId,
+            after,
+            limit,
+          })
         },
         (d) => ({ createdAt: d.file.addedAt, id: d.file.id }),
       )
       return {
-        files: rows.map(mediaFileToWire),
+        files: rows.map((row) => mediaFileToWire(row, artUrl)),
         nextPageToken,
       }
     })

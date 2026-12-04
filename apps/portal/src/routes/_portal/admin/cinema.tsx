@@ -1,5 +1,8 @@
 import * as React from 'react'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CinemaService,
+  MediaFileFilter,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
@@ -7,9 +10,8 @@ import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import {
-  LIBRARY_FILTERS,
   LibraryFilesCard,
-  type LibraryFilterKey,
+  type LibraryTabKey,
 } from '#/components/admin/cinema/library-files-card'
 import { DownloadsCard } from '#/components/admin/cinema/sources/downloads-card'
 import { EvictionsCard } from '#/components/admin/cinema/sources/evictions-card'
@@ -27,19 +29,49 @@ function AdminCinemaPage() {
   const pagination = useCursorPagination()
   const downloadsPagination = useCursorPagination()
   const evictionsPagination = useCursorPagination()
-  const [filter, setFilter] = React.useState<LibraryFilterKey>('all')
+  const [tab, setTab] = React.useState<LibraryTabKey>('movies')
   const [query, setQuery] = React.useState('')
 
-  const filesQuery = useQuery(
+  const moviesQuery = useQuery(
     CinemaService.method.listMediaFiles,
     {
-      filter: LIBRARY_FILTERS[filter].value,
+      filter: MediaFileFilter.MOVIES,
       query,
       pageSize: PAGE_SIZE,
       pageToken: pagination.pageToken,
     },
-    // Keeps the table, and its search box, on screen while the next page or search loads.
-    { placeholderData: (previous) => previous },
+    {
+      enabled: tab === 'movies',
+      // Keeps the list, and its search box, on screen while the next page or search loads.
+      placeholderData: (previous) => previous,
+    },
+  )
+
+  const seriesQuery = useQuery(
+    CinemaService.method.listSeries,
+    {
+      query,
+      pageSize: PAGE_SIZE,
+      pageToken: pagination.pageToken,
+    },
+    {
+      enabled: tab === 'series',
+      placeholderData: (previous) => previous,
+    },
+  )
+
+  const unmatchedQuery = useQuery(
+    CinemaService.method.listMediaFiles,
+    {
+      filter: MediaFileFilter.UNMATCHED,
+      query,
+      pageSize: PAGE_SIZE,
+      pageToken: pagination.pageToken,
+    },
+    {
+      enabled: tab === 'unmatched',
+      placeholderData: (previous) => previous,
+    },
   )
 
   const sourcesQuery = useQuery(CinemaSourcesService.method.listSources, {})
@@ -69,6 +101,23 @@ function AdminCinemaPage() {
     { placeholderData: (previous) => previous },
   )
 
+  const activeLibraryQuery =
+    tab === 'series'
+      ? seriesQuery
+      : tab === 'unmatched'
+        ? unmatchedQuery
+        : moviesQuery
+  const activeFiles =
+    tab === 'unmatched'
+      ? (unmatchedQuery.data?.files ?? [])
+      : (moviesQuery.data?.files ?? [])
+  const activeNextPageToken =
+    tab === 'series'
+      ? (seriesQuery.data?.nextPageToken ?? '')
+      : tab === 'unmatched'
+        ? (unmatchedQuery.data?.nextPageToken ?? '')
+        : (moviesQuery.data?.nextPageToken ?? '')
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -86,9 +135,10 @@ function AdminCinemaPage() {
       />
 
       <LibraryFilesCard
-        filter={filter}
-        onFilterChange={(next) => {
-          setFilter(next)
+        tab={tab}
+        onTabChange={(next) => {
+          setTab(next)
+          setQuery('')
           pagination.reset()
         }}
         query={query}
@@ -96,15 +146,19 @@ function AdminCinemaPage() {
           setQuery(next)
           pagination.reset()
         }}
-        files={filesQuery.data?.files ?? []}
-        isPending={filesQuery.isPending}
+        files={activeFiles}
+        series={seriesQuery.data?.series ?? []}
+        isPending={activeLibraryQuery.isPending}
         errorMessage={
-          filesQuery.error
-            ? rpcErrorMessage(filesQuery.error, 'Could not load library files.')
+          activeLibraryQuery.error
+            ? rpcErrorMessage(
+                activeLibraryQuery.error,
+                'Could not load library files.',
+              )
             : undefined
         }
         hasPrevious={pagination.hasPrevious}
-        nextPageToken={filesQuery.data?.nextPageToken ?? ''}
+        nextPageToken={activeNextPageToken}
         onPrevious={pagination.goPrevious}
         onNext={pagination.goNext}
       />

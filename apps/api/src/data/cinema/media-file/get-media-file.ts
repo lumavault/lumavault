@@ -16,6 +16,7 @@ import {
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { and, eq, ilike, isNotNull, isNull, or, type SQL } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import type {
   MediaFileDetails,
@@ -24,12 +25,15 @@ import type {
   PlayableOriginalLookup,
 } from './types.js'
 
+const posterClaim = alias(iamObjectClaims, 'media_file_movie_poster_claim')
+
 function selectMediaFiles(db: DbOrTx) {
   return db
     .select({
       file: cinemaMediaFiles,
       sizeBytes: iamObjectClaims.bytes,
       movie: cinemaMovies,
+      moviePosterObjectId: posterClaim.objectId,
       episode: cinemaEpisodes,
       series: cinemaSeries,
     })
@@ -39,6 +43,10 @@ function selectMediaFiles(db: DbOrTx) {
       eq(iamObjectClaims.objectId, cinemaMediaFiles.objectId),
     )
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, cinemaMediaFiles.movieId))
+    .leftJoin(
+      posterClaim,
+      activeClaimOn(posterClaim, cinemaMovies.posterObjectId),
+    )
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, cinemaMediaFiles.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
 }
@@ -57,6 +65,8 @@ function filterCondition(filter: MediaFileFilterMode): SQL | undefined {
         isNotNull(cinemaMediaFiles.movieId),
         isNotNull(cinemaMediaFiles.episodeId),
       )
+    case 'movies':
+      return isNotNull(cinemaMediaFiles.movieId)
   }
 }
 
@@ -93,22 +103,31 @@ export async function getMediaFileByHlsVideoObjectId(
   return row ?? null
 }
 
-/** A page of library media files ordered by added_at then ID, optionally filtered by match status and filename. */
+/** A page of library media files ordered by added_at then ID, optionally filtered by match status, series, and search text. */
 export async function getMediaFilePage(
   db: DbOrTx,
   page: {
     filter: MediaFileFilterMode
     query?: string
+    seriesId?: string
     after?: PageCursor
     limit: number
   },
 ): Promise<MediaFileDetails[]> {
+  const pattern = page.query ? likeContains(page.query) : undefined
   return selectMediaFiles(db)
     .where(
       and(
         filterCondition(page.filter),
-        page.query
-          ? ilike(cinemaMediaFiles.filename, likeContains(page.query))
+        page.seriesId
+          ? eq(cinemaEpisodes.seriesId, uuid(page.seriesId))
+          : undefined,
+        pattern
+          ? or(
+              ilike(cinemaMediaFiles.filename, pattern),
+              ilike(cinemaMovies.title, pattern),
+              ilike(cinemaSeries.title, pattern),
+            )
           : undefined,
         page.after
           ? keysetAfterTz(
