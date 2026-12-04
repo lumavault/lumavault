@@ -160,7 +160,8 @@ async function candidateContextFor(
     job.mode === 'asap' ? releaseDetailsOf(tmdb, target) : null,
   ])
   return {
-    mode: job.mode,
+    // Wait for quality ranks like When ready until ranking by preset lands.
+    mode: job.mode === 'asap' ? 'asap' : 'when_ready',
     originalLanguage,
     releaseYear: details?.releaseYear ?? null,
     runtimeMinutes: details?.runtimeMinutes ?? null,

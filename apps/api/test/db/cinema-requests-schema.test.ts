@@ -206,7 +206,11 @@ describe('migrations', () => {
       const modes = await fresh.db.execute<{ mode: string }>(sql`
         select unnest(enum_range(null::cinema.request_mode))::text as mode
       `)
-      expect(modes.rows.map((r) => r.mode)).toEqual(['when_ready', 'asap'])
+      expect(modes.rows.map((r) => r.mode)).toEqual([
+        'when_ready',
+        'asap',
+        'wait_for_quality',
+      ])
     } finally {
       await fresh.drop()
     }
