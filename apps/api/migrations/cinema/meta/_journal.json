@@ -96,8 +96,15 @@
     {
       "idx": 13,
       "version": "7",
-      "when": 1796370790443,
-      "tag": "0013_download_job_original_language",
+      "when": 1796371198705,
+      "tag": "0013_episode_titles",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796371516589,
+      "tag": "0014_download_job_original_language",
       "breakpoints": true
     }
   ]

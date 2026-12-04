@@ -37,6 +37,8 @@ export type DownloadTarget =
 export interface NewDownloadJob {
   target: DownloadTarget
   displayTitle: string
+  /** Episode name for an episode job, when known. */
+  episodeTitle?: string | null
   priority: RequestPriorityValue
   mode: RequestModeValue
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */

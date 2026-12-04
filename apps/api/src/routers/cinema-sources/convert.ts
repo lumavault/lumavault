@@ -344,6 +344,7 @@ export function myRequestToWire({
     percent: viewerPercentFor(job),
     requestedAt: timestampFromDate(request.createdAt),
     libraryId: libraryId ?? '',
+    episodeTitle: job.episodeTitle ?? '',
   }
 }
 

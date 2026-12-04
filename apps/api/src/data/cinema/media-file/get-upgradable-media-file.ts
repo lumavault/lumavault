@@ -46,6 +46,7 @@ export async function getUpgradableMediaFiles(
       episode: {
         seasonNumber: cinemaEpisodes.seasonNumber,
         episodeNumber: cinemaEpisodes.episodeNumber,
+        title: cinemaEpisodes.title,
       },
       series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
     })
@@ -111,6 +112,7 @@ export async function getUpgradableMediaFiles(
             ...base,
             target: { kind: 'movie', tmdbMovieId: movie.tmdbId },
             title: movie.title,
+            episodeTitle: null,
           },
         ]
       }
@@ -125,6 +127,7 @@ export async function getUpgradableMediaFiles(
               episodeNumber: episode.episodeNumber,
             },
             title: series.title,
+            episodeTitle: episode.title,
           },
         ]
       }
