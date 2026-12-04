@@ -30,6 +30,7 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import {
   claimNextDownloadJob,
+  clearQueuedSiblingCandidates,
   releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
@@ -321,13 +322,15 @@ async function recordFailedReleases(
   tx: DbOrTx,
   job: DownloadJobRow,
   raceLost: boolean,
-): Promise<void> {
+): Promise<{ seasonHashes: string[]; seriesHashes: string[] }> {
   const failedCandidates: StoredCandidate[] = raceLost
     ? raceCandidates(job, RACE_CANDIDATE_COUNT).map((r) => r.candidate)
     : job.candidates?.[job.attempts]
       ? [job.candidates[job.attempts]!]
       : []
 
+  const seasonHashes: string[] = []
+  const seriesHashes: string[] = []
   for (const candidate of failedCandidates) {
     if (!isTorrentCandidate(candidate)) {
       continue
@@ -343,7 +346,13 @@ async function recordFailedReleases(
       releaseGroup: candidate.releaseGroup ?? null,
       bingeGroup: candidate.bingeGroup ?? null,
     })
+    if (packScope === 'series') {
+      seriesHashes.push(candidate.infoHash)
+    } else {
+      seasonHashes.push(candidate.infoHash)
+    }
   }
+  return { seasonHashes, seriesHashes }
 }
 
 /**
@@ -702,7 +711,25 @@ export const module: ApiModule = {
           }
           // A race that failed before any winner means none of its candidates moved bytes.
           const raceLost = isRelayMode(job.mode) && job.raceWinner === null
-          await recordFailedReleases(tx, job, raceLost)
+          const failedHashes = await recordFailedReleases(tx, job, raceLost)
+          if (job.tmdbSeriesId !== null && job.seasonNumber !== null) {
+            if (failedHashes.seriesHashes.length > 0) {
+              await clearQueuedSiblingCandidates(tx, {
+                tmdbSeriesId: job.tmdbSeriesId,
+                seasonNumber: null,
+                failedInfoHashes: failedHashes.seriesHashes,
+                excludeJobId: job.id,
+              })
+            }
+            if (failedHashes.seasonHashes.length > 0) {
+              await clearQueuedSiblingCandidates(tx, {
+                tmdbSeriesId: job.tmdbSeriesId,
+                seasonNumber: job.seasonNumber,
+                failedInfoHashes: failedHashes.seasonHashes,
+                excludeJobId: job.id,
+              })
+            }
+          }
           const attempts = job.attempts + 1
           const candidate = job.candidates?.[attempts]
           const failed: NewDownloadJobEvent = {

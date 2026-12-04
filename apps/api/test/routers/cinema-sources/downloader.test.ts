@@ -1577,3 +1577,159 @@ describe('release history recording', () => {
     expect(rows).toEqual([])
   })
 })
+
+describe('queued sibling episode re-ranking on pack failure', () => {
+  function torrentCandidate(
+    hexChar: string,
+    overrides: Partial<StoredCandidate> = {},
+  ): StoredCandidate {
+    return {
+      sourceId: '00000000-0000-4000-8000-000000000001',
+      sourceName: 'Test Source',
+      streamTitle: `Torrent ${hexChar}`,
+      transport: 'bittorrent',
+      infoHash: hexChar.repeat(40),
+      trackers: ['udp://tracker.example:80'],
+      sizeBytes: 2_000_000,
+      packScope: 'season',
+      ...overrides,
+    }
+  }
+
+  it('clears candidates on queued sibling episodes referencing the failed season pack while leaving others and downloading jobs alone', async () => {
+    const badPack = torrentCandidate('a', { packScope: 'season' })
+    const fallback = torrentCandidate('b', { packScope: 'episode' })
+    const unrelated = torrentCandidate('c', { packScope: 'episode' })
+
+    const ep1Id = await queueJob({
+      episode: [1, 1],
+      priority: 'high',
+      candidates: [badPack, fallback],
+    })
+    const ep2To5Ids = await Promise.all(
+      [2, 3, 4, 5].map((ep) =>
+        queueJob({
+          episode: [1, ep],
+          priority: 'medium',
+          candidates: [badPack, fallback],
+        }),
+      ),
+    )
+    const ep6UnrelatedId = await queueJob({
+      episode: [1, 6],
+      priority: 'low',
+      candidates: [unrelated],
+    })
+    const ep7DownloadingId = await queueJob({
+      episode: [1, 7],
+      priority: 'high',
+      candidates: [badPack, fallback],
+    })
+
+    const client = sourcesClient(admin.headers)
+    // Claim ep1 and ep7 so ep7 is actively downloading when ep1 fails.
+    const firstTask = await claim()
+    const secondTask = await claim()
+    const ep1Task = firstTask.jobId === ep1Id ? firstTask : secondTask
+    expect(ep1Task.jobId).toBe(ep1Id)
+    expect((await jobRow(ep7DownloadingId)).status).toBe('downloading')
+
+    await client.failDownloadJob({
+      jobId: ep1Id,
+      leaseToken: ep1Task.leaseToken,
+      error: 'stalled',
+      step: DownloadStep.DOWNLOADING,
+    })
+
+    for (const id of ep2To5Ids) {
+      const sibling = await jobRow(id)
+      expect(sibling.status).toBe('queued')
+      expect(sibling.candidates).toBeNull()
+      expect(sibling.attempts).toBe(0)
+    }
+
+    const ep6 = await jobRow(ep6UnrelatedId)
+    expect(ep6.status).toBe('queued')
+    expect(ep6.candidates).toEqual([unrelated])
+
+    const ep7 = await jobRow(ep7DownloadingId)
+    expect(ep7.status).toBe('downloading')
+    expect(ep7.candidates).toEqual([badPack, fallback])
+  })
+
+  it('clears queued sibling episodes matching any failed info hash from a lost relay race', async () => {
+    const raced1 = torrentCandidate('1', { packScope: 'season' })
+    const raced2 = torrentCandidate('2', { packScope: 'season' })
+    const raced3 = torrentCandidate('3', { packScope: 'season' })
+    const unraced = torrentCandidate('4', { packScope: 'season' })
+
+    const ep1Id = await queueJob({
+      episode: [1, 1],
+      mode: 'asap',
+      candidates: [raced1, raced2, raced3, unraced],
+    })
+    const ep2Id = await queueJob({
+      episode: [1, 2],
+      mode: 'when_ready',
+      candidates: [raced2],
+    })
+    const ep3Id = await queueJob({
+      episode: [1, 3],
+      mode: 'when_ready',
+      candidates: [raced3],
+    })
+    const ep4Id = await queueJob({
+      episode: [1, 4],
+      mode: 'when_ready',
+      candidates: [unraced],
+    })
+
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    expect(task.jobId).toBe(ep1Id)
+
+    await client.failDownloadJob({
+      jobId: ep1Id,
+      leaseToken: task.leaseToken,
+      error: 'no candidate moved any bytes',
+      step: DownloadStep.CONNECTING,
+    })
+
+    expect((await jobRow(ep2Id)).candidates).toBeNull()
+    expect((await jobRow(ep3Id)).candidates).toBeNull()
+    expect((await jobRow(ep4Id)).candidates).toEqual([unraced])
+  })
+
+  it('clears queued episodes across other seasons when a multi-season series pack fails', async () => {
+    const seriesPack = torrentCandidate('e', { packScope: 'series' })
+    const ep1Id = await queueJob({
+      episode: [1, 1],
+      priority: 'high',
+      candidates: [seriesPack],
+    })
+    const s1Ep2Id = await queueJob({
+      episode: [1, 2],
+      priority: 'low',
+      candidates: [seriesPack],
+    })
+    const s2Ep1Id = await queueJob({
+      episode: [2, 1],
+      priority: 'low',
+      candidates: [seriesPack],
+    })
+
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    expect(task.jobId).toBe(ep1Id)
+
+    await client.failDownloadJob({
+      jobId: ep1Id,
+      leaseToken: task.leaseToken,
+      error: 'dead swarm',
+      step: DownloadStep.CONNECTING,
+    })
+
+    expect((await jobRow(s1Ep2Id)).candidates).toBeNull()
+    expect((await jobRow(s2Ep1Id)).candidates).toBeNull()
+  })
+})
