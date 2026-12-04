@@ -63,6 +63,11 @@ async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
   }
 }
 
+async function storage() {
+  const res = await iamClient(app, adminHeaders).getInstanceStorage({})
+  return res.storage!
+}
+
 async function setUsage(householdId: string, used: bigint, reserved: bigint) {
   await database.db
     .update(iamHouseholds)
@@ -178,7 +183,7 @@ describe('GetInstanceStorage', () => {
       reserveBytes: 1000n,
       measuredAt: MEASURED_AT,
     }
-    const res = await iamClient(app, adminHeaders).getInstanceStorage({})
+    const res = await storage()
 
     expect(res.limitBytes).toBe(20_000n)
     expect(res.poolUsedBytes).toBe(POOL_USED)
@@ -252,20 +257,20 @@ describe('GetInstanceStorage', () => {
       reserveBytes: 1000n,
       measuredAt: MEASURED_AT,
     }
-    const res = await iamClient(app, adminHeaders).getInstanceStorage({})
+    const res = await storage()
     expect(res.disk?.ceilingBytes).toBe(POOL_USED + 1000n)
     expect(res.disk?.holdsLimit).toBe(false)
   })
 
   it('floors the pool remaining at zero when usage passes the limit', async () => {
     await setLimit(1000n)
-    const res = await iamClient(app, adminHeaders).getInstanceStorage({})
+    const res = await storage()
     expect(res.poolRemainingBytes).toBe(0n)
   })
 
   it('leaves limit fields unset before a limit is set', async () => {
     await setLimit(null)
-    const res = await iamClient(app, adminHeaders).getInstanceStorage({})
+    const res = await storage()
     expect(res.limitBytes).toBeUndefined()
     expect(res.poolRemainingBytes).toBeUndefined()
     expect(res.disk?.holdsLimit).toBeUndefined()
@@ -275,11 +280,123 @@ describe('GetInstanceStorage', () => {
   it('still returns the database numbers when the Gateway is unreachable', async () => {
     await setLimit(20_000n)
     disk = null
-    const res = await iamClient(app, adminHeaders).getInstanceStorage({})
+    const res = await storage()
     expect(res.disk).toBeUndefined()
     expect(res.poolUsedBytes).toBe(POOL_USED)
     expect(res.poolRemainingBytes).toBe(20_000n - POOL_USED)
     expect(res.households).toHaveLength(2)
     expect(res.sharedLibraries).toHaveLength(2)
+  })
+})
+
+describe('SetInstanceStorageLimit', () => {
+  // Ceiling is POOL_USED + 9000 with this disk.
+  const roomyDisk: DiskUsage = {
+    totalBytes: 100_000n,
+    freeBytes: 10_000n,
+    lumavaultBytes: 7000n,
+    reserveBytes: 1000n,
+    measuredAt: MEASURED_AT,
+  }
+
+  async function setLimitRpc(limitBytes: bigint, headers = adminHeaders) {
+    return iamClient(app, headers).setInstanceStorageLimit({ limitBytes })
+  }
+
+  it('refuses a household Owner who is not Super-Admin', async () => {
+    disk = roomyDisk
+    expect(await codeOf(setLimitRpc(POOL_USED, owner.headers))).toBe(
+      Code.PermissionDenied,
+    )
+  })
+
+  it('refuses a limit below pool usage', async () => {
+    await setLimit(null)
+    disk = roomyDisk
+    expect(await codeOf(setLimitRpc(POOL_USED - 1n))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect((await storage()).limitBytes).toBeUndefined()
+  })
+
+  it('refuses a limit above the disk ceiling', async () => {
+    await setLimit(null)
+    disk = roomyDisk
+    expect(await codeOf(setLimitRpc(POOL_USED + 9001n))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect((await storage()).limitBytes).toBeUndefined()
+  })
+
+  it('refuses while the Gateway is unreachable', async () => {
+    await setLimit(null)
+    disk = null
+    expect(await codeOf(setLimitRpc(POOL_USED))).toBe(Code.Unavailable)
+  })
+
+  it('accepts the floor, the ceiling, and anything between', async () => {
+    disk = roomyDisk
+    for (const limitBytes of [
+      POOL_USED,
+      POOL_USED + 4000n,
+      POOL_USED + 9000n,
+    ]) {
+      const res = await setLimitRpc(limitBytes)
+      expect(res.storage?.limitBytes).toBe(limitBytes)
+      expect(res.storage?.disk?.holdsLimit).toBe(true)
+    }
+  })
+})
+
+describe('SetSharedLibraryCap', () => {
+  // Cinema holds 1000 + 40 + 3000.
+  const CINEMA_HELD = 4040n
+
+  async function setCap(
+    library: App,
+    capBytes: bigint | undefined,
+    headers = adminHeaders,
+  ) {
+    return iamClient(app, headers).setSharedLibraryCap({
+      app: library,
+      capBytes,
+    })
+  }
+
+  function capOf(res: Awaited<ReturnType<typeof setCap>>, library: App) {
+    return res.storage?.sharedLibraries.find((l) => l.app === library)?.capBytes
+  }
+
+  it('refuses a household Owner who is not Super-Admin', async () => {
+    expect(await codeOf(setCap(App.CINEMA, 9000n, owner.headers))).toBe(
+      Code.PermissionDenied,
+    )
+  })
+
+  it('refuses an app with no shared library', async () => {
+    expect(await codeOf(setCap(App.PHOTOS, 9000n))).toBe(Code.InvalidArgument)
+  })
+
+  it('refuses a cap below what the library holds', async () => {
+    await setSharedLibraryCapBytes(ctx.db, 'cinema', 8000n)
+    expect(await codeOf(setCap(App.CINEMA, CINEMA_HELD - 1n))).toBe(
+      Code.FailedPrecondition,
+    )
+    const cinema = (await storage()).sharedLibraries.find(
+      (l) => l.app === App.CINEMA,
+    )
+    expect(cinema?.capBytes).toBe(8000n)
+  })
+
+  it('accepts a cap at exactly what the library holds', async () => {
+    const res = await setCap(App.CINEMA, CINEMA_HELD)
+    expect(capOf(res, App.CINEMA)).toBe(CINEMA_HELD)
+  })
+
+  it('sets and clears the Arcade cap', async () => {
+    expect(capOf(await setCap(App.ARCADE, 5000n), App.ARCADE)).toBe(5000n)
+    expect(capOf(await setCap(App.ARCADE, undefined), App.ARCADE)).toBe(
+      undefined,
+    )
   })
 })
