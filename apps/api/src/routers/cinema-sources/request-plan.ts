@@ -105,6 +105,8 @@ function episodeJob(
       episode.episodeNumber,
     ),
     episodeTitle: episode.title,
+    posterPath: series.posterPath,
+    stillPath: episode.stillPath,
     priority,
     mode,
   }
@@ -198,6 +200,7 @@ export async function planRequest(
       {
         target,
         displayTitle: movie.title,
+        posterPath: movie.posterPath,
         priority: 'high',
         mode,
       },

@@ -10,6 +10,7 @@ import {
   useQueryClient,
 } from '@lumavault/ui/rpc'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
+import { seasonLabel, seasonOrder } from '#/lib/series'
 import { toast } from 'sonner'
 
 // The only words a viewer sees for a request's step.
@@ -128,14 +129,23 @@ export function isActiveStep(step: ViewerStep): boolean {
   return step !== ViewerStep.READY && step !== ViewerStep.UNAVAILABLE
 }
 
+export interface RequestedSeason {
+  seasonNumber: number
+  episodes: MyRequest[]
+}
+
+export interface SeriesRequestGroup {
+  kind: 'series'
+  tmdbSeriesId: number
+  seriesTitle: string
+  posterUrl: string
+  seasons: RequestedSeason[]
+  episodes: MyRequest[]
+}
+
 export type RequestGroup =
   | { kind: 'movie'; request: MyRequest }
-  | {
-      kind: 'series'
-      tmdbSeriesId: number
-      seriesTitle: string
-      episodes: MyRequest[]
-    }
+  | SeriesRequestGroup
 
 function episodeOf(request: MyRequest) {
   return request.target?.target.case === 'episode'
@@ -144,10 +154,10 @@ function episodeOf(request: MyRequest) {
 }
 
 // Keeps the server's newest-first order, placing each series where its newest episode falls,
-// with its episodes in season and episode order.
+// with its episodes grouped by season and ordered by season and episode number.
 export function groupRequests(requests: MyRequest[]): RequestGroup[] {
   const groups: RequestGroup[] = []
-  const bySeries = new Map<number, Extract<RequestGroup, { kind: 'series' }>>()
+  const bySeries = new Map<number, SeriesRequestGroup>()
   for (const request of requests) {
     const episode = episodeOf(request)
     if (!episode) {
@@ -160,24 +170,73 @@ export function groupRequests(requests: MyRequest[]): RequestGroup[] {
         kind: 'series',
         tmdbSeriesId: episode.tmdbSeriesId,
         seriesTitle: request.seriesTitle || request.displayTitle,
+        posterUrl: request.posterUrl,
+        seasons: [],
         episodes: [],
       }
       bySeries.set(episode.tmdbSeriesId, group)
       groups.push(group)
     }
+    if (!group.posterUrl && request.posterUrl) {
+      group.posterUrl = request.posterUrl
+    }
     group.episodes.push(request)
   }
   for (const group of bySeries.values()) {
-    group.episodes.sort((a, b) => {
-      const x = episodeOf(a)
-      const y = episodeOf(b)
-      return (
-        (x?.seasonNumber ?? 0) - (y?.seasonNumber ?? 0) ||
-        (x?.episodeNumber ?? 0) - (y?.episodeNumber ?? 0)
-      )
-    })
+    const bySeason = new Map<number, MyRequest[]>()
+    for (const request of group.episodes) {
+      const seasonNumber = episodeOf(request)?.seasonNumber ?? 0
+      const list = bySeason.get(seasonNumber)
+      if (list) {
+        list.push(request)
+      } else {
+        bySeason.set(seasonNumber, [request])
+      }
+    }
+    group.seasons = [...bySeason.entries()]
+      .sort(([a], [b]) => seasonOrder(a) - seasonOrder(b))
+      .map(([seasonNumber, episodes]) => ({
+        seasonNumber,
+        episodes: episodes.sort(
+          (a, b) =>
+            (episodeOf(a)?.episodeNumber ?? 0) -
+            (episodeOf(b)?.episodeNumber ?? 0),
+        ),
+      }))
+    group.episodes = group.seasons.flatMap((season) => season.episodes)
   }
   return groups
+}
+
+// Concise season and episode count for a series row or dialog header.
+export function seriesCountLabel(group: SeriesRequestGroup): string {
+  const count = group.episodes.length
+  const episodesText = `${count} ${count === 1 ? 'episode' : 'episodes'}`
+  if (group.seasons.length === 1) {
+    return `${seasonLabel(group.seasons[0]!.seasonNumber)} · ${episodesText}`
+  }
+  return `${group.seasons.length} seasons · ${episodesText}`
+}
+
+// Plain-language summary of the steps across a series's requested episodes.
+export function seriesStatusSummary(episodes: MyRequest[]): string {
+  if (episodes.length === 1) {
+    const only = episodes[0]!
+    return stepLabel(only.step)
+  }
+  const active = episodes.filter((ep) => isActiveStep(ep.step)).length
+  const ready = episodes.filter((ep) => ep.step === ViewerStep.READY).length
+  const unavailable = episodes.filter(
+    (ep) => ep.step === ViewerStep.UNAVAILABLE,
+  ).length
+  if (ready === episodes.length) {
+    return 'All ready'
+  }
+  const parts: string[] = []
+  if (active > 0) parts.push(`${active} in progress`)
+  if (ready > 0) parts.push(`${ready} ready`)
+  if (unavailable > 0) parts.push(`${unavailable} unavailable`)
+  return parts.join(' · ')
 }
 
 // Lists the caller's requests, and keeps refreshing while any of them is on its way.

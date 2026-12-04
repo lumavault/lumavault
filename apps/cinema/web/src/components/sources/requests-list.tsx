@@ -3,153 +3,62 @@ import {
   ViewerStep,
   type MyRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
   groupRequests,
-  isActiveStep,
-  stepLabel,
+  seriesCountLabel,
+  seriesStatusSummary,
   useCancelMyRequest,
+  type SeriesRequestGroup,
 } from '#/components/sources/my-requests'
-import { ReadyLink } from '#/components/sources/ready-link'
-import { useRequestTitle } from '#/components/sources/use-request-status'
-import { episodeCode } from '#/lib/format'
-import { CheckIcon, RotateCcwIcon, XIcon } from 'lucide-react'
+import { RowActions, StepText } from '#/components/sources/request-row-actions'
+import { SeriesRequestsDialog } from '#/components/sources/series-requests-dialog'
+import { TitleArt } from '#/components/title/title-art'
+import { CheckIcon, ChevronRightIcon } from 'lucide-react'
 
-const ACTION_CLASS = 'h-9 gap-1.5 px-3 text-sm font-semibold'
+const POSTER_CLASS = 'w-11 shrink-0 sm:w-12'
 
-function rowLabel(request: MyRequest): string {
-  const target = request.target?.target
-  return target?.case === 'episode'
-    ? episodeCode(target.value.seasonNumber, target.value.episodeNumber)
-    : request.displayTitle
-}
-
-function StepText({ request }: { request: MyRequest }) {
-  const { step } = request
-  return (
-    <span
-      data-step={ViewerStep[step].toLowerCase()}
-      className={cn(
-        'inline-flex items-center gap-1.5 text-sm',
-        step === ViewerStep.READY
-          ? 'font-semibold text-foreground'
-          : 'text-muted-foreground',
-      )}
-    >
-      {step === ViewerStep.READY ? (
-        <CheckIcon aria-hidden className="size-4 text-primary" />
-      ) : null}
-      {stepLabel(step)}
-    </span>
-  )
-}
-
-interface RowActionsProps {
-  request: MyRequest
-  label: string
-  busy: boolean
-  onCancel: () => void
-  onDismiss: () => void
-}
-
-function RowActions({
+function MovieRequestRow({
   request,
-  label,
-  busy,
-  onCancel,
-  onDismiss,
-}: RowActionsProps) {
-  const { request: requestTitle, isPending } = useRequestTitle()
-  const target = request.target?.target
-
-  if (isActiveStep(request.step)) {
-    return (
-      <Button
-        variant="secondary"
-        disabled={busy}
-        aria-label={`Cancel ${label}`}
-        onClick={onCancel}
-        className={ACTION_CLASS}
-      >
-        <XIcon aria-hidden className="size-4" />
-        Cancel
-      </Button>
-    )
-  }
-  return (
-    <>
-      {request.step === ViewerStep.READY ? (
-        <ReadyLink request={request} label={label} className={ACTION_CLASS} />
-      ) : null}
-      {request.step === ViewerStep.UNAVAILABLE && target ? (
-        <Button
-          variant="secondary"
-          disabled={busy || isPending}
-          aria-label={`Request ${label} again`}
-          // The new request replaces this one, so the list keeps one row per title.
-          onClick={() => requestTitle(target, onDismiss)}
-          className={ACTION_CLASS}
-        >
-          <RotateCcwIcon aria-hidden className="size-4" />
-          Request again
-        </Button>
-      ) : null}
-      <Button
-        variant="ghost"
-        disabled={busy}
-        aria-label={`Dismiss ${label}`}
-        onClick={onDismiss}
-        className={ACTION_CLASS}
-      >
-        Dismiss
-      </Button>
-    </>
-  )
-}
-
-interface RequestRowProps {
-  request: MyRequest
-  // Prefixes the episode code for screen readers, so "S1 E3" reads with its series.
-  seriesTitle?: string
-  pendingId: string | undefined
-  onCancel: (request: MyRequest, label: string) => void
-  onDismiss: (request: MyRequest) => void
-}
-
-function RequestRow({
-  request,
-  seriesTitle,
   pendingId,
   onCancel,
   onDismiss,
-}: RequestRowProps) {
-  const shortLabel = rowLabel(request)
-  const label = seriesTitle ? `${seriesTitle} ${shortLabel}` : shortLabel
+}: {
+  request: MyRequest
+  pendingId: string | undefined
+  onCancel: (request: MyRequest, label: string) => void
+  onDismiss: (request: MyRequest) => void
+}) {
+  const label = request.displayTitle
   const downloading =
     request.step === ViewerStep.DOWNLOADING && request.percent !== undefined
 
   return (
     <li
       aria-label={label}
-      className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:gap-6"
+      className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:gap-5"
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="truncate font-medium">
-          {request.episodeTitle
-            ? `${shortLabel} · ${request.episodeTitle}`
-            : shortLabel}
-        </span>
-        <StepText request={request} />
-        {downloading ? (
-          <Progress
-            value={request.percent ?? null}
-            aria-label={`${label} downloaded`}
-            className="max-w-xs"
-          />
-        ) : null}
+      <div className="flex min-w-0 flex-1 items-center gap-3.5">
+        <TitleArt
+          title={label}
+          src={request.posterUrl}
+          aspect="poster"
+          decorative
+          className={POSTER_CLASS}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="truncate font-medium">{label}</span>
+          <StepText request={request} />
+          {downloading ? (
+            <Progress
+              value={request.percent ?? null}
+              aria-label={`${label} downloaded`}
+              className="max-w-xs"
+            />
+          ) : null}
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <RowActions
@@ -164,51 +73,106 @@ function RequestRow({
   )
 }
 
-const LIST_CLASS = 'divide-y divide-border'
+function SeriesRequestRow({
+  group,
+  onOpen,
+}: {
+  group: SeriesRequestGroup
+  onOpen: () => void
+}) {
+  const allReady = group.episodes.every((ep) => ep.step === ViewerStep.READY)
 
-// The viewer's requests, newest first, with each series's episodes grouped under it.
+  return (
+    <li aria-label={group.seriesTitle} className="py-1">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3.5 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <TitleArt
+          title={group.seriesTitle}
+          src={group.posterUrl}
+          aspect="poster"
+          decorative
+          className={POSTER_CLASS}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate font-semibold">{group.seriesTitle}</span>
+          <span className="text-xs text-muted-foreground">
+            {seriesCountLabel(group)}
+          </span>
+          <span
+            className={cn(
+              'inline-flex items-center gap-1.5 text-sm',
+              allReady
+                ? 'font-semibold text-foreground'
+                : 'text-muted-foreground',
+            )}
+          >
+            {allReady ? (
+              <CheckIcon aria-hidden className="size-4 text-primary" />
+            ) : null}
+            {seriesStatusSummary(group.episodes)}
+          </span>
+        </div>
+        <ChevronRightIcon
+          aria-hidden
+          className="size-5 shrink-0 text-muted-foreground"
+        />
+      </button>
+    </li>
+  )
+}
+
+// The viewer's requests, newest first, with each series opening a compact season and episode dialog.
 export function RequestsList({ requests }: { requests: MyRequest[] }) {
   const { cancel, pendingId } = useCancelMyRequest()
+  const [openSeriesId, setOpenSeriesId] = React.useState<number>()
   const [confirming, setConfirming] = React.useState<{
     request: MyRequest
     label: string
   }>()
-  const rowProps = {
-    pendingId,
-    onCancel: (request: MyRequest, label: string) =>
-      setConfirming({ request, label }),
-    onDismiss: (request: MyRequest) => cancel(request.id),
-  }
+
+  const groups = groupRequests(requests)
+  const openSeries = groups.find(
+    (group): group is SeriesRequestGroup =>
+      group.kind === 'series' && group.tmdbSeriesId === openSeriesId,
+  )
+
+  const handleCancel = (request: MyRequest, label: string) =>
+    setConfirming({ request, label })
+  const handleDismiss = (request: MyRequest) => cancel(request.id)
 
   return (
     <>
-      <ul className={LIST_CLASS}>
-        {groupRequests(requests).map((group) =>
+      <ul className="divide-y divide-border">
+        {groups.map((group) =>
           group.kind === 'movie' ? (
-            <RequestRow
+            <MovieRequestRow
               key={group.request.id}
               request={group.request}
-              {...rowProps}
+              pendingId={pendingId}
+              onCancel={handleCancel}
+              onDismiss={handleDismiss}
             />
           ) : (
-            <li key={`series:${group.tmdbSeriesId}`} className="py-4">
-              <section aria-label={group.seriesTitle}>
-                <h2 className="text-lg font-semibold">{group.seriesTitle}</h2>
-                <ul className={cn(LIST_CLASS, 'pl-4')}>
-                  {group.episodes.map((request) => (
-                    <RequestRow
-                      key={request.id}
-                      request={request}
-                      seriesTitle={group.seriesTitle}
-                      {...rowProps}
-                    />
-                  ))}
-                </ul>
-              </section>
-            </li>
+            <SeriesRequestRow
+              key={`series:${group.tmdbSeriesId}`}
+              group={group}
+              onOpen={() => setOpenSeriesId(group.tmdbSeriesId)}
+            />
           ),
         )}
       </ul>
+
+      <SeriesRequestsDialog
+        series={openSeries}
+        pendingId={pendingId}
+        onClose={() => setOpenSeriesId(undefined)}
+        onCancel={handleCancel}
+        onDismiss={handleDismiss}
+      />
+
       <ConfirmDialog
         open={confirming !== undefined}
         onOpenChange={(open) => {

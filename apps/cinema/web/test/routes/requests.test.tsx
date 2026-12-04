@@ -20,7 +20,12 @@ function movie(
   id: string,
   title: string,
   tmdbMovieId: number,
-  init: { step?: ViewerStep; percent?: number; libraryId?: string } = {},
+  init: {
+    step?: ViewerStep
+    percent?: number
+    libraryId?: string
+    posterUrl?: string
+  } = {},
 ): MyRequest {
   return create(MyRequestSchema, {
     id,
@@ -38,8 +43,13 @@ function episode(
   seasonNumber: number,
   episodeNumber: number,
   step: ViewerStep,
-  libraryId = '',
-  episodeTitle = '',
+  init: {
+    libraryId?: string
+    episodeTitle?: string
+    posterUrl?: string
+    stillUrl?: string
+    percent?: number
+  } = {},
 ): MyRequest {
   const pad = (n: number) => String(n).padStart(2, '0')
   return create(MyRequestSchema, {
@@ -54,8 +64,7 @@ function episode(
     },
     mode: RequestMode.WHEN_READY,
     step,
-    libraryId,
-    episodeTitle,
+    ...init,
   })
 }
 
@@ -203,58 +212,108 @@ describe('Requests page (/requests)', () => {
     })
   })
 
-  it('groups episodes under their series in episode order', async () => {
+  it('groups episodes by show and season inside a dialog with poster and stills', async () => {
     renderRequests([
-      episode('r-e2', 'Severance', 95396, 2, 2, ViewerStep.WAITING_IN_LINE),
+      episode('r-e2', 'Severance', 95396, 2, 2, ViewerStep.WAITING_IN_LINE, {
+        posterUrl: '/art/severance-poster.jpg',
+        stillUrl: '/art/s2e2.jpg',
+      }),
       READY,
-      episode('r-e1', 'Severance', 95396, 2, 1, ViewerStep.FINDING_A_COPY),
-      episode(
-        'r-s1',
-        'Severance',
-        95396,
-        1,
-        1,
-        ViewerStep.READY,
-        's-severance',
-      ),
+      episode('r-e1', 'Severance', 95396, 2, 1, ViewerStep.FINDING_A_COPY, {
+        posterUrl: '/art/severance-poster.jpg',
+        stillUrl: '/art/s2e1.jpg',
+        episodeTitle: 'Hello, Ms. Cobel',
+      }),
+      episode('r-s1', 'Severance', 95396, 1, 1, ViewerStep.READY, {
+        libraryId: 's-severance',
+        posterUrl: '/art/severance-poster.jpg',
+        stillUrl: '/art/s1e1.jpg',
+        episodeTitle: 'Good News About Hell',
+      }),
     ])
 
-    const series = await screen.findByRole('region', { name: 'Severance' })
+    const showItem = await screen.findByRole('listitem', { name: 'Severance' })
+    expect(within(showItem).getByText('2 seasons · 3 episodes')).toBeInTheDocument()
+    expect(within(showItem).getByText('2 in progress · 1 ready')).toBeInTheDocument()
+    expect(showItem.querySelector('img')).toHaveAttribute(
+      'src',
+      '/art/severance-poster.jpg',
+    )
+
+    fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
+
+    const dialog = await screen.findByRole('dialog')
     expect(
-      within(series).getByRole('link', { name: 'Open Severance S1 E1' }),
+      within(dialog).getByRole('heading', { name: 'Severance' }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('link', { name: 'Open Severance S1 E1' }),
     ).toHaveAttribute('href', '/series/s-severance')
-    const rows = within(series).getAllByRole('listitem')
-    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
+    const s1Rows = within(dialog).getAllByRole('listitem')
+    expect(s1Rows.map((row) => row.getAttribute('aria-label'))).toEqual([
       'Severance S1 E1',
-      'Severance S2 E1',
-      'Severance S2 E2',
     ])
-    expect(within(rows[1]!).getByText('Finding a copy')).toBeInTheDocument()
-    expect(within(rows[2]!).getByText('Waiting in line')).toBeInTheDocument()
+    expect(within(s1Rows[0]!).getByText(/Good News About Hell/)).toBeInTheDocument()
+    expect(s1Rows[0]!.querySelector('img')).toHaveAttribute(
+      'src',
+      '/art/s1e1.jpg',
+    )
+
+    fireEvent.click(within(dialog).getByRole('combobox', { name: 'Season' }))
+    const seasonTwo = await screen.findByRole('option', { name: 'Season 2' })
+    // Base UI selects an option on the full pointer sequence, not on click alone.
+    fireEvent.pointerDown(seasonTwo)
+    fireEvent.mouseDown(seasonTwo)
+    fireEvent.pointerUp(seasonTwo)
+    fireEvent.click(seasonTwo)
+
+    await waitFor(() =>
+      expect(
+        within(dialog)
+          .getAllByRole('listitem')
+          .map((row) => row.getAttribute('aria-label')),
+      ).toEqual(['Severance S2 E1', 'Severance S2 E2']),
+    )
+    const s2Rows = within(dialog).getAllByRole('listitem')
+    expect(within(s2Rows[0]!).getByText(/Hello, Ms\. Cobel/)).toBeInTheDocument()
+    expect(within(s2Rows[0]!).getByText('Finding a copy')).toBeInTheDocument()
+    expect(s2Rows[0]!.querySelector('img')).toHaveAttribute(
+      'src',
+      '/art/s2e1.jpg',
+    )
+    expect(within(s2Rows[1]!).getByText(/S2 E2/)).toBeInTheDocument()
+    expect(within(s2Rows[1]!).getByText('Waiting in line')).toBeInTheDocument()
     expect(
-      within(series).getByRole('button', { name: 'Cancel Severance S2 E1' }),
+      within(dialog).getByRole('button', { name: 'Cancel Severance S2 E1' }),
     ).toBeInTheDocument()
   })
 
-  it('shows the episode title after the episode code when known', async () => {
-    renderRequests([
-      episode(
-        'r-e1',
-        'Severance',
-        95396,
-        1,
-        1,
-        ViewerStep.READY,
-        '',
-        'Good News About Hell',
-      ),
-      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.WAITING_IN_LINE),
+  it('closes the show dialog when its last episode is dismissed', async () => {
+    const { cancelled } = renderRequests([
+      episode('r-s1', 'Severance', 95396, 1, 1, ViewerStep.READY, {
+        episodeTitle: 'Good News About Hell',
+      }),
     ])
 
-    const series = await screen.findByRole('region', { name: 'Severance' })
+    const showItem = await screen.findByRole('listitem', { name: 'Severance' })
+    expect(within(showItem).getByText('Season 1 · 1 episode')).toBeInTheDocument()
+    fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
+
+    const dialog = await screen.findByRole('dialog')
     expect(
-      within(series).getByText('S1 E1 · Good News About Hell'),
+      within(dialog).queryByRole('combobox', { name: 'Season' }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('heading', { name: 'Season 1' }),
     ).toBeInTheDocument()
-    expect(within(series).getByText('S1 E2')).toBeInTheDocument()
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Dismiss Severance S1 E1' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
+    expect(cancelled).toEqual(['r-s1'])
   })
 })
