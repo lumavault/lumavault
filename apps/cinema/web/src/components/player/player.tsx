@@ -37,6 +37,10 @@ import {
 } from './use-audio-tracks'
 import { useHls, type HlsFailure } from './use-hls'
 import { useMediaState } from './use-media-state'
+import {
+  usePlaybackTimings,
+  type PlaybackTimingsListener,
+} from './use-playback-timings'
 import { useStillPreparing } from './use-still-preparing'
 import { useSubtitles } from './use-subtitles'
 
@@ -79,6 +83,8 @@ interface PlayerProps {
   relay?: boolean
   // Called while the video waits for data; resolves true to show "Still preparing".
   onCheckWaiting?: () => Promise<boolean>
+  // Told about the first frame and each buffering spell; only Play now viewings pass one.
+  timings?: PlaybackTimingsListener
 }
 
 type PlayerFailure = 'unsupported' | 'failed'
@@ -115,6 +121,7 @@ export function Player({
   onPlayNext,
   relay = false,
   onCheckWaiting,
+  timings,
 }: PlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
@@ -185,6 +192,7 @@ export function Player({
   }, [capture, report])
 
   const state = useMediaState(video)
+  usePlaybackTimings(video, timings)
   const waitingForData = state.waiting && !state.paused
   const stillPreparing = useStillPreparing(waitingForData, onCheckWaiting)
   // Touch screens use the browser's controls, which handle taps and full screen natively.

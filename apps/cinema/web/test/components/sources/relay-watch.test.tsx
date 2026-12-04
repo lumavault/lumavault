@@ -1,4 +1,4 @@
-import { create } from '@bufbuild/protobuf'
+import { create, fromJsonString } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
@@ -15,20 +15,24 @@ import {
   ListCatalogSeasonsResponseSchema,
   RelayPlaybackState,
   RelayStreamFormat,
+  ReportPlayNowPlaybackRequestSchema,
   RequestMode,
   RequestStatus,
   RequestTitleResponseSchema,
   type GetRelayPlaybackRequest,
+  type ReportPlayNowPlaybackRequest,
   type RequestTitleRequest,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { PLAY_NOW_REPORT_DELAY_MS } from '#/components/player/constants'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import { renderCinema } from '#test/support/render-cinema'
 import {
   failVideo,
   loadVideo,
   playTo,
+  setPlaying,
   stubMediaPlayback,
 } from '#test/support/video'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -177,13 +181,57 @@ async function waitForRefresh() {
   await act(() => vi.advanceTimersByTimeAsync(RELAY_PLAYBACK_REFRESH_MS))
 }
 
+const REPORT_PATH =
+  '/api/rpc/lumavault.cinema.v1.CinemaSourcesService/ReportPlayNowPlayback'
+
+// Viewing reports go out on their own keepalive fetch, so the test answers fetch directly.
+function stubReportFetch({ fail = false } = {}) {
+  const sent: ReportPlayNowPlaybackRequest[] = []
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.body
+    sent.push(
+      fromJsonString(
+        ReportPlayNowPlaybackRequestSchema,
+        typeof body === 'string'
+          ? body
+          : new TextDecoder().decode(body as Uint8Array),
+      ),
+    )
+    if (fail) {
+      throw new TypeError('network down')
+    }
+    return new Response('{}', {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  })
+  vi.stubGlobal('fetch', fetch)
+  return { fetch, sent }
+}
+
+async function advance(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms))
+}
+
 beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: [
+      'setTimeout',
+      'clearTimeout',
+      'setInterval',
+      'clearInterval',
+      'Date',
+      'performance',
+    ],
+  })
   stubMediaPlayback()
+  stubReportFetch()
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -315,5 +363,109 @@ describe('Play now', () => {
       expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.ASAP)
+  })
+})
+
+describe('Play now viewing reports', () => {
+  it('sends the first frame time at once and buffering spells in a batch', async () => {
+    const { fetch, sent } = stubReportFetch()
+    renderPlayNow('/discover/watch/movie/693134', {
+      state: 'ready',
+      url: RELAY_URL,
+    })
+
+    const video = await findVideo()
+    loadVideo(video)
+    await advance(1_500)
+    fireEvent.loadedData(video)
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(String(fetch.mock.calls[0]![0])).toContain(REPORT_PATH)
+    expect(fetch.mock.calls[0]![1]?.keepalive).toBe(true)
+    expect(sent[0]!.target?.target).toEqual({
+      case: 'tmdbMovieId',
+      value: MOVIE.tmdbId,
+    })
+    expect(sent[0]!.firstFrameMs).toBeGreaterThanOrEqual(1_500)
+    expect(sent[0]!.buffering).toEqual([])
+
+    setPlaying(video, true)
+    fireEvent.playing(video)
+    // A stall too short to notice is not a spell.
+    playTo(video, 60)
+    fireEvent.waiting(video)
+    await advance(50)
+    fireEvent.playing(video)
+    // A wait after the viewer jumps ahead.
+    fireEvent.seeking(video)
+    playTo(video, 300)
+    fireEvent.waiting(video)
+    await advance(2_000)
+    fireEvent.playing(video)
+    // A wait during plain playback.
+    playTo(video, 420)
+    fireEvent.waiting(video)
+    await advance(800)
+    fireEvent.playing(video)
+    expect(sent).toHaveLength(1)
+
+    await advance(PLAY_NOW_REPORT_DELAY_MS)
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]!.firstFrameMs).toBeUndefined()
+    const spells = sent[1]!.buffering
+    expect(spells).toHaveLength(2)
+    expect(spells[0]).toMatchObject({ positionSeconds: 300, afterSeek: true })
+    expect(spells[0]!.durationMs).toBeGreaterThanOrEqual(2_000)
+    expect(spells[1]).toMatchObject({ positionSeconds: 420, afterSeek: false })
+    expect(spells[1]!.durationMs).toBeGreaterThanOrEqual(800)
+  })
+
+  it('sends a wait the viewer leaves during, with its length so far', async () => {
+    const { sent } = stubReportFetch()
+    const { router } = renderPlayNow('/discover/watch/movie/693134', {
+      state: 'ready',
+      url: RELAY_URL,
+    })
+
+    const video = await findVideo()
+    loadVideo(video)
+    fireEvent.loadedData(video)
+    setPlaying(video, true)
+    fireEvent.playing(video)
+    playTo(video, 90)
+    fireEvent.waiting(video)
+    await advance(4_000)
+    await router.navigate({ to: '/' })
+
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]!.buffering).toHaveLength(1)
+    expect(sent[1]!.buffering[0]).toMatchObject({ positionSeconds: 90 })
+    expect(sent[1]!.buffering[0]!.durationMs).toBeGreaterThanOrEqual(4_000)
+  })
+
+  it('keeps playing when the report call fails', async () => {
+    const { fetch } = stubReportFetch({ fail: true })
+    const { reports, router } = renderPlayNow('/discover/watch/movie/693134', {
+      state: 'ready',
+      url: RELAY_URL,
+    })
+
+    const video = await findVideo()
+    loadVideo(video)
+    fireEvent.loadedData(video)
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    setPlaying(video, true)
+    fireEvent.playing(video)
+    playTo(video, 30)
+    fireEvent.waiting(video)
+    await advance(1_000)
+    fireEvent.playing(video)
+    playTo(video, 45)
+
+    expect(document.querySelector('main video')).toBe(video)
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    await router.navigate({ to: '/' })
+    await waitFor(() => expect(reports).toHaveLength(1))
+    expect(reports[0]!.positionMs).toBe(45_000n)
   })
 })

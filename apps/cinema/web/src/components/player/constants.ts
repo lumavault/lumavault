@@ -63,5 +63,11 @@ export const MAX_TITLE_AUDIO_CHOICES = 200
 // Audio language used when neither the viewer's pick nor the original language is available.
 export const DEFAULT_AUDIO_FALLBACK_LANGUAGE = 'en'
 
+// Play now viewing reports: a stall shorter than this is not noticed, so it is not a buffering spell.
+export const MIN_BUFFERING_SPELL_MS = 250
+// Queued buffering spells are sent once this many pile up, or this long after the oldest one.
+export const PLAY_NOW_REPORT_BATCH_SIZE = 5
+export const PLAY_NOW_REPORT_DELAY_MS = 30_000
+
 // Subtitle language turned on when the audio is not English and the viewer never picked one.
 export const FOREIGN_AUDIO_SUBTITLE_LANGUAGE = 'en'
