@@ -1,4 +1,8 @@
-import type { Eviction } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  EvictionFactorKind,
+  type Eviction,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { Badge } from '@lumavault/ui/components/ui/badge'
 import {
   Card,
   CardContent,
@@ -18,6 +22,32 @@ import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatDateTime } from '#/lib/format'
 import { ArchiveIcon } from 'lucide-react'
 
+const MAX_REASONS = 3
+
+// Bonuses whose absence explains a low keep score, in the order they are shown.
+const MISSING_BONUS_REASONS: [EvictionFactorKind, string][] = [
+  [EvictionFactorKind.PLAYS, 'Not played recently'],
+  [EvictionFactorKind.REQUESTS, 'No requests'],
+  [EvictionFactorKind.PARTLY_WATCHED, 'Nobody partway through'],
+  [EvictionFactorKind.RECENTLY_ADDED, 'Not added recently'],
+]
+
+// A factor left out of the breakdown counts as zero, so this works whether or not zero
+// factors are stored.
+function evictionReasons(eviction: Eviction): string[] {
+  if (eviction.keepScore === undefined) return []
+  const valueOf = (kind: EvictionFactorKind) =>
+    eviction.factors.find((f) => f.kind === kind)?.value ?? 0
+  const reasons: string[] = []
+  if (valueOf(EvictionFactorKind.FAIR_SHARE) < 0) {
+    reasons.push('Requester over fair share')
+  }
+  for (const [kind, reason] of MISSING_BONUS_REASONS) {
+    if (valueOf(kind) <= 0) reasons.push(reason)
+  }
+  return reasons.slice(0, MAX_REASONS)
+}
+
 const COLUMNS: DataTableColumnDef<Eviction>[] = [
   {
     accessorKey: 'displayTitle',
@@ -34,6 +64,21 @@ const COLUMNS: DataTableColumnDef<Eviction>[] = [
     ),
     meta: { label: 'Size', cellClassName: 'tabular-nums' },
     cell: ({ row }) => formatBytes(row.original.sizeBytes),
+  },
+  {
+    id: 'reasons',
+    enableSorting: false,
+    header: () => 'Why',
+    meta: { label: 'Why' },
+    cell: ({ row }) => (
+      <div className="flex flex-wrap gap-1">
+        {evictionReasons(row.original).map((reason) => (
+          <Badge key={reason} variant="outline">
+            {reason}
+          </Badge>
+        ))}
+      </div>
+    ),
   },
   {
     id: 'lastActivity',
