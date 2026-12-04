@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, gt, isNotNull, sql } from 'drizzle-orm'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import { and, asc, desc, eq, exists, gt, isNotNull, sql } from 'drizzle-orm'
 
 import { isActiveJob } from './get-download-job.js'
 import type {
@@ -63,8 +66,9 @@ export async function raiseDownloadJobToAsap(
 
 /**
  * Claims the next queued job that has candidates: Play now jobs first, then the highest
- * priority, then the oldest. Marks it downloading under a new lease token. Returns null when none is waiting. Concurrent claims skip each
- * other's rows, so two downloaders never get the same job.
+ * priority, then the oldest. Jobs with no requests, which are upgrades, wait behind every job
+ * a viewer asked for. Marks it downloading under a new lease token. Returns null when none is
+ * waiting. Concurrent claims skip each other's rows, so two downloaders never get the same job.
  */
 export async function claimNextDownloadJob(
   db: DbOrTx,
@@ -84,7 +88,20 @@ export async function claimNextDownloadJob(
           options.asapOnly ? eq(t.mode, 'asap') : undefined,
         ),
       )
-      .orderBy(desc(t.mode), asc(t.priority), asc(t.createdAt), asc(t.id))
+      .orderBy(
+        desc(
+          exists(
+            tx
+              .select({ one: sql`1` })
+              .from(cinemaRequests)
+              .where(eq(cinemaRequests.jobId, t.id)),
+          ),
+        ),
+        desc(t.mode),
+        asc(t.priority),
+        asc(t.createdAt),
+        asc(t.id),
+      )
       .limit(1)
       .for('update', { skipLocked: true })
     if (!next) {

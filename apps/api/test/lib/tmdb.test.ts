@@ -307,6 +307,7 @@ describe('createTmdbClient details', () => {
         runtime: 136,
         poster_path: '/f89U3ADr1oiB1s9GkdPOEpXUk5H.jpg',
         backdrop_path: '/icmmSD4vTTDKOq2vvdulafOGw93.jpg',
+        original_language: 'en',
       })
     }
 
@@ -319,6 +320,7 @@ describe('createTmdbClient details', () => {
       runtimeMinutes: 136,
       posterPath: '/f89U3ADr1oiB1s9GkdPOEpXUk5H.jpg',
       backdropPath: '/icmmSD4vTTDKOq2vvdulafOGw93.jpg',
+      originalLanguage: 'en',
     })
   })
 
@@ -332,6 +334,7 @@ describe('createTmdbClient details', () => {
         runtime: 0,
         poster_path: 'https://image.tmdb.org/t/p/original/bad.jpg',
         backdrop_path: '//evil.example/bad.jpg',
+        original_language: 'xx',
       })
     }
 
@@ -344,6 +347,7 @@ describe('createTmdbClient details', () => {
       runtimeMinutes: null,
       posterPath: null,
       backdropPath: null,
+      originalLanguage: null,
     })
   })
 
@@ -357,6 +361,7 @@ describe('createTmdbClient details', () => {
         first_air_date: '2008-01-20',
         poster_path: '/ggFHVNu6YYI5L9pCfOacjizRGt.jpg',
         backdrop_path: '/tsRyrv3Mu51R6P6w5Q2jQ6Y5e6C.jpg',
+        original_language: 'en',
         seasons: [
           {
             season_number: 0,
@@ -382,6 +387,7 @@ describe('createTmdbClient details', () => {
       firstAirYear: 2008,
       posterPath: '/ggFHVNu6YYI5L9pCfOacjizRGt.jpg',
       backdropPath: '/tsRyrv3Mu51R6P6w5Q2jQ6Y5e6C.jpg',
+      originalLanguage: 'en',
       seasons: [
         {
           seasonNumber: 0,

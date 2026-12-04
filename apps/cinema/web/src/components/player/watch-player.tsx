@@ -58,6 +58,14 @@ function toPlayerSource(source: PlaybackSource): PlayerSource {
   }
 }
 
+// Key an audio switch is remembered under: the movie, or the whole series for episodes.
+function titleKeyOf(playback: GetPlaybackResponse): string {
+  if (playback.movie) {
+    return `movie:${playback.movie.id}`
+  }
+  return playback.series ? `series:${playback.series.id}` : ''
+}
+
 function NoSourceMessage() {
   return <PlayerMessage title="This title isn't available to play yet." />
 }
@@ -118,6 +126,8 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
       initialSources={sources.map(toPlayerSource)}
       initialSubtitles={playback.data.subtitles}
       initialAudioTracks={audioTracks}
+      originalLanguage={playback.data.originalLanguage}
+      titleKey={titleKeyOf(playback.data)}
       resumePositionMs={playback.data.resumePositionMs}
       onReportProgress={(report: ProgressReport) =>
         reportProgress({ target: { target }, ...report })

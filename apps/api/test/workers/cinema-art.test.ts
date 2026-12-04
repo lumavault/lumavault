@@ -934,6 +934,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       runtimeMinutes: 166,
       posterPath: '/dune-poster-v1.jpg',
       backdropPath: '/dune-backdrop.jpg',
+      originalLanguage: null,
     })
     await attachPlayableFile({ movieId: movie.id })
 
@@ -944,6 +945,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       firstAirYear: 2022,
       posterPath: '/andor-poster.png',
       backdropPath: '/andor-backdrop.webp',
+      originalLanguage: null,
     })
     const episode = await upsertEpisode(database.db, {
       seriesId: series.id,
@@ -1120,6 +1122,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       runtimeMinutes: 166,
       posterPath: '/dune-poster-v2.png',
       backdropPath: '/dune-backdrop.jpg',
+      originalLanguage: null,
     })
     await upsertSeries(database.db, {
       tmdbId: 83867,
@@ -1128,6 +1131,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       firstAirYear: 2022,
       posterPath: '/andor-poster-v2.jpg',
       backdropPath: null,
+      originalLanguage: null,
     })
     await upsertEpisode(database.db, {
       seriesId: series.id,

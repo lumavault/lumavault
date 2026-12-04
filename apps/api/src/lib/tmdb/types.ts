@@ -42,6 +42,8 @@ export interface TmdbMovieDetails {
   runtimeMinutes: number | null
   posterPath: string | null
   backdropPath: string | null
+  /** ISO 639-1 code, or null when TMDB has none. */
+  originalLanguage: string | null
 }
 
 export interface TmdbSeasonSummary {
@@ -59,6 +61,8 @@ export interface TmdbSeriesDetails {
   firstAirYear: number | null
   posterPath: string | null
   backdropPath: string | null
+  /** ISO 639-1 code, or null when TMDB has none. */
+  originalLanguage: string | null
   seasons: TmdbSeasonSummary[]
 }
 

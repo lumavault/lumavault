@@ -253,6 +253,7 @@ beforeAll(async () => {
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
       }
     },
     async getSeries(id: number) {
@@ -263,6 +264,7 @@ beforeAll(async () => {
         firstAirYear: 2008,
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
         seasons: [],
       }
     },

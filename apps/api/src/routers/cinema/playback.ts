@@ -18,6 +18,7 @@ import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progres
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { ApiModule } from '#/server/modules.js'
+import { getOriginalLanguage } from '#/services/cinema-library/index.js'
 
 import { HLS_MIN_RENDITION_TRACKS } from './constants.js'
 import {
@@ -103,10 +104,11 @@ export const module: ApiModule = {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = playableRefFromWire(req.target)
 
-      const [lookup, progress, playing] = await Promise.all([
+      const [lookup, progress, playing, originalLanguage] = await Promise.all([
         getOriginalMediaFileByTarget(ctx.db, target),
         getWatchProgress(ctx.db, viewer.userId, target),
         getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
+        getOriginalLanguage(ctx, target),
       ])
       if (lookup.status === 'missing_target') {
         throw targetNotFoundError(target)
@@ -153,6 +155,7 @@ export const module: ApiModule = {
         resumePositionMs: resumePositionFromProgress(progress),
         durationMs: progress?.durationMs ?? 0n,
         audioTracks: audioTracks.map(audioTrackToWire),
+        originalLanguage: originalLanguage ?? '',
         ...playing,
       }
     })
