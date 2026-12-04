@@ -14,3 +14,7 @@ export const RACE_CANDIDATE_COUNT = 3
 // The relay keeps a finished Play now file this long, so links keep working mid-film after the
 // download finishes. It matches the relay link lifetime.
 export const RELAY_KEEP_AFTER_FINISH_MS = 6 * 60 * 60 * 1000
+
+// Play now viewing events (first frame and buffering spells) one viewer may store per job, so a
+// bad client cannot flood the log. Reports past it store nothing.
+export const MAX_PLAYBACK_EVENTS_PER_VIEWER = 200
