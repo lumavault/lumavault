@@ -121,12 +121,18 @@ describe('API key sign-in', () => {
   })
 
   it('marks session callers as sessions', async () => {
-    const { viewer } = await requestContext(rpcValues(superAdmin.headers), ctx)
+    const { viewer } = await requestContext(
+      rpcValues(superAdmin.headers),
+      ctx,
+    )
     expect(viewer?.authMethod).toBe('session')
   })
 
   it('accepts a key that has not expired yet', async () => {
-    const { key } = await storeKey(superAdmin.id, new Date(Date.now() + 60_000))
+    const { key } = await storeKey(
+      superAdmin.id,
+      new Date(Date.now() + 60_000),
+    )
     await expect(listHouseholds(withKey(key))).resolves.toBeDefined()
   })
 

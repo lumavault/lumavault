@@ -13,11 +13,11 @@ import {
   HLS_MIME_TYPE,
   HLS_SIGNATURE_PARAM,
 } from '#/routers/cinema/constants.js'
-import { parseFmp4Layout } from '#/routers/cinema/hls-bmff.js'
 import {
   createHlsUrlSigner,
   mountCinemaHlsRoutes,
 } from '#/routers/cinema/hls.js'
+import { parseFmp4Layout } from '#/routers/cinema/hls-bmff.js'
 import { CINEMA_HLS_PATH } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
@@ -104,10 +104,7 @@ function buildSyntheticFmp4(
   initLength: number
   fragments: Array<{ offset: number; length: number; durationSeconds: number }>
 } {
-  const ftyp = makeBox(
-    'ftyp',
-    Buffer.from('iso6\x00\x00\x02\x00iso6mp41', 'latin1'),
-  )
+  const ftyp = makeBox('ftyp', Buffer.from('iso6\x00\x00\x02\x00iso6mp41', 'latin1'))
   const mdia = makeBox('mdia', makeMdhd(timescale))
   const trak = makeBox('trak', mdia)
   const moov = makeBox('moov', trak)
@@ -272,9 +269,7 @@ describe('Cinema HLS playlists', () => {
     const masterSigned = signMaster(mediaFile!.id)
     const masterUrl = new URL(masterSigned.url)
 
-    const masterRes = await app.request(
-      `${masterUrl.pathname}${masterUrl.search}`,
-    )
+    const masterRes = await app.request(`${masterUrl.pathname}${masterUrl.search}`)
     expect(masterRes.status).toBe(200)
     expect(masterRes.headers.get('content-type')).toBe(HLS_MIME_TYPE)
     expect(masterRes.headers.get('cache-control')).toBe('no-store')
@@ -289,9 +284,7 @@ describe('Cinema HLS playlists', () => {
       'NAME="English Main (2)",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES',
     )
     expect(masterBody).not.toContain('Spanish No Rendition')
-    expect(masterBody).toContain(
-      '#EXT-X-STREAM-INF:BANDWIDTH=5000000,AUDIO="audio"',
-    )
+    expect(masterBody).toContain('#EXT-X-STREAM-INF:BANDWIDTH=5000000,AUDIO="audio"')
 
     // Extract and fetch the signed video playlist URL from the master playlist.
     const videoLine = masterBody
@@ -318,9 +311,7 @@ describe('Cinema HLS playlists', () => {
     expect(videoBody).toContain('#EXT-X-ENDLIST')
 
     // Verify the Gateway stream URL inside the video playlist points at hlsVideoObjectId and serves the exact init byte range.
-    const mapMatch = videoBody.match(
-      /#EXT-X-MAP:URI="([^"]+)",BYTERANGE="(\d+)@(\d+)"/,
-    )
+    const mapMatch = videoBody.match(/#EXT-X-MAP:URI="([^"]+)",BYTERANGE="(\d+)@(\d+)"/)
     expect(mapMatch).toBeTruthy()
     const [, gatewayStreamUrl, initLen, initOffset] = mapMatch!
     expect(gatewayStreamUrl).toContain(hlsVideoObjId)
@@ -337,9 +328,7 @@ describe('Cinema HLS playlists', () => {
 
     // Extract and fetch the French audio rendition playlist.
     const frMatch = masterBody.match(
-      new RegExp(
-        `URI="([^"]*/${mediaFile!.id}/audio/${frTrack!.id}\\.m3u8[^"]*)"`,
-      ),
+      new RegExp(`URI="([^"]*/${mediaFile!.id}/audio/${frTrack!.id}\\.m3u8[^"]*)"`),
     )
     expect(frMatch).toBeTruthy()
     const frUrl = new URL(frMatch![1]!)
@@ -368,20 +357,14 @@ describe('Cinema HLS playlists', () => {
     const sig = signed.searchParams.get(HLS_SIGNATURE_PARAM)!
 
     // Missing exp or sig -> 401
-    expect((await isolatedApp.request(`${signed.pathname}`)).status).toBe(401)
     expect(
-      (
-        await isolatedApp.request(
-          `${signed.pathname}?${HLS_EXPIRES_PARAM}=${exp}`,
-        )
-      ).status,
+      (await isolatedApp.request(`${signed.pathname}`)).status,
     ).toBe(401)
     expect(
-      (
-        await isolatedApp.request(
-          `${signed.pathname}?${HLS_SIGNATURE_PARAM}=${sig}`,
-        )
-      ).status,
+      (await isolatedApp.request(`${signed.pathname}?${HLS_EXPIRES_PARAM}=${exp}`)).status,
+    ).toBe(401)
+    expect(
+      (await isolatedApp.request(`${signed.pathname}?${HLS_SIGNATURE_PARAM}=${sig}`)).status,
     ).toBe(401)
 
     // Non-numeric exp -> 403
@@ -470,8 +453,7 @@ describe('Cinema HLS playlists', () => {
     // Media file without hlsVideoObjectId returns 404 on master.m3u8 and video.m3u8.
     const noHlsMaster = new URL(sign(mediaFile!.id).url)
     expect(
-      (await app.request(`${noHlsMaster.pathname}${noHlsMaster.search}`))
-        .status,
+      (await app.request(`${noHlsMaster.pathname}${noHlsMaster.search}`)).status,
     ).toBe(404)
 
     const exp = noHlsMaster.searchParams.get(HLS_EXPIRES_PARAM)!
@@ -571,33 +553,27 @@ describe('Cinema HLS playlists', () => {
         .find((line) => line.includes(`/${mediaFile!.id}/video.m3u8`))!,
     )
     const audioMatch = masterBody.match(
-      new RegExp(
-        `URI="([^"]*/${mediaFile!.id}/audio/${track!.id}\\.m3u8[^"]*)"`,
-      ),
+      new RegExp(`URI="([^"]*/${mediaFile!.id}/audio/${track!.id}\\.m3u8[^"]*)"`),
     )
     const audioUrl = new URL(audioMatch![1]!)
 
     expect(
-      (await cachedApp.request(`${videoUrl.pathname}${videoUrl.search}`))
-        .status,
+      (await cachedApp.request(`${videoUrl.pathname}${videoUrl.search}`)).status,
     ).toBe(200)
     const videoReadsAfterFirst = readsByObject.get(hlsVideoObjId) ?? 0
     expect(videoReadsAfterFirst).toBeGreaterThan(0)
     expect(
-      (await cachedApp.request(`${videoUrl.pathname}${videoUrl.search}`))
-        .status,
+      (await cachedApp.request(`${videoUrl.pathname}${videoUrl.search}`)).status,
     ).toBe(200)
     expect(readsByObject.get(hlsVideoObjId)).toBe(videoReadsAfterFirst)
 
     expect(
-      (await cachedApp.request(`${audioUrl.pathname}${audioUrl.search}`))
-        .status,
+      (await cachedApp.request(`${audioUrl.pathname}${audioUrl.search}`)).status,
     ).toBe(200)
     const audioReadsAfterFirst = readsByObject.get(audioObjId) ?? 0
     expect(audioReadsAfterFirst).toBeGreaterThan(0)
     expect(
-      (await cachedApp.request(`${audioUrl.pathname}${audioUrl.search}`))
-        .status,
+      (await cachedApp.request(`${audioUrl.pathname}${audioUrl.search}`)).status,
     ).toBe(200)
     expect(readsByObject.get(audioObjId)).toBe(audioReadsAfterFirst)
   })
@@ -620,6 +596,8 @@ describe('Cinema HLS playlists', () => {
     expect(layout.initRange).toEqual({ offset: 0, length: large.initLength })
     expect(layout.segments).toEqual(large.fragments)
     // Verify large mdat payloads were probed (16 bytes), never downloaded in full.
-    expect(rangeCalls.every((call) => call.length <= 1024)).toBe(true)
+    expect(
+      rangeCalls.every((call) => call.length <= 1024),
+    ).toBe(true)
   })
 })

@@ -304,7 +304,10 @@ export const cinemaAudioTracks = cinemaSchema.table(
       .defaultNow(),
   },
   (t) => [
-    check('audio_tracks_stream_index_nonnegative', sql`${t.streamIndex} >= 0`),
+    check(
+      'audio_tracks_stream_index_nonnegative',
+      sql`${t.streamIndex} >= 0`,
+    ),
     check('audio_tracks_channels_positive', sql`${t.channels} > 0`),
     uniqueIndex('audio_tracks_media_file_stream_index_unique').on(
       t.mediaFileId,

@@ -1,7 +1,7 @@
 import type { DbOrTx } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
 import { iamApiKeys } from '#/db/schemas/iam.js'
-import { desc, eq, getTableColumns } from 'drizzle-orm'
+import { getTableColumns, desc, eq } from 'drizzle-orm'
 
 import type { ApiKeyListing, ApiKeyWithOwner } from './types.js'
 

@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { createApiKey } from '#/data/iam/api-key/create-api-key.js'
 import { getApiKeyByHash, getApiKeys } from '#/data/iam/api-key/get-api-key.js'
 import type { NewApiKey } from '#/data/iam/api-key/types.js'
@@ -11,6 +10,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
