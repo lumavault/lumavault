@@ -148,8 +148,8 @@ func newDemandMedia(name string, data []byte, readyUntil int64) *demandMedia {
 	return &demandMedia{name: name, data: data, readyUntil: readyUntil, background: true}
 }
 
-func (m *demandMedia) Name() string { return m.name }
-func (m *demandMedia) Size() int64  { return int64(len(m.data)) }
+func (m *demandMedia) Name() string  { return m.name }
+func (m *demandMedia) Size() int64   { return int64(len(m.data)) }
 func (m *demandMedia) Starved() bool { return false }
 func (m *demandMedia) Close() error  { return nil }
 
@@ -223,7 +223,7 @@ func TestMKVWithAC3ServesIndexedHLSAndFarAheadSegments(t *testing.T) {
 	}
 
 	tok := validToken(t, clock, testJob)
-	plRec := get(t, r, "/v1/jobs/"+testJob+"/index.m3u8?token="+tok, nil)
+	plRec := get(t, r, "/v1/jobs/"+testJob+"/video.m3u8?token="+tok, nil)
 	if plRec.Code != http.StatusOK {
 		t.Fatalf("playlist status = %d: %s", plRec.Code, plRec.Body.String())
 	}
@@ -309,7 +309,7 @@ func TestMP4WithAC3MoovAtEndServesHLS(t *testing.T) {
 		t.Fatalf("WaitServable = (%v, %v), want FormatHLS", format, err)
 	}
 	tok := validToken(t, clock, testJob)
-	pl := get(t, r, "/v1/jobs/"+testJob+"/index.m3u8?token="+tok, nil).Body.String()
+	pl := get(t, r, "/v1/jobs/"+testJob+"/video.m3u8?token="+tok, nil).Body.String()
 	if !strings.Contains(pl, "#EXT-X-PLAYLIST-TYPE:VOD") || !strings.Contains(pl, "seg-1.m4s?token="+tok) {
 		t.Fatalf("unexpected MP4 HLS playlist:\n%s", pl)
 	}
@@ -341,7 +341,7 @@ func TestUnindexedMKVServesGrowingEventPlaylist(t *testing.T) {
 	m.mu.Lock()
 	m.readyUntil = int64(len(mkv)) / 4
 	m.mu.Unlock()
-	plEarly := get(t, r, "/v1/jobs/"+testJob+"/index.m3u8?token="+tok, nil).Body.String()
+	plEarly := get(t, r, "/v1/jobs/"+testJob+"/video.m3u8?token="+tok, nil).Body.String()
 	if !strings.Contains(plEarly, "#EXT-X-PLAYLIST-TYPE:EVENT") {
 		t.Fatalf("early playlist is not EVENT:\n%s", plEarly)
 	}
@@ -354,7 +354,7 @@ func TestUnindexedMKVServesGrowingEventPlaylist(t *testing.T) {
 	m.mu.Lock()
 	m.readyUntil = int64(len(mkv)) * 3 / 4
 	m.mu.Unlock()
-	plMid := get(t, r, "/v1/jobs/"+testJob+"/index.m3u8?token="+tok, nil).Body.String()
+	plMid := get(t, r, "/v1/jobs/"+testJob+"/video.m3u8?token="+tok, nil).Body.String()
 	midCount := strings.Count(plMid, "#EXTINF:")
 	if midCount <= earlyCount {
 		t.Fatalf("playlist did not grow: early %d segments, mid %d segments\n%s", earlyCount, midCount, plMid)
@@ -367,7 +367,7 @@ func TestUnindexedMKVServesGrowingEventPlaylist(t *testing.T) {
 	m.mu.Lock()
 	m.readyUntil = int64(len(mkv))
 	m.mu.Unlock()
-	plDone := get(t, r, "/v1/jobs/"+testJob+"/index.m3u8?token="+tok, nil).Body.String()
+	plDone := get(t, r, "/v1/jobs/"+testJob+"/video.m3u8?token="+tok, nil).Body.String()
 	if !strings.Contains(plDone, "#EXT-X-ENDLIST") {
 		t.Fatalf("completed playlist missing ENDLIST:\n%s", plDone)
 	}
