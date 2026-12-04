@@ -11,6 +11,7 @@ import {
   useRequestable,
   type Requestable,
 } from '#/components/sources/use-requestable'
+import { NotAvailableLabel } from '#/components/title/not-available'
 
 const STATUS_TEXT: Record<Requestable, string> = {
   checking: 'Checking if this can be requested…',
@@ -37,17 +38,27 @@ function RequestStatus({ requestable }: { requestable: Requestable }) {
 
 // Play now, Wait for quality, and When ready buttons and status for a movie. Ready reloads the
 // searches and library pages, so the movie opens as a library title.
-export function MovieRequest({ tmdbId }: { tmdbId: number }) {
+export function MovieRequest({
+  tmdbId,
+  showNotAvailable = false,
+}: {
+  tmdbId: number
+  showNotAvailable?: boolean
+}) {
   const requestable = useRequestable('movie', tmdbId)
   const target = movieTarget(tmdbId)
   const statuses = useRequestStatuses([target])
   const status = statuses.statusOf(target)
+  const active = status === Status.REQUESTED || status === Status.PREPARING
   const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
   useRefreshWhenReady(statuses.anyReady)
 
   return (
     <>
+      {showNotAvailable && !active ? (
+        <NotAvailableLabel className="basis-full" />
+      ) : null}
       <RequestControl
         status={status}
         progress={statuses.progressOf(target)}

@@ -1,6 +1,5 @@
 import type { Movie } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { MovieRequest } from '#/components/sources/movie-request'
-import { NotAvailableLabel } from '#/components/title/not-available'
 import { ProgressBar } from '#/components/title/progress-bar'
 import {
   DownloadButton,
@@ -32,10 +31,7 @@ export function MovieDetails({ movie }: { movie: Movie }) {
               {resume ? 'Resume' : 'Play'}
             </PlayButton>
           ) : (
-            <>
-              <NotAvailableLabel className="basis-full" />
-              <MovieRequest tmdbId={movie.tmdbId} />
-            </>
+            <MovieRequest tmdbId={movie.tmdbId} showNotAvailable />
           )}
           <WatchedButton
             playable={playable}

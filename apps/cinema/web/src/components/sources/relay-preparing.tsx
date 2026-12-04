@@ -11,6 +11,7 @@ import { Button } from '@lumavault/ui/components/ui/button'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
+import { cn } from '@lumavault/ui/lib/utils'
 import { useQuery } from '@lumavault/ui/rpc'
 import {
   PlayerBackButton,
@@ -18,10 +19,13 @@ import {
 } from '#/components/player/player-message'
 import {
   isActiveStep,
+  loadingSteps,
+  overallProgress,
   stepLabel,
   useCancelMyRequest,
 } from '#/components/sources/my-requests'
 import { MODE_TEXT } from '#/components/sources/request-progress'
+import { CheckIcon, CircleIcon, LoaderCircleIcon } from 'lucide-react'
 
 // The viewer's own active request for this title, which Cancel withdraws. Undefined when
 // someone else asked for it, so there is nothing of theirs to take back.
@@ -82,7 +86,7 @@ interface PreparingScreenProps {
   requestId?: string
 }
 
-// Shown while a Play now or Wait for quality title is on its way, with the step it is at.
+// Shown while a Play now or Wait for quality title is on its way, with overall progress and steps.
 export function PreparingScreen({
   step,
   percent,
@@ -90,28 +94,76 @@ export function PreparingScreen({
   requestId,
 }: PreparingScreenProps) {
   const downloading = step === ViewerStep.DOWNLOADING && percent !== undefined
+  const steps = loadingSteps(step)
   return (
-    <main className="relative flex min-h-svh flex-col items-center justify-center gap-4 bg-black">
+    <main className="relative flex min-h-svh flex-col items-center justify-center gap-5 bg-black px-6">
       <PlayerBackButton className="absolute top-4 left-4" />
       <Spinner aria-hidden className="size-10 text-white" />
-      <p role="status" className="text-base text-white/90">
-        {/* Play now says Preparing where the Requests page says Requested. */}
-        {step === ViewerStep.UNSPECIFIED
-          ? 'Preparing'
-          : stepLabel(step, percent)}
-      </p>
-      {mode ? (
-        <p data-testid="relay-mode" className="text-sm text-white/70">
-          {MODE_TEXT[mode]}
+      <div className="flex w-full max-w-xs flex-col items-center gap-2">
+        <p role="status" className="text-base font-medium text-white/95">
+          {/* Play now says Preparing where the Requests page says Requested. */}
+          {step === ViewerStep.UNSPECIFIED ? 'Preparing' : stepLabel(step)}
         </p>
-      ) : null}
-      {downloading ? (
+        {mode ? (
+          <p data-testid="relay-mode" className="text-sm text-white/65">
+            {MODE_TEXT[mode]}
+          </p>
+        ) : null}
         <Progress
-          value={percent}
-          aria-label="Downloaded"
-          className="w-56 [&_[data-slot=progress-indicator]]:bg-white [&_[data-slot=progress-track]]:bg-white/20"
+          value={overallProgress(step, percent)}
+          aria-label="Overall progress"
+          className="mt-1 w-full [&_[data-slot=progress-indicator]]:bg-white [&_[data-slot=progress-track]]:bg-white/20"
         />
-      ) : null}
+      </div>
+      <ol
+        aria-label="Loading steps"
+        className="flex w-full max-w-xs flex-col gap-2.5 text-sm"
+      >
+        {steps.map((item) => (
+          <li
+            key={item.id}
+            data-step-id={item.id}
+            data-step-state={item.state}
+            aria-current={item.state === 'current' ? 'step' : undefined}
+            className="flex flex-col gap-1.5"
+          >
+            <div className="flex items-center gap-2.5">
+              {item.state === 'done' ? (
+                <CheckIcon
+                  aria-hidden
+                  className="size-4 shrink-0 text-white/75"
+                />
+              ) : item.state === 'current' ? (
+                <LoaderCircleIcon
+                  aria-hidden
+                  className="size-4 shrink-0 animate-spin text-white motion-reduce:animate-none"
+                />
+              ) : (
+                <CircleIcon
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-white/30"
+                />
+              )}
+              <span
+                className={cn(
+                  item.state === 'current' && 'font-medium text-white',
+                  item.state === 'done' && 'text-white/65',
+                  item.state === 'upcoming' && 'text-white/35',
+                )}
+              >
+                {item.label}
+              </span>
+            </div>
+            {item.id === 'downloading' && downloading ? (
+              <Progress
+                value={percent}
+                aria-label="Downloaded"
+                className="ml-6.5 w-[calc(100%-1.625rem)] [&_[data-slot=progress-indicator]]:bg-white/85 [&_[data-slot=progress-track]]:bg-white/15"
+              />
+            ) : null}
+          </li>
+        ))}
+      </ol>
       {requestId ? <CancelRequestButton requestId={requestId} /> : null}
     </main>
   )

@@ -27,11 +27,102 @@ const STEP_LABEL: Record<ViewerStep, string> = {
   [ViewerStep.TRYING_ANOTHER_COPY]: 'Trying another copy',
 }
 
-export function stepLabel(step: ViewerStep, percent?: number): string {
-  const label = STEP_LABEL[step]
-  return step === ViewerStep.DOWNLOADING && percent !== undefined
-    ? `${label} ${percent}%`
-    : label
+export function stepLabel(step: ViewerStep): string {
+  return STEP_LABEL[step]
+}
+
+export type LoadingStepState = 'done' | 'current' | 'upcoming'
+
+export interface LoadingStepItem {
+  id: 'finding' | 'connecting' | 'downloading' | 'ready'
+  label: string
+  state: LoadingStepState
+}
+
+const STAGE_INDEX: Record<ViewerStep, number> = {
+  [ViewerStep.UNSPECIFIED]: 0,
+  [ViewerStep.FINDING_A_COPY]: 0,
+  [ViewerStep.WAITING_IN_LINE]: 0,
+  [ViewerStep.CONNECTING]: 1,
+  [ViewerStep.TRYING_ANOTHER_COPY]: 1,
+  [ViewerStep.DOWNLOADING]: 2,
+  [ViewerStep.GETTING_READY_TO_PLAY]: 3,
+  [ViewerStep.FINISHING_UP]: 3,
+  [ViewerStep.READY]: 4,
+  [ViewerStep.UNAVAILABLE]: -1,
+}
+
+// Ordered stages for the loading checklist, with done/current/upcoming state for each.
+export function loadingSteps(step: ViewerStep): LoadingStepItem[] {
+  const activeIndex = STAGE_INDEX[step]
+  const definitions: Array<{
+    id: LoadingStepItem['id']
+    label: string
+  }> = [
+    {
+      id: 'finding',
+      label:
+        step === ViewerStep.WAITING_IN_LINE
+          ? STEP_LABEL[ViewerStep.WAITING_IN_LINE]
+          : STEP_LABEL[ViewerStep.FINDING_A_COPY],
+    },
+    {
+      id: 'connecting',
+      label:
+        step === ViewerStep.TRYING_ANOTHER_COPY
+          ? STEP_LABEL[ViewerStep.TRYING_ANOTHER_COPY]
+          : STEP_LABEL[ViewerStep.CONNECTING],
+    },
+    {
+      id: 'downloading',
+      label: STEP_LABEL[ViewerStep.DOWNLOADING],
+    },
+    {
+      id: 'ready',
+      label:
+        step === ViewerStep.FINISHING_UP
+          ? STEP_LABEL[ViewerStep.FINISHING_UP]
+          : STEP_LABEL[ViewerStep.GETTING_READY_TO_PLAY],
+    },
+  ]
+  return definitions.map((item, index) => ({
+    ...item,
+    state:
+      activeIndex < 0
+        ? 'upcoming'
+        : index < activeIndex
+          ? 'done'
+          : index === activeIndex
+            ? 'current'
+            : 'upcoming',
+  }))
+}
+
+// Coarse overall progress (0 to 100) across the loading stages, interpolating during Downloading.
+export function overallProgress(step: ViewerStep, percent?: number): number {
+  switch (step) {
+    case ViewerStep.UNSPECIFIED:
+      return 5
+    case ViewerStep.FINDING_A_COPY:
+      return 10
+    case ViewerStep.WAITING_IN_LINE:
+      return 15
+    case ViewerStep.CONNECTING:
+    case ViewerStep.TRYING_ANOTHER_COPY:
+      return 30
+    case ViewerStep.DOWNLOADING: {
+      const clamped = Math.min(100, Math.max(0, percent ?? 0))
+      return 35 + Math.round(clamped * 0.5)
+    }
+    case ViewerStep.GETTING_READY_TO_PLAY:
+      return 90
+    case ViewerStep.FINISHING_UP:
+      return 95
+    case ViewerStep.READY:
+      return 100
+    case ViewerStep.UNAVAILABLE:
+      return 0
+  }
 }
 
 export function isActiveStep(step: ViewerStep): boolean {
@@ -131,7 +222,7 @@ export function seriesCountLabel(group: SeriesRequestGroup): string {
 export function seriesStatusSummary(episodes: MyRequest[]): string {
   if (episodes.length === 1) {
     const only = episodes[0]!
-    return stepLabel(only.step, only.percent)
+    return stepLabel(only.step)
   }
   const active = episodes.filter((ep) => isActiveStep(ep.step)).length
   const ready = episodes.filter((ep) => ep.step === ViewerStep.READY).length

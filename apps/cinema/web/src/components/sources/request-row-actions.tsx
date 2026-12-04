@@ -37,7 +37,7 @@ export function StepText({
           className={cn('text-primary', compact ? 'size-3.5' : 'size-4')}
         />
       ) : null}
-      {stepLabel(step, request.percent)}
+      {stepLabel(step)}
     </span>
   )
 }

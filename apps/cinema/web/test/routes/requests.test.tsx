@@ -87,8 +87,7 @@ function renderRequests(initial: MyRequest[], initialPath = '/requests') {
   const rendered = renderCinema({
     initialPath,
     sourcesHandlers: {
-      listMyRequests: () =>
-        create(ListMyRequestsResponseSchema, { requests }),
+      listMyRequests: () => create(ListMyRequestsResponseSchema, { requests }),
       cancelMyRequest: (req) => {
         cancelled.push(req.requestId)
         requests = requests.filter((request) => request.id !== req.requestId)
@@ -119,7 +118,8 @@ describe('Requests page (/requests)', () => {
     renderRequests([DOWNLOADING])
 
     const row = await screen.findByRole('listitem', { name: 'Dune: Part Two' })
-    expect(within(row).getByText('Downloading 42%')).toBeInTheDocument()
+    expect(within(row).getByText('Downloading')).toBeInTheDocument()
+    expect(within(row).queryByText(/42%/)).toBeNull()
     expect(
       within(row).getByRole('progressbar', {
         name: 'Dune: Part Two downloaded',
@@ -164,7 +164,9 @@ describe('Requests page (/requests)', () => {
       ).not.toBeInTheDocument(),
     )
     expect(cancelled).toEqual(['r-dune'])
-    expect(screen.getByRole('listitem', { name: 'Arrival' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('listitem', { name: 'Arrival' }),
+    ).toBeInTheDocument()
   })
 
   it('shows a ready row that can be dismissed', async () => {
@@ -179,7 +181,9 @@ describe('Requests page (/requests)', () => {
       within(row).queryByRole('button', { name: /Cancel/ }),
     ).not.toBeInTheDocument()
 
-    fireEvent.click(within(row).getByRole('button', { name: 'Dismiss Arrival' }))
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Dismiss Arrival' }),
+    )
 
     await waitFor(() =>
       expect(
