@@ -13,17 +13,22 @@ import {
   RequestStatus,
   SourceTransport,
   VideoCodec,
+  ViewerStep,
   type DownloadJobSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
   type EvictionSchema,
   type LibraryStorageSchema,
+  type MyRequestSchema,
+  type QualityPresets,
+  type QualityPresetsSchema,
   type RequestTarget,
   type SourceCandidateSchema,
   type SourceSchema,
   type SourceTarget,
   type SourceTargetSchema,
   type StoredQuality,
+  type TitleRequestStatusSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
@@ -36,6 +41,8 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type { MediaFileQuality } from '#/data/cinema/media-file/types.js'
+import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
+import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type {
   cinemaRelayStreamFormat,
@@ -243,6 +250,99 @@ export function requestStatusToWire(
   }
 }
 
+// Viewers never see the downloader's own step names, only these.
+const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
+  connecting: ViewerStep.CONNECTING,
+  downloading: ViewerStep.DOWNLOADING,
+  preparing_playback: ViewerStep.GETTING_READY_TO_PLAY,
+  converting: ViewerStep.FINISHING_UP,
+  saving: ViewerStep.FINISHING_UP,
+}
+
+/**
+ * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
+ * Waiting in line. A downloading job shows the downloader's step, or Trying another copy after a
+ * failed copy until the next one moves bytes.
+ */
+export function viewerStepFor(job: DownloadJobRow): ViewerStep {
+  switch (job.status) {
+    case 'queued':
+      return job.candidates
+        ? ViewerStep.WAITING_IN_LINE
+        : ViewerStep.FINDING_A_COPY
+    case 'downloading': {
+      const step = job.downloaderStep
+      if (job.attempts > 0 && (step === null || step === 'connecting')) {
+        return ViewerStep.TRYING_ANOTHER_COPY
+      }
+      return step === null
+        ? ViewerStep.CONNECTING
+        : DOWNLOAD_STEP_TO_VIEWER[step]
+    }
+    case 'ready':
+      return ViewerStep.READY
+    case 'unavailable':
+    case 'cancelled':
+      return ViewerStep.UNAVAILABLE
+  }
+}
+
+/** Whole percent downloaded, only while the viewer sees Downloading and the total is known. */
+export function viewerPercentFor(job: DownloadJobRow): number | undefined {
+  if (
+    viewerStepFor(job) !== ViewerStep.DOWNLOADING ||
+    job.totalBytes === null ||
+    job.totalBytes <= 0n
+  ) {
+    return undefined
+  }
+  const percent = Number((job.downloadedBytes * 100n) / job.totalBytes)
+  return Math.min(100, Math.max(0, percent))
+}
+
+/**
+ * A title's status as a viewer sees it, from whether it is playable and the newest job the
+ * viewer asked for. The step is left unset when the title counts as not requested.
+ */
+export function titleRequestStatusToWire(
+  target: DownloadTarget,
+  inLibrary: boolean,
+  job: DownloadJobRow | undefined,
+): MessageInitShape<typeof TitleRequestStatusSchema> {
+  const status = requestStatusToWire(inLibrary, job?.status)
+  const requested = job && status !== RequestStatus.NOT_REQUESTED
+  return {
+    target: downloadTargetToWire(target),
+    status,
+    step: requested ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
+    percent: requested ? viewerPercentFor(job) : undefined,
+    mode: activeJobModeToWire(job),
+  }
+}
+
+// Episode display titles end in a season and episode tag, as episodeDisplayTitle writes them.
+const EPISODE_TAG = / S\d{2,}E\d{2,}$/
+
+/** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
+export function myRequestToWire({
+  request,
+  job,
+}: MyRequestItem): MessageInitShape<typeof MyRequestSchema> {
+  return {
+    id: request.id,
+    target: downloadTargetToWire(downloadJobTarget(job)),
+    displayTitle: job.displayTitle,
+    seriesTitle:
+      job.tmdbSeriesId === null
+        ? ''
+        : job.displayTitle.replace(EPISODE_TAG, ''),
+    mode: requestModeToWire(request.mode),
+    step: viewerStepFor(job),
+    percent: viewerPercentFor(job),
+    requestedAt: timestampFromDate(request.createdAt),
+  }
+}
+
 /** AlreadyExists error for a request whose title is already playable in the library. */
 export function titleInLibraryError(): ConnectError {
   return new ConnectError('title is already in the library', Code.AlreadyExists)
@@ -289,6 +389,15 @@ const DOWNLOAD_STEP_FROM_WIRE = new Map(
 
 export function requestModeToWire(mode: RequestModeValue): RequestMode {
   return MODE_TO_WIRE[mode]
+}
+
+/** The mode a viewer sees for a title: its job's mode while the job is queued or downloading. */
+export function activeJobModeToWire(
+  job: { status: DownloadJobStatusValue; mode: RequestModeValue } | undefined,
+): RequestMode {
+  return job && (job.status === 'queued' || job.status === 'downloading')
+    ? MODE_TO_WIRE[job.mode]
+    : RequestMode.UNSPECIFIED
 }
 
 export function requestPriorityToWire(
@@ -533,6 +642,54 @@ const QUALITY_PRESET_FROM_WIRE: Partial<
   [QualityPreset.QUALITY_PRESET_1080P]: '1080p',
   [QualityPreset.QUALITY_PRESET_720P]: '720p',
   [QualityPreset.QUALITY_PRESET_PLAY_NOW]: 'play_now',
+}
+
+const QUALITY_PRESET_TO_WIRE: Record<
+  NonNullable<MediaFileQuality['matchedPreset']>,
+  QualityPreset
+> = {
+  '4k_remux': QualityPreset.QUALITY_PRESET_4K_REMUX,
+  '4k': QualityPreset.QUALITY_PRESET_4K,
+  '1080p': QualityPreset.QUALITY_PRESET_1080P,
+  '720p': QualityPreset.QUALITY_PRESET_720P,
+  play_now: QualityPreset.QUALITY_PRESET_PLAY_NOW,
+}
+
+export function qualityPresetsToWire(
+  presets: QualitySettingsPresets,
+): MessageInitShape<typeof QualityPresetsSchema> {
+  return {
+    whenReady: QUALITY_PRESET_TO_WIRE[presets.whenReadyPreset],
+    waitForQuality: QUALITY_PRESET_TO_WIRE[presets.waitForQualityPreset],
+    upgrade: QUALITY_PRESET_TO_WIRE[presets.upgradePreset],
+  }
+}
+
+// Play now is fixed to its own mode, so no other mode may pick it.
+function modePresetSchema(field: string) {
+  return z.enum(['4k_remux', '4k', '1080p', '720p'], {
+    error: `presets.${field} must be a preset other than Play now`,
+  })
+}
+
+const qualityPresetsSchema = z.object({
+  whenReadyPreset: modePresetSchema('when_ready'),
+  waitForQualityPreset: modePresetSchema('wait_for_quality'),
+  upgradePreset: modePresetSchema('upgrade'),
+})
+
+/** The presets a Super-Admin sets; every mode needs one, and none may be Play now. */
+export function qualityPresetsFromWire(
+  presets: QualityPresets | undefined,
+): QualitySettingsPresets {
+  if (!presets) {
+    throw new ConnectError('presets is required', Code.InvalidArgument)
+  }
+  return parseInput(qualityPresetsSchema, {
+    whenReadyPreset: QUALITY_PRESET_FROM_WIRE[presets.whenReady],
+    waitForQualityPreset: QUALITY_PRESET_FROM_WIRE[presets.waitForQuality],
+    upgradePreset: QUALITY_PRESET_FROM_WIRE[presets.upgrade],
+  })
 }
 
 const VIDEO_CODEC_FROM_WIRE: Partial<

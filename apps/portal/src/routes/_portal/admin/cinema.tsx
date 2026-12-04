@@ -13,6 +13,7 @@ import {
 } from '#/components/admin/cinema/library-files-card'
 import { DownloadsCard } from '#/components/admin/cinema/sources/downloads-card'
 import { EvictionsCard } from '#/components/admin/cinema/sources/evictions-card'
+import { QualityCard } from '#/components/admin/cinema/sources/quality-card'
 import { SourcesCard } from '#/components/admin/cinema/sources/sources-card'
 import { StorageCard } from '#/components/admin/cinema/sources/storage-card'
 import { cinemaUploads } from '#/components/admin/cinema/upload-queue'
@@ -54,6 +55,11 @@ function AdminCinemaPage() {
 
   const storageQuery = useQuery(
     CinemaSourcesService.method.getLibraryStorage,
+    {},
+  )
+
+  const qualityQuery = useQuery(
+    CinemaSourcesService.method.getQualityPresets,
     {},
   )
 
@@ -125,6 +131,16 @@ function AdminCinemaPage() {
         nextPageToken={jobsQuery.data?.nextPageToken ?? ''}
         onPrevious={downloadsPagination.goPrevious}
         onNext={downloadsPagination.goNext}
+      />
+
+      <QualityCard
+        presets={qualityQuery.data?.presets}
+        isPending={qualityQuery.isPending}
+        errorMessage={
+          qualityQuery.error
+            ? rpcErrorMessage(qualityQuery.error, 'Could not load quality.')
+            : undefined
+        }
       />
 
       <StorageCard

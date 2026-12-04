@@ -71,6 +71,12 @@ service StorageService {
 
   // Runs one chunk garbage-collection pass on demand. Service-key only.
   rpc RunGarbageCollection(RunGarbageCollectionRequest) returns (RunGarbageCollectionResponse);
+
+  // Reports the size of the disk holding the data directory, its free space, the bytes
+  // LumaVault keeps there, and the free space the Gateway holds back. Service-key only.
+  rpc GetDiskUsage(GetDiskUsageRequest) returns (GetDiskUsageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message HasChunksRequest {
@@ -147,4 +153,20 @@ message RunGarbageCollectionRequest {
 message RunGarbageCollectionResponse {
   // Number of unreferenced chunk files and stale temp files removed from disk.
   uint64 deleted_count = 1;
+}
+
+message GetDiskUsageRequest {}
+
+message GetDiskUsageResponse {
+  // Size of the filesystem holding the data directory, from statfs.
+  uint64 total_bytes = 1;
+  // Free space the Gateway process can write, from statfs (what df shows as Avail).
+  uint64 free_bytes = 2;
+  // Disk space used by the whole data directory (chunks, metadata, and staging files),
+  // as of measured_at. Measured by a background walk, like du.
+  uint64 lumavault_bytes = 3;
+  // Free space the Gateway keeps back from uploads.
+  uint64 reserve_bytes = 4;
+  // When the walk that produced lumavault_bytes finished.
+  google.protobuf.Timestamp measured_at = 5;
 }

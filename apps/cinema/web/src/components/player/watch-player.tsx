@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { Code, ConnectError } from '@connectrpc/connect'
+import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
@@ -9,7 +9,7 @@ import {
   type PlaybackSource,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
-import { useMutation, useQuery } from '@lumavault/ui/rpc'
+import { useMutation, useQuery, useTransport } from '@lumavault/ui/rpc'
 import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
@@ -58,6 +58,21 @@ function toPlayerSource(source: PlaybackSource): PlayerSource {
   }
 }
 
+// Fresh links from a GetPlayback reply, rejecting when it has nothing to play.
+export function toRefreshedPlayback(
+  playback: GetPlaybackResponse,
+): RefreshedPlayback {
+  if (!playback.sources[0]) {
+    throw new Error('no playback source')
+  }
+  return {
+    sources: playback.sources.map(toPlayerSource),
+    subtitles: playback.subtitles,
+    audioTracks: playback.audioTracks,
+    fileId: playback.mediaFileId,
+  }
+}
+
 // Key an audio switch is remembered under: the movie, or the whole series for episodes.
 function titleKeyOf(playback: GetPlaybackResponse): string {
   if (playback.movie) {
@@ -72,6 +87,7 @@ function NoSourceMessage() {
 
 // Loads stream links for a movie or episode and plays them, saving progress as it goes.
 export function WatchPlayer({ target }: { target: WatchTarget }) {
+  const transport = useTransport()
   const [capabilities] = React.useState(detectPlaybackCapabilities)
   const playback = useQuery(
     CinemaService.method.getPlayback,
@@ -113,12 +129,15 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
 
   const refreshPlayback = async (): Promise<RefreshedPlayback> => {
     const result = await playback.refetch()
-    const data = result.data
-    const fresh = data?.sources
-    if (result.isError || !data || !fresh || !fresh[0]) {
+    if (result.isError || !result.data) {
       throw result.error ?? new Error('no playback source')
     }
-    return { sources: fresh.map(toPlayerSource), subtitles: data.subtitles }
+    return toRefreshedPlayback(result.data)
+  }
+
+  const checkFile = async () => {
+    const client = createClient(CinemaService, transport)
+    return (await client.getPlaybackFile({ target: { target } })).mediaFileId
   }
 
   return (
@@ -133,6 +152,8 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
         reportProgress({ target: { target }, ...report })
       }
       onRefreshPlayback={refreshPlayback}
+      fileId={playback.data.mediaFileId}
+      onCheckFile={checkFile}
       nowPlaying={nowPlayingOf(playback.data)}
       nextEpisode={nextEpisode}
       onPlayNext={

@@ -51,6 +51,12 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Returns the ID of the file a movie or episode plays now, so a player can tell when a
+  // better copy replaced it. Mints no link and logs no playback. Empty when no file is stored.
+  rpc GetPlaybackFile(GetPlaybackFileRequest) returns (GetPlaybackFileResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Returns a signed download URL for the original file of a movie or episode.
   rpc GetDownload(GetDownloadRequest) returns (GetDownloadResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -379,6 +385,17 @@ message GetPlaybackResponse {
   // ISO 639-1 code of the movie's or series' original language from TMDB, empty when unknown.
   // Players start the audio track in this language when the file has one.
   string original_language = 10;
+  // The media file the sources point at, compared with GetPlaybackFile to spot a swap.
+  string media_file_id = 11;
+}
+
+message GetPlaybackFileRequest {
+  PlayableRef target = 1;
+}
+
+message GetPlaybackFileResponse {
+  // Empty when the movie or episode has no stored file yet.
+  string media_file_id = 1;
 }
 
 message GetDownloadRequest {

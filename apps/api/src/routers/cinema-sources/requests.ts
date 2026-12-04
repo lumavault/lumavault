@@ -2,21 +2,33 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import { getDownloadJobByIdForUpdate } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import {
   downloadJobTarget,
   getActiveDownloadJob,
-  getLatestDownloadJobs,
 } from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
+import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
 import {
+  lowerQueuedDownloadJob,
   raiseDownloadJobPriority,
   raiseDownloadJobToRelayMode,
 } from '#/data/cinema/download-job/update-download-job.js'
 import { createOrRaiseRequest } from '#/data/cinema/request/create-request.js'
-import { getJobIdsWithViewerRequests } from '#/data/cinema/request/get-request.js'
+import { deleteMyRequest } from '#/data/cinema/request/delete-request.js'
+import {
+  getMyLatestRequestedJobs,
+  getMyRequestById,
+  getMyRequests,
+  getRemainingRequests,
+} from '#/data/cinema/request/get-request.js'
 import type { DbOrTx } from '#/db/index.js'
-import { parseInput, positiveIntSchema } from '#/lib/validation.js'
+import {
+  parseInput,
+  positiveIntSchema,
+  requiredUuidSchema,
+} from '#/lib/validation.js'
 import { createCatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   catalogSeasonToWire,
@@ -29,15 +41,16 @@ import { resolveTmdb } from '#/services/cinema-library/index.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import { chooseCandidatesForJob } from '#/workers/cinema-sources-jobs/index.js'
 
+import { MY_FINISHED_REQUESTS_MS } from './constants.js'
 import {
-  downloadTargetToWire,
   libraryFullError,
+  myRequestToWire,
   requestModeFromWire,
   requestModeToWire,
   requestPriorityToWire,
-  requestStatusToWire,
   requestTargetFromWire,
   sourceTargetFromWire,
+  titleRequestStatusToWire,
 } from './convert.js'
 import {
   inLibraryKeys,
@@ -47,6 +60,60 @@ import {
 } from './request-plan.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
+const requestIdSchema = requiredUuidSchema('request_id')
+
+// Locks an active job the way CancelMyRequest does, so a join and a cancel never interleave.
+// Null when the job finished or was cancelled since it was read.
+async function lockActiveJob(
+  tx: DbOrTx,
+  jobId: string,
+): Promise<DownloadJobRow | null> {
+  const row = await getDownloadJobByIdForUpdate(tx, jobId)
+  return row?.status === 'queued' || row?.status === 'downloading' ? row : null
+}
+
+// Withdraws or dismisses one of the viewer's own requests, holding the job's lock throughout.
+// A job left with no request of any origin is cancelled unless the relay is serving it; a queued
+// job keeps going with the priority and mode of the requests left on it.
+async function cancelMyRequest(
+  tx: DbOrTx,
+  userId: string,
+  requestId: string,
+): Promise<void> {
+  const request = await getMyRequestById(tx, userId, requestId)
+  if (!request) {
+    return
+  }
+  const job = await lockActiveJob(tx, request.jobId)
+  const deleted = await deleteMyRequest(tx, userId, request.id)
+  if (!deleted || !job) {
+    return
+  }
+  const remaining = await getRemainingRequests(tx, job.id)
+  if (remaining.priority === null) {
+    if (job.servingStartedAt) {
+      return
+    }
+    const cancelled = await cancelDownloadJob(tx, job.id)
+    if (cancelled) {
+      await createDownloadJobEvents(tx, [
+        {
+          jobId: job.id,
+          kind: 'cancelled',
+          details: { bySuperAdmin: false },
+          userId,
+        },
+      ])
+    }
+    return
+  }
+  if (job.status === 'queued') {
+    await lowerQueuedDownloadJob(tx, job.id, {
+      priority: remaining.priority,
+      whenReady: isRelayMode(job.mode) && !remaining.hasRelayMode,
+    })
+  }
+}
 
 // Joins the title's active job or queues one, then records the request with its origin and logs
 // it on the job. When the active job finishes between the insert and the read, the second pass
@@ -60,7 +127,8 @@ async function joinOrQueueJob(
 ): Promise<DownloadJobRow> {
   for (let pass = 0; pass < 2; pass++) {
     const created = await createDownloadJobIfNoneActive(tx, job)
-    const row = created ?? (await getActiveDownloadJob(tx, job.target))
+    const found = created ? null : await getActiveDownloadJob(tx, job.target)
+    const row = created ?? (found && (await lockActiveJob(tx, found.id)))
     if (row) {
       await raiseDownloadJobPriority(tx, row.id, job.priority)
       const raised = isRelayMode(job.mode)
@@ -132,12 +200,7 @@ export const module: ApiModule = {
       return {
         titles: jobs.flatMap((job, i) =>
           job.origin === 'viewer'
-            ? [
-                {
-                  target: downloadTargetToWire(job.target),
-                  status: requestStatusToWire(false, rows[i]!.status),
-                },
-              ]
+            ? [titleRequestStatusToWire(job.target, false, rows[i])]
             : [],
         ),
       }
@@ -148,29 +211,46 @@ export const module: ApiModule = {
       async (req, call) => {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const targets = req.targets.map(sourceTargetFromWire)
+        // Only the caller's own requests count; others' and automatic ones look untouched.
         const [library, jobs] = await Promise.all([
           inLibraryKeys(ctx.db, targets, viewer.userId),
-          getLatestDownloadJobs(ctx.db, targets),
+          getMyLatestRequestedJobs(ctx.db, viewer.userId, targets),
         ])
-        // A job only queued for someone, never asked for by a viewer, looks untouched.
-        const asked = await getJobIdsWithViewerRequests(
-          ctx.db,
-          jobs.map((job) => job.id),
-        )
-        const jobStatus = new Map(
-          jobs
-            .filter((job) => asked.has(job.id))
-            .map((job) => [targetKey(downloadJobTarget(job)), job.status]),
+        const byTarget = new Map(
+          jobs.map((job) => [targetKey(downloadJobTarget(job)), job]),
         )
         return {
           titles: targets.map((target) => {
             const key = targetKey(target)
-            return {
-              target: downloadTargetToWire(target),
-              status: requestStatusToWire(library.has(key), jobStatus.get(key)),
-            }
+            return titleRequestStatusToWire(
+              target,
+              library.has(key),
+              byTarget.get(key),
+            )
           }),
         }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.listMyRequests,
+      async (_req, call) => {
+        const { viewer } = await requireCinemaAccess(call, ctx)
+        const since = new Date(Date.now() - MY_FINISHED_REQUESTS_MS)
+        const items = await getMyRequests(ctx.db, viewer.userId, since)
+        return { requests: items.map(myRequestToWire) }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.cancelMyRequest,
+      async (req, call) => {
+        const { viewer } = await requireCinemaAccess(call, ctx)
+        const requestId = parseInput(requestIdSchema, req.requestId)
+        await ctx.db.transaction((tx) =>
+          cancelMyRequest(tx, viewer.userId, requestId),
+        )
+        return {}
       },
     )
 

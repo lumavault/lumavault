@@ -9,12 +9,14 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  DownloadStep,
   QualityPreset,
   RelayPlaybackState,
   RelayStreamFormat,
   RequestMode,
   RequestStatus,
   VideoCodec,
+  ViewerStep,
   type DownloadTask,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -378,6 +380,7 @@ describe('GetRelayPlayback', () => {
     const before = Date.now()
     const res = await relayPlayback(viewer)
     expect(res.state).toBe(RelayPlaybackState.READY)
+    expect(res.mode).toBe(RequestMode.ASAP)
     expect(res.stream?.format).toBe(RelayStreamFormat.FILE)
 
     const url = new URL(res.stream!.url)
@@ -406,15 +409,17 @@ describe('GetRelayPlayback', () => {
 
   it('serves a Wait for quality job the same way', async () => {
     const jobId = await queueJob({ mode: 'wait_for_quality' })
-    expect((await relayPlayback(viewer)).state).toBe(
-      RelayPlaybackState.PREPARING,
-    )
+    expect(await relayPlayback(viewer)).toMatchObject({
+      state: RelayPlaybackState.PREPARING,
+      mode: RequestMode.WAIT_FOR_QUALITY,
+    })
     const task = await claimAndWin()
     expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     await startServing(task)
 
     const res = await relayPlayback(viewer)
     expect(res.state).toBe(RelayPlaybackState.READY)
+    expect(res.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     const token = new URL(res.stream!.url).searchParams.get('token')!
     expect(verifyRelayTicket(ctx.config.relaySecret, token)).toMatchObject({
       jobId,
@@ -494,6 +499,62 @@ describe('GetRelayPlayback', () => {
     expect((await relayPlayback(viewer)).state).toBe(
       RelayPlaybackState.PREPARING,
     )
+  })
+
+  it('names the viewer step and the percent downloaded', async () => {
+    await queueJob()
+    const steps = async () => {
+      const res = await relayPlayback(viewer)
+      return { step: res.step, percent: res.percent }
+    }
+    expect(await steps()).toEqual({
+      step: ViewerStep.WAITING_IN_LINE,
+      percent: undefined,
+    })
+
+    const task = await claimAndWin()
+    expect(await steps()).toEqual({
+      step: ViewerStep.CONNECTING,
+      percent: undefined,
+    })
+
+    const progress = (step: DownloadStep, totalBytes?: bigint) =>
+      sourcesClient(admin.headers).reportDownloadProgress({
+        jobId: task.jobId,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 420n,
+        totalBytes,
+        step,
+      })
+    await progress(DownloadStep.DOWNLOADING)
+    expect(await steps()).toEqual({
+      step: ViewerStep.DOWNLOADING,
+      percent: undefined,
+    })
+    await progress(DownloadStep.DOWNLOADING, 1000n)
+    expect(await steps()).toEqual({ step: ViewerStep.DOWNLOADING, percent: 42 })
+    await progress(DownloadStep.PREPARING_PLAYBACK, 1000n)
+    expect(await steps()).toEqual({
+      step: ViewerStep.GETTING_READY_TO_PLAY,
+      percent: undefined,
+    })
+
+    await startServing(task)
+    await progress(DownloadStep.DOWNLOADING, 1000n)
+    const ready = await relayPlayback(viewer)
+    expect(ready.state).toBe(RelayPlaybackState.READY)
+    expect(ready.step).toBe(ViewerStep.DOWNLOADING)
+    expect(ready.percent).toBe(42)
+
+    await sourcesClient(admin.headers).failDownloadJob({
+      jobId: task.jobId,
+      leaseToken: task.leaseToken,
+      error: 'stuck',
+    })
+    expect(await steps()).toEqual({
+      step: ViewerStep.TRYING_ANOTHER_COPY,
+      percent: undefined,
+    })
   })
 
   it('keeps handing out links for 6 hours after the job finishes', async () => {
