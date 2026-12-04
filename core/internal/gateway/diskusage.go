@@ -21,6 +21,14 @@ type DiskMeter struct {
 	dir  string
 	last atomic.Pointer[diskWalk]
 	kick chan struct{}
+	// statfs reads filesystem size and free space; tests swap it for a fake.
+	statfs func(dir string) (total, free uint64, err error)
+	free   atomic.Pointer[freeReading]
+}
+
+type freeReading struct {
+	bytes uint64
+	at    time.Time
 }
 
 type diskWalk struct {
@@ -30,7 +38,7 @@ type diskWalk struct {
 
 // NewDiskMeter returns a meter for dir. Nothing is measured until Measure or Run.
 func NewDiskMeter(dir string) *DiskMeter {
-	return &DiskMeter{dir: dir, kick: make(chan struct{}, 1)}
+	return &DiskMeter{dir: dir, kick: make(chan struct{}, 1), statfs: statfsBytes}
 }
 
 // Measure walks the directory now and stores the result. Files that vanish mid-walk, such
@@ -72,6 +80,20 @@ func (m *DiskMeter) Run(ctx context.Context, log *slog.Logger, interval time.Dur
 // lastWalk returns the latest result, or nil before the first walk finishes.
 func (m *DiskMeter) lastWalk() *diskWalk {
 	return m.last.Load()
+}
+
+// freeBytes returns free space, reusing a reading younger than freeSpaceCacheTTL so busy
+// uploads do not call statfs on every request.
+func (m *DiskMeter) freeBytes() (uint64, error) {
+	if r := m.free.Load(); r != nil && time.Since(r.at) < freeSpaceCacheTTL {
+		return r.bytes, nil
+	}
+	_, free, err := m.statfs(m.dir)
+	if err != nil {
+		return 0, err
+	}
+	m.free.Store(&freeReading{bytes: free, at: time.Now()})
+	return free, nil
 }
 
 // duBytes sums allocated blocks under dir like du, counting each hard-linked inode once.
@@ -124,8 +146,8 @@ func statfsBytes(dir string) (total, free uint64, err error) {
 	return st.Blocks * bsize, st.Bavail * bsize, nil
 }
 
-// WithDiskUsage enables the GetDiskUsage RPC over meter's data directory. reserveBytes is
-// the free space the Gateway holds back, reported as is.
+// WithDiskUsage enables the GetDiskUsage RPC over meter's data directory, and refuses chunk
+// uploads and commits once free space drops below reserveBytes.
 func WithDiskUsage(meter *DiskMeter, reserveBytes uint64) Option {
 	return func(g *gateway) {
 		g.disk = meter
@@ -146,7 +168,7 @@ func (g *gateway) GetDiskUsage(ctx context.Context, _ *lumavaultv1.GetDiskUsageR
 	if walk == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, "disk usage has not been measured yet")
 	}
-	total, free, err := statfsBytes(g.disk.dir)
+	total, free, err := g.disk.statfs(g.disk.dir)
 	if err != nil {
 		return nil, toConnectError(ctx, err)
 	}
@@ -157,4 +179,20 @@ func (g *gateway) GetDiskUsage(ctx context.Context, _ *lumavaultv1.GetDiskUsageR
 		ReserveBytes:   g.reserveBytes,
 		MeasuredAt:     timestamppb.New(walk.at),
 	}, nil
+}
+
+// checkReserve returns errBelowReserve when free space is under the reserve. Reads, deletes
+// and GC skip it so an operator can still free space on a full disk.
+func (g *gateway) checkReserve() error {
+	if g.disk == nil {
+		return nil
+	}
+	free, err := g.disk.freeBytes()
+	if err != nil {
+		return err
+	}
+	if free < g.reserveBytes {
+		return errBelowReserve
+	}
+	return nil
 }

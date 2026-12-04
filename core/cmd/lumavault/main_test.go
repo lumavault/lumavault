@@ -86,7 +86,7 @@ func chunkFile(dataDir, hash string) string {
 
 func TestRunLifecycle(t *testing.T) {
 	dataDir := t.TempDir()
-	base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0")
+	base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
 	ctx := context.Background()
 
 	res, err := http.Get(base + "/healthz")
@@ -274,7 +274,7 @@ func TestOnDemandGC(t *testing.T) {
 		if _, err := cs.PutChunk(ctx, sha(orphan), bytes.NewReader(orphan)); err != nil {
 			t.Fatal(err)
 		}
-		base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0")
+		base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
 		client := lumavaultv1connect.NewStorageServiceClient(
 			connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
 
