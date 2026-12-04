@@ -15,6 +15,7 @@ func code(forStatus status: Int) -> Code {
     case 403: return .permissionDenied
     case 404: return .notFound
     case 500: return .internalError
+    case 507: return .resourceExhausted
     case 500...: return .unavailable
     default: return .unknown
     }
@@ -33,4 +34,10 @@ func networkError(_ error: Error) -> ConnectError {
 
 func hashMismatch(_ what: String) -> ConnectError {
     ConnectError(code: .dataLoss, message: "\(what) does not match its SHA-256")
+}
+
+extension ConnectError {
+    /// True when the server's storage is full: a chunk upload got HTTP 507 or CommitObject got
+    /// resource_exhausted. Retrying will not help until space is freed.
+    public var isServerFull: Bool { code == .resourceExhausted }
 }

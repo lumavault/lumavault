@@ -32,7 +32,10 @@ final class TestGateway {
 
         process = Process()
         process.executableURL = try Self.binary.get()
-        process.arguments = ["-addr", "127.0.0.1:0", "-data-dir", dir.appending(component: "data").path]
+        // No free-space reserve, so the tests pass on any disk.
+        process.arguments = [
+            "-addr", "127.0.0.1:0", "-data-dir", dir.appending(component: "data").path, "-free-space-reserve", "0",
+        ]
         process.standardOutput = try FileHandle(forWritingTo: log)
         process.environment = ProcessInfo.processInfo.environment.merging(env) { _, new in new }
         try process.run()

@@ -21,6 +21,30 @@ import Testing
         #expect(error?.message == "boom")
     }
 
+    @Test func chunkUploadFailsOnceWithServerFullOn507() async throws {
+        let source = FileManager.default.temporaryDirectory.appending(component: "full-\(UUID().uuidString)")
+        try Data("abc".utf8).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        nonisolated(unsafe) var calls = 0
+        StubURLProtocol.handler = { _ in
+            calls += 1
+            return (507, Data(#"{"error":"free disk space is below the reserve"}"#.utf8))
+        }
+
+        let error = await #expect(throws: ConnectError.self) {
+            try await dataPlane().putChunk(sha256: hash, file: source, offset: 0, length: 3, ticket: nil)
+        }
+        #expect(calls == 1)
+        #expect(error?.code == .resourceExhausted)
+        #expect(error?.message == "free disk space is below the reserve")
+        #expect(error?.isServerFull == true)
+    }
+
+    @Test func onlyResourceExhaustedMeansServerFull() {
+        #expect(ConnectError(code: .resourceExhausted, message: "full").isServerFull)
+        #expect(!ConnectError(code: .unavailable, message: "down").isServerFull)
+    }
+
     @Test func buildsRoutesWithOrWithoutTrailingSlash() {
         for base in ["http://gw:8080", "http://gw:8080/"].map({ URL(string: $0)! }) {
             #expect(gatewayChunkURL(baseURL: base, sha256: "ab12").absoluteString == "http://gw:8080/v1/chunks/ab12")

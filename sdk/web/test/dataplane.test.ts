@@ -1,5 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { getChunk, getRange, putChunk } from '#/dataplane.js'
+import { isServerFull } from '#/errors.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const BASE = 'http://gw:8080'
@@ -39,6 +40,30 @@ describe('data plane errors', () => {
       expect(err.rawMessage).toBe('boom')
     })
   }
+
+  it('fails a chunk upload once with a server-full error on HTTP 507', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ error: 'free disk space is below the reserve' }),
+          { status: 507 },
+        ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const err = await failure(putChunk(BASE, HASH, new Uint8Array(3), {}))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(err.code).toBe(Code.ResourceExhausted)
+    expect(err.rawMessage).toBe('free disk space is below the reserve')
+    expect(isServerFull(err)).toBe(true)
+  })
+
+  it('treats a CommitObject resource_exhausted as server full, and nothing else', () => {
+    expect(
+      isServerFull(new ConnectError('full', Code.ResourceExhausted)),
+    ).toBe(true)
+    expect(isServerFull(new ConnectError('down', Code.Unavailable))).toBe(false)
+    expect(isServerFull(new Error('full'))).toBe(false)
+  })
 
   it('maps a network failure to unavailable', async () => {
     vi.stubGlobal(
