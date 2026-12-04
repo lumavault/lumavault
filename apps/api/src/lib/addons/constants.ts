@@ -189,6 +189,13 @@ export const PREFERRED_RESOLUTIONS: readonly AddonResolution[] = [
 // Language every title is accepted in besides its original language.
 export const FALLBACK_LANGUAGE = 'en'
 
+// Ranked candidates stored per job, matching the 3 attempts a job gets.
+export const STORED_CANDIDATE_COUNT = 3
+
+// The preset When ready jobs rank by, and Play now falls back to, until the Super-Admin
+// setting from D.8 replaces it.
+export const WHEN_READY_PRESET = '1080p' satisfies LadderPreset
+
 // The ASAP watchable floor from the quality spike. Sizes are GiB per hour of runtime.
 export const ASAP_MIN_SEEDERS = 3
 export const ASAP_MIN_GIB_PER_HOUR = 0.4
@@ -255,34 +262,35 @@ const ENCODE_RELEASE_TYPES: readonly (AddonReleaseType | null)[] = [
 
 // Size bands from the quality spike, in GiB per hour of runtime. The remux band covers UHD
 // disc copies, which run about 18 to 40 GiB per hour.
-export const QUALITY_PRESETS: Readonly<Record<LadderPreset, QualityPresetRule>> =
-  {
-    '4k_remux': {
-      resolutions: ['2160p'],
-      releaseTypes: ['remux'],
-      videoCodecs: PRESET_VIDEO_CODECS,
-      minGibPerHour: 15,
-      maxGibPerHour: 60,
-    },
-    '4k': {
-      resolutions: ['2160p'],
-      releaseTypes: ENCODE_RELEASE_TYPES,
-      videoCodecs: PRESET_VIDEO_CODECS,
-      minGibPerHour: 4,
-      maxGibPerHour: 30,
-    },
-    '1080p': {
-      resolutions: ['1080p'],
-      releaseTypes: ENCODE_RELEASE_TYPES,
-      videoCodecs: PRESET_VIDEO_CODECS,
-      minGibPerHour: 0.8,
-      maxGibPerHour: 12,
-    },
-    '720p': {
-      resolutions: ['720p'],
-      releaseTypes: ENCODE_RELEASE_TYPES,
-      videoCodecs: PRESET_VIDEO_CODECS,
-      minGibPerHour: 0.4,
-      maxGibPerHour: 4,
-    },
-  }
+export const QUALITY_PRESETS: Readonly<
+  Record<LadderPreset, QualityPresetRule>
+> = {
+  '4k_remux': {
+    resolutions: ['2160p'],
+    releaseTypes: ['remux'],
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 15,
+    maxGibPerHour: 60,
+  },
+  '4k': {
+    resolutions: ['2160p'],
+    releaseTypes: ENCODE_RELEASE_TYPES,
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 4,
+    maxGibPerHour: 30,
+  },
+  '1080p': {
+    resolutions: ['1080p'],
+    releaseTypes: ENCODE_RELEASE_TYPES,
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 0.8,
+    maxGibPerHour: 12,
+  },
+  '720p': {
+    resolutions: ['720p'],
+    releaseTypes: ENCODE_RELEASE_TYPES,
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 0.4,
+    maxGibPerHour: 4,
+  },
+}

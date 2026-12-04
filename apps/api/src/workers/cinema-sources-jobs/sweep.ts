@@ -1,9 +1,6 @@
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { getUnrankedDownloadJobs } from '#/data/cinema/download-job/get-unranked-download-job.js'
-import type {
-  DownloadJobRow,
-  DownloadTarget,
-} from '#/data/cinema/download-job/types.js'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import {
   markDownloadJobUnavailable,
@@ -13,12 +10,12 @@ import type { SourceRow } from '#/data/cinema/source/types.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import {
   rankCandidates,
+  WHEN_READY_PRESET,
   type AddonCandidate,
-  type CandidateContext,
 } from '#/lib/addons/index.js'
-import type { TmdbClient } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
+  candidateContextFor,
   fetchSourceStreams,
   RESOLUTION_HEIGHTS,
   tmdbClientFor,
@@ -28,8 +25,6 @@ import {
   CANDIDATE_BATCH_SIZE,
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
-  STORED_CANDIDATE_COUNT,
-  WHEN_READY_PRESET,
 } from './constants.js'
 
 export interface CandidateSweepSummary {
@@ -122,23 +117,18 @@ export async function chooseCandidatesForJob(
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
   }
 
-  const context = await candidateContextFor(tmdbClientFor(ctx), job, target)
-  const offered = [...sourceOf.keys()]
-  let ranked = rankCandidates(offered, context)
-  // With nothing watchable, a Play now job still downloads the When ready pick, and the viewer
-  // waits for the stored file instead.
-  if (ranked.length === 0 && context.preset === 'play_now') {
-    ranked = rankCandidates(offered, {
-      ...context,
-      preset: WHEN_READY_PRESET,
-    })
-  }
-  ranked = ranked.slice(0, STORED_CANDIDATE_COUNT)
-  if (ranked.length === 0) {
+  const context = await candidateContextFor(tmdbClientFor(ctx), target, {
+    // Wait for quality ranks like When ready until D.4 gives it its own preset and relay order.
+    preset: job.mode === 'asap' ? 'play_now' : WHEN_READY_PRESET,
+    relayFirst: false,
+  })
+  const stored = rankCandidates([...sourceOf.keys()], context)
+    .candidates.filter((r) => r.verdict.kind === 'stored')
+    .map((r) => toStoredCandidate(sourceOf.get(r.candidate)!, r.candidate))
+  if (stored.length === 0) {
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
   }
 
-  const stored = ranked.map((c) => toStoredCandidate(sourceOf.get(c)!, c))
   const row = await setDownloadJobCandidates(ctx.db, job.id, stored)
   return row ? 'ranked' : 'unchanged'
 }
@@ -150,58 +140,6 @@ async function endUnavailable(
 ): Promise<JobOutcome> {
   const row = await markDownloadJobUnavailable(ctx.db, job.id, reason)
   return row ? 'unavailable' : 'unchanged'
-}
-
-// The ranking inputs for a job. Only Play now needs the release year and runtime, for the
-// watchable floor, so When ready jobs skip those TMDB calls.
-async function candidateContextFor(
-  tmdb: TmdbClient,
-  job: DownloadJobRow,
-  target: DownloadTarget,
-): Promise<CandidateContext> {
-  const [originalLanguage, details] = await Promise.all([
-    originalLanguageOf(tmdb, target),
-    job.mode === 'asap' ? releaseDetailsOf(tmdb, target) : null,
-  ])
-  return {
-    // Wait for quality ranks like When ready until D.4 gives it its own preset and relay order.
-    preset: job.mode === 'asap' ? 'play_now' : WHEN_READY_PRESET,
-    relayFirst: false,
-    originalLanguage,
-    releaseYear: details?.releaseYear ?? null,
-    runtimeMinutes: details?.runtimeMinutes ?? null,
-  }
-}
-
-// A movie's release year and runtime, or an episode's air year and runtime.
-async function releaseDetailsOf(
-  tmdb: TmdbClient,
-  target: DownloadTarget,
-): Promise<{ releaseYear: number | null; runtimeMinutes: number | null }> {
-  if (target.kind === 'movie') {
-    const movie = await tmdb.getMovie(target.tmdbMovieId)
-    return {
-      releaseYear: movie?.releaseYear ?? null,
-      runtimeMinutes: movie?.runtimeMinutes ?? null,
-    }
-  }
-  const season = await tmdb.getSeason(target.tmdbSeriesId, target.seasonNumber)
-  const episode = season?.episodes.find(
-    (e) => e.episodeNumber === target.episodeNumber,
-  )
-  return {
-    releaseYear: episode?.airDate ? Number(episode.airDate.slice(0, 4)) : null,
-    runtimeMinutes: episode?.runtimeMinutes ?? null,
-  }
-}
-
-function originalLanguageOf(
-  tmdb: TmdbClient,
-  target: DownloadTarget,
-): Promise<string | null> {
-  return target.kind === 'movie'
-    ? tmdb.getMovieOriginalLanguage(target.tmdbMovieId)
-    : tmdb.getSeriesOriginalLanguage(target.tmdbSeriesId)
 }
 
 function toStoredCandidate(

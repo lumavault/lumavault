@@ -150,6 +150,45 @@ export interface CandidateContext {
   runtimeMinutes: number | null
 }
 
+/**
+ * The first rule that turned a candidate away. The first eight apply in both modes; the
+ * rest are the Play now floor: low_bitrate is too few GiB per hour of runtime, and
+ * low_resolution covers a resolution below the floor or an unknown one off a small or
+ * non-disc release.
+ */
+export type CandidateDropReason =
+  | 'wrong_title'
+  | 'stereo_3d'
+  | 'upscaled'
+  | 'release_type'
+  | 'language'
+  | 'not_torrent'
+  | 'few_seeders'
+  | 'unknown_size'
+  | 'needs_reencode'
+  | 'low_bitrate'
+  | 'low_resolution'
+
+/** Rank counts from 1. Only stored candidates are tried by the downloader. */
+export type CandidateVerdict =
+  | { kind: 'stored'; rank: number }
+  | { kind: 'not_stored'; rank: number }
+  | { kind: 'dropped'; reason: CandidateDropReason }
+
+export interface RankedCandidate {
+  candidate: AddonCandidate
+  verdict: CandidateVerdict
+  /** Set only when the Play now fallback ran: the floor rule this ranked candidate failed. */
+  playNowReason?: CandidateDropReason
+}
+
+/** Every offered candidate, ranked ones first by rank, then dropped ones in offered order. */
+export interface CandidateRanking {
+  candidates: RankedCandidate[]
+  /** A Play now job found nothing watchable and was ranked by When ready rules instead. */
+  usedFallback: boolean
+}
+
 /** Resolves a hostname to every address it points at. Tests swap this to fake DNS. */
 export type AddonResolver = (
   hostname: string,
