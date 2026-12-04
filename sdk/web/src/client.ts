@@ -1,5 +1,9 @@
 import { create } from '@bufbuild/protobuf'
-import { DurationSchema, FieldMaskSchema } from '@bufbuild/protobuf/wkt'
+import {
+  DurationSchema,
+  FieldMaskSchema,
+  timestampDate,
+} from '@bufbuild/protobuf/wkt'
 import {
   Code,
   ConnectError,
@@ -17,6 +21,7 @@ import {
   type ObjectMetadata,
 } from './gen/lumavault/v1/storage_pb.js'
 import type {
+  DiskUsage,
   DownloadOptions,
   ListOptions,
   ListPage,
@@ -182,6 +187,21 @@ export class LumaVaultClient {
       { headers: this.#headers() },
     )
     return Number(deletedCount)
+  }
+
+  /**
+   * The Gateway's disk size, free space, and reserve, plus LumaVault's bytes from its last
+   * background walk. Needs the service key.
+   */
+  async getDiskUsage(): Promise<DiskUsage> {
+    const res = await this.#rpc.getDiskUsage({}, { headers: this.#headers() })
+    return {
+      totalBytes: res.totalBytes,
+      freeBytes: res.freeBytes,
+      lumavaultBytes: res.lumavaultBytes,
+      reserveBytes: res.reserveBytes,
+      measuredAt: res.measuredAt ? timestampDate(res.measuredAt) : new Date(0),
+    }
   }
 
   /**

@@ -4,7 +4,7 @@ import { keysetAfter, keysetOrder, type PageCursor } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { member, organization } from '#/db/schemas/auth.js'
 import { iamHouseholds } from '#/db/schemas/iam.js'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sum } from 'drizzle-orm'
 
 import type { Household, HouseholdMembership } from './types.js'
 
@@ -59,6 +59,17 @@ export async function getHouseholdForUpdate(
     .where(eq(iamHouseholds.householdId, householdId))
     .for('update')
   return household ?? null
+}
+
+/** Used plus reserved bytes across every household. */
+export async function getHouseholdsHeldBytes(db: DbOrTx): Promise<bigint> {
+  const [row] = await db
+    .select({
+      used: sum(iamHouseholds.usedBytes),
+      reserved: sum(iamHouseholds.reservedBytes),
+    })
+    .from(iamHouseholds)
+  return BigInt(row?.used ?? 0) + BigInt(row?.reserved ?? 0)
 }
 
 /** A page of households in creation order, each with its organization row. */
