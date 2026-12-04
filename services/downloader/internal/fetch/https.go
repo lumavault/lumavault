@@ -29,7 +29,7 @@ type HTTPS struct {
 }
 
 // Fetch learns the file's size, reserves space for it, then downloads it into dir.
-func (h HTTPS) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (string, error) {
+func (h HTTPS) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, report Reporter) (string, error) {
 	link, err := url.Parse(task.GetLocation().GetHttpsUrl())
 	if err != nil {
 		return "", fmt.Errorf("invalid link: %w", err)
@@ -49,7 +49,7 @@ func (h HTTPS) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir strin
 	if err := space.Reserve(ctx, size); err != nil {
 		return "", err
 	}
-	return h.download(ctx, link, dir, size, progress)
+	return h.download(ctx, link, dir, size, report)
 }
 
 // headSize returns the size a HEAD request reports, or 0 when it says nothing useful.
@@ -69,7 +69,7 @@ func (h HTTPS) headSize(ctx context.Context, link string) uint64 {
 	return uint64(res.ContentLength)
 }
 
-func (h HTTPS) download(ctx context.Context, link *url.URL, dir string, size uint64, progress Progress) (string, error) {
+func (h HTTPS) download(ctx context.Context, link *url.URL, dir string, size uint64, report Reporter) (string, error) {
 	stall := h.StallTimeout
 	if stall == 0 {
 		stall = constants.StallTimeout
@@ -104,7 +104,7 @@ func (h HTTPS) download(ctx context.Context, link *url.URL, dir string, size uin
 		return "", err
 	}
 	defer f.Close()
-	w := &progressWriter{ctx: ctx, w: f, total: size, progress: progress, onWrite: func() { watchdog.Reset(stall) }}
+	w := &progressWriter{ctx: ctx, w: f, total: size, report: report, onWrite: func() { watchdog.Reset(stall) }}
 	if _, err := io.Copy(w, res.Body); err != nil {
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			return "", cause

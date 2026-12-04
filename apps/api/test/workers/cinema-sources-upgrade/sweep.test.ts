@@ -174,9 +174,9 @@ beforeAll(async () => {
         overview: '',
         releaseYear: 2020,
         runtimeMinutes: 120,
-        originalLanguage: 'en',
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
       }
     },
     async getMovieOriginalLanguage() {

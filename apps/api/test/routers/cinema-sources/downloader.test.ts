@@ -1,4 +1,8 @@
-import type { MessageInitShape } from '@bufbuild/protobuf'
+import {
+  fromJson,
+  type JsonValue,
+  type MessageInitShape,
+} from '@bufbuild/protobuf'
 import {
   Code,
   ConnectError,
@@ -11,17 +15,26 @@ import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   DownloadJobStatus,
+  DownloadStep,
+  FileChoiceReason,
   QualityPreset,
+  RelayStreamFormat,
   RequestMode,
+  RequestPriority,
   StoredQualitySchema,
   VideoCodec,
   type DownloadTask,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { createMember } from '#/data/auth/member/create-member.js'
+import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
+import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import {
   getPlayableMovieIdsByTmdbIds,
   getRecentlyAddedMovies,
 } from '#/data/cinema/movie/get-movie.js'
+import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -180,6 +193,57 @@ async function jobRow(jobId: string) {
     .from(cinemaDownloadJobs)
     .where(eq(cinemaDownloadJobs.id, jobId))
   return row!
+}
+
+// A job's events oldest first, with their details decoded.
+async function jobEvents(jobId: string) {
+  const items = await getDownloadJobEvents(ctx.db, jobId)
+  return items.map(({ event }) => ({
+    kind: event.kind,
+    details: fromJson(
+      DOWNLOAD_JOB_EVENT_SCHEMAS[event.kind],
+      event.details as JsonValue,
+    ),
+    userId: event.userId,
+  }))
+}
+
+async function eventKinds(jobId: string): Promise<string[]> {
+  return (await jobEvents(jobId)).map((e) => e.kind)
+}
+
+// A torrent's file list with the second file chosen, for the given candidate.
+function fileChoice(candidateIndex: number) {
+  return {
+    candidateIndex,
+    files: [
+      { index: 0, path: 'Movie/sample.mkv', sizeBytes: 10n },
+      { index: 1, path: 'Movie/movie.mkv', sizeBytes: 1000n },
+    ],
+    chosenIndex: 1,
+    reason: FileChoiceReason.LARGEST_VIDEO,
+  }
+}
+
+async function makeCinemaViewer(email: string): Promise<TestUser> {
+  const account = await signUp(ctx, email)
+  const org = await createOrganization(ctx.db, {
+    name: `${email} household`,
+    createdAt: new Date(),
+  })
+  await createMember(ctx.db, {
+    organizationId: org.id,
+    userId: account.id,
+    role: HOUSEHOLD_OWNER_ROLE,
+    createdAt: new Date(),
+  })
+  await createHousehold(ctx.db, {
+    householdId: org.id,
+    storageCapBytes: 10n * 2n ** 30n,
+    enabledApps: ['cinema'],
+    memberLimit: 5,
+  })
+  return account
 }
 
 async function claim(): Promise<DownloadTask> {
@@ -987,5 +1051,241 @@ describe('access', () => {
       expect(await codeOf(call())).toBe(Code.PermissionDenied)
     }
     expect((await jobRow(jobId)).status).toBe('queued')
+  })
+})
+
+describe('the job event log', () => {
+  it('records a requested movie from request to ready, in order', async () => {
+    const requester = await makeCinemaViewer(`log-${Date.now()}@example.com`)
+    await sourcesClient(requester.headers).requestTitle({
+      target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
+    })
+    const [job] = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.tmdbMovieId, MOVIE_TMDB_ID))
+    const jobId = job!.id
+    // Stands in for the candidate worker.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ candidates: [candidate(0), candidate(1)] })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 0n,
+      step: DownloadStep.CONNECTING,
+    })
+    expect((await jobRow(jobId)).downloaderStep).toBe('connecting')
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 100n,
+      totalBytes: 1000n,
+      step: DownloadStep.DOWNLOADING,
+      fileChoice: fileChoice(0),
+    })
+    // The same step again logs nothing.
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 900n,
+      step: DownloadStep.DOWNLOADING,
+    })
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 1000n,
+      step: DownloadStep.SAVING,
+    })
+    const objectId = await store(task)
+    const { mediaFileId } = await client.finishDownloadJob({
+      ...lease,
+      objectId,
+      quality: storedQuality(),
+    })
+
+    const events = await jobEvents(jobId)
+    expect(events.map((e) => e.kind)).toEqual([
+      'requested',
+      'claimed',
+      'attempt_started',
+      'step_changed',
+      'step_changed',
+      'file_chosen',
+      'step_changed',
+      'finished',
+    ])
+    expect(events[0]).toMatchObject({
+      userId: requester.id,
+      details: {
+        mode: RequestMode.WHEN_READY,
+        priority: RequestPriority.HIGH,
+        automatic: false,
+      },
+    })
+    expect(events[2]!.details).toMatchObject({ candidateIndex: 0 })
+    expect(events.slice(3, 7).map((e) => e.details)).toMatchObject([
+      { step: DownloadStep.CONNECTING },
+      { step: DownloadStep.DOWNLOADING },
+      { choice: { candidateIndex: 0, chosenIndex: 1, files: [{}, {}] } },
+      { step: DownloadStep.SAVING },
+    ])
+    expect(events[7]!.details).toMatchObject({ candidateIndex: 0, mediaFileId })
+  })
+
+  it('records a Play now race, a stall, and a failed candidate', async () => {
+    const jobId = await queueJob({ mode: 'asap' })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+
+    const racers = [0, 1, 2].map((candidateIndex) => ({
+      candidateIndex,
+      downloadedBytes: BigInt(candidateIndex * 100),
+      bytesPerSecond: BigInt(candidateIndex * 10),
+    }))
+    await client.reportRaceWinner({ ...lease, candidateIndex: 2, racers })
+    // A retry after a lost reply logs nothing more.
+    await client.reportRaceWinner({ ...lease, candidateIndex: 2, racers })
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 200n,
+      step: DownloadStep.DOWNLOADING,
+      fileChoice: fileChoice(2),
+    })
+    await client.startServingDownload({
+      ...lease,
+      format: RelayStreamFormat.FILE,
+    })
+    await client.startServingDownload({
+      ...lease,
+      format: RelayStreamFormat.FILE,
+    })
+    for (const stalled of [true, true, false]) {
+      await client.reportDownloadProgress({
+        ...lease,
+        downloadedBytes: 300n,
+        step: DownloadStep.DOWNLOADING,
+        stalled,
+      })
+    }
+    const failed = await client.failDownloadJob({
+      ...lease,
+      error: 'lost its peers',
+      step: DownloadStep.DOWNLOADING,
+    })
+    expect(failed.next?.location?.location.value).toBe(
+      'https://cdn.example.com/0.mp4',
+    )
+    const reset = await jobRow(jobId)
+    expect(reset.downloadedBytes).toBe(0n)
+    expect(reset.downloaderStep).toBeNull()
+    // The next candidate is not raced, so the downloader sends 0 and the job's own index is kept.
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 0n,
+      step: DownloadStep.CONNECTING,
+      fileChoice: fileChoice(0),
+    })
+
+    const events = await jobEvents(jobId)
+    expect(events.map((e) => e.kind)).toEqual([
+      'claimed',
+      'attempt_started',
+      'attempt_started',
+      'attempt_started',
+      'race_finished',
+      'step_changed',
+      'file_chosen',
+      'serving_started',
+      'stall_started',
+      'stall_ended',
+      'attempt_failed',
+      'attempt_started',
+      'step_changed',
+      'file_chosen',
+    ])
+    expect(events.slice(1, 4).map((e) => e.details)).toMatchObject([
+      { candidateIndex: 0 },
+      { candidateIndex: 1 },
+      { candidateIndex: 2 },
+    ])
+    expect(events[4]!.details).toMatchObject({
+      winnerIndex: 2,
+      racers: racers.map((r) => ({ candidateIndex: r.candidateIndex })),
+    })
+    expect(events[6]!.details).toMatchObject({ choice: { candidateIndex: 2 } })
+    expect(events[7]!.details).toMatchObject({ format: RelayStreamFormat.FILE })
+    expect(events[10]!.details).toMatchObject({
+      candidateIndex: 0,
+      step: DownloadStep.DOWNLOADING,
+      error: 'lost its peers',
+    })
+    expect(events[11]!.details).toMatchObject({ candidateIndex: 1 })
+    expect(events[13]!.details).toMatchObject({ choice: { candidateIndex: 1 } })
+  })
+
+  it('records a lost race as a failed attempt and the job unavailable', async () => {
+    const jobId = await queueJob({ mode: 'asap' })
+    const task = await claim()
+    await sourcesClient(admin.headers).failDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'no candidate moved any bytes',
+      step: DownloadStep.CONNECTING,
+    })
+    const events = await jobEvents(jobId)
+    expect(events.slice(-2)).toMatchObject([
+      { kind: 'attempt_failed', details: { step: DownloadStep.CONNECTING } },
+      {
+        kind: 'unavailable',
+        details: { error: 'no candidate moved any bytes' },
+      },
+    ])
+  })
+
+  it('records a claimed job with no candidate left as unavailable', async () => {
+    const jobId = await queueJob({ candidates: [] })
+    const res = await sourcesClient(admin.headers).claimDownloadJob({})
+    expect(res.task).toBeUndefined()
+    expect(await eventKinds(jobId)).toEqual(['claimed', 'unavailable'])
+  })
+
+  it('records a release and clears the reported step', async () => {
+    const jobId = await queueJob({})
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 10n,
+      step: DownloadStep.DOWNLOADING,
+    })
+    await client.releaseDownloadJob(lease)
+    // A repeat finds no lease and logs nothing.
+    await client.releaseDownloadJob(lease)
+
+    expect((await jobRow(jobId)).downloaderStep).toBeNull()
+    expect(await eventKinds(jobId)).toEqual([
+      'claimed',
+      'attempt_started',
+      'step_changed',
+      'released',
+    ])
+  })
+
+  it('records who cancelled a job, once', async () => {
+    const jobId = await queueJob({})
+    const client = sourcesClient(admin.headers)
+    await client.cancelDownloadJob({ jobId })
+    await client.cancelDownloadJob({ jobId })
+    expect(await jobEvents(jobId)).toMatchObject([
+      {
+        kind: 'cancelled',
+        userId: admin.id,
+        details: { bySuperAdmin: true },
+      },
+    ])
   })
 })

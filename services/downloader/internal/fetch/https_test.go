@@ -41,7 +41,21 @@ func httpsTask(link string, size uint64) *cinemav1.DownloadTask {
 	return t
 }
 
-func noProgress(uint64, uint64) {}
+// progressFunc is a Reporter that passes progress to a function and ignores file choices.
+type progressFunc func(downloaded, total uint64)
+
+func (f progressFunc) Progress(downloaded, total uint64)    { f(downloaded, total) }
+func (progressFunc) FileChosen(*cinemav1.TorrentFileChoice) {}
+
+var noProgress = progressFunc(func(uint64, uint64) {})
+
+// choiceRecorder is a Reporter that keeps every file choice.
+type choiceRecorder struct{ choices []*cinemav1.TorrentFileChoice }
+
+func (*choiceRecorder) Progress(uint64, uint64) {}
+func (c *choiceRecorder) FileChosen(choice *cinemav1.TorrentFileChoice) {
+	c.choices = append(c.choices, choice)
+}
 
 func TestHTTPSFetchesAndReservesFirst(t *testing.T) {
 	data := bytes.Repeat([]byte("abc"), 1000)

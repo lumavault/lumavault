@@ -1,6 +1,7 @@
 import type {
   cinemaDownloadJobs,
   cinemaDownloadJobStatus,
+  cinemaDownloadStep,
   cinemaRequestMode,
   cinemaRequestPriority,
   StoredCandidate,
@@ -18,6 +19,9 @@ export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 export type DownloadJobStatusValue =
   (typeof cinemaDownloadJobStatus.enumValues)[number]
+
+/** A step the downloader reports; steps the API works out on read are not stored. */
+export type DownloadStepValue = (typeof cinemaDownloadStep.enumValues)[number]
 
 /** The movie or episode a job fetches, by TMDB IDs. */
 export type DownloadTarget =
@@ -61,5 +65,6 @@ export type LeasedDownloadJobChanges = Partial<
     | 'servingFormat'
     | 'servingStartedAt'
     | 'stalledAt'
+    | 'downloaderStep'
   >
 >
