@@ -380,6 +380,7 @@ describe('GetRelayPlayback', () => {
     const before = Date.now()
     const res = await relayPlayback(viewer)
     expect(res.state).toBe(RelayPlaybackState.READY)
+    expect(res.mode).toBe(RequestMode.ASAP)
     expect(res.stream?.format).toBe(RelayStreamFormat.FILE)
 
     const url = new URL(res.stream!.url)
@@ -408,15 +409,17 @@ describe('GetRelayPlayback', () => {
 
   it('serves a Wait for quality job the same way', async () => {
     const jobId = await queueJob({ mode: 'wait_for_quality' })
-    expect((await relayPlayback(viewer)).state).toBe(
-      RelayPlaybackState.PREPARING,
-    )
+    expect(await relayPlayback(viewer)).toMatchObject({
+      state: RelayPlaybackState.PREPARING,
+      mode: RequestMode.WAIT_FOR_QUALITY,
+    })
     const task = await claimAndWin()
     expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     await startServing(task)
 
     const res = await relayPlayback(viewer)
     expect(res.state).toBe(RelayPlaybackState.READY)
+    expect(res.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     const token = new URL(res.stream!.url).searchParams.get('token')!
     expect(verifyRelayTicket(ctx.config.relaySecret, token)).toMatchObject({
       jobId,

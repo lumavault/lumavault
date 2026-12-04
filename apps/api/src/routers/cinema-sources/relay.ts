@@ -31,6 +31,7 @@ import { RELAY_KEEP_AFTER_FINISH_MS } from './constants.js'
 import {
   noRelayPlaybackError,
   relayStreamFormatToWire,
+  requestModeToWire,
   sourceTargetFromWire,
   viewerPercentFor,
   viewerStepFor,
@@ -138,12 +139,13 @@ export const module: ApiModule = {
         if (state === 'none' || !job) {
           throw noRelayPlaybackError()
         }
-        const progress = {
+        const running = {
           step: viewerStepFor(job),
           percent: viewerPercentFor(job),
+          mode: requestModeToWire(job.mode),
         }
         if (state === 'preparing') {
-          return { state: RelayPlaybackState.PREPARING, ...progress }
+          return { state: RelayPlaybackState.PREPARING, ...running }
         }
         const libraryTarget = await getLibraryTarget(ctx.db, target)
         const libraryRef = libraryTarget && playableRefToWire(libraryTarget)
@@ -151,7 +153,7 @@ export const module: ApiModule = {
           return {
             state: RelayPlaybackState.STILL_PREPARING,
             libraryTarget: libraryRef,
-            ...progress,
+            ...running,
           }
         }
         const format = job.servingFormat!
@@ -178,7 +180,7 @@ export const module: ApiModule = {
             libraryTarget,
             signMediaUrl,
           ),
-          ...progress,
+          ...running,
         }
       },
     )
