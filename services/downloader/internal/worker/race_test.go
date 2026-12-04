@@ -44,7 +44,7 @@ type pacedFetcher struct {
 	steps int
 }
 
-func (p pacedFetcher) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+func (p pacedFetcher) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
 	url := task.GetLocation().GetHttpsUrl()
 	if err := space.Reserve(ctx, uint64(p.size)); err != nil {
 		return "", err
@@ -68,7 +68,7 @@ func (p pacedFetcher) Fetch(ctx context.Context, task *cinemav1.DownloadTask, di
 		if _, err := f.Write(data); err != nil {
 			return "", err
 		}
-		progress(uint64((i+1)*len(data)), uint64(p.size))
+		report.Progress(uint64((i+1)*len(data)), uint64(p.size))
 		select {
 		case <-time.After(pace):
 		case <-ctx.Done():
@@ -170,18 +170,18 @@ func TestStuckPlayNowCandidateMovesToNext(t *testing.T) {
 // byURL sends each link to its own fetcher.
 type byURL map[string]fetch.Fetcher
 
-func (b byURL) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
-	return b[task.GetLocation().GetHttpsUrl()].Fetch(ctx, task, dir, space, progress)
+func (b byURL) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
+	return b[task.GetLocation().GetHttpsUrl()].Fetch(ctx, task, dir, space, report)
 }
 
 // stepFetcher reports one new byte after each wait in gaps, then waits until cancelled.
 type stepFetcher struct{ gaps []time.Duration }
 
-func (s stepFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, _ string, _ fetch.Space, progress fetch.Progress) (string, error) {
+func (s stepFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, _ string, _ fetch.Space, report fetch.Reporter) (string, error) {
 	for i, gap := range s.gaps {
 		select {
 		case <-time.After(gap):
-			progress(uint64(i+1), 100)
+			report.Progress(uint64(i+1), 100)
 		case <-ctx.Done():
 			return "", context.Cause(ctx)
 		}
@@ -196,7 +196,7 @@ func TestPlayNowCandidateFailsAfter30SecondsWithoutProgress(t *testing.T) {
 		w := New(nil, nil, stepFetcher{gaps: []time.Duration{29 * time.Second, 29 * time.Second}}, nil, nil, nil, Config{}, nil)
 		asap := &cinemav1.DownloadTask{Mode: cinemav1.RequestMode_REQUEST_MODE_ASAP}
 		began := time.Now()
-		_, err := w.fetch(t.Context(), asap, t.TempDir(), nil, func(uint64, uint64) {})
+		_, err := w.fetch(t.Context(), asap, t.TempDir(), nil, newLease(asap))
 		if !errors.Is(err, errNoProgress) {
 			t.Fatalf("err = %v, want no progress", err)
 		}
@@ -211,7 +211,7 @@ func TestWhenReadyCandidateIgnoresThePlayNowTimeout(t *testing.T) {
 		w := New(nil, nil, stepFetcher{}, nil, nil, nil, Config{}, nil)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 		defer cancel()
-		_, err := w.fetch(ctx, &cinemav1.DownloadTask{}, t.TempDir(), nil, func(uint64, uint64) {})
+		_, err := w.fetch(ctx, &cinemav1.DownloadTask{}, t.TempDir(), nil, newLease(&cinemav1.DownloadTask{}))
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("err = %v, want it to run until its context ended", err)
 		}
@@ -226,12 +226,12 @@ func TestRaceFinishesEarlyWhenCandidateReady(t *testing.T) {
 		},
 	}
 	won := make(chan struct{})
-	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
-		progress(100, 1000)
+	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
+		report.Progress(100, 1000)
 		if filepath.Base(dir) == constants.RaceDirPrefix+"1" {
 			select {
 			case <-won:
-				return localFetcher{path}.Fetch(ctx, task, dir, space, progress)
+				return localFetcher{path}.Fetch(ctx, task, dir, space, report)
 			case <-ctx.Done():
 				return "", context.Cause(ctx)
 			}

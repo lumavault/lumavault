@@ -319,6 +319,34 @@ func (t *Torrent) ChooseFile(index *uint32) (*torrent.File, error) {
 	return nil, fmt.Errorf("file index %d not found in the torrent", i)
 }
 
+// ListedFile is one file in a torrent's own file list.
+type ListedFile struct {
+	Path string
+	Size int64
+}
+
+// Listing returns the torrent's files in the order the torrent lists them, the order file
+// indexes count in, and chosen's position in that list. Call it once the torrent has its
+// metadata.
+func (t *Torrent) Listing(chosen *torrent.File) (files []ListedFile, chosenIndex uint32) {
+	info := t.Info()
+	if len(info.Files) == 0 {
+		return []ListedFile{{Path: info.BestName(), Size: info.Length}}, 0
+	}
+	chosenInfo := chosen.FileInfo()
+	want := chosenInfo.BestPath()
+	files = make([]ListedFile, len(info.Files))
+	for i := range info.Files {
+		fi := &info.Files[i]
+		path := fi.BestPath()
+		files[i] = ListedFile{Path: strings.Join(path, "/"), Size: fi.Length}
+		if slices.Equal(path, want) {
+			chosenIndex = uint32(i)
+		}
+	}
+	return files, chosenIndex
+}
+
 // Sidecars returns the loose subtitle files that belong to video, by the ingest tool's rule in
 // apps/cinema/ingest/src/scan.ts: every subtitle file when the torrent has one video, otherwise
 // those beside it named after it, such as Show.S01E02.en.srt beside Show.S01E02.mkv.
