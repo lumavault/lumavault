@@ -1,7 +1,7 @@
 import * as React from 'react'
-import {
-  MediaFileFilter,
-  type MediaFile,
+import type {
+  MediaFile,
+  SeriesSummary,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
@@ -17,25 +17,25 @@ import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
 import { DataTable, type RowSelectionState } from '@lumavault/ui/data-table'
 import { DeleteFileDialog } from '#/components/admin/cinema/delete-file-dialog'
+import { LibraryMoviesList } from '#/components/admin/cinema/library-movies-list'
+import { LibrarySeriesList } from '#/components/admin/cinema/library-series-list'
 import { MatchDialog } from '#/components/admin/cinema/match-dialog'
-import { createMediaFilesColumns } from '#/components/admin/cinema/media-files-columns'
+import {
+  createUnmatchedFilesColumns,
+  type MediaFileActions,
+} from '#/components/admin/cinema/media-files-columns'
 import { SubtitlesDialog } from '#/components/admin/cinema/subtitles-dialog'
 import { FilmIcon, Trash2Icon } from 'lucide-react'
 
-export const LIBRARY_FILTERS = {
-  all: { value: MediaFileFilter.ALL, empty: 'No files in the library yet.' },
-  matched: { value: MediaFileFilter.MATCHED, empty: 'No matched files.' },
-  unmatched: { value: MediaFileFilter.UNMATCHED, empty: 'No unmatched files.' },
-} as const
-
-export type LibraryFilterKey = keyof typeof LIBRARY_FILTERS
+export type LibraryTabKey = 'movies' | 'series' | 'unmatched'
 
 interface LibraryFilesCardProps {
-  filter: LibraryFilterKey
-  onFilterChange: (filter: LibraryFilterKey) => void
+  tab: LibraryTabKey
+  onTabChange: (tab: LibraryTabKey) => void
   query: string
   onQueryChange: (query: string) => void
   files: MediaFile[]
+  series: SeriesSummary[]
   isPending: boolean
   errorMessage: string | undefined
   hasPrevious: boolean
@@ -45,11 +45,12 @@ interface LibraryFilesCardProps {
 }
 
 export function LibraryFilesCard({
-  filter,
-  onFilterChange,
+  tab,
+  onTabChange,
   query,
   onQueryChange,
   files,
+  series,
   isPending,
   errorMessage,
   hasPrevious,
@@ -63,14 +64,17 @@ export function LibraryFilesCard({
   )
   const [deleteFiles, setDeleteFiles] = React.useState<MediaFile[]>([])
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
-  const columns = React.useMemo(
-    () =>
-      createMediaFilesColumns({
-        onMatch: setMatchFile,
-        onSubtitles: setSubtitlesFile,
-        onDelete: (file) => setDeleteFiles([file]),
-      }),
+  const actions = React.useMemo<MediaFileActions>(
+    () => ({
+      onMatch: setMatchFile,
+      onSubtitles: setSubtitlesFile,
+      onDelete: (file) => setDeleteFiles([file]),
+    }),
     [],
+  )
+  const unmatchedColumns = React.useMemo(
+    () => createUnmatchedFilesColumns(actions),
+    [actions],
   )
   const selectedFiles = files.filter((file) => rowSelection[file.id])
 
@@ -98,25 +102,52 @@ export function LibraryFilesCard({
       <CardHeader>
         <CardTitle>Library files</CardTitle>
         <CardDescription>
-          New uploads start unmatched until they are linked to a movie or
-          episode.
+          Browse matched movies and series, or match and clean up unmatched
+          uploads.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <Tabs
-          value={filter}
+          value={tab}
           onValueChange={clearingSelection((value) =>
-            onFilterChange(value as LibraryFilterKey),
+            onTabChange(value as LibraryTabKey),
           )}
         >
           <TabsList>
-            <TabsTrigger value="all">All</TabsTrigger>
-            <TabsTrigger value="matched">Matched</TabsTrigger>
+            <TabsTrigger value="movies">Movies</TabsTrigger>
+            <TabsTrigger value="series">Series</TabsTrigger>
             <TabsTrigger value="unmatched">Unmatched</TabsTrigger>
           </TabsList>
         </Tabs>
 
-        {isPending ? (
+        {tab === 'movies' ? (
+          <LibraryMoviesList
+            query={query}
+            onQueryChange={onQueryChange}
+            files={files}
+            isPending={isPending}
+            errorMessage={errorMessage}
+            hasPrevious={hasPrevious}
+            nextPageToken={nextPageToken}
+            onPrevious={onPrevious}
+            onNext={onNext}
+            actions={actions}
+          />
+        ) : tab === 'series' ? (
+          <LibrarySeriesList
+            query={query}
+            onQueryChange={onQueryChange}
+            series={series}
+            isPending={isPending}
+            errorMessage={errorMessage}
+            hasPrevious={hasPrevious}
+            nextPageToken={nextPageToken}
+            onPrevious={onPrevious}
+            onNext={onNext}
+            actions={actions}
+            onDeleteFiles={setDeleteFiles}
+          />
+        ) : isPending ? (
           <div className="flex flex-col gap-2">
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-10 w-full" />
@@ -125,7 +156,7 @@ export function LibraryFilesCard({
           <StatusAlert variant="destructive" description={errorMessage} />
         ) : (
           <DataTable
-            columns={columns}
+            columns={unmatchedColumns}
             data={files}
             getRowId={(row) => row.id}
             enableRowSelection
@@ -154,8 +185,8 @@ export function LibraryFilesCard({
                 icon={<FilmIcon />}
                 title={
                   query
-                    ? 'No files match this search.'
-                    : LIBRARY_FILTERS[filter].empty
+                    ? 'No unmatched files match this search.'
+                    : 'No unmatched files.'
                 }
               />
             }

@@ -278,4 +278,65 @@ describe('SubtitlesDialog', () => {
       expect(within(dialog).queryByText('English')).not.toBeInTheDocument(),
     )
   })
+
+  it('selects all subtitle tracks, lets you deselect one to keep, and bulk deletes the rest', async () => {
+    const calls = renderSubtitlesHarness({
+      initialTracks: [
+        {
+          id: 'sub-en',
+          language: 'en',
+          label: 'English',
+          isDefault: true,
+          isForced: false,
+          url: 'http://gw.test/v1/stream/obj-en',
+        },
+        {
+          id: 'sub-fr',
+          language: 'fr',
+          label: 'French',
+          isDefault: false,
+          isForced: false,
+          url: 'http://gw.test/v1/stream/obj-fr',
+        },
+        {
+          id: 'sub-de',
+          language: 'de',
+          label: 'German',
+          isDefault: false,
+          isForced: false,
+          url: 'http://gw.test/v1/stream/obj-de',
+        },
+      ],
+    })
+    const dialog = await openSubtitlesDialog('dune.mov')
+    expect(await within(dialog).findByText('English')).toBeInTheDocument()
+
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', { name: 'Select all subtitles' }),
+    )
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', { name: 'Select English' }),
+    )
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete selected (2)' }),
+    )
+
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Delete 2 subtitle tracks?',
+    })
+    fireEvent.click(
+      within(confirm).getByRole('button', { name: 'Delete 2 subtitles' }),
+    )
+
+    await waitFor(() => expect(calls.del).toHaveLength(2))
+    expect(calls.del.map((d) => d.subtitleTrackId)).toEqual([
+      'sub-fr',
+      'sub-de',
+    ])
+    await waitFor(() =>
+      expect(within(dialog).queryByText('French')).not.toBeInTheDocument(),
+    )
+    expect(within(dialog).queryByText('German')).not.toBeInTheDocument()
+    expect(within(dialog).getByText('English')).toBeInTheDocument()
+  })
 })

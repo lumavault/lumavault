@@ -203,6 +203,8 @@ export function mediaFileFilterFromWire(
       return 'unmatched'
     case MediaFileFilter.MATCHED:
       return 'matched'
+    case MediaFileFilter.MOVIES:
+      return 'movies'
     default:
       throw new ConnectError('filter is not valid', Code.InvalidArgument)
   }
@@ -231,8 +233,10 @@ export function unsupportedMediaFormatError(
 /** A library media file with its size and optional movie or episode match as a wire MediaFile. */
 export function mediaFileToWire(
   details: MediaFileDetails,
+  artUrl?: ArtUrlSigner,
 ): MessageInitShape<typeof MediaFileSchema> {
-  const { file, sizeBytes, movie, episode, series } = details
+  const { file, sizeBytes, movie, moviePosterObjectId, episode, series } =
+    details
   return {
     id: file.id,
     objectId: file.objectId,
@@ -248,6 +252,7 @@ export function mediaFileToWire(
             tmdbId: movie.tmdbId,
             title: movie.title,
             releaseYear: movie.releaseYear ?? 0,
+            posterUrl: artUrl ? artUrl(moviePosterObjectId) : '',
           },
         }
       : episode && series
@@ -470,6 +475,7 @@ function seriesBaseFields(series: CatalogSeriesSummary, artUrl: ArtUrlSigner) {
     backdropUrl: artUrl(series.backdropObjectId),
     watchedEpisodeCount: series.watchedEpisodeCount,
     totalEpisodeCount: series.totalEpisodeCount,
+    totalSizeBytes: series.totalSizeBytes,
     addedAt: series.addedAt ? timestampFromDate(series.addedAt) : undefined,
   }
 }
@@ -479,7 +485,10 @@ export function seriesSummaryToWire(
   series: PlayableSeriesSummary,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof SeriesSummarySchema> {
-  return seriesBaseFields(series, artUrl)
+  return {
+    ...seriesBaseFields(series, artUrl),
+    totalSizeBytes: series.totalSizeBytes,
+  }
 }
 
 /** An episode row as a CinemaService Episode message, not available with added_at unset when it has no file. */
