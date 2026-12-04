@@ -137,7 +137,11 @@ function RequestRow({
       className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:gap-6"
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="truncate font-medium">{shortLabel}</span>
+        <span className="truncate font-medium">
+          {request.episodeTitle
+            ? `${shortLabel} · ${request.episodeTitle}`
+            : shortLabel}
+        </span>
         <StepText request={request} />
         {downloading ? (
           <Progress

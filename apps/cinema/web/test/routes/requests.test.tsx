@@ -39,6 +39,7 @@ function episode(
   episodeNumber: number,
   step: ViewerStep,
   libraryId = '',
+  episodeTitle = '',
 ): MyRequest {
   const pad = (n: number) => String(n).padStart(2, '0')
   return create(MyRequestSchema, {
@@ -54,6 +55,7 @@ function episode(
     mode: RequestMode.WHEN_READY,
     step,
     libraryId,
+    episodeTitle,
   })
 }
 
@@ -220,5 +222,27 @@ describe('Requests page (/requests)', () => {
     expect(
       within(series).getByRole('button', { name: 'Cancel Severance S2 E1' }),
     ).toBeInTheDocument()
+  })
+
+  it('shows the episode title after the episode code when known', async () => {
+    renderRequests([
+      episode(
+        'r-e1',
+        'Severance',
+        95396,
+        1,
+        1,
+        ViewerStep.READY,
+        '',
+        'Good News About Hell',
+      ),
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.WAITING_IN_LINE),
+    ])
+
+    const series = await screen.findByRole('region', { name: 'Severance' })
+    expect(
+      within(series).getByText('S1 E1 · Good News About Hell'),
+    ).toBeInTheDocument()
+    expect(within(series).getByText('S1 E2')).toBeInTheDocument()
   })
 })

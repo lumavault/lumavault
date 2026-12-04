@@ -93,4 +93,6 @@ export interface UpgradableMediaFile {
   target: DownloadTarget
   /** The movie title, or the series title for an episode. */
   title: string
+  /** The episode name for an episode, null for a movie. */
+  episodeTitle: string | null
 }

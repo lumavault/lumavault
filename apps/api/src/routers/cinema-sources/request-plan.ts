@@ -109,6 +109,7 @@ function episodeJob(
       seasonNumber,
       episode.episodeNumber,
     ),
+    episodeTitle: episode.title,
     priority,
     mode,
     origin,

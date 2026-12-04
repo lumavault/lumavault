@@ -120,6 +120,8 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     episodeNumber: integer('episode_number'),
     // Saved at request time so job lists need no catalog lookup.
     displayTitle: text('display_title').notNull(),
+    // Episode name for an episode job, saved at request time. Null for a movie or when unknown.
+    episodeTitle: text('episode_title'),
     // Highest priority among the job's requests.
     priority: cinemaRequestPriority('priority').notNull(),
     status: cinemaDownloadJobStatus('status').notNull().default('queued'),
