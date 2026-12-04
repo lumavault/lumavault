@@ -24,6 +24,7 @@ import type {
   QualityPreset,
   QualityPresetRule,
   RankedCandidate,
+  ShowLayoutEntry,
 } from './types.js'
 
 const GIB = 1024 ** 3
@@ -71,7 +72,7 @@ export function rankCandidates(
           { ...context, preset: PLAY_NOW_FALLBACK_PRESET },
           reasons,
         )
-      : rankForPlayNow(watchable)
+      : rankForPlayNow(watchable, context)
   } else {
     ranked = rankByLadder(
       usable,
@@ -104,11 +105,16 @@ export function rankCandidates(
 }
 
 // Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
-function rankForPlayNow(watchable: AddonCandidate[]): AddonCandidate[] {
+function rankForPlayNow(
+  watchable: AddonCandidate[],
+  context: CandidateContext,
+): AddonCandidate[] {
   return [...watchable].sort(
     (a, b) =>
+      Number(isBadHash(a, context)) - Number(isBadHash(b, context)) ||
       Number(!playsDirectly(a)) - Number(!playsDirectly(b)) ||
       resolutionRank(a) - resolutionRank(b) ||
+      byHistoryAndPack(a, b, context) ||
       bySeeders(a, b),
   )
 }
@@ -134,17 +140,21 @@ function rankByLadder(
     .sort((a, b) => {
       const rule = tiers[a.tier]
       return (
+        Number(isBadHash(a.candidate, context)) -
+          Number(isBadHash(b.candidate, context)) ||
         a.tier - b.tier ||
         (context.relayFirst
           ? Number(!relayServable(a.candidate)) -
             Number(!relayServable(b.candidate))
           : 0) ||
         (rule
-          ? rule.releaseTypes.indexOf(a.candidate.releaseType) -
+          ? byHistoryAndPack(a.candidate, b.candidate, context) ||
+            rule.releaseTypes.indexOf(a.candidate.releaseType) -
               rule.releaseTypes.indexOf(b.candidate.releaseType) ||
             rule.videoCodecs.indexOf(a.candidate.videoCodec) -
               rule.videoCodecs.indexOf(b.candidate.videoCodec)
-          : resolutionRank(a.candidate) - resolutionRank(b.candidate)) ||
+          : resolutionRank(a.candidate) - resolutionRank(b.candidate) ||
+            byHistoryAndPack(a.candidate, b.candidate, context)) ||
         bySeeders(a.candidate, b.candidate)
       )
     })
@@ -197,8 +207,9 @@ function matchesRule(
   ) {
     return false
   }
+  // A whole-pack sizeBytes measures the entire season or series, not one episode.
   const perHour =
-    candidate.sizeBytes === null
+    candidate.sizeBytes === null || candidate.sizeScope === 'pack'
       ? null
       : gibPerHour(candidate.sizeBytes, runtimeMinutes)
   return (
@@ -273,7 +284,10 @@ function floorReason(
   ) {
     return 'needs_reencode'
   }
-  const perHour = gibPerHour(candidate.sizeBytes, context.runtimeMinutes)
+  const perHour =
+    candidate.sizeScope === 'pack'
+      ? null
+      : gibPerHour(candidate.sizeBytes, context.runtimeMinutes)
   if (perHour !== null && perHour < ASAP_MIN_GIB_PER_HOUR) {
     return 'low_bitrate'
   }
@@ -333,4 +347,100 @@ function resolutionRank(candidate: AddonCandidate): number {
       ? -1
       : PREFERRED_RESOLUTIONS.indexOf(candidate.resolution)
   return index === -1 ? PREFERRED_RESOLUTIONS.length : index
+}
+
+function candidateInfoHash(candidate: AddonCandidate): string | null {
+  return candidate.source.kind === 'torrent'
+    ? candidate.source.infoHash.toLowerCase()
+    : null
+}
+
+function isBadHash(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+): boolean {
+  const hash = candidateInfoHash(candidate)
+  return hash !== null && (context.badInfoHashes?.has(hash) ?? false)
+}
+
+function isPreferredHash(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+): boolean {
+  const hash = candidateInfoHash(candidate)
+  return hash !== null && (context.preferredInfoHashes?.has(hash) ?? false)
+}
+
+function isPack(candidate: AddonCandidate): boolean {
+  return candidate.packScope === 'season' || candidate.packScope === 'series'
+}
+
+// Within the same quality tier: known-good info hash first, then matching show layout,
+// then season or series packs ahead of single-episode torrents.
+function byHistoryAndPack(
+  a: AddonCandidate,
+  b: AddonCandidate,
+  context: CandidateContext,
+): number {
+  return (
+    Number(!isPreferredHash(a, context)) -
+      Number(!isPreferredHash(b, context)) ||
+    layoutMatchRank(a, context) - layoutMatchRank(b, context) ||
+    (context.preferSeasonPacks ? Number(!isPack(a)) - Number(!isPack(b)) : 0)
+  )
+}
+
+function layoutMatchRank(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+): number {
+  const preferred = context.preferredLayout
+  if (!preferred) {
+    return 2
+  }
+  const groupMatch =
+    (candidate.releaseGroup !== null &&
+      preferred.releaseGroups.has(candidate.releaseGroup.toLowerCase())) ||
+    (candidate.bingeGroup !== null &&
+      preferred.bingeGroups.has(candidate.bingeGroup))
+  if (groupMatch) {
+    return 0
+  }
+  if (
+    preferred.layouts.some((layout) =>
+      layoutMatchesCandidate(candidate, layout),
+    )
+  ) {
+    return 1
+  }
+  return 2
+}
+
+function layoutMatchesCandidate(
+  candidate: AddonCandidate,
+  layout: ShowLayoutEntry,
+): boolean {
+  if (
+    layout.releaseType === null &&
+    layout.videoCodec === null &&
+    layout.container === null
+  ) {
+    return false
+  }
+  if (
+    layout.releaseType !== null &&
+    candidate.releaseType !== layout.releaseType
+  ) {
+    return false
+  }
+  if (
+    layout.videoCodec !== null &&
+    candidate.videoCodec !== layout.videoCodec
+  ) {
+    return false
+  }
+  if (layout.container !== null && candidate.container !== layout.container) {
+    return false
+  }
+  return true
 }

@@ -167,10 +167,15 @@ async function upgradeFile(
   }
   let better: AddonCandidate[] = []
   if (sourceOf.size > 0) {
-    const context = await candidateContextFor(tmdbClientFor(ctx), file.target, {
-      preset: upgradePreset,
-      relayFirst: false,
-    })
+    const context = await candidateContextFor(
+      ctx.db,
+      tmdbClientFor(ctx),
+      file.target,
+      {
+        preset: upgradePreset,
+        relayFirst: false,
+      },
+    )
     // The stored copy's own duration judges sizes better than the TMDB runtime.
     const runtimeMinutes = Number(file.durationMs) / 60_000
     better = rankCandidates([...sourceOf.keys()], {
