@@ -1,23 +1,121 @@
+import {
+  isActiveJob,
+  isJobFor,
+} from '#/data/cinema/download-job/get-download-job.js'
+import type {
+  DownloadJobRow,
+  DownloadTarget,
+} from '#/data/cinema/download-job/types.js'
+import { uuid } from '#/data/sql.js'
+import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaRequests } from '#/db/schemas/cinema/requests.js'
-import { and, eq, inArray } from 'drizzle-orm'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import { and, desc, eq, gt, or } from 'drizzle-orm'
 
-/** The given jobs that at least one viewer asked for themselves. */
-export async function getJobIdsWithViewerRequests(
+import type { MyRequestItem, RemainingRequests, RequestRow } from './types.js'
+
+// Only requests the viewer made themselves; automatic ones stay out of their view.
+function isOwnViewerRequest(userId: string) {
+  return and(
+    eq(cinemaRequests.userId, userId),
+    eq(cinemaRequests.origin, 'viewer'),
+  )
+}
+
+/**
+ * The viewer's own requests on active jobs, plus those whose job finished after the given time,
+ * newest first.
+ */
+export async function getMyRequests(
   db: DbOrTx,
-  jobIds: string[],
-): Promise<Set<string>> {
-  if (jobIds.length === 0) {
-    return new Set()
-  }
-  const rows = await db
-    .selectDistinct({ jobId: cinemaRequests.jobId })
+  userId: string,
+  finishedSince: Date,
+): Promise<MyRequestItem[]> {
+  return db
+    .select({ request: cinemaRequests, job: cinemaDownloadJobs })
     .from(cinemaRequests)
+    .innerJoin(
+      cinemaDownloadJobs,
+      eq(cinemaDownloadJobs.id, cinemaRequests.jobId),
+    )
     .where(
       and(
-        inArray(cinemaRequests.jobId, jobIds),
-        eq(cinemaRequests.origin, 'viewer'),
+        isOwnViewerRequest(userId),
+        or(isActiveJob(), gt(cinemaDownloadJobs.updatedAt, finishedSince)),
       ),
     )
-  return new Set(rows.map((row) => row.jobId))
+    .orderBy(desc(cinemaRequests.createdAt), desc(cinemaRequests.id))
+}
+
+/** One of the viewer's own requests by ID, or null when it is missing, automatic, or not theirs. */
+export async function getMyRequestById(
+  db: DbOrTx,
+  userId: string,
+  requestId: string,
+): Promise<RequestRow | null> {
+  const [row] = await db
+    .select()
+    .from(cinemaRequests)
+    .where(
+      and(eq(cinemaRequests.id, uuid(requestId)), isOwnViewerRequest(userId)),
+    )
+    .limit(1)
+    .catch(noRowsOnBadUuid)
+  return row ?? null
+}
+
+/** The newest job of each given title that the viewer asked for themselves. */
+export async function getMyLatestRequestedJobs(
+  db: DbOrTx,
+  userId: string,
+  targets: DownloadTarget[],
+): Promise<DownloadJobRow[]> {
+  if (targets.length === 0) {
+    return []
+  }
+  const t = cinemaDownloadJobs
+  const rows = await db
+    .selectDistinctOn(
+      [t.tmdbMovieId, t.tmdbSeriesId, t.seasonNumber, t.episodeNumber],
+      { job: t },
+    )
+    .from(cinemaRequests)
+    .innerJoin(t, eq(t.id, cinemaRequests.jobId))
+    .where(and(isOwnViewerRequest(userId), or(...targets.map(isJobFor))))
+    .orderBy(
+      t.tmdbMovieId,
+      t.tmdbSeriesId,
+      t.seasonNumber,
+      t.episodeNumber,
+      desc(t.createdAt),
+      desc(t.id),
+    )
+  return rows.map((row) => row.job)
+}
+
+/** The requests of any origin still on a job. */
+export async function getRemainingRequests(
+  db: DbOrTx,
+  jobId: string,
+): Promise<RemainingRequests> {
+  const rows = await db
+    .select({ priority: cinemaRequests.priority, mode: cinemaRequests.mode })
+    .from(cinemaRequests)
+    .where(eq(cinemaRequests.jobId, jobId))
+  // Postgres declares priorities high first, so the enum order is the ranking.
+  const order = cinemaRequests.priority.enumValues
+  const priority = rows.reduce<RemainingRequests['priority']>(
+    (best, row) =>
+      best === null || order.indexOf(row.priority) < order.indexOf(best)
+        ? row.priority
+        : best,
+    null,
+  )
+  return {
+    priority,
+    hasAsap: rows.some((row) => row.mode === 'asap'),
+  }
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { MessageInitShape } from '@bufbuild/protobuf'
+import { toJsonString, type MessageInitShape } from '@bufbuild/protobuf'
 import {
   Code,
   ConnectError,
@@ -9,17 +9,26 @@ import {
 import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CinemaSourcesService,
+  ListMyRequestsResponseSchema,
   RequestMode,
   RequestStatus,
+  ViewerStep,
   type RequestTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { RequestTargetSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import {
+  getDownloadJobById,
+  getDownloadJobByIdForUpdate,
+  getLeasedDownloadJobForUpdate,
+} from '#/data/cinema/download-job/get-download-job-by-id.js'
+import { updateLeasedDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { setCinemaLibraryCapBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
+import type { DbOrTx } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -650,7 +659,10 @@ describe('RequestTitle', () => {
     expect(after!.id).toBe(before!.id)
     expect(after!.priority).toBe('high')
     expect((await requestOrigins()).S1E3).toBe('automatic,viewer')
-    expect(await statusesOf(alice, [1, 3])).toEqual([RequestStatus.REQUESTED])
+    expect(await statusesOf(bob, [1, 3])).toEqual([RequestStatus.REQUESTED])
+    expect(await statusesOf(alice, [1, 3])).toEqual([
+      RequestStatus.NOT_REQUESTED,
+    ])
   })
 
   it("turns a viewer's own automatic request into theirs when they ask", async () => {
@@ -658,7 +670,7 @@ describe('RequestTitle', () => {
     await request(alice, episodeTarget(1, 3))
     expect((await requestOrigins()).S1E3).toBe('viewer')
     expect(await episodeJobPriorities()).toMatchObject({ S1E3: 'high' })
-    expect(await statusesOf(bob, [1, 3])).toEqual([RequestStatus.REQUESTED])
+    expect(await statusesOf(alice, [1, 3])).toEqual([RequestStatus.REQUESTED])
   })
 
   it('never turns a viewer request back into an automatic one', async () => {
@@ -845,21 +857,34 @@ describe('RequestTitle with Play now', () => {
 describe('GetRequestStatuses', () => {
   it('leaves out an auto-queued next episode', async () => {
     await request(alice, episodeTarget(1, 2))
-    expect(await statusesOf(bob, [1, 2], [1, 3])).toEqual([
+    expect(await statusesOf(alice, [1, 2], [1, 3])).toEqual([
       RequestStatus.REQUESTED,
       RequestStatus.NOT_REQUESTED,
     ])
   })
 
-  it("reports each title's status in order, shared across viewers", async () => {
+  it("never shows another viewer's requests", async () => {
     await request(alice, episodeTarget(1, 1))
+    await request(bob, episodeTarget(1, 2))
+    expect(await statusesOf(alice, [1, 1], [1, 2])).toEqual([
+      RequestStatus.REQUESTED,
+      RequestStatus.NOT_REQUESTED,
+    ])
+    expect(await statusesOf(bob, [1, 1], [1, 2])).toEqual([
+      RequestStatus.NOT_REQUESTED,
+      RequestStatus.REQUESTED,
+    ])
+  })
+
+  it("reports each title's status in order", async () => {
+    await request(bob, episodeTarget(1, 1))
     await request(bob, episodeTarget(1, 2))
     await ctx.db
       .update(cinemaDownloadJobs)
       .set({ status: 'downloading' })
       .where(eq(cinemaDownloadJobs.episodeNumber, 2))
     await addEpisodeToLibrary(2, 1)
-    await request(alice, movieTarget)
+    await request(bob, movieTarget)
     await ctx.db
       .update(cinemaDownloadJobs)
       .set({ status: 'cancelled' })
@@ -915,6 +940,357 @@ describe('GetRequestStatuses', () => {
     expect(res.titles.map((t) => t.status)).toEqual([
       RequestStatus.NOT_REQUESTED,
     ])
+  })
+})
+
+describe('viewer steps on GetRequestStatuses', () => {
+  it("names the step and percent of the caller's own request only", async () => {
+    await request(alice, movieTarget)
+    const movie = async (account: TestUser) => {
+      const res = await sourcesClient(account.headers).getRequestStatuses({
+        targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+      })
+      const [title] = res.titles
+      return { step: title!.step, percent: title!.percent }
+    }
+    const setJob = (changes: Partial<typeof cinemaDownloadJobs.$inferInsert>) =>
+      ctx.db.update(cinemaDownloadJobs).set(changes)
+
+    expect(await movie(alice)).toEqual({
+      step: ViewerStep.FINDING_A_COPY,
+      percent: undefined,
+    })
+    expect(await movie(bob)).toEqual({
+      step: ViewerStep.UNSPECIFIED,
+      percent: undefined,
+    })
+
+    await setJob({ candidates: [WHEN_READY_PICK] })
+    expect((await movie(alice)).step).toBe(ViewerStep.WAITING_IN_LINE)
+
+    await setJob({
+      status: 'downloading',
+      downloaderStep: 'downloading',
+      downloadedBytes: 420n,
+      totalBytes: 1000n,
+    })
+    expect(await movie(alice)).toEqual({
+      step: ViewerStep.DOWNLOADING,
+      percent: 42,
+    })
+
+    await setJob({ downloaderStep: 'saving' })
+    expect(await movie(alice)).toEqual({
+      step: ViewerStep.FINISHING_UP,
+      percent: undefined,
+    })
+
+    await setJob({ status: 'cancelled' })
+    expect((await movie(alice)).step).toBe(ViewerStep.UNAVAILABLE)
+  })
+})
+
+function myRequests(account: TestUser) {
+  return sourcesClient(account.headers)
+    .listMyRequests({})
+    .then((res) => res.requests)
+}
+
+function cancel(account: TestUser, requestId: string) {
+  return sourcesClient(account.headers).cancelMyRequest({ requestId })
+}
+
+async function cancelledEvents() {
+  return ctx.db
+    .select()
+    .from(cinemaDownloadJobEvents)
+    .where(eq(cinemaDownloadJobEvents.kind, 'cancelled'))
+}
+
+// Holds a lock on the job until release is called, standing in for a transaction in flight.
+async function holdJobLock(
+  lock: (tx: DbOrTx) => Promise<unknown>,
+  then: (tx: DbOrTx) => Promise<unknown> = async () => {},
+) {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let locked!: () => void
+  const holding = new Promise<void>((resolve) => (locked = resolve))
+  const done = ctx.db.transaction(async (tx) => {
+    await lock(tx)
+    locked()
+    await gate
+    await then(tx)
+  })
+  await holding
+  return {
+    release: async () => {
+      release()
+      await done
+    },
+  }
+}
+
+function pause(ms = 150) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+describe('ListMyRequests', () => {
+  it("lists the caller's own requests newest first, without automatic or others' ones", async () => {
+    await request(alice, movieTarget)
+    await request(alice, episodeTarget(1, 1))
+    await request(bob, episodeTarget(2, 1))
+
+    const mine = await myRequests(alice)
+    expect(mine.map((r) => r.displayTitle)).toEqual([
+      'Breaking Bad S01E01',
+      'The Matrix',
+    ])
+    expect(mine[0]).toMatchObject({
+      seriesTitle: 'Breaking Bad',
+      mode: RequestMode.WHEN_READY,
+      step: ViewerStep.FINDING_A_COPY,
+    })
+    expect(mine[0]!.target?.target.value).toMatchObject({
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    })
+    expect(mine[0]!.requestedAt).toBeDefined()
+    expect(mine[1]!.seriesTitle).toBe('')
+    expect((await myRequests(bob)).map((r) => r.displayTitle)).toEqual([
+      'Breaking Bad S02E01',
+    ])
+  })
+
+  it('keeps finished requests for 30 days', async () => {
+    await request(alice, movieTarget)
+    await request(alice, episodeTarget(1, 1))
+    const day = 24 * 60 * 60 * 1000
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'ready', updatedAt: new Date(Date.now() - 31 * day) })
+      .where(eq(cinemaDownloadJobs.tmdbMovieId, MOVIE_TMDB_ID))
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({
+        status: 'unavailable',
+        updatedAt: new Date(Date.now() - 29 * day),
+      })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+    const mine = await myRequests(alice)
+    expect(mine.map((r) => [r.displayTitle, r.step])).toEqual([
+      ['Breaking Bad S01E01', ViewerStep.UNAVAILABLE],
+    ])
+  })
+
+  it('never names sources, candidates, or downloader steps', async () => {
+    await requestNow(alice, movieTarget)
+    await waitForCandidates()
+    await ctx.db.update(cinemaDownloadJobs).set({
+      status: 'downloading',
+      downloaderStep: 'preparing_playback',
+    })
+    const res = await sourcesClient(alice.headers).listMyRequests({})
+    expect(res.requests[0]).toMatchObject({
+      mode: RequestMode.ASAP,
+      step: ViewerStep.GETTING_READY_TO_PLAY,
+    })
+    const json = toJsonString(ListMyRequestsResponseSchema, res).toLowerCase()
+    for (const word of ['test source', 'play-now', 'torrent', 'preparing']) {
+      expect(json).not.toContain(word)
+    }
+  })
+
+  it('refuses callers without Cinema access', async () => {
+    expect(await codeOf(myRequests(outsider))).toBe(Code.FailedPrecondition)
+  })
+})
+
+describe('CancelMyRequest', () => {
+  it('keeps a shared job until the last viewer withdraws', async () => {
+    await request(alice, movieTarget)
+    await request(bob, movieTarget)
+
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    expect(await myRequests(alice)).toEqual([])
+    expect((await movieJob()).status).toBe('queued')
+    expect(await cancelledEvents()).toEqual([])
+
+    const [bobs] = await myRequests(bob)
+    await cancel(bob, bobs!.id)
+    expect((await movieJob()).status).toBe('cancelled')
+    const events = await cancelledEvents()
+    expect(events.map((e) => [e.userId, e.details])).toEqual([[bob.id, {}]])
+
+    // Removing it again succeeds.
+    expect(await codeOf(cancel(bob, bobs!.id))).toBe('ok')
+  })
+
+  it("leaves other viewers' and automatic requests alone", async () => {
+    await request(bob, movieTarget)
+    await request(alice, episodeTarget(1, 1))
+    const [bobs] = await myRequests(bob)
+    const [automatic] = await ctx.db
+      .select()
+      .from(cinemaRequests)
+      .where(eq(cinemaRequests.origin, 'automatic'))
+
+    expect(await codeOf(cancel(alice, bobs!.id))).toBe('ok')
+    expect(await codeOf(cancel(alice, automatic!.id))).toBe('ok')
+    expect(await codeOf(cancel(alice, randomUUID()))).toBe('ok')
+    expect(await requestOrigins()).toEqual({
+      movie: 'viewer',
+      S1E1: 'viewer',
+      S1E2: 'automatic',
+    })
+    expect(await codeOf(cancel(alice, 'nope'))).toBe(Code.InvalidArgument)
+    expect(await codeOf(cancel(outsider, bobs!.id))).toBe(
+      Code.FailedPrecondition,
+    )
+  })
+
+  it('keeps a job that still has an automatic request', async () => {
+    await request(bob, episodeTarget(1, 1))
+    await request(alice, episodeTarget(1, 2))
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    expect(await requestOrigins()).toEqual({
+      S1E1: 'viewer',
+      S1E2: 'automatic',
+      S1E3: 'automatic',
+    })
+    const statuses = await ctx.db
+      .select({ status: cinemaDownloadJobs.status })
+      .from(cinemaDownloadJobs)
+    expect(statuses.map((s) => s.status)).toEqual([
+      'queued',
+      'queued',
+      'queued',
+    ])
+  })
+
+  it("lowers a queued job's priority to the requests left on it", async () => {
+    await request(alice, seasonTarget(1))
+    await request(bob, episodeTarget(1, 3))
+    expect((await episodeJobPriorities()).S1E3).toBe('high')
+    const bobs = await myRequests(bob)
+    await cancel(bob, bobs.find((r) => r.displayTitle.endsWith('S01E03'))!.id)
+    expect((await episodeJobPriorities()).S1E3).toBe('low')
+  })
+
+  it('turns a queued Play now job back into When ready and clears its candidates', async () => {
+    await requestNow(alice, movieTarget)
+    await waitForCandidates()
+    await request(bob, movieTarget)
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    const job = await movieJob()
+    expect(job).toMatchObject({
+      status: 'queued',
+      mode: 'when_ready',
+      candidates: null,
+      attempts: 0,
+    })
+  })
+
+  it('cancels a downloading job when the last viewer withdraws', async () => {
+    await request(alice, movieTarget)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'downloading', leaseToken: randomUUID() })
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    expect((await movieJob()).status).toBe('cancelled')
+  })
+
+  it('keeps a job the relay is serving', async () => {
+    await requestNow(alice, movieTarget)
+    await waitForCandidates()
+    await ctx.db.update(cinemaDownloadJobs).set({
+      status: 'downloading',
+      leaseToken: randomUUID(),
+      servingFormat: 'file',
+      servingStartedAt: new Date(),
+    })
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    expect(await myRequests(alice)).toEqual([])
+    expect((await movieJob()).status).toBe('downloading')
+    expect(await cancelledEvents()).toEqual([])
+  })
+
+  it('dismisses a finished request without touching its job', async () => {
+    await request(alice, movieTarget)
+    await ctx.db.update(cinemaDownloadJobs).set({ status: 'ready' })
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    expect(await myRequests(alice)).toEqual([])
+    expect((await movieJob()).status).toBe('ready')
+    expect(await cancelledEvents()).toEqual([])
+  })
+
+  it('never leaves a joining viewer on the job a cancel ended', async () => {
+    await request(alice, movieTarget)
+    const job = await movieJob()
+    const [alices] = await myRequests(alice)
+    const held = await holdJobLock((tx) =>
+      getDownloadJobByIdForUpdate(tx, job.id),
+    )
+    // The cancel queues for the lock first, then the join.
+    const cancelled = cancel(alice, alices!.id)
+    await pause()
+    const joined = request(bob, movieTarget)
+    await pause()
+    await held.release()
+    await Promise.all([cancelled, joined])
+
+    expect((await getDownloadJobById(ctx.db, job.id))!.status).toBe('cancelled')
+    const rows = await ctx.db
+      .select({ job: cinemaDownloadJobs, request: cinemaRequests })
+      .from(cinemaRequests)
+      .innerJoin(
+        cinemaDownloadJobs,
+        eq(cinemaDownloadJobs.id, cinemaRequests.jobId),
+      )
+    expect(
+      rows.map((r) => [r.request.userId, r.job.status, r.job.id === job.id]),
+    ).toEqual([[bob.id, 'queued', false]])
+  })
+
+  it('keeps a job that finishes while a cancel waits, and a cancelled job cannot finish', async () => {
+    await request(alice, movieTarget)
+    const lease = { jobId: (await movieJob()).id, leaseToken: randomUUID() }
+    const setDownloading = () =>
+      ctx.db
+        .update(cinemaDownloadJobs)
+        .set({ status: 'downloading', leaseToken: lease.leaseToken })
+    await setDownloading()
+
+    const held = await holdJobLock(
+      (tx) => getLeasedDownloadJobForUpdate(tx, lease),
+      (tx) => updateLeasedDownloadJob(tx, lease, { status: 'ready' }),
+    )
+    const [alices] = await myRequests(alice)
+    const cancelled = cancel(alice, alices!.id)
+    await pause()
+    await held.release()
+    await cancelled
+    expect((await movieJob()).status).toBe('ready')
+    expect(await myRequests(alice)).toEqual([])
+    expect(await cancelledEvents()).toEqual([])
+
+    await ctx.db.delete(cinemaDownloadJobs)
+    await request(alice, movieTarget)
+    lease.jobId = (await movieJob()).id
+    await setDownloading()
+    const [again] = await myRequests(alice)
+    await cancel(alice, again!.id)
+    expect(
+      await updateLeasedDownloadJob(ctx.db, lease, { status: 'ready' }),
+    ).toBeNull()
+    expect((await movieJob()).status).toBe('cancelled')
   })
 })
 

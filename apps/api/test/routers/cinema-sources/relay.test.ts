@@ -9,12 +9,14 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  DownloadStep,
   QualityPreset,
   RelayPlaybackState,
   RelayStreamFormat,
   RequestMode,
   RequestStatus,
   VideoCodec,
+  ViewerStep,
   type DownloadTask,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -440,6 +442,62 @@ describe('GetRelayPlayback', () => {
     expect((await relayPlayback(viewer)).state).toBe(
       RelayPlaybackState.PREPARING,
     )
+  })
+
+  it('names the viewer step and the percent downloaded', async () => {
+    await queueJob()
+    const steps = async () => {
+      const res = await relayPlayback(viewer)
+      return { step: res.step, percent: res.percent }
+    }
+    expect(await steps()).toEqual({
+      step: ViewerStep.WAITING_IN_LINE,
+      percent: undefined,
+    })
+
+    const task = await claimAndWin()
+    expect(await steps()).toEqual({
+      step: ViewerStep.CONNECTING,
+      percent: undefined,
+    })
+
+    const progress = (step: DownloadStep, totalBytes?: bigint) =>
+      sourcesClient(admin.headers).reportDownloadProgress({
+        jobId: task.jobId,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 420n,
+        totalBytes,
+        step,
+      })
+    await progress(DownloadStep.DOWNLOADING)
+    expect(await steps()).toEqual({
+      step: ViewerStep.DOWNLOADING,
+      percent: undefined,
+    })
+    await progress(DownloadStep.DOWNLOADING, 1000n)
+    expect(await steps()).toEqual({ step: ViewerStep.DOWNLOADING, percent: 42 })
+    await progress(DownloadStep.PREPARING_PLAYBACK, 1000n)
+    expect(await steps()).toEqual({
+      step: ViewerStep.GETTING_READY_TO_PLAY,
+      percent: undefined,
+    })
+
+    await startServing(task)
+    await progress(DownloadStep.DOWNLOADING, 1000n)
+    const ready = await relayPlayback(viewer)
+    expect(ready.state).toBe(RelayPlaybackState.READY)
+    expect(ready.step).toBe(ViewerStep.DOWNLOADING)
+    expect(ready.percent).toBe(42)
+
+    await sourcesClient(admin.headers).failDownloadJob({
+      jobId: task.jobId,
+      leaseToken: task.leaseToken,
+      error: 'stuck',
+    })
+    expect(await steps()).toEqual({
+      step: ViewerStep.TRYING_ANOTHER_COPY,
+      percent: undefined,
+    })
   })
 
   it('keeps handing out links for 6 hours after the job finishes', async () => {
