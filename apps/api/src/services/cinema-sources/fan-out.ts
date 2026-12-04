@@ -13,6 +13,7 @@ import { createTmdbClient, type TmdbClient } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { SOURCE_CHECK_TIMEOUT_MS } from './constants.js'
+import { addonEpisodeNumber } from './episode-number.js'
 
 /** What one enabled source offered. Empty when it failed or timed out, with error set. */
 export interface SourceStreams {
@@ -37,7 +38,7 @@ export async function fetchSourceStreams(
   ctx: ModuleContext,
   target: DownloadTarget,
 ): Promise<SourceStreams[] | null> {
-  const streamTarget = await toStreamTarget(tmdbClientFor(ctx), target)
+  const streamTarget = await toStreamTarget(ctx, target)
   if (!streamTarget) {
     return null
   }
@@ -47,33 +48,44 @@ export async function fetchSourceStreams(
   )
 }
 
-// Looks up the IMDb ID add-ons need and the TMDB name used to check each stream's title.
+// Looks up the IMDb ID add-ons need, the TMDB name and year used to check each stream's
+// title, and for an episode the numbers add-ons know it by.
 async function toStreamTarget(
-  tmdb: TmdbClient,
+  ctx: ModuleContext,
   target: DownloadTarget,
 ): Promise<AddonStreamTarget | null> {
+  const tmdb = tmdbClientFor(ctx)
   if (target.kind === 'movie') {
     const [imdbId, movie] = await Promise.all([
       tmdb.getMovieImdbId(target.tmdbMovieId),
       tmdb.getMovie(target.tmdbMovieId),
     ])
     return imdbId && movie
-      ? { kind: 'movie', imdbId, title: movie.title }
+      ? { kind: 'movie', imdbId, title: movie.title, year: movie.releaseYear }
       : null
   }
   const [imdbId, series] = await Promise.all([
     tmdb.getSeriesImdbId(target.tmdbSeriesId),
     tmdb.getSeries(target.tmdbSeriesId),
   ])
-  return imdbId && series
-    ? {
-        kind: 'series',
-        imdbId,
-        title: series.title,
-        season: target.seasonNumber,
-        episode: target.episodeNumber,
-      }
-    : null
+  if (!imdbId || !series) {
+    return null
+  }
+  const requested = {
+    season: target.seasonNumber,
+    episode: target.episodeNumber,
+  }
+  // A slow catalog lookup must not hold up the reply, so it falls back to TMDB's numbers.
+  const { season, episode } = await withDeadline(
+    addonEpisodeNumber(
+      tmdb,
+      ctx.addons,
+      { tmdbId: target.tmdbSeriesId, imdbId, seasons: series.seasons },
+      requested,
+    ),
+    SOURCE_CHECK_TIMEOUT_MS,
+  ).catch(() => requested)
+  return { kind: 'series', imdbId, title: series.title, season, episode }
 }
 
 async function askSource(

@@ -24,6 +24,7 @@ import { createAddonClient } from '#/lib/addons/index.js'
 import {
   createTmdbClient,
   type TmdbMovieDetails,
+  type TmdbSeasonDetails,
   type TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
 import { RPC_PREFIX } from '#/routes.js'
@@ -65,6 +66,8 @@ let addonServer: Server
 let addonOrigin: string
 // Paths the fake add-ons were asked for, in order.
 let requested: string[]
+// Episodes the fake Cinemeta lists for the series. Empty means it does not know it.
+let cinemetaVideos: unknown[]
 
 let database: TestDatabase
 let ctx: ModuleContext
@@ -97,6 +100,23 @@ function seriesDetails(title: string): TmdbSeriesDetails {
   }
 }
 
+// TMDB lists the series as one long season of five weekly episodes.
+function longSeason(): TmdbSeasonDetails {
+  return {
+    tmdbSeriesId: SERIES_TMDB_ID,
+    seasonNumber: 1,
+    episodes: [1, 2, 3, 4, 5].map((n) => ({
+      tmdbId: 1000 + n,
+      episodeNumber: n,
+      title: `Episode ${n}`,
+      overview: '',
+      airDate: `2023-07-0${n}`,
+      runtimeMinutes: 24,
+      stillPath: null,
+    })),
+  }
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(body))
@@ -104,6 +124,10 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 // /good answers with one stream, /empty with none, /slow never answers, /broken fails.
 function serveAddons(path: string, res: ServerResponse): void {
+  if (path === `/cinemeta/meta/series/${SERIES_IMDB_ID}.json`) {
+    sendJson(res, 200, { meta: { videos: cinemetaVideos } })
+    return
+  }
   requested.push(path)
   if (path.startsWith('/good/')) {
     sendJson(res, 200, GOOD_STREAMS)
@@ -188,6 +212,9 @@ beforeAll(async () => {
     async getSeries(id: number) {
       return id === SERIES_TMDB_ID ? seriesDetails('Breaking Bad') : null
     },
+    async getSeason(id: number, seasonNumber: number) {
+      return id === SERIES_TMDB_ID && seasonNumber === 1 ? longSeason() : null
+    },
   }
 
   database = await createTestDatabase()
@@ -196,6 +223,7 @@ beforeAll(async () => {
     tmdb,
     addons: createAddonClient({
       allowList: ['127.0.0.1'],
+      cinemetaUrl: `${addonOrigin}/cinemeta`,
       maxRetries: 0,
       timeoutMs: 200,
     }),
@@ -219,6 +247,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   requested = []
+  cinemetaVideos = []
   await database.db.delete(cinemaSources)
 })
 
@@ -286,6 +315,34 @@ describe('CheckRequestable', () => {
     expect(res.requestable).toBe(true)
     expect(requested).toEqual([
       `/good/stream/series/${SERIES_IMDB_ID}:2:5.json`,
+    ])
+  })
+
+  it('asks sources by Cinemeta numbering when TMDB lists one long season', async () => {
+    await addSource('good')
+    // Cinemeta splits it in two and dates each episode a day earlier, in UTC.
+    cinemetaVideos = [
+      { season: 1, episode: 1, released: '2023-06-30T15:00:00.000Z' },
+      { season: 1, episode: 2, released: '2023-07-01T15:00:00.000Z' },
+      { season: 1, episode: 3, released: '2023-07-02T15:00:00.000Z' },
+      { season: 2, episode: 1, released: '2023-07-03T15:00:00.000Z' },
+      { season: 2, episode: 2, released: '2023-07-04T15:00:00.000Z' },
+    ]
+    const res = await sourcesClient(viewer.headers).checkRequestable({
+      target: {
+        target: {
+          case: 'episode',
+          value: {
+            tmdbSeriesId: SERIES_TMDB_ID,
+            seasonNumber: 1,
+            episodeNumber: 5,
+          },
+        },
+      },
+    })
+    expect(res.requestable).toBe(true)
+    expect(requested).toEqual([
+      `/good/stream/series/${SERIES_IMDB_ID}:2:2.json`,
     ])
   })
 

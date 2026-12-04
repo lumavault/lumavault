@@ -82,7 +82,12 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if err := space.Reserve(ctx, uint64(size+extra)); err != nil {
 		return "", err
 	}
-	t.Want(files...)
+	if task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		t.WantPlayNow(file, sidecars...)
+		defer t.EndPlayNow()
+	} else {
+		t.Want(files...)
+	}
 	if f.Relay != nil && task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
 		offered = &torrentMedia{t: t, f: file, release: space.DetachSource()}
 		f.Relay.Offer(task.GetJobId(), dir, offered)
@@ -93,6 +98,7 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		complete: func() bool {
 			return !slices.ContainsFunc(files, func(w *torrent.File) bool { return !bittorrent.Complete(w) })
 		},
+		paused: t.Paused,
 	}, uint64(size), stall, progress); err != nil {
 		return "", err
 	}
@@ -122,18 +128,19 @@ func sum(files []*torrent.File, size func(*torrent.File) int64) int64 {
 	return n
 }
 
-// counters reads one job's download state: its file's bytes, the whole torrent's bytes, and
-// whether its file is complete.
+// counters reads one job's download state: its file's bytes, the whole torrent's bytes,
+// whether its file is complete, and whether it is paused for a Play now fetch.
 type counters struct {
 	file     func() int64
 	torrent  func() int64
 	complete func() bool
+	paused   func() bool
 }
 
 // wait polls until the job's file is complete. It fails only when the whole torrent gets no
 // new bytes for stall: a file waiting while a sibling job's file in the same torrent downloads
-// is queued, not stuck. Its lease keeps renewing meanwhile, since progress reports run on their
-// own timer.
+// or while paused for a Play now fetch is queued, not stuck. Its lease keeps renewing
+// meanwhile, since progress reports run on their own timer.
 func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.Duration, progress Progress) error {
 	ticker := time.NewTicker(orDefault(f.PollInterval, constants.TorrentPollInterval))
 	defer ticker.Stop()
@@ -143,7 +150,7 @@ func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.
 		if done != last {
 			progress(uint64(done), total)
 		}
-		if done != last || torrentDone != lastTorrent {
+		if done != last || torrentDone != lastTorrent || (c.paused != nil && c.paused()) {
 			last, lastTorrent, lastChange = done, torrentDone, time.Now()
 		}
 		if c.complete() {

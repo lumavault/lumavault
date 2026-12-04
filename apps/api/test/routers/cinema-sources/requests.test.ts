@@ -19,6 +19,7 @@ import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
+import { setCinemaLibraryCapBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -31,7 +32,6 @@ import {
   cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
-import { setCinemaLibraryCapBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
 import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
 import {
@@ -120,6 +120,9 @@ const fakeAddons: AddonClient = {
   },
   async getStreams() {
     return [playableTorrent('play-now')]
+  },
+  async getSeriesEpisodes() {
+    return []
   },
 }
 

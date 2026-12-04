@@ -148,7 +148,7 @@ func TestControlErrorMapping(t *testing.T) {
 	wantCode(t, err, connect.CodeInvalidArgument)
 }
 
-func TestRunGarbageCollectionDisabledByDefault(t *testing.T) {
+func TestRunGarbageCollectionNotConfigured(t *testing.T) {
 	h := newHarness(t)
 	_, err := h.client.RunGarbageCollection(context.Background(), &lumavaultv1.RunGarbageCollectionRequest{})
 	wantCode(t, err, connect.CodeFailedPrecondition)

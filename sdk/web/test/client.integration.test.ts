@@ -203,15 +203,10 @@ describe('LumaVaultClient against a real gateway', () => {
     }
   }, 120_000)
 
-  it('rejects runGarbageCollection by default and runs it when dev tools are enabled', async () => {
-    await expect(client.runGarbageCollection()).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof ConnectError && err.code === Code.FailedPrecondition,
-    )
-
+  it('runs garbage collection with and without the grace period', async () => {
+    // A fresh Gateway so chunks left by other tests do not change the count.
     const devGateway = await startGateway({
       ...TICKET_ENV,
-      LUMAVAULT_DEV_TOOLS: 'true',
       LUMAVAULT_GC_INTERVAL: '0',
     })
     try {

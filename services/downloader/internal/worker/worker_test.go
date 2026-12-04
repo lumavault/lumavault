@@ -64,6 +64,7 @@ type fakeAPI struct {
 	serving       map[string]int
 	servingFormat map[string]cinemav1.RelayStreamFormat
 	stalled       map[string]bool
+	released      []string
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -93,18 +94,30 @@ func (a *fakeAPI) authed(ctx context.Context) error {
 	return connect.NewError(connect.CodeUnauthenticated, "invalid API key")
 }
 
-func (a *fakeAPI) ClaimDownloadJob(ctx context.Context, _ *cinemav1.ClaimDownloadJobRequest) (*cinemav1.ClaimDownloadJobResponse, error) {
+func (a *fakeAPI) ClaimDownloadJob(ctx context.Context, req *cinemav1.ClaimDownloadJobRequest) (*cinemav1.ClaimDownloadJobResponse, error) {
 	if err := a.authed(ctx); err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.queue) == 0 {
-		return &cinemav1.ClaimDownloadJobResponse{}, nil
+	for i, task := range a.queue {
+		if req.GetAsapOnly() && task.GetMode() != cinemav1.RequestMode_REQUEST_MODE_ASAP {
+			continue
+		}
+		a.queue = append(a.queue[:i], a.queue[i+1:]...)
+		return &cinemav1.ClaimDownloadJobResponse{Task: task}, nil
 	}
-	task := a.queue[0]
-	a.queue = a.queue[1:]
-	return &cinemav1.ClaimDownloadJobResponse{Task: task}, nil
+	return &cinemav1.ClaimDownloadJobResponse{}, nil
+}
+
+func (a *fakeAPI) ReleaseDownloadJob(ctx context.Context, req *cinemav1.ReleaseDownloadJobRequest) (*cinemav1.ReleaseDownloadJobResponse, error) {
+	if err := a.authed(ctx); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.released = append(a.released, req.GetJobId())
+	a.mu.Unlock()
+	return &cinemav1.ReleaseDownloadJobResponse{}, nil
 }
 
 func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.ReportDownloadProgressRequest) (*cinemav1.ReportDownloadProgressResponse, error) {
@@ -718,4 +731,45 @@ func TestHTTPSJobToPrivateAddressFails(t *testing.T) {
 func withSize(t *cinemav1.DownloadTask, n uint64) *cinemav1.DownloadTask {
 	t.SizeBytes = &n
 	return t
+}
+
+func TestPreemptsWhenReadyForPlayNow(t *testing.T) {
+	path, _ := localFile(t, 128)
+	bgStarted := make(chan struct{})
+	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+		if task.GetJobId() == "bg-1" {
+			close(bgStarted)
+			<-ctx.Done()
+			return "", context.Cause(ctx)
+		}
+		return localFetcher{path}.Fetch(ctx, task, dir, space, progress)
+	})
+	api := newFakeAPI(task("bg-1", "https://example.com/bg.mp4"))
+	h := start(t, api, fetcher, 1)
+	<-bgStarted
+
+	api.mu.Lock()
+	api.queue = append(api.queue, asap(task("play-1", "https://example.com/play.mp4")))
+	api.mu.Unlock()
+
+	h.waitDone(t, 1)
+	h.shutdown()
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if api.finished["play-1"] == "" {
+		t.Fatal("Play now job did not finish after preempting When ready job")
+	}
+	if !slices.Contains(api.released, "bg-1") {
+		t.Errorf("released = %v, want bg-1", api.released)
+	}
+	if len(api.failures["bg-1"]) != 0 {
+		t.Errorf("preempted job should not be failed: %v", api.failures["bg-1"])
+	}
+}
+
+type fetchFunc func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error)
+
+func (f fetchFunc) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+	return f(ctx, task, dir, space, progress)
 }

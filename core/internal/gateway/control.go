@@ -145,14 +145,13 @@ func (g *gateway) DeleteObject(ctx context.Context, req *lumavaultv1.DeleteObjec
 	return &lumavaultv1.DeleteObjectResponse{}, nil
 }
 
-// RunGarbageCollection triggers one chunk garbage-collection pass on demand. Service-key only
-// and available only when dev tools are enabled on the Gateway.
+// RunGarbageCollection triggers one chunk garbage-collection pass on demand. Service-key only.
 func (g *gateway) RunGarbageCollection(ctx context.Context, req *lumavaultv1.RunGarbageCollectionRequest) (*lumavaultv1.RunGarbageCollectionResponse, error) {
 	if err := g.requireService(ctx, "RunGarbageCollection"); err != nil {
 		return nil, err
 	}
 	if g.onDemandGC == nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "on-demand garbage collection is only available in dev mode")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "on-demand garbage collection is not configured")
 	}
 	grace := g.defaultGCGrace
 	if d := req.GetGracePeriod(); d != nil {

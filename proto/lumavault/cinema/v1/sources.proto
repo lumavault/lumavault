@@ -133,6 +133,10 @@ service CinemaSourcesService {
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
   // when the job has used its attempts and is now unavailable.
   rpc FailDownloadJob(FailDownloadJobRequest) returns (FailDownloadJobResponse);
+
+  // Puts a leased job back in the queue without counting a failed attempt, used when the
+  // downloader preempts a When ready job to make room for a Play now job.
+  rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
 }
 
 // A movie or episode identified by its catalog IDs, as SearchCatalog returns them.
@@ -561,7 +565,11 @@ message ReportRaceWinnerResponse {
   google.protobuf.Timestamp lease_expires_at = 1;
 }
 
-message ClaimDownloadJobRequest {}
+message ClaimDownloadJobRequest {
+  // When true, only claims a Play now job, used when all slots are full and the downloader
+  // will preempt a running When ready job to make room.
+  bool asap_only = 1;
+}
 
 message ClaimDownloadJobResponse {
   // Unset when no job is queued.
@@ -625,3 +633,10 @@ message FailDownloadJobResponse {
   // Next candidate under the same lease, unset when the job is now unavailable.
   DownloadTask next = 1;
 }
+
+message ReleaseDownloadJobRequest {
+  string job_id = 1;
+  string lease_token = 2;
+}
+
+message ReleaseDownloadJobResponse {}

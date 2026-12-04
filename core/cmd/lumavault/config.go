@@ -17,7 +17,6 @@ type config struct {
 	dataDir       string
 	gcInterval    time.Duration
 	gcGracePeriod time.Duration
-	devTools      bool
 	// ticketSecret turns on storage ticket checks when set. serviceKey must be set with it.
 	ticketSecret string
 	serviceKey   string
@@ -33,10 +32,6 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	devTools, err := boolFromEnv(envDevTools, false)
-	if err != nil {
-		return cfg, err
-	}
 
 	fs := flag.NewFlagSet("lumavault", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -44,7 +39,6 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&cfg.dataDir, "data-dir", stringFromEnv(envDataDir, defaultDataDir), "root directory for chunk and metadata stores (env "+envDataDir+")")
 	fs.DurationVar(&cfg.gcInterval, "gc-interval", gcInterval, "time between chunk GC sweeps, 0 disables GC (env "+envGCInterval+")")
 	fs.DurationVar(&cfg.gcGracePeriod, "gc-grace-period", gcGrace, "minimum age before an unreferenced chunk can be deleted (env "+envGCGracePeriod+")")
-	fs.BoolVar(&cfg.devTools, "dev-tools", devTools, "enable dev-only maintenance RPCs such as on-demand GC (env "+envDevTools+")")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -91,19 +85,4 @@ func durationFromEnv(key string, fallback time.Duration) (time.Duration, error) 
 		return 0, fmt.Errorf("%s: %w", key, err)
 	}
 	return d, nil
-}
-
-func boolFromEnv(key string, fallback bool) (bool, error) {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback, nil
-	}
-	switch v {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	default:
-		return false, fmt.Errorf("%s: expected true or false, got %q", key, v)
-	}
 }

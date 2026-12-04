@@ -23,6 +23,37 @@ function hasFfmpeg(): boolean {
   }
 }
 
+// ffmpeg before 9 drops audio stream titles when writing MP4, so probed labels come back empty.
+function mp4KeepsStreamTitles(dir: string): boolean {
+  const out = join(dir, 'title-check.mp4')
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=duration=0.1',
+    '-c:a',
+    'aac',
+    '-metadata:s:a:0',
+    'title=Check',
+    out,
+  ])
+  const probe = JSON.parse(
+    execFileSync('ffprobe', [
+      '-v',
+      'error',
+      '-print_format',
+      'json',
+      '-show_streams',
+      out,
+    ]).toString(),
+  ) as { streams: { tags?: Record<string, string> }[] }
+  const tags = probe.streams[0]?.tags ?? {}
+  return (tags.title ?? tags.name) === 'Check'
+}
+
 interface RecordedAudioUpdate {
   mediaFileId: string
   videoFilename?: string
@@ -251,10 +282,13 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
   let fixtureDir: string
   let assets: Map<string, Buffer>
   let server: MediaServer
+  let probedLabel: (title: string) => string
 
   beforeEach(async () => {
     workDir = await mkdtemp(join(tmpdir(), 'lv-backfill-work-'))
     fixtureDir = await mkdtemp(join(tmpdir(), 'lv-backfill-fixtures-'))
+    const keepsTitles = mp4KeepsStreamTitles(fixtureDir)
+    probedLabel = (title) => (keepsTitles ? title : '')
     assets = new Map<string, Buffer>()
     assets.set('silent.mp4', await makeMp4(fixtureDir, 'silent.mp4', []))
     assets.set(
@@ -381,7 +415,7 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
       {
         streamIndex: 1,
         language: 'en',
-        label: 'English',
+        label: probedLabel('English'),
         codec: 'aac',
         channels: 1,
         isDefault: true,
@@ -452,7 +486,7 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
       {
         streamIndex: 1,
         language: 'tr',
-        label: 'Turkish',
+        label: probedLabel('Turkish'),
         codec: 'aac',
         channels: 1,
         isDefault: true,
@@ -461,7 +495,7 @@ describe.skipIf(!hasFfmpeg())('runBackfillAudio', () => {
       {
         streamIndex: 2,
         language: 'en',
-        label: 'English',
+        label: probedLabel('English'),
         codec: 'aac',
         channels: 1,
         isDefault: false,

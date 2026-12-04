@@ -1,12 +1,18 @@
+import { TtlCache } from '#/lib/cache.js'
 import { retryHttp } from '#/lib/retry.js'
 
 import { createAddressGuard } from './address.js'
 import {
+  CINEMETA_CACHE_MAX_ENTRIES,
+  CINEMETA_CACHE_TTL_MS,
+  CINEMETA_MAX_RESPONSE_BYTES,
   DEFAULT_ADDON_MAX_REDIRECTS,
   DEFAULT_ADDON_MAX_RESPONSE_BYTES,
   DEFAULT_ADDON_TIMEOUT_MS,
+  DEFAULT_CINEMETA_URL,
   IMDB_ID_RE,
   MANIFEST_PATH_SUFFIX,
+  META_RESOURCE,
   STREAM_RESOURCE,
 } from './constants.js'
 import {
@@ -15,11 +21,16 @@ import {
   parseUrl,
   type GuardedGetOptions,
 } from './http.js'
-import { normalizeManifest, normalizeStreams } from './normalize.js'
+import {
+  normalizeEpisodes,
+  normalizeManifest,
+  normalizeStreams,
+} from './normalize.js'
 import {
   AddonError,
   type AddonClient,
   type AddonClientOptions,
+  type AddonEpisode,
   type AddonStreamTarget,
 } from './types.js'
 
@@ -41,9 +52,24 @@ export function createAddonClient(
     sleep: options.sleep,
     now: options.now,
   }
+  const cinemetaUrl = (options.cinemetaUrl ?? DEFAULT_CINEMETA_URL).replace(
+    /\/+$/,
+    '',
+  )
+  const seriesEpisodes = new TtlCache<string, AddonEpisode[]>(
+    CINEMETA_CACHE_TTL_MS,
+    CINEMETA_CACHE_MAX_ENTRIES,
+    options.now,
+  )
 
-  async function getJson(url: URL): Promise<unknown> {
-    const res = await retryHttp(() => guardedGet(url, getOptions), retryOptions)
+  async function getJson(
+    url: URL,
+    maxResponseBytes = getOptions.maxResponseBytes,
+  ): Promise<unknown> {
+    const res = await retryHttp(
+      () => guardedGet(url, { ...getOptions, maxResponseBytes }),
+      retryOptions,
+    )
     if (!res.ok) {
       await res.body?.cancel()
       throw new AddonError(
@@ -74,7 +100,32 @@ export function createAddonClient(
         `${base}/${STREAM_RESOURCE}/${target.kind}/${streamId(target)}.json`,
         manifest.origin,
       )
-      return normalizeStreams(await getJson(url), target.title)
+      return normalizeStreams(
+        await getJson(url),
+        target.title,
+        target.kind === 'movie' ? target.year : null,
+      )
+    },
+
+    async getSeriesEpisodes(imdbId) {
+      if (!IMDB_ID_RE.test(imdbId)) {
+        throw new AddonError('invalid', 'Not a valid IMDb ID')
+      }
+      const cached = seriesEpisodes.get(imdbId)
+      if (cached) {
+        return cached.value
+      }
+      const url = parseUrl(
+        `${cinemetaUrl}/${META_RESOURCE}/series/${imdbId}.json`,
+      )
+      const episodes = normalizeEpisodes(
+        await getJson(url, CINEMETA_MAX_RESPONSE_BYTES),
+      )
+      // An empty list is not kept, so a series Cinemeta adds later is picked up.
+      if (episodes.length > 0) {
+        seriesEpisodes.set(imdbId, episodes)
+      }
+      return episodes
     },
   }
 }

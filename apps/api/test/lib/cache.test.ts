@@ -1,4 +1,4 @@
-import { TtlCache } from '#/lib/tmdb/cache.js'
+import { TtlCache } from '#/lib/cache.js'
 import { describe, expect, it } from 'vitest'
 
 describe('TtlCache', () => {

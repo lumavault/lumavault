@@ -298,6 +298,16 @@ describe('matchesTitle', () => {
     expect(matchesTitle(['matrix.mp4'], 'The Matrix')).toBe(true)
   })
 
+  it('refuses a different year after a movie title, allowing the year before', () => {
+    expect(
+      matchesTitle(['F1.2026.R04.Miami.Grand.Prix.SkyF1HD.1080P'], 'F1', 2025),
+    ).toBe(false)
+    expect(matchesTitle(['F1.2025.1080p.WEB-DL.mkv'], 'F1', 2025)).toBe(true)
+    expect(matchesTitle(['Anora.2024.1080p.WEB'], 'Anora', 2025)).toBe(true)
+    expect(matchesTitle(['F1.2026.R04.Miami'], 'F1')).toBe(true)
+    expect(matchesTitle(['F1.1080p.WEB'], 'F1', 2025)).toBe(true)
+  })
+
   it('matches when any line of the stream title names it', () => {
     expect(
       matchesTitle(

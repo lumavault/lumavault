@@ -111,7 +111,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 		racers = append(racers, r)
 	}
 
-	winner, err := w.pickWinner(ctx, racers)
+	winner, err := w.pickWinner(ctx, task.GetJobId(), racers)
 	if winner == nil {
 		stopAll(err, nil)
 		return nil, err
@@ -170,11 +170,18 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 }
 
 // pickWinner waits out the race and returns the racer to keep: the first to finish its whole
-// file, else the one with the most bytes, ties going to the better-ranked candidate. It returns
-// no racer when none fetched a byte or ctx ended.
-func (w *Worker) pickWinner(ctx context.Context, racers []*racer) (*racer, error) {
+// file, or the first whose head and tail are ready to serve on the relay, else the one with
+// the most bytes when the race window ends (ties going to the better-ranked candidate). It
+// returns no racer when none fetched a byte or ctx ended.
+func (w *Worker) pickWinner(ctx context.Context, jobID string, racers []*racer) (*racer, error) {
 	timer := time.NewTimer(w.cfg.RaceWindow)
 	defer timer.Stop()
+	var readyCh <-chan time.Time
+	if w.cfg.Relay != nil {
+		readyTick := time.NewTicker(constants.RelayPollInterval)
+		defer readyTick.Stop()
+		readyCh = readyTick.C
+	}
 	ended := make(chan *racer, len(racers))
 	for _, r := range racers {
 		go func() {
@@ -183,14 +190,20 @@ func (w *Worker) pickWinner(ctx context.Context, racers []*racer) (*racer, error
 		}()
 	}
 	var errs []error
+	finished := 0
 wait:
-	for range racers {
+	for finished < len(racers) {
 		select {
 		case r := <-ended:
+			finished++
 			if r.err == nil {
 				return r, nil
 			}
 			errs = append(errs, fmt.Errorf("candidate %d: %w", r.index, r.err))
+		case <-readyCh:
+			if best := w.bestReadyRacer(jobID, racers); best != nil {
+				return best, nil
+			}
 		case <-timer.C:
 			break wait
 		case <-ctx.Done():
@@ -214,4 +227,20 @@ wait:
 		return nil, errors.Join(append([]error{errNoBytes}, errs...)...)
 	}
 	return best, nil
+}
+
+// bestReadyRacer returns the ready raced candidate with the most downloaded bytes (ties going
+// to the better-ranked candidate), or nil when none is ready yet.
+func (w *Worker) bestReadyRacer(jobID string, racers []*racer) *racer {
+	var best *racer
+	var bestBytes uint64
+	for _, r := range racers {
+		if r.finished() || !w.cfg.Relay.CandidateReady(jobID, r.dir) {
+			continue
+		}
+		if b := r.bytes(); best == nil || b > bestBytes || (b == bestBytes && r.index < best.index) {
+			best, bestBytes = r, b
+		}
+	}
+	return best
 }

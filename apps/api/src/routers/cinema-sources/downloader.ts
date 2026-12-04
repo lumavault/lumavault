@@ -10,6 +10,7 @@ import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.j
 import type { DownloadJobLease } from '#/data/cinema/download-job/types.js'
 import {
   claimNextDownloadJob,
+  releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
@@ -224,12 +225,14 @@ export const module: ApiModule = {
   rpc(router, ctx) {
     router.rpc(
       CinemaSourcesService.method.claimDownloadJob,
-      async (_req, call) => {
+      async (req, call) => {
         await requireSuperAdmin(call, ctx)
         // A claimed job with no candidate left cannot run, so it ends unavailable and the
         // next one is tried. Each pass takes a job off the queue, so this always ends.
         for (;;) {
-          const row = await claimNextDownloadJob(ctx.db, leaseExpiry())
+          const row = await claimNextDownloadJob(ctx.db, leaseExpiry(), {
+            asapOnly: req.asapOnly,
+          })
           if (!row) {
             return {}
           }
@@ -402,6 +405,16 @@ export const module: ApiModule = {
           return downloadTaskToWire(row!, candidate)
         })
         return next ? { next } : {}
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.releaseDownloadJob,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        await releaseLeasedDownloadJob(ctx.db, lease)
+        return {}
       },
     )
   },

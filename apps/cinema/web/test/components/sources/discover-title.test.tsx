@@ -314,7 +314,7 @@ describe('When ready on the Discovery title page', () => {
     expect(await screen.findByText('Ready')).toBeInTheDocument()
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Request episode 2' }),
+      await screen.findByRole('button', { name: 'Request episode 2 when ready' }),
     )
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
@@ -326,7 +326,7 @@ describe('When ready on the Discovery title page', () => {
       }),
     })
     expect(
-      screen.getByRole('button', { name: 'Request Season 1' }),
+      screen.getByRole('button', { name: 'Request Season 1 when ready' }),
     ).toBeEnabled()
   })
 
