@@ -11,8 +11,8 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
   esac
 
   branch="${remote_ref#refs/heads/}"
-  if ! printf '%s\n' "$branch" | grep -Eq '^(([a-z0-9._-]+/)?lum-[0-9]+(-[a-z0-9._-]+)?|(chore|docs|ci|qol)/[a-z0-9][a-z0-9._-]*)$'; then
-    echo "error: remote branch '$branch' must match Linear's gitBranchName (e.g. zvishrut/lum-12-short-slug) or chore|docs|ci|qol/<slug>." >&2
+  if ! printf '%s\n' "$branch" | grep -Eq '^(([a-z0-9._-]+/)?lum-[0-9]+(-[a-z0-9._-]+)?|(chore|docs|ci|qol|bug)/[a-z0-9][a-z0-9._-]*)$'; then
+    echo "error: remote branch '$branch' must match Linear's gitBranchName (e.g. zvishrut/lum-12-short-slug) or chore|docs|ci|qol|bug/<slug>." >&2
     exit 1
   fi
 done
