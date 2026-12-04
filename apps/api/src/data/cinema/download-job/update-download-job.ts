@@ -137,6 +137,7 @@ export async function releaseLeasedDownloadJob(
       servingFormat: null,
       servingStartedAt: null,
       stalledAt: null,
+      downloaderStep: null,
     })
     .where(
       and(

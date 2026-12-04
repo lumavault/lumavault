@@ -176,6 +176,7 @@ beforeAll(async () => {
         runtimeMinutes: 120,
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
       }
     },
     async getMovieOriginalLanguage() {

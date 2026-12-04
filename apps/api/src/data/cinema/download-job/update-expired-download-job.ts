@@ -25,6 +25,7 @@ export async function requeueExpiredDownloadJobs(
       servingFormat: null,
       servingStartedAt: null,
       stalledAt: null,
+      downloaderStep: null,
     })
     .where(and(eq(t.status, 'downloading'), lt(t.leaseExpiresAt, now)))
     .returning()

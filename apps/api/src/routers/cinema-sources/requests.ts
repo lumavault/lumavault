@@ -1,5 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
 import {
   downloadJobTarget,
@@ -31,6 +32,8 @@ import {
   downloadTargetToWire,
   libraryFullError,
   requestModeFromWire,
+  requestModeToWire,
+  requestPriorityToWire,
   requestStatusToWire,
   requestTargetFromWire,
   sourceTargetFromWire,
@@ -44,18 +47,18 @@ import {
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 
-// Joins the title's active job or queues one, then records the request with its origin. When the
-// active job finishes between the insert and the read, the second pass queues a new one. A Play
-// now request makes a joined When ready job Play now; the returned row reflects that.
+// Joins the title's active job or queues one, then records the request with its origin and logs
+// it on the job. When the active job finishes between the insert and the read, the second pass
+// queues a new one. A Play now request makes a joined When ready job Play now; the returned row
+// reflects that.
 async function joinOrQueueJob(
   tx: DbOrTx,
   userId: string,
   job: PlannedRequest,
 ): Promise<DownloadJobRow> {
   for (let pass = 0; pass < 2; pass++) {
-    const row =
-      (await createDownloadJobIfNoneActive(tx, job)) ??
-      (await getActiveDownloadJob(tx, job.target))
+    const created = await createDownloadJobIfNoneActive(tx, job)
+    const row = created ?? (await getActiveDownloadJob(tx, job.target))
     if (row) {
       await raiseDownloadJobPriority(tx, row.id, job.priority)
       const raised =
@@ -69,6 +72,18 @@ async function joinOrQueueJob(
         mode: job.mode,
         origin: job.origin,
       })
+      await createDownloadJobEvents(tx, [
+        {
+          jobId: row.id,
+          kind: created ? 'requested' : 'joined',
+          details: {
+            mode: requestModeToWire(job.mode),
+            priority: requestPriorityToWire(job.priority),
+            automatic: job.origin !== 'viewer',
+          },
+          userId,
+        },
+      ])
       return raised ?? row
     }
   }

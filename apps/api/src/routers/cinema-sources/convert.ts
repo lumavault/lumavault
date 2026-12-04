@@ -5,6 +5,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   DownloadJobStatus,
+  DownloadStep,
   QualityPreset,
   RelayStreamFormat,
   RequestMode,
@@ -28,6 +29,7 @@ import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.j
 import type {
   DownloadJobRow,
   DownloadJobStatusValue,
+  DownloadStepValue,
   DownloadTarget,
   RequestModeValue,
   RequestPriorityValue,
@@ -256,6 +258,50 @@ const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
   high: RequestPriority.HIGH,
   medium: RequestPriority.MEDIUM,
   low: RequestPriority.LOW,
+}
+
+const MODE_TO_WIRE: Record<RequestModeValue, RequestMode> = {
+  when_ready: RequestMode.WHEN_READY,
+  asap: RequestMode.ASAP,
+  wait_for_quality: RequestMode.WAIT_FOR_QUALITY,
+}
+
+const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
+  connecting: DownloadStep.CONNECTING,
+  downloading: DownloadStep.DOWNLOADING,
+  preparing_playback: DownloadStep.PREPARING_PLAYBACK,
+  converting: DownloadStep.CONVERTING,
+  saving: DownloadStep.SAVING,
+}
+
+const DOWNLOAD_STEP_FROM_WIRE = new Map(
+  Object.entries(DOWNLOAD_STEP_TO_WIRE).map(
+    ([value, wire]) => [wire, value as DownloadStepValue] as const,
+  ),
+)
+
+export function requestModeToWire(mode: RequestModeValue): RequestMode {
+  return MODE_TO_WIRE[mode]
+}
+
+export function requestPriorityToWire(
+  priority: RequestPriorityValue,
+): RequestPriority {
+  return PRIORITY_TO_WIRE[priority]
+}
+
+/** The wire DownloadStep for a stored step; unspecified when none is stored. */
+export function downloadStepToWire(
+  step: DownloadStepValue | null,
+): DownloadStep {
+  return step === null ? DownloadStep.UNSPECIFIED : DOWNLOAD_STEP_TO_WIRE[step]
+}
+
+/** The stored step for a wire DownloadStep; null for unspecified or an unknown value. */
+export function downloadStepFromWire(
+  step: DownloadStep,
+): DownloadStepValue | null {
+  return DOWNLOAD_STEP_FROM_WIRE.get(step) ?? null
 }
 
 /** A candidate stored on a job as a SourceCandidate message, for Super-Admins only. */
