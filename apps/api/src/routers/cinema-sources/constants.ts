@@ -14,3 +14,7 @@ export const RACE_CANDIDATE_COUNT = 3
 // The relay keeps a finished Play now file this long, so links keep working mid-film after the
 // download finishes. It matches the relay link lifetime.
 export const RELAY_KEEP_AFTER_FINISH_MS = 6 * 60 * 60 * 1000
+
+// An upgraded title's old copy is released this long after the swap: the 6-hour read ticket
+// lifetime, plus 5 minutes for a GetPlayback read that raced the swap.
+export const REPLACED_COPY_RELEASE_DELAY_MS = (6 * 60 + 5) * 60 * 1000
