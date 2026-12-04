@@ -1,24 +1,24 @@
 // Builds what ranking needs to know about a requested title. Shared by the candidate worker
 // and, later, ListCandidates.
 import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
-import type { AddonPickMode, CandidateContext } from '#/lib/addons/index.js'
+import type { CandidateContext } from '#/lib/addons/index.js'
 import type { TmdbClient } from '#/lib/tmdb/index.js'
 
 /**
- * The ranking inputs for one title in one mode. Only Play now needs the release year and
- * runtime, for the watchable floor, so When ready skips those TMDB calls.
+ * The ranking inputs for one title under a preset. Only Play now needs the release year
+ * and runtime, for the watchable floor, so other presets skip those TMDB calls.
  */
 export async function candidateContextFor(
   tmdb: TmdbClient,
   target: DownloadTarget,
-  mode: AddonPickMode,
+  ranking: Pick<CandidateContext, 'preset' | 'relayFirst'>,
 ): Promise<CandidateContext> {
   const [originalLanguage, details] = await Promise.all([
     originalLanguageOf(tmdb, target),
-    mode === 'asap' ? releaseDetailsOf(tmdb, target) : null,
+    ranking.preset === 'play_now' ? releaseDetailsOf(tmdb, target) : null,
   ])
   return {
-    mode,
+    ...ranking,
     originalLanguage,
     releaseYear: details?.releaseYear ?? null,
     runtimeMinutes: details?.runtimeMinutes ?? null,

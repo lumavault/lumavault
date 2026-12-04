@@ -8,7 +8,11 @@ import {
 } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
-import { rankCandidates, type AddonCandidate } from '#/lib/addons/index.js'
+import {
+  rankCandidates,
+  WHEN_READY_PRESET,
+  type AddonCandidate,
+} from '#/lib/addons/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
   candidateContextFor,
@@ -113,15 +117,13 @@ export async function chooseCandidatesForJob(
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
   }
 
-  const context = await candidateContextFor(
-    tmdbClientFor(ctx),
-    target,
-    // Wait for quality ranks like When ready until ranking by preset lands.
-    job.mode === 'asap' ? 'asap' : 'when_ready',
-  )
-  const ranking = rankCandidates([...sourceOf.keys()], context)
-  const stored = ranking.candidates
-    .filter((r) => r.verdict.kind === 'stored')
+  const context = await candidateContextFor(tmdbClientFor(ctx), target, {
+    // Wait for quality ranks like When ready until D.4 gives it its own preset and relay order.
+    preset: job.mode === 'asap' ? 'play_now' : WHEN_READY_PRESET,
+    relayFirst: false,
+  })
+  const stored = rankCandidates([...sourceOf.keys()], context)
+    .candidates.filter((r) => r.verdict.kind === 'stored')
     .map((r) => toStoredCandidate(sourceOf.get(r.candidate)!, r.candidate))
   if (stored.length === 0) {
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)

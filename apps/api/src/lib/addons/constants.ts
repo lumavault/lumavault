@@ -2,6 +2,8 @@ import type {
   AddonReleaseType,
   AddonResolution,
   AddonVideoCodec,
+  LadderPreset,
+  QualityPresetRule,
 } from './types.js'
 
 // Limits for every add-on call. The timeout covers one attempt, redirects included.
@@ -190,6 +192,10 @@ export const FALLBACK_LANGUAGE = 'en'
 // Ranked candidates stored per job, matching the 3 attempts a job gets.
 export const STORED_CANDIDATE_COUNT = 3
 
+// The preset When ready jobs rank by, and Play now falls back to, until the Super-Admin
+// setting from D.8 replaces it.
+export const WHEN_READY_PRESET = '1080p' satisfies LadderPreset
+
 // The ASAP watchable floor from the quality spike. Sizes are GiB per hour of runtime.
 export const ASAP_MIN_SEEDERS = 3
 export const ASAP_MIN_GIB_PER_HOUR = 0.4
@@ -209,10 +215,10 @@ export const ASAP_OLD_FILM_RESOLUTIONS: ReadonlySet<AddonResolution> = new Set([
   '576p',
 ])
 
-// Disc releases, the only ones ASAP trusts when the name gives no resolution.
+// Disc releases, the only ones ASAP trusts when the name gives no resolution. Remuxes are
+// left out since only the 4K Remux preset picks them.
 export const DISC_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
   'bluray',
-  'remux',
   'dvd',
 ])
 
@@ -222,3 +228,69 @@ export const REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> = new Set([
   'xvid',
   'divx',
 ])
+
+// The ingest rule re-encodes these, so the relay cannot serve them while they download.
+export const INGEST_REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> =
+  new Set(['xvid', 'divx'])
+
+// Quality presets, best first. Picking steps down this list when nothing matches, and an
+// upgrade counts only when it climbs it. 4K Remux is opt-in and never a step-down target.
+export const PRESET_LADDER: readonly LadderPreset[] = [
+  '4k_remux',
+  '4k',
+  '1080p',
+  '720p',
+]
+
+// Video codecs a preset takes, best first: H.264 plays in every browser, AV1 in most, and
+// HEVC only in Safari or with hardware support. Null means the name gives no codec.
+const PRESET_VIDEO_CODECS: readonly (AddonVideoCodec | null)[] = [
+  'h264',
+  'av1',
+  'hevc',
+  null,
+]
+
+// Encodes prefer WEB-DL, then BluRay. Null means the name gives no release type.
+const ENCODE_RELEASE_TYPES: readonly (AddonReleaseType | null)[] = [
+  'web',
+  'bluray',
+  'hdtv',
+  'dvd',
+  null,
+]
+
+// Size bands from the quality spike, in GiB per hour of runtime. The remux band covers UHD
+// disc copies, which run about 18 to 40 GiB per hour.
+export const QUALITY_PRESETS: Readonly<
+  Record<LadderPreset, QualityPresetRule>
+> = {
+  '4k_remux': {
+    resolutions: ['2160p'],
+    releaseTypes: ['remux'],
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 15,
+    maxGibPerHour: 60,
+  },
+  '4k': {
+    resolutions: ['2160p'],
+    releaseTypes: ENCODE_RELEASE_TYPES,
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 4,
+    maxGibPerHour: 30,
+  },
+  '1080p': {
+    resolutions: ['1080p'],
+    releaseTypes: ENCODE_RELEASE_TYPES,
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 0.8,
+    maxGibPerHour: 12,
+  },
+  '720p': {
+    resolutions: ['720p'],
+    releaseTypes: ENCODE_RELEASE_TYPES,
+    videoCodecs: PRESET_VIDEO_CODECS,
+    minGibPerHour: 0.4,
+    maxGibPerHour: 4,
+  },
+}
