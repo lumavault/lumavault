@@ -82,11 +82,7 @@ function RowActions({
   return (
     <>
       {request.step === ViewerStep.READY ? (
-        <ReadyLink
-          request={request}
-          label={label}
-          className={ACTION_CLASS}
-        />
+        <ReadyLink request={request} label={label} className={ACTION_CLASS} />
       ) : null}
       {request.step === ViewerStep.UNAVAILABLE && target ? (
         <Button
@@ -219,10 +215,14 @@ export function RequestsList({ requests }: { requests: MyRequest[] }) {
         confirmLabel="Cancel request"
         cancelLabel="Keep"
         confirmVariant="destructive"
-        isPending={confirming !== undefined && pendingId === confirming.request.id}
+        isPending={
+          confirming !== undefined && pendingId === confirming.request.id
+        }
         onConfirm={() => {
           if (confirming) {
-            cancel(confirming.request.id, () => setConfirming(undefined))
+            cancel(confirming.request.id, {
+              onSettled: () => setConfirming(undefined),
+            })
           }
         }}
       />
