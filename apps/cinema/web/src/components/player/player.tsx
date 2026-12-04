@@ -1,5 +1,6 @@
 import * as React from 'react'
 import type {
+  AudioTrack,
   Episode,
   SubtitleTrack,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -23,12 +24,14 @@ import {
 import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
 import {
   AirPlayButton,
+  AudioMenu,
   PlayerControls,
   useControlsVisibility,
   type NowPlaying,
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
-import { canPlayHlsNatively, useHls, type HlsFailure } from './use-hls'
+import { useAudioTracks } from './use-audio-tracks'
+import { useHls, type HlsFailure } from './use-hls'
 import { useMediaState } from './use-media-state'
 import { useStillPreparing } from './use-still-preparing'
 import { useSubtitles } from './use-subtitles'
@@ -47,13 +50,15 @@ export interface PlayerSource {
 }
 
 export interface RefreshedPlayback {
-  source: PlayerSource
+  // Best source first; an HLS playlist may be followed by its file as a fallback.
+  sources: PlayerSource[]
   subtitles: SubtitleTrack[]
 }
 
 interface PlayerProps {
-  initialSource: PlayerSource
+  initialSources: PlayerSource[]
   initialSubtitles: SubtitleTrack[]
+  initialAudioTracks?: AudioTrack[]
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
   // Asks the server for fresh stream and subtitle links, rejecting when none is available.
@@ -89,8 +94,9 @@ function hasExpired(source: PlayerSource): boolean {
 }
 
 export function Player({
-  initialSource,
+  initialSources,
   initialSubtitles,
+  initialAudioTracks,
   resumePositionMs,
   onReportProgress,
   onRefreshPlayback,
@@ -108,7 +114,14 @@ export function Player({
   }, [])
   // Volume, mute, and speed carry over when a new stream link reloads the video.
   const settingsRef = React.useRef<ViewerSettings | null>(null)
-  const [source, setSource] = React.useState(initialSource)
+  const [sources, setSources] = React.useState(initialSources)
+  const source = sources[0]!
+  // Frame previews seek a file, so an HLS source borrows its fallback file when there is one.
+  const previewSrc = relay
+    ? undefined
+    : source.format === 'hls'
+      ? sources.find((s) => s.format === 'file')?.url
+      : source.url
   // Bumped on every reload so the video element starts over, even with the same link.
   const [attempt, setAttempt] = React.useState(0)
   const [failure, setFailure] = React.useState<PlayerFailure | null>(null)
@@ -164,8 +177,6 @@ export function Player({
   const state = useMediaState(video)
   const waitingForData = state.waiting && !state.paused
   const stillPreparing = useStillPreparing(waitingForData, onCheckWaiting)
-  const [nativeHls] = React.useState(canPlayHlsNatively)
-  const playWithHlsJs = source.format === 'hls' && !nativeHls
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
@@ -192,7 +203,8 @@ export function Player({
     onPlayNext?.(),
   )
 
-  const reload = async () => {
+  // Keeps position and viewer settings so the next load picks up where this one stopped.
+  const rememberPlayback = () => {
     readyRef.current = false
     const current = videoRef.current
     if (current) {
@@ -205,11 +217,15 @@ export function Player({
     if (positionRef.current) {
       startAtSecondsRef.current = positionRef.current.positionMs / 1000
     }
+  }
+
+  const reload = async () => {
+    rememberPlayback()
     setFailure(null)
     setRecovering(true)
     try {
       const fresh = await onRefreshPlayback()
-      setSource(fresh.source)
+      setSources(fresh.sources)
       subtitles.replaceTracks(fresh.subtitles)
       setAttempt((value) => value + 1)
     } catch {
@@ -224,8 +240,13 @@ export function Player({
   ) => {
     const video = event.currentTarget
     // Some browsers play only the audio of a video track they cannot decode, such as HEVC.
-    // Skip this check while AirPlaying because Safari may report 0x0 locally during handoff.
-    if (video.videoWidth === 0 && !isAirPlaying(video)) {
+    // Skip this check for HLS (which emits loadedmetadata before decoding the first video
+    // frame) and while AirPlaying (Safari may report 0x0 locally during handoff).
+    if (
+      source.format !== 'hls' &&
+      video.videoWidth === 0 &&
+      !isAirPlaying(video)
+    ) {
       setFailure('unsupported')
       return
     }
@@ -247,11 +268,26 @@ export function Player({
     }
   }
 
+  // An HLS playlist that fails falls back to its file, if any, before showing an error.
+  const fallBackToFile = (): boolean => {
+    const files = sources.filter((s) => s.format === 'file')
+    if (source.format !== 'hls' || files.length === 0) {
+      return false
+    }
+    rememberPlayback()
+    setSources(files)
+    setAttempt((value) => value + 1)
+    return true
+  }
+
   // Fetches a new link once and resumes at the same time, if the link may be what failed.
-  const handleStreamFailure = (failure: PlayerFailure) => {
-    if (!refreshedRef.current && (relay || hasExpired(source))) {
+  const handleStreamFailure = (failure: PlayerFailure, rejected = false) => {
+    if (!refreshedRef.current && (relay || rejected || hasExpired(source))) {
       refreshedRef.current = true
       void reload()
+      return
+    }
+    if (fallBackToFile()) {
       return
     }
     setFailure(failure)
@@ -264,14 +300,24 @@ export function Player({
     handleStreamFailure(cannotDecode ? 'unsupported' : 'failed')
   }
 
-  useHls(
+  const { hls, useNative: useNativeHls } = useHls(
     video,
-    playWithHlsJs ? source.url : undefined,
-    (hlsFailure: HlsFailure) =>
-      hlsFailure === 'unsupported'
-        ? setFailure('unsupported')
-        : handleStreamFailure('failed'),
+    source.format === 'hls' ? source.url : undefined,
+    (hlsFailure: HlsFailure) => {
+      if (hlsFailure !== 'unsupported') {
+        handleStreamFailure('failed', hlsFailure === 'rejected')
+      } else if (!fallBackToFile()) {
+        setFailure('unsupported')
+      }
+    },
   )
+  const playWithHlsJs = source.format === 'hls' && !useNativeHls
+  const audioTracks = useAudioTracks({
+    video,
+    hls,
+    protoTracks: initialAudioTracks ?? [],
+    sourceKey: `${source.url}:${attempt}`,
+  })
 
   if (failure === 'unsupported') {
     return (
@@ -328,7 +374,7 @@ export function Player({
           capture(event.currentTarget)
           report()
         }}
-        onError={handleError}
+        onError={playWithHlsJs ? undefined : handleError}
       >
         {nativeControls
           ? subtitles.nativeTracks.map((track) => (
@@ -362,7 +408,19 @@ export function Player({
       ) : null}
       {nativeControls ? (
         <>
-          <PlayerBackButton className="absolute top-4 left-4 bg-black/40" />
+          <div className="absolute top-4 left-4 flex items-center gap-2">
+            <PlayerBackButton className="bg-black/40" />
+            {hls !== null && audioTracks.tracks.length >= 2 ? (
+              <AudioMenu
+                tracks={audioTracks.tracks}
+                activeIndex={audioTracks.activeIndex}
+                onSelect={audioTracks.selectTrack}
+                side="bottom"
+                align="start"
+                triggerClassName="size-9 bg-black/40 [&_svg:not([class*=size-])]:size-5"
+              />
+            ) : null}
+          </div>
           {video && state.airplayAvailable ? (
             <AirPlayButton
               video={video}
@@ -375,7 +433,8 @@ export function Player({
         <PlayerControls
           video={video}
           state={state}
-          previewSrc={relay ? undefined : source.url}
+          previewSrc={previewSrc}
+          audioTracks={audioTracks}
           nowPlaying={nowPlaying}
           visible={controls.visible}
           onHoverChange={controls.setHovering}

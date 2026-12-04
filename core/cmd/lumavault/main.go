@@ -60,10 +60,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	} else {
 		log.Warn("storage ticket checks are off; set " + envTicketSecret + " and " + envServiceKey + " to turn them on")
 	}
-	if cfg.devTools {
-		opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
-		log.Info("dev tools enabled")
-	}
+	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
 
 	ln, err := net.Listen("tcp", cfg.addr)
 	if err != nil {

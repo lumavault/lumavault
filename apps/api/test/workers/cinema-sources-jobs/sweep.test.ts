@@ -106,6 +106,9 @@ const fakeAddons: AddonClient = {
     }
     return answer
   },
+  async getSeriesEpisodes() {
+    return []
+  },
 }
 
 let database: TestDatabase

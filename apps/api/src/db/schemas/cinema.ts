@@ -30,6 +30,23 @@ export const cinemaMediaContainer = cinemaSchema.enum('media_container', [
   'mov',
 ])
 
+// Fixed download qualities, declared highest first so ordering ascending puts the best first.
+// play_now is the watchable floor: Play now downloads at it, and stored copies below 720p
+// record it.
+export const cinemaQualityPreset = cinemaSchema.enum('quality_preset', [
+  '4k_remux',
+  '4k',
+  '1080p',
+  '720p',
+  'play_now',
+])
+
+export const cinemaVideoCodec = cinemaSchema.enum('video_codec', [
+  'h264',
+  'hevc',
+  'av1',
+])
+
 // Catalog
 
 // One row per TMDB movie ID. Art paths are internal TMDB relative paths for the art worker;
@@ -174,6 +191,9 @@ export const cinemaMediaFiles = cinemaSchema.table(
       .notNull()
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    hlsVideoObjectId: text('hls_video_object_id')
+      .unique()
+      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     filename: text('filename').notNull(),
     movieId: uuid('movie_id').references(() => cinemaMovies.id, {
       onDelete: 'set null',
@@ -183,6 +203,13 @@ export const cinemaMediaFiles = cinemaSchema.table(
     }),
     kind: cinemaMediaFileKind('kind').notNull().default('original'),
     container: cinemaMediaContainer('container').notNull(),
+    // Probed quality, set together for downloaded copies and null for hand uploads.
+    height: integer('height'),
+    videoCodec: cinemaVideoCodec('video_codec'),
+    durationMs: bigint('duration_ms', { mode: 'bigint' }),
+    matchedPreset: cinemaQualityPreset('matched_preset'),
+    // When the upgrade worker last looked for a better copy, null until it first does.
+    upgradeCheckedAt: timestamp('upgrade_checked_at', { withTimezone: true }),
     addedAt: timestamp('added_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -191,6 +218,20 @@ export const cinemaMediaFiles = cinemaSchema.table(
     check(
       'media_files_at_most_one_target',
       sql`not (${t.movieId} is not null and ${t.episodeId} is not null)`,
+    ),
+    check(
+      'media_files_quality_set_together',
+      sql`(${t.height} is null) = (${t.videoCodec} is null)
+        and (${t.height} is null) = (${t.durationMs} is null)
+        and (${t.height} is null) = (${t.matchedPreset} is null)`,
+    ),
+    check(
+      'media_files_height_positive',
+      sql`${t.height} is null or ${t.height} > 0`,
+    ),
+    check(
+      'media_files_duration_ms_positive',
+      sql`${t.durationMs} is null or ${t.durationMs} > 0`,
     ),
     uniqueIndex('media_files_one_original_per_movie')
       .on(t.movieId)
@@ -233,6 +274,42 @@ export const cinemaSubtitleTracks = cinemaSchema.table(
       sql`${t.language} is null or length(btrim(${t.language})) > 0`,
     ),
     index('subtitle_tracks_media_file_id_idx').on(t.mediaFileId),
+  ],
+)
+
+// Audio tracks discovered on a media file, with an optional claimed object ID for an
+// extracted audio rendition.
+export const cinemaAudioTracks = cinemaSchema.table(
+  'audio_tracks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mediaFileId: uuid('media_file_id')
+      .notNull()
+      .references(() => cinemaMediaFiles.id, { onDelete: 'cascade' }),
+    streamIndex: integer('stream_index').notNull(),
+    language: text('language'),
+    label: text('label').notNull().default(''),
+    codec: text('codec').notNull().default(''),
+    channels: integer('channels').notNull().default(2),
+    isDefault: boolean('is_default').notNull().default(false),
+    objectId: text('object_id')
+      .unique()
+      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      'audio_tracks_stream_index_nonnegative',
+      sql`${t.streamIndex} >= 0`,
+    ),
+    check('audio_tracks_channels_positive', sql`${t.channels} > 0`),
+    uniqueIndex('audio_tracks_media_file_stream_index_unique').on(
+      t.mediaFileId,
+      t.streamIndex,
+    ),
+    index('audio_tracks_media_file_id_idx').on(t.mediaFileId),
   ],
 )
 

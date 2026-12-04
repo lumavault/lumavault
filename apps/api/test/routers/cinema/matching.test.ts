@@ -26,6 +26,7 @@ import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
@@ -1266,5 +1267,92 @@ describe('MatchMediaFile', () => {
         }),
       ),
     ).toBe(Code.NotFound)
+  })
+
+  it('releases HLS video and audio rendition objects and cascades audio_tracks when replacing an existing file', async () => {
+    const oldFile = await seedUnmatchedFile('Dune.Old.mp4', 2_000_000n)
+    const newFile = await seedUnmatchedFile('Dune.New.mp4', 4_000_000n)
+
+    const hlsVideoId = randomUUID()
+    const renditionId = randomUUID()
+    gateway.seed(hlsVideoId, 'dune-old.video.mp4', 1_500_000n)
+    gateway.seed(renditionId, 'dune-fr.m4a', 120_000n)
+    await database.db.insert(iamObjectClaims).values([
+      {
+        objectId: hlsVideoId,
+        householdId: null,
+        uploadedBy: superAdmin.id,
+        app: 'cinema',
+        bytes: 1_500_000n,
+      },
+      {
+        objectId: renditionId,
+        householdId: null,
+        uploadedBy: superAdmin.id,
+        app: 'cinema',
+        bytes: 120_000n,
+      },
+    ])
+    await database.db
+      .update(cinemaMediaFiles)
+      .set({ hlsVideoObjectId: hlsVideoId })
+      .where(eq(cinemaMediaFiles.id, oldFile.id))
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: oldFile.id,
+        streamIndex: 0,
+        language: 'en',
+        label: 'English',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+      },
+      {
+        mediaFileId: oldFile.id,
+        streamIndex: 1,
+        language: 'fr',
+        label: 'French',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+        objectId: renditionId,
+      },
+    ])
+
+    const client = cinemaClient(app, superAdmin.headers)
+    await client.matchMediaFile({
+      mediaFileId: oldFile.id,
+      target: { case: 'tmdbMovieId', value: 693134 },
+    })
+
+    const replaced = await client.matchMediaFile({
+      mediaFileId: newFile.id,
+      target: { case: 'tmdbMovieId', value: 693134 },
+    })
+    expect(replaced.replacedExisting).toBe(true)
+
+    expect(gateway.deleted).toContain(oldFile.objectId)
+    expect(gateway.deleted).toContain(hlsVideoId)
+    expect(gateway.deleted).toContain(renditionId)
+    expect(gateway.objects.has(hlsVideoId)).toBe(false)
+    expect(gateway.objects.has(renditionId)).toBe(false)
+
+    const [hlsVideoClaim] = await database.db
+      .select()
+      .from(iamObjectClaims)
+      .where(eq(iamObjectClaims.objectId, hlsVideoId))
+    expect(hlsVideoClaim?.releasedAt).toBeInstanceOf(Date)
+
+    const [renditionClaim] = await database.db
+      .select()
+      .from(iamObjectClaims)
+      .where(eq(iamObjectClaims.objectId, renditionId))
+    expect(renditionClaim?.releasedAt).toBeInstanceOf(Date)
+
+    const remainingTracks = await database.db
+      .select()
+      .from(cinemaAudioTracks)
+      .where(eq(cinemaAudioTracks.mediaFileId, oldFile.id))
+    expect(remainingTracks).toHaveLength(0)
   })
 })

@@ -8,6 +8,7 @@ import {
   claimNextDownloadJob,
   raiseDownloadJobPriority,
   raiseDownloadJobToAsap,
+  releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
 import {
@@ -182,6 +183,54 @@ describe('claimNextDownloadJob', () => {
 
   it('returns null when nothing is waiting', async () => {
     expect(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)).toBeNull()
+  })
+
+  it('skips when_ready jobs when asapOnly is set', async () => {
+    await queue('high', { mode: 'when_ready' })
+    expect(
+      await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, {
+        asapOnly: true,
+      }),
+    ).toBeNull()
+    const asap = await queue('low', { mode: 'asap' })
+    const claimed = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, {
+      asapOnly: true,
+    })
+    expect(claimed?.id).toBe(asap.id)
+  })
+})
+
+describe('releaseLeasedDownloadJob', () => {
+  it('returns a leased job to queued with candidates and attempts intact', async () => {
+    await queue('high')
+    const claimed = (await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))!
+    await updateLeasedDownloadJob(
+      database.db,
+      { jobId: claimed.id, leaseToken: claimed.leaseToken! },
+      { downloadedBytes: 1234n, totalBytes: 5000n },
+    )
+
+    const released = await releaseLeasedDownloadJob(database.db, {
+      jobId: claimed.id,
+      leaseToken: claimed.leaseToken!,
+    })
+    expect(released).toMatchObject({
+      id: claimed.id,
+      status: 'queued',
+      leaseToken: null,
+      leaseExpiresAt: null,
+      downloadedBytes: 0n,
+      totalBytes: null,
+      attempts: 0,
+      candidates: CANDIDATES,
+    })
+
+    expect(
+      await releaseLeasedDownloadJob(database.db, {
+        jobId: claimed.id,
+        leaseToken: claimed.leaseToken!,
+      }),
+    ).toBeNull()
   })
 })
 

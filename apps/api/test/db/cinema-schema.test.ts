@@ -6,6 +6,7 @@ import { DB_SCHEMAS } from '#/db/constants.js'
 import { loadSchemaModules } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
@@ -216,7 +217,9 @@ describe('media files', () => {
     expect(a?.kind).toBe('original')
     expect(a?.movieId).toBeNull()
     expect(a?.episodeId).toBeNull()
+    expect(a?.hlsVideoObjectId).toBeNull()
     expect(b?.kind).toBe('original')
+    expect(b?.hlsVideoObjectId).toBeNull()
   })
 
   it('refuses a media file that points at both a movie and an episode', async () => {
@@ -303,6 +306,49 @@ describe('media files', () => {
         container: 'mp4',
       }),
       'media_files_object_id_unique',
+    )
+  })
+
+  it('requires hls_video_object_id to reference a unique claimed IAM object and restricts claim deletes', async () => {
+    const firstObj = await claimCinemaObject()
+    await expectConstraint(
+      database.db.insert(cinemaMediaFiles).values({
+        objectId: firstObj,
+        hlsVideoObjectId: 'missing-hls-claim',
+        filename: 'MissingHls.mp4',
+        container: 'mp4',
+      }),
+      'media_files_hls_video_object_id_object_claims_object_id_fk',
+    )
+
+    const hlsObj = await claimCinemaObject()
+    const [created] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: firstObj,
+        hlsVideoObjectId: hlsObj,
+        filename: 'WithHls.mp4',
+        container: 'mp4',
+      })
+      .returning()
+    expect(created?.hlsVideoObjectId).toBe(hlsObj)
+
+    const secondObj = await claimCinemaObject()
+    await expectConstraint(
+      database.db.insert(cinemaMediaFiles).values({
+        objectId: secondObj,
+        hlsVideoObjectId: hlsObj,
+        filename: 'DuplicateHls.mp4',
+        container: 'mp4',
+      }),
+      'media_files_hls_video_object_id_unique',
+    )
+
+    await expectConstraint(
+      database.db
+        .delete(iamObjectClaims)
+        .where(eq(iamObjectClaims.objectId, hlsObj)),
+      'media_files_hls_video_object_id_object_claims_object_id_fk',
     )
   })
 })
@@ -419,6 +465,133 @@ describe('subtitle tracks', () => {
       .select()
       .from(cinemaSubtitleTracks)
       .where(eq(cinemaSubtitleTracks.mediaFileId, file.id))
+    expect(remaining).toEqual([])
+  })
+})
+
+describe('audio tracks', () => {
+  it('applies defaults and enforces unique stream_index per media file and unique object_id', async () => {
+    const mediaObjectId = await claimCinemaObject()
+    const [file] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: mediaObjectId,
+        filename: 'Arrival.mp4',
+        container: 'mp4',
+      })
+      .returning()
+
+    const [defaultTrack] = await database.db
+      .insert(cinemaAudioTracks)
+      .values({
+        mediaFileId: file!.id,
+        streamIndex: 0,
+      })
+      .returning()
+    expect(defaultTrack).toMatchObject({
+      mediaFileId: file!.id,
+      streamIndex: 0,
+      language: null,
+      label: '',
+      codec: '',
+      channels: 2,
+      isDefault: false,
+      objectId: null,
+    })
+
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: 0,
+      }),
+      'audio_tracks_media_file_stream_index_unique',
+    )
+
+    const renditionObjectId = await claimCinemaObject(512n)
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file!.id,
+      streamIndex: 1,
+      language: 'es',
+      label: 'Spanish',
+      codec: 'aac',
+      channels: 6,
+      isDefault: true,
+      objectId: renditionObjectId,
+    })
+
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: 2,
+        objectId: renditionObjectId,
+      }),
+      'audio_tracks_object_id_unique',
+    )
+
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: 2,
+        objectId: 'unclaimed-audio-object',
+      }),
+      'audio_tracks_object_id_object_claims_object_id_fk',
+    )
+  })
+
+  it('rejects negative stream_index and non-positive channels', async () => {
+    const mediaObjectId = await claimCinemaObject()
+    const [file] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: mediaObjectId,
+        filename: 'Checks.mp4',
+        container: 'mp4',
+      })
+      .returning()
+
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: -1,
+      }),
+      'audio_tracks_stream_index_nonnegative',
+    )
+
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: 0,
+        channels: 0,
+      }),
+      'audio_tracks_channels_positive',
+    )
+  })
+
+  it('cascades deletes when the parent media file is deleted', async () => {
+    const mediaObjectId = await claimCinemaObject()
+    const [file] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: mediaObjectId,
+        filename: 'Cascade.mp4',
+        container: 'mp4',
+      })
+      .returning()
+
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file!.id,
+      streamIndex: 0,
+      language: 'en',
+    })
+
+    await database.db
+      .delete(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, file!.id))
+
+    const remaining = await database.db
+      .select()
+      .from(cinemaAudioTracks)
+      .where(eq(cinemaAudioTracks.mediaFileId, file!.id))
     expect(remaining).toEqual([])
   })
 })
@@ -639,12 +812,15 @@ describe('migrations', () => {
         order by table_name
       `)
       expect(res.rows.map((r) => r.table_name)).toEqual([
+        'audio_tracks',
         'download_jobs',
         'episodes',
         'evictions',
         'media_files',
         'movies',
+        'pending_releases',
         'playback_events',
+        'quality_settings',
         'requests',
         'series',
         'sources',

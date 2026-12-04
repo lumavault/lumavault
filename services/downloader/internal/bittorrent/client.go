@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,10 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 )
+
+// Sample clips shipped with releases, the same pattern as SAMPLE_RE in
+// apps/cinema/ingest/src/constants.ts.
+var samplePattern = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])sample(?:$|[\s._\-\])])`)
 
 // Config sets up the client.
 type Config struct {
@@ -44,6 +49,9 @@ type Client struct {
 	// open holds every torrent some job is using. Jobs for files of the same torrent, such
 	// as two episodes of one season pack, share its entry.
 	open map[metainfo.Hash]*shared
+	// activeAsap counts Play now fetches currently downloading. While positive, When ready
+	// files are paused so Play now gets full BitTorrent bandwidth.
+	activeAsap int
 }
 
 // shared is one open torrent and what its jobs want from it.
@@ -51,8 +59,9 @@ type shared struct {
 	t     *torrent.Torrent
 	dir   string
 	users int
-	// wanted counts the jobs downloading each file.
-	wanted map[*torrent.File]int
+	// bgWanted and asapWanted count When ready and Play now jobs downloading each file.
+	bgWanted   map[*torrent.File]int
+	asapWanted map[*torrent.File]int
 }
 
 // New starts the client and its listener.
@@ -91,16 +100,18 @@ func (c *Client) Close() error {
 // Torrent is one job's use of a torrent. Drop it when the job is done with it.
 type Torrent struct {
 	*torrent.Torrent
-	c    *Client
-	s    *shared
-	ih   metainfo.Hash
-	file *torrent.File
-	once sync.Once
+	c          *Client
+	s          *shared
+	ih         metainfo.Hash
+	files      []*torrent.File
+	asap       bool
+	asapActive bool
+	once       sync.Once
 }
 
 // Add opens a torrent from its info hash and trackers, or joins it when another job already
 // has it open. Its files live under the client folder until the last job drops it. Nothing
-// downloads until a job asks for a file with Want.
+// downloads until a job asks for a file with Want or WantPlayNow.
 func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 	var ih metainfo.Hash
 	if err := ih.FromHexString(strings.TrimSpace(infoHash)); err != nil {
@@ -115,7 +126,12 @@ func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 			Storage:            fileStorage(dir),
 			DisallowDataUpload: true,
 		})
-		s = &shared{t: t, dir: dir, wanted: map[*torrent.File]int{}}
+		s = &shared{
+			t:          t,
+			dir:        dir,
+			bgWanted:   map[*torrent.File]int{},
+			asapWanted: map[*torrent.File]int{},
+		}
 		c.open[ih] = s
 	}
 	s.users++
@@ -129,13 +145,99 @@ func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 	return &Torrent{Torrent: s.t, c: c, s: s, ih: ih}, nil
 }
 
-// Want starts downloading f for this job without changing any other file. Call it once.
-func (t *Torrent) Want(f *torrent.File) {
+// Want starts downloading files for a When ready job without changing any other file. While a
+// Play now fetch is active, the files stay paused until Play now finishes. Call it once.
+func (t *Torrent) Want(files ...*torrent.File) {
 	t.c.mu.Lock()
 	defer t.c.mu.Unlock()
-	t.file = f
-	t.s.wanted[f]++
-	f.Download()
+	t.files = files
+	for _, f := range files {
+		t.s.bgWanted[f]++
+		if t.c.activeAsap == 0 || t.s.asapWanted[f] > 0 {
+			f.Download()
+		}
+	}
+}
+
+// WantPlayNow starts downloading video and sidecars for a Play now job, pauses all When ready
+// files across open torrents, and prioritizes the video's start and end pieces so probing and
+// playback begin immediately. Call EndPlayNow when the fetch returns.
+func (t *Torrent) WantPlayNow(video *torrent.File, sidecars ...*torrent.File) {
+	files := append([]*torrent.File{video}, sidecars...)
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	t.asap = true
+	t.asapActive = true
+	t.files = files
+	t.c.activeAsap++
+	if t.c.activeAsap == 1 {
+		t.c.pauseBackgroundLocked()
+	}
+	for _, f := range files {
+		t.s.asapWanted[f]++
+		f.Download()
+	}
+	prioritizeRange(t.Torrent, video, 0, min(constants.RelayServableBytes, video.Length()), torrent.PiecePriorityNow)
+	tail := min(constants.RelayServableTailBytes, video.Length())
+	prioritizeRange(t.Torrent, video, video.Length()-tail, tail, torrent.PiecePriorityNow)
+}
+
+// EndPlayNow releases this fetch's Play now bandwidth hold, resuming paused When ready files
+// once no other Play now fetch is active. Safe to call more than once.
+func (t *Torrent) EndPlayNow() {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	t.endPlayNowLocked()
+}
+
+func (t *Torrent) endPlayNowLocked() {
+	if !t.asapActive {
+		return
+	}
+	t.asapActive = false
+	t.c.activeAsap--
+	if t.c.activeAsap == 0 {
+		t.c.resumeBackgroundLocked()
+	}
+}
+
+// Paused reports whether this When ready torrent is currently paused for an active Play now fetch.
+func (t *Torrent) Paused() bool {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	return !t.asap && t.c.activeAsap > 0
+}
+
+func (c *Client) pauseBackgroundLocked() {
+	for _, s := range c.open {
+		for f := range s.bgWanted {
+			if s.asapWanted[f] == 0 {
+				f.SetPriority(torrent.PiecePriorityNone)
+			}
+		}
+	}
+}
+
+func (c *Client) resumeBackgroundLocked() {
+	for _, s := range c.open {
+		for f := range s.bgWanted {
+			if s.asapWanted[f] == 0 {
+				f.SetPriority(torrent.PiecePriorityNormal)
+			}
+		}
+	}
+}
+
+func prioritizeRange(t *torrent.Torrent, f *torrent.File, off, n int64, prio torrent.PiecePriority) {
+	if n <= 0 || f.Length() <= 0 {
+		return
+	}
+	pieceLen := t.Info().PieceLength
+	start := f.Offset() + off
+	end := f.Offset() + min(off+n, f.Length()) - 1
+	for i := start / pieceLen; i <= end/pieceLen; i++ {
+		t.Piece(int(i)).SetPriority(prio)
+	}
 }
 
 // Drop ends this job's use. Its file stops downloading unless another job wants it, and the
@@ -145,10 +247,26 @@ func (t *Torrent) Drop() error {
 	t.once.Do(func() {
 		t.c.mu.Lock()
 		defer t.c.mu.Unlock()
-		if t.file != nil {
-			if t.s.wanted[t.file]--; t.s.wanted[t.file] == 0 {
-				delete(t.s.wanted, t.file)
-				t.file.SetPriority(torrent.PiecePriorityNone)
+		if t.asap {
+			for _, f := range t.files {
+				if t.s.asapWanted[f]--; t.s.asapWanted[f] == 0 {
+					delete(t.s.asapWanted, f)
+					if t.s.bgWanted[f] == 0 || t.c.activeAsap > 1 {
+						f.SetPriority(torrent.PiecePriorityNone)
+					} else {
+						f.SetPriority(torrent.PiecePriorityNormal)
+					}
+				}
+			}
+			t.endPlayNowLocked()
+		} else {
+			for _, f := range t.files {
+				if t.s.bgWanted[f]--; t.s.bgWanted[f] == 0 {
+					delete(t.s.bgWanted, f)
+					if t.s.asapWanted[f] == 0 {
+						f.SetPriority(torrent.PiecePriorityNone)
+					}
+				}
 			}
 		}
 		if t.s.users--; t.s.users > 0 {
@@ -201,6 +319,43 @@ func (t *Torrent) ChooseFile(index *uint32) (*torrent.File, error) {
 	return nil, fmt.Errorf("file index %d not found in the torrent", i)
 }
 
+// Sidecars returns the loose subtitle files that belong to video, by the ingest tool's rule in
+// apps/cinema/ingest/src/scan.ts: every subtitle file when the torrent has one video, otherwise
+// those beside it named after it, such as Show.S01E02.en.srt beside Show.S01E02.mkv.
+func (t *Torrent) Sidecars(video *torrent.File) []*torrent.File {
+	files := t.Files()
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.DisplayPath()
+	}
+	var out []*torrent.File
+	for _, i := range sidecarIndexes(paths, slices.Index(files, video)) {
+		out = append(out, files[i])
+	}
+	return out
+}
+
+// sidecarIndexes returns the indexes of the subtitle paths that belong to the video at paths[video].
+func sidecarIndexes(paths []string, video int) []int {
+	var videos, subs []int
+	for i, path := range paths {
+		switch {
+		case isVideo(path) && !isSample(path):
+			videos = append(videos, i)
+		case slices.Contains(constants.SubtitleExtensions, strings.ToLower(filepath.Ext(path))):
+			subs = append(subs, i)
+		}
+	}
+	if len(videos) == 1 && videos[0] == video {
+		return subs
+	}
+	dir, stem := splitStem(paths[video])
+	return slices.DeleteFunc(subs, func(i int) bool {
+		d, name := splitStem(paths[i])
+		return d != dir || (name != stem && !strings.HasPrefix(name, stem+"."))
+	})
+}
+
 // Path is where a file of this torrent is written on disk.
 func (t *Torrent) Path(f *torrent.File) string {
 	fi := f.FileInfo()
@@ -239,4 +394,16 @@ func filePath(opts storage.FilePathMakerOpts) string {
 
 func isVideo(path string) bool {
 	return slices.Contains(constants.VideoExtensions, strings.ToLower(filepath.Ext(path)))
+}
+
+// isSample reports whether a video is a sample clip by its name or folder.
+func isSample(path string) bool {
+	dir, stem := splitStem(path)
+	return samplePattern.MatchString(stem) || samplePattern.MatchString(filepath.Base(dir))
+}
+
+// splitStem returns a torrent path's folder and its file name without the extension.
+func splitStem(path string) (string, string) {
+	base := filepath.Base(path)
+	return filepath.Dir(path), strings.TrimSuffix(base, filepath.Ext(base))
 }

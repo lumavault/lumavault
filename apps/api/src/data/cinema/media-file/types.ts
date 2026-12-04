@@ -14,7 +14,7 @@ export type MediaContainerValue = MediaFileRow['container']
 /** What it takes to record a newly uploaded original media file. */
 export type NewMediaFile = Pick<
   typeof cinemaMediaFiles.$inferInsert,
-  'objectId' | 'filename' | 'container'
+  'objectId' | 'hlsVideoObjectId' | 'filename' | 'container'
 >
 
 /** Match filter for listing library media files. */
@@ -42,6 +42,7 @@ export type LinkMediaFileResult =
       status: 'linked'
       file: MediaFileRow
       replacedObjectId: string | null
+      replacedHlsVideoObjectId: string | null
       replacedSubtitleObjectIds: string[]
     }
 

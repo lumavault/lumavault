@@ -35,7 +35,6 @@ import {
   useRouter,
   type LinkProps,
 } from '@tanstack/react-router'
-import { portalConfig } from '#/config'
 import {
   Building2Icon,
   ChevronsUpDownIcon,
@@ -70,17 +69,8 @@ export const ADMIN_NAV: readonly NavItem[] = [
   { title: 'Users', to: '/admin/users', icon: UsersIcon },
   { title: 'API keys', to: '/admin/api-keys', icon: KeyRoundIcon },
   { title: 'Cinema', to: '/admin/cinema', icon: FilmIcon },
-]
-
-const DEV_ADMIN_NAV: readonly NavItem[] = [
   { title: 'Workers', to: '/admin/workers', icon: WrenchIcon },
 ]
-
-export function adminNavItems(
-  devTools: boolean = portalConfig.devTools,
-): readonly NavItem[] {
-  return devTools ? [...ADMIN_NAV, ...DEV_ADMIN_NAV] : ADMIN_NAV
-}
 
 export function initialsFor(
   name: string | undefined,
@@ -261,7 +251,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
       <SidebarContent>
         <NavGroup label="Portal" items={PRIMARY_NAV} />
         {viewer.isSuperAdmin ? (
-          <NavGroup label="Server Admin" items={adminNavItems()} />
+          <NavGroup label="Server Admin" items={ADMIN_NAV} />
         ) : null}
       </SidebarContent>
 

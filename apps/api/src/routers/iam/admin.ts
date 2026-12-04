@@ -123,12 +123,6 @@ async function householdWire(db: DbOrTx, household: Household) {
   return householdViewToWire(view)
 }
 
-function requireDevTools(ctx: Pick<ModuleContext, 'config'>): void {
-  if (!ctx.config.devTools) {
-    throw new ConnectError('dev tools are disabled', Code.FailedPrecondition)
-  }
-}
-
 // Every call here is for the server owner only. Writes go straight to Postgres in one
 // transaction, as first-run setup does, so a failure partway leaves nothing behind.
 export const module: ApiModule = {
@@ -261,13 +255,11 @@ export const module: ApiModule = {
 
     router.rpc(IamService.method.listWorkers, async (_req, call) => {
       await requireSuperAdmin(call, ctx)
-      requireDevTools(ctx)
       return { workers: ctx.workers.list().map(workerToWire) }
     })
 
     router.rpc(IamService.method.runWorker, async (req, call) => {
       await requireSuperAdmin(call, ctx)
-      requireDevTools(ctx)
       const workerId = required(req.workerId, 'worker_id')
       const { worker, run } = await ctx.workers.run(ctx, workerId, {
         ignoreGracePeriod: req.ignoreGracePeriod,

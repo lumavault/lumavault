@@ -14,6 +14,14 @@ export const DEFAULT_ADDON_MAX_REDIRECTS = 5
 // Stremio add-ons publish their manifest at this path, and resources live beside it.
 export const MANIFEST_PATH_SUFFIX = '/manifest.json'
 export const STREAM_RESOURCE = 'stream'
+export const META_RESOURCE = 'meta'
+
+// Cinemeta is Stremio's own catalog. Stream add-ons such as Torrentio number episodes its way.
+export const DEFAULT_CINEMETA_URL = 'https://v3-cinemeta.strem.io'
+// Long series such as One Piece have a catalog entry over 1 MiB.
+export const CINEMETA_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+export const CINEMETA_CACHE_TTL_MS = 6 * 60 * 60 * 1000
+export const CINEMETA_CACHE_MAX_ENTRIES = 100
 export const IMDB_ID_PREFIX = 'tt'
 
 export const REDIRECT_STATUSES: ReadonlySet<number> = new Set([

@@ -32,6 +32,34 @@ stop_all() {
   echo "Stopped"
 }
 
+# The downloader runs only behind the VPN, so the scripts refuse to start without its settings.
+# Call it before any slow build step.
+require_downloader_env() {
+  local missing=() var
+  for var in SURFSHARK_WIREGUARD_PRIVATE_KEY SURFSHARK_WIREGUARD_ADDRESSES LUMAVAULT_DOWNLOADER_HOME_IP LUMAVAULT_DOWNLOADER_API_KEY; do
+    [[ -n "${!var:-}" ]] || missing+=("$var")
+  done
+  if ((${#missing[@]})); then
+    echo "Missing downloader VPN settings in .env: ${missing[*]}" >&2
+    echo "See services/downloader/README.md for setup, and .env.example for every setting." >&2
+    echo "No API key yet? Set LUMAVAULT_DOWNLOADER_API_KEY=placeholder and create one in the Portal." >&2
+    exit 1
+  fi
+}
+
+# Starts the Cinema downloader behind the Surfshark VPN. A failed tunnel keeps the downloader
+# from starting, which stops the caller through wait_for_services. Stopping the compose CLI
+# leaves its containers running, so they are removed on exit too.
+start_downloader() {
+  trap stop_with_downloader EXIT
+  start downloader env GATEWAY_PORT="${GATEWAY_PORT}" RELAY_PORT="${RELAY_PORT}" docker compose -f docker-compose.downloader.yml up --build
+}
+
+stop_with_downloader() {
+  docker compose -f docker-compose.downloader.yml down >/dev/null 2>&1 || true
+  stop_all
+}
+
 # Blocks until Ctrl-C, or until any one service exits so a crash is not hidden in the output.
 wait_for_services() {
   while true; do

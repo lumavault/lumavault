@@ -164,6 +164,7 @@ async function candidateContextFor(
     job.mode === 'asap' ? releaseDetailsOf(tmdb, target) : null,
   ])
   return {
+    // Wait for quality ranks like When ready until D.4 gives it its own preset and relay order.
     preset: job.mode === 'asap' ? 'play_now' : WHEN_READY_PRESET,
     relayFirst: false,
     originalLanguage,

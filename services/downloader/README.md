@@ -1,10 +1,10 @@
 # Cinema downloader
 
-The downloader claims Cinema download jobs from the API, fetches each file over HTTPS or BitTorrent, converts it with ffmpeg, and stores it on the Storage Gateway.
+The downloader claims Cinema download jobs from the API, fetches each file over HTTPS or BitTorrent, converts it with ffmpeg, and stores it on the Storage Gateway. Text subtitles inside the file, and loose subtitle files that come with it in a torrent, are converted to WebVTT and attached to the new media file. Picture subtitles are skipped, and a subtitle that fails never fails the job.
 
 All of its traffic goes through the Surfshark VPN. It runs inside the network of a [gluetun](https://github.com/qdm12/gluetun) container, so the WireGuard tunnel is its only way out. Only the API and Gateway on your host bypass the tunnel. If the tunnel drops, gluetun's firewall (the kill switch) blocks everything else, and the downloader stops claiming jobs until the tunnel is back.
 
-`make dev` starts the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: `make dev` refuses to start until the VPN settings below are in `.env`.
+`make dev` and `make prod` start the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: both refuse to start until the VPN settings below are in `.env`.
 
 ## How the VPN is enforced
 
@@ -47,6 +47,15 @@ docker compose -f docker-compose.downloader.yml exec vpn wget -qO- http://127.0.
    3. Put it in `.env` as `LUMAVAULT_DOWNLOADER_API_KEY`, then stop `make dev` with Ctrl-C and start it again.
 
 Never commit `.env`.
+
+## Play now relay
+
+The relay lets a viewer watch a Play now title while it downloads. It listens on port 8081 inside the container. gluetun publishes that port on the host's loopback only (`RELAY_PORT`, default 8081), outside the tunnel, and Caddy routes `relay.<domain>` to it in production.
+
+- Every request needs a relay token for the job in its path, signed by the API with `LUMAVAULT_RELAY_SECRET`. Anything else gets 403. The downloader refuses to start without the secret; `make dev` sets a development one.
+- The player's reads go first: while the player waits on a part, the rest of that file's download pauses.
+- The relay never logs query strings, since they carry the token.
+- After a Play now job finishes or is cancelled, its file stays for 6 hours, counted against the disk cap, then is deleted.
 
 ## Running it on its own
 

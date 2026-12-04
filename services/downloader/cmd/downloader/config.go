@@ -10,6 +10,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
 // config holds the downloader settings. Each flag falls back to its environment variable,
@@ -30,6 +32,10 @@ type config struct {
 	vpnControlURL string
 	// homeIP is the public IP traffic must never leave from.
 	homeIP netip.Addr
+	// relaySecret checks the Play now relay tokens apps/api signs.
+	relaySecret string
+	// relayPort is where the relay listens for the player, outside the VPN.
+	relayPort int
 }
 
 func parseConfig(args []string) (config, error) {
@@ -43,6 +49,10 @@ func parseConfig(args []string) (config, error) {
 		return cfg, err
 	}
 	torrentPort, err := intFromEnv(envTorrentPort, defaultTorrentPort)
+	if err != nil {
+		return cfg, err
+	}
+	relayPort, err := intFromEnv(envRelayPort, defaultRelayPort)
 	if err != nil {
 		return cfg, err
 	}
@@ -60,6 +70,7 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&cfg.vpnControlURL, "vpn-control-url", stringFromEnv(envVPNControl, defaultVPNControlURL), "gluetun control server URL (env "+envVPNControl+")")
 	fs.StringVar(&homeIP, "home-ip", stringFromEnv(envHomeIP, ""), "home public IP, which traffic must never leave from (env "+envHomeIP+")")
 	fs.IntVar(&cfg.torrentPort, "torrent-port", torrentPort, "BitTorrent peer listen port, 0 for any free port (env "+envTorrentPort+")")
+	fs.IntVar(&cfg.relayPort, "relay-port", relayPort, "Play now relay listen port (env "+envRelayPort+")")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -67,6 +78,7 @@ func parseConfig(args []string) (config, error) {
 		return cfg, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
 	cfg.apiKey = os.Getenv(envAPIKey)
+	cfg.relaySecret = os.Getenv(envRelaySecret)
 	if cfg.diskCap, err = parseSize(diskCap); err != nil {
 		return cfg, fmt.Errorf("-disk-cap: %w", err)
 	}
@@ -86,6 +98,8 @@ func parseConfig(args []string) (config, error) {
 	switch {
 	case cfg.apiKey == "":
 		return cfg, fmt.Errorf("%s is required: create an API key in the Portal's Super-Admin area", envAPIKey)
+	case len(cfg.relaySecret) < constants.RelayMinSecretBytes:
+		return cfg, fmt.Errorf("%s is required, at least %d bytes, and must match the API's", envRelaySecret, constants.RelayMinSecretBytes)
 	case !isHTTPURL(cfg.apiURL):
 		return cfg, errors.New("-api-url must be an http or https URL")
 	case !isHTTPURL(cfg.gatewayURL):
@@ -102,6 +116,8 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-disk-cap must be more than 0")
 	case cfg.torrentPort < 0 || cfg.torrentPort > maxPort:
 		return cfg, errors.New("-torrent-port must be between 0 and 65535")
+	case cfg.relayPort < 1 || cfg.relayPort > maxPort:
+		return cfg, errors.New("-relay-port must be between 1 and 65535")
 	}
 	return cfg, nil
 }

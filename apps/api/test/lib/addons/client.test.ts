@@ -187,6 +187,7 @@ describe('getStreams', () => {
         kind: 'movie',
         imdbId: 'tt0133093',
         title: 'The Matrix',
+        year: 1999,
       },
     )
     expect(candidates).toEqual([
@@ -313,7 +314,12 @@ describe('getStreams', () => {
 
     const candidates = await client().getStreams(
       `${origin}/cfg/manifest.json`,
-      { kind: 'movie', imdbId: 'tt9218128', title: 'Gladiator II' },
+      {
+        kind: 'movie',
+        imdbId: 'tt9218128',
+        title: 'Gladiator II',
+        year: 2024,
+      },
     )
     expect(candidates).toMatchObject([
       {
@@ -333,6 +339,7 @@ describe('getStreams', () => {
         kind: 'movie',
         imdbId: '../tt1',
         title: 'X',
+        year: null,
       }),
       'invalid',
     )
@@ -347,6 +354,57 @@ describe('getStreams', () => {
       'invalid',
     )
     expect(paths).toHaveLength(0)
+  })
+})
+
+describe('getSeriesEpisodes', () => {
+  it('reads Cinemeta episodes with UTC air dates and caches them', async () => {
+    handler = (path, res) => {
+      if (path === '/cinemeta/meta/series/tt12343534.json') {
+        sendJson(res, 200, {
+          meta: {
+            videos: [
+              { season: 2, episode: 14, released: '2023-10-25T15:00:00.000Z' },
+              { season: 0, episode: 1, released: null },
+              { season: 1, episode: 0, released: '2020-10-02' },
+              { name: 'No numbers' },
+            ],
+          },
+        })
+      } else {
+        sendJson(res, 404, {})
+      }
+    }
+    const addons = client({ cinemetaUrl: `${origin}/cinemeta/` })
+    const expected = [
+      { season: 2, episode: 14, released: '2023-10-25' },
+      { season: 0, episode: 1, released: null },
+    ]
+    expect(await addons.getSeriesEpisodes('tt12343534')).toEqual(expected)
+    expect(await addons.getSeriesEpisodes('tt12343534')).toEqual(expected)
+    expect(paths).toEqual(['/cinemeta/meta/series/tt12343534.json'])
+  })
+
+  it('allows a catalog entry larger than the stream size cap', async () => {
+    const videos = Array.from({ length: 50 }, (_, i) => ({
+      season: 1,
+      episode: i + 1,
+      released: null,
+    }))
+    handler = (_path, res) => sendJson(res, 200, { meta: { videos } })
+    const addons = client({
+      cinemetaUrl: `${origin}/cinemeta`,
+      maxResponseBytes: 16,
+    })
+    expect(await addons.getSeriesEpisodes('tt0388629')).toHaveLength(50)
+  })
+
+  it('refuses a bad IMDb ID without calling Cinemeta', async () => {
+    await expectAddonError(
+      client({ cinemetaUrl: origin }).getSeriesEpisodes('../tt1'),
+      'invalid',
+    )
+    expect(paths).toEqual([])
   })
 })
 

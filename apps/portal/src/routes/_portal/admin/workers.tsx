@@ -3,7 +3,6 @@ import {
   IamService,
   type Worker,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
@@ -11,9 +10,8 @@ import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { WorkerCard } from '#/components/admin/workers/worker-card'
-import { portalConfig } from '#/config'
 import { rpcErrorMessage } from '#/lib/format'
 import { RefreshCwIcon, WrenchIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -63,21 +61,18 @@ function AdminWorkersPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Workers"
-        description="Trigger background maintenance workers on demand. Available in development only."
+        description="Trigger background maintenance workers on demand."
         actions={
-          <div className="flex items-center gap-2">
-            <Badge variant="outline">Dev only</Badge>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={workersQuery.isFetching}
-              onClick={() => void workersQuery.refetch()}
-            >
-              <RefreshCwIcon data-icon="inline-start" />
-              Refresh
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={workersQuery.isFetching}
+            onClick={() => void workersQuery.refetch()}
+          >
+            <RefreshCwIcon data-icon="inline-start" />
+            Refresh
+          </Button>
         }
       />
 
@@ -139,10 +134,5 @@ function AdminWorkersPage() {
 }
 
 export const Route = createFileRoute('/_portal/admin/workers')({
-  beforeLoad: () => {
-    if (!portalConfig.devTools) {
-      throw redirect({ to: '/admin/households', replace: true })
-    }
-  },
   component: AdminWorkersPage,
 })

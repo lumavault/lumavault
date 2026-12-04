@@ -1,6 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  getMediaFileByHlsVideoObjectId,
   getMediaFileById,
   getMediaFileByObjectId,
 } from '#/data/cinema/media-file/get-media-file.js'
@@ -83,10 +84,12 @@ export const module: ApiModule = {
         objectId,
       })
 
-      const [existingTrack, existingMediaFile] = await Promise.all([
-        getSubtitleTrackByObjectId(ctx.db, objectId),
-        getMediaFileByObjectId(ctx.db, objectId),
-      ])
+      const [existingTrack, existingMediaFile, existingHlsVideo] =
+        await Promise.all([
+          getSubtitleTrackByObjectId(ctx.db, objectId),
+          getMediaFileByObjectId(ctx.db, objectId),
+          getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+        ])
       if (existingTrack) {
         if (existingTrack.mediaFileId === mediaFileId) {
           return {
@@ -101,7 +104,7 @@ export const module: ApiModule = {
           Code.AlreadyExists,
         )
       }
-      if (existingMediaFile) {
+      if (existingMediaFile || existingHlsVideo) {
         throw new ConnectError(
           'object already belongs to a media file',
           Code.AlreadyExists,
@@ -192,7 +195,10 @@ export const module: ApiModule = {
               Code.AlreadyExists,
             )
           }
-          if (await getMediaFileByObjectId(ctx.db, objectId)) {
+          if (
+            (await getMediaFileByObjectId(ctx.db, objectId)) ||
+            (await getMediaFileByHlsVideoObjectId(ctx.db, objectId))
+          ) {
             throw new ConnectError(
               'object already belongs to a media file',
               Code.AlreadyExists,

@@ -5,16 +5,24 @@ import {
   AAC_MAX_CHANNELS,
   AAC_STEREO_BITRATE,
   AAC_SURROUND_BITRATE,
+  AUDIO_FRAG_DURATION_US,
+  AUDIO_FRAGMENTED_MP4_MOVFLAGS,
   BROWSER_AUDIO_CODECS,
   BROWSER_H264_PIXEL_FORMATS,
   BROWSER_VIDEO_CODECS,
   FFMPEG_MAX_BUFFER_BYTES,
   FFMPEG_STDERR_TAIL_CHARS,
+  FRAGMENTED_MP4_MOVFLAGS,
   H264_CRF,
   H264_PRESET,
+  MP4_FASTSTART_MOVFLAGS,
   TEXT_SUBTITLE_CODECS,
 } from './constants.js'
-import type { ProbedMedia, ProbedStream } from './types.js'
+import type {
+  PreparedAudioTrack,
+  ProbedMedia,
+  ProbedStream,
+} from './types.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -65,7 +73,8 @@ export async function probeMedia(
   const duration = Number(parsed.format?.duration)
   const streams = (parsed.streams ?? []).map((s): ProbedStream => {
     const tags = lowerKeys(s.tags ?? {})
-    const rawTitle = tags.title?.trim() ?? ''
+    // MKV stores stream titles in title; MP4 stores them in the udta name tag.
+    const rawTitle = tags.title?.trim() || tags.name?.trim() || ''
     return {
       index: s.index,
       type: s.codec_type ?? '',
@@ -105,15 +114,11 @@ export function isTextSubtitle(stream: ProbedStream): boolean {
   return stream.type === 'subtitle' && TEXT_SUBTITLE_CODECS.has(stream.codec)
 }
 
-/**
- * ffmpeg arguments that write the first real video stream and every audio stream to a
- * faststart MP4, copying what browsers play and re-encoding the rest. Subtitles, fonts, and
- * cover art are left out. Null when the file has no video stream.
- */
-export function mp4Args(
+function buildMp4Args(
   src: string,
   dest: string,
   streams: ProbedStream[],
+  movflags: string,
 ): string[] | null {
   const video = streams.find((s) => s.type === 'video' && !s.isAttachedPicture)
   if (!video) {
@@ -167,8 +172,169 @@ export function mp4Args(
     args.push('-disposition:a:0', 'default')
   }
 
-  args.push('-movflags', '+faststart', '-f', 'mp4', dest)
+  args.push('-movflags', movflags, '-f', 'mp4', dest)
   return args
+}
+
+/**
+ * ffmpeg arguments that write the first real video stream and every audio stream to a
+ * faststart progressive MP4, copying what browsers play and re-encoding the rest.
+ * Subtitles, fonts, and cover art are left out. Null when the file has no video stream.
+ */
+export function mp4Args(
+  src: string,
+  dest: string,
+  streams: ProbedStream[],
+): string[] | null {
+  return buildMp4Args(src, dest, streams, MP4_FASTSTART_MOVFLAGS)
+}
+
+/**
+ * ffmpeg arguments that write the first real video stream into a standalone video-only
+ * fragmented MP4 for HLS playback, without audio, subtitles, data, or chapter tracks.
+ * Null when the file has no video stream.
+ */
+export function videoRenditionArgs(
+  src: string,
+  dest: string,
+  streams: ProbedStream[],
+): string[] | null {
+  const video = streams.find((s) => s.type === 'video' && !s.isAttachedPicture)
+  if (!video) {
+    return null
+  }
+  const args = [
+    '-nostdin',
+    '-v',
+    'error',
+    '-y',
+    '-i',
+    src,
+    '-map',
+    `0:${video.index}`,
+    '-an',
+    '-sn',
+    '-dn',
+    '-map_chapters',
+    '-1',
+  ]
+  if (canCopyVideo(video)) {
+    args.push('-c:v', 'copy')
+    // Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
+    if (video.codec === 'hevc') {
+      args.push('-tag:v', 'hvc1')
+    }
+  } else {
+    args.push(
+      '-c:v',
+      'libx264',
+      '-preset',
+      H264_PRESET,
+      '-crf',
+      H264_CRF,
+      '-pix_fmt',
+      'yuv420p',
+    )
+  }
+  args.push('-movflags', FRAGMENTED_MP4_MOVFLAGS, '-f', 'mp4', dest)
+  return args
+}
+
+/** Extracts the video stream into a standalone video-only fragmented MP4 for HLS playback. */
+export async function extractVideoRendition(
+  src: string,
+  dest: string,
+  streams: ProbedStream[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const args = videoRenditionArgs(src, dest, streams)
+  if (!args) {
+    throw new Error(`${src} has no video stream`)
+  }
+  await run('ffmpeg', args, signal)
+}
+
+/**
+ * ffmpeg arguments that copy a single audio stream from an MP4 into a standalone
+ * 4-second fragmented MP4 audio rendition for HLS playback, without data or chapter tracks.
+ */
+export function audioRenditionArgs(
+  src: string,
+  streamIndex: number,
+  dest: string,
+): string[] {
+  return [
+    '-nostdin',
+    '-v',
+    'error',
+    '-y',
+    '-i',
+    src,
+    '-map',
+    `0:${streamIndex}`,
+    '-vn',
+    '-sn',
+    '-dn',
+    '-map_chapters',
+    '-1',
+    '-c:a',
+    'copy',
+    '-movflags',
+    AUDIO_FRAGMENTED_MP4_MOVFLAGS,
+    '-frag_duration',
+    AUDIO_FRAG_DURATION_US,
+    '-f',
+    'mp4',
+    dest,
+  ]
+}
+
+/** Extracts one audio stream from a converted MP4 as a fragmented MP4 rendition. */
+export async function extractAudioRendition(
+  src: string,
+  streamIndex: number,
+  dest: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await run('ffmpeg', audioRenditionArgs(src, streamIndex, dest), signal)
+}
+
+/**
+ * Normalizes a probed language tag to canonical BCP-47, returning empty string when the tag is
+ * missing, undetermined, or invalid so AddMediaFile never rejects unusual container metadata.
+ */
+export function sanitizeAudioLanguage(
+  language: string | null | undefined,
+): string {
+  const trimmed = language?.trim()
+  if (!trimmed) {
+    return ''
+  }
+  try {
+    const locale = new Intl.Locale(trimmed)
+    return locale.language === 'und' ? '' : locale.toString()
+  } catch {
+    return ''
+  }
+}
+
+/** Builds AddMediaFile audio track metadata from a probed converted MP4, preserving source titles. */
+export function extractAudioTracks(
+  media: ProbedMedia,
+  sourceMedia?: ProbedMedia,
+): PreparedAudioTrack[] {
+  const sourceAudio =
+    sourceMedia?.streams.filter((s) => s.type === 'audio') ?? []
+  return media.streams
+    .filter((s) => s.type === 'audio')
+    .map((s, i) => ({
+      streamIndex: s.index,
+      language: sanitizeAudioLanguage(s.language ?? sourceAudio[i]?.language),
+      label: s.title || sourceAudio[i]?.title || '',
+      codec: s.codec,
+      channels: s.channels > 0 ? s.channels : 2,
+      isDefault: s.isDefault,
+    }))
 }
 
 /**

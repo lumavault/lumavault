@@ -47,7 +47,7 @@ export interface StorageGateway {
   delete(objectId: string): Promise<void>
   /** Points an object at a thumbnail chunk that is already uploaded. */
   setThumbnail(objectId: string, chunkSha256: string): Promise<void>
-  /** Runs one chunk GC pass on the Gateway and returns how many files were removed. Dev tools only. */
+  /** Runs one chunk GC pass on the Gateway and returns how many files were removed. */
   runGarbageCollection(options?: RunGarbageCollectionOptions): Promise<number>
 }
 

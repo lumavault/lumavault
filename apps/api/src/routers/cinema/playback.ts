@@ -3,6 +3,7 @@ import {
   CinemaService,
   type GetPlaybackResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import {
   getEpisodeSeriesId,
   getPlayableEpisodesBySeriesId,
@@ -18,11 +19,14 @@ import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { ApiModule } from '#/server/modules.js'
 
+import { HLS_MIN_RENDITION_TRACKS } from './constants.js'
 import {
+  audioTrackToWire,
   createArtUrlSigner,
   createMediaUrlSigner,
   downloadToWire,
   episodeToWire,
+  hlsPlaybackSourceToWire,
   movieToWire,
   noDownloadableFileError,
   noPlayableSourceError,
@@ -32,9 +36,11 @@ import {
   resumePositionFromProgress,
   seriesSummaryToWire,
   subtitleTrackToWire,
+  supportsHlsContainer,
   targetNotFoundError,
   type ArtUrlSigner,
 } from './convert.js'
+import { createHlsUrlSigner } from './hls.js'
 
 type PlayingInfo = Pick<
   MessageInitShape<typeof GetPlaybackResponseSchema>,
@@ -90,6 +96,7 @@ export const module: ApiModule = {
   name: 'cinema-playback',
   rpc(router, ctx) {
     const signMediaUrl = createMediaUrlSigner(ctx)
+    const signHlsMasterUrl = createHlsUrlSigner(ctx)
     const artUrl = createArtUrlSigner(ctx)
 
     router.rpc(CinemaService.method.getPlayback, async (req, call) => {
@@ -108,7 +115,11 @@ export const module: ApiModule = {
         throw noPlayableSourceError(target)
       }
 
-      // v1 ignores PlaybackCapabilities and always returns the original file.
+      const audioTracks = await listAudioTracksByMediaFileId(
+        ctx.db,
+        lookup.source.file.id,
+      )
+
       const subtitles = await listActiveSubtitleTracksByMediaFileId(
         ctx.db,
         lookup.source.file.id,
@@ -120,13 +131,28 @@ export const module: ApiModule = {
         kind: 'playback',
       })
       const signed = signMediaUrl(lookup.source.file.objectId)
+      const mp4Source = playbackSourceToWire(lookup.source.file, signed)
+      const renditionCount = audioTracks.filter(
+        (track) => track.objectId !== null,
+      ).length
+      const sources =
+        lookup.source.file.hlsVideoObjectId !== null &&
+        renditionCount >= HLS_MIN_RENDITION_TRACKS &&
+        supportsHlsContainer(req.capabilities)
+          ? [
+              hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
+              mp4Source,
+            ]
+          : [mp4Source]
+
       return {
-        sources: [playbackSourceToWire(lookup.source.file, signed)],
+        sources,
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),
         ),
         resumePositionMs: resumePositionFromProgress(progress),
         durationMs: progress?.durationMs ?? 0n,
+        audioTracks: audioTracks.map(audioTrackToWire),
         ...playing,
       }
     })

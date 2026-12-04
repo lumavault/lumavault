@@ -6,31 +6,57 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
+
+	"github.com/anacrolix/torrent"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 )
+
+// Relay serves Play now files to the player while they download. Offer hands it a file keyed
+// by the fetch's folder, so the worker can pick which of a race's files it serves; Withdraw
+// takes back a file whose fetch failed.
+type Relay interface {
+	Offer(jobID, key string, m relay.Media)
+	Withdraw(jobID, key string, m relay.Media)
+}
 
 // Torrent fetches the chosen file of a BitTorrent candidate through the shared client.
 type Torrent struct {
 	Client *bittorrent.Client
+	// Relay, when set, takes Play now jobs' files as they start downloading and owns them.
+	Relay Relay
 	// StallTimeout and PollInterval override the constants when set, for tests.
 	StallTimeout time.Duration
 	PollInterval time.Duration
 }
 
-// Fetch gets the torrent's metadata, reserves space for the chosen file, downloads only that
-// file, and links it into dir. Jobs for other files of the same torrent share it meanwhile.
-func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (string, error) {
+// Fetch gets the torrent's metadata, reserves space for the chosen file and the subtitle files
+// that belong to it, downloads only those, and links them into dir, subtitles under their own
+// folder. Jobs for other files of the same torrent share it meanwhile. A Play now job's file
+// is also offered to the relay, keyed by dir, as soon as it starts downloading, so the relay
+// owns the torrent and the source's disk space until it deletes the file.
+func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (path string, err error) {
 	loc := task.GetLocation().GetTorrent()
 	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
 	t, err := f.Client.Add(loc.GetInfoHash(), loc.GetTrackers())
 	if err != nil {
 		return "", err
 	}
-	defer t.Drop()
+	var offered *torrentMedia
+	defer func() {
+		switch {
+		case offered == nil:
+			t.Drop()
+		case err != nil:
+			f.Relay.Withdraw(task.GetJobId(), dir, offered)
+		}
+	}()
 
 	select {
 	case <-t.GotInfo():
@@ -46,41 +72,75 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if file.Length() <= 0 {
 		return "", errors.New("chosen torrent file is empty")
 	}
-	// Pieces at the file's edges are also written into its neighbors, so reserve room for them.
+	sidecars := t.Sidecars(file)
+	files := append([]*torrent.File{file}, sidecars...)
+	size := sum(files, (*torrent.File).Length)
+	// Pieces at each file's edges are also written into its neighbors, so reserve room for them.
 	// shortcut: the shared copy stays until the last job on the torrent ends, which can be after
 	// this job releases its space, so the cap briefly undercounts while a pack is shared.
-	extra := min(constants.TorrentBoundaryPieces*t.Info().PieceLength, t.Length()-file.Length())
-	if err := space.Reserve(ctx, uint64(file.Length()+extra)); err != nil {
+	extra := min(int64(len(files))*constants.TorrentBoundaryPieces*t.Info().PieceLength, t.Length()-size)
+	if err := space.Reserve(ctx, uint64(size+extra)); err != nil {
 		return "", err
 	}
-	t.Want(file)
+	if task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		t.WantPlayNow(file, sidecars...)
+		defer t.EndPlayNow()
+	} else {
+		t.Want(files...)
+	}
+	if f.Relay != nil && task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		offered = &torrentMedia{t: t, f: file, release: space.DetachSource()}
+		f.Relay.Offer(task.GetJobId(), dir, offered)
+	}
 	if err := f.wait(ctx, counters{
-		file:     file.BytesCompleted,
-		torrent:  t.BytesCompleted,
-		complete: func() bool { return bittorrent.Complete(file) },
-	}, uint64(file.Length()), stall, progress); err != nil {
+		file:    func() int64 { return sum(files, (*torrent.File).BytesCompleted) },
+		torrent: t.BytesCompleted,
+		complete: func() bool {
+			return !slices.ContainsFunc(files, func(w *torrent.File) bool { return !bittorrent.Complete(w) })
+		},
+		paused: t.Paused,
+	}, uint64(size), stall, progress); err != nil {
 		return "", err
 	}
-	// A link outlives the shared copy, which is deleted once the last job drops the torrent.
+	// A link outlives the shared copy, which is deleted once the last job drops the torrent,
+	// and isolates this job's sidecar subtitles from sibling files in a pack.
 	dst := filepath.Join(dir, filepath.Base(t.Path(file)))
 	if err := os.Link(t.Path(file), dst); err != nil {
 		return "", err
 	}
+	for i, s := range sidecars {
+		subDir := filepath.Join(dir, constants.SidecarDirName, strconv.Itoa(i))
+		if err := os.MkdirAll(subDir, constants.JobDirPerm); err != nil {
+			return "", err
+		}
+		if err := os.Link(t.Path(s), filepath.Join(subDir, filepath.Base(t.Path(s)))); err != nil {
+			return "", err
+		}
+	}
 	return dst, nil
 }
 
-// counters reads one job's download state: its file's bytes, the whole torrent's bytes, and
-// whether its file is complete.
+func sum(files []*torrent.File, size func(*torrent.File) int64) int64 {
+	var n int64
+	for _, f := range files {
+		n += size(f)
+	}
+	return n
+}
+
+// counters reads one job's download state: its file's bytes, the whole torrent's bytes,
+// whether its file is complete, and whether it is paused for a Play now fetch.
 type counters struct {
 	file     func() int64
 	torrent  func() int64
 	complete func() bool
+	paused   func() bool
 }
 
 // wait polls until the job's file is complete. It fails only when the whole torrent gets no
 // new bytes for stall: a file waiting while a sibling job's file in the same torrent downloads
-// is queued, not stuck. Its lease keeps renewing meanwhile, since progress reports run on their
-// own timer.
+// or while paused for a Play now fetch is queued, not stuck. Its lease keeps renewing
+// meanwhile, since progress reports run on their own timer.
 func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.Duration, progress Progress) error {
 	ticker := time.NewTicker(orDefault(f.PollInterval, constants.TorrentPollInterval))
 	defer ticker.Stop()
@@ -90,7 +150,7 @@ func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.
 		if done != last {
 			progress(uint64(done), total)
 		}
-		if done != last || torrentDone != lastTorrent {
+		if done != last || torrentDone != lastTorrent || (c.paused != nil && c.paused()) {
 			last, lastTorrent, lastChange = done, torrentDone, time.Now()
 		}
 		if c.complete() {
