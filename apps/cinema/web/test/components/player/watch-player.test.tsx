@@ -13,6 +13,7 @@ import {
   failVideo,
   loadVideo,
   playTo,
+  setPlaying,
   stubMediaPlayback,
 } from '#test/support/video'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -277,5 +279,23 @@ describe('WatchPlayer', () => {
     expect(
       await screen.findByRole('navigation', { name: 'Main' }),
     ).toBeInTheDocument()
+  })
+
+  it('sends no Play now viewing reports for library playback', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { unmount } = renderPlayer(() => playbackResponse())
+
+    const video = await findVideo()
+    loadVideo(video)
+    fireEvent.loadedData(video)
+    setPlaying(video, true)
+    fireEvent.playing(video)
+    playTo(video, 30)
+    fireEvent.waiting(video)
+    fireEvent.playing(video)
+    unmount()
+
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

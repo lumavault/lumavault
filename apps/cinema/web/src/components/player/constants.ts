@@ -58,3 +58,9 @@ export const AUDIO_LANGUAGE_STORAGE_KEY = 'lumavault:cinema:audio-language'
 
 // Fallback audio language when no saved user preference matches.
 export const DEFAULT_AUDIO_FALLBACK_LANGUAGE = 'en'
+
+// Play now viewing reports: a stall shorter than this is not noticed, so it is not a buffering spell.
+export const MIN_BUFFERING_SPELL_MS = 250
+// Queued buffering spells are sent once this many pile up, or this long after the oldest one.
+export const PLAY_NOW_REPORT_BATCH_SIZE = 5
+export const PLAY_NOW_REPORT_DELAY_MS = 30_000
