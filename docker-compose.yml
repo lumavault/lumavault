@@ -26,5 +26,26 @@ services:
       - '1025:1025'
       - '8025:8025'
 
+  # Copies the local database to an offsite Postgres (Neon) on a schedule, 03:00 in TZ by default.
+  # Idles until LUMAVAULT_BACKUP_DATABASE_URL is set in .env. See docs/BACKUPS.md.
+  db-backup:
+    image: postgres:16-alpine
+    init: true
+    entrypoint: ['/scripts/db-backup.sh']
+    command: ['serve']
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-lumavault}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-lumavault}
+      PGDATABASE: ${POSTGRES_DB:-lumavault}
+      LUMAVAULT_BACKUP_DATABASE_URL: ${LUMAVAULT_BACKUP_DATABASE_URL:-}
+      LUMAVAULT_BACKUP_SCHEDULE: ${LUMAVAULT_BACKUP_SCHEDULE:-0 3 * * *}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./scripts/db-backup.sh:/scripts/db-backup.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres-data:

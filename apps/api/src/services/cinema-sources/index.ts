@@ -5,3 +5,4 @@ export {
   tmdbClientFor,
   type SourceStreams,
 } from './fan-out.js'
+export { loadQualitySettings, presetForMode } from './quality-settings.js'

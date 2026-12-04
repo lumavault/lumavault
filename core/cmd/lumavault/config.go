@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/lumavault/lumavault/core/internal/bytesize"
 	"github.com/lumavault/lumavault/core/internal/ticket"
 )
 
@@ -17,6 +18,9 @@ type config struct {
 	dataDir       string
 	gcInterval    time.Duration
 	gcGracePeriod time.Duration
+	// freeSpaceReserve is the free space in bytes the Gateway holds back from uploads.
+	freeSpaceReserve  uint64
+	diskUsageInterval time.Duration
 	// ticketSecret turns on storage ticket checks when set. serviceKey must be set with it.
 	ticketSecret string
 	serviceKey   string
@@ -33,12 +37,28 @@ func parseConfig(args []string) (config, error) {
 		return cfg, err
 	}
 
+	diskInterval, err := durationFromEnv(envDiskUsageInterval, defaultDiskUsageInterval)
+	if err != nil {
+		return cfg, err
+	}
+	reserve, err := bytesize.Parse(stringFromEnv(envFreeSpaceReserve, defaultFreeSpaceReserve))
+	if err != nil {
+		return cfg, fmt.Errorf("%s: %w", envFreeSpaceReserve, err)
+	}
+	cfg.freeSpaceReserve = reserve
+
 	fs := flag.NewFlagSet("lumavault", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&cfg.addr, "addr", stringFromEnv(envAddr, defaultAddr), "TCP listen address (env "+envAddr+")")
 	fs.StringVar(&cfg.dataDir, "data-dir", stringFromEnv(envDataDir, defaultDataDir), "root directory for chunk and metadata stores (env "+envDataDir+")")
 	fs.DurationVar(&cfg.gcInterval, "gc-interval", gcInterval, "time between chunk GC sweeps, 0 disables GC (env "+envGCInterval+")")
 	fs.DurationVar(&cfg.gcGracePeriod, "gc-grace-period", gcGrace, "minimum age before an unreferenced chunk can be deleted (env "+envGCGracePeriod+")")
+	fs.DurationVar(&cfg.diskUsageInterval, "disk-usage-interval", diskInterval, "time between walks that measure the data directory's disk usage (env "+envDiskUsageInterval+")")
+	fs.Func("free-space-reserve", "free disk space held back from uploads, such as 500GB or 200GiB (env "+envFreeSpaceReserve+", default "+defaultFreeSpaceReserve+")", func(v string) error {
+		n, err := bytesize.Parse(v)
+		cfg.freeSpaceReserve = n
+		return err
+	})
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -64,6 +84,8 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-gc-interval must not be negative")
 	case cfg.gcGracePeriod < 0:
 		return cfg, errors.New("-gc-grace-period must not be negative")
+	case cfg.diskUsageInterval <= 0:
+		return cfg, errors.New("-disk-usage-interval must be positive")
 	}
 	return cfg, nil
 }

@@ -72,5 +72,11 @@ export const PLAY_NOW_REPORT_DELAY_MS = 30_000
 // Subtitle language turned on when the audio is not English and the viewer never picked one.
 export const FOREIGN_AUDIO_SUBTITLE_LANGUAGE = 'en'
 
+// While playing, how often the player asks whether the title's stored file changed.
+export const FILE_CHECK_INTERVAL_MS = 60_000
+
+// How long "Quality upgraded" stays up after the player switches to a better copy.
+export const QUALITY_NOTICE_MS = 5_000
+
 // Subtitle tracks from a relay HLS playlist get this id prefix and their playlist position.
 export const HLS_SUBTITLE_TRACK_ID_PREFIX = 'hls-'

@@ -32,13 +32,14 @@ import type { ModuleContext } from '#/server/modules.js'
 import {
   candidateContextFor,
   fetchSourceStreams,
+  loadQualitySettings,
+  presetForMode,
   RESOLUTION_HEIGHTS,
   tmdbClientFor,
 } from '#/services/cinema-sources/index.js'
 
 import {
   CANDIDATE_BATCH_SIZE,
-  MODE_PRESETS,
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
 } from './constants.js'
@@ -171,8 +172,9 @@ export async function chooseCandidatesForJob(
     })
   }
 
+  const settings = await loadQualitySettings(ctx.db)
   const context = await candidateContextFor(tmdbClientFor(ctx), target, {
-    preset: MODE_PRESETS[job.mode],
+    preset: presetForMode(job.mode, settings),
     // Wait for quality watches from the relay, so it prefers candidates the relay can serve.
     relayFirst: job.mode === 'wait_for_quality',
   })

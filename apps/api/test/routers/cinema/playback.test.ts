@@ -332,6 +332,7 @@ describe('Cinema access guard', () => {
   ][] = [
     ['GetPlayback', (c, id) => c.getPlayback({ target: movieRef(id) })],
     ['GetDownload', (c, id) => c.getDownload({ target: movieRef(id) })],
+    ['GetPlaybackFile', (c, id) => c.getPlaybackFile({ target: movieRef(id) })],
   ]
 
   it.each(calls)('%s rejects unauthenticated callers', async (_name, call) => {
@@ -1145,5 +1146,49 @@ describe('playback events', () => {
       )
     }
     expect(await eventsFor(alice.id)).toHaveLength(0)
+  })
+})
+
+describe('GetPlaybackFile', () => {
+  it('returns the file GetPlayback plays, and empty before any file is stored', async () => {
+    const movie = await insertMovie()
+    const client = cinemaClient(alice.headers)
+
+    expect(
+      await client.getPlaybackFile({ target: movieRef(movie.id) }),
+    ).toMatchObject({ mediaFileId: '' })
+
+    const file = await attachClaimedFile({ movieId: movie.id })
+    const { mediaFileId } = await client.getPlaybackFile({
+      target: movieRef(movie.id),
+    })
+    expect(mediaFileId).toBe(file.id)
+    const playback = await client.getPlayback({ target: movieRef(movie.id) })
+    expect(playback.mediaFileId).toBe(file.id)
+  })
+
+  it('logs no playback event', async () => {
+    const { episode } = await insertEpisode()
+    await attachClaimedFile({ episodeId: episode.id })
+
+    await cinemaClient(bob.headers).getPlaybackFile({
+      target: episodeRef(episode.id),
+    })
+
+    const events = await database.db
+      .select()
+      .from(cinemaPlaybackEvents)
+      .where(eq(cinemaPlaybackEvents.userId, bob.id))
+    expect(events).toHaveLength(0)
+  })
+
+  it('returns NotFound for a movie never in the library', async () => {
+    expect(
+      await codeOf(
+        cinemaClient(alice.headers).getPlaybackFile({
+          target: movieRef(randomUUID()),
+        }),
+      ),
+    ).toBe(Code.NotFound)
   })
 })

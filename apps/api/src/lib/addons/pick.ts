@@ -7,14 +7,13 @@ import {
   ASAP_UNKNOWN_RESOLUTION_MIN_GIB_PER_HOUR,
   DISC_RELEASE_TYPES,
   FALLBACK_LANGUAGE,
-  INGEST_REENCODE_VIDEO_CODECS,
+  PLAY_NOW_FALLBACK_PRESET,
   PREFERRED_RESOLUTIONS,
   PRESET_LADDER,
   QUALITY_PRESETS,
   REENCODE_VIDEO_CODECS,
   SKIPPED_RELEASE_TYPES,
   STORED_CANDIDATE_COUNT,
-  WHEN_READY_PRESET,
 } from './constants.js'
 import type {
   AddonCandidate,
@@ -67,7 +66,11 @@ export function rankCandidates(
     const watchable = usable.filter((c) => !floorReasons.has(c))
     usedFallback = watchable.length === 0 && usable.length > 0
     ranked = usedFallback
-      ? rankByLadder(usable, { ...context, preset: WHEN_READY_PRESET }, reasons)
+      ? rankByLadder(
+          usable,
+          { ...context, preset: PLAY_NOW_FALLBACK_PRESET },
+          reasons,
+        )
       : rankForPlayNow(watchable)
   } else {
     ranked = rankByLadder(
@@ -204,12 +207,12 @@ function matchesRule(
   )
 }
 
-// The relay streams torrents only, and only video the ingest rule copies as is.
+// The relay streams torrents only, and only video it can serve without re-encoding.
 function relayServable(candidate: AddonCandidate): boolean {
   return (
     candidate.source.kind === 'torrent' &&
     (candidate.videoCodec === null ||
-      !INGEST_REENCODE_VIDEO_CODECS.has(candidate.videoCodec))
+      !REENCODE_VIDEO_CODECS.has(candidate.videoCodec))
   )
 }
 

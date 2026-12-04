@@ -13,6 +13,7 @@ import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROGRESS_REPORT_INTERVAL_MS,
+  QUALITY_NOTICE_MS,
   TOUCH_ONLY_QUERY,
 } from './constants'
 import {
@@ -35,6 +36,7 @@ import {
   isForeignAudio,
   useAudioTracks,
 } from './use-audio-tracks'
+import { useFileWatch } from './use-file-watch'
 import { useHls, type HlsFailure } from './use-hls'
 import { useHlsSubtitles } from './use-hls-subtitles'
 import { useMediaState } from './use-media-state'
@@ -62,6 +64,10 @@ export interface RefreshedPlayback {
   // Best source first; an HLS playlist may be followed by its file as a fallback.
   sources: PlayerSource[]
   subtitles: SubtitleTrack[]
+  // Audio tracks of the stored file, when the link points at one.
+  audioTracks?: AudioTrack[]
+  // The stored file the link points at; unset for a link to a title still downloading.
+  fileId?: string
 }
 
 interface PlayerProps {
@@ -86,6 +92,11 @@ interface PlayerProps {
   onCheckWaiting?: () => Promise<boolean>
   // Told about the first frame and each buffering spell; only Play now viewings pass one.
   timings?: PlaybackTimingsListener
+  // The stored file the first link points at, empty when it points at a title still downloading.
+  fileId?: string
+  // Resolves the stored file the title plays now, empty when none. While playing, the player
+  // asks every minute and moves to a new file at the same position.
+  onCheckFile?: () => Promise<string>
 }
 
 type PlayerFailure = 'unsupported' | 'failed'
@@ -123,6 +134,8 @@ export function Player({
   relay = false,
   onCheckWaiting,
   timings,
+  fileId = '',
+  onCheckFile,
 }: PlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
@@ -144,6 +157,21 @@ export function Player({
   const [attempt, setAttempt] = React.useState(0)
   const [failure, setFailure] = React.useState<PlayerFailure | null>(null)
   const [recovering, setRecovering] = React.useState(false)
+  const [protoAudioTracks, setProtoAudioTracks] = React.useState(
+    initialAudioTracks ?? [],
+  )
+  const fileIdRef = React.useRef(fileId)
+  const [upgraded, setUpgraded] = React.useState(false)
+  React.useEffect(() => {
+    if (!upgraded) {
+      return
+    }
+    const timeout = window.setTimeout(
+      () => setUpgraded(false),
+      QUALITY_NOTICE_MS,
+    )
+    return () => window.clearTimeout(timeout)
+  }, [upgraded])
 
   // Where playback continues once the current stream's metadata loads.
   const startAtSecondsRef = React.useRef(Number(resumePositionMs) / 1000)
@@ -203,10 +231,7 @@ export function Player({
     const fresh = await onRefreshPlayback()
     return fresh.subtitles
   }, [onRefreshPlayback])
-  const fileLanguage = fileAudioLanguage(
-    initialAudioTracks ?? [],
-    originalLanguage,
-  )
+  const fileLanguage = fileAudioLanguage(protoAudioTracks, originalLanguage)
   // Updated once the audio tracks load or the viewer switches, so subtitles can follow.
   const [audioLanguage, setAudioLanguage] = React.useState(fileLanguage)
   const subtitles = useSubtitles({
@@ -245,21 +270,57 @@ export function Player({
     }
   }
 
+  // Loads fresh links. Moving from one stored file to another is a better copy swapped in.
+  const applyFresh = (fresh: RefreshedPlayback) => {
+    const previous = fileIdRef.current
+    if (fresh.fileId !== undefined) {
+      fileIdRef.current = fresh.fileId
+    }
+    setSources(fresh.sources)
+    subtitles.replaceTracks(fresh.subtitles)
+    if (fresh.audioTracks) {
+      setProtoAudioTracks(fresh.audioTracks)
+    }
+    setAttempt((value) => value + 1)
+    if (previous !== '' && fresh.fileId && fresh.fileId !== previous) {
+      setUpgraded(true)
+    }
+  }
+
   const reload = async () => {
     rememberPlayback()
     setFailure(null)
     setRecovering(true)
     try {
-      const fresh = await onRefreshPlayback()
-      setSources(fresh.sources)
-      subtitles.replaceTracks(fresh.subtitles)
-      setAttempt((value) => value + 1)
+      applyFresh(await onRefreshPlayback())
     } catch {
       setFailure('failed')
     } finally {
       setRecovering(false)
     }
   }
+
+  // Moves to the title's new stored file, leaving the current stream playing if that fails.
+  const switchFile = async () => {
+    let fresh: RefreshedPlayback
+    try {
+      fresh = await onRefreshPlayback()
+    } catch {
+      return
+    }
+    if (fresh.fileId === undefined || fresh.fileId === fileIdRef.current) {
+      return
+    }
+    rememberPlayback()
+    applyFresh(fresh)
+  }
+
+  useFileWatch({
+    check: onCheckFile,
+    fileIdRef,
+    shouldCheck: () => readyRef.current && wantsPlayRef.current,
+    onChange: () => void switchFile(),
+  })
 
   const handleLoadedMetadata = (
     event: React.SyntheticEvent<HTMLVideoElement>,
@@ -341,7 +402,7 @@ export function Player({
   const audioTracks = useAudioTracks({
     video,
     hls,
-    protoTracks: initialAudioTracks ?? [],
+    protoTracks: protoAudioTracks,
     sourceKey: `${source.url}:${attempt}`,
     titleKey,
     originalLanguage,
@@ -463,6 +524,14 @@ export function Player({
             </p>
           ) : null}
         </div>
+      ) : null}
+      {upgraded ? (
+        <p
+          role="status"
+          className="pointer-events-none absolute top-6 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-4 py-2 text-sm text-white"
+        >
+          Quality upgraded
+        </p>
       ) : null}
       {nativeControls ? (
         <>
