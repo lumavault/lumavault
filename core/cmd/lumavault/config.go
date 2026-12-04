@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/lumavault/lumavault/core/internal/bytesize"
 	"github.com/lumavault/lumavault/core/internal/ticket"
 )
 
@@ -40,7 +41,7 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	reserve, err := parseByteSize(stringFromEnv(envFreeSpaceReserve, defaultFreeSpaceReserve))
+	reserve, err := bytesize.Parse(stringFromEnv(envFreeSpaceReserve, defaultFreeSpaceReserve))
 	if err != nil {
 		return cfg, fmt.Errorf("%s: %w", envFreeSpaceReserve, err)
 	}
@@ -54,7 +55,7 @@ func parseConfig(args []string) (config, error) {
 	fs.DurationVar(&cfg.gcGracePeriod, "gc-grace-period", gcGrace, "minimum age before an unreferenced chunk can be deleted (env "+envGCGracePeriod+")")
 	fs.DurationVar(&cfg.diskUsageInterval, "disk-usage-interval", diskInterval, "time between walks that measure the data directory's disk usage (env "+envDiskUsageInterval+")")
 	fs.Func("free-space-reserve", "free disk space held back from uploads, such as 500GB or 200GiB (env "+envFreeSpaceReserve+", default "+defaultFreeSpaceReserve+")", func(v string) error {
-		n, err := parseByteSize(v)
+		n, err := bytesize.Parse(v)
 		cfg.freeSpaceReserve = n
 		return err
 	})

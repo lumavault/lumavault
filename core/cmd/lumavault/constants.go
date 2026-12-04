@@ -29,17 +29,3 @@ const (
 	idleTimeout       = 120 * time.Second
 	shutdownTimeout   = 10 * time.Second
 )
-
-// Byte size suffixes accepted by -free-space-reserve. Bare numbers are bytes.
-var byteSizeUnits = map[string]float64{
-	"":    1,
-	"B":   1,
-	"KB":  1e3,
-	"MB":  1e6,
-	"GB":  1e9,
-	"TB":  1e12,
-	"KIB": 1 << 10,
-	"MIB": 1 << 20,
-	"GIB": 1 << 30,
-	"TIB": 1 << 40,
-}

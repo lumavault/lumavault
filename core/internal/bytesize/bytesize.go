@@ -1,4 +1,5 @@
-package main
+// Package bytesize parses human-readable byte sizes such as 500GB or 200GiB.
+package bytesize
 
 import (
 	"fmt"
@@ -7,14 +8,14 @@ import (
 	"strings"
 )
 
-// parseByteSize reads a size such as 500GB, 1.5TB or 200GiB. GB is 10^9 bytes and GiB is 2^30.
-func parseByteSize(v string) (uint64, error) {
+// Parse reads a size such as 500GB, 1.5TB or 200GiB. GB is 10^9 bytes and GiB is 2^30.
+func Parse(v string) (uint64, error) {
 	v = strings.TrimSpace(v)
 	i := strings.IndexFunc(v, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
 	if i < 0 {
 		i = len(v)
 	}
-	unit, ok := byteSizeUnits[strings.ToUpper(strings.TrimSpace(v[i:]))]
+	unit, ok := units[strings.ToUpper(strings.TrimSpace(v[i:]))]
 	if !ok {
 		return 0, fmt.Errorf("invalid size %q: unknown unit", v)
 	}
