@@ -48,7 +48,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	gc := newGCCoordinator(chunks, meta)
+	disk := gateway.NewDiskMeter(cfg.dataDir)
+	gc := newGCCoordinator(chunks, meta, disk)
 
 	var opts []gateway.Option
 	if cfg.ticketSecret != "" {
@@ -61,6 +62,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		log.Warn("storage ticket checks are off; set " + envTicketSecret + " and " + envServiceKey + " to turn them on")
 	}
 	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
+	opts = append(opts, gateway.WithDiskUsage(disk, cfg.freeSpaceReserve))
 
 	ln, err := net.Listen("tcp", cfg.addr)
 	if err != nil {
@@ -82,6 +84,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		stopGC()
 		wg.Wait()
 	}()
+	wg.Go(func() { disk.Run(gcCtx, log, cfg.diskUsageInterval) })
 	if cfg.gcInterval > 0 {
 		wg.Go(func() { runGC(gcCtx, log, gc, cfg.gcInterval, cfg.gcGracePeriod) })
 	}
