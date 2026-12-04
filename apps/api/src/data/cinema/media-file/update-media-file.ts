@@ -1,3 +1,4 @@
+import { listAudioTrackObjectIdsByMediaFileIds } from '#/data/cinema/audio/get-audio-tracks.js'
 import { listSubtitleObjectIdsByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
@@ -102,6 +103,7 @@ export async function linkMediaFileToTarget(
       replacedObjectId: null,
       replacedHlsVideoObjectId: null,
       replacedSubtitleObjectIds: [],
+      replacedAudioObjectIds: [],
     }
   }
 
@@ -117,6 +119,7 @@ export async function linkMediaFileToTarget(
   let replacedObjectId: string | null = null
   let replacedHlsVideoObjectId: string | null = null
   let replacedSubtitleObjectIds: string[] = []
+  let replacedAudioObjectIds: string[] = []
   if (current.kind === 'original') {
     const [existing] = await db
       .select()
@@ -133,11 +136,14 @@ export async function linkMediaFileToTarget(
       if (!input.replaceExisting) {
         return { status: 'target_occupied' }
       }
-      // Collect attached subtitle object IDs before the cascade removes their rows.
+      // Collect attached subtitle and audio object IDs before the cascade removes their rows.
       replacedSubtitleObjectIds = await listSubtitleObjectIdsByMediaFileId(
         db,
         existing.id,
       )
+      replacedAudioObjectIds = await listAudioTrackObjectIdsByMediaFileIds(db, [
+        existing.id,
+      ])
       // Remove the old original first so the partial unique index accepts the new link.
       await db
         .delete(cinemaMediaFiles)
@@ -163,5 +169,6 @@ export async function linkMediaFileToTarget(
     replacedObjectId,
     replacedHlsVideoObjectId,
     replacedSubtitleObjectIds,
+    replacedAudioObjectIds,
   }
 }

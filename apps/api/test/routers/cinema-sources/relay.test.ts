@@ -9,10 +9,12 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  QualityPreset,
   RelayPlaybackState,
   RelayStreamFormat,
   RequestMode,
   RequestStatus,
+  VideoCodec,
   type DownloadTask,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -228,6 +230,12 @@ async function finish(task: DownloadTask): Promise<string> {
     jobId: task.jobId,
     leaseToken: task.leaseToken,
     objectId: uploaded.id,
+    quality: {
+      height: 1080,
+      videoCodec: VideoCodec.H264,
+      durationMs: 8_160_000n,
+      matchedPreset: QualityPreset.QUALITY_PRESET_1080P,
+    },
   })
   return mediaFileId
 }
