@@ -231,6 +231,9 @@ func TestRunConfigErrors(t *testing.T) {
 		"negative gc interval":  {"-gc-interval", "-1s"},
 		"negative grace period": {"-gc-grace-period", "-1s"},
 		"bad duration":          {"-gc-interval", "soon"},
+		"zero disk interval":    {"-disk-usage-interval", "0"},
+		"bad reserve":           {"-free-space-reserve", "lots"},
+		"bad reserve unit":      {"-free-space-reserve", "5PB"},
 		"empty addr":            {"-addr", ""},
 		"empty data dir":        {"-data-dir", ""},
 		"extra argument":        {"serve"},
@@ -243,6 +246,13 @@ func TestRunConfigErrors(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("bad env reserve", func(t *testing.T) {
+		t.Setenv(envFreeSpaceReserve, "-1GB")
+		if err := run(context.Background(), nil, io.Discard); err == nil {
+			t.Fatal("want error for bad env reserve")
+		}
+	})
 
 	t.Run("bad env duration", func(t *testing.T) {
 		t.Setenv(envGCGracePeriod, "forever")
@@ -281,6 +291,60 @@ func TestOnDemandGC(t *testing.T) {
 			t.Fatalf("expected orphan chunk to be removed, stat err = %v", err)
 		}
 	})
+}
+
+func TestFreeSpaceReserve(t *testing.T) {
+	sizes := map[string]uint64{
+		"500GB":  500e9,
+		"1.5TB":  1.5e12,
+		"200GiB": 200 << 30,
+		"10 mb":  10e6,
+		"4096":   4096,
+		"0":      0,
+	}
+	for in, want := range sizes {
+		got, err := parseByteSize(in)
+		if err != nil || got != want {
+			t.Errorf("parseByteSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+
+	cfg, err := parseConfig([]string{"-data-dir", t.TempDir()})
+	if err != nil || cfg.freeSpaceReserve != 500e9 {
+		t.Fatalf("default reserve = %d, %v; want 500e9", cfg.freeSpaceReserve, err)
+	}
+	t.Setenv(envFreeSpaceReserve, "2TB")
+	cfg, err = parseConfig([]string{"-data-dir", t.TempDir()})
+	if err != nil || cfg.freeSpaceReserve != 2e12 {
+		t.Fatalf("env reserve = %d, %v; want 2e12", cfg.freeSpaceReserve, err)
+	}
+	cfg, err = parseConfig([]string{"-data-dir", t.TempDir(), "-free-space-reserve", "1GiB"})
+	if err != nil || cfg.freeSpaceReserve != 1<<30 {
+		t.Fatalf("flag reserve = %d, %v; want 1GiB", cfg.freeSpaceReserve, err)
+	}
+}
+
+// The server walks the data directory at startup, so GetDiskUsage answers soon after listening.
+func TestRunReportsDiskUsage(t *testing.T) {
+	dataDir := t.TempDir()
+	base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "1GB")
+	client := lumavaultv1connect.NewStorageServiceClient(
+		connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		res, err := client.GetDiskUsage(context.Background(), &lumavaultv1.GetDiskUsageRequest{})
+		if err == nil {
+			if res.GetReserveBytes() != 1e9 || res.GetTotalBytes() == 0 || res.GetMeasuredAt() == nil {
+				t.Fatalf("GetDiskUsage = %v", res)
+			}
+			return
+		}
+		if connect.CodeOf(err) != connect.CodeUnavailable || time.Now().After(deadline) {
+			t.Fatalf("GetDiskUsage: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestTicketConfig(t *testing.T) {

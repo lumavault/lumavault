@@ -57,6 +57,8 @@ type harness struct {
 	client    lumavaultv1connect.StorageServiceClient
 	chunks    *countingChunks
 	chunkRoot string
+	// root holds both stores, like the server's data directory.
+	root string
 }
 
 // newHarness starts a gateway over fresh stores with ticket checks off. Any seed manifests
@@ -86,7 +88,7 @@ func newHarnessWith(t *testing.T, opts []Option, seed ...*lumavaultv1.ObjectMeta
 	t.Cleanup(srv.Close)
 	client := lumavaultv1connect.NewStorageServiceClient(
 		connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
-	return &harness{t: t, srv: srv, client: client, chunks: counting, chunkRoot: chunkRoot}
+	return &harness{t: t, srv: srv, client: client, chunks: counting, chunkRoot: chunkRoot, root: root}
 }
 
 func seedObjects(t *testing.T, dir string, objs []*lumavaultv1.ObjectMetadata) {

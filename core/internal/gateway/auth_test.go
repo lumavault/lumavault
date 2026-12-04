@@ -24,7 +24,11 @@ func newAuthHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newHarnessWith(t, []Option{WithTicketAuth(v, testServiceKey), WithOnDemandGC(24*time.Hour, nil)})
+	disk := NewDiskMeter(t.TempDir())
+	if err := disk.Measure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return newHarnessWith(t, []Option{WithTicketAuth(v, testServiceKey), WithOnDemandGC(24*time.Hour, nil), WithDiskUsage(disk, 0)})
 }
 
 func mint(t *testing.T, c ticket.Claims) string {
@@ -111,6 +115,10 @@ func (h *harness) calls(obj *lumavaultv1.ObjectMetadata, commit *lumavaultv1.Com
 			_, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{})
 			return err
 		}},
+		{"GetDiskUsage", func(ctx context.Context) error {
+			_, err := h.client.GetDiskUsage(ctx, &lumavaultv1.GetDiskUsageRequest{})
+			return err
+		}},
 	}
 }
 
@@ -136,41 +144,49 @@ func TestRPCCredentialTable(t *testing.T) {
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
 			"RunGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 		{"wrong service key", as(headerServiceKey, "nope"), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
 			"RunGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 		{"service key", service(), map[string]string{
 			"HasChunks": "ok", "CommitObject": "ok", "GetObject": "ok",
 			"ListObjects": "ok", "UpdateObjectMetadata": "ok", "DeleteObject": "not_found",
 			"RunGarbageCollection": "ok",
+			"GetDiskUsage": "ok",
 		}},
 		{"upload ticket", bearer(uploadTicket(t, commit.GetNamespace(), commit.GetSizeBytes())), map[string]string{
 			"HasChunks": "ok", "CommitObject": "ok", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
 			"RunGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"read ticket for the object", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ObjectID: obj.GetId()})), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "ok",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
 			"RunGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"read ticket for another object", bearer(otherObj), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
 			"RunGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"thumbnail read ticket", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ChunkSHA256: obj.GetChunkHashes()[0]})), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
 			"RunGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"expired ticket", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ObjectID: obj.GetId(), Exp: time.Now().Add(-time.Hour).Unix()})), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
 			"RunGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 	}
 	for _, row := range rows {
