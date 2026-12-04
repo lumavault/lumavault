@@ -8,11 +8,7 @@ import {
 } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
-import {
-  rankCandidates,
-  WHEN_READY_PRESET,
-  type AddonCandidate,
-} from '#/lib/addons/index.js'
+import { rankCandidates, type AddonCandidate } from '#/lib/addons/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
   candidateContextFor,
@@ -23,6 +19,7 @@ import {
 
 import {
   CANDIDATE_BATCH_SIZE,
+  MODE_PRESETS,
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
 } from './constants.js'
@@ -90,7 +87,8 @@ export async function chooseCandidatesForQueuedJobs(
 /**
  * Asks every enabled source for one queued job and stores its ranked candidates, or ends it
  * Unavailable. The sweep runs it for each queued job, and RequestTitle runs it at once for a
- * new Play now job. Running it twice for one job is safe: only the first result is stored.
+ * new Play now or Wait for quality job. Running it twice for one job is safe: only the first
+ * result for the job's current mode is stored.
  */
 export async function chooseCandidatesForJob(
   ctx: ModuleContext,
@@ -118,9 +116,9 @@ export async function chooseCandidatesForJob(
   }
 
   const context = await candidateContextFor(tmdbClientFor(ctx), target, {
-    // Wait for quality ranks like When ready until D.4 gives it its own preset and relay order.
-    preset: job.mode === 'asap' ? 'play_now' : WHEN_READY_PRESET,
-    relayFirst: false,
+    preset: MODE_PRESETS[job.mode],
+    // Wait for quality watches from the relay, so it prefers candidates the relay can serve.
+    relayFirst: job.mode === 'wait_for_quality',
   })
   const stored = rankCandidates([...sourceOf.keys()], context)
     .candidates.filter((r) => r.verdict.kind === 'stored')
@@ -129,7 +127,7 @@ export async function chooseCandidatesForJob(
     return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON)
   }
 
-  const row = await setDownloadJobCandidates(ctx.db, job.id, stored)
+  const row = await setDownloadJobCandidates(ctx.db, job.id, job.mode, stored)
   return row ? 'ranked' : 'unchanged'
 }
 

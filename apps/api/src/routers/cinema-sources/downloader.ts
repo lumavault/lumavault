@@ -7,6 +7,7 @@ import {
   getLeasedDownloadJobForUpdate,
 } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobLease } from '#/data/cinema/download-job/types.js'
 import {
   claimNextDownloadJob,
@@ -48,7 +49,7 @@ import {
 } from './constants.js'
 import {
   downloadTaskToWire,
-  notPlayNowJobError,
+  notRelayJobError,
   relayStreamFormatFromWire,
   staleLeaseError,
   type RelayStreamFormatValue,
@@ -183,7 +184,7 @@ async function finishJob(
 }
 
 /**
- * Marks the leased Play now job as served by the relay and adds its title to the library with
+ * Marks the leased Play now or Wait for quality job as served by the relay and adds its title to the library with
  * no file, so the viewer's progress has a library title to go to. Finishing the job later only
  * adds the file. A repeat call keeps the original start time.
  */
@@ -199,8 +200,8 @@ async function startServing(
   if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
     throw staleLeaseError()
   }
-  if (job.mode !== 'asap') {
-    throw notPlayNowJobError()
+  if (!isRelayMode(job.mode)) {
+    throw notRelayJobError()
   }
   const fetched = await fetchCatalogTarget(
     resolveTmdb(ctx),
@@ -231,7 +232,7 @@ export const module: ApiModule = {
         // next one is tried. Each pass takes a job off the queue, so this always ends.
         for (;;) {
           const row = await claimNextDownloadJob(ctx.db, leaseExpiry(), {
-            asapOnly: req.asapOnly,
+            relayOnly: req.asapOnly,
           })
           if (!row) {
             return {}
@@ -380,7 +381,7 @@ export const module: ApiModule = {
             throw staleLeaseError()
           }
           // A race that failed before any winner means none of its candidates moved bytes.
-          const raceLost = job.mode === 'asap' && job.raceWinner === null
+          const raceLost = isRelayMode(job.mode) && job.raceWinner === null
           const attempts = job.attempts + 1
           const candidate = job.candidates?.[attempts]
           if (raceLost || attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {

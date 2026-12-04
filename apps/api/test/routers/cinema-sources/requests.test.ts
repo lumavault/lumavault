@@ -114,12 +114,15 @@ function playableTorrent(label: string): AddonCandidate {
   }
 }
 
+// Streams the fake add-on offers instead of the single Play now torrent, when set.
+let offered: AddonCandidate[] | null = null
+
 const fakeAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
   async getStreams() {
-    return [playableTorrent('play-now')]
+    return offered ?? [playableTorrent('play-now')]
   },
   async getSeriesEpisodes() {
     return []
@@ -233,6 +236,10 @@ function request(
 
 function requestNow(account: TestUser, target: RequestTarget | object) {
   return request(account, target, RequestMode.ASAP)
+}
+
+function requestQuality(account: TestUser, target: RequestTarget | object) {
+  return request(account, target, RequestMode.WAIT_FOR_QUALITY)
 }
 
 async function movieJob() {
@@ -439,6 +446,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  offered = null
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
@@ -776,6 +784,84 @@ describe('RequestTitle with Play now', () => {
     const [row] = await ctx.db.select().from(cinemaRequests)
     expect(row!.mode).toBe('asap')
     await waitForCandidates()
+  })
+})
+
+describe('RequestTitle with Wait for quality', () => {
+  it('chooses candidates at its preset at once and races them ahead of an older When ready job', async () => {
+    offered = [
+      { ...playableTorrent('720p'), resolution: '720p', seeders: 90 },
+      { ...playableTorrent('1080p-few'), seeders: 5 },
+      { ...playableTorrent('1080p-many'), seeders: 50 },
+      { ...playableTorrent('1080p-hevc'), videoCodec: 'hevc', seeders: 80 },
+    ]
+    await request(alice, episodeTarget(1, 1))
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ candidates: [WHEN_READY_PICK] })
+
+    const reply = await requestQuality(bob, movieTarget)
+
+    expect(reply.titles.map((t) => t.status)).toEqual([RequestStatus.REQUESTED])
+    expect((await movieJob()).mode).toBe('wait_for_quality')
+    expect((await waitForCandidates()).map((c) => c.streamTitle)).toEqual([
+      '1080p-many',
+      '1080p-few',
+      '1080p-hevc',
+    ])
+    const { task } = await sourcesClient(downloader.headers).claimDownloadJob(
+      {},
+    )
+    expect(task?.target?.target).toEqual({
+      case: 'tmdbMovieId',
+      value: MOVIE_TMDB_ID,
+    })
+    expect(task?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
+    expect(task?.race.map((r) => r.candidateIndex)).toEqual([0, 1, 2])
+  })
+
+  it('rejects a season and queues nothing', async () => {
+    expect(await codeOf(requestQuality(alice, seasonTarget(1)))).toBe(
+      Code.InvalidArgument,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('makes a joined When ready job Wait for quality, and Play now makes it Play now', async () => {
+    await request(alice, movieTarget)
+    await requestQuality(bob, movieTarget)
+    expect((await movieJob()).mode).toBe('wait_for_quality')
+    await waitForCandidates()
+
+    await requestNow(alice, movieTarget)
+    expect((await movieJob()).mode).toBe('asap')
+    await requestQuality(alice, movieTarget)
+    expect((await movieJob()).mode).toBe('asap')
+    await waitForCandidates()
+
+    const modes = await ctx.db
+      .select({ userId: cinemaRequests.userId, mode: cinemaRequests.mode })
+      .from(cinemaRequests)
+    expect(Object.fromEntries(modes.map((m) => [m.userId, m.mode]))).toEqual({
+      [alice.id]: 'asap',
+      [bob.id]: 'wait_for_quality',
+    })
+  })
+
+  it('keeps the candidate of a joined downloading Play now job', async () => {
+    await requestNow(alice, movieTarget)
+    await waitForCandidates()
+    await sourcesClient(downloader.headers).claimDownloadJob({})
+
+    await requestQuality(bob, movieTarget)
+
+    expect(await movieJob()).toMatchObject({
+      mode: 'asap',
+      status: 'downloading',
+    })
+    expect((await movieJob()).candidates!.map((c) => c.streamTitle)).toEqual([
+      'play-now',
+    ])
   })
 })
 

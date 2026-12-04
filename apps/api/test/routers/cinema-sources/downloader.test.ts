@@ -9,8 +9,8 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import {
   CinemaSourcesService,
   DownloadJobStatus,
-  type DownloadTask,
   RequestMode,
+  type DownloadTask,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
@@ -49,6 +49,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const MOVIE_TMDB_ID = 603
 const OTHER_MOVIE_TMDB_ID = 604
+const THIRD_MOVIE_TMDB_ID = 605
 const SERIES_TMDB_ID = 1396
 
 let database: TestDatabase
@@ -108,7 +109,7 @@ async function queueJob(options: {
   tmdbMovieId?: number
   episode?: [number, number]
   priority?: 'high' | 'medium' | 'low'
-  mode?: 'when_ready' | 'asap'
+  mode?: 'when_ready' | 'asap' | 'wait_for_quality'
   candidates?: StoredCandidate[] | null
 }): Promise<string> {
   const [row] = await ctx.db
@@ -497,6 +498,34 @@ describe('Play now races', () => {
       [1, 'https://cdn.example.com/1.mp4'],
       [2, 'https://cdn.example.com/2.mp4'],
     ])
+  })
+
+  it('claims a Wait for quality job in the same tier as Play now, racing its candidates', async () => {
+    await queueJob({ priority: 'high' })
+    await queueJob({
+      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
+      priority: 'low',
+      mode: 'asap',
+    })
+    const qualityId = await queueJob({
+      tmdbMovieId: THIRD_MOVIE_TMDB_ID,
+      priority: 'medium',
+      mode: 'wait_for_quality',
+    })
+
+    const task = await claim()
+
+    expect(task.jobId).toBe(qualityId)
+    expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
+    expect(task.race.map((r) => r.candidateIndex)).toEqual([0, 1, 2])
+
+    const res = await sourcesClient(admin.headers).failDownloadJob({
+      jobId: qualityId,
+      leaseToken: task.leaseToken,
+      error: 'no candidate moved any bytes',
+    })
+    expect(res.next).toBeUndefined()
+    expect((await jobRow(qualityId)).status).toBe('unavailable')
   })
 
   it('records the winner first, then moves on to the others in rank order', async () => {

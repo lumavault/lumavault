@@ -140,7 +140,10 @@ function candidate(n: number): StoredCandidate {
 }
 
 async function queueJob(
-  options: { episode?: [number, number]; mode?: 'when_ready' | 'asap' } = {},
+  options: {
+    episode?: [number, number]
+    mode?: 'when_ready' | 'asap' | 'wait_for_quality'
+  } = {},
 ): Promise<string> {
   const [row] = await ctx.db
     .insert(cinemaDownloadJobs)
@@ -356,6 +359,24 @@ describe('GetRelayPlayback', () => {
     expect(verifyRelayTicket(ctx.config.relaySecret, otherToken).userId).toBe(
       otherViewer.id,
     )
+  })
+
+  it('serves a Wait for quality job the same way', async () => {
+    const jobId = await queueJob({ mode: 'wait_for_quality' })
+    expect((await relayPlayback(viewer)).state).toBe(
+      RelayPlaybackState.PREPARING,
+    )
+    const task = await claimAndWin()
+    expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
+    await startServing(task)
+
+    const res = await relayPlayback(viewer)
+    expect(res.state).toBe(RelayPlaybackState.READY)
+    const token = new URL(res.stream!.url).searchParams.get('token')!
+    expect(verifyRelayTicket(ctx.config.relaySecret, token)).toMatchObject({
+      jobId,
+      userId: viewer.id,
+    })
   })
 
   it('adds the title to the library with no file when the job starts serving', async () => {

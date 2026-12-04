@@ -3,13 +3,15 @@ import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, gt, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 
-import { isActiveJob } from './get-download-job.js'
+import { isActiveJob, whenReadyLast } from './get-download-job.js'
+import { slowerModes } from './modes.js'
 import type {
   DownloadJobLease,
   DownloadJobRow,
   LeasedDownloadJobChanges,
+  RequestModeValue,
   RequestPriorityValue,
 } from './types.js'
 
@@ -27,49 +29,65 @@ export async function raiseDownloadJobPriority(
 }
 
 /**
- * Makes an active When ready job Play now, returning it, or null when it already was or is no
- * longer active. A queued job has downloaded nothing yet, so its candidates are cleared to be
- * chosen again under the Play now rules. A downloading job keeps its candidate, recorded as the
- * race winner so a later failure moves on to the next candidate rather than ending the job.
+ * Raises an active job to a faster mode, returning it, or null when it already was at least that
+ * fast or is no longer active. A queued job has downloaded nothing yet, so its candidates are
+ * cleared to be chosen again under the new mode's rules. A downloading job keeps its candidate.
+ * A When ready job records it as the race winner, so a later failure moves on to the next
+ * candidate rather than ending the job; a Wait for quality job already raced and keeps its winner.
  */
-export async function raiseDownloadJobToAsap(
+export async function raiseDownloadJobMode(
   db: DbOrTx,
   jobId: string,
+  mode: RequestModeValue,
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
-  const isWhenReady = (status: 'queued' | 'downloading') =>
-    and(eq(t.id, jobId), eq(t.status, status), eq(t.mode, 'when_ready'))
+  const slower = slowerModes(mode)
+  if (slower.length === 0) {
+    return null
+  }
+  const isActiveIn = (
+    status: 'queued' | 'downloading',
+    modes: RequestModeValue[],
+  ) => and(eq(t.id, jobId), eq(t.status, status), inArray(t.mode, modes))
   const [queued] = await db
     .update(t)
     .set({
-      mode: 'asap',
+      mode,
       candidates: null,
       attempts: 0,
       error: null,
       raceWinner: null,
     })
-    .where(isWhenReady('queued'))
+    .where(isActiveIn('queued', slower))
     .returning()
   if (queued) {
     return queued
   }
+  const [fromWhenReady] = await db
+    .update(t)
+    .set({ mode, raceWinner: sql`${t.attempts}` })
+    .where(isActiveIn('downloading', ['when_ready']))
+    .returning()
+  if (fromWhenReady) {
+    return fromWhenReady
+  }
   const [downloading] = await db
     .update(t)
-    .set({ mode: 'asap', raceWinner: sql`${t.attempts}` })
-    .where(isWhenReady('downloading'))
+    .set({ mode })
+    .where(isActiveIn('downloading', slower))
     .returning()
   return downloading ?? null
 }
 
 /**
- * Claims the next queued job that has candidates: Play now jobs first, then the highest
- * priority, then the oldest. Marks it downloading under a new lease token. Returns null when none is waiting. Concurrent claims skip each
+ * Claims the next queued job that has candidates: Play now and Wait for quality jobs first, in
+ * one tier, then the highest priority, then the oldest. Marks it downloading under a new lease token. Returns null when none is waiting. Concurrent claims skip each
  * other's rows, so two downloaders never get the same job.
  */
 export async function claimNextDownloadJob(
   db: DbOrTx,
   leaseExpiresAt: Date,
-  options: { asapOnly?: boolean } = {},
+  options: { relayOnly?: boolean } = {},
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   // Pick and lock first, then update by id: an IN subquery can be re-run per row and claim many jobs.
@@ -81,10 +99,10 @@ export async function claimNextDownloadJob(
         and(
           eq(t.status, 'queued'),
           isNotNull(t.candidates),
-          options.asapOnly ? eq(t.mode, 'asap') : undefined,
+          options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
         ),
       )
-      .orderBy(desc(t.mode), asc(t.priority), asc(t.createdAt), asc(t.id))
+      .orderBy(whenReadyLast(), asc(t.priority), asc(t.createdAt), asc(t.id))
       .limit(1)
       .for('update', { skipLocked: true })
     if (!next) {

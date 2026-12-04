@@ -12,7 +12,7 @@ export type DownloadJobRow = typeof cinemaDownloadJobs.$inferSelect
 export type RequestPriorityValue =
   (typeof cinemaRequestPriority.enumValues)[number]
 
-/** when_ready or asap (Play now); Postgres orders asap last, so claims sort it descending. */
+/** when_ready, asap (Play now), or wait_for_quality. */
 export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 export type DownloadJobStatusValue =
