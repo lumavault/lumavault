@@ -87,7 +87,7 @@ function SeriesRequestRow({
       <button
         type="button"
         onClick={onOpen}
-        className="flex w-full items-center gap-3.5 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3.5 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         <TitleArt
           title={group.seriesTitle}
