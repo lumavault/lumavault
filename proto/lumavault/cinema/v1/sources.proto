@@ -58,8 +58,9 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Returns whether a Play now title can be watched yet and, once it can, a signed relay
-  // link. Fails with NOT_FOUND when the viewer has no active Play now job for the title.
+  // Returns whether a Play now or Wait for quality title can be watched yet and, once it can,
+  // a signed relay link. Fails with NOT_FOUND when the viewer has no active Play now or Wait
+  // for quality job for the title.
   rpc GetRelayPlayback(GetRelayPlaybackRequest) returns (GetRelayPlaybackResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -91,11 +92,23 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Quality presets. Restricted to Super-Admins.
+
+  // Returns the preset each mode downloads at. Play now always uses the Play now preset.
+  rpc GetQualityPresets(GetQualityPresetsRequest) returns (GetQualityPresetsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Sets the preset each mode downloads at. Fails with INVALID_ARGUMENT for an unspecified
+  // preset or the Play now preset.
+  rpc SetQualityPresets(SetQualityPresetsRequest) returns (SetQualityPresetsResponse);
+
   // Downloader. Accepts any Super-Admin session or API key. Every call after a claim names
   // the job and its lease token; a stale token means the downloader must stop that job.
 
   // Claims the highest-priority queued job with a lease and returns the candidate to try, or
-  // for a Play now job the candidates to race. Returns no task when the queue is empty.
+  // for a Play now or Wait for quality job the candidates to race. Returns no task when the
+  // queue is empty.
   rpc ClaimDownloadJob(ClaimDownloadJobRequest) returns (ClaimDownloadJobResponse);
 
   // Reports which raced candidate was fastest. The others do not count as failed attempts.
@@ -105,16 +118,16 @@ service CinemaSourcesService {
   // lease lost, so the downloader stops and deletes its temp files.
   rpc ReportDownloadProgress(ReportDownloadProgressRequest) returns (ReportDownloadProgressResponse);
 
-  // Marks a Play now job as ready to serve from the relay, once the start of its file is on
-  // disk, and says whether the relay serves it as a file or as HLS.
+  // Marks a Play now or Wait for quality job as ready to serve from the relay, and says
+  // whether the relay serves it as a file or as HLS.
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
   // Returns a Gateway upload ticket for the job's finished file. The stored file records no
   // uploader.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
-  // Adds the uploaded file to the library, linked to the requested movie or episode, and
-  // marks the job ready.
+  // Adds the uploaded file to the library with its probed quality, linked to the requested
+  // movie or episode, and marks the job ready. An upgrade job's file replaces the stored copy.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
@@ -248,6 +261,31 @@ enum RequestMode {
   REQUEST_MODE_WHEN_READY = 1;
   // Play now: watch from the relay while the title downloads. Movies and single episodes only.
   REQUEST_MODE_ASAP = 2;
+  // Watch from the relay once the download stays far enough ahead to play to the end without
+  // stalling, at a better quality than Play now. Movies and single episodes only. Claimed in
+  // the same tier as Play now.
+  REQUEST_MODE_WAIT_FOR_QUALITY = 3;
+}
+
+// A fixed download quality. A mode downloads at its preset, and picking steps down to lower
+// presets when no source offers it. Ordered from highest to lowest quality.
+enum QualityPreset {
+  QUALITY_PRESET_UNSPECIFIED = 0;
+  // The untouched 4K disc copy. Never a default.
+  QUALITY_PRESET_4K_REMUX = 1;
+  QUALITY_PRESET_4K = 2;
+  QUALITY_PRESET_1080P = 3;
+  QUALITY_PRESET_720P = 4;
+  // The watchable floor. Fixed to Play now, and recorded for stored copies below 720p.
+  QUALITY_PRESET_PLAY_NOW = 5;
+}
+
+// Video codec of a stored copy.
+enum VideoCodec {
+  VIDEO_CODEC_UNSPECIFIED = 0;
+  VIDEO_CODEC_H264 = 1;
+  VIDEO_CODEC_HEVC = 2;
+  VIDEO_CODEC_AV1 = 3;
 }
 
 enum RequestPriority {
@@ -289,7 +327,7 @@ message GetRequestStatusesResponse {
   repeated TitleRequestStatus titles = 1;
 }
 
-// What a viewer sees about a Play now title. Never names the source.
+// What a viewer sees about a Play now or Wait for quality title. Never names the source.
 enum RelayPlaybackState {
   RELAY_PLAYBACK_STATE_UNSPECIFIED = 0;
   // Not ready to watch yet.
@@ -436,6 +474,27 @@ message ListEvictionsResponse {
   string next_page_token = 2;
 }
 
+// The preset each mode downloads at. Upgrades replace stored copies below the upgrade preset.
+message QualityPresets {
+  QualityPreset when_ready = 1;
+  QualityPreset wait_for_quality = 2;
+  QualityPreset upgrade = 3;
+}
+
+message GetQualityPresetsRequest {}
+
+message GetQualityPresetsResponse {
+  QualityPresets presets = 1;
+}
+
+message SetQualityPresetsRequest {
+  QualityPresets presets = 1;
+}
+
+message SetQualityPresetsResponse {
+  QualityPresets presets = 1;
+}
+
 // Where to fetch a BitTorrent candidate.
 message TorrentLocation {
   // Hex-encoded SHA-1 info hash.
@@ -461,14 +520,33 @@ message DownloadTask {
   DownloadLocation location = 5;
   // Size the source reported, unset when it did not say.
   optional uint64 size_bytes = 6;
-  // Set for Play now jobs: race these candidates, keep the fastest, and report it with
-  // ReportRaceWinner. Location and size are unset when this is set.
+  // Set for Play now and Wait for quality jobs: race these candidates, keep the fastest, and
+  // report it with ReportRaceWinner. Location and size are unset when this is set.
   repeated RaceCandidate race = 7;
   // The job's mode. Play now jobs give up on a candidate sooner when it makes no progress.
   RequestMode mode = 8;
+  // Set for upgrade jobs: the stored copy being replaced. The downloader fails the candidate
+  // instead of uploading when the new copy is not a higher preset or its duration is off.
+  UpgradeBaseline upgrade = 9;
 }
 
-// One candidate in a Play now race.
+// The stored copy an upgrade job replaces.
+message UpgradeBaseline {
+  QualityPreset preset = 1;
+  uint64 duration_ms = 2;
+}
+
+// Quality of a converted copy, probed by the downloader before upload.
+message StoredQuality {
+  // Vertical resolution in pixels, for example 1080.
+  uint32 height = 1;
+  VideoCodec video_codec = 2;
+  uint64 duration_ms = 3;
+  // Highest preset the copy meets, the Play now preset when below 720p.
+  QualityPreset matched_preset = 4;
+}
+
+// One candidate in a Play now or Wait for quality race.
 message RaceCandidate {
   // Position in the job's ranked candidates.
   uint32 candidate_index = 1;
@@ -538,6 +616,7 @@ message FinishDownloadJobRequest {
   string lease_token = 2;
   // Object ID returned by StorageService.CommitObject.
   string object_id = 3;
+  StoredQuality quality = 4;
 }
 
 message FinishDownloadJobResponse {

@@ -116,7 +116,8 @@ export async function chooseCandidatesForJob(
   const context = await candidateContextFor(
     tmdbClientFor(ctx),
     target,
-    job.mode,
+    // Wait for quality ranks like When ready until ranking by preset lands.
+    job.mode === 'asap' ? 'asap' : 'when_ready',
   )
   const ranking = rankCandidates([...sourceOf.keys()], context)
   const stored = ranking.candidates
