@@ -12,11 +12,17 @@ import type {
   DownloadTarget,
 } from '#/data/cinema/download-job/types.js'
 import { getEpisodeIdByTmdbIds } from '#/data/cinema/episode/get-episode.js'
+import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
 import { getMovieIdByTmdbId } from '#/data/cinema/movie/get-movie.js'
+import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
+import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
+  createMediaUrlSigner,
   playableRefToWire,
   requireCinemaAccess,
+  subtitleTrackToWire,
+  type MediaUrlSigner,
 } from '#/routers/cinema/convert.js'
 import type { ApiModule } from '#/server/modules.js'
 
@@ -74,18 +80,45 @@ export function relayStreamUrl(
 }
 
 // The library movie or episode the job added when it started serving.
-async function getLibraryTarget(db: DbOrTx, target: DownloadTarget) {
+async function getLibraryTarget(
+  db: DbOrTx,
+  target: DownloadTarget,
+): Promise<WatchProgressTarget | undefined> {
   if (target.kind === 'movie') {
     const id = await getMovieIdByTmdbId(db, target.tmdbMovieId)
-    return id ? playableRefToWire({ kind: 'movie', id }) : undefined
+    return id ? { kind: 'movie', id } : undefined
   }
   const id = await getEpisodeIdByTmdbIds(db, target)
-  return id ? playableRefToWire({ kind: 'episode', id }) : undefined
+  return id ? { kind: 'episode', id } : undefined
+}
+
+// Subtitles exist only once the finished download is in the library with its tracks attached.
+async function getLibrarySubtitles(
+  db: DbOrTx,
+  target: WatchProgressTarget | undefined,
+  signMediaUrl: MediaUrlSigner,
+) {
+  if (!target) {
+    return []
+  }
+  const lookup = await getOriginalMediaFileByTarget(db, target)
+  if (lookup.status !== 'ok') {
+    return []
+  }
+  const tracks = await listActiveSubtitleTracksByMediaFileId(
+    db,
+    lookup.source.file.id,
+  )
+  return tracks.map((track) =>
+    subtitleTrackToWire(track, signMediaUrl(track.objectId)),
+  )
 }
 
 export const module: ApiModule = {
   name: 'cinema-sources-relay',
   rpc(router, ctx) {
+    const signMediaUrl = createMediaUrlSigner(ctx)
+
     router.rpc(
       CinemaSourcesService.method.getRelayPlayback,
       async (
@@ -105,10 +138,11 @@ export const module: ApiModule = {
           return { state: RelayPlaybackState.PREPARING }
         }
         const libraryTarget = await getLibraryTarget(ctx.db, target)
+        const libraryRef = libraryTarget && playableRefToWire(libraryTarget)
         if (state === 'still_preparing') {
           return {
             state: RelayPlaybackState.STILL_PREPARING,
-            libraryTarget,
+            libraryTarget: libraryRef,
           }
         }
         const format = job.servingFormat!
@@ -129,7 +163,12 @@ export const module: ApiModule = {
             expiresAt: timestampFromDate(signed.expiresAt),
             format: relayStreamFormatToWire(format),
           },
-          libraryTarget,
+          libraryTarget: libraryRef,
+          subtitles: await getLibrarySubtitles(
+            ctx.db,
+            libraryTarget,
+            signMediaUrl,
+          ),
         }
       },
     )
