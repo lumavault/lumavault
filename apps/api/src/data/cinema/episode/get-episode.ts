@@ -317,6 +317,29 @@ export async function getEpisodeIdByTmdbIds(
   return row?.id ?? null
 }
 
+/** A library episode's series TMDB ID and episode numbers, or null when it does not exist. */
+export async function getEpisodeTmdbIds(
+  db: DbOrTx,
+  episodeId: string,
+): Promise<{
+  tmdbSeriesId: number
+  seasonNumber: number
+  episodeNumber: number
+} | null> {
+  const [row] = await db
+    .select({
+      tmdbSeriesId: cinemaSeries.tmdbId,
+      seasonNumber: cinemaEpisodes.seasonNumber,
+      episodeNumber: cinemaEpisodes.episodeNumber,
+    })
+    .from(cinemaEpisodes)
+    .innerJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .where(eq(cinemaEpisodes.id, uuid(episodeId)))
+    .limit(1)
+    .catch(noRowsOnBadUuid)
+  return row ?? null
+}
+
 /** The series an episode belongs to, or null when the episode does not exist. */
 export async function getEpisodeSeriesId(
   db: DbOrTx,

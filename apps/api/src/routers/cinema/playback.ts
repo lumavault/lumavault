@@ -17,6 +17,7 @@ import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/ge
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
+import { queueNextEpisode } from '#/routers/cinema-sources/auto-queue.js'
 import type { ApiModule } from '#/server/modules.js'
 import { getOriginalLanguage } from '#/services/cinema-library/index.js'
 
@@ -132,6 +133,17 @@ export const module: ApiModule = {
         mediaFileId: lookup.source.file.id,
         kind: 'playback',
       })
+      // Queueing the next episode waits on the catalog, so it runs after the reply and a
+      // failure never costs the viewer their playback.
+      if (target.kind === 'episode') {
+        void queueNextEpisode(ctx, viewer.userId, target.id).catch(
+          (err: unknown) =>
+            console.error(
+              `failed to queue the episode after ${target.id}`,
+              err,
+            ),
+        )
+      }
       const signed = signMediaUrl(lookup.source.file.objectId)
       const mp4Source = playbackSourceToWire(lookup.source.file, signed)
       const renditionCount = audioTracks.filter(
