@@ -1,5 +1,5 @@
 {
-  "id": "da5fce68-dbc9-49c7-ae8d-c384e9d54abd",
+  "id": "0664ce21-ff85-4e96-9cca-00d11acc2b33",
   "prevId": "c2f95ee0-1dd8-48e2-b551-3762c2cc9570",
   "version": "7",
   "dialect": "postgresql",
@@ -405,6 +405,38 @@
           "primaryKey": false,
           "notNull": true
         },
+        "height": {
+          "name": "height",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "video_codec": {
+          "name": "video_codec",
+          "type": "video_codec",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_ms": {
+          "name": "duration_ms",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "matched_preset": {
+          "name": "matched_preset",
+          "type": "quality_preset",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "upgrade_checked_at": {
+          "name": "upgrade_checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "added_at": {
           "name": "added_at",
           "type": "timestamp with time zone",
@@ -549,6 +581,18 @@
         "media_files_at_most_one_target": {
           "name": "media_files_at_most_one_target",
           "value": "not (\"cinema\".\"media_files\".\"movie_id\" is not null and \"cinema\".\"media_files\".\"episode_id\" is not null)"
+        },
+        "media_files_quality_set_together": {
+          "name": "media_files_quality_set_together",
+          "value": "(\"cinema\".\"media_files\".\"height\" is null) = (\"cinema\".\"media_files\".\"video_codec\" is null)\n        and (\"cinema\".\"media_files\".\"height\" is null) = (\"cinema\".\"media_files\".\"duration_ms\" is null)\n        and (\"cinema\".\"media_files\".\"height\" is null) = (\"cinema\".\"media_files\".\"matched_preset\" is null)"
+        },
+        "media_files_height_positive": {
+          "name": "media_files_height_positive",
+          "value": "\"cinema\".\"media_files\".\"height\" is null or \"cinema\".\"media_files\".\"height\" > 0"
+        },
+        "media_files_duration_ms_positive": {
+          "name": "media_files_duration_ms_positive",
+          "value": "\"cinema\".\"media_files\".\"duration_ms\" is null or \"cinema\".\"media_files\".\"duration_ms\" > 0"
         }
       },
       "isRLSEnabled": false
@@ -592,12 +636,6 @@
         "runtime_minutes": {
           "name": "runtime_minutes",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "original_language": {
-          "name": "original_language",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -765,12 +803,6 @@
         "first_air_year": {
           "name": "first_air_year",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "original_language": {
-          "name": "original_language",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -1224,6 +1256,129 @@
       },
       "isRLSEnabled": false
     },
+    "cinema.pending_releases": {
+      "name": "pending_releases",
+      "schema": "cinema",
+      "columns": {
+        "object_id": {
+          "name": "object_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "release_at": {
+          "name": "release_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pending_releases_release_at_idx": {
+          "name": "pending_releases_release_at_idx",
+          "columns": [
+            {
+              "expression": "release_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pending_releases_object_id_object_claims_object_id_fk": {
+          "name": "pending_releases_object_id_object_claims_object_id_fk",
+          "tableFrom": "pending_releases",
+          "tableTo": "object_claims",
+          "schemaTo": "iam",
+          "columnsFrom": [
+            "object_id"
+          ],
+          "columnsTo": [
+            "object_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "cinema.quality_settings": {
+      "name": "quality_settings",
+      "schema": "cinema",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "boolean",
+          "primaryKey": true,
+          "notNull": true,
+          "default": true
+        },
+        "when_ready_preset": {
+          "name": "when_ready_preset",
+          "type": "quality_preset",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'4k'"
+        },
+        "wait_for_quality_preset": {
+          "name": "wait_for_quality_preset",
+          "type": "quality_preset",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'1080p'"
+        },
+        "upgrade_preset": {
+          "name": "upgrade_preset",
+          "type": "quality_preset",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'4k'"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "quality_settings_single_row": {
+          "name": "quality_settings_single_row",
+          "value": "\"cinema\".\"quality_settings\".\"id\""
+        },
+        "quality_settings_no_play_now": {
+          "name": "quality_settings_no_play_now",
+          "value": "'play_now' not in (\"cinema\".\"quality_settings\".\"when_ready_preset\", \"cinema\".\"quality_settings\".\"wait_for_quality_preset\", \"cinema\".\"quality_settings\".\"upgrade_preset\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "cinema.download_jobs": {
       "name": "download_jobs",
       "schema": "cinema",
@@ -1427,21 +1582,21 @@
           "name": "download_jobs_claim_idx",
           "columns": [
             {
-              "expression": "mode",
-              "isExpression": false,
-              "asc": false,
+              "expression": "(\"mode\" = 'when_ready')",
+              "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
-              "expression": "priority",
-              "isExpression": false,
+              "expression": "\"priority\"",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
-              "expression": "created_at",
-              "isExpression": false,
+              "expression": "\"created_at\"",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
@@ -2002,6 +2157,26 @@
         "original"
       ]
     },
+    "cinema.quality_preset": {
+      "name": "quality_preset",
+      "schema": "cinema",
+      "values": [
+        "4k_remux",
+        "4k",
+        "1080p",
+        "720p",
+        "play_now"
+      ]
+    },
+    "cinema.video_codec": {
+      "name": "video_codec",
+      "schema": "cinema",
+      "values": [
+        "h264",
+        "hevc",
+        "av1"
+      ]
+    },
     "cinema.download_job_status": {
       "name": "download_job_status",
       "schema": "cinema",
@@ -2026,7 +2201,8 @@
       "schema": "cinema",
       "values": [
         "when_ready",
-        "asap"
+        "asap",
+        "wait_for_quality"
       ]
     },
     "cinema.request_origin": {
