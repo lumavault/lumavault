@@ -18,11 +18,21 @@ export function codeForStatus(status: number): Code {
       return Code.NotFound
     case 416:
       return Code.OutOfRange
+    case 507:
+      return Code.ResourceExhausted
     case 500:
       return Code.Internal
     default:
       return status >= 500 ? Code.Unavailable : Code.Unknown
   }
+}
+
+/**
+ * Reports whether err means the server's storage is full: a chunk upload got HTTP 507 or
+ * CommitObject got resource_exhausted. Retrying will not help until space is freed.
+ */
+export function isServerFull(err: unknown): boolean {
+  return err instanceof ConnectError && err.code === Code.ResourceExhausted
 }
 
 /** Wraps a fetch failure such as a dropped connection. Aborts keep their own code. */

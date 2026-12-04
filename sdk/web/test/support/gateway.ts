@@ -29,7 +29,15 @@ export async function startGateway(
 
   const proc = spawn(
     bin,
-    ['-addr', '127.0.0.1:0', '-data-dir', join(dir, 'data')],
+    // No free-space reserve, so the tests pass on any disk.
+    [
+      '-addr',
+      '127.0.0.1:0',
+      '-data-dir',
+      join(dir, 'data'),
+      '-free-space-reserve',
+      '0',
+    ],
     {
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'inherit'],

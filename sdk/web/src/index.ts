@@ -1,4 +1,5 @@
 export { LumaVaultClient } from './client.js'
+export { isServerFull } from './errors.js'
 export type { StreamUrlOptions } from './urls.js'
 export type {
   DiskUsage,
