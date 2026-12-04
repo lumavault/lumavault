@@ -226,7 +226,7 @@ describe('Player with relay HLS subtitles', () => {
     const library = makeSubtitleTrack({
       id: 'lib-en',
       language: 'en',
-      label: 'Library English',
+      label: 'English (CC)',
     })
     renderRelayPlayer({ initialSubtitles: [library] })
     const { video, instance } = await streamListsTracks()
@@ -237,7 +237,7 @@ describe('Player with relay HLS subtitles', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
     expect(
-      await screen.findByRole('option', { name: 'Library English' }),
+      await screen.findByRole('option', { name: 'English (CC)' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Japanese' })).toBeNull()
     expect(instance.subtitleTrack).toBe(-1)

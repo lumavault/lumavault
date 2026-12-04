@@ -562,11 +562,11 @@ describe('HLS playback and audio track selection', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
     expect(
-      await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
+      await screen.findByRole('menuitemradio', { name: 'English (5.1)' }),
     ).toHaveAttribute('aria-checked', 'true')
     expect(
       await screen.findByRole('menuitemradio', {
-        name: 'Japanese (Stereo AAC)',
+        name: 'Japanese (Stereo)',
       }),
     ).toBeInTheDocument()
   })
@@ -682,11 +682,11 @@ describe('HLS playback and audio track selection', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
     expect(
-      await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
+      await screen.findByRole('menuitemradio', { name: 'English (5.1)' }),
     ).toHaveAttribute('aria-checked', 'true')
     expect(
       await screen.findByRole('menuitemradio', {
-        name: 'Turkish (Stereo AAC)',
+        name: 'Turkish (Stereo)',
       }),
     ).toBeInTheDocument()
   })
@@ -735,7 +735,7 @@ describe('HLS playback and audio track selection', () => {
     expect(hls.audioTrack).toBe(1)
     fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
     expect(
-      await screen.findByRole('menuitemradio', { name: 'Japanese (5.1 AAC)' }),
+      await screen.findByRole('menuitemradio', { name: 'Japanese (5.1)' }),
     ).toHaveAttribute('aria-checked', 'true')
   })
 

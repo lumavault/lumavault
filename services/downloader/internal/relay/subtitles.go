@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -160,26 +162,134 @@ func parseCueTime(s string) (time.Duration, bool) {
 	return time.Duration(total * float64(time.Second)), true
 }
 
-// trackNames gives each subtitle track a unique playlist name: its label, or else its
-// language's English name, numbered when two would match.
-func trackNames(subs []subtitleStream) []string {
-	names := make([]string, len(subs))
-	seen := map[string]int{}
-	for i, s := range subs {
-		name := attrSafe(s.label)
-		if name == "" && s.language != "" {
-			if tag, err := language.Parse(s.language); err == nil {
-				name = display.English.Tags().Name(tag)
+var (
+	leadingTrackNumberRe = regexp.MustCompile(`^\d+[\s._-]+`)
+	signsAndSongsRe      = regexp.MustCompile(`(?i)\b(?:signs?\s*['"]?(?:&|and|/|\+)['"]?\s*songs?|songs?\s*['"]?(?:&|and|/|\+)['"]?\s*signs?)\b`)
+	signsOnlyRe          = regexp.MustCompile(`(?i)\bsigns\b`)
+	songsOnlyRe          = regexp.MustCompile(`(?i)\bsongs\b`)
+	commentaryRe         = regexp.MustCompile(`(?i)\bcommentary\b`)
+	audioDescriptionRe   = regexp.MustCompile(`(?i)\b(?:audio\s+description|descriptive(?:\s+audio)?|visually\s+impaired|ad)\b`)
+	nonCCRe              = regexp.MustCompile(`(?i)\b(?:non|no)[\s-]*(?:sdh|cc|hi)\b`)
+	ccRe                 = regexp.MustCompile(`(?i)\b(?:sdh|cc|hi|hoh|hearing[- ]impaired|closed\s+captions?)\b`)
+	forcedRe             = regexp.MustCompile(`(?i)\b(?:forced(?:\s+only)?|foreign(?:\s+(?:only|parts|dialogue))?|non-english\s+parts)\b`)
+
+	subtitleVariantPatterns = []struct {
+		name    string
+		pattern *regexp.Regexp
+	}{
+		{"Latin America", regexp.MustCompile(`(?i)\b(?:latin\s+america(?:n)?|latam|latino(?:america|américa)?)\b`)},
+		{"European", regexp.MustCompile(`(?i)\b(?:european|castilian|castellano|iberian)\b`)},
+		{"Spain", regexp.MustCompile(`(?i)\b(?:spain|espana|españa)\b`)},
+		{"Mexico", regexp.MustCompile(`(?i)\b(?:mexico|mexican|méxico)\b`)},
+		{"Brazil", regexp.MustCompile(`(?i)\b(?:brazil(?:ian)?|brasil(?:eiro)?)\b`)},
+		{"Portugal", regexp.MustCompile(`(?i)\bportugal\b`)},
+		{"Canada", regexp.MustCompile(`(?i)\b(?:canada|canadian|quebec(?:ois)?|québec(?:ois)?)\b`)},
+		{"Simplified", regexp.MustCompile(`(?i)\b(?:simplified|chs)\b|简体`)},
+		{"Traditional", regexp.MustCompile(`(?i)\b(?:traditional|cht|big5)\b|繁體`)},
+		{"Cantonese", regexp.MustCompile(`(?i)\b(?:cantonese|yue)\b|粵語|粤语`)},
+		{"Mandarin", regexp.MustCompile(`(?i)\bmandarin\b`)},
+		{"Hong Kong", regexp.MustCompile(`(?i)\bhong\s*kong\b`)},
+		{"Taiwan", regexp.MustCompile(`(?i)\btaiwan(?:ese)?\b`)},
+		{"UK", regexp.MustCompile(`(?i)\b(?:uk|british|united\s+kingdom)\b`)},
+		{"US", regexp.MustCompile(`(?i)\b(?:us|usa|american|united\s+states)\b`)},
+	}
+)
+
+func subtitleLanguageParts(raw string) (lang, variant string) {
+	if raw == "" {
+		return "", ""
+	}
+	tag, err := language.Parse(raw)
+	if err != nil {
+		return "", ""
+	}
+	base, script, region := tag.Raw()
+	if base.String() == "und" {
+		return "", ""
+	}
+	lang = display.English.Languages().Name(base)
+	if lang == "" {
+		return "", ""
+	}
+	switch {
+	case script.String() != "Zzzz":
+		variant = display.English.Scripts().Name(script)
+	case region.String() != "ZZ":
+		variant = display.English.Regions().Name(region)
+	}
+	return lang, variant
+}
+
+func formatSubtitleName(s subtitleStream) string {
+	rawLabel := leadingTrackNumberRe.ReplaceAllString(attrSafe(s.label), "")
+	lang, variant := subtitleLanguageParts(s.language)
+	if variant == "" && rawLabel != "" {
+		for _, entry := range subtitleVariantPatterns {
+			if entry.pattern.MatchString(rawLabel) {
+				variant = entry.name
+				break
 			}
 		}
-		if name == "" {
-			name = "Subtitles"
+	}
+
+	var qualifiers []string
+	add := func(q string) {
+		if q != "" && !slices.Contains(qualifiers, q) {
+			qualifiers = append(qualifiers, q)
 		}
-		seen[name]++
-		if n := seen[name]; n > 1 {
-			name += " " + strconv.Itoa(n)
+	}
+	add(variant)
+	switch {
+	case signsAndSongsRe.MatchString(rawLabel):
+		add("Signs & Songs")
+	case signsOnlyRe.MatchString(rawLabel):
+		add("Signs")
+	case songsOnlyRe.MatchString(rawLabel):
+		add("Songs")
+	}
+	if commentaryRe.MatchString(rawLabel) {
+		add("Commentary")
+	}
+	if audioDescriptionRe.MatchString(rawLabel) {
+		add("Audio Description")
+	}
+	withoutNegatedCC := nonCCRe.ReplaceAllString(rawLabel, "")
+	if ccRe.MatchString(withoutNegatedCC) {
+		add("CC")
+	}
+	if s.forced || forcedRe.MatchString(rawLabel) {
+		add("Forced")
+	}
+
+	base := lang
+	if base == "" {
+		base = "Unknown"
+	}
+	if len(qualifiers) > 0 {
+		return base + " (" + strings.Join(qualifiers, ", ") + ")"
+	}
+	return base
+}
+
+// trackNames gives each subtitle track a clean, unique playlist name, numbering duplicates
+// when two tracks normalize to the same label.
+func trackNames(subs []subtitleStream) []string {
+	raw := make([]string, len(subs))
+	counts := map[string]int{}
+	for i, s := range subs {
+		name := formatSubtitleName(s)
+		raw[i] = name
+		counts[name]++
+	}
+	seen := map[string]int{}
+	names := make([]string, len(subs))
+	for i, name := range raw {
+		if counts[name] > 1 {
+			seen[name]++
+			names[i] = name + " (" + strconv.Itoa(seen[name]) + ")"
+		} else {
+			names[i] = name
 		}
-		names[i] = name
 	}
 	return names
 }

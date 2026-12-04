@@ -19,9 +19,10 @@ import { ChevronDownIcon, SubtitlesIcon } from 'lucide-react'
 import { SUBTITLE_SHORT_LIST_LANGUAGE } from './constants'
 import {
   baseLanguage,
+  canonicalLanguage,
   subtitleTrackLabel,
   subtitleTrackLabels,
-} from './subtitle-prefs'
+} from './track-labels'
 
 interface SubtitleMenuProps {
   tracks: readonly SubtitleTrack[]
@@ -107,11 +108,13 @@ export function SubtitleMenu({
               </CommandItem>
               {visibleTracks.map((track) => {
                 const label = labels.get(track.id) ?? subtitleTrackLabel(track)
+                const canonical = canonicalLanguage(track.language)
+                const keywords = [track.language, canonical].filter(Boolean)
                 return (
                   <CommandItem
                     key={track.id}
                     value={label}
-                    keywords={[track.language]}
+                    keywords={keywords}
                     data-checked={track.id === activeTrackId}
                     onSelect={() => select(track.id)}
                   >

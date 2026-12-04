@@ -975,8 +975,8 @@ describe('resume position and duration', () => {
     const playlistBody = await playlistRes.text()
     expect(playlistBody).toContain('#EXTM3U')
     expect(playlistBody).toContain('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio"')
-    expect(playlistBody).toContain('NAME="English"')
-    expect(playlistBody).toContain('NAME="French"')
+    expect(playlistBody).toContain('NAME="English (Stereo)"')
+    expect(playlistBody).toContain('NAME="French (Stereo)"')
 
     const withoutHls = await client.getPlayback({
       target: movieRef(movie.id),
