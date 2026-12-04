@@ -16,6 +16,8 @@ export async function createMediaFile(
       filename: input.filename,
       container: input.container,
       kind: 'original',
+      ...input.quality,
+      ...(input.addedAt ? { addedAt: input.addedAt } : {}),
     })
     .returning()
   return row!
