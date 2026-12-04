@@ -127,4 +127,50 @@ describe('Cinema layout', () => {
       await screen.findByRole('link', { name: 'Back to Home' }),
     ).toHaveAttribute('href', '/')
   })
+
+  it('opens the mobile navigation menu with links to every section', async () => {
+    renderCinema()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Navigation menu' }),
+    )
+
+    expect(
+      await screen.findByRole('menuitem', { name: 'Home' }),
+    ).toHaveAttribute('href', '/')
+    expect(screen.getByRole('menuitem', { name: 'Movies' })).toHaveAttribute(
+      'href',
+      '/browse?tab=movies',
+    )
+    expect(screen.getByRole('menuitem', { name: 'Series' })).toHaveAttribute(
+      'href',
+      '/browse?tab=series',
+    )
+    expect(screen.getByRole('menuitem', { name: 'Discover' })).toHaveAttribute(
+      'href',
+      '/discover',
+    )
+    expect(screen.getByRole('menuitem', { name: 'Requests' })).toHaveAttribute(
+      'href',
+      '/requests',
+    )
+  })
+
+  it('closes the mobile search overlay without losing an active search query', async () => {
+    renderCinema({ initialPath: '/browse?tab=movies&q=dune' })
+
+    expect(
+      await screen.findByRole('searchbox', { name: 'Search titles' }),
+    ).toHaveValue('dune')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close search' }))
+    expect(
+      screen.queryByRole('searchbox', { name: 'Search titles' }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(
+      await screen.findByRole('searchbox', { name: 'Search titles' }),
+    ).toHaveValue('dune')
+  })
 })
