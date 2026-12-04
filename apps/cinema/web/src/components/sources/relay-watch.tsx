@@ -65,7 +65,7 @@ function useNowPlaying(target: SourceTarget): NowPlaying | undefined {
     : { title: result.title }
 }
 
-// Waits until a Play now title can be watched, then plays it, saving progress to its library
+// Waits until a Play now or Wait for quality title can be watched, then plays it, saving progress to its library
 // title. Once the download is stored, it moves to the library copy at the same position.
 export function RelayWatch({ target }: { target: SourceTarget }) {
   const transport = useTransport()
@@ -126,6 +126,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
       <PreparingScreen
         step={playback.data.step}
         percent={playback.data.percent}
+        mode={playback.data.mode}
         requestId={requestId}
       />
     )

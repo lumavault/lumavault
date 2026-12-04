@@ -2,6 +2,7 @@ import * as React from 'react'
 import { equals } from '@bufbuild/protobuf'
 import {
   CinemaSourcesService,
+  RequestMode,
   SourceTargetSchema,
   ViewerStep,
   type SourceTarget,
@@ -20,6 +21,7 @@ import {
   stepLabel,
   useCancelMyRequest,
 } from '#/components/sources/my-requests'
+import { MODE_TEXT } from '#/components/sources/request-progress'
 
 // The viewer's own active request for this title, which Cancel withdraws. Undefined when
 // someone else asked for it, so there is nothing of theirs to take back.
@@ -75,13 +77,16 @@ function CancelRequestButton({ requestId }: { requestId: string }) {
 interface PreparingScreenProps {
   step: ViewerStep
   percent?: number
+  // The mode of the job being prepared, so a viewer who joined it sees what is running.
+  mode?: RequestMode
   requestId?: string
 }
 
-// Shown while a Play now title is on its way, with the step it is at.
+// Shown while a Play now or Wait for quality title is on its way, with the step it is at.
 export function PreparingScreen({
   step,
   percent,
+  mode,
   requestId,
 }: PreparingScreenProps) {
   const downloading = step === ViewerStep.DOWNLOADING && percent !== undefined
@@ -95,6 +100,11 @@ export function PreparingScreen({
           ? 'Preparing'
           : stepLabel(step, percent)}
       </p>
+      {mode ? (
+        <p data-testid="relay-mode" className="text-sm text-white/70">
+          {MODE_TEXT[mode]}
+        </p>
+      ) : null}
       {downloading ? (
         <Progress
           value={percent}

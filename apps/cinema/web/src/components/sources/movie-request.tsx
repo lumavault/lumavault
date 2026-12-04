@@ -35,14 +35,14 @@ function RequestStatus({ requestable }: { requestable: Requestable }) {
   )
 }
 
-// Play now and When ready buttons and status for a movie. Ready reloads the searches and library pages, so the
-// movie opens as a library title.
+// Play now, Wait for quality, and When ready buttons and status for a movie. Ready reloads the
+// searches and library pages, so the movie opens as a library title.
 export function MovieRequest({ tmdbId }: { tmdbId: number }) {
   const requestable = useRequestable('movie', tmdbId)
   const target = movieTarget(tmdbId)
   const statuses = useRequestStatuses([target])
   const status = statuses.statusOf(target)
-  const { request, playNow, isPending } = useRequestTitle()
+  const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
   useRefreshWhenReady(statuses.anyReady)
 
@@ -50,11 +50,13 @@ export function MovieRequest({ tmdbId }: { tmdbId: number }) {
     <>
       <RequestControl
         status={status}
+        progress={statuses.progressOf(target)}
         disabled={isPending || requestable !== 'yes'}
         onRequest={() => request({ case: 'tmdbMovieId', value: tmdbId })}
-        onPlayNow={() =>
-          playNow(
+        onWatch={(mode) =>
+          watch(
             { case: 'tmdbMovieId', value: tmdbId },
+            mode,
             () =>
               void navigate({
                 to: '/discover/watch/movie/$tmdbId',
