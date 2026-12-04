@@ -5,8 +5,10 @@ import type {
   DownloadTarget,
 } from '#/data/cinema/download-job/types.js'
 import { claimNextDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
+import { updateQualitySettings } from '#/data/cinema/quality-settings/update-quality-settings.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
+import { cinemaQualitySettings } from '#/db/schemas/cinema/quality.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
 import {
@@ -206,6 +208,7 @@ beforeEach(async () => {
   onAsk = null
   await database.db.delete(cinemaDownloadJobs)
   await database.db.delete(cinemaSources)
+  await database.db.delete(cinemaQualitySettings)
   await createSource(ctx.db, { manifestUrl: ALPHA_URL, name: 'Alpha' })
   await createSource(ctx.db, { manifestUrl: BETA_URL, name: 'Beta' })
 })
@@ -361,6 +364,31 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(
       (await readJob(asap.id)).candidates!.map((c) => c.streamTitle),
     ).toEqual(['mp4-few', 'mkv-many'])
+  })
+
+  it('ranks a When ready job by the preset the Super-Admin saved', async () => {
+    streams.set(ALPHA_URL, [
+      torrent('torrent-1080p', 50),
+      torrent('torrent-720p', 10, { resolution: '720p' }),
+    ])
+    const before = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    await chooseCandidatesForQueuedJobs(ctx)
+    expect(
+      (await readJob(before.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['torrent-1080p', 'torrent-720p'])
+    await database.db.delete(cinemaDownloadJobs)
+
+    await updateQualitySettings(ctx.db, {
+      whenReadyPreset: '720p',
+      waitForQualityPreset: '1080p',
+      upgradePreset: '4k',
+    })
+    const after = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    expect(
+      (await readJob(after.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['torrent-720p', 'torrent-1080p'])
   })
 
   it('ranks a Wait for quality job by its preset, relay-servable first, ahead of When ready jobs', async () => {
