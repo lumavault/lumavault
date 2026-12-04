@@ -35,7 +35,9 @@ export const module: ApiModule = {
           (await withCatalogErrors(() => fetchSourceStreams(ctx, target))) ?? []
         return {
           candidates: results.flatMap((r) =>
-            r.candidates.map((c) => candidateToWire(r.source, c)),
+            r.candidates.map((c) => ({
+              candidate: candidateToWire(r.source, c),
+            })),
           ),
         }
       },

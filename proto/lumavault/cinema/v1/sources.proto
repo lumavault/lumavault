@@ -35,8 +35,9 @@ service CinemaSourcesService {
   // Removes a source. Removing an already-removed source succeeds.
   rpc RemoveSource(RemoveSourceRequest) returns (RemoveSourceResponse);
 
-  // Lists what every enabled source offers for a movie or episode, so a Super-Admin can see
-  // what sources return.
+  // Lists what every enabled source offers for a movie or episode, with the verdict ranking
+  // gives each offer for the given mode, so a Super-Admin can see what sources return and why
+  // each offer was kept or dropped.
   rpc ListCandidates(ListCandidatesRequest) returns (ListCandidatesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -65,6 +66,21 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Lists the caller's own requests: every active one, plus finished ones from the last 30
+  // days. Automatic requests are left out.
+  rpc ListMyRequests(ListMyRequestsRequest) returns (ListMyRequestsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Withdraws or dismisses one of the caller's own requests. The job stops only when no
+  // request is left on it and the relay has not started serving it. Removing an
+  // already-removed request succeeds.
+  rpc CancelMyRequest(CancelMyRequestRequest) returns (CancelMyRequestResponse);
+
+  // Records what the web player measured while the caller watched a Play now title: time to
+  // first frame and each buffering spell.
+  rpc ReportPlayNowPlayback(ReportPlayNowPlaybackRequest) returns (ReportPlayNowPlaybackResponse);
+
   // Download jobs. Restricted to Super-Admins.
 
   // Lists download jobs, newest first.
@@ -75,6 +91,11 @@ service CinemaSourcesService {
   // Cancels a queued or downloading job. Cancelling an already-cancelled job succeeds. A job
   // that is ready or unavailable fails with FAILED_PRECONDITION.
   rpc CancelDownloadJob(CancelDownloadJobRequest) returns (CancelDownloadJobResponse);
+
+  // Returns everything recorded about a job, oldest first.
+  rpc GetDownloadJobEvents(GetDownloadJobEventsRequest) returns (GetDownloadJobEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
   // Library storage. Restricted to Super-Admins.
 
@@ -219,10 +240,64 @@ message RemoveSourceResponse {}
 
 message ListCandidatesRequest {
   SourceTarget target = 1;
+  // Ranking rules to judge the offers by. Unspecified is treated as When ready.
+  RequestMode mode = 2;
 }
 
 message ListCandidatesResponse {
-  repeated SourceCandidate candidates = 1;
+  repeated RankedCandidate candidates = 1;
+}
+
+// What ranking did with one offered stream.
+enum CandidateOutcome {
+  CANDIDATE_OUTCOME_UNSPECIFIED = 0;
+  // Stored as one of the job's candidates, at the verdict's rank.
+  CANDIDATE_OUTCOME_KEPT = 1;
+  // Ranked, but past the candidates a job stores.
+  CANDIDATE_OUTCOME_NOT_STORED = 2;
+  // Stored only because nothing passed the Play now rules and ranking fell back to When ready
+  // rules.
+  CANDIDATE_OUTCOME_KEPT_BY_FALLBACK = 3;
+  // Removed by a rule, named by the verdict's drop reason.
+  CANDIDATE_OUTCOME_DROPPED = 4;
+}
+
+// The first rule that removed an offered stream.
+enum CandidateDropReason {
+  CANDIDATE_DROP_REASON_UNSPECIFIED = 0;
+  CANDIDATE_DROP_REASON_WRONG_TITLE = 1;
+  CANDIDATE_DROP_REASON_LANGUAGE = 2;
+  // A cam, telesync, screener, or similar release.
+  CANDIDATE_DROP_REASON_RELEASE_TYPE = 3;
+  CANDIDATE_DROP_REASON_THREE_D = 4;
+  CANDIDATE_DROP_REASON_UPSCALED = 5;
+  CANDIDATE_DROP_REASON_NOT_TORRENT = 6;
+  CANDIDATE_DROP_REASON_TOO_FEW_SEEDERS = 7;
+  CANDIDATE_DROP_REASON_UNKNOWN_SIZE = 8;
+  CANDIDATE_DROP_REASON_NEEDS_REENCODING = 9;
+  CANDIDATE_DROP_REASON_BELOW_PLAY_NOW_FLOOR = 10;
+}
+
+message CandidateVerdict {
+  CandidateOutcome outcome = 1;
+  // Position in ranked order, counting from 0. Set when the offer was ranked.
+  optional uint32 rank = 2;
+  // Set only when the outcome is dropped.
+  CandidateDropReason drop_reason = 3;
+}
+
+// One offered stream with what ranking did with it.
+message RankedCandidate {
+  SourceCandidate candidate = 1;
+  CandidateVerdict verdict = 2;
+}
+
+// A source that failed to answer while a title's streams were looked up.
+message SourceLookupError {
+  string source_id = 1;
+  string source_name = 2;
+  // Includes timeouts.
+  string error = 3;
 }
 
 // A season of a catalog series, as GetCatalogSeries lists them.
@@ -304,10 +379,84 @@ enum DownloadJobStatus {
   DOWNLOAD_JOB_STATUS_CANCELLED = 5;
 }
 
+// The step a request is at, in the words a viewer sees. Separate from DownloadStep so admin
+// steps never reach viewers.
+enum ViewerStep {
+  VIEWER_STEP_UNSPECIFIED = 0;
+  // Candidates are chosen and the job waits for a downloader.
+  VIEWER_STEP_WAITING_IN_LINE = 1;
+  // Candidates are not chosen yet.
+  VIEWER_STEP_FINDING_A_COPY = 2;
+  VIEWER_STEP_CONNECTING = 3;
+  VIEWER_STEP_DOWNLOADING = 4;
+  // Play now only: the start of the file is on disk and the relay is getting ready to serve it.
+  VIEWER_STEP_GETTING_READY_TO_PLAY = 5;
+  // Converting and saving to the library.
+  VIEWER_STEP_FINISHING_UP = 6;
+  VIEWER_STEP_READY = 7;
+  // No copy could be stored, or the job was cancelled.
+  VIEWER_STEP_UNAVAILABLE = 8;
+  // An earlier copy failed and the next one has not started downloading yet.
+  VIEWER_STEP_TRYING_ANOTHER_COPY = 9;
+}
+
 message TitleRequestStatus {
   SourceTarget target = 1;
   RequestStatus status = 2;
+  // Unset when the title is not requested.
+  ViewerStep step = 3;
+  // Whole percent downloaded, set only while downloading with a known total size.
+  optional uint32 percent = 4;
 }
+
+// One of the caller's own requests.
+message MyRequest {
+  // Opaque ID for CancelMyRequest.
+  string id = 1;
+  SourceTarget target = 2;
+  // Title saved when the job was requested, for display.
+  string display_title = 3;
+  // Series name for an episode, so a season groups under its series. Empty for a movie.
+  string series_title = 4;
+  RequestMode mode = 5;
+  ViewerStep step = 6;
+  // Whole percent downloaded, set only while downloading with a known total size.
+  optional uint32 percent = 7;
+  google.protobuf.Timestamp requested_at = 8;
+}
+
+message ListMyRequestsRequest {}
+
+message ListMyRequestsResponse {
+  // Newest first.
+  repeated MyRequest requests = 1;
+}
+
+message CancelMyRequestRequest {
+  string request_id = 1;
+}
+
+message CancelMyRequestResponse {}
+
+// A stretch of a Play now viewing where playback waited for data.
+message BufferingSpell {
+  // Playback position when the wait began.
+  double position_seconds = 1;
+  uint32 duration_ms = 2;
+  // True when the wait followed a seek.
+  bool after_seek = 3;
+}
+
+message ReportPlayNowPlaybackRequest {
+  // The title the caller is watching through the relay.
+  SourceTarget target = 1;
+  // Milliseconds from opening the watch page to the first frame, set once per viewing.
+  optional uint32 first_frame_ms = 2;
+  // Spells that ended since the last report.
+  repeated BufferingSpell buffering = 3;
+}
+
+message ReportPlayNowPlaybackResponse {}
 
 message RequestTitleRequest {
   RequestTarget target = 1;
@@ -366,6 +515,9 @@ message GetRelayPlaybackResponse {
   // Library movie or episode, set once the job is serving. Watch progress goes through
   // CinemaService.ReportProgress with this target.
   PlayableRef library_target = 3;
+  ViewerStep step = 4;
+  // Whole percent downloaded, set only while downloading with a known total size.
+  optional uint32 percent = 5;
 }
 
 message ListCatalogSeasonsRequest {
@@ -402,6 +554,8 @@ message DownloadJob {
   string media_file_id = 11;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
+  // Last step the downloader reported, unset when no downloader holds the job.
+  DownloadStep step = 14;
 }
 
 message ListDownloadJobsRequest {
@@ -420,6 +574,155 @@ message CancelDownloadJobRequest {
 
 message CancelDownloadJobResponse {
   DownloadJob job = 1;
+}
+
+// What the downloader is doing with a job. Never sent to viewers, who see ViewerStep.
+enum DownloadStep {
+  DOWNLOAD_STEP_UNSPECIFIED = 0;
+  // Reaching the source: an HTTPS connection, or a torrent's metadata and peers. A Play now
+  // race stays here until it has a winner.
+  DOWNLOAD_STEP_CONNECTING = 1;
+  DOWNLOAD_STEP_DOWNLOADING = 2;
+  // Play now only: the start of the file is on disk and the relay is checking it before
+  // StartServingDownload.
+  DOWNLOAD_STEP_PREPARING_PLAYBACK = 3;
+  DOWNLOAD_STEP_CONVERTING = 4;
+  // Uploading the converted file and adding it to the library.
+  DOWNLOAD_STEP_SAVING = 5;
+}
+
+message GetDownloadJobEventsRequest {
+  string job_id = 1;
+}
+
+message GetDownloadJobEventsResponse {
+  // Oldest first.
+  repeated DownloadJobEvent events = 1;
+}
+
+// One entry in a job's append-only log.
+message DownloadJobEvent {
+  string id = 1;
+  google.protobuf.Timestamp occurred_at = 2;
+  // The viewer or Super-Admin the event is about, set for requests, cancels, and viewing
+  // reports. Empty once that account is deleted.
+  string user_id = 3;
+  string user_name = 4;
+  oneof details {
+    RankedEvent ranked = 5;
+    RequeuedEvent requeued = 6;
+    RequestedEvent requested = 7;
+    RequestedEvent joined = 8;
+    ClaimedEvent claimed = 9;
+    AttemptStartedEvent attempt_started = 10;
+    StepChangedEvent step_changed = 11;
+    RaceFinishedEvent race_finished = 12;
+    FileChosenEvent file_chosen = 13;
+    AttemptFailedEvent attempt_failed = 14;
+    ReleasedEvent released = 15;
+    ServingStartedEvent serving_started = 16;
+    StallStartedEvent stall_started = 17;
+    StallEndedEvent stall_ended = 18;
+    FinishedEvent finished = 19;
+    UnavailableEvent unavailable = 20;
+    CancelledEvent cancelled = 21;
+    FirstFrameEvent first_frame = 22;
+    BufferingEvent buffering = 23;
+  }
+}
+
+// Ranking chose the job's candidates. Lists every offered stream with its verdict.
+message RankedEvent {
+  // Mode whose rules ranked the offers.
+  RequestMode mode = 1;
+  repeated RankedCandidate candidates = 2;
+  // True when nothing passed the Play now rules and When ready rules were used instead.
+  bool fallback_used = 3;
+  // Sources that failed or timed out during the lookup.
+  repeated SourceLookupError source_errors = 4;
+}
+
+// A downloader's lease expired and the job went back in the queue.
+message RequeuedEvent {}
+
+// A viewer started the job (requested) or added a request to it (joined).
+message RequestedEvent {
+  RequestMode mode = 1;
+  RequestPriority priority = 2;
+  // True when the request was queued for the viewer rather than asked for, such as the next
+  // episode.
+  bool automatic = 3;
+}
+
+// A downloader took the job under a new lease.
+message ClaimedEvent {}
+
+// The downloader started fetching one candidate. A Play now race records one per racer.
+message AttemptStartedEvent {
+  // Position in the job's ranked candidates.
+  uint32 candidate_index = 1;
+}
+
+message StepChangedEvent {
+  DownloadStep step = 1;
+}
+
+// A Play now race picked its winner.
+message RaceFinishedEvent {
+  uint32 winner_index = 1;
+  repeated RacerStats racers = 2;
+}
+
+// The downloader picked the file to fetch inside a torrent.
+message FileChosenEvent {
+  TorrentFileChoice choice = 1;
+}
+
+message AttemptFailedEvent {
+  uint32 candidate_index = 1;
+  // Step the attempt was at when it failed.
+  DownloadStep step = 2;
+  string error = 3;
+}
+
+// The downloader gave the job back without a failed attempt, to make room for Play now.
+message ReleasedEvent {}
+
+message ServingStartedEvent {
+  RelayStreamFormat format = 1;
+}
+
+// The relay's player started waiting on data, or the torrent lost its peers.
+message StallStartedEvent {}
+
+message StallEndedEvent {}
+
+// The file is in the library.
+message FinishedEvent {
+  uint32 candidate_index = 1;
+  string media_file_id = 2;
+}
+
+// The job ran out of candidates or attempts.
+message UnavailableEvent {
+  string error = 1;
+}
+
+// The job was stopped. The event's user is who stopped it.
+message CancelledEvent {
+  // True when a Super-Admin cancelled the job; false when its last request was withdrawn.
+  bool by_super_admin = 1;
+}
+
+// A viewer's player showed its first frame. The event's user is the viewer.
+message FirstFrameEvent {
+  // Milliseconds from opening the watch page.
+  uint32 first_frame_ms = 1;
+}
+
+// A viewer's player waited for data. The event's user is the viewer.
+message BufferingEvent {
+  BufferingSpell spell = 1;
 }
 
 // How full the shared Cinema library is. Usage is the sum of the three byte counts.
@@ -559,6 +862,20 @@ message ReportRaceWinnerRequest {
   string job_id = 1;
   string lease_token = 2;
   uint32 candidate_index = 3;
+  // How every racer did, the winner included.
+  repeated RacerStats racers = 4;
+}
+
+// How one candidate did in a Play now race.
+message RacerStats {
+  uint32 candidate_index = 1;
+  uint64 downloaded_bytes = 2;
+  // Milliseconds from the race start to the first data, unset when none arrived.
+  optional uint32 first_byte_ms = 3;
+  // Average speed over the race.
+  uint64 bytes_per_second = 4;
+  // Why the racer ended early, empty when it did not.
+  string error = 5;
 }
 
 message ReportRaceWinnerResponse {
@@ -584,6 +901,35 @@ message ReportDownloadProgressRequest {
   // True while the relay's player has waited 10 seconds for data that has not arrived, or
   // the torrent has no peers.
   bool stalled = 5;
+  DownloadStep step = 6;
+  // Sent once, on the first report after a torrent's file is chosen.
+  TorrentFileChoice file_choice = 7;
+}
+
+// Why the downloader fetches a torrent file.
+enum FileChoiceReason {
+  FILE_CHOICE_REASON_UNSPECIFIED = 0;
+  // The source named the file.
+  FILE_CHOICE_REASON_SOURCE_INDEX = 1;
+  // The source named no file, so the largest video file was taken.
+  FILE_CHOICE_REASON_LARGEST_VIDEO = 2;
+}
+
+// One file inside a torrent.
+message TorrentFile {
+  // Position in the torrent's own file list.
+  uint32 index = 1;
+  string path = 2;
+  uint64 size_bytes = 3;
+}
+
+// The files in a torrent and the one the downloader fetches.
+message TorrentFileChoice {
+  // Candidate the torrent belongs to, as a position in the job's ranked candidates.
+  uint32 candidate_index = 1;
+  repeated TorrentFile files = 2;
+  uint32 chosen_index = 3;
+  FileChoiceReason reason = 4;
 }
 
 message ReportDownloadProgressResponse {
@@ -627,6 +973,8 @@ message FailDownloadJobRequest {
   string job_id = 1;
   string lease_token = 2;
   string error = 3;
+  // Step the attempt was at when it failed.
+  DownloadStep step = 4;
 }
 
 message FailDownloadJobResponse {

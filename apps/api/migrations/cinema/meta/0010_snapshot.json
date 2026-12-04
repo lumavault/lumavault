@@ -1,5 +1,5 @@
 {
-  "id": "2593337a-e71b-4d59-9f46-5c26e343bae9",
+  "id": "03807110-b0ac-4c2c-aa7d-f2e331f6c1c6",
   "prevId": "0664ce21-ff85-4e96-9cca-00d11acc2b33",
   "version": "7",
   "dialect": "postgresql",
@@ -639,12 +639,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "original_language": {
-          "name": "original_language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "poster_path": {
           "name": "poster_path",
           "type": "text",
@@ -809,12 +803,6 @@
         "first_air_year": {
           "name": "first_air_year",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "original_language": {
-          "name": "original_language",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -1391,6 +1379,126 @@
       },
       "isRLSEnabled": false
     },
+    "cinema.download_job_events": {
+      "name": "download_job_events",
+      "schema": "cinema",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "download_job_events_id_seq",
+            "schema": "cinema",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "download_job_event_kind",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "download_job_events_job_id_occurred_at_idx": {
+          "name": "download_job_events_job_id_occurred_at_idx",
+          "columns": [
+            {
+              "expression": "job_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "download_job_events_job_id_download_jobs_id_fk": {
+          "name": "download_job_events_job_id_download_jobs_id_fk",
+          "tableFrom": "download_job_events",
+          "tableTo": "download_jobs",
+          "schemaTo": "cinema",
+          "columnsFrom": [
+            "job_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "download_job_events_user_id_user_id_fk": {
+          "name": "download_job_events_user_id_user_id_fk",
+          "tableFrom": "download_job_events",
+          "tableTo": "user",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "cinema.download_jobs": {
       "name": "download_jobs",
       "schema": "cinema",
@@ -1476,6 +1584,13 @@
         "error": {
           "name": "error",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "downloader_step": {
+          "name": "downloader_step",
+          "type": "download_step",
+          "typeSchema": "cinema",
           "primaryKey": false,
           "notNull": false
         },
@@ -2189,6 +2304,31 @@
         "av1"
       ]
     },
+    "cinema.download_job_event_kind": {
+      "name": "download_job_event_kind",
+      "schema": "cinema",
+      "values": [
+        "ranked",
+        "requeued",
+        "requested",
+        "joined",
+        "claimed",
+        "attempt_started",
+        "step_changed",
+        "race_finished",
+        "file_chosen",
+        "attempt_failed",
+        "released",
+        "serving_started",
+        "stall_started",
+        "stall_ended",
+        "finished",
+        "unavailable",
+        "cancelled",
+        "first_frame",
+        "buffering"
+      ]
+    },
     "cinema.download_job_status": {
       "name": "download_job_status",
       "schema": "cinema",
@@ -2198,6 +2338,17 @@
         "ready",
         "unavailable",
         "cancelled"
+      ]
+    },
+    "cinema.download_step": {
+      "name": "download_step",
+      "schema": "cinema",
+      "values": [
+        "connecting",
+        "downloading",
+        "preparing_playback",
+        "converting",
+        "saving"
       ]
     },
     "cinema.relay_stream_format": {

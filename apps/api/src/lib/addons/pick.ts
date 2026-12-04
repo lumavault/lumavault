@@ -7,85 +7,285 @@ import {
   ASAP_UNKNOWN_RESOLUTION_MIN_GIB_PER_HOUR,
   DISC_RELEASE_TYPES,
   FALLBACK_LANGUAGE,
+  INGEST_REENCODE_VIDEO_CODECS,
   PREFERRED_RESOLUTIONS,
+  PRESET_LADDER,
+  QUALITY_PRESETS,
   REENCODE_VIDEO_CODECS,
   SKIPPED_RELEASE_TYPES,
+  STORED_CANDIDATE_COUNT,
+  WHEN_READY_PRESET,
 } from './constants.js'
-import type { AddonCandidate, CandidateContext } from './types.js'
+import type {
+  AddonCandidate,
+  CandidateContext,
+  CandidateDropReason,
+  CandidateRanking,
+  LadderPreset,
+  QualityPreset,
+  QualityPresetRule,
+  RankedCandidate,
+} from './types.js'
 
 const GIB = 1024 ** 3
 
 /**
- * Drops candidates the request's mode refuses and orders the rest best first. When ready
- * keeps the simple rule. ASAP also applies the watchable floor and puts files a browser
- * plays directly first.
+ * Gives every offered candidate a verdict. Play now applies the watchable floor and puts
+ * files a browser plays directly first; when nothing passes the floor it ranks by the When
+ * ready preset instead, so the job still downloads a copy and the viewer waits for the
+ * stored file. Any other preset ranks its own matches first, then steps down the ladder,
+ * then falls back to the simple rule of 1080p, then 720p, then anything else. Remuxes count
+ * only for the 4K Remux preset. The best STORED_CANDIDATE_COUNT ranked are stored.
  */
 export function rankCandidates(
   candidates: AddonCandidate[],
   context: CandidateContext,
-): AddonCandidate[] {
+): CandidateRanking {
   const accepted = new Set([FALLBACK_LANGUAGE])
   if (context.originalLanguage) {
     accepted.add(context.originalLanguage.toLowerCase())
   }
-  const asap = context.mode === 'asap'
-  // Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
-  return candidates
-    .filter(
-      (candidate) =>
-        isAcceptable(candidate, accepted) &&
-        (!asap || isWatchable(candidate, context)),
+  const reasons = new Map<AddonCandidate, CandidateDropReason>()
+  for (const candidate of candidates) {
+    const reason = acceptReason(candidate, accepted, context.preset)
+    if (reason) {
+      reasons.set(candidate, reason)
+    }
+  }
+  const usable = candidates.filter((c) => !reasons.has(c))
+
+  let ranked: AddonCandidate[]
+  let usedFallback = false
+  const floorReasons = new Map<AddonCandidate, CandidateDropReason>()
+  if (context.preset === 'play_now') {
+    for (const candidate of usable) {
+      const reason = floorReason(candidate, context)
+      if (reason) {
+        floorReasons.set(candidate, reason)
+      }
+    }
+    const watchable = usable.filter((c) => !floorReasons.has(c))
+    usedFallback = watchable.length === 0 && usable.length > 0
+    ranked = usedFallback
+      ? rankByLadder(usable, { ...context, preset: WHEN_READY_PRESET }, reasons)
+      : rankForPlayNow(watchable)
+  } else {
+    ranked = rankByLadder(
+      usable,
+      { ...context, preset: context.preset },
+      reasons,
     )
-    .sort(
-      (a, b) =>
-        (asap ? Number(!playsDirectly(a)) - Number(!playsDirectly(b)) : 0) ||
-        resolutionRank(a) - resolutionRank(b) ||
-        (b.seeders ?? -1) - (a.seeders ?? -1),
-    )
+  }
+  if (!usedFallback) {
+    for (const [candidate, reason] of floorReasons) {
+      reasons.set(candidate, reason)
+    }
+  }
+
+  const verdicts = ranked.map((candidate, index): RankedCandidate => {
+    const rank = index + 1
+    const kind = rank <= STORED_CANDIDATE_COUNT ? 'stored' : 'not_stored'
+    const playNowReason = usedFallback ? floorReasons.get(candidate) : undefined
+    return playNowReason
+      ? { candidate, verdict: { kind, rank }, playNowReason }
+      : { candidate, verdict: { kind, rank } }
+  })
+  // Dropped candidates keep the order the add-ons offered them.
+  for (const candidate of candidates) {
+    const reason = reasons.get(candidate)
+    if (reason) {
+      verdicts.push({ candidate, verdict: { kind: 'dropped', reason } })
+    }
+  }
+  return { candidates: verdicts, usedFallback }
 }
 
-function isAcceptable(
+// Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
+function rankForPlayNow(watchable: AddonCandidate[]): AddonCandidate[] {
+  return [...watchable].sort(
+    (a, b) =>
+      Number(!playsDirectly(a)) - Number(!playsDirectly(b)) ||
+      resolutionRank(a) - resolutionRank(b) ||
+      bySeeders(a, b),
+  )
+}
+
+// Ranks by a ladder preset. A remux matching no tier is dropped and recorded in reasons.
+function rankByLadder(
+  usable: AddonCandidate[],
+  context: CandidateContext & { preset: LadderPreset },
+  reasons: Map<AddonCandidate, CandidateDropReason>,
+): AddonCandidate[] {
+  const tiers = stepDownFrom(context.preset)
+  const ranked = usable.flatMap((candidate) => {
+    const tier = tiers.findIndex((rule) =>
+      matchesRule(candidate, rule, context.runtimeMinutes),
+    )
+    if (tier === -1 && candidate.releaseType === 'remux') {
+      reasons.set(candidate, 'release_type')
+      return []
+    }
+    return [{ candidate, tier: tier === -1 ? tiers.length : tier }]
+  })
+  return ranked
+    .sort((a, b) => {
+      const rule = tiers[a.tier]
+      return (
+        a.tier - b.tier ||
+        (context.relayFirst
+          ? Number(!relayServable(a.candidate)) -
+            Number(!relayServable(b.candidate))
+          : 0) ||
+        (rule
+          ? rule.releaseTypes.indexOf(a.candidate.releaseType) -
+              rule.releaseTypes.indexOf(b.candidate.releaseType) ||
+            rule.videoCodecs.indexOf(a.candidate.videoCodec) -
+              rule.videoCodecs.indexOf(b.candidate.videoCodec)
+          : resolutionRank(a.candidate) - resolutionRank(b.candidate)) ||
+        bySeeders(a.candidate, b.candidate)
+      )
+    })
+    .map(({ candidate }) => candidate)
+}
+
+/**
+ * The best preset a candidate matches, or null when it matches none. Language and title
+ * are not checked, only quality. Sizes are judged per hour of runtime, when it is known.
+ */
+export function matchPreset(
   candidate: AddonCandidate,
-  acceptedLanguages: ReadonlySet<string>,
+  runtimeMinutes: number | null,
+): LadderPreset | null {
+  return (
+    PRESET_LADDER.find((preset) =>
+      matchesRule(candidate, QUALITY_PRESETS[preset], runtimeMinutes),
+    ) ?? null
+  )
+}
+
+/** True only when the first preset climbs above the second, as an upgrade must. */
+export function isHigherPreset(
+  preset: LadderPreset,
+  than: LadderPreset,
+): boolean {
+  return PRESET_LADDER.indexOf(preset) < PRESET_LADDER.indexOf(than)
+}
+
+// The preset and every lower one, skipping 4K Remux unless it is the preset itself.
+function stepDownFrom(preset: LadderPreset): QualityPresetRule[] {
+  return PRESET_LADDER.slice(PRESET_LADDER.indexOf(preset))
+    .filter((p) => p === preset || p !== '4k_remux')
+    .map((p) => QUALITY_PRESETS[p])
+}
+
+// A missing size or runtime skips the size band, since many names give neither.
+function matchesRule(
+  candidate: AddonCandidate,
+  rule: QualityPresetRule,
+  runtimeMinutes: number | null,
 ): boolean {
   if (
-    !candidate.titleMatch ||
     candidate.is3d ||
     candidate.upscaled ||
-    (candidate.releaseType !== null &&
-      SKIPPED_RELEASE_TYPES.has(candidate.releaseType))
+    candidate.resolution === null ||
+    !rule.resolutions.includes(candidate.resolution) ||
+    !rule.releaseTypes.includes(candidate.releaseType) ||
+    !rule.videoCodecs.includes(candidate.videoCodec)
   ) {
     return false
   }
-  // Multi Audio releases often carry the original track without a flag for it.
-  if (candidate.multiAudio || candidate.languages.length === 0) {
-    return true
-  }
-  return candidate.languages.some((language) => acceptedLanguages.has(language))
+  const perHour =
+    candidate.sizeBytes === null
+      ? null
+      : gibPerHour(candidate.sizeBytes, runtimeMinutes)
+  return (
+    perHour === null ||
+    (perHour >= rule.minGibPerHour && perHour <= rule.maxGibPerHour)
+  )
 }
 
-// The ASAP floor on top of isAcceptable. Play now streams torrents only, through the relay.
-function isWatchable(
+// The relay streams torrents only, and only video the ingest rule copies as is.
+function relayServable(candidate: AddonCandidate): boolean {
+  return (
+    candidate.source.kind === 'torrent' &&
+    (candidate.videoCodec === null ||
+      !INGEST_REENCODE_VIDEO_CODECS.has(candidate.videoCodec))
+  )
+}
+
+function bySeeders(a: AddonCandidate, b: AddonCandidate): number {
+  return (b.seeders ?? -1) - (a.seeders ?? -1)
+}
+
+// The rules for every preset, checked in this order. Null when the candidate passes.
+function acceptReason(
+  candidate: AddonCandidate,
+  acceptedLanguages: ReadonlySet<string>,
+  preset: QualityPreset,
+): CandidateDropReason | null {
+  if (!candidate.titleMatch) {
+    return 'wrong_title'
+  }
+  if (candidate.is3d) {
+    return 'stereo_3d'
+  }
+  if (candidate.upscaled) {
+    return 'upscaled'
+  }
+  if (
+    candidate.releaseType !== null &&
+    (SKIPPED_RELEASE_TYPES.has(candidate.releaseType) ||
+      (candidate.releaseType === 'remux' && preset !== '4k_remux'))
+  ) {
+    return 'release_type'
+  }
+  // Multi Audio releases often carry the original track without a flag for it.
+  if (
+    candidate.multiAudio ||
+    candidate.languages.length === 0 ||
+    candidate.languages.some((language) => acceptedLanguages.has(language))
+  ) {
+    return null
+  }
+  return 'language'
+}
+
+// The Play now floor on top of acceptReason. Play now streams torrents only, through the relay.
+function floorReason(
   candidate: AddonCandidate,
   context: CandidateContext,
-): boolean {
+): CandidateDropReason | null {
+  if (candidate.source.kind !== 'torrent') {
+    return 'not_torrent'
+  }
+  if ((candidate.seeders ?? 0) < ASAP_MIN_SEEDERS) {
+    return 'few_seeders'
+  }
+  if (candidate.sizeBytes === null) {
+    return 'unknown_size'
+  }
   if (
-    candidate.source.kind !== 'torrent' ||
-    (candidate.seeders ?? 0) < ASAP_MIN_SEEDERS ||
-    candidate.sizeBytes === null ||
-    (candidate.videoCodec !== null &&
-      REENCODE_VIDEO_CODECS.has(candidate.videoCodec))
+    candidate.videoCodec !== null &&
+    REENCODE_VIDEO_CODECS.has(candidate.videoCodec)
   ) {
-    return false
+    return 'needs_reencode'
   }
   const perHour = gibPerHour(candidate.sizeBytes, context.runtimeMinutes)
   if (perHour !== null && perHour < ASAP_MIN_GIB_PER_HOUR) {
-    return false
+    return 'low_bitrate'
   }
-  const disc =
-    candidate.releaseType !== null &&
-    DISC_RELEASE_TYPES.has(candidate.releaseType)
+  return resolutionPasses(candidate, context, perHour) ? null : 'low_resolution'
+}
+
+function resolutionPasses(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+  perHour: number | null,
+): boolean {
   if (candidate.resolution === null) {
+    const disc =
+      candidate.releaseType !== null &&
+      DISC_RELEASE_TYPES.has(candidate.releaseType)
     return (
       disc &&
       perHour !== null &&

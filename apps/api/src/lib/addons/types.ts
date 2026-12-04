@@ -118,18 +118,75 @@ export interface AddonCandidate {
   seeders: number | null
 }
 
-/** When ready waits for the best copy. ASAP (Play now) streams while it downloads. */
-export type AddonPickMode = 'when_ready' | 'asap'
+/**
+ * A quality target. 4K Remux is the untouched disc copy, 4K, 1080p, and 720p are encodes,
+ * and Play now is the watchable floor for streaming while a title downloads.
+ */
+export type QualityPreset = '4k_remux' | '4k' | '1080p' | '720p' | 'play_now'
+
+/** The presets a stored copy can match, which upgrades climb. Play now is not one. */
+export type LadderPreset = Exclude<QualityPreset, 'play_now'>
+
+/** What a candidate needs to match a preset. Lists are in order of preference, best first. */
+export interface QualityPresetRule {
+  resolutions: readonly AddonResolution[]
+  releaseTypes: readonly (AddonReleaseType | null)[]
+  videoCodecs: readonly (AddonVideoCodec | null)[]
+  minGibPerHour: number
+  maxGibPerHour: number
+}
 
 /** What the picker knows about the request and the requested title. */
 export interface CandidateContext {
-  mode: AddonPickMode
+  /** The preset to rank by. Picking steps down to lower presets when nothing matches. */
+  preset: QualityPreset
+  /** Wait for quality: put candidates the relay can serve first within each preset. */
+  relayFirst: boolean
   /** The title's original language as an ISO 639-1 code, or null when unknown. */
   originalLanguage: string | null
-  /** Release year from TMDB, or null when unknown. Older films get a lower ASAP floor. */
+  /** Release year from TMDB, or null when unknown. Older films get a lower Play now floor. */
   releaseYear: number | null
   /** Runtime in minutes from TMDB, or null when unknown. Sizes are judged per hour of it. */
   runtimeMinutes: number | null
+}
+
+/**
+ * The first rule that turned a candidate away. The first eight apply in both modes; the
+ * rest are the Play now floor: low_bitrate is too few GiB per hour of runtime, and
+ * low_resolution covers a resolution below the floor or an unknown one off a small or
+ * non-disc release.
+ */
+export type CandidateDropReason =
+  | 'wrong_title'
+  | 'stereo_3d'
+  | 'upscaled'
+  | 'release_type'
+  | 'language'
+  | 'not_torrent'
+  | 'few_seeders'
+  | 'unknown_size'
+  | 'needs_reencode'
+  | 'low_bitrate'
+  | 'low_resolution'
+
+/** Rank counts from 1. Only stored candidates are tried by the downloader. */
+export type CandidateVerdict =
+  | { kind: 'stored'; rank: number }
+  | { kind: 'not_stored'; rank: number }
+  | { kind: 'dropped'; reason: CandidateDropReason }
+
+export interface RankedCandidate {
+  candidate: AddonCandidate
+  verdict: CandidateVerdict
+  /** Set only when the Play now fallback ran: the floor rule this ranked candidate failed. */
+  playNowReason?: CandidateDropReason
+}
+
+/** Every offered candidate, ranked ones first by rank, then dropped ones in offered order. */
+export interface CandidateRanking {
+  candidates: RankedCandidate[]
+  /** A Play now job found nothing watchable and was ranked by When ready rules instead. */
+  usedFallback: boolean
 }
 
 /** Resolves a hostname to every address it points at. Tests swap this to fake DNS. */
