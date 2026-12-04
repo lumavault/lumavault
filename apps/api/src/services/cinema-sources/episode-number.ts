@@ -31,7 +31,8 @@ export async function addonEpisodeNumber(
 }
 
 /**
- * Finds the Cinemeta episode for a TMDB one: by air date first, then TMDB's numbers when
+ * Finds the Cinemeta episode for a TMDB one: by air date first (null when TMDB's season has
+ * other episodes on the same date), then TMDB's numbers when
  * Cinemeta has them, then by counting episodes from the start of the series.
  */
 export function matchEpisode(
@@ -102,10 +103,14 @@ async function tmdbAirDate(
   requested: EpisodeNumber,
 ): Promise<string | null> {
   const season = await tmdb.getSeason(tmdbSeriesId, requested.season)
-  const episode = season?.episodes.find(
-    (e) => e.episodeNumber === requested.episode,
-  )
-  return episode?.airDate ?? null
+  const episodes = season?.episodes ?? []
+  const airDate =
+    episodes.find((e) => e.episodeNumber === requested.episode)?.airDate ?? null
+  // A season released all at once shares one date, which cannot tell its episodes apart.
+  const shared =
+    episodes.filter((e) => e.airDate !== null && e.airDate === airDate).length >
+    1
+  return shared ? null : airDate
 }
 
 function shiftDate(date: string, days: number): string {
