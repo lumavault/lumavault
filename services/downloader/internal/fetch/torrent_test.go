@@ -91,13 +91,15 @@ func TestTorrentFetchesOnlyTheChosenFile(t *testing.T) {
 	}
 	defer held.Drop()
 
-	path, err := f.Fetch(context.Background(), torrentTask(seed.InfoHash, &index, seed.Tracker), dir, space, noProgress)
+	report := &choiceRecorder{}
+	path, err := f.Fetch(context.Background(), torrentTask(seed.InfoHash, &index, seed.Tracker), dir, space, report)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := filepath.Join(dir, "Show.S01E02.mkv"); path != want {
 		t.Errorf("path = %s, want %s", path, want)
 	}
+	assertChoice(t, report, files, 1, cinemav1.FileChoiceReason_FILE_CHOICE_REASON_SOURCE_INDEX)
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -149,12 +151,34 @@ func TestTorrentWithoutIndexPicksTheLargestVideo(t *testing.T) {
 		{Path: "sample.mkv", Data: randomBytes(20_000)},
 	}
 	seed := seedtest.Start(t, files, seedtest.Options{Name: "Movie", PieceLength: testPieceLength})
-	path, err := leecher(t).Fetch(context.Background(), torrentTask(seed.InfoHash, nil, seed.Tracker), t.TempDir(), &fakeSpace{}, noProgress)
+	report := &choiceRecorder{}
+	path, err := leecher(t).Fetch(context.Background(), torrentTask(seed.InfoHash, nil, seed.Tracker), t.TempDir(), &fakeSpace{}, report)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if filepath.Base(path) != "movie.mkv" {
 		t.Errorf("picked %s, want movie.mkv", path)
+	}
+	assertChoice(t, report, files, 1, cinemav1.FileChoiceReason_FILE_CHOICE_REASON_LARGEST_VIDEO)
+}
+
+// assertChoice checks the fetch reported one file choice listing the seeded files in order.
+func assertChoice(t *testing.T, report *choiceRecorder, files []seedtest.File, chosen uint32, reason cinemav1.FileChoiceReason) {
+	t.Helper()
+	if len(report.choices) != 1 {
+		t.Fatalf("reported %d file choices, want 1", len(report.choices))
+	}
+	c := report.choices[0]
+	if c.GetChosenIndex() != chosen || c.GetReason() != reason {
+		t.Errorf("chose %d for %s, want %d for %s", c.GetChosenIndex(), c.GetReason(), chosen, reason)
+	}
+	if len(c.GetFiles()) != len(files) {
+		t.Fatalf("listed %d files, want %d", len(c.GetFiles()), len(files))
+	}
+	for i, f := range c.GetFiles() {
+		if f.GetIndex() != uint32(i) || f.GetPath() != files[i].Path || f.GetSizeBytes() != uint64(len(files[i].Data)) {
+			t.Errorf("file %d = %d %q %d bytes, want %q %d bytes", i, f.GetIndex(), f.GetPath(), f.GetSizeBytes(), files[i].Path, len(files[i].Data))
+		}
 	}
 }
 
@@ -193,11 +217,11 @@ type result struct {
 func fetchAsync(ctx context.Context, f Torrent, seed *seedtest.Seed, index uint32, dir string, started chan<- struct{}) <-chan result {
 	out := make(chan result, 1)
 	var once sync.Once
-	progress := func(done, _ uint64) {
+	progress := progressFunc(func(done, _ uint64) {
 		if done > 0 && started != nil {
 			once.Do(func() { started <- struct{}{} })
 		}
-	}
+	})
 	go func() {
 		path, err := f.Fetch(ctx, torrentTask(seed.InfoHash, &index, seed.Tracker), dir, &fakeSpace{}, progress)
 		out <- result{path, err}
@@ -276,7 +300,7 @@ func TestFileWaitingBehindASiblingIsNotStalled(t *testing.T) {
 	}
 	f := Torrent{PollInterval: 5 * time.Millisecond}
 	var reports int
-	err := f.wait(context.Background(), c, 1000, 100*time.Millisecond, func(uint64, uint64) { reports++ })
+	err := f.wait(context.Background(), c, 1000, 100*time.Millisecond, progressFunc(func(uint64, uint64) { reports++ }))
 	if err != nil {
 		t.Fatalf("waiting file failed: %v", err)
 	}

@@ -188,10 +188,19 @@ type fakeRelay struct {
 	stalled bool
 	ready   func(jobID, key string) bool
 	calls   []string
+	// servable, when set, holds WaitServable until it closes.
+	servable chan struct{}
 }
 
 func (f *fakeRelay) WaitServable(ctx context.Context, jobID string) (relay.Format, error) {
 	f.record("wait " + jobID)
+	if f.servable != nil {
+		select {
+		case <-f.servable:
+		case <-ctx.Done():
+			return 0, context.Cause(ctx)
+		}
+	}
 	return relay.FormatFile, nil
 }
 
@@ -261,7 +270,7 @@ type firstFails struct {
 	n     int
 }
 
-func (f *firstFails) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+func (f *firstFails) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
 	f.mu.Lock()
 	f.n++
 	first := f.n == 1
@@ -270,7 +279,7 @@ func (f *firstFails) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir
 		<-f.block
 		return "", io.ErrUnexpectedEOF
 	}
-	return f.inner.Fetch(ctx, task, dir, space, progress)
+	return f.inner.Fetch(ctx, task, dir, space, report)
 }
 
 func TestPlayNowRaceServesOnlyTheWinner(t *testing.T) {

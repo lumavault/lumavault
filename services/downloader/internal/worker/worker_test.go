@@ -67,6 +67,16 @@ type fakeAPI struct {
 	servingFormat map[string]cinemav1.RelayStreamFormat
 	stalled       map[string]bool
 	released      []string
+	// events logs, per job in call order, each change of reported step as "step:NAME" and each
+	// race winner as "winner". racers holds the stats each winner report carried, choices the
+	// file choices progress reports carried, and failSteps the step each failure reported.
+	events    map[string][]string
+	lastStep  map[string]cinemav1.DownloadStep
+	racers    map[string][]*cinemav1.RacerStats
+	choices   map[string][]*cinemav1.TorrentFileChoice
+	failSteps map[string][]cinemav1.DownloadStep
+	// onPrepare runs, outside mu, before PrepareDownloadUpload answers.
+	onPrepare func(jobID string)
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -83,7 +93,19 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		serving:       map[string]int{},
 		servingFormat: map[string]cinemav1.RelayStreamFormat{},
 		stalled:       map[string]bool{},
+		events:        map[string][]string{},
+		lastStep:      map[string]cinemav1.DownloadStep{},
+		racers:        map[string][]*cinemav1.RacerStats{},
+		choices:       map[string][]*cinemav1.TorrentFileChoice{},
+		failSteps:     map[string][]cinemav1.DownloadStep{},
 	}
+}
+
+// sawStep reports whether the job ever reported step.
+func (a *fakeAPI) sawStep(jobID string, step cinemav1.DownloadStep) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Contains(a.events[jobID], "step:"+step.String())
 }
 
 func (a *fakeAPI) authed(ctx context.Context) error {
@@ -132,6 +154,13 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	a.reports++
 	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
 	a.stalled[req.GetJobId()] = req.GetStalled()
+	if id := req.GetJobId(); req.GetStep() != a.lastStep[id] {
+		a.lastStep[id] = req.GetStep()
+		a.events[id] = append(a.events[id], "step:"+req.GetStep().String())
+	}
+	if req.GetFileChoice() != nil {
+		a.choices[req.GetJobId()] = append(a.choices[req.GetJobId()], req.GetFileChoice())
+	}
 	return &cinemav1.ReportDownloadProgressResponse{
 		LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)),
 		Cancelled:      a.cancelled[req.GetJobId()],
@@ -145,6 +174,8 @@ func (a *fakeAPI) ReportRaceWinner(ctx context.Context, req *cinemav1.ReportRace
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.winners[req.GetJobId()] = append(a.winners[req.GetJobId()], req.GetCandidateIndex())
+	a.racers[req.GetJobId()] = req.GetRacers()
+	a.events[req.GetJobId()] = append(a.events[req.GetJobId()], "winner")
 	if a.onWinner != nil {
 		a.onWinner(req.GetJobId())
 	}
@@ -157,6 +188,9 @@ func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.Prepa
 	}
 	if req.GetSizeBytes() == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "size_bytes is required")
+	}
+	if a.onPrepare != nil {
+		a.onPrepare(req.GetJobId())
 	}
 	return &cinemav1.PrepareDownloadUploadResponse{UploadTicket: uploadTicket}, nil
 }
@@ -181,6 +215,8 @@ func (a *fakeAPI) FailDownloadJob(ctx context.Context, req *cinemav1.FailDownloa
 	defer a.mu.Unlock()
 	id := req.GetJobId()
 	a.failures[id] = append(a.failures[id], req.GetError())
+	a.failSteps[id] = append(a.failSteps[id], req.GetStep())
+	delete(a.lastStep, id)
 	if next := a.nextTasks[id]; len(next) > 0 {
 		a.nextTasks[id] = next[1:]
 		return &cinemav1.FailDownloadJobResponse{Next: next[0]}, nil
@@ -292,7 +328,7 @@ func (f *fakeAttacher) waitCalls(t *testing.T, want int) {
 // localFetcher copies one local file into the job's folder for every candidate.
 type localFetcher struct{ path string }
 
-func (l localFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+func (l localFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
 	data, err := os.ReadFile(l.path)
 	if err != nil {
 		return "", err
@@ -300,7 +336,7 @@ func (l localFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir s
 	if err := space.Reserve(ctx, uint64(len(data))); err != nil {
 		return "", err
 	}
-	progress(uint64(len(data)), uint64(len(data)))
+	report.Progress(uint64(len(data)), uint64(len(data)))
 	dst := filepath.Join(dir, filepath.Base(l.path))
 	return dst, os.WriteFile(dst, data, 0o600)
 }
@@ -358,7 +394,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 		connecthttp.NewTransport(gw.Server.Client(), gw.Server.URL)))
 	dir := opt.dir
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.subtitles, opt.tunnel, Config{
-		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond,
+		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
 		Relay: opt.relay,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -493,11 +529,11 @@ type blockingFetcher struct {
 	started chan struct{}
 }
 
-func (b *blockingFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir string, _ fetch.Space, progress fetch.Progress) (string, error) {
+func (b *blockingFetcher) Fetch(ctx context.Context, _ *cinemav1.DownloadTask, dir string, _ fetch.Space, report fetch.Reporter) (string, error) {
 	if err := os.WriteFile(filepath.Join(dir, "partial"), []byte("x"), 0o600); err != nil {
 		return "", err
 	}
-	progress(1, 10)
+	report.Progress(1, 10)
 	b.mu.Lock()
 	b.running++
 	b.peak = max(b.peak, b.running)
@@ -595,11 +631,11 @@ func TestRunsAtMostJobsAtOnce(t *testing.T) {
 // failFirst fails candidates whose link is "bad" and copies the local file for the rest.
 type failFirst struct{ local localFetcher }
 
-func (f failFirst) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+func (f failFirst) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
 	if task.GetLocation().GetHttpsUrl() == "bad" {
 		return "", errors.New("source refused")
 	}
-	return f.local.Fetch(ctx, task, dir, space, progress)
+	return f.local.Fetch(ctx, task, dir, space, report)
 }
 
 func TestFailedCandidateMovesToNext(t *testing.T) {
@@ -747,13 +783,13 @@ func withSize(t *cinemav1.DownloadTask, n uint64) *cinemav1.DownloadTask {
 func TestPreemptsWhenReadyForPlayNow(t *testing.T) {
 	path, _ := localFile(t, 128)
 	bgStarted := make(chan struct{})
-	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
+	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
 		if task.GetJobId() == "bg-1" {
 			close(bgStarted)
 			<-ctx.Done()
 			return "", context.Cause(ctx)
 		}
-		return localFetcher{path}.Fetch(ctx, task, dir, space, progress)
+		return localFetcher{path}.Fetch(ctx, task, dir, space, report)
 	})
 	api := newFakeAPI(task("bg-1", "https://example.com/bg.mp4"))
 	h := start(t, api, fetcher, 1)
@@ -779,8 +815,8 @@ func TestPreemptsWhenReadyForPlayNow(t *testing.T) {
 	}
 }
 
-type fetchFunc func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error)
+type fetchFunc func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error)
 
-func (f fetchFunc) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, progress fetch.Progress) (string, error) {
-	return f(ctx, task, dir, space, progress)
+func (f fetchFunc) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
+	return f(ctx, task, dir, space, report)
 }
