@@ -822,6 +822,7 @@ describe('migrations', () => {
         'pending_releases',
         'playback_events',
         'quality_settings',
+        'release_history',
         'requests',
         'series',
         'sources',

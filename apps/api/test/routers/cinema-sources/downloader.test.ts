@@ -34,6 +34,7 @@ import {
   getPlayableMovieIdsByTmdbIds,
   getRecentlyAddedMovies,
 } from '#/data/cinema/movie/get-movie.js'
+import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
@@ -45,6 +46,7 @@ import {
   cinemaSubtitleTracks,
 } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
+import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import {
   cinemaDownloadJobs,
   type StoredCandidate,
@@ -343,6 +345,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  await ctx.db.delete(cinemaReleaseHistory)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaPendingReleases)
   await ctx.db.delete(cinemaMediaFiles)
@@ -1286,5 +1289,291 @@ describe('the job event log', () => {
         details: { bySuperAdmin: true },
       },
     ])
+  })
+})
+
+describe('release history recording', () => {
+  function torrentCandidate(
+    hexChar: string,
+    overrides: Partial<StoredCandidate> = {},
+  ): StoredCandidate {
+    return {
+      sourceId: '00000000-0000-4000-8000-000000000001',
+      sourceName: 'Test Source',
+      streamTitle: `Torrent ${hexChar}`,
+      transport: 'bittorrent',
+      infoHash: hexChar.repeat(40),
+      trackers: ['udp://tracker.example:80'],
+      sizeBytes: 2_000_000,
+      releaseType: 'web',
+      releaseGroup: 'FLUX',
+      bingeGroup: 'torrentio|1080p|FLUX',
+      ...overrides,
+    }
+  }
+
+  it('records a finished torrent with stall count, serving format, and confirmed metadata', async () => {
+    const first = torrentCandidate('a')
+    const second = torrentCandidate('b', { releaseGroup: 'NTb' })
+    const jobId = await queueJob({
+      mode: 'asap',
+      candidates: [first, second],
+    })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+
+    await client.reportRaceWinner({
+      ...lease,
+      candidateIndex: 0,
+      racers: [{ candidateIndex: 0, downloadedBytes: 100n }],
+    })
+    // First attempt stalls once and fails; its stall should not count against attempt 1.
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 100n,
+      stalled: true,
+      step: DownloadStep.DOWNLOADING,
+    })
+    await client.failDownloadJob({
+      ...lease,
+      error: 'lost peers',
+      step: DownloadStep.DOWNLOADING,
+    })
+
+    // Second attempt serves over HLS, stalls twice, and finishes.
+    await client.startServingDownload({
+      ...lease,
+      format: RelayStreamFormat.HLS,
+    })
+    for (const stalled of [true, false, true, false]) {
+      await client.reportDownloadProgress({
+        ...lease,
+        downloadedBytes: 500n,
+        stalled,
+        step: DownloadStep.DOWNLOADING,
+      })
+    }
+    const objectId = await store(task)
+    await client.finishDownloadJob({
+      ...lease,
+      objectId,
+      quality: storedQuality(QualityPreset.QUALITY_PRESET_1080P),
+    })
+
+    const rows = await getReleaseHistoryForTarget(ctx.db, {
+      kind: 'movie',
+      tmdbMovieId: MOVIE_TMDB_ID,
+    })
+    const byHash = new Map(rows.map((r) => [r.infoHash, r]))
+    expect(byHash.get('a'.repeat(40))).toMatchObject({
+      status: 'bad',
+      failureCount: 1,
+      successCount: 0,
+      releaseGroup: 'FLUX',
+    })
+    expect(byHash.get('b'.repeat(40))).toMatchObject({
+      status: 'good',
+      successCount: 1,
+      failureCount: 0,
+      stallCount: 2,
+      servingFormat: 'hls',
+      matchedPreset: '1080p',
+      videoCodec: 'h264',
+      container: 'mp4',
+      releaseType: 'web',
+      releaseGroup: 'NTb',
+      bingeGroup: 'torrentio|1080p|FLUX',
+      trackers: ['udp://tracker.example:80'],
+    })
+  })
+
+  it('promotes episode packScope to season when file_chosen lists multiple video files', async () => {
+    const jobId = await queueJob({
+      episode: [1, 1],
+      candidates: [torrentCandidate('c', { packScope: 'episode' })],
+    })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 200n,
+      step: DownloadStep.DOWNLOADING,
+      fileChoice: {
+        candidateIndex: 0,
+        files: [
+          { index: 0, path: 'Show.S01/sample.mkv', sizeBytes: 10n },
+          { index: 1, path: 'Show.S01/Show.S01E01.mkv', sizeBytes: 1000n },
+          { index: 2, path: 'Show.S01/Show.S01E02.mkv', sizeBytes: 1000n },
+        ],
+        chosenIndex: 1,
+        reason: FileChoiceReason.SOURCE_INDEX,
+      },
+    })
+    const objectId = await store(task)
+    await client.finishDownloadJob({
+      ...lease,
+      objectId,
+      quality: storedQuality(),
+    })
+
+    const rows = await getReleaseHistoryForTarget(ctx.db, {
+      kind: 'series',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      infoHash: 'c'.repeat(40),
+      status: 'good',
+      packScope: 'season',
+    })
+  })
+
+  it('downgrades mislabeled packScope to episode when file_chosen has only one non-sample video', async () => {
+    const jobId = await queueJob({
+      episode: [1, 1],
+      candidates: [torrentCandidate('f', { packScope: 'season' })],
+    })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 200n,
+      step: DownloadStep.DOWNLOADING,
+      fileChoice: {
+        candidateIndex: 0,
+        files: [
+          { index: 0, path: 'Show.S01E01/sample.mkv', sizeBytes: 10n },
+          { index: 1, path: 'Show.S01E01/Show.S01E01.mkv', sizeBytes: 1000n },
+          { index: 2, path: 'Show.S01E01/Show.S01E01.srt', sizeBytes: 5n },
+        ],
+        chosenIndex: 1,
+        reason: FileChoiceReason.LARGEST_VIDEO,
+      },
+    })
+    const objectId = await store(task)
+    await client.finishDownloadJob({
+      ...lease,
+      objectId,
+      quality: storedQuality(),
+    })
+
+    const rows = await getReleaseHistoryForTarget(ctx.db, {
+      kind: 'series',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      infoHash: 'f'.repeat(40),
+      status: 'good',
+      packScope: 'episode',
+    })
+  })
+
+  it('stores multi-season series packs with seasonNumber null on finish and fail', async () => {
+    const failedPack = torrentCandidate('e', { packScope: 'series' })
+    const winningPack = torrentCandidate('d', { packScope: 'series' })
+    const jobId = await queueJob({
+      episode: [1, 1],
+      candidates: [failedPack, winningPack],
+    })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+    await client.failDownloadJob({
+      ...lease,
+      error: 'stalled',
+      step: DownloadStep.DOWNLOADING,
+    })
+    const objectId = await store(task)
+    await client.finishDownloadJob({
+      ...lease,
+      objectId,
+      quality: storedQuality(),
+    })
+
+    // Visible when looking up any season of the series.
+    const rows = await getReleaseHistoryForTarget(ctx.db, {
+      kind: 'series',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 5,
+    })
+    const byHash = new Map(rows.map((r) => [r.infoHash, r]))
+    expect(byHash.get('e'.repeat(40))).toMatchObject({
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: null,
+      status: 'bad',
+      failureCount: 1,
+      packScope: 'series',
+    })
+    expect(byHash.get('d'.repeat(40))).toMatchObject({
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: null,
+      status: 'good',
+      successCount: 1,
+      packScope: 'series',
+    })
+  })
+
+  it('marks every raced torrent candidate bad when a race loses before any winner', async () => {
+    const jobId = await queueJob({
+      mode: 'asap',
+      candidates: [
+        torrentCandidate('1'),
+        torrentCandidate('2'),
+        torrentCandidate('3'),
+        torrentCandidate('4'),
+      ],
+    })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    await client.failDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'no candidate moved any bytes',
+      step: DownloadStep.CONNECTING,
+    })
+
+    const rows = await getReleaseHistoryForTarget(ctx.db, {
+      kind: 'movie',
+      tmdbMovieId: MOVIE_TMDB_ID,
+    })
+    expect(rows.map((r) => r.infoHash).sort()).toEqual([
+      '1'.repeat(40),
+      '2'.repeat(40),
+      '3'.repeat(40),
+    ])
+    expect(rows.every((r) => r.status === 'bad' && r.failureCount === 1)).toBe(
+      true,
+    )
+  })
+
+  it('ignores non-torrent HTTPS candidates for release history', async () => {
+    const jobId = await queueJob({ candidates: [candidate(0)] })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const objectId = await store(task)
+    await client.finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+    })
+
+    const rows = await getReleaseHistoryForTarget(ctx.db, {
+      kind: 'movie',
+      tmdbMovieId: MOVIE_TMDB_ID,
+    })
+    expect(rows).toEqual([])
   })
 })
