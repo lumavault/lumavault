@@ -1,14 +1,23 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  ListMediaFilesResponseSchema,
+  SearchCatalogResponseSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CancelDownloadJobResponseSchema,
   DownloadJobSchema,
   DownloadJobStatus,
+  DownloadStep,
+  GetDownloadJobEventsResponseSchema,
   ListDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
+  RequestMode,
   RequestPriority,
   type CancelDownloadJobRequest,
+  type DownloadJobEventSchema,
   type ListDownloadJobsRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -17,33 +26,61 @@ import { superAdminViewer } from '#test/support/viewers'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 const GIB = 1024n * 1024n * 1024n
+const T0 = Date.UTC(2026, 11, 3, 20, 0, 0)
 
 type JobInit = MessageInitShape<typeof DownloadJobSchema>
+type EventInit = MessageInitShape<typeof DownloadJobEventSchema>
 
 const DOWNLOADING: JobInit = {
   id: 'job-arrival',
+  target: { target: { case: 'tmdbMovieId', value: 329865 } },
   displayTitle: 'Arrival (2016)',
   priority: RequestPriority.HIGH,
   status: DownloadJobStatus.DOWNLOADING,
+  step: DownloadStep.DOWNLOADING,
   candidates: [
     { sourceId: 'src-alpha', sourceName: 'Alpha', streamTitle: 'Arrival 720p' },
     {
       sourceId: 'src-beta',
       sourceName: 'Beta',
       streamTitle: 'Arrival 1080p WEB',
+      resolutionHeight: 1080,
+      seeders: 42,
     },
   ],
   attempts: 1,
   downloadedBytes: GIB,
   totalBytes: 4n * GIB,
   error: 'no peers after 10 minutes',
+  createdAt: timestampFromMs(T0),
 }
 
 const QUEUED: JobInit = {
   id: 'job-dune',
+  target: {
+    target: {
+      case: 'episode',
+      value: { tmdbSeriesId: 90210, seasonNumber: 1, episodeNumber: 2 },
+    },
+  },
   displayTitle: 'Dune S01E02',
   priority: RequestPriority.MEDIUM,
   status: DownloadJobStatus.QUEUED,
+  createdAt: timestampFromMs(T0 + 2000),
+}
+
+const QUEUED_PLAY_NOW: JobInit = {
+  id: 'job-andor',
+  target: {
+    target: {
+      case: 'episode',
+      value: { tmdbSeriesId: 83867, seasonNumber: 1, episodeNumber: 1 },
+    },
+  },
+  displayTitle: 'Andor S01E01',
+  priority: RequestPriority.HIGH,
+  status: DownloadJobStatus.QUEUED,
+  createdAt: timestampFromMs(T0 + 4000),
 }
 
 const READY: JobInit = {
@@ -56,12 +93,18 @@ const READY: JobInit = {
   ],
   downloadedBytes: 2n * GIB,
   totalBytes: 2n * GIB,
+  createdAt: timestampFromMs(T0 - 5000),
 }
 
 function renderDownloads(
-  options: { jobs?: JobInit[]; cancelError?: ConnectError } = {},
+  options: {
+    jobs?: JobInit[]
+    eventsByJobId?: Record<string, EventInit[]>
+    cancelError?: ConnectError
+  } = {},
 ) {
   let jobs = options.jobs ?? [DOWNLOADING, QUEUED, READY]
+  const eventsByJobId = options.eventsByJobId ?? {}
   const calls = {
     list: [] as ListDownloadJobsRequest[],
     cancel: [] as CancelDownloadJobRequest[],
@@ -71,6 +114,23 @@ function renderDownloads(
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
+      searchCatalog: (req) => {
+        if (req.query === 'Arrival') {
+          return create(SearchCatalogResponseSchema, {
+            results: [
+              {
+                tmdbId: 329865,
+                kind: CatalogKind.MOVIE,
+                title: 'Arrival',
+                releaseYear: 2016,
+                posterUrl: 'https://img.example/arrival-poster.jpg',
+                backdropUrl: 'https://img.example/arrival-backdrop.jpg',
+              },
+            ],
+          })
+        }
+        return create(SearchCatalogResponseSchema, {})
+      },
     },
     sourcesHandlers: {
       listSources: () => create(ListSourcesResponseSchema, {}),
@@ -78,6 +138,10 @@ function renderDownloads(
         calls.list.push(req)
         return create(ListDownloadJobsResponseSchema, { jobs })
       },
+      getDownloadJobEvents: (req) =>
+        create(GetDownloadJobEventsResponseSchema, {
+          events: eventsByJobId[req.jobId] ?? [],
+        }),
       cancelDownloadJob: (req) => {
         calls.cancel.push(req)
         if (options.cancelError) throw options.cancelError
@@ -93,6 +157,10 @@ function renderDownloads(
     },
   })
   return calls
+}
+
+async function openHistoryTab() {
+  fireEvent.click(await screen.findByRole('tab', { name: /History/ }))
 }
 
 function jobRow(title: string) {
@@ -115,8 +183,90 @@ beforeAll(() => {
 })
 
 describe('Cinema downloads card', () => {
-  it('lists each job with its priority, status, progress, source, attempts, and error', async () => {
+  it('shows live worker slots, poster art, tier-list queue, and inspection dialogs', async () => {
+    renderDownloads({
+      jobs: [DOWNLOADING, QUEUED, QUEUED_PLAY_NOW, READY],
+      eventsByJobId: {
+        'job-arrival': [
+          {
+            id: '1',
+            userName: 'Ada',
+            details: {
+              case: 'requested',
+              value: {
+                mode: RequestMode.WHEN_READY,
+                priority: RequestPriority.HIGH,
+              },
+            },
+          },
+        ],
+        'job-andor': [
+          {
+            id: '2',
+            userName: 'Grace',
+            details: {
+              case: 'requested',
+              value: {
+                mode: RequestMode.ASAP,
+                priority: RequestPriority.HIGH,
+              },
+            },
+          },
+        ],
+      },
+    })
+
+    // Occupied slot with poster artwork and progress.
+    const slot = await screen.findByRole('article', {
+      name: 'Slot 1: Arrival (2016)',
+    })
+    expect(
+      within(slot).getByText('Beta · 1080p · 42 seeds'),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        within(slot).getByRole('img', { name: 'Arrival (2016)' }),
+      ).toHaveAttribute('src', 'https://img.example/arrival-poster.jpg'),
+    )
+
+    // Tier S has the Play now job at #1, Tier B has the Medium When ready job at #2.
+    await waitFor(() => {
+      const tierS = screen.getByLabelText('Tier S: Instant')
+      expect(within(tierS).getByText('Andor S01E01')).toBeInTheDocument()
+      expect(within(tierS).getByText('#1')).toBeInTheDocument()
+    })
+    const tierB = screen.getByLabelText('Tier B: Medium')
+    expect(within(tierB).getByText('Dune S01E02')).toBeInTheDocument()
+    expect(within(tierB).getByText('#2')).toBeInTheDocument()
+
+    // Clicking Slot details opens the slot inspection dialog.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Slot details for Arrival (2016)' }),
+    )
+    const slotDialog = await screen.findByRole('dialog', {
+      name: 'Arrival (2016)',
+    })
+    expect(within(slotDialog).getByText('Slot 1')).toBeInTheDocument()
+    expect(
+      within(slotDialog).getByText('Arrival 1080p WEB'),
+    ).toBeInTheDocument()
+    expect(within(slotDialog).getByText('Ada')).toBeInTheDocument()
+    fireEvent.click(
+      within(slotDialog).getAllByRole('button', { name: 'Close' })[0]!,
+    )
+
+    // Clicking Worker details opens the worker pool dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'Worker details' }))
+    const workerDialog = await screen.findByRole('dialog', {
+      name: 'Downloader worker pool',
+    })
+    expect(within(workerDialog).getByText('1 / 6')).toBeInTheDocument()
+    expect(within(workerDialog).getByText('2')).toBeInTheDocument()
+  })
+
+  it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
     const calls = renderDownloads()
+    await openHistoryTab()
 
     expect(await screen.findByText('Arrival (2016)')).toBeInTheDocument()
     expect(calls.list[0]?.pageToken).toBe('')
@@ -151,14 +301,16 @@ describe('Cinema downloads card', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('shows an empty state when there are no jobs', async () => {
+  it('shows an empty state in History when there are no jobs', async () => {
     renderDownloads({ jobs: [] })
+    await openHistoryTab()
 
     expect(await screen.findByText('No downloads yet.')).toBeInTheDocument()
   })
 
   it('cancels a job only after confirming', async () => {
     const calls = renderDownloads()
+    await openHistoryTab()
     await screen.findByText('Arrival (2016)')
 
     fireEvent.click(
@@ -196,6 +348,7 @@ describe('Cinema downloads card', () => {
         Code.FailedPrecondition,
       ),
     })
+    await openHistoryTab()
     await screen.findByText('Dune S01E02')
 
     await confirmCancel('Dune S01E02')
@@ -208,6 +361,7 @@ describe('Cinema downloads card', () => {
 
   it('filters the listed jobs by status', async () => {
     renderDownloads()
+    await openHistoryTab()
     await screen.findByText('Arrival (2016)')
 
     const card = screen

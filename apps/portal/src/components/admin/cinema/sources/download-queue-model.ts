@@ -1,0 +1,385 @@
+// Pure queue ordering, tier classification, and worker slot modeling for the Downloads view.
+import { timestampMs } from '@bufbuild/protobuf/wkt'
+import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  DownloadJobStatus,
+  RequestMode,
+  RequestPriority,
+  type DownloadJob,
+  type DownloadJobEvent,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+
+// Matches defaultJobs in services/downloader/cmd/downloader/constants.go.
+export const DEFAULT_WORKER_SLOTS = 6
+
+export type QueueTierKey = 'instant' | 'high' | 'medium' | 'low' | 'upgrade'
+
+export interface QueueTierMeta {
+  key: QueueTierKey
+  rank: 'S' | 'A' | 'B' | 'C' | 'D'
+  label: string
+  subtitle: string
+  description: string
+  railClass: string
+  badgeClass: string
+}
+
+export const QUEUE_TIERS: readonly QueueTierMeta[] = [
+  {
+    key: 'instant',
+    rank: 'S',
+    label: 'Instant',
+    subtitle: 'Play now & Wait for quality',
+    description:
+      'Claimed first and can preempt When ready slots when all slots are busy.',
+    railClass:
+      'bg-rose-500/15 text-rose-700 border-rose-500/30 dark:bg-rose-500/20 dark:text-rose-300',
+    badgeClass:
+      'bg-rose-500/15 text-rose-700 border-rose-500/30 dark:bg-rose-500/25 dark:text-rose-200',
+  },
+  {
+    key: 'high',
+    rank: 'A',
+    label: 'High',
+    subtitle: 'Priority requests',
+    description: 'Single movies and explicitly requested episodes.',
+    railClass:
+      'bg-amber-500/15 text-amber-800 border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300',
+    badgeClass:
+      'bg-amber-500/15 text-amber-800 border-amber-500/30 dark:bg-amber-500/25 dark:text-amber-200',
+  },
+  {
+    key: 'medium',
+    rank: 'B',
+    label: 'Medium',
+    subtitle: 'Standard queue',
+    description: 'Season requests and queued follow-up episodes.',
+    railClass:
+      'bg-sky-500/15 text-sky-700 border-sky-500/30 dark:bg-sky-500/20 dark:text-sky-300',
+    badgeClass:
+      'bg-sky-500/15 text-sky-700 border-sky-500/30 dark:bg-sky-500/25 dark:text-sky-200',
+  },
+  {
+    key: 'low',
+    rank: 'C',
+    label: 'Low',
+    subtitle: 'Background requests',
+    description: 'Low-priority viewer requests waiting behind higher tiers.',
+    railClass:
+      'bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300',
+    badgeClass:
+      'bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:bg-emerald-500/25 dark:text-emerald-200',
+  },
+  {
+    key: 'upgrade',
+    rank: 'D',
+    label: 'Upgrades',
+    subtitle: 'Quality upgrades',
+    description:
+      'Automatic upgrades that wait behind every viewer-requested title.',
+    railClass:
+      'bg-violet-500/15 text-violet-700 border-violet-500/30 dark:bg-violet-500/20 dark:text-violet-300',
+    badgeClass:
+      'bg-violet-500/15 text-violet-700 border-violet-500/30 dark:bg-violet-500/25 dark:text-violet-200',
+  },
+] as const
+
+const TIER_ORDER: Record<QueueTierKey, number> = {
+  instant: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  upgrade: 4,
+}
+
+const PRIORITY_ORDER: Record<RequestPriority, number> = {
+  [RequestPriority.HIGH]: 0,
+  [RequestPriority.MEDIUM]: 1,
+  [RequestPriority.LOW]: 2,
+  [RequestPriority.UNSPECIFIED]: 3,
+}
+
+export interface JobEnrichment {
+  mode: RequestMode
+  isUpgrade: boolean
+  stalled: boolean
+  serving: boolean
+  requesters: string[]
+  claimedAtMs: number | null
+  loaded: boolean
+}
+
+export interface JobArtwork {
+  posterUrl: string
+  backdropUrl: string
+  releaseYear?: number
+}
+
+export interface EnrichedJob {
+  job: DownloadJob
+  enrichment: JobEnrichment
+  artwork: JobArtwork | null
+}
+
+export interface WorkerSlot {
+  index: number
+  job: EnrichedJob | null
+}
+
+export interface QueuedJobEntry extends EnrichedJob {
+  queuePosition: number
+  tier: QueueTierMeta
+}
+
+export interface QueuedTierGroup {
+  tier: QueueTierMeta
+  items: QueuedJobEntry[]
+}
+
+export interface CatalogLookup {
+  key: string
+  query: string
+  kind: CatalogKind
+  tmdbId: number
+}
+
+export const EMPTY_ENRICHMENT: JobEnrichment = {
+  mode: RequestMode.UNSPECIFIED,
+  isUpgrade: false,
+  stalled: false,
+  serving: false,
+  requesters: [],
+  claimedAtMs: null,
+  loaded: false,
+}
+
+/** Extracts live mode, upgrade status, stall/serving flags, and requesters from job events. */
+export function summarizeJobEvents(
+  events: DownloadJobEvent[] | undefined,
+): JobEnrichment {
+  if (!events) {
+    return EMPTY_ENRICHMENT
+  }
+
+  let mode = RequestMode.UNSPECIFIED
+  let hasRequest = false
+  let stalled = false
+  let serving = false
+  let claimedAtMs: number | null = null
+  const requesters = new Set<string>()
+
+  for (const event of events) {
+    const d = event.details
+    switch (d.case) {
+      case 'requested':
+      case 'joined':
+        hasRequest = true
+        if (event.userName) {
+          requesters.add(event.userName)
+        }
+        if (
+          d.value.mode === RequestMode.ASAP ||
+          d.value.mode === RequestMode.WAIT_FOR_QUALITY
+        ) {
+          mode = d.value.mode
+        } else if (mode === RequestMode.UNSPECIFIED) {
+          mode = d.value.mode
+        }
+        break
+      case 'ranked':
+        if (mode === RequestMode.UNSPECIFIED) {
+          mode = d.value.mode
+        }
+        break
+      case 'claimed':
+        claimedAtMs = event.occurredAt ? timestampMs(event.occurredAt) : null
+        stalled = false
+        serving = false
+        break
+      case 'servingStarted':
+        serving = true
+        break
+      case 'stallStarted':
+        stalled = true
+        break
+      case 'stallEnded':
+        stalled = false
+        break
+      case 'attemptFailed':
+      case 'released':
+      case 'requeued':
+        stalled = false
+        serving = false
+        break
+      default:
+        break
+    }
+  }
+
+  return {
+    mode,
+    isUpgrade: events.length > 0 && !hasRequest,
+    stalled,
+    serving,
+    requesters: [...requesters],
+    claimedAtMs,
+    loaded: true,
+  }
+}
+
+export function isRelayMode(mode: RequestMode): boolean {
+  return mode === RequestMode.ASAP || mode === RequestMode.WAIT_FOR_QUALITY
+}
+
+/** Maps a job to its claim-order tier: S (Instant), A (High), B (Medium), C (Low), D (Upgrade). */
+export function classifyQueueTier(
+  job: DownloadJob,
+  enrichment: JobEnrichment,
+): QueueTierKey {
+  if (enrichment.isUpgrade) {
+    return 'upgrade'
+  }
+  if (isRelayMode(enrichment.mode)) {
+    return 'instant'
+  }
+  switch (job.priority) {
+    case RequestPriority.HIGH:
+      return 'high'
+    case RequestPriority.LOW:
+      return 'low'
+    case RequestPriority.MEDIUM:
+    default:
+      return 'medium'
+  }
+}
+
+export function tierMetaFor(key: QueueTierKey): QueueTierMeta {
+  return QUEUE_TIERS.find((tier) => tier.key === key) ?? QUEUE_TIERS[2]!
+}
+
+function createdMs(job: DownloadJob): number {
+  return job.createdAt ? timestampMs(job.createdAt) : 0
+}
+
+/** Sorts queued jobs in the exact order claimNextDownloadJob picks them. */
+export function compareQueuedJobs(a: EnrichedJob, b: EnrichedJob): number {
+  const tierDiff =
+    TIER_ORDER[classifyQueueTier(a.job, a.enrichment)] -
+    TIER_ORDER[classifyQueueTier(b.job, b.enrichment)]
+  if (tierDiff !== 0) {
+    return tierDiff
+  }
+  const priorityDiff =
+    PRIORITY_ORDER[a.job.priority] - PRIORITY_ORDER[b.job.priority]
+  if (priorityDiff !== 0) {
+    return priorityDiff
+  }
+  const ageDiff = createdMs(a.job) - createdMs(b.job)
+  if (ageDiff !== 0) {
+    return ageDiff
+  }
+  return a.job.id.localeCompare(b.job.id)
+}
+
+/** Places downloading jobs into stable worker slots and fills remaining capacity with idle slots. */
+export function buildWorkerSlots(
+  downloading: EnrichedJob[],
+  minSlots = DEFAULT_WORKER_SLOTS,
+): WorkerSlot[] {
+  const ordered = [...downloading].sort((a, b) => {
+    const aStart = a.enrichment.claimedAtMs ?? createdMs(a.job)
+    const bStart = b.enrichment.claimedAtMs ?? createdMs(b.job)
+    if (aStart !== bStart) {
+      return aStart - bStart
+    }
+    return a.job.id.localeCompare(b.job.id)
+  })
+  const totalSlots = Math.max(minSlots, ordered.length)
+  return Array.from({ length: totalSlots }, (_, index) => ({
+    index,
+    job: ordered[index] ?? null,
+  }))
+}
+
+/** Groups queued jobs into the five priority tiers with global 1-based claim positions. */
+export function buildQueueTiers(queued: EnrichedJob[]): QueuedTierGroup[] {
+  const ordered = [...queued].sort(compareQueuedJobs)
+  const buckets = new Map<QueueTierKey, QueuedJobEntry[]>(
+    QUEUE_TIERS.map((tier) => [tier.key, []]),
+  )
+  ordered.forEach((entry, index) => {
+    const key = classifyQueueTier(entry.job, entry.enrichment)
+    const tier = tierMetaFor(key)
+    buckets.get(key)!.push({
+      ...entry,
+      queuePosition: index + 1,
+      tier,
+    })
+  })
+  return QUEUE_TIERS.map((tier) => ({
+    tier,
+    items: buckets.get(tier.key) ?? [],
+  }))
+}
+
+/** Whole or one-decimal percent downloaded, or null when total size is not yet known. */
+export function jobProgressPercent(job: DownloadJob): number | null {
+  if (job.totalBytes === undefined || job.totalBytes === 0n) {
+    return null
+  }
+  const capped =
+    job.downloadedBytes > job.totalBytes ? job.totalBytes : job.downloadedBytes
+  return Number((capped * 1000n) / job.totalBytes) / 10
+}
+
+/** Builds a deduplicated SearchCatalog lookup key for a movie or episode job. */
+export function catalogLookupForJob(job: DownloadJob): CatalogLookup | null {
+  const target = job.target?.target
+  if (!target) {
+    return null
+  }
+  if (target.case === 'tmdbMovieId') {
+    const query = job.displayTitle.replace(/\s*\(\d{4}\)\s*$/, '').trim()
+    if (!query) return null
+    return {
+      key: `movie:${target.value}`,
+      query,
+      kind: CatalogKind.MOVIE,
+      tmdbId: target.value,
+    }
+  }
+  if (target.case === 'episode') {
+    const query = job.displayTitle.replace(/\s+S\d+E\d+.*$/i, '').trim()
+    if (!query) return null
+    return {
+      key: `series:${target.value.tmdbSeriesId}`,
+      query,
+      kind: CatalogKind.SERIES,
+      tmdbId: target.value.tmdbSeriesId,
+    }
+  }
+  return null
+}
+
+/** Short label for the job's target, such as S01E02 or Movie. */
+export function targetBadgeLabel(job: DownloadJob): string | null {
+  const target = job.target?.target
+  if (!target) return null
+  if (target.case === 'episode') {
+    const s = String(target.value.seasonNumber).padStart(2, '0')
+    const e = String(target.value.episodeNumber).padStart(2, '0')
+    return `S${s}E${e}`
+  }
+  if (target.case === 'tmdbMovieId') {
+    return 'Movie'
+  }
+  return null
+}
+
+export function isDownloadingJob(job: DownloadJob): boolean {
+  return job.status === DownloadJobStatus.DOWNLOADING
+}
+
+export function isQueuedJob(job: DownloadJob): boolean {
+  return job.status === DownloadJobStatus.QUEUED
+}

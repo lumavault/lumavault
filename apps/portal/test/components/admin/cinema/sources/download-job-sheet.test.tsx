@@ -209,6 +209,7 @@ function renderJob() {
 }
 
 async function openJob() {
+  fireEvent.click(await screen.findByRole('tab', { name: /History/ }))
   fireEvent.click(await screen.findByRole('button', { name: 'Arrival (2016)' }))
   return screen.findByRole('dialog', { name: 'Arrival (2016)' })
 }
