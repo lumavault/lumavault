@@ -18,6 +18,8 @@ import {
   type DownloadTaskSchema,
   type EvictionSchema,
   type LibraryStorageSchema,
+  type QualityPresets,
+  type QualityPresetsSchema,
   type RequestTarget,
   type SourceCandidateSchema,
   type SourceSchema,
@@ -36,6 +38,7 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type { MediaFileQuality } from '#/data/cinema/media-file/types.js'
+import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type {
   cinemaRelayStreamFormat,
@@ -532,6 +535,54 @@ const QUALITY_PRESET_FROM_WIRE: Partial<
   [QualityPreset.QUALITY_PRESET_1080P]: '1080p',
   [QualityPreset.QUALITY_PRESET_720P]: '720p',
   [QualityPreset.QUALITY_PRESET_PLAY_NOW]: 'play_now',
+}
+
+const QUALITY_PRESET_TO_WIRE: Record<
+  NonNullable<MediaFileQuality['matchedPreset']>,
+  QualityPreset
+> = {
+  '4k_remux': QualityPreset.QUALITY_PRESET_4K_REMUX,
+  '4k': QualityPreset.QUALITY_PRESET_4K,
+  '1080p': QualityPreset.QUALITY_PRESET_1080P,
+  '720p': QualityPreset.QUALITY_PRESET_720P,
+  play_now: QualityPreset.QUALITY_PRESET_PLAY_NOW,
+}
+
+export function qualityPresetsToWire(
+  presets: QualitySettingsPresets,
+): MessageInitShape<typeof QualityPresetsSchema> {
+  return {
+    whenReady: QUALITY_PRESET_TO_WIRE[presets.whenReadyPreset],
+    waitForQuality: QUALITY_PRESET_TO_WIRE[presets.waitForQualityPreset],
+    upgrade: QUALITY_PRESET_TO_WIRE[presets.upgradePreset],
+  }
+}
+
+// Play now is fixed to its own mode, so no other mode may pick it.
+function modePresetSchema(field: string) {
+  return z.enum(['4k_remux', '4k', '1080p', '720p'], {
+    error: `presets.${field} must be a preset other than Play now`,
+  })
+}
+
+const qualityPresetsSchema = z.object({
+  whenReadyPreset: modePresetSchema('when_ready'),
+  waitForQualityPreset: modePresetSchema('wait_for_quality'),
+  upgradePreset: modePresetSchema('upgrade'),
+})
+
+/** The presets a Super-Admin sets; every mode needs one, and none may be Play now. */
+export function qualityPresetsFromWire(
+  presets: QualityPresets | undefined,
+): QualitySettingsPresets {
+  if (!presets) {
+    throw new ConnectError('presets is required', Code.InvalidArgument)
+  }
+  return parseInput(qualityPresetsSchema, {
+    whenReadyPreset: QUALITY_PRESET_FROM_WIRE[presets.whenReady],
+    waitForQualityPreset: QUALITY_PRESET_FROM_WIRE[presets.waitForQuality],
+    upgradePreset: QUALITY_PRESET_FROM_WIRE[presets.upgrade],
+  })
 }
 
 const VIDEO_CODEC_FROM_WIRE: Partial<

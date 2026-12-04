@@ -192,9 +192,9 @@ export const FALLBACK_LANGUAGE = 'en'
 // Ranked candidates stored per job, matching the 3 attempts a job gets.
 export const STORED_CANDIDATE_COUNT = 3
 
-// The preset When ready jobs rank by, and Play now falls back to, until the Super-Admin
-// setting from D.8 replaces it.
-export const WHEN_READY_PRESET = '1080p' satisfies LadderPreset
+// The preset Play now falls back to when no candidate is watchable. Other modes rank by the
+// Super-Admin's quality settings.
+export const PLAY_NOW_FALLBACK_PRESET = '1080p' satisfies LadderPreset
 
 // The ASAP watchable floor from the quality spike. Sizes are GiB per hour of runtime.
 export const ASAP_MIN_SEEDERS = 3
