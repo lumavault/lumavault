@@ -15,8 +15,14 @@ import {
 } from '#/data/cinema/download-job/update-download-job.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
+import type {
+  MediaFileQuality,
+  MediaFileRow,
+} from '#/data/cinema/media-file/types.js'
 import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
+import { createPendingReleases } from '#/data/cinema/pending-release/create-pending-release.js'
 import { requireSuperAdmin } from '#/guards.js'
+import { isHigherPreset } from '#/lib/addons/index.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
@@ -45,12 +51,14 @@ import {
   DOWNLOAD_LEASE_MS,
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
+  REPLACED_COPY_RELEASE_DELAY_MS,
 } from './constants.js'
 import {
   downloadTaskToWire,
   notPlayNowJobError,
   relayStreamFormatFromWire,
   staleLeaseError,
+  storedQualityFromWire,
   type RelayStreamFormatValue,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
@@ -108,14 +116,33 @@ async function inspectObject(
 }
 
 /**
+ * A finish replaces the title's file only when that file was downloaded, so it has a recorded
+ * quality, and the new copy climbs to a higher preset, as an upgrade job's copy always does.
+ * Hand uploads are never replaced.
+ */
+function replacesStoredCopy(
+  current: MediaFileRow,
+  quality: MediaFileQuality,
+): boolean {
+  const from = current.matchedPreset
+  const to = quality.matchedPreset
+  if (from === null || to === 'play_now') {
+    return false
+  }
+  return from === 'play_now' || isHigherPreset(to, from)
+}
+
+/**
  * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
- * in one transaction. Returns duplicate when the title already had a file, which the job then
- * points at instead.
+ * in one transaction. When the title already has a file the new copy either replaces it, with
+ * the old copy's objects held until its links expire, or is a duplicate: the job then ends with
+ * no file and the caller releases the upload.
  */
 async function finishJob(
   ctx: ModuleContext,
   lease: DownloadJobLease,
   objectId: string,
+  quality: MediaFileQuality,
 ): Promise<{ mediaFileId: string; duplicate: boolean }> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
@@ -141,14 +168,15 @@ async function finishJob(
         ? { kind: 'movie', id: target.movieId }
         : { kind: 'episode', id: target.episodeId },
     )
-    if (existing.status === 'ok') {
-      const mediaFileId = existing.source.file.id
+    const current = existing.status === 'ok' ? existing.source.file : null
+    if (current && !replacesStoredCopy(current, quality)) {
+      // The job keeps no file link, so a file it did not download never counts as downloaded.
       await updateLeasedDownloadJob(tx, lease, {
         status: 'ready',
-        mediaFileId,
+        mediaFileId: null,
         error: null,
       })
-      return { mediaFileId, duplicate: true }
+      return { mediaFileId: current.id, duplicate: true }
     }
 
     await claimServerObject(tx, {
@@ -160,19 +188,36 @@ async function finishJob(
       objectId,
       filename: stored.filename,
       container,
+      quality,
+      // An upgrade keeps the title's place in Recently added.
+      addedAt: current?.addedAt,
     })
     const linked = await linkMediaFileToTarget(tx, {
       mediaFileId: file.id,
       target,
-      replaceExisting: false,
+      replaceExisting: current !== null,
     })
-    if (linked.status !== 'linked') {
-      // Someone added a file for the title after the check above; roll back and let it retry.
+    if (
+      linked.status !== 'linked' ||
+      linked.replacedObjectId !== (current?.objectId ?? null)
+    ) {
+      // The title's file changed after the check above; roll back and let it retry.
       throw new ConnectError(
         'the title changed while finishing, try again',
         Code.Aborted,
       )
     }
+    // Subtitles and audio renditions stay with the old copy and go with it.
+    await createPendingReleases(
+      tx,
+      [
+        linked.replacedObjectId,
+        linked.replacedHlsVideoObjectId,
+        ...linked.replacedSubtitleObjectIds,
+        ...linked.replacedAudioObjectIds,
+      ].filter((id) => id !== null),
+      new Date(Date.now() + REPLACED_COPY_RELEASE_DELAY_MS),
+    )
     await updateLeasedDownloadJob(tx, lease, {
       status: 'ready',
       mediaFileId: file.id,
@@ -351,7 +396,8 @@ export const module: ApiModule = {
         }
 
         try {
-          const outcome = await finishJob(ctx, lease, objectId)
+          const quality = storedQualityFromWire(req.quality)
+          const outcome = await finishJob(ctx, lease, objectId, quality)
           if (outcome.duplicate) {
             await deleteUnclaimedObject(ctx, objectId)
           }
