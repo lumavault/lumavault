@@ -8,7 +8,10 @@ import {
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
 import {
   cinemaEvictions,
   cinemaPlaybackEvents,
@@ -32,7 +35,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { asc } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
@@ -44,6 +47,7 @@ let database: TestDatabase
 let ctx: ModuleContext
 let deletedObjects: string[]
 let viewerId: string
+let otherViewerId: string
 let nextTmdbId = 1
 
 function ago(ms: number): Date {
@@ -106,6 +110,20 @@ async function addProgress(movieId: string, daysAgo: number) {
   })
 }
 
+// Older than the usage window, so it charges the requester without adding a request bonus.
+async function addRequest(fileId: string, userId: string) {
+  const [job] = await ctx.db
+    .select({ id: cinemaDownloadJobs.id })
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.mediaFileId, fileId))
+  await ctx.db.insert(cinemaRequests).values({
+    userId,
+    jobId: job!.id,
+    priority: 'low',
+    createdAt: ago(120 * DAY_MS),
+  })
+}
+
 async function addPilot(daysAgo: number): Promise<string> {
   const [series] = await ctx.db
     .insert(cinemaSeries)
@@ -141,9 +159,11 @@ beforeAll(async () => {
     apps: appDataHooks(await loadModules()),
   })
   viewerId = randomUUID()
-  await ctx.db
-    .insert(user)
-    .values({ id: viewerId, name: 'Viewer', email: `${viewerId}@example.com` })
+  otherViewerId = randomUUID()
+  await ctx.db.insert(user).values([
+    { id: viewerId, name: 'Viewer', email: `${viewerId}@example.com` },
+    { id: otherViewerId, name: 'Other', email: `${otherViewerId}@example.com` },
+  ])
 })
 
 afterAll(async () => {
@@ -263,6 +283,27 @@ describe('evictColdFiles', () => {
     // Back under 90%, the next pass does nothing.
     const again = await evictColdFiles(ctx, { now: () => NOW })
     expect(again.evicted).toBe(0)
+  })
+
+  it("evicts a cold file of the viewer over their fair share before the other viewer's equally cold one", async () => {
+    const mine = []
+    for (let i = 0; i < 3; i++) {
+      const movie = await addMovie(`Mine ${i}`, 60)
+      await addRequest(movie.fileId, viewerId)
+      mine.push(movie)
+    }
+    const theirs = await addMovie('Theirs', 60)
+    await addRequest(theirs.fileId, otherViewerId)
+
+    // 4 files of 950 bytes: 3800 of 4000 is over 90%. Under 80% means 1 must go.
+    await setCinemaLibraryCap(ctx, 4_000n)
+    const summary = await evictColdFiles(ctx, { now: () => NOW })
+    expect(summary.evicted).toBe(1)
+
+    const [eviction] = await ctx.db.select().from(cinemaEvictions)
+    expect(mine.map((m) => m.movieId)).toContain(eviction!.movieId)
+    expect(eviction!.factors!.map((f) => f.kind)).toEqual(['fair_share'])
+    expect(eviction!.factors![0]!.value).toBeLessThan(0)
   })
 
   it('does nothing at 90% of the cap or below', async () => {
