@@ -1,6 +1,7 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import {
+  GetPlaybackFileResponseSchema,
   GetPlaybackResponseSchema,
   ReportProgressResponseSchema,
   SubtitleTrackSchema,
@@ -57,6 +58,7 @@ export function playbackResponse(
     episode?: Episode
     nextEpisode?: Episode
     subtitles?: Array<MessageInitShape<typeof SubtitleTrackSchema>>
+    mediaFileId?: string
   } = {},
 ) {
   const { url, sources, expiresInMs, resumeMs, ...rest } = options
@@ -75,10 +77,11 @@ export function playbackResponse(
   })
 }
 
-// Opens the player against fake GetPlayback and ReportProgress handlers.
+// Opens the player against fake GetPlayback, GetPlaybackFile, and ReportProgress handlers.
 export function renderPlayer(
   getPlayback: (req: GetPlaybackRequest) => unknown,
   initialPath = '/watch/movie/m1',
+  getPlaybackFile: () => string = () => '',
 ) {
   const reports: ReportProgressRequest[] = []
   const getPlaybackSpy = vi.fn(getPlayback)
@@ -86,6 +89,10 @@ export function renderPlayer(
     initialPath,
     cinemaHandlers: {
       getPlayback: getPlaybackSpy as never,
+      getPlaybackFile: () =>
+        create(GetPlaybackFileResponseSchema, {
+          mediaFileId: getPlaybackFile(),
+        }),
       reportProgress: (req) => {
         reports.push(req)
         return create(ReportProgressResponseSchema, {})

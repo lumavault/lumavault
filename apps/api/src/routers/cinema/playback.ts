@@ -156,7 +156,21 @@ export const module: ApiModule = {
         durationMs: progress?.durationMs ?? 0n,
         audioTracks: audioTracks.map(audioTrackToWire),
         originalLanguage: originalLanguage ?? '',
+        mediaFileId: lookup.source.file.id,
         ...playing,
+      }
+    })
+
+    // Polled by playing web players, so it neither signs links nor logs a playback event.
+    router.rpc(CinemaService.method.getPlaybackFile, async (req, call) => {
+      await requireCinemaAccess(call, ctx)
+      const target = playableRefFromWire(req.target)
+      const lookup = await getOriginalMediaFileByTarget(ctx.db, target)
+      if (lookup.status === 'missing_target') {
+        throw targetNotFoundError(target)
+      }
+      return {
+        mediaFileId: lookup.status === 'ok' ? lookup.source.file.id : '',
       }
     })
 
