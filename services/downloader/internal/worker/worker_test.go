@@ -53,8 +53,9 @@ type fakeAPI struct {
 	// downloaded is the last byte count each job reported.
 	downloaded map[string]uint64
 	finished   map[string]string
-	// quality holds the stored quality each finish carried.
+	// quality holds the stored quality each finish carried, and finishes the whole request.
 	quality  map[string]*cinemav1.StoredQuality
+	finishes map[string]*cinemav1.FinishDownloadJobRequest
 	failures map[string][]string
 	// winners holds each race winner reported. onWinner runs as each is reported, under mu.
 	winners  map[string][]uint32
@@ -87,6 +88,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		downloaded:    map[string]uint64{},
 		finished:      map[string]string{},
 		quality:       map[string]*cinemav1.StoredQuality{},
+		finishes:      map[string]*cinemav1.FinishDownloadJobRequest{},
 		failures:      map[string][]string{},
 		winners:       map[string][]uint32{},
 		done:          make(chan string, 16),
@@ -202,6 +204,7 @@ func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDow
 	a.mu.Lock()
 	a.finished[req.GetJobId()] = req.GetObjectId()
 	a.quality[req.GetJobId()] = req.GetQuality()
+	a.finishes[req.GetJobId()] = req
 	a.mu.Unlock()
 	a.done <- req.GetJobId()
 	return &cinemav1.FinishDownloadJobResponse{MediaFileId: "file-" + req.GetJobId()}, nil
@@ -263,6 +266,13 @@ var copyQuality = convert.Quality{Width: 1920, Height: 800, Codec: "h264", Durat
 
 func (copyConverter) Quality(context.Context, string) (convert.Quality, error) {
 	return copyQuality, nil
+}
+
+// copyAudio is the one audio track copyConverter reports every file holds.
+var copyAudio = convert.AudioTrack{StreamIndex: 1, Language: "en", Codec: "aac", Channels: 2, Default: true}
+
+func (copyConverter) HLS(context.Context, string, string) (convert.HLS, error) {
+	return convert.HLS{Tracks: []convert.AudioTrack{copyAudio}}, nil
 }
 
 // subtitleConverter copies the source and writes the given subtitle tracks into dir, then

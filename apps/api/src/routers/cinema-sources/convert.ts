@@ -15,6 +15,7 @@ import {
   SourceTransport,
   VideoCodec,
   ViewerStep,
+  type DownloadedAudioTrack,
   type DownloadJobSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
@@ -31,6 +32,7 @@ import {
   type StoredQuality,
   type TitleRequestStatusSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import type { NewAudioTrack } from '#/data/cinema/audio/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
   DownloadJobRow,
@@ -58,8 +60,10 @@ import {
 import {
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
+  normalizeLanguageCode,
   parseInput,
   positiveIntSchema,
+  requiredObjectIdSchema,
 } from '#/lib/validation.js'
 import {
   matchTargetFromWire,
@@ -751,4 +755,68 @@ export function storedQualityFromWire(
     durationMs: quality.durationMs,
     matchedPreset: QUALITY_PRESET_FROM_WIRE[quality.matchedPreset],
   })
+}
+
+/** A finished download's audio tracks and the object ID of its HLS video copy, when it has one. */
+export interface DownloadedAudio {
+  hlsVideoObjectId: string | null
+  tracks: NewAudioTrack[]
+}
+
+const downloadedAudioTrackSchema = z.object({
+  streamIndex: nonNegativeIntSchema('audio_tracks.stream_index'),
+  channels: positiveIntSchema('audio_tracks.channels'),
+  objectId: z.union([
+    z.literal(''),
+    requiredObjectIdSchema('audio_tracks.object_id'),
+  ]),
+})
+
+/**
+ * The audio tracks a downloader reports on finish. The HLS video copy and the per-track audio
+ * copies come together or not at all, since the player needs both to switch tracks over HLS.
+ */
+export function downloadedAudioFromWire(req: {
+  audioTracks: DownloadedAudioTrack[]
+  hlsVideoObjectId: string
+}): DownloadedAudio {
+  const hlsVideoObjectId = req.hlsVideoObjectId.trim()
+    ? parseInput(
+        requiredObjectIdSchema('hls_video_object_id'),
+        req.hlsVideoObjectId,
+      )
+    : null
+  const seen = new Set<number>()
+  const tracks = req.audioTracks.map((track): NewAudioTrack => {
+    const parsed = parseInput(downloadedAudioTrackSchema, track)
+    if (seen.has(parsed.streamIndex)) {
+      throw new ConnectError(
+        'duplicate audio track stream_index',
+        Code.InvalidArgument,
+      )
+    }
+    seen.add(parsed.streamIndex)
+    if ((parsed.objectId !== '') !== (hlsVideoObjectId !== null)) {
+      throw new ConnectError(
+        'every audio track needs an object_id exactly when hls_video_object_id is set',
+        Code.InvalidArgument,
+      )
+    }
+    return {
+      streamIndex: parsed.streamIndex,
+      language: normalizeLanguageCode(track.language),
+      label: track.label.trim(),
+      codec: track.codec.trim(),
+      channels: parsed.channels,
+      isDefault: track.isDefault,
+      objectId: parsed.objectId || null,
+    }
+  })
+  if (hlsVideoObjectId !== null && tracks.length === 0) {
+    throw new ConnectError(
+      'hls_video_object_id needs audio tracks with object_id',
+      Code.InvalidArgument,
+    )
+  }
+  return { hlsVideoObjectId, tracks }
 }
