@@ -126,6 +126,20 @@ const (
 	SidecarDirName = "sidecars"
 )
 
+// HLS copies, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal. A file
+// with at least HLSMinAudioTracks audio tracks also gets a video-only copy and one audio copy
+// per track, so browsers that cannot switch tracks inside one MP4 switch them over HLS.
+const (
+	HLSMinAudioTracks = 2
+	// Video copies split on keyframes.
+	FragmentedMP4Movflags = "+frag_keyframe+empty_moov+default_base_moof"
+	// Audio has no keyframes, so audio copies split every few seconds instead.
+	AudioFragmentedMP4Movflags = "+empty_moov+default_base_moof"
+	AudioFragDurationUS        = "4000000"
+	// Holds a job's HLS copies until they are uploaded.
+	HLSDirName = "hls"
+)
+
 // Settings for streams that must be re-encoded.
 const (
 	H264Preset         = "veryfast"

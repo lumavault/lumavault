@@ -1,6 +1,6 @@
 # Cinema downloader
 
-The downloader claims Cinema download jobs from the API, fetches each file over HTTPS or BitTorrent, converts it with ffmpeg, and stores it on the Storage Gateway. Text subtitles inside the file, and loose subtitle files that come with it in a torrent, are converted to WebVTT and attached to the new media file. Picture subtitles are skipped, and a subtitle that fails never fails the job.
+The downloader claims Cinema download jobs from the API, fetches each file over HTTPS or BitTorrent, converts it with ffmpeg, and stores it on the Storage Gateway. Text subtitles inside the file, and loose subtitle files that come with it in a torrent, are converted to WebVTT and attached to the new media file. Picture subtitles are skipped, and a subtitle that fails never fails the job. The file's audio tracks are recorded with it. A file with two or more audio tracks also gets the same HLS copies the ingest tool builds, a video-only copy and one audio copy per track, so viewers can switch languages in browsers that only play an MP4's first track.
 
 All of its traffic goes through the Surfshark VPN. It runs inside the network of a [gluetun](https://github.com/qdm12/gluetun) container, so the WireGuard tunnel is its only way out. Only the API and Gateway on your host bypass the tunnel. If the tunnel drops, gluetun's firewall (the kill switch) blocks everything else, and the downloader stops claiming jobs until the tunnel is back.
 

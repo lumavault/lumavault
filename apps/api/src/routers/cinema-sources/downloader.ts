@@ -6,6 +6,7 @@ import {
   type TorrentFileChoiceSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
+import { createAudioTracks } from '#/data/cinema/audio/create-audio-tracks.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import type { NewDownloadJobEvent } from '#/data/cinema/download-job-event/types.js'
 import {
@@ -65,6 +66,7 @@ import {
   REPLACED_COPY_RELEASE_DELAY_MS,
 } from './constants.js'
 import {
+  downloadedAudioFromWire,
   downloadStepFromWire,
   downloadStepToWire,
   downloadTaskToWire,
@@ -73,6 +75,7 @@ import {
   relayStreamFormatToWire,
   staleLeaseError,
   storedQualityFromWire,
+  type DownloadedAudio,
   type RelayStreamFormatValue,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
@@ -95,6 +98,15 @@ function leaseFrom(req: {
     jobId: req.jobId,
     leaseToken: req.leaseToken,
   })
+}
+
+async function deleteUnclaimedObjects(
+  ctx: ModuleContext,
+  objectIds: string[],
+): Promise<void> {
+  for (const id of new Set(objectIds)) {
+    await deleteUnclaimedObject(ctx, id)
+  }
 }
 
 function leaseExpiry(): Date {
@@ -175,6 +187,26 @@ async function inspectObject(
   return { stored, container: detected.container }
 }
 
+/** The object IDs of a download's HLS video and audio copies, empty when it has none. */
+function hlsCopyObjectIds(audio: DownloadedAudio): string[] {
+  return [
+    audio.hlsVideoObjectId,
+    ...audio.tracks.map((track) => track.objectId ?? null),
+  ].filter((id) => id !== null)
+}
+
+/** A stored HLS copy, which must be an MP4 like the ones the ingest tool builds. */
+async function inspectHlsCopy(
+  ctx: ModuleContext,
+  objectId: string,
+): Promise<StoredObject> {
+  const { stored, container } = await inspectObject(ctx, objectId)
+  if (container !== 'mp4') {
+    throw new ConnectError('HLS copies must be MP4 files', Code.InvalidArgument)
+  }
+  return stored
+}
+
 /**
  * A finish replaces the title's file only when that file was downloaded, so it has a recorded
  * quality, and the new copy climbs to a higher preset, as an upgrade job's copy always does.
@@ -203,6 +235,7 @@ async function finishJob(
   lease: DownloadJobLease,
   objectId: string,
   quality: MediaFileQuality,
+  audio: DownloadedAudio,
 ): Promise<{ mediaFileId: string; duplicate: boolean }> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
@@ -212,6 +245,9 @@ async function finishJob(
     throw staleLeaseError()
   }
   const { stored, container } = await inspectObject(ctx, objectId)
+  const hlsCopies = await Promise.all(
+    hlsCopyObjectIds(audio).map((id) => inspectHlsCopy(ctx, id)),
+  )
   const fetched = await fetchCatalogTarget(
     resolveTmdb(ctx),
     downloadJobTarget(job),
@@ -249,19 +285,23 @@ async function finishJob(
       return { mediaFileId: current.id, duplicate: true }
     }
 
-    await claimServerObject(tx, {
-      app: 'cinema',
-      objectId,
-      bytes: stored.sizeBytes,
-    })
+    for (const claimed of [stored, ...hlsCopies]) {
+      await claimServerObject(tx, {
+        app: 'cinema',
+        objectId: claimed.id,
+        bytes: claimed.sizeBytes,
+      })
+    }
     const file = await createMediaFile(tx, {
       objectId,
+      hlsVideoObjectId: audio.hlsVideoObjectId,
       filename: stored.filename,
       container,
       quality,
       // An upgrade keeps the title's place in Recently added.
       addedAt: current?.addedAt,
     })
+    await createAudioTracks(tx, file.id, audio.tracks)
     const linked = await linkMediaFileToTarget(tx, {
       mediaFileId: file.id,
       target,
@@ -503,6 +543,14 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
         const objectId = parseInput(objectIdSchema, req.objectId)
+        // Every upload the request names, so a refused finish can remove them all.
+        const uploaded = [
+          objectId,
+          req.hlsVideoObjectId,
+          ...req.audioTracks.map((track) => track.objectId),
+        ]
+          .map((id) => id.trim())
+          .filter((id) => objectIdSchema.safeParse(id).success)
 
         // A retry after a lost reply gets the same answer.
         const done = await getDownloadJobById(ctx.db, lease.jobId)
@@ -516,15 +564,16 @@ export const module: ApiModule = {
 
         try {
           const quality = storedQualityFromWire(req.quality)
-          const outcome = await finishJob(ctx, lease, objectId, quality)
+          const audio = downloadedAudioFromWire(req)
+          const outcome = await finishJob(ctx, lease, objectId, quality, audio)
           if (outcome.duplicate) {
-            await deleteUnclaimedObject(ctx, objectId)
+            await deleteUnclaimedObjects(ctx, uploaded)
           }
           return { mediaFileId: outcome.mediaFileId }
         } catch (err) {
-          // The downloader drops a job it could not finish, so remove its upload rather than
-          // leave an object no one will claim.
-          await deleteUnclaimedObject(ctx, objectId).catch(() => {})
+          // The downloader drops a job it could not finish, so remove its uploads rather than
+          // leave objects no one will claim.
+          await deleteUnclaimedObjects(ctx, uploaded).catch(() => {})
           throw err
         }
       },
