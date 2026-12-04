@@ -1,6 +1,14 @@
-import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  RequestMode,
+  RequestStatus,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
+import {
+  RequestProgress,
+  type JobProgress,
+} from '#/components/sources/request-progress'
+import type { RelayMode } from '#/components/sources/use-request-status'
 import {
   CheckIcon,
   ClockIcon,
@@ -8,6 +16,7 @@ import {
   PlayIcon,
   PlusIcon,
   RotateCcwIcon,
+  SparklesIcon,
 } from 'lucide-react'
 
 const SIZE_CLASS = {
@@ -19,56 +28,89 @@ interface RequestControlProps {
   status: RequestStatus | undefined
   // Requests the title to watch once it is in the library.
   onRequest: () => void
-  // Requests the title to watch right away. Left out for a season, which only waits.
-  onPlayNow?: () => void
+  // Requests the title to watch through the watch page in Play now or Wait for quality. Left out
+  // for a season, which only waits.
+  onWatch?: (mode: RelayMode) => void
+  // What is running for the title, shown while it is on its way.
+  progress?: JobProgress
   // What the buttons act on for screen readers, such as "episode 3".
   label?: string
   disabled?: boolean
   size?: keyof typeof SIZE_CLASS
 }
 
-function PlayNowButton({
-  onPlayNow,
+const RELAY_MODES: RelayMode[] = [
+  RequestMode.ASAP,
+  RequestMode.WAIT_FOR_QUALITY,
+]
+
+function WatchButton({
+  mode,
+  onWatch,
   label,
   disabled,
+  primary,
   sizeClass,
 }: {
-  onPlayNow: () => void
+  mode: RelayMode
+  onWatch: (mode: RelayMode) => void
   label?: string
   disabled: boolean
+  primary: boolean
   sizeClass: string
 }) {
+  const playNow = mode === RequestMode.ASAP
+  const ariaLabel = playNow
+    ? `Play ${label} now`
+    : `Wait for quality for ${label}`
   return (
     <Button
+      variant={primary ? 'default' : 'secondary'}
       disabled={disabled}
-      aria-label={label ? `Play ${label} now` : undefined}
-      onClick={onPlayNow}
+      aria-label={label ? ariaLabel : undefined}
+      onClick={() => onWatch(mode)}
       className={sizeClass}
     >
-      <PlayIcon aria-hidden className="size-4 fill-current" />
-      Play now
+      {playNow ? (
+        <PlayIcon aria-hidden className="size-4 fill-current" />
+      ) : (
+        <SparklesIcon aria-hidden className="size-4" />
+      )}
+      {playNow ? 'Play now' : 'Wait for quality'}
     </Button>
   )
 }
 
-// Play now and When ready buttons, which turn into the request's status once pressed.
+// Play now, Wait for quality, and When ready buttons, which turn into the request's status once
+// pressed.
 export function RequestControl({
   status,
   onRequest,
-  onPlayNow,
+  onWatch,
+  progress,
   label,
   disabled = false,
   size = 'lg',
 }: RequestControlProps) {
   const sizeClass = SIZE_CLASS[size]
-  // Waits for the status, so a title already on its way is never requested twice by mistake.
-  const playNow = onPlayNow ? (
-    <PlayNowButton
-      onPlayNow={onPlayNow}
-      label={label}
-      disabled={disabled || status === undefined}
-      sizeClass={sizeClass}
-    />
+  // The first relay mode a title's job gets keeps it, so only that one is left to join.
+  const joinMode = RELAY_MODES.find((mode) => mode === progress?.mode)
+  const modes = joinMode === undefined ? RELAY_MODES : [joinMode]
+  const watchButtons = onWatch ? (
+    <>
+      {modes.map((mode, index) => (
+        <WatchButton
+          key={mode}
+          mode={mode}
+          onWatch={onWatch}
+          label={label}
+          // Waits for the status, so a title already on its way is never requested twice by mistake.
+          disabled={disabled || status === undefined}
+          primary={index === 0}
+          sizeClass={sizeClass}
+        />
+      ))}
+    </>
   ) : null
 
   switch (status) {
@@ -77,8 +119,8 @@ export function RequestControl({
       const preparing = status === RequestStatus.PREPARING
       return (
         <span className="inline-flex flex-wrap items-center gap-3">
-          {/* A Play now request joins the running download, so it stays on offer. */}
-          {playNow}
+          {/* A relay request joins the running download, so it stays on offer. */}
+          {watchButtons}
           <Button
             variant="secondary"
             disabled
@@ -95,6 +137,7 @@ export function RequestControl({
             )}
             {preparing ? 'Preparing' : 'Requested'}
           </Button>
+          {progress ? <RequestProgress progress={progress} /> : null}
         </span>
       )
     }
@@ -117,7 +160,7 @@ export function RequestControl({
           <span className="text-sm font-medium text-muted-foreground">
             Unavailable
           </span>
-          {playNow}
+          {watchButtons}
           <Button
             variant="secondary"
             disabled={disabled}
@@ -136,9 +179,9 @@ export function RequestControl({
           data-request-status="not-requested"
           className="inline-flex flex-wrap items-center gap-3"
         >
-          {playNow}
+          {watchButtons}
           <Button
-            variant={playNow ? 'secondary' : 'default'}
+            variant={watchButtons ? 'secondary' : 'default'}
             disabled={disabled || status === undefined}
             aria-label={label ? `Request ${label} when ready` : undefined}
             onClick={onRequest}

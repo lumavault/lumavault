@@ -9,6 +9,7 @@ import {
   RequestTargetSchema,
   SourceTargetSchema,
   type SourceTarget,
+  type TitleRequestStatus,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import {
   createConnectQueryKey,
@@ -18,6 +19,7 @@ import {
 } from '@lumavault/ui/rpc'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
 import { useRefreshCatalogResults } from '#/components/sources/discover'
+import type { JobProgress } from '#/components/sources/request-progress'
 import { toast } from 'sonner'
 
 export function movieTarget(tmdbMovieId: number): SourceTarget {
@@ -61,6 +63,8 @@ function isActive(status: RequestStatus): boolean {
 export interface RequestStatuses {
   // Undefined while the first answer loads or after it failed.
   statusOf: (target: SourceTarget) => RequestStatus | undefined
+  // The mode, step, and percent of the title's job, undefined when none is known.
+  progressOf: (target: SourceTarget) => JobProgress | undefined
   anyReady: boolean
 }
 
@@ -77,21 +81,24 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
           : false,
     },
   )
-  const byKey = new Map(
-    (query.data?.titles ?? []).map((title) => [
-      targetKey(title.target),
-      title.status,
-    ]),
+  const byKey = new Map<string, TitleRequestStatus>(
+    (query.data?.titles ?? []).map((title) => [targetKey(title.target), title]),
   )
   return {
     // The server leaves out titles a viewer did not request, such as the episode it queues next.
     statusOf: (target) =>
       query.data
-        ? (byKey.get(targetKey(target)) ?? RequestStatus.NOT_REQUESTED)
+        ? (byKey.get(targetKey(target))?.status ?? RequestStatus.NOT_REQUESTED)
         : undefined,
-    anyReady: [...byKey.values()].includes(RequestStatus.READY),
+    progressOf: (target) => byKey.get(targetKey(target)),
+    anyReady: [...byKey.values()].some(
+      (title) => title.status === RequestStatus.READY,
+    ),
   }
 }
+
+// The modes watched through the Play now watch page.
+export type RelayMode = RequestMode.ASAP | RequestMode.WAIT_FOR_QUALITY
 
 type RequestTargetInit = NonNullable<
   MessageInitShape<typeof RequestTargetSchema>['target']
@@ -127,12 +134,13 @@ export function useRequestTitle() {
   return {
     request: (target: RequestTargetInit) =>
       mutation.mutate({ target: { target }, mode: RequestMode.WHEN_READY }),
-    // Asks for Play now, then runs onRequested, such as opening the watch page.
-    playNow: (target: RequestTargetInit, onRequested: () => void) =>
-      mutation.mutate(
-        { target: { target }, mode: RequestMode.ASAP },
-        { onSuccess: onRequested },
-      ),
+    // Asks for Play now or Wait for quality, then runs onRequested, such as opening the watch page.
+    watch: (
+      target: RequestTargetInit,
+      mode: RelayMode,
+      onRequested: () => void,
+    ) =>
+      mutation.mutate({ target: { target }, mode }, { onSuccess: onRequested }),
     isPending: mutation.isPending,
   }
 }

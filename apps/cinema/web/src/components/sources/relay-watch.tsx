@@ -30,6 +30,10 @@ import {
 import { toRefreshedPlayback } from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import { useCachedCatalogResult } from '#/components/sources/discover'
+import {
+  RequestProgress,
+  type JobProgress,
+} from '#/components/sources/request-progress'
 import { episodeCode } from '#/lib/format'
 
 function toPlayerSource(
@@ -64,7 +68,13 @@ function useNowPlaying(target: SourceTarget): NowPlaying | undefined {
     : { title: result.title }
 }
 
-function PreparingScreen({ still }: { still: boolean }) {
+function PreparingScreen({
+  still,
+  progress,
+}: {
+  still: boolean
+  progress?: JobProgress
+}) {
   return (
     <main className="relative flex min-h-svh flex-col items-center justify-center gap-4 bg-black">
       <PlayerBackButton className="absolute top-4 left-4" />
@@ -72,11 +82,14 @@ function PreparingScreen({ still }: { still: boolean }) {
       <p role="status" className="text-base text-white/90">
         {still ? 'Still preparing' : 'Preparing'}
       </p>
+      {progress ? (
+        <RequestProgress progress={progress} className="text-white/70" />
+      ) : null}
     </main>
   )
 }
 
-// Waits until a Play now title can be watched, then plays it, saving progress to its library
+// Waits until a Play now or Wait for quality title can be watched, then plays it, saving progress to its library
 // title. Once the download is stored, it moves to the library copy at the same position.
 export function RelayWatch({ target }: { target: SourceTarget }) {
   const transport = useTransport()
@@ -133,6 +146,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     return (
       <PreparingScreen
         still={playback.data.state === RelayPlaybackState.STILL_PREPARING}
+        progress={playback.data}
       />
     )
   }

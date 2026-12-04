@@ -6,8 +6,8 @@ import {
   type RequestStatuses,
 } from '#/components/sources/use-request-status'
 
-// Play now and When ready buttons and status for one episode, with statuses loaded once for the
-// whole season.
+// Play now, Wait for quality, and When ready buttons and status for one episode, with statuses
+// loaded once for the whole season.
 export function EpisodeRequest({
   tmdbSeriesId,
   seasonNumber,
@@ -19,8 +19,9 @@ export function EpisodeRequest({
   episodeNumber: number
   statuses: RequestStatuses
 }) {
-  const { request, playNow, isPending } = useRequestTitle()
+  const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
+  const sourceTarget = episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber)
   const target = {
     case: 'episode' as const,
     value: { tmdbSeriesId, seasonNumber, episodeNumber },
@@ -29,15 +30,15 @@ export function EpisodeRequest({
   return (
     <RequestControl
       size="sm"
-      status={statuses.statusOf(
-        episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber),
-      )}
+      status={statuses.statusOf(sourceTarget)}
+      progress={statuses.progressOf(sourceTarget)}
       disabled={isPending}
       label={`episode ${episodeNumber}`}
       onRequest={() => request(target)}
-      onPlayNow={() =>
-        playNow(
+      onWatch={(mode) =>
+        watch(
           target,
+          mode,
           () =>
             void navigate({
               to: '/discover/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
