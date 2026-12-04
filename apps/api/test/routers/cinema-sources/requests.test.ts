@@ -27,7 +27,7 @@ import {
 import { updateLeasedDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
-import { setCinemaLibraryCapBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
+import { setSharedLibraryCapBytes } from '#/data/iam/shared-library-cap/update-shared-library-cap.js'
 import type { DbOrTx } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
 import {
@@ -42,7 +42,7 @@ import {
   cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
-import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
+import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
 import {
   createTmdbClient,
@@ -472,7 +472,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
-  await ctx.db.delete(iamInstanceSettings)
+  await ctx.db.delete(iamSharedLibraryCaps)
 })
 
 describe('RequestTitle', () => {
@@ -752,7 +752,7 @@ describe('RequestTitle', () => {
   it('refuses a request while the library is at its cap and accepts it under the cap', async () => {
     // One stored 1024-byte file fills a 1024-byte cap exactly.
     await addEpisodeToLibrary(2, 2)
-    await setCinemaLibraryCapBytes(ctx.db, 1024n)
+    await setSharedLibraryCapBytes(ctx.db, 'cinema', 1024n)
     expect(await codeOf(request(alice, movieTarget))).toBe(
       Code.ResourceExhausted,
     )
@@ -761,7 +761,7 @@ describe('RequestTitle', () => {
     )
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
 
-    await setCinemaLibraryCapBytes(ctx.db, 1025n)
+    await setSharedLibraryCapBytes(ctx.db, 'cinema', 1025n)
     expect(await codeOf(request(alice, movieTarget))).toBe('ok')
     expect(await codeOf(request(alice, episodeTarget(1, 1)))).toBe('ok')
     expect(await requestOrigins()).toEqual({
@@ -955,9 +955,7 @@ describe('GetRequestStatuses', () => {
     expect(await movieModeFor(alice)).toBe(RequestMode.ASAP)
     expect(await movieModeFor(bob)).toBe(RequestMode.ASAP)
 
-    await ctx.db
-      .update(cinemaDownloadJobs)
-      .set({ status: 'unavailable' })
+    await ctx.db.update(cinemaDownloadJobs).set({ status: 'unavailable' })
     expect(await movieModeFor(alice)).toBe(RequestMode.UNSPECIFIED)
   })
 
@@ -1187,6 +1185,21 @@ describe('ListMyRequests', () => {
     const mine = await myRequests(alice)
     expect(mine.map((r) => [r.displayTitle, r.step])).toEqual([
       ['Breaking Bad S01E01', ViewerStep.UNAVAILABLE],
+    ])
+  })
+
+  it('gives the library movie or series ID once the title has one', async () => {
+    await request(alice, movieTarget)
+    await request(alice, episodeTarget(1, 1))
+    expect((await myRequests(alice)).map((r) => r.libraryId)).toEqual(['', ''])
+
+    await addMovieToLibrary()
+    await addEpisodeToLibrary(1, 1)
+    const [movie] = await ctx.db.select().from(cinemaMovies)
+    const [series] = await ctx.db.select().from(cinemaSeries)
+    expect((await myRequests(alice)).map((r) => r.libraryId)).toEqual([
+      series!.id,
+      movie!.id,
     ])
   })
 

@@ -1,4 +1,8 @@
-import { create, fromJsonString } from '@bufbuild/protobuf'
+import {
+  create,
+  fromJsonString,
+  type MessageInitShape,
+} from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
@@ -11,10 +15,13 @@ import {
   type ReportProgressRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CancelMyRequestResponseSchema,
   CheckRequestableResponseSchema,
   GetRelayPlaybackResponseSchema,
   GetRequestStatusesResponseSchema,
   ListCatalogSeasonsResponseSchema,
+  ListMyRequestsResponseSchema,
+  MyRequestSchema,
   RelayPlaybackState,
   RelayStreamFormat,
   ReportPlayNowPlaybackRequestSchema,
@@ -22,6 +29,7 @@ import {
   RequestStatus,
   RequestTitleResponseSchema,
   ViewerStep,
+  type CancelMyRequestRequest,
   type GetRelayPlaybackRequest,
   type ReportPlayNowPlaybackRequest,
   type RequestTitleRequest,
@@ -80,7 +88,8 @@ function keyOf(target: SourceTarget | undefined): string {
 }
 
 type RelayAnswer =
-  | { state: 'none' | 'preparing' | 'still' }
+  | { state: 'none' }
+  | { state: 'preparing' | 'still'; step?: ViewerStep; percent?: number }
   | { state: 'ready'; url: string; expiresInMs?: number }
 
 // A fake server whose Play now answers the test moves forward by hand.
@@ -89,12 +98,14 @@ function renderPlayNow(
   answer: RelayAnswer = { state: 'preparing' },
 ) {
   const statuses = new Map<string, RequestStatus>()
-  // The running job's mode, step, and percent for each title, shared by both replies.
+  // The running job's mode, step, and percent for each title on the title page.
   const jobs = new Map<string, JobProgress>()
   const requests: RequestTitleRequest[] = []
   const relayCalls: GetRelayPlaybackRequest[] = []
   const reports: ReportProgressRequest[] = []
+  const cancels: CancelMyRequestRequest[] = []
   const relay = { answer }
+  const mine = { requests: [] as MessageInitShape<typeof MyRequestSchema>[] }
   // The library file once the download is stored, empty before.
   const library = { fileId: '' }
 
@@ -165,19 +176,23 @@ function renderPlayNow(
       getRelayPlayback: (req) => {
         relayCalls.push(req)
         const answer = relay.answer
-        const progress = jobs.get(keyOf(req.target))
+        const mode = jobs.get(keyOf(req.target))?.mode
         switch (answer.state) {
           case 'none':
             throw new ConnectError('no play now job', Code.NotFound)
           case 'preparing':
             return create(GetRelayPlaybackResponseSchema, {
               state: RelayPlaybackState.PREPARING,
-              ...progress,
+              mode,
+              step: answer.step,
+              percent: answer.percent,
             })
           case 'still':
             return create(GetRelayPlaybackResponseSchema, {
               state: RelayPlaybackState.STILL_PREPARING,
               libraryTarget: { target: { case: 'movieId', value: 'm-9' } },
+              step: answer.step,
+              percent: answer.percent,
             })
           case 'ready':
             return create(GetRelayPlaybackResponseSchema, {
@@ -193,6 +208,15 @@ function renderPlayNow(
             })
         }
       },
+      listMyRequests: () =>
+        create(ListMyRequestsResponseSchema, { requests: mine.requests }),
+      cancelMyRequest: (req) => {
+        cancels.push(req)
+        mine.requests = mine.requests.filter(
+          (request) => request.id !== req.requestId,
+        )
+        return create(CancelMyRequestResponseSchema)
+      },
     },
   })
   return {
@@ -203,6 +227,8 @@ function renderPlayNow(
     relayCalls,
     reports,
     relay,
+    mine,
+    cancels,
     library,
   }
 }
@@ -323,11 +349,137 @@ describe('Play now', () => {
     expect(reports[0]!.positionMs).toBe(12_000n)
   })
 
-  it('shows Still preparing while the title is held up', async () => {
-    renderPlayNow('/discover/watch/movie/693134', { state: 'still' })
+  it.each([
+    [ViewerStep.UNSPECIFIED, 'Preparing'],
+    [ViewerStep.FINDING_A_COPY, 'Finding a copy'],
+    [ViewerStep.WAITING_IN_LINE, 'Waiting in line'],
+    [ViewerStep.CONNECTING, 'Connecting'],
+    [ViewerStep.TRYING_ANOTHER_COPY, 'Trying another copy'],
+    [ViewerStep.GETTING_READY_TO_PLAY, 'Getting ready to play'],
+    [ViewerStep.FINISHING_UP, 'Finishing up'],
+  ])('shows step %i as %s with no progress bar', async (step, label) => {
+    renderPlayNow('/discover/watch/movie/693134', { state: 'preparing', step })
 
-    expect(await screen.findByText('Still preparing')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(label),
+    )
+    expect(screen.queryByRole('progressbar')).toBeNull()
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
+  })
+
+  it('shows the download percent and a progress bar, then the next copy', async () => {
+    const { relay } = renderPlayNow('/discover/watch/movie/693134', {
+      state: 'preparing',
+      step: ViewerStep.DOWNLOADING,
+      percent: 42,
+    })
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Downloading 42%'),
+    )
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    )
+
+    relay.answer = { state: 'preparing', step: ViewerStep.TRYING_ANOTHER_COPY }
+    await waitForRefresh()
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Trying another copy',
+      ),
+    )
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('shows Downloading without a bar while the size is unknown', async () => {
+    renderPlayNow('/discover/watch/movie/693134', {
+      state: 'preparing',
+      step: ViewerStep.DOWNLOADING,
+    })
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(/^Downloading$/),
+    )
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('shows the step while a title that started playing is held up', async () => {
+    renderPlayNow('/discover/watch/movie/693134', {
+      state: 'still',
+      step: ViewerStep.DOWNLOADING,
+      percent: 7,
+    })
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Downloading 7%'),
+    )
+    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
+  })
+
+  it('cancels the viewer request after they confirm, then leaves', async () => {
+    const { mine, cancels, history } = renderPlayNow(
+      '/discover/watch/movie/693134',
+      { state: 'preparing', step: ViewerStep.CONNECTING },
+    )
+    mine.requests = [
+      {
+        id: 'r-done',
+        target: { target: { case: 'tmdbMovieId', value: MOVIE.tmdbId } },
+        step: ViewerStep.UNAVAILABLE,
+      },
+      {
+        id: 'r-other',
+        target: { target: { case: 'tmdbMovieId', value: 1 } },
+        step: ViewerStep.CONNECTING,
+      },
+      {
+        id: 'r-1',
+        target: { target: { case: 'tmdbMovieId', value: MOVIE.tmdbId } },
+        step: ViewerStep.CONNECTING,
+      },
+    ]
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Cancel this request?')
+    expect(cancels).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel request' }))
+    await waitFor(() => expect(history.location.pathname).toBe('/'))
+    expect(cancels).toEqual([expect.objectContaining({ requestId: 'r-1' })])
+  })
+
+  it('keeps waiting when the viewer backs out of Cancel', async () => {
+    const { mine, cancels, history } = renderPlayNow(
+      '/discover/watch/movie/693134',
+    )
+    mine.requests = [
+      {
+        id: 'r-1',
+        target: { target: { case: 'tmdbMovieId', value: MOVIE.tmdbId } },
+        step: ViewerStep.WAITING_IN_LINE,
+      },
+    ]
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep waiting' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(cancels).toHaveLength(0)
+    expect(history.location.pathname).toBe('/discover/watch/movie/693134')
+  })
+
+  it('offers no Cancel for a title only someone else asked for', async () => {
+    const { relayCalls } = renderPlayNow('/discover/watch/movie/693134', {
+      state: 'preparing',
+      step: ViewerStep.CONNECTING,
+    })
+
+    await waitFor(() => expect(relayCalls.length).toBeGreaterThan(0))
+    await waitForRefresh()
+    expect(screen.getByRole('status')).toHaveTextContent('Connecting')
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
   })
 
   it('gets a fresh link and carries on when the link stops working', async () => {
@@ -468,8 +620,8 @@ describe('Play now', () => {
 })
 
 describe('Wait for quality', () => {
-  it('requests a movie, shows Preparing with the step and percent, then plays it', async () => {
-    const { requests, jobs, relay, history } = renderPlayNow('/discover?q=dune')
+  it('requests a movie, shows Preparing with its mode and step, then plays it', async () => {
+    const { requests, relay, history } = renderPlayNow('/discover?q=dune')
     await openTitle('Dune: Part Two')
 
     const button = await screen.findByRole('button', {
@@ -483,21 +635,22 @@ describe('Wait for quality', () => {
     )
     expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     expect(await screen.findByRole('status')).toHaveTextContent('Preparing')
-    expect(await screen.findByTestId('request-progress')).toHaveTextContent(
-      'Wait for quality · Waiting in line',
+    expect(await screen.findByTestId('relay-mode')).toHaveTextContent(
+      'Wait for quality',
     )
 
     // The page asks again on its own and shows how far the download is.
-    jobs.set(`movie:${MOVIE.tmdbId}`, {
-      mode: RequestMode.WAIT_FOR_QUALITY,
+    relay.answer = {
+      state: 'preparing',
       step: ViewerStep.DOWNLOADING,
       percent: 42,
-    })
+    }
     await waitForRefresh()
     await waitFor(() =>
-      expect(screen.getByTestId('request-progress')).toHaveTextContent(
-        'Wait for quality · Downloading 42%',
-      ),
+      expect(screen.getByRole('status')).toHaveTextContent('Downloading 42%'),
+    )
+    expect(screen.getByTestId('relay-mode')).toHaveTextContent(
+      'Wait for quality',
     )
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
 
@@ -505,7 +658,6 @@ describe('Wait for quality', () => {
     await waitForRefresh()
     const video = await findVideo()
     expect(video).toHaveAttribute('src', RELAY_URL)
-    expect(screen.queryByTestId('request-progress')).toBeNull()
   })
 
   it('offers only the running mode once a title is on its way, and updates its progress', async () => {
@@ -551,10 +703,7 @@ describe('Wait for quality', () => {
     const { statuses, jobs } = renderPlayNow('/discover?q=dune')
     const key = `movie:${MOVIE.tmdbId}`
     statuses.set(key, RequestStatus.REQUESTED)
-    jobs.set(key, {
-      mode: RequestMode.ASAP,
-      step: ViewerStep.CONNECTING,
-    })
+    jobs.set(key, { mode: RequestMode.ASAP, step: ViewerStep.CONNECTING })
     await openTitle('Dune: Part Two')
 
     expect(

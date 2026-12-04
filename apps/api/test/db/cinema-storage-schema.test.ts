@@ -164,7 +164,7 @@ describe('migrations', () => {
         .insert(iamInstanceSettings)
         .values({})
         .returning()
-      expect(settings?.cinemaLibraryCapBytes).toBeNull()
+      expect(settings?.storageLimitBytes).toBeNull()
     } finally {
       await fresh.drop()
     }

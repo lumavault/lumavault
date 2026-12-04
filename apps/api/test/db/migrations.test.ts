@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -365,6 +365,113 @@ describe('per-schema migrations', () => {
     } finally {
       await rm(migrationsDir, { recursive: true, force: true })
       await fresh.drop()
+    }
+  }, 30_000)
+})
+
+// Migrates a fresh database up to the iam migration before the instance storage limit, so
+// tests can seed data in the old shape before the real migrations run.
+async function migrateBeforeInstanceStorageLimit(
+  database: TestDatabase,
+): Promise<void> {
+  const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
+  try {
+    await cp(MIGRATIONS_DIR, migrationsDir, { recursive: true })
+    const journalPath = join(migrationsDir, 'iam', 'meta', '_journal.json')
+    const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
+      entries: Array<{ tag: string }>
+    }
+    const cut = journal.entries.findIndex(
+      (e) => e.tag === '0003_instance_storage_limit',
+    )
+    expect(cut).toBeGreaterThan(0)
+    journal.entries = journal.entries.slice(0, cut)
+    await writeFile(journalPath, JSON.stringify(journal))
+    await migrateAll(database.pool, { migrationsDir })
+  } finally {
+    await rm(migrationsDir, { recursive: true, force: true })
+  }
+}
+
+describe('instance storage limit migration', () => {
+  it('moves the Cinema cap to shared library caps and raises caps below what they hold', async () => {
+    const legacy = await createTestDatabase()
+    try {
+      await migrateBeforeInstanceStorageLimit(legacy)
+      await legacy.db.insert(authSchemaTables.user).values({
+        id: 'u1',
+        name: 'Ada',
+        email: 'ada@example.com',
+      })
+      for (const id of ['full', 'roomy']) {
+        await legacy.db.insert(authSchemaTables.organization).values({
+          id,
+          name: id,
+          slug: id,
+          createdAt: new Date(),
+        })
+      }
+      await legacy.db.insert(iamSchemaTables.iamHouseholds).values([
+        {
+          householdId: 'full',
+          storageCapBytes: 100n,
+          usedBytes: 90n,
+          reservedBytes: 30n,
+        },
+        { householdId: 'roomy', storageCapBytes: 500n, usedBytes: 10n },
+      ])
+      await legacy.db.execute(
+        sql`insert into iam.instance_settings (id, cinema_library_cap_bytes) values (1, 500)`,
+      )
+      await legacy.db.insert(iamSchemaTables.iamObjectClaims).values([
+        { objectId: 'a', app: 'cinema', bytes: 600n },
+        { objectId: 'b', app: 'cinema', bytes: 900n, releasedAt: new Date() },
+      ])
+      await legacy.db.insert(iamSchemaTables.iamUploadReservations).values({
+        userId: 'u1',
+        app: 'cinema',
+        bytes: 50n,
+        expiresAt: new Date(Date.now() + 60_000),
+      })
+
+      await migrateAll(legacy.pool)
+
+      const caps = await legacy.db
+        .select()
+        .from(iamSchemaTables.iamSharedLibraryCaps)
+      expect(caps.map((c) => [c.app, c.capBytes])).toEqual([['cinema', 650n]])
+      const households = await legacy.db
+        .select()
+        .from(iamSchemaTables.iamHouseholds)
+        .orderBy(iamSchemaTables.iamHouseholds.householdId)
+      expect(households.map((h) => [h.householdId, h.storageCapBytes])).toEqual(
+        [
+          ['full', 120n],
+          ['roomy', 500n],
+        ],
+      )
+      const [settings] = await legacy.db
+        .select()
+        .from(iamSchemaTables.iamInstanceSettings)
+      expect(settings?.storageLimitBytes).toBeNull()
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+
+  it('leaves Cinema with no cap when it had none', async () => {
+    const legacy = await createTestDatabase()
+    try {
+      await migrateBeforeInstanceStorageLimit(legacy)
+      await legacy.db.execute(
+        sql`insert into iam.instance_settings (id) values (1)`,
+      )
+      await migrateAll(legacy.pool)
+      expect(
+        await legacy.db.select().from(iamSchemaTables.iamSharedLibraryCaps),
+      ).toEqual([])
+    } finally {
+      await legacy.drop()
     }
   }, 30_000)
 })

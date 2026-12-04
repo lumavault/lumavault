@@ -2,7 +2,8 @@
 // claimServerObject, releaseObject, deleteUnclaimedObject, the read ticket signers, and the
 // Cinema library storage functions, and never touch ledger tables, so the ledger can move to
 // its own service later. IamService also uses reserveUpload, cancelReservation, and
-// expireReservations.
+// expireReservations. The instance limit RPCs use getPoolUsedBytes and
+// getInstanceLimitCeilingBytes.
 export { finishUpload } from './finish.js'
 export { signObjectReadTicket, signThumbnailReadTicket } from './read-ticket.js'
 export {
@@ -10,6 +11,7 @@ export {
   deleteUnclaimedObject,
   releaseObject,
 } from './release.js'
+export { getInstanceLimitCeilingBytes, getPoolUsedBytes } from './pool.js'
 export { reserveUpload } from './reserve.js'
 export {
   getCinemaLibraryStorage,

@@ -227,6 +227,13 @@ const (
 	RelayHLSInitName      = "init.mp4"
 	RelayHLSSegmentPrefix = "seg-"
 	RelayHLSSegmentExt    = ".m4s"
+	// index.m3u8 is the master playlist; it names the video playlist and the subtitle tracks.
+	RelayHLSVideoPlaylistName = "video.m3u8"
+	// Subtitle track n is served at subs-<n>.m3u8, and its fragment i at subs-<n>-<i>.vtt.
+	RelayHLSSubtitlePrefix     = "subs-"
+	RelayHLSPlaylistExt        = ".m3u8"
+	RelayHLSSubtitleSegmentExt = ".vtt"
+	RelayHLSSubtitleGroupID    = "subs"
 	// CORS header so hls.js on the Cinema origin can fetch playlists and segments from relay.
 	RelayCORSAllowOrigin = "*"
 )
@@ -248,6 +255,12 @@ const (
 	RelayHLSPlaylistContentType = "application/vnd.apple.mpegurl"
 	RelayHLSInitContentType     = "video/mp4"
 	RelayHLSSegmentContentType  = "video/iso.segment"
+	RelayHLSSubtitleContentType = "text/vtt; charset=utf-8"
+	// Fragment times stay on the source timeline at RelayHLSVideoTimescale, so WebVTT cue
+	// times, also on the source timeline, map to MPEG-TS time 0 at local time 0.
+	RelayHLSTimestampMap = "X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000"
+	// The master playlist must give a bandwidth. Used when the file's duration is unknown.
+	RelayHLSFallbackBandwidth = 8_000_000
 )
 
 // Video codecs the relay can serve without re-encoding video. Matches C.2's

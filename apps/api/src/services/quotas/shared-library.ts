@@ -1,25 +1,24 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
-import {
-  getInstanceSettings,
-  getInstanceSettingsForUpdate,
-} from '#/data/iam/instance-settings/get-instance-settings.js'
-import { setCinemaLibraryCapBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
+import { getInstanceSettingsForUpdate } from '#/data/iam/instance-settings/get-instance-settings.js'
 import { getSharedLibraryStoredBytes } from '#/data/iam/object-claim/get-object-claim.js'
+import { getSharedLibraryCapBytes } from '#/data/iam/shared-library-cap/get-shared-library-cap.js'
+import { setSharedLibraryCapBytes } from '#/data/iam/shared-library-cap/update-shared-library-cap.js'
 import { getSharedLibraryReservedBytes } from '#/data/iam/upload-reservation/get-upload-reservation.js'
 import type { DbOrTx } from '#/db/index.js'
+import type { IamApp } from '#/iam/constants.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import type { LibraryStorage } from './types.js'
 
-type Deps = Pick<ModuleContext, 'db' | 'apps'>
+export type Deps = Pick<ModuleContext, 'db' | 'apps'>
 
 /** The shared Cinema library's cap and usage. Usage is the sum of the three in-use parts. */
 export async function getCinemaLibraryStorage(
   ctx: Deps,
 ): Promise<LibraryStorage> {
-  const settings = await getInstanceSettings(ctx.db)
-  return measure(ctx, ctx.db, settings?.cinemaLibraryCapBytes ?? null)
+  const capBytes = await getSharedLibraryCapBytes(ctx.db, 'cinema')
+  return measureSharedLibrary(ctx, ctx.db, 'cinema', capBytes)
 }
 
 /** Sets or, with null, clears the shared Cinema library cap, and returns the new storage. */
@@ -27,8 +26,8 @@ export async function setCinemaLibraryCap(
   ctx: Deps,
   capBytes: bigint | null,
 ): Promise<LibraryStorage> {
-  await setCinemaLibraryCapBytes(ctx.db, capBytes)
-  return measure(ctx, ctx.db, capBytes)
+  await setSharedLibraryCapBytes(ctx.db, 'cinema', capBytes)
+  return measureSharedLibrary(ctx, ctx.db, 'cinema', capBytes)
 }
 
 /**
@@ -42,12 +41,12 @@ export async function checkCinemaLibraryFits(
   sizeBytes: bigint,
 ): Promise<void> {
   await createInstanceSettingsIfMissing(tx)
-  const settings = await getInstanceSettingsForUpdate(tx)
-  const capBytes = settings?.cinemaLibraryCapBytes ?? null
+  await getInstanceSettingsForUpdate(tx)
+  const capBytes = await getSharedLibraryCapBytes(tx, 'cinema')
   if (capBytes === null) {
     return
   }
-  const storage = await measure(ctx, tx, capBytes)
+  const storage = await measureSharedLibrary(ctx, tx, 'cinema', capBytes)
   if (storage.usedBytes + sizeBytes > capBytes) {
     throw new ConnectError(
       'Cinema library storage is full',
@@ -56,18 +55,17 @@ export async function checkCinemaLibraryFits(
   }
 }
 
-async function measure(
+/** An app's shared library usage against capBytes, which may be null for no cap. */
+export async function measureSharedLibrary(
   ctx: Deps,
   db: DbOrTx,
+  app: IamApp,
   capBytes: bigint | null,
 ): Promise<LibraryStorage> {
   // One query at a time, since db may be a transaction's single client.
-  const storedBytes = await getSharedLibraryStoredBytes(db, 'cinema')
-  const handUploadsInFlightBytes = await getSharedLibraryReservedBytes(
-    db,
-    'cinema',
-  )
-  const downloadsInFlightBytes = await sumInFlight(ctx, db)
+  const storedBytes = await getSharedLibraryStoredBytes(db, app)
+  const handUploadsInFlightBytes = await getSharedLibraryReservedBytes(db, app)
+  const downloadsInFlightBytes = await sumInFlight(ctx, db, app)
   return {
     capBytes,
     storedBytes,
@@ -77,10 +75,14 @@ async function measure(
   }
 }
 
-async function sumInFlight(ctx: Deps, db: DbOrTx): Promise<bigint> {
+async function sumInFlight(
+  ctx: Deps,
+  db: DbOrTx,
+  app: IamApp,
+): Promise<bigint> {
   let total = 0n
   for (const hooks of ctx.apps) {
-    if (hooks.app === 'cinema' && hooks.sharedLibraryInFlightBytes) {
+    if (hooks.app === app && hooks.sharedLibraryInFlightBytes) {
       total += await hooks.sharedLibraryInFlightBytes(db)
     }
   }

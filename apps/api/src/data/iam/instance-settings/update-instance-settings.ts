@@ -10,17 +10,3 @@ export async function markSetupCompleted(db: DbOrTx, at: Date): Promise<void> {
     .set({ setupCompletedAt: at })
     .where(eq(iamInstanceSettings.id, INSTANCE_SETTINGS_ID))
 }
-
-/** Sets the shared Cinema library cap, creating the settings row if missing. Null clears it. */
-export async function setCinemaLibraryCapBytes(
-  db: DbOrTx,
-  capBytes: bigint | null,
-): Promise<void> {
-  await db
-    .insert(iamInstanceSettings)
-    .values({ id: INSTANCE_SETTINGS_ID, cinemaLibraryCapBytes: capBytes })
-    .onConflictDoUpdate({
-      target: iamInstanceSettings.id,
-      set: { cinemaLibraryCapBytes: capBytes },
-    })
-}

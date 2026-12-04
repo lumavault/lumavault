@@ -70,6 +70,9 @@ export function TopBar() {
           <Link to="/discover" className={NAV_LINK_CLASS}>
             Discover
           </Link>
+          <Link to="/requests" className={NAV_LINK_CLASS}>
+            Requests
+          </Link>
         </nav>
         <div className="ml-auto flex items-center gap-2 sm:gap-4">
           <TopBarSearch />

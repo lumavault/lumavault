@@ -203,6 +203,15 @@ describe('LumaVaultClient against a real gateway', () => {
     }
   }, 120_000)
 
+  it('reports disk usage once the first walk finishes', async () => {
+    const disk = await vi.waitFor(() => client.getDiskUsage(), {
+      timeout: 10_000,
+    })
+    expect(disk.totalBytes).toBeGreaterThan(0n)
+    expect(disk.freeBytes).toBeLessThanOrEqual(disk.totalBytes)
+    expect(disk.measuredAt.getTime()).toBeGreaterThan(0)
+  })
+
   it('runs garbage collection with and without the grace period', async () => {
     // A fresh Gateway so chunks left by other tests do not change the count.
     const devGateway = await startGateway({

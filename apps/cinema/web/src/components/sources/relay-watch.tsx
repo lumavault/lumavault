@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { equals } from '@bufbuild/protobuf'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import {
@@ -10,11 +11,23 @@ import {
   CinemaSourcesService,
   RelayPlaybackState,
   RelayStreamFormat,
+  RequestMode,
+  SourceTargetSchema,
+  ViewerStep,
   type GetRelayPlaybackResponse,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { Button } from '@lumavault/ui/components/ui/button'
+import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
+import { Progress } from '@lumavault/ui/components/ui/progress'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
-import { useMutation, useQuery, useTransport } from '@lumavault/ui/rpc'
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useTransport,
+} from '@lumavault/ui/rpc'
 import { detectPlaybackCapabilities } from '#/components/player/capabilities'
 import { usePlayNowReport } from '#/components/player/play-now-report'
 import {
@@ -26,15 +39,14 @@ import type { NowPlaying } from '#/components/player/player-controls'
 import {
   PlayerBackButton,
   PlayerMessage,
+  useLeavePlayer,
 } from '#/components/player/player-message'
 import { toRefreshedPlayback } from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import { useCachedCatalogResult } from '#/components/sources/discover'
-import {
-  RequestProgress,
-  type JobProgress,
-} from '#/components/sources/request-progress'
+import { MODE_TEXT } from '#/components/sources/request-progress'
 import { episodeCode } from '#/lib/format'
+import { toast } from 'sonner'
 
 function toPlayerSource(
   response: GetRelayPlaybackResponse,
@@ -68,23 +80,119 @@ function useNowPlaying(target: SourceTarget): NowPlaying | undefined {
     : { title: result.title }
 }
 
+// The only words a viewer sees for the step a Play now title is at.
+const STEP_LABEL: Record<ViewerStep, string> = {
+  [ViewerStep.UNSPECIFIED]: 'Preparing',
+  [ViewerStep.WAITING_IN_LINE]: 'Waiting in line',
+  [ViewerStep.FINDING_A_COPY]: 'Finding a copy',
+  [ViewerStep.CONNECTING]: 'Connecting',
+  [ViewerStep.DOWNLOADING]: 'Downloading',
+  [ViewerStep.GETTING_READY_TO_PLAY]: 'Getting ready to play',
+  [ViewerStep.FINISHING_UP]: 'Finishing up',
+  [ViewerStep.READY]: 'Ready',
+  [ViewerStep.UNAVAILABLE]: 'Unavailable',
+  [ViewerStep.TRYING_ANOTHER_COPY]: 'Trying another copy',
+}
+
+// The viewer's own active request for this title, which Cancel withdraws. Undefined when
+// someone else asked for it, so there is nothing of theirs to take back.
+function useMyActiveRequestId(target: SourceTarget): string | undefined {
+  const requests = useQuery(CinemaSourcesService.method.listMyRequests, {})
+  return requests.data?.requests.find(
+    (request) =>
+      request.target &&
+      equals(SourceTargetSchema, request.target, target) &&
+      request.step !== ViewerStep.READY &&
+      request.step !== ViewerStep.UNAVAILABLE,
+  )?.id
+}
+
+// Withdraws the viewer's request after they confirm, then leaves the player.
+function CancelRequestButton({ requestId }: { requestId: string }) {
+  const [open, setOpen] = React.useState(false)
+  const leave = useLeavePlayer()
+  const queryClient = useQueryClient()
+  const cancel = useMutation(CinemaSourcesService.method.cancelMyRequest, {
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaSourcesService.method.listMyRequests,
+            cardinality: 'finite',
+          }),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaSourcesService.method.getRequestStatuses,
+            cardinality: 'finite',
+          }),
+        }),
+      ])
+      setOpen(false)
+      leave()
+    },
+    onError: () => toast.error("Couldn't cancel this request."),
+  })
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        className="text-white/80 hover:bg-white/10 hover:text-white"
+        onClick={() => setOpen(true)}
+      >
+        Cancel
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Cancel this request?"
+        description="You can request it again from Discover."
+        confirmLabel="Cancel request"
+        cancelLabel="Keep waiting"
+        confirmVariant="destructive"
+        isPending={cancel.isPending}
+        onConfirm={() => cancel.mutate({ requestId })}
+      />
+    </>
+  )
+}
+
+interface PreparingScreenProps {
+  step: ViewerStep
+  percent?: number
+  // The mode of the job being prepared, so a viewer who joined it sees what is running.
+  mode?: RequestMode
+  requestId?: string
+}
+
 function PreparingScreen({
-  still,
-  progress,
-}: {
-  still: boolean
-  progress?: JobProgress
-}) {
+  step,
+  percent,
+  mode,
+  requestId,
+}: PreparingScreenProps) {
+  const downloading = step === ViewerStep.DOWNLOADING && percent !== undefined
   return (
     <main className="relative flex min-h-svh flex-col items-center justify-center gap-4 bg-black">
       <PlayerBackButton className="absolute top-4 left-4" />
       <Spinner aria-hidden className="size-10 text-white" />
       <p role="status" className="text-base text-white/90">
-        {still ? 'Still preparing' : 'Preparing'}
+        {downloading ? `${STEP_LABEL[step]} ${percent}%` : STEP_LABEL[step]}
       </p>
-      {progress ? (
-        <RequestProgress progress={progress} className="text-white/70" />
+      {mode ? (
+        <p data-testid="relay-mode" className="text-sm text-white/70">
+          {MODE_TEXT[mode]}
+        </p>
       ) : null}
+      {downloading ? (
+        <Progress
+          value={percent}
+          aria-label="Downloaded"
+          className="w-56 [&_[data-slot=progress-indicator]]:bg-white [&_[data-slot=progress-track]]:bg-white/20"
+        />
+      ) : null}
+      {requestId ? <CancelRequestButton requestId={requestId} /> : null}
     </main>
   )
 }
@@ -102,6 +210,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   const [library, setLibrary] = React.useState<GetPlaybackResponse | null>(null)
   const nowPlaying = useNowPlaying(target)
   const timings = usePlayNowReport(target)
+  const requestId = useMyActiveRequestId(target)
   const playback = useQuery(
     CinemaSourcesService.method.getRelayPlayback,
     { target },
@@ -122,7 +231,9 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   )
 
   if (playback.isPending) {
-    return <PreparingScreen still={false} />
+    return (
+      <PreparingScreen step={ViewerStep.UNSPECIFIED} requestId={requestId} />
+    )
   }
   if (!playback.data) {
     if (ConnectError.from(playback.error).code === Code.NotFound) {
@@ -145,8 +256,10 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   if (!source) {
     return (
       <PreparingScreen
-        still={playback.data.state === RelayPlaybackState.STILL_PREPARING}
-        progress={playback.data}
+        step={playback.data.step}
+        percent={playback.data.percent}
+        mode={playback.data.mode}
+        requestId={requestId}
       />
     )
   }

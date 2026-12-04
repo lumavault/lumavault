@@ -6,7 +6,10 @@ import {
   type Client,
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
-import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  CinemaSourcesService,
+  EvictionFactorKind,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { user } from '#/db/schemas/auth.js'
@@ -17,8 +20,8 @@ import {
 } from '#/db/schemas/cinema/requests.js'
 import { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
 import {
-  iamInstanceSettings,
   iamObjectClaims,
+  iamSharedLibraryCaps,
   iamUploadReservations,
 } from '#/db/schemas/iam.js'
 import type { StorageGateway, StoredObject } from '#/lib/storage-gateway.js'
@@ -103,6 +106,9 @@ class FakeGateway implements StorageGateway {
 
   async runGarbageCollection() {
     return 0
+  }
+  async getDiskUsage(): Promise<never> {
+    throw new Error('not used')
   }
 }
 
@@ -238,7 +244,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
   await ctx.db.delete(iamUploadReservations)
-  await ctx.db.delete(iamInstanceSettings)
+  await ctx.db.delete(iamSharedLibraryCaps)
 })
 
 describe('library usage', () => {
@@ -452,5 +458,43 @@ describe('evictions', () => {
     expect(second.evictions[0]?.displayTitle).toBe('Gone S01E01')
     expect(second.evictions[0]?.target).toBeUndefined()
     expect(second.nextPageToken).toBe('')
+  })
+
+  it('returns the keep score and its factors, and leaves them empty on older rows', async () => {
+    const lastActivityAt = new Date('2026-01-01T00:00:00Z')
+    await ctx.db.insert(cinemaEvictions).values([
+      {
+        displayTitle: 'Scored',
+        sizeBytes: 100n,
+        lastActivityAt,
+        evictedAt: new Date('2026-03-02T00:00:00Z'),
+        keepScore: 0.25,
+        factors: [
+          { kind: 'plays', value: 0.5 },
+          { kind: 'fair_share', value: -0.25 },
+        ],
+      },
+      {
+        displayTitle: 'Unscored',
+        sizeBytes: 100n,
+        lastActivityAt,
+        evictedAt: new Date('2026-03-01T00:00:00Z'),
+      },
+    ])
+
+    const { evictions } = await sourcesClient(
+      superAdmin.headers,
+    ).listEvictions({})
+    expect(evictions[0]).toMatchObject({
+      displayTitle: 'Scored',
+      keepScore: 0.25,
+      factors: [
+        { kind: EvictionFactorKind.PLAYS, value: 0.5 },
+        { kind: EvictionFactorKind.FAIR_SHARE, value: -0.25 },
+      ],
+    })
+    expect(evictions[1]?.displayTitle).toBe('Unscored')
+    expect(evictions[1]?.keepScore).toBeUndefined()
+    expect(evictions[1]?.factors).toEqual([])
   })
 })
