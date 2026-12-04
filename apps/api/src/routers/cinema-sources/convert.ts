@@ -13,11 +13,13 @@ import {
   RequestStatus,
   SourceTransport,
   VideoCodec,
+  ViewerStep,
   type DownloadJobSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
   type EvictionSchema,
   type LibraryStorageSchema,
+  type MyRequestSchema,
   type QualityPresets,
   type QualityPresetsSchema,
   type RequestTarget,
@@ -26,6 +28,7 @@ import {
   type SourceTarget,
   type SourceTargetSchema,
   type StoredQuality,
+  type TitleRequestStatusSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
@@ -39,6 +42,7 @@ import type {
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type { MediaFileQuality } from '#/data/cinema/media-file/types.js'
 import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
+import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type {
   cinemaRelayStreamFormat,
@@ -243,6 +247,98 @@ export function requestStatusToWire(
       return RequestStatus.UNAVAILABLE
     default:
       return RequestStatus.NOT_REQUESTED
+  }
+}
+
+// Viewers never see the downloader's own step names, only these.
+const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
+  connecting: ViewerStep.CONNECTING,
+  downloading: ViewerStep.DOWNLOADING,
+  preparing_playback: ViewerStep.GETTING_READY_TO_PLAY,
+  converting: ViewerStep.FINISHING_UP,
+  saving: ViewerStep.FINISHING_UP,
+}
+
+/**
+ * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
+ * Waiting in line. A downloading job shows the downloader's step, or Trying another copy after a
+ * failed copy until the next one moves bytes.
+ */
+export function viewerStepFor(job: DownloadJobRow): ViewerStep {
+  switch (job.status) {
+    case 'queued':
+      return job.candidates
+        ? ViewerStep.WAITING_IN_LINE
+        : ViewerStep.FINDING_A_COPY
+    case 'downloading': {
+      const step = job.downloaderStep
+      if (job.attempts > 0 && (step === null || step === 'connecting')) {
+        return ViewerStep.TRYING_ANOTHER_COPY
+      }
+      return step === null
+        ? ViewerStep.CONNECTING
+        : DOWNLOAD_STEP_TO_VIEWER[step]
+    }
+    case 'ready':
+      return ViewerStep.READY
+    case 'unavailable':
+    case 'cancelled':
+      return ViewerStep.UNAVAILABLE
+  }
+}
+
+/** Whole percent downloaded, only while the viewer sees Downloading and the total is known. */
+export function viewerPercentFor(job: DownloadJobRow): number | undefined {
+  if (
+    viewerStepFor(job) !== ViewerStep.DOWNLOADING ||
+    job.totalBytes === null ||
+    job.totalBytes <= 0n
+  ) {
+    return undefined
+  }
+  const percent = Number((job.downloadedBytes * 100n) / job.totalBytes)
+  return Math.min(100, Math.max(0, percent))
+}
+
+/**
+ * A title's status as a viewer sees it, from whether it is playable and the newest job the
+ * viewer asked for. The step is left unset when the title counts as not requested.
+ */
+export function titleRequestStatusToWire(
+  target: DownloadTarget,
+  inLibrary: boolean,
+  job: DownloadJobRow | undefined,
+): MessageInitShape<typeof TitleRequestStatusSchema> {
+  const status = requestStatusToWire(inLibrary, job?.status)
+  const requested = job && status !== RequestStatus.NOT_REQUESTED
+  return {
+    target: downloadTargetToWire(target),
+    status,
+    step: requested ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
+    percent: requested ? viewerPercentFor(job) : undefined,
+  }
+}
+
+// Episode display titles end in a season and episode tag, as episodeDisplayTitle writes them.
+const EPISODE_TAG = / S\d{2,}E\d{2,}$/
+
+/** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
+export function myRequestToWire({
+  request,
+  job,
+}: MyRequestItem): MessageInitShape<typeof MyRequestSchema> {
+  return {
+    id: request.id,
+    target: downloadTargetToWire(downloadJobTarget(job)),
+    displayTitle: job.displayTitle,
+    seriesTitle:
+      job.tmdbSeriesId === null
+        ? ''
+        : job.displayTitle.replace(EPISODE_TAG, ''),
+    mode: requestModeToWire(request.mode),
+    step: viewerStepFor(job),
+    percent: viewerPercentFor(job),
+    requestedAt: timestampFromDate(request.createdAt),
   }
 }
 
