@@ -355,6 +355,13 @@ async function statusesOf(
   return res.titles.map((t) => t.status)
 }
 
+async function movieModeFor(user: TestUser): Promise<RequestMode> {
+  const res = await sourcesClient(user.headers).getRequestStatuses({
+    targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+  })
+  return res.titles[0]!.mode
+}
+
 beforeAll(async () => {
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
@@ -891,16 +898,21 @@ describe('RequestTitle with Wait for quality', () => {
   })
 
   it('makes a joined When ready job Wait for quality, and keeps it when Play now joins', async () => {
-    await request(alice, movieTarget)
-    await requestQuality(bob, movieTarget)
+    const first = await request(alice, movieTarget)
+    expect(first.titles[0]!.mode).toBe(RequestMode.WHEN_READY)
+    const joined = await requestQuality(bob, movieTarget)
+    expect(joined.titles[0]!.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     expect((await movieJob()).mode).toBe('wait_for_quality')
     const ranked = await waitForCandidates()
 
-    await requestNow(alice, movieTarget)
+    const again = await requestNow(alice, movieTarget)
+    expect(again.titles[0]!.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     expect(await movieJob()).toMatchObject({
       mode: 'wait_for_quality',
       candidates: ranked,
     })
+    expect(await movieModeFor(alice)).toBe(RequestMode.WAIT_FOR_QUALITY)
+    expect(await movieModeFor(bob)).toBe(RequestMode.WAIT_FOR_QUALITY)
   })
 
   it('keeps the candidate of a joined downloading Play now job', async () => {
@@ -921,6 +933,21 @@ describe('RequestTitle with Wait for quality', () => {
 })
 
 describe('GetRequestStatuses', () => {
+  it("reports the active job's mode to every viewer, Play now once a When ready job is raised", async () => {
+    expect(await movieModeFor(alice)).toBe(RequestMode.UNSPECIFIED)
+    await request(alice, movieTarget)
+    expect(await movieModeFor(bob)).toBe(RequestMode.WHEN_READY)
+
+    await requestNow(bob, movieTarget)
+    await waitForCandidates()
+    expect(await movieModeFor(alice)).toBe(RequestMode.ASAP)
+
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'unavailable' })
+    expect(await movieModeFor(alice)).toBe(RequestMode.UNSPECIFIED)
+  })
+
   it('leaves out an auto-queued next episode', async () => {
     await request(alice, episodeTarget(1, 2))
     expect(await statusesOf(bob, [1, 2], [1, 3])).toEqual([

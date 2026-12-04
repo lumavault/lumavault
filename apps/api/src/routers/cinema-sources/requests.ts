@@ -30,6 +30,7 @@ import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import { chooseCandidatesForJob } from '#/workers/cinema-sources-jobs/index.js'
 
 import {
+  activeJobModeToWire,
   downloadTargetToWire,
   libraryFullError,
   requestModeFromWire,
@@ -136,6 +137,7 @@ export const module: ApiModule = {
                 {
                   target: downloadTargetToWire(job.target),
                   status: requestStatusToWire(false, rows[i]!.status),
+                  mode: activeJobModeToWire(rows[i]),
                 },
               ]
             : [],
@@ -157,17 +159,19 @@ export const module: ApiModule = {
           ctx.db,
           jobs.map((job) => job.id),
         )
-        const jobStatus = new Map(
+        const askedJobs = new Map(
           jobs
             .filter((job) => asked.has(job.id))
-            .map((job) => [targetKey(downloadJobTarget(job)), job.status]),
+            .map((job) => [targetKey(downloadJobTarget(job)), job]),
         )
         return {
           titles: targets.map((target) => {
             const key = targetKey(target)
+            const job = askedJobs.get(key)
             return {
               target: downloadTargetToWire(target),
-              status: requestStatusToWire(library.has(key), jobStatus.get(key)),
+              status: requestStatusToWire(library.has(key), job?.status),
+              mode: activeJobModeToWire(job),
             }
           }),
         }

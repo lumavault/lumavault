@@ -291,6 +291,15 @@ export function requestModeToWire(mode: RequestModeValue): RequestMode {
   return MODE_TO_WIRE[mode]
 }
 
+/** The mode a viewer sees for a title: its job's mode while the job is queued or downloading. */
+export function activeJobModeToWire(
+  job: { status: DownloadJobStatusValue; mode: RequestModeValue } | undefined,
+): RequestMode {
+  return job && (job.status === 'queued' || job.status === 'downloading')
+    ? MODE_TO_WIRE[job.mode]
+    : RequestMode.UNSPECIFIED
+}
+
 export function requestPriorityToWire(
   priority: RequestPriorityValue,
 ): RequestPriority {
