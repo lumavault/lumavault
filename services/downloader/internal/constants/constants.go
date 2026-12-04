@@ -196,7 +196,7 @@ const (
 	RelayTokenParam = "token"
 )
 
-// Play now relay.
+// Play now and Wait for quality relay.
 const (
 	// The relay keeps a job's file this long after the job finishes or is cancelled, the life
 	// of a relay link, then deletes it.
@@ -213,6 +213,11 @@ const (
 	PlayNowRestPollInterval = 100 * time.Millisecond
 	// How often the relay checks whether a job's start is on disk.
 	RelayPollInterval = 200 * time.Millisecond
+	// A Wait for quality job measures its download rate over this window before it serves.
+	RelayRateWindow = 30 * time.Second
+	// A Wait for quality job serves once the time left to download, times this margin, is
+	// under the file's duration, so playback should never catch up with the download.
+	RelayStayAheadMargin = 1.25
 	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.
 	RelayReadHeaderTimeout = 10 * time.Second
 	// Paths under /v1/jobs/<job id>/.

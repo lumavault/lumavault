@@ -1,4 +1,5 @@
-// Package relay serves Play now files to the player while the downloader still fetches them.
+// Package relay serves Play now and Wait for quality files to the player while the downloader
+// still fetches them.
 // Every request needs a relay token for its job, so the relay is never an open proxy. It never
 // logs query strings, since they carry the token.
 package relay
@@ -28,6 +29,8 @@ type Media interface {
 	NewReader(ctx context.Context) io.ReadSeekCloser
 	// Ready reports whether the n bytes at off are on disk.
 	Ready(off, n int64) bool
+	// Completed returns how many of the file's bytes are on disk.
+	Completed() int64
 	// SetBackground starts or pauses fetching the parts no reader is waiting on.
 	SetBackground(on bool)
 	// Starved reports whether the file is incomplete and no peer is connected to send it.
@@ -49,7 +52,7 @@ func (realClock) AfterFunc(d time.Duration, f func()) func() bool {
 	return time.AfterFunc(d, f).Stop
 }
 
-// Relay serves the files of running and recently ended Play now jobs.
+// Relay serves the files of running and recently ended Play now and Wait for quality jobs.
 type Relay struct {
 	verify *verifier
 	clock  Clock
@@ -63,7 +66,7 @@ type Relay struct {
 	bridgeServer *http.Server
 }
 
-// job is one Play now job's files: the one it serves, and those offered while candidates race.
+// job is one relay job's files: the one it serves, and those offered while candidates race.
 type job struct {
 	// key names the fetch whose file the job serves, set by Promote.
 	key string
@@ -72,9 +75,12 @@ type job struct {
 	pending map[string]Media
 	retired bool
 	// probed is the Media instance whose format and hls state were computed.
-	probed Media
-	format Format
-	hls    *hlsState
+	probed   Media
+	format   Format
+	duration time.Duration
+	hls      *hlsState
+	// served is set once WaitServable reports media servable, so links may have been handed out.
+	served bool
 	// waits holds when each waiting player read began.
 	waits  map[*int]time.Time
 	delete func() bool
@@ -102,16 +108,16 @@ func (r *Relay) entry(jobID string) *job {
 	return j
 }
 
-// Offer hands the relay a Play now file as soon as it starts downloading. key names the fetch,
-// such as its folder. The relay owns the file from now on: it serves it once Promote names the
-// same key, and deletes it when the job is dropped or retired otherwise.
+// Offer hands the relay a Play now or Wait for quality file as soon as it starts downloading.
+// key names the fetch, such as its folder. The relay owns the file from now on: it serves it
+// once Promote names the same key, and deletes it when the job is dropped or retired otherwise.
 func (r *Relay) Offer(jobID, key string, m Media) {
 	r.mu.Lock()
 	j := r.entry(jobID)
 	var old Media
 	if j.key == key {
 		old, j.media = j.media, m
-		j.probed, j.format, j.hls = nil, 0, nil
+		j.resetProbe()
 	} else {
 		old, j.pending[key] = j.pending[key], m
 	}
@@ -128,7 +134,7 @@ func (r *Relay) Promote(jobID, key string) {
 	j := r.entry(jobID)
 	old := j.media
 	j.key, j.media = key, j.pending[key]
-	j.probed, j.format, j.hls = nil, 0, nil
+	j.resetProbe()
 	delete(j.pending, key)
 	r.mu.Unlock()
 	if old != nil {
@@ -188,7 +194,8 @@ func (r *Relay) Drop(jobID string) {
 
 // Retire marks a job finished or cancelled. Its served file stops fetching in the background
 // but stays served, fetching only what the player asks for, and is deleted after
-// constants.RelayKeepAfterJob. Files it never served are deleted now.
+// constants.RelayKeepAfterJob. Files it never served, such as a Wait for quality file whose
+// video needs re-encoding, are deleted now.
 func (r *Relay) Retire(jobID string) {
 	r.mu.Lock()
 	j := r.jobs[jobID]
@@ -198,8 +205,10 @@ func (r *Relay) Retire(jobID string) {
 	}
 	pending := j.pending
 	j.pending = map[string]Media{}
-	if j.media == nil {
+	var unserved Media
+	if j.media == nil || !j.served {
 		delete(r.jobs, jobID)
+		unserved = j.media
 	} else {
 		j.retired = true
 		j.media.SetBackground(false)
@@ -216,6 +225,9 @@ func (r *Relay) Retire(jobID string) {
 		})
 	}
 	r.mu.Unlock()
+	if unserved != nil {
+		unserved.Close()
+	}
 	for _, m := range pending {
 		m.Close()
 	}
@@ -290,56 +302,40 @@ func (r *Relay) serveBridge(w http.ResponseWriter, req *http.Request) {
 }
 
 // WaitServable waits until the job serves a file whose start is on disk, probes the real file,
-// and prepares HLS when the browser cannot play it directly. It returns ErrUnsupportedVideo
-// when the video stream needs re-encoding so the worker can fail the candidate.
-func (r *Relay) WaitServable(ctx context.Context, jobID string) (Format, error) {
+// and prepares HLS when the browser cannot play it directly. With stayAhead, for Wait for
+// quality, it then also waits until the download stays far enough ahead to play to the end
+// without stalling. It returns ErrUnsupportedVideo when the video stream needs re-encoding.
+func (r *Relay) WaitServable(ctx context.Context, jobID string, stayAhead bool) (Format, error) {
 	interval := r.PollInterval
 	if interval <= 0 {
 		interval = constants.RelayPollInterval
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	var paced Media
+	var p pace
 	for {
 		r.mu.Lock()
 		j := r.jobs[jobID]
 		var m Media
-		var probed Media
-		var format Format
 		if j != nil {
-			m, probed, format = j.media, j.probed, j.format
+			m = j.media
 		}
 		r.mu.Unlock()
 
+		if m != nil && stayAhead {
+			if m != paced {
+				paced, p = m, pace{}
+			}
+			p.add(r.clock.Now(), m.Completed())
+		}
 		if m != nil && m.Ready(0, min(constants.RelayServableBytes, m.Size())) {
-			if probed == m && format != 0 {
+			format, duration, ok, err := r.probe(ctx, jobID, j, m)
+			if err != nil {
+				return 0, err
+			}
+			if ok && (!stayAhead || p.staysAhead(m.Size(), duration)) && r.markServed(jobID, j, m) {
 				return format, nil
-			}
-			localURL, err := r.localMediaURL(jobID)
-			if err != nil {
-				return 0, err
-			}
-			info, err := probeURL(ctx, localURL)
-			if err != nil {
-				return 0, err
-			}
-			decided, err := decideFormat(info)
-			if err != nil {
-				return 0, err
-			}
-			var hls *hlsState
-			if decided == FormatHLS {
-				hls = r.prepareHLS(ctx, j, m, info, localURL)
-			}
-			r.mu.Lock()
-			same := r.jobs[jobID] == j && j.media == m
-			if same {
-				j.probed = m
-				j.format = decided
-				j.hls = hls
-			}
-			r.mu.Unlock()
-			if same {
-				return decided, nil
 			}
 		}
 		select {
@@ -348,6 +344,52 @@ func (r *Relay) WaitServable(ctx context.Context, jobID string) (Format, error) 
 			return 0, context.Cause(ctx)
 		}
 	}
+}
+
+// probe returns the format and duration of the job's file m, probing it on first use. ok is
+// false when the job moved to another file meanwhile.
+func (r *Relay) probe(ctx context.Context, jobID string, j *job, m Media) (format Format, duration time.Duration, ok bool, err error) {
+	r.mu.Lock()
+	if j.probed == m && j.format != 0 {
+		format, duration = j.format, j.duration
+		r.mu.Unlock()
+		return format, duration, true, nil
+	}
+	r.mu.Unlock()
+	localURL, err := r.localMediaURL(jobID)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	info, err := probeURL(ctx, localURL)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	decided, err := decideFormat(info)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	var hls *hlsState
+	if decided == FormatHLS {
+		hls = r.prepareHLS(ctx, j, m, info, localURL)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.jobs[jobID] != j || j.media != m {
+		return 0, 0, false, nil
+	}
+	j.probed, j.format, j.duration, j.hls = m, decided, info.duration, hls
+	return decided, info.duration, true, nil
+}
+
+// markServed records that the job's file m may be handed out, unless the job moved on.
+func (r *Relay) markServed(jobID string, j *job, m Media) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.jobs[jobID] != j || j.media != m {
+		return false
+	}
+	j.served = true
+	return true
 }
 
 // Stalled reports whether a player read has waited constants.RelayStallAfter for bytes, or
@@ -392,6 +434,11 @@ func (r *Relay) endWait(j *job, m Media, key *int) {
 	if len(j.waits) == 0 && !j.retired && j.media == m {
 		m.SetBackground(true)
 	}
+}
+
+// resetProbe forgets what was learned about the previous served file.
+func (j *job) resetProbe() {
+	j.probed, j.format, j.duration, j.hls, j.served = nil, 0, 0, nil, false
 }
 
 func (j *job) close() {

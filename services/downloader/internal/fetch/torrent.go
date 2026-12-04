@@ -18,7 +18,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 )
 
-// Relay serves Play now files to the player while they download. Offer hands it a file keyed
+// Relay serves Play now and Wait for quality files to the player while they download. Offer hands it a file keyed
 // by the fetch's folder, so the worker can pick which of a race's files it serves; Withdraw
 // takes back a file whose fetch failed.
 type Relay interface {
@@ -29,7 +29,8 @@ type Relay interface {
 // Torrent fetches the chosen file of a BitTorrent candidate through the shared client.
 type Torrent struct {
 	Client *bittorrent.Client
-	// Relay, when set, takes Play now jobs' files as they start downloading and owns them.
+	// Relay, when set, takes Play now and Wait for quality jobs' files as they start downloading
+	// and owns them.
 	Relay Relay
 	// StallTimeout and PollInterval override the constants when set, for tests.
 	StallTimeout time.Duration
@@ -38,9 +39,9 @@ type Torrent struct {
 
 // Fetch gets the torrent's metadata, reserves space for the chosen file and the subtitle files
 // that belong to it, downloads only those, and links them into dir, subtitles under their own
-// folder. Jobs for other files of the same torrent share it meanwhile. A Play now job's file
-// is also offered to the relay, keyed by dir, as soon as it starts downloading, so the relay
-// owns the torrent and the source's disk space until it deletes the file.
+// folder. Jobs for other files of the same torrent share it meanwhile. A Play now or Wait for
+// quality job's file is also offered to the relay, keyed by dir, as soon as it starts
+// downloading, so the relay owns the torrent and the source's disk space until it deletes it.
 func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, report Reporter) (path string, err error) {
 	loc := task.GetLocation().GetTorrent()
 	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
@@ -83,13 +84,13 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if err := space.Reserve(ctx, uint64(size+extra)); err != nil {
 		return "", err
 	}
-	if task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+	if relay.Serves(task.GetMode()) {
 		t.WantPlayNow(file, sidecars...)
 		defer t.EndPlayNow()
 	} else {
 		t.Want(files...)
 	}
-	if f.Relay != nil && task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+	if f.Relay != nil && relay.Serves(task.GetMode()) {
 		offered = &torrentMedia{t: t, f: file, release: space.DetachSource()}
 		f.Relay.Offer(task.GetJobId(), dir, offered)
 	}

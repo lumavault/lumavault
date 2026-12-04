@@ -19,7 +19,8 @@ type lease struct {
 	total      uint64
 	// choice is the torrent file choice waiting to go out on the next progress report.
 	choice *cinemav1.TorrentFileChoice
-	// relayed is set for Play now jobs the relay serves, which prepare playback before serving.
+	// relayed is set for Play now and Wait for quality jobs the relay serves, which prepare
+	// playback before serving.
 	// serving is set once the current candidate's file is served.
 	relayed bool
 	serving bool
