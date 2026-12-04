@@ -107,6 +107,12 @@ func (m *fakeMedia) Ready(off, n int64) bool {
 	return off+n <= m.have
 }
 
+func (m *fakeMedia) Completed() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.have
+}
+
 func (m *fakeMedia) SetBackground(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -263,6 +269,7 @@ func TestRetiredJobFileIsDeletedAfterSixHours(t *testing.T) {
 	r, clock := newTestRelay(t)
 	m := newFakeMedia(t, []byte("finished film"), 13)
 	serve(r, m)
+	markServed(r, m)
 	r.Retire(testJob)
 
 	clock.advance(constants.RelayKeepAfterJob - time.Minute)
@@ -291,6 +298,26 @@ func TestRetiredJobFileIsDeletedAfterSixHours(t *testing.T) {
 func serve(r *Relay, m Media) {
 	r.Promote(testJob, "source")
 	r.Offer(testJob, "source", m)
+}
+
+// markServed records m as handed out, as WaitServable does once it reports m servable.
+func markServed(r *Relay, m Media) {
+	r.mu.Lock()
+	j := r.jobs[testJob]
+	r.mu.Unlock()
+	if !r.markServed(testJob, j, m) {
+		panic("m is not the served file")
+	}
+}
+
+func TestRetireDeletesAFileNeverReportedServable(t *testing.T) {
+	r, _ := newTestRelay(t)
+	m := newFakeMedia(t, []byte("never served"), 12)
+	serve(r, m)
+	r.Retire(testJob)
+	if _, closed := m.state(); !closed {
+		t.Fatal("a file no link was handed out for was kept after the job ended")
+	}
 }
 
 func TestDropDeletesAtOnceAndServeReplaces(t *testing.T) {
@@ -322,6 +349,7 @@ func TestRaceServesOnlyTheWinner(t *testing.T) {
 	}
 
 	r.Promote(testJob, "race-1")
+	markServed(r, b)
 	if rec := get(t, r, target, nil); rec.Code != http.StatusOK || rec.Body.String() != "racer b" {
 		t.Fatalf("winner: %d %q", rec.Code, rec.Body.String())
 	}
@@ -396,7 +424,7 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	r, _ := newTestRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.WaitServable(ctx, testJob, ""); err == nil {
+	if _, err := r.WaitServable(ctx, testJob, "", false); err == nil {
 		t.Fatal("servable with no file")
 	}
 	smallMP4 := makeTestVideo(t, "small.mp4", 2, "libx264", "yuv420p", "aac", nil)
@@ -405,16 +433,16 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	serve(r, big)
 	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.WaitServable(ctx, testJob, ""); err == nil {
+	if _, err := r.WaitServable(ctx, testJob, "", false); err == nil {
 		t.Fatal("servable with only 1 MiB on disk")
 	}
 	big.fill()
-	if format, err := r.WaitServable(context.Background(), testJob, ""); err != nil || format != FormatFile {
+	if format, err := r.WaitServable(context.Background(), testJob, "", false); err != nil || format != FormatFile {
 		t.Fatalf("format = %v, err = %v; want FormatFile", format, err)
 	}
 	small := newFakeMedia(t, smallMP4, int64(len(smallMP4)))
 	serve(r, small)
-	if format, err := r.WaitServable(context.Background(), testJob, ""); err != nil || format != FormatFile {
+	if format, err := r.WaitServable(context.Background(), testJob, "", false); err != nil || format != FormatFile {
 		t.Fatalf("a file smaller than 2 MiB: format = %v, err = %v", format, err)
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
 )
 
-// torrentMedia is a Play now job's torrent file as the relay serves it.
+// torrentMedia is a Play now or Wait for quality job's torrent file as the relay serves it.
 type torrentMedia struct {
 	t       *bittorrent.Torrent
 	f       *torrent.File
@@ -27,6 +27,8 @@ func (m *torrentMedia) NewReader(ctx context.Context) io.ReadSeekCloser {
 	r.SetContext(ctx)
 	return r
 }
+
+func (m *torrentMedia) Completed() int64 { return m.f.BytesCompleted() }
 
 func (m *torrentMedia) Ready(off, n int64) bool {
 	if n <= 0 {
