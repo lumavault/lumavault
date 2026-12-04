@@ -238,7 +238,8 @@ export const module: ApiModule = {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const since = new Date(Date.now() - MY_FINISHED_REQUESTS_MS)
         const items = await getMyRequests(ctx.db, viewer.userId, since)
-        return { requests: items.map(myRequestToWire) }
+        const imageUrl = createCatalogImageUrlSigner(ctx)
+        return { requests: items.map((item) => myRequestToWire(item, imageUrl)) }
       },
     )
 

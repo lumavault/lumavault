@@ -99,6 +99,13 @@
       "when": 1796371198705,
       "tag": "0013_episode_titles",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796372838279,
+      "tag": "0014_request_art_paths",
+      "breakpoints": true
     }
   ]
 }

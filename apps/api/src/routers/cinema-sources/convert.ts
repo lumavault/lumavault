@@ -65,6 +65,7 @@ import type {
   StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import type { EvictionFactorKindValue } from '#/db/schemas/cinema/storage.js'
+import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -394,11 +395,10 @@ export function titleRequestStatusToWire(
 const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 
 /** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
-export function myRequestToWire({
-  request,
-  job,
-  libraryId,
-}: MyRequestItem): MessageInitShape<typeof MyRequestSchema> {
+export function myRequestToWire(
+  { request, job, libraryId }: MyRequestItem,
+  imageUrl: CatalogImageUrlSigner,
+): MessageInitShape<typeof MyRequestSchema> {
   return {
     id: request.id,
     target: downloadTargetToWire(downloadJobTarget(job)),
@@ -413,6 +413,8 @@ export function myRequestToWire({
     requestedAt: timestampFromDate(request.createdAt),
     libraryId: libraryId ?? '',
     episodeTitle: job.episodeTitle ?? '',
+    posterUrl: imageUrl('poster', job.posterPath),
+    stillUrl: imageUrl('still', job.stillPath),
   }
 }
 

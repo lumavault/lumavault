@@ -21,6 +21,8 @@ export async function createDownloadJobIfNoneActive(
       episodeNumber: target.kind === 'episode' ? target.episodeNumber : null,
       displayTitle: input.displayTitle,
       episodeTitle: input.episodeTitle ?? null,
+      posterPath: input.posterPath ?? null,
+      stillPath: input.stillPath ?? null,
       priority: input.priority,
       mode: input.mode,
       candidates: input.candidates ?? null,

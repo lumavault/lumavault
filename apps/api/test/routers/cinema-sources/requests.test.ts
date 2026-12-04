@@ -156,7 +156,7 @@ function episodes(seasonNumber: number): TmdbEpisodeDetails[] {
     overview: '',
     airDate,
     runtimeMinutes: 45,
-    stillPath: null,
+    stillPath: `/s${seasonNumber}e${i + 1}.jpg`,
   }))
 }
 
@@ -394,7 +394,7 @@ beforeAll(async () => {
             overview: '',
             releaseYear: 1999,
             runtimeMinutes: 136,
-            posterPath: null,
+            posterPath: '/matrix-poster.jpg',
             backdropPath: null,
             originalLanguage: null,
           }
@@ -407,7 +407,7 @@ beforeAll(async () => {
             title: 'Breaking Bad',
             overview: '',
             firstAirYear: 2008,
-            posterPath: null,
+            posterPath: '/bb-poster.jpg',
             backdropPath: null,
             originalLanguage: null,
             seasons: Object.keys(SEASONS)
@@ -1162,8 +1162,12 @@ describe('ListMyRequests', () => {
       episodeNumber: 1,
     })
     expect(mine[0]!.requestedAt).toBeDefined()
+    expect(mine[0]!.posterUrl).toContain('/poster/bb-poster.jpg?sig=')
+    expect(mine[0]!.stillUrl).toContain('/still/s1e1.jpg?sig=')
     expect(mine[1]!.seriesTitle).toBe('')
     expect(mine[1]!.episodeTitle).toBe('')
+    expect(mine[1]!.posterUrl).toContain('/poster/matrix-poster.jpg?sig=')
+    expect(mine[1]!.stillUrl).toBe('')
     expect((await myRequests(bob)).map((r) => r.displayTitle)).toEqual([
       'Breaking Bad S02E01',
     ])

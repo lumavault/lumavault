@@ -39,6 +39,10 @@ export interface NewDownloadJob {
   displayTitle: string
   /** Episode name for an episode job, when known. */
   episodeTitle?: string | null
+  /** Relative TMDB poster path for a movie or series, when known. */
+  posterPath?: string | null
+  /** Relative TMDB still path for an episode, when known. */
+  stillPath?: string | null
   priority: RequestPriorityValue
   mode: RequestModeValue
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */

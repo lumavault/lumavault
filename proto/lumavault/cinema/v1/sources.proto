@@ -431,6 +431,10 @@ message MyRequest {
   string library_id = 9;
   // Episode name for an episode, when known. Empty for a movie.
   string episode_title = 10;
+  // Poster link for the movie or series served through the API image proxy, empty when unknown.
+  string poster_url = 11;
+  // Episode still link served through the API image proxy, empty for a movie or when unknown.
+  string still_url = 12;
 }
 
 message ListMyRequestsRequest {}

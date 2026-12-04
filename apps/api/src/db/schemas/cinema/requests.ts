@@ -122,6 +122,10 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     displayTitle: text('display_title').notNull(),
     // Episode name for an episode job, saved at request time. Null for a movie or when unknown.
     episodeTitle: text('episode_title'),
+    // Relative TMDB poster path for a movie or series, saved at request time.
+    posterPath: text('poster_path'),
+    // Relative TMDB still path for an episode, saved at request time. Null for a movie or when unknown.
+    stillPath: text('still_path'),
     // Highest priority among the job's requests.
     priority: cinemaRequestPriority('priority').notNull(),
     status: cinemaDownloadJobStatus('status').notNull().default('queued'),
