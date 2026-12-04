@@ -1,5 +1,6 @@
 import type * as React from 'react'
 import type { Episode } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
   DropdownMenu,
@@ -161,6 +162,12 @@ function NotAvailableEpisodeRow({
   tmdbSeriesId: number
   statuses: RequestStatuses
 }) {
+  const status = statuses.statusOf(
+    episodeTarget(tmdbSeriesId, episode.seasonNumber, episode.episodeNumber),
+  )
+  const active =
+    status === RequestStatus.REQUESTED || status === RequestStatus.PREPARING
+
   return (
     <EpisodeRowFrame
       episodeNumber={episode.episodeNumber}
@@ -182,7 +189,7 @@ function NotAvailableEpisodeRow({
       badge={episode.progress?.finished ? <WatchedBadge /> : null}
       trailing={
         <div className="flex shrink-0 flex-col items-end gap-2 self-center">
-          <NotAvailableLabel />
+          {active ? null : <NotAvailableLabel />}
           <div className="flex items-center gap-1">
             <EpisodeRequest
               tmdbSeriesId={tmdbSeriesId}

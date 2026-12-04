@@ -357,7 +357,11 @@ describe('Not available titles in Continue Watching', () => {
       case: 'tmdbMovieId',
       value: 438631,
     })
-    expect(await screen.findByText('Requested')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Downloading to library'),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('not-available')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
   })
 
   it('opens the series page, which requests the episode again', async () => {
@@ -393,6 +397,10 @@ describe('Not available titles in Continue Watching', () => {
         episodeNumber: 2,
       }),
     })
+    expect(await screen.findByTestId('next-episode-status')).toHaveTextContent(
+      'S1 E2 · Preparing',
+    )
+    expect(screen.queryByTestId('not-available')).toBeNull()
   })
 
   it('opens the series page from a featured series whose episode is not available', async () => {
