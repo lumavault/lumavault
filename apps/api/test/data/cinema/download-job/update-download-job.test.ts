@@ -7,7 +7,7 @@ import type {
 import {
   claimNextDownloadJob,
   raiseDownloadJobPriority,
-  raiseDownloadJobToAsap,
+  raiseDownloadJobToRelayMode,
   releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
@@ -99,17 +99,46 @@ describe('raiseDownloadJobPriority', () => {
   })
 })
 
-describe('raiseDownloadJobToAsap', () => {
+describe('raiseDownloadJobToRelayMode', () => {
   it('clears a queued job so its candidates are chosen again for Play now', async () => {
     const job = await queue('low')
-    const raised = await raiseDownloadJobToAsap(database.db, job.id)
+    const raised = await raiseDownloadJobToRelayMode(
+      database.db,
+      job.id,
+      'asap',
+    )
     expect(raised).toMatchObject({
       mode: 'asap',
       candidates: null,
       attempts: 0,
       raceWinner: null,
     })
-    expect(await raiseDownloadJobToAsap(database.db, job.id)).toBeNull()
+    expect(
+      await raiseDownloadJobToRelayMode(database.db, job.id, 'asap'),
+    ).toBeNull()
+  })
+
+  it('keeps the first relay mode a job gets', async () => {
+    const quality = await queue('low')
+    expect(
+      await raiseDownloadJobToRelayMode(
+        database.db,
+        quality.id,
+        'wait_for_quality',
+      ),
+    ).toMatchObject({ mode: 'wait_for_quality', candidates: null })
+    expect(
+      await raiseDownloadJobToRelayMode(database.db, quality.id, 'asap'),
+    ).toBeNull()
+
+    const asap = await queue('low', { mode: 'asap' })
+    expect(
+      await raiseDownloadJobToRelayMode(
+        database.db,
+        asap.id,
+        'wait_for_quality',
+      ),
+    ).toBeNull()
   })
 
   it('keeps a downloading job on its candidate, recorded as the winner', async () => {
@@ -120,9 +149,13 @@ describe('raiseDownloadJobToAsap', () => {
       { jobId: claimed.id, leaseToken: claimed.leaseToken! },
       { attempts: 1 },
     )
-    const raised = await raiseDownloadJobToAsap(database.db, claimed.id)
+    const raised = await raiseDownloadJobToRelayMode(
+      database.db,
+      claimed.id,
+      'wait_for_quality',
+    )
     expect(raised).toMatchObject({
-      mode: 'asap',
+      mode: 'wait_for_quality',
       status: 'downloading',
       candidates: CANDIDATES,
       raceWinner: 1,
@@ -136,6 +169,16 @@ describe('claimNextDownloadJob', () => {
     const asap = await queue('low', { mode: 'asap' })
     const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
     expect(first?.id).toBe(asap.id)
+  })
+
+  it('claims Wait for quality in the same tier as Play now, ahead of an older When ready job', async () => {
+    await queue('high')
+    const asap = await queue('medium', { mode: 'asap' })
+    const quality = await queue('high', { mode: 'wait_for_quality' })
+    const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    expect(first?.id).toBe(quality.id)
+    expect(second?.id).toBe(asap.id)
   })
 
   it('hands out the highest priority first, then the oldest, skipping jobs without candidates', async () => {
@@ -159,13 +202,11 @@ describe('claimNextDownloadJob', () => {
     const upgrade = await queue('high')
     const requested = await queue('low')
     const viewerId = randomUUID()
-    await database.db
-      .insert(user)
-      .values({
-        id: viewerId,
-        name: 'Viewer',
-        email: `${viewerId}@example.com`,
-      })
+    await database.db.insert(user).values({
+      id: viewerId,
+      name: 'Viewer',
+      email: `${viewerId}@example.com`,
+    })
     await database.db
       .insert(cinemaRequests)
       .values({ userId: viewerId, jobId: requested.id, priority: 'low' })
@@ -208,18 +249,22 @@ describe('claimNextDownloadJob', () => {
     expect(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)).toBeNull()
   })
 
-  it('skips when_ready jobs when asapOnly is set', async () => {
+  it('skips when_ready jobs when relayOnly is set', async () => {
     await queue('high', { mode: 'when_ready' })
     expect(
       await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, {
-        asapOnly: true,
+        relayOnly: true,
       }),
     ).toBeNull()
     const asap = await queue('low', { mode: 'asap' })
-    const claimed = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, {
-      asapOnly: true,
-    })
-    expect(claimed?.id).toBe(asap.id)
+    const quality = await queue('low', { mode: 'wait_for_quality' })
+    const claimed = await Promise.all([
+      claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, { relayOnly: true }),
+      claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, { relayOnly: true }),
+    ])
+    expect(claimed.map((c) => c?.id).sort()).toEqual(
+      [asap.id, quality.id].sort(),
+    )
   })
 })
 

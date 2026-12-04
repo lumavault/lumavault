@@ -7,6 +7,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signRelayTicket } from '#/auth/tickets.js'
 import { getLatestDownloadJobs } from '#/data/cinema/download-job/get-download-job.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
@@ -37,7 +38,8 @@ import {
 type RelayState = 'none' | 'preparing' | 'still_preparing' | 'ready'
 
 /**
- * What a viewer sees for a title's newest job. A Play now job is preparing until the relay
+ * What a viewer sees for a title's newest job. A Play now or Wait for quality job is preparing
+ * until the relay
  * serves it, still preparing while the relay reports a stall, and stays watchable for as long
  * as the relay keeps the file after the download finishes.
  */
@@ -45,7 +47,7 @@ export function relayState(
   job: DownloadJobRow | undefined,
   now: Date,
 ): RelayState {
-  if (job?.mode !== 'asap') {
+  if (!job || !isRelayMode(job.mode)) {
     return 'none'
   }
   switch (job.status) {
@@ -125,7 +127,7 @@ export const module: ApiModule = {
         req,
         call,
       ): Promise<MessageInitShape<typeof GetRelayPlaybackResponseSchema>> => {
-        // Anyone who can request the title may watch its Play now job; no request row needed.
+        // Anyone who can request the title may watch its relay job; no request row needed.
         const { viewer } = await requireCinemaAccess(call, ctx)
         const target = sourceTargetFromWire(req.target)
         const [job] = await getLatestDownloadJobs(ctx.db, [target])

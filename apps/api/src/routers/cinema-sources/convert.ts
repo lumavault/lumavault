@@ -183,13 +183,20 @@ export function requestTargetFromWire(
 
 /** The stored mode for a wire RequestMode; unspecified means When ready. */
 export function requestModeFromWire(mode: RequestMode): RequestModeValue {
-  return mode === RequestMode.ASAP ? 'asap' : 'when_ready'
+  switch (mode) {
+    case RequestMode.ASAP:
+      return 'asap'
+    case RequestMode.WAIT_FOR_QUALITY:
+      return 'wait_for_quality'
+    default:
+      return 'when_ready'
+  }
 }
 
-/** InvalidArgument error for a Play now request for a whole season. */
-export function seasonPlayNowError(): ConnectError {
+/** InvalidArgument error for a Play now or Wait for quality request for a whole season. */
+export function seasonRelayModeError(): ConnectError {
   return new ConnectError(
-    'play now is for a movie or a single episode, not a season',
+    'play now and wait for quality are for a movie or a single episode, not a season',
     Code.InvalidArgument,
   )
 }
@@ -380,7 +387,7 @@ function leasedTaskBase(row: DownloadJobRow) {
       ? timestampFromDate(row.leaseExpiresAt)
       : undefined,
     target: downloadTargetToWire(downloadJobTarget(row)),
-    mode: row.mode === 'asap' ? RequestMode.ASAP : RequestMode.WHEN_READY,
+    mode: requestModeToWire(row.mode),
   }
 }
 
@@ -396,7 +403,7 @@ export function downloadTaskToWire(
   }
 }
 
-/** The untried candidates a Play now job races, by their index in the job's ranked list. */
+/** The untried candidates a Play now or Wait for quality job races, by their index in the job's ranked list. */
 export function raceCandidates(
   row: DownloadJobRow,
   count: number,
@@ -406,7 +413,7 @@ export function raceCandidates(
     .slice(row.attempts, row.attempts + count)
 }
 
-/** A leased Play now job as a DownloadTask that races the given candidates. */
+/** A leased Play now or Wait for quality job as a DownloadTask that races the given candidates. */
 export function raceTaskToWire(
   row: DownloadJobRow,
   race: { index: number; candidate: StoredCandidate }[],
@@ -494,14 +501,20 @@ export function relayStreamFormatToWire(
   return RELAY_FORMAT_TO_WIRE[format]
 }
 
-/** FailedPrecondition error for a relay call on a job that is not Play now. */
-export function notPlayNowJobError(): ConnectError {
-  return new ConnectError('job is not a Play now job', Code.FailedPrecondition)
+/** FailedPrecondition error for a relay call on a job that is not Play now or Wait for quality. */
+export function notRelayJobError(): ConnectError {
+  return new ConnectError(
+    'job is not a Play now or Wait for quality job',
+    Code.FailedPrecondition,
+  )
 }
 
-/** NotFound error when a title has no Play now job a viewer can watch. */
+/** NotFound error when a title has no relay job a viewer can watch. */
 export function noRelayPlaybackError(): ConnectError {
-  return new ConnectError('no Play now job for this title', Code.NotFound)
+  return new ConnectError(
+    'no Play now or Wait for quality job for this title',
+    Code.NotFound,
+  )
 }
 
 export function playbackReportLimitError(): ConnectError {

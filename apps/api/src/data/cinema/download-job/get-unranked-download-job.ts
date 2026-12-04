@@ -1,10 +1,11 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 
+import { whenReadyLast } from './get-download-job.js'
 import type { DownloadJobRow } from './types.js'
 
-/** Queued jobs with no candidates chosen yet: Play now first, then highest priority and oldest. */
+/** Queued jobs with no candidates chosen yet: Play now and Wait for quality first, then highest priority and oldest. */
 export async function getUnrankedDownloadJobs(
   db: DbOrTx,
   limit: number,
@@ -14,6 +15,6 @@ export async function getUnrankedDownloadJobs(
     .select()
     .from(t)
     .where(and(eq(t.status, 'queued'), isNull(t.candidates)))
-    .orderBy(desc(t.mode), asc(t.priority), asc(t.createdAt), asc(t.id))
+    .orderBy(whenReadyLast(), asc(t.priority), asc(t.createdAt), asc(t.id))
     .limit(limit)
 }

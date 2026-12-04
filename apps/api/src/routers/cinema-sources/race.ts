@@ -1,10 +1,11 @@
-// Play now races: a claim hands out up to three candidates at once, and the downloader reports
+// Play now and Wait for quality races: a claim hands out up to three candidates at once, and the downloader reports
 // the fastest. Losers are not failed attempts.
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import type { RacerStatsSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { getLeasedDownloadJobForUpdate } from '#/data/cinema/download-job/get-download-job-by-id.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobLease,
   DownloadJobRow,
@@ -28,10 +29,10 @@ function notRacingError(): ConnectError {
   )
 }
 
-// A Play now job with no winner yet races its untried candidates; any other job gets its next
-// one. Also returns the indexes of the candidates the task starts.
+// A Play now or Wait for quality job with no winner yet races its untried candidates; any other
+// job gets its next one. Also returns the indexes of the candidates the task starts.
 export function claimedTask(row: DownloadJobRow) {
-  if (row.mode === 'asap' && row.raceWinner === null) {
+  if (isRelayMode(row.mode) && row.raceWinner === null) {
     const race = raceCandidates(row, RACE_CANDIDATE_COUNT)
     return race.length > 0
       ? {
@@ -50,7 +51,7 @@ export function claimedTask(row: DownloadJobRow) {
 }
 
 /**
- * Records a Play now job's race winner and moves it to the front of the untried candidates, so
+ * Records a racing job's race winner and moves it to the front of the untried candidates, so
  * a later failure moves on to the next best one. A retry with the same winner just renews.
  * The first record also logs how every racer did.
  */
@@ -69,7 +70,7 @@ export async function recordRaceWinner(
     if (!job) {
       throw staleLeaseError()
     }
-    if (job.mode !== 'asap') {
+    if (!isRelayMode(job.mode)) {
       throw notRacingError()
     }
     if (job.raceWinner !== null) {
