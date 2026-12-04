@@ -162,6 +162,58 @@ async function nextEpisode(
   return first ? { seasonNumber: nextSeason, episode: first } : null
 }
 
+// The episode after episodes[index] as a medium When ready job, or null when it has not aired.
+async function nextAiredEpisodeJob(
+  tmdb: TmdbClient,
+  series: TmdbSeriesDetails,
+  seasonNumber: number,
+  episodes: TmdbEpisodeDetails[],
+  index: number,
+  today: string,
+): Promise<NewDownloadJob | null> {
+  const next = await nextEpisode(tmdb, series, seasonNumber, episodes, index)
+  return next && hasAired(next.episode, today)
+    ? episodeJob(series, next.seasonNumber, next.episode, 'medium')
+    : null
+}
+
+/**
+ * The job that keeps a series going once a viewer plays an episode: the next aired episode,
+ * medium and When ready, the same one a request for the played episode would queue. Null when
+ * TMDB does not know the played episode, nothing after it has aired, or the next episode is
+ * already in the library. Earlier missing episodes are left alone.
+ */
+export async function planNextEpisode(
+  ctx: ModuleContext,
+  played: { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
+  userId: string,
+  now = new Date(),
+): Promise<NewDownloadJob | null> {
+  const tmdb = resolveTmdb(ctx)
+  const [series, episodes] = await Promise.all([
+    withCatalogErrors(() => tmdb.getSeries(played.tmdbSeriesId)),
+    getSeasonEpisodes(tmdb, played.tmdbSeriesId, played.seasonNumber),
+  ])
+  const index =
+    episodes?.findIndex((e) => e.episodeNumber === played.episodeNumber) ?? -1
+  if (!series || !episodes || index < 0) {
+    return null
+  }
+  const job = await nextAiredEpisodeJob(
+    tmdb,
+    series,
+    played.seasonNumber,
+    episodes,
+    index,
+    now.toISOString().slice(0, 10),
+  )
+  if (!job) {
+    return null
+  }
+  const library = await inLibraryKeys(ctx.db, [job.target], userId)
+  return library.has(targetKey(job.target)) ? null : job
+}
+
 /**
  * The jobs a request needs, in title order. A movie or episode is high; an episode also queues
  * the next aired episode at medium. A season queues its aired episodes low, with the first two
@@ -226,17 +278,14 @@ export async function planRequest(
       'high',
       mode,
     )
-    const next = await nextEpisode(
+    const following = await nextAiredEpisodeJob(
       tmdb,
       series,
       target.seasonNumber,
       episodes,
       index,
+      today,
     )
-    const following =
-      next && hasAired(next.episode, today)
-        ? episodeJob(series, next.seasonNumber, next.episode, 'medium')
-        : null
     const jobs = following ? [requested, following] : [requested]
     const library = await inLibraryKeys(
       ctx.db,
