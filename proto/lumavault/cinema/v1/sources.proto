@@ -431,6 +431,8 @@ message MyRequest {
   // Library movie ID for a movie, or library series ID for an episode, once the title has a
   // library row. Empty until then.
   string library_id = 9;
+  // Episode name for an episode, when known. Empty for a movie.
+  string episode_title = 10;
 }
 
 message ListMyRequestsRequest {}

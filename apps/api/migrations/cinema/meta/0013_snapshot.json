@@ -1,5 +1,5 @@
 {
-  "id": "03f17395-1248-44d3-b92c-c473fcefdb35",
+  "id": "f0b49267-a762-4484-a1e2-045afa23770a",
   "prevId": "057c5c56-8088-4918-84de-81f86b87d887",
   "version": "7",
   "dialect": "postgresql",
@@ -1552,6 +1552,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "episode_title": {
+          "name": "episode_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "priority": {
           "name": "priority",
           "type": "request_priority",
@@ -1570,12 +1576,6 @@
         "candidates": {
           "name": "candidates",
           "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "original_language": {
-          "name": "original_language",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
