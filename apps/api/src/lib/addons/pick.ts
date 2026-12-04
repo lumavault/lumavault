@@ -7,18 +7,27 @@ import {
   ASAP_UNKNOWN_RESOLUTION_MIN_GIB_PER_HOUR,
   DISC_RELEASE_TYPES,
   FALLBACK_LANGUAGE,
+  INGEST_REENCODE_VIDEO_CODECS,
   PREFERRED_RESOLUTIONS,
+  PRESET_LADDER,
+  QUALITY_PRESETS,
   REENCODE_VIDEO_CODECS,
   SKIPPED_RELEASE_TYPES,
 } from './constants.js'
-import type { AddonCandidate, CandidateContext } from './types.js'
+import type {
+  AddonCandidate,
+  CandidateContext,
+  LadderPreset,
+  QualityPresetRule,
+} from './types.js'
 
 const GIB = 1024 ** 3
 
 /**
- * Drops candidates the request's mode refuses and orders the rest best first. When ready
- * keeps the simple rule. ASAP also applies the watchable floor and puts files a browser
- * plays directly first.
+ * Drops candidates the preset refuses and orders the rest best first. Play now applies the
+ * watchable floor and puts files a browser plays directly first. Any other preset ranks its
+ * own matches first, then steps down the ladder, then falls back to the simple rule of
+ * 1080p, then 720p, then anything else. Remuxes count only for the 4K Remux preset.
  */
 export function rankCandidates(
   candidates: AddonCandidate[],
@@ -28,20 +37,120 @@ export function rankCandidates(
   if (context.originalLanguage) {
     accepted.add(context.originalLanguage.toLowerCase())
   }
-  const asap = context.mode === 'asap'
+  const usable = candidates.filter(
+    (candidate) =>
+      isAcceptable(candidate, accepted) &&
+      (context.preset === '4k_remux' || candidate.releaseType !== 'remux'),
+  )
   // Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
-  return candidates
-    .filter(
-      (candidate) =>
-        isAcceptable(candidate, accepted) &&
-        (!asap || isWatchable(candidate, context)),
+  if (context.preset === 'play_now') {
+    return usable
+      .filter((candidate) => isWatchable(candidate, context))
+      .sort(
+        (a, b) =>
+          Number(!playsDirectly(a)) - Number(!playsDirectly(b)) ||
+          resolutionRank(a) - resolutionRank(b) ||
+          bySeeders(a, b),
+      )
+  }
+
+  const tiers = stepDownFrom(context.preset)
+  const ranked = usable.flatMap((candidate) => {
+    const tier = tiers.findIndex((rule) =>
+      matchesRule(candidate, rule, context.runtimeMinutes),
     )
-    .sort(
-      (a, b) =>
-        (asap ? Number(!playsDirectly(a)) - Number(!playsDirectly(b)) : 0) ||
-        resolutionRank(a) - resolutionRank(b) ||
-        (b.seeders ?? -1) - (a.seeders ?? -1),
-    )
+    return tier === -1 && candidate.releaseType === 'remux'
+      ? []
+      : [{ candidate, tier: tier === -1 ? tiers.length : tier }]
+  })
+  return ranked
+    .sort((a, b) => {
+      const rule = tiers[a.tier]
+      return (
+        a.tier - b.tier ||
+        (context.relayFirst
+          ? Number(!relayServable(a.candidate)) -
+            Number(!relayServable(b.candidate))
+          : 0) ||
+        (rule
+          ? rule.releaseTypes.indexOf(a.candidate.releaseType) -
+              rule.releaseTypes.indexOf(b.candidate.releaseType) ||
+            rule.videoCodecs.indexOf(a.candidate.videoCodec) -
+              rule.videoCodecs.indexOf(b.candidate.videoCodec)
+          : resolutionRank(a.candidate) - resolutionRank(b.candidate)) ||
+        bySeeders(a.candidate, b.candidate)
+      )
+    })
+    .map(({ candidate }) => candidate)
+}
+
+/**
+ * The best preset a candidate matches, or null when it matches none. Language and title
+ * are not checked, only quality. Sizes are judged per hour of runtime, when it is known.
+ */
+export function matchPreset(
+  candidate: AddonCandidate,
+  runtimeMinutes: number | null,
+): LadderPreset | null {
+  return (
+    PRESET_LADDER.find((preset) =>
+      matchesRule(candidate, QUALITY_PRESETS[preset], runtimeMinutes),
+    ) ?? null
+  )
+}
+
+/** True only when the first preset climbs above the second, as an upgrade must. */
+export function isHigherPreset(
+  preset: LadderPreset,
+  than: LadderPreset,
+): boolean {
+  return PRESET_LADDER.indexOf(preset) < PRESET_LADDER.indexOf(than)
+}
+
+// The preset and every lower one, skipping 4K Remux unless it is the preset itself.
+function stepDownFrom(preset: LadderPreset): QualityPresetRule[] {
+  return PRESET_LADDER.slice(PRESET_LADDER.indexOf(preset))
+    .filter((p) => p === preset || p !== '4k_remux')
+    .map((p) => QUALITY_PRESETS[p])
+}
+
+// A missing size or runtime skips the size band, since many names give neither.
+function matchesRule(
+  candidate: AddonCandidate,
+  rule: QualityPresetRule,
+  runtimeMinutes: number | null,
+): boolean {
+  if (
+    candidate.is3d ||
+    candidate.upscaled ||
+    candidate.resolution === null ||
+    !rule.resolutions.includes(candidate.resolution) ||
+    !rule.releaseTypes.includes(candidate.releaseType) ||
+    !rule.videoCodecs.includes(candidate.videoCodec)
+  ) {
+    return false
+  }
+  const perHour =
+    candidate.sizeBytes === null
+      ? null
+      : gibPerHour(candidate.sizeBytes, runtimeMinutes)
+  return (
+    perHour === null ||
+    (perHour >= rule.minGibPerHour && perHour <= rule.maxGibPerHour)
+  )
+}
+
+// The relay streams torrents only, and only video the ingest rule copies as is.
+function relayServable(candidate: AddonCandidate): boolean {
+  return (
+    candidate.source.kind === 'torrent' &&
+    (candidate.videoCodec === null ||
+      !INGEST_REENCODE_VIDEO_CODECS.has(candidate.videoCodec))
+  )
+}
+
+function bySeeders(a: AddonCandidate, b: AddonCandidate): number {
+  return (b.seeders ?? -1) - (a.seeders ?? -1)
 }
 
 function isAcceptable(
@@ -64,7 +173,7 @@ function isAcceptable(
   return candidate.languages.some((language) => acceptedLanguages.has(language))
 }
 
-// The ASAP floor on top of isAcceptable. Play now streams torrents only, through the relay.
+// The Play now floor on top of isAcceptable. Play now streams torrents only, through the relay.
 function isWatchable(
   candidate: AddonCandidate,
   context: CandidateContext,

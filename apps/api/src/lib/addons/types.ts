@@ -118,15 +118,33 @@ export interface AddonCandidate {
   seeders: number | null
 }
 
-/** When ready waits for the best copy. ASAP (Play now) streams while it downloads. */
-export type AddonPickMode = 'when_ready' | 'asap'
+/**
+ * A quality target. 4K Remux is the untouched disc copy, 4K, 1080p, and 720p are encodes,
+ * and Play now is the watchable floor for streaming while a title downloads.
+ */
+export type QualityPreset = '4k_remux' | '4k' | '1080p' | '720p' | 'play_now'
+
+/** The presets a stored copy can match, which upgrades climb. Play now is not one. */
+export type LadderPreset = Exclude<QualityPreset, 'play_now'>
+
+/** What a candidate needs to match a preset. Lists are in order of preference, best first. */
+export interface QualityPresetRule {
+  resolutions: readonly AddonResolution[]
+  releaseTypes: readonly (AddonReleaseType | null)[]
+  videoCodecs: readonly (AddonVideoCodec | null)[]
+  minGibPerHour: number
+  maxGibPerHour: number
+}
 
 /** What the picker knows about the request and the requested title. */
 export interface CandidateContext {
-  mode: AddonPickMode
+  /** The preset to rank by. Picking steps down to lower presets when nothing matches. */
+  preset: QualityPreset
+  /** Wait for quality: put candidates the relay can serve first within each preset. */
+  relayFirst: boolean
   /** The title's original language as an ISO 639-1 code, or null when unknown. */
   originalLanguage: string | null
-  /** Release year from TMDB, or null when unknown. Older films get a lower ASAP floor. */
+  /** Release year from TMDB, or null when unknown. Older films get a lower Play now floor. */
   releaseYear: number | null
   /** Runtime in minutes from TMDB, or null when unknown. Sizes are judged per hour of it. */
   runtimeMinutes: number | null
