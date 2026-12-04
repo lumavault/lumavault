@@ -13,6 +13,7 @@ import {
   revokeHouseholdInvite,
   revokeUnusedHouseholdInvitesByEmail,
 } from '#/data/iam/household-invite/update-household-invite.js'
+import { getHouseholdForUpdate } from '#/data/iam/household/get-household.js'
 import type { AllowancePatch, Household } from '#/data/iam/household/types.js'
 import { updateHouseholdAllowance } from '#/data/iam/household/update-household.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -32,6 +33,7 @@ import {
   getHouseholdSummaries,
   getHouseholdView,
 } from '#/services/households/index.js'
+import { refuseCapBelowHeld } from '#/services/quotas/index.js'
 
 import {
   appsFromWire,
@@ -229,12 +231,21 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         const householdId = required(req.householdId, 'household_id')
         const patch = allowancePatch(req.allowance, req.updateMask?.paths ?? [])
-        // Lowering below current usage is allowed; it only blocks new uploads and invites.
-        const household = await updateHouseholdAllowance(
-          ctx.db,
-          householdId,
-          patch,
-        )
+        // The household row lock is the one reservations take, so usage cannot grow meanwhile.
+        const household = await ctx.db.transaction(async (tx) => {
+          const current = await getHouseholdForUpdate(tx, householdId)
+          if (!current) {
+            return null
+          }
+          if (patch.storageCapBytes !== undefined) {
+            refuseCapBelowHeld(
+              patch.storageCapBytes,
+              current.usedBytes + current.reservedBytes,
+              'household',
+            )
+          }
+          return updateHouseholdAllowance(tx, householdId, patch)
+        })
         if (!household) {
           throw new ConnectError('household not found', Code.NotFound)
         }

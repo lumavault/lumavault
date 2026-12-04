@@ -336,20 +336,38 @@ describe('households', () => {
     )
   })
 
-  it('changes only the masked allowance fields, even below current usage', async () => {
+  it('refuses a storage cap below what the household holds', async () => {
     const client = iamClient(app, adminHeaders)
     await ctx.db
       .update(iamHouseholds)
-      .set({ usedBytes: 5000n })
+      .set({ usedBytes: 1500n, reservedBytes: 500n })
       .where(eq(iamHouseholds.householdId, householdId))
 
+    expect(
+      await codeOf(
+        client.updateHouseholdAllowance({
+          householdId,
+          allowance: { ...allowance, storageCapBytes: 1999n },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    const smiths = (
+      await client.listHouseholds({ pageSize: MAX_PAGE_SIZE })
+    ).households.find((h) => h.household?.id === householdId)
+    expect(smiths!.household!.allowance!.storageCapBytes).toBe(
+      allowance.storageCapBytes,
+    )
+  })
+
+  it('changes only the masked allowance fields, down to what the household holds', async () => {
+    const client = iamClient(app, adminHeaders)
     const capOnly = await client.updateHouseholdAllowance({
       householdId,
-      allowance: { storageCapBytes: 1000n },
+      allowance: { storageCapBytes: 2000n },
       updateMask: { paths: ['storage_cap_bytes'] },
     })
     expect(capOnly.household!.allowance).toMatchObject({
-      storageCapBytes: 1000n,
+      storageCapBytes: 2000n,
       enabledApps: [App.PHOTOS],
       memberLimit: 4,
     })

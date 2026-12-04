@@ -16,7 +16,9 @@ import {
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import {
-  evictionProtection,
+  evictionHardBlock,
+  fairShareOverages,
+  keepScore,
   rankEvictionCandidates,
 } from '#/workers/cinema-sources-eviction/index.js'
 import {
@@ -24,18 +26,70 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
 
+const USAGE_SINCE = ago(90 * DAY_MS)
+
+// What points add to the keep score of a file of this size, which is points per GiB.
+function perGib(points: number, bytes: number): number {
+  return points / (bytes / 1024 ** 3)
+}
+
 let database: TestDatabase
 let nextTmdbId = 1
 let viewerId: string
+let otherViewerId: string
+let adminId: string
 
 function ago(ms: number): Date {
   return new Date(NOW.getTime() - ms)
+}
+
+async function addPlay(
+  movie: { movieId: string; fileId: string },
+  at: Date,
+  userId = viewerId,
+) {
+  await database.db.insert(cinemaPlaybackEvents).values({
+    userId,
+    movieId: movie.movieId,
+    mediaFileId: movie.fileId,
+    kind: 'playback',
+    createdAt: at,
+  })
+}
+
+async function addUnfinishedProgress(movieId: string, at: Date) {
+  await database.db.insert(cinemaWatchProgress).values({
+    userId: viewerId,
+    movieId,
+    positionMs: 60_000n,
+    durationMs: 600_000n,
+    updatedAt: at,
+  })
+}
+
+// Older than the usage window, so it charges the requester without adding a request bonus.
+async function addRequest(fileId: string, userId: string) {
+  const [job] = await database.db
+    .select({ id: cinemaDownloadJobs.id })
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.mediaFileId, fileId))
+  await database.db.insert(cinemaRequests).values({
+    userId,
+    jobId: job!.id,
+    priority: 'low',
+    createdAt: ago(120 * DAY_MS),
+  })
+}
+
+async function loadFiles() {
+  return getEvictionFiles(database.db, USAGE_SINCE)
 }
 
 async function claim(bytes: bigint): Promise<string> {
@@ -129,50 +183,109 @@ beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
   viewerId = randomUUID()
-  await database.db
-    .insert(user)
-    .values({ id: viewerId, name: 'Viewer', email: `${viewerId}@example.com` })
+  otherViewerId = randomUUID()
+  adminId = randomUUID()
+  await database.db.insert(user).values([
+    { id: viewerId, name: 'Viewer', email: `${viewerId}@example.com` },
+    { id: otherViewerId, name: 'Other', email: `${otherViewerId}@example.com` },
+    { id: adminId, name: 'Admin', email: `${adminId}@example.com` },
+  ])
 })
 
 afterAll(async () => {
   await database?.drop()
 })
 
-describe('rankEvictionCandidates', () => {
-  it('leaves out every protected file and lists the rest coldest first', async () => {
-    const old = { addedAt: ago(60 * DAY_MS) }
+beforeEach(async () => {
+  await database.db.delete(cinemaPlaybackEvents)
+  await database.db.delete(cinemaWatchProgress)
+  await database.db.delete(cinemaRequests)
+  await database.db.delete(cinemaDownloadJobs)
+  await database.db.delete(cinemaSubtitleTracks)
+  await database.db.delete(cinemaMediaFiles)
+  await database.db.delete(cinemaEpisodes)
+  await database.db.delete(cinemaSeries)
+  await database.db.delete(cinemaMovies)
+  await database.db.delete(iamObjectClaims)
+})
 
-    // Protected files.
+describe('rankEvictionCandidates', () => {
+  it('leaves out only a file played in the last 6 hours and one with an active job', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
     const played = await addMovie(old)
-    await database.db.insert(cinemaPlaybackEvents).values({
-      userId: viewerId,
-      movieId: played.movieId,
-      mediaFileId: played.fileId,
-      kind: 'playback',
-      createdAt: ago(2 * HOUR_MS),
-    })
-    const partlyWatched = await addMovie(old)
-    await database.db.insert(cinemaWatchProgress).values({
-      userId: viewerId,
-      movieId: partlyWatched.movieId,
-      positionMs: 60_000n,
-      durationMs: 600_000n,
-      updatedAt: ago(7 * DAY_MS),
-    })
-    const recentlyAdded = await addMovie({ addedAt: ago(DAY_MS) })
-    const handUpload = await addMovie({ ...old, downloaded: false })
+    await addPlay(played, ago(2 * HOUR_MS))
     const busy = await addMovie(old)
     await database.db.insert(cinemaDownloadJobs).values({
       tmdbMovieId: busy.tmdbMovieId,
       displayTitle: 'Busy',
       priority: 'low',
-      status: 'queued',
+      status: 'downloading',
     })
+    // Played 7 hours ago: no longer blocked, only warm.
+    const playedEarlier = await addMovie(old)
+    await addPlay(playedEarlier, ago(7 * HOUR_MS))
+    const handUpload = await addMovie({ ...old, downloaded: false })
 
+    const files = await loadFiles()
+    const blockOf = (fileId: string) =>
+      evictionHardBlock(
+        files.find((f) => f.mediaFileId === fileId)!,
+        NOW,
+      )
+    expect(blockOf(played.fileId)).toBe('recently_played')
+    expect(blockOf(busy.fileId)).toBe('active_job')
+    expect(blockOf(playedEarlier.fileId)).toBeNull()
+    expect(blockOf(handUpload.fileId)).toBeNull()
+
+    const ranked = rankEvictionCandidates(files, NOW)
+    expect(ranked.map((c) => c.file.mediaFileId).sort()).toEqual(
+      [playedEarlier.fileId, handUpload.fileId].sort(),
+    )
+  })
+
+  it('ranks a pilot, a hand upload, and a partly watched file after colder files', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
     const series = await addSeries()
     const pilot = await addEpisode(series, 1, 1, old)
+    const coldEpisode = await addEpisode(series, 1, 5, old)
+    const handUpload = await addMovie({ ...old, downloaded: false })
+    const partlyWatched = await addMovie(old)
+    await addUnfinishedProgress(partlyWatched.movieId, ago(3 * DAY_MS))
+    const cold = await addMovie(old)
+    const colder = await addMovie({ addedAt: ago(120 * DAY_MS) })
+
+    // A series with specials and no season 1: season 2 holds the pilot, specials never do.
+    const laterSeries = await addSeries()
+    const special = await addEpisode(laterSeries, 0, 1, old)
+    const laterPilot = await addEpisode(laterSeries, 2, 1, old)
+
+    const ranked = rankEvictionCandidates(await loadFiles(), NOW)
+    const order = ranked.map((c) => c.file.mediaFileId)
+    expect(order.slice(0, 4)).toEqual([
+      colder.fileId,
+      // Equally cold and equally sized, so in ID order.
+      ...[cold.fileId, coldEpisode.fileId, special.fileId].sort(),
+    ])
+    expect(order.slice(4, 6).sort()).toEqual(
+      [pilot.fileId, laterPilot.fileId].sort(),
+    )
+    expect(order.slice(6)).toEqual([partlyWatched.fileId, handUpload.fileId])
+
+    const kindsOf = (fileId: string) =>
+      ranked
+        .find((c) => c.file.mediaFileId === fileId)!
+        .keep.factors.map((f) => f.kind)
+    expect(kindsOf(pilot.fileId)).toEqual(['pilot'])
+    expect(kindsOf(laterPilot.fileId)).toEqual(['pilot'])
+    expect(kindsOf(special.fileId)).toEqual([])
+    expect(kindsOf(handUpload.fileId)).toEqual(['hand_upload'])
+    expect(kindsOf(partlyWatched.fileId)).toEqual(['partly_watched'])
+  })
+
+  it('fades the next up, partly watched, and recently added bonuses over 14 days', async () => {
+    const series = await addSeries()
     const watched = await addEpisode(series, 1, 2, {
-      addedAt: ago(40 * DAY_MS),
+      addedAt: ago(60 * DAY_MS),
     })
     await database.db.insert(cinemaWatchProgress).values({
       userId: viewerId,
@@ -180,76 +293,52 @@ describe('rankEvictionCandidates', () => {
       positionMs: 600_000n,
       durationMs: 600_000n,
       finished: true,
-      updatedAt: ago(DAY_MS),
+      updatedAt: ago(7 * DAY_MS),
     })
-    const nextUp = await addEpisode(series, 1, 3, old)
+    const nextUp = await addEpisode(series, 1, 3, { addedAt: ago(60 * DAY_MS) })
+    const added = await addMovie({ addedAt: ago(7 * DAY_MS) })
+    const stale = await addMovie({ addedAt: ago(60 * DAY_MS) })
+    await addUnfinishedProgress(stale.movieId, ago(15 * DAY_MS))
 
-    // A series with specials and no season 1: season 2 holds the pilot, specials never do.
-    const laterSeries = await addSeries()
-    const special = await addEpisode(laterSeries, 0, 1, {
-      addedAt: ago(50 * DAY_MS),
-    })
-    const laterPilot = await addEpisode(laterSeries, 2, 1, old)
-
-    // Evictable files.
-    const oldest = await addMovie({ addedAt: ago(90 * DAY_MS) })
-    const subtitleObject = await claim(100n)
-    await database.db.insert(cinemaSubtitleTracks).values({
-      mediaFileId: oldest.fileId,
-      objectId: subtitleObject,
-    })
-    const tiedLarge = await addMovie({ ...old, bytes: 5000n })
-    const tiedSmall = await addMovie({ ...old, bytes: 10n })
-    const playedLongAgo = await addMovie({ addedAt: ago(100 * DAY_MS) })
-    await database.db.insert(cinemaPlaybackEvents).values({
-      userId: viewerId,
-      movieId: playedLongAgo.movieId,
-      mediaFileId: playedLongAgo.fileId,
-      kind: 'offline_download',
-      createdAt: ago(20 * DAY_MS),
-    })
-    const staleProgress = await addMovie(old)
-    await database.db.insert(cinemaWatchProgress).values({
-      userId: viewerId,
-      movieId: staleProgress.movieId,
-      positionMs: 60_000n,
-      durationMs: 600_000n,
-      updatedAt: ago(30 * DAY_MS),
-    })
-
-    const files = await getEvictionFiles(database.db)
-    const ranked = rankEvictionCandidates(files, NOW)
-
-    expect(ranked.map((c) => c.file.mediaFileId)).toEqual([
-      oldest.fileId,
-      tiedLarge.fileId,
-      staleProgress.fileId,
-      tiedSmall.fileId,
-      special.fileId,
-      watched.fileId,
-      playedLongAgo.fileId,
-    ])
-    expect(ranked[0]!.sizeBytes).toBe(1100n)
-    expect(ranked.at(-1)!.lastActivityAt).toEqual(ago(20 * DAY_MS))
-
-    const protectionOf = (fileId: string) =>
-      evictionProtection(
+    const files = await loadFiles()
+    const factorsOf = (fileId: string) =>
+      keepScore(
         files.find((f) => f.mediaFileId === fileId)!,
         NOW,
-      )
-    expect(protectionOf(played.fileId)).toBe('recently_played')
-    expect(protectionOf(partlyWatched.fileId)).toBe('partly_watched')
-    expect(protectionOf(recentlyAdded.fileId)).toBe('recently_added')
-    expect(protectionOf(handUpload.fileId)).toBe('hand_upload')
-    expect(protectionOf(busy.fileId)).toBe('active_job')
-    expect(protectionOf(pilot.fileId)).toBe('pilot')
-    expect(protectionOf(nextUp.fileId)).toBe('next_up')
-    expect(protectionOf(laterPilot.fileId)).toBe('pilot')
+      ).factors
+    // A week into the window, each bonus is worth half its points.
+    expect(factorsOf(nextUp.fileId)).toEqual([
+      { kind: 'next_up', value: perGib(10, 1000) },
+    ])
+    expect(factorsOf(added.fileId)).toEqual([
+      { kind: 'recently_added', value: perGib(5, 1000) },
+    ])
+    expect(factorsOf(stale.fileId)).toEqual([])
   })
 
-  it("counts requests across all of a title's jobs", async () => {
-    const movie = await addMovie({ addedAt: ago(60 * DAY_MS) })
-    const [job] = await database.db
+  it('divides the score by size, so a big file goes before a warmer small one', async () => {
+    const big = await addMovie({ addedAt: ago(10 * DAY_MS), bytes: 40_000n })
+    const small = await addMovie({ addedAt: ago(60 * DAY_MS), bytes: 1000n })
+    const ranked = rankEvictionCandidates(await loadFiles(), NOW)
+    expect(ranked.map((c) => c.file.mediaFileId)).toEqual([
+      big.fileId,
+      small.fileId,
+    ])
+  })
+
+  it('scores plays, distinct viewers, and requests from the last 90 days', async () => {
+    const movie = await addMovie({ addedAt: ago(200 * DAY_MS) })
+    await addPlay(movie, ago(10 * DAY_MS))
+    await addPlay(movie, ago(20 * DAY_MS))
+    await addPlay(movie, ago(30 * DAY_MS), otherViewerId)
+    await addPlay(movie, ago(100 * DAY_MS), otherViewerId)
+    const subtitleObject = await claim(100n)
+    await database.db.insert(cinemaSubtitleTracks).values({
+      mediaFileId: movie.fileId,
+      objectId: subtitleObject,
+    })
+    // Requests on every job for the title count, history included, but only recent ones.
+    const [cancelled] = await database.db
       .insert(cinemaDownloadJobs)
       .values({
         tmdbMovieId: movie.tmdbMovieId,
@@ -258,16 +347,138 @@ describe('rankEvictionCandidates', () => {
         status: 'cancelled',
       })
       .returning()
-    await database.db.insert(cinemaRequests).values({
-      userId: viewerId,
-      jobId: job!.id,
-      priority: 'low',
-    })
-    const file = (await getEvictionFiles(database.db)).find(
+    await database.db.insert(cinemaRequests).values([
+      { userId: viewerId, jobId: cancelled!.id, priority: 'low' },
+      {
+        userId: otherViewerId,
+        jobId: cancelled!.id,
+        priority: 'low',
+        createdAt: ago(120 * DAY_MS),
+      },
+    ])
+
+    const file = (await loadFiles()).find(
       (f) => f.mediaFileId === movie.fileId,
     )!
-    expect(file.requests.count).toBe(1)
+    expect(file.sizeBytes).toBe(1100n)
+    expect(file.playback).toEqual({
+      lastAt: ago(10 * DAY_MS),
+      plays: 3,
+      viewers: 2,
+    })
+    expect(file.requests).toBe(1)
     expect(file.downloaded).toBe(true)
     expect(file.hasActiveJob).toBe(false)
+
+    const keep = keepScore(file, NOW)
+    expect(keep.factors).toEqual([
+      { kind: 'plays', value: perGib(3, 1100) },
+      { kind: 'distinct_viewers', value: perGib(10, 1100) },
+      { kind: 'requests', value: perGib(3, 1100) },
+    ])
+    // The last activity base, played 10 days ago with a 30 day half-life, adds the rest.
+    expect(keep.score / perGib(1, 1100)).toBeCloseTo(
+      16 + 10 * 0.5 ** (1 / 3),
+      6,
+    )
+  })
+
+  it("ranks the files of a viewer over their fair share before the other viewer's equally cold ones", async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const mine = [await addMovie(old), await addMovie(old), await addMovie(old)]
+    for (const movie of mine) await addRequest(movie.fileId, viewerId)
+    const theirs = await addMovie(old)
+    await addRequest(theirs.fileId, otherViewerId)
+    // Downloaded, but its requesters are gone: charged to no one and neutral.
+    const orphan = await addMovie(old)
+
+    // Five equal files and two people charged: a share is 2.5 files, the viewer is charged 3.
+    const files = await loadFiles()
+    expect(fairShareOverages(files)).toEqual(new Map([[viewerId, 1.2]]))
+
+    const ranked = rankEvictionCandidates(files, NOW)
+    const order = ranked.map((c) => c.file.mediaFileId)
+    expect(order.slice(0, 3).sort()).toEqual(mine.map((m) => m.fileId).sort())
+    expect(order.slice(3).sort()).toEqual([theirs.fileId, orphan.fileId].sort())
+
+    const keepOf = (fileId: string) =>
+      ranked.find((c) => c.file.mediaFileId === fileId)!.keep
+    const neutral = keepOf(theirs.fileId)
+    expect(neutral.factors).toEqual([])
+    expect(keepOf(orphan.fileId)).toEqual(neutral)
+    // Charged 1.2 times the share, so the score is divided by 1.2.
+    const penalized = keepOf(mine[0]!.fileId)
+    expect(penalized.score).toBeCloseTo(neutral.score / 1.2, 9)
+    expect(penalized.factors.map((f) => f.kind)).toEqual(['fair_share'])
+    expect(penalized.factors[0]!.value).toBeCloseTo(
+      penalized.score - neutral.score,
+      9,
+    )
+  })
+
+  it('averages the fair share effect of everyone a shared file is charged to', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const shared = await addMovie(old)
+    await addRequest(shared.fileId, viewerId)
+    await addRequest(shared.fileId, otherViewerId)
+    const mine = await addMovie(old)
+    await addRequest(mine.fileId, viewerId)
+    const alsoMine = await addMovie(old)
+    await addRequest(alsoMine.fileId, viewerId)
+
+    // A share is 1.5 files; the viewer is charged 2.5 and the other viewer 0.5.
+    const files = await loadFiles()
+    expect(fairShareOverages(files)).toEqual(new Map([[viewerId, 2.5 / 1.5]]))
+
+    const ranked = rankEvictionCandidates(files, NOW)
+    const keepOf = (fileId: string) =>
+      ranked.find((c) => c.file.mediaFileId === fileId)!.keep
+    const unscaled = keepScore(
+      files.find((f) => f.mediaFileId === shared.fileId)!,
+      NOW,
+    ).score
+    // The viewer's half keeps 0.6 of the score and the other viewer's half all of it.
+    expect(keepOf(mine.fileId).score).toBeCloseTo(unscaled * 0.6, 9)
+    expect(keepOf(shared.fileId).score).toBeCloseTo(unscaled * 0.8, 9)
+    expect(ranked.at(-1)!.file.mediaFileId).toBe(shared.fileId)
+  })
+
+  it('charges a Super-Admin nothing for hand uploads, even on titles they requested', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const uploads = [
+      await addMovie({ ...old, downloaded: false }),
+      await addMovie({ ...old, downloaded: false }),
+      await addMovie({ ...old, downloaded: false }),
+    ]
+    for (const upload of uploads) {
+      const [job] = await database.db
+        .insert(cinemaDownloadJobs)
+        .values({
+          tmdbMovieId: upload.tmdbMovieId,
+          displayTitle: 'Requested before the upload',
+          priority: 'low',
+          status: 'cancelled',
+        })
+        .returning()
+      await database.db
+        .insert(cinemaRequests)
+        .values({ userId: adminId, jobId: job!.id, priority: 'low' })
+    }
+    const mine = await addMovie(old)
+    await addRequest(mine.fileId, viewerId)
+    const theirs = await addMovie(old)
+    await addRequest(theirs.fileId, otherViewerId)
+
+    const files = await loadFiles()
+    expect(
+      files.find((f) => f.mediaFileId === uploads[0]!.fileId)!.requesterIds,
+    ).toEqual([adminId])
+    // Only the two viewers are charged, one file each, so no one is over.
+    expect(fairShareOverages(files)).toEqual(new Map())
+    for (const candidate of rankEvictionCandidates(files, NOW)) {
+      expect(candidate.keep.factors.map((f) => f.kind)).not.toContain(
+        'fair_share',
+      )
+    }
   })
 })

@@ -280,8 +280,12 @@ async function episodeJobPriorities(): Promise<Record<string, string>> {
   )
 }
 
-// Each title ("S<season>E<episode>" or "movie") mapped to its request origins, sorted and comma-joined.
-async function requestOrigins(): Promise<Record<string, string>> {
+// Each title ("S<season>E<episode>" or "movie") mapped to who requested it, sorted and comma-joined.
+async function requesters(): Promise<Record<string, string>> {
+  const names = new Map([
+    [alice.id, 'alice'],
+    [bob.id, 'bob'],
+  ])
   const rows = await ctx.db
     .select({ job: cinemaDownloadJobs, request: cinemaRequests })
     .from(cinemaRequests)
@@ -289,15 +293,15 @@ async function requestOrigins(): Promise<Record<string, string>> {
       cinemaDownloadJobs,
       eq(cinemaDownloadJobs.id, cinemaRequests.jobId),
     )
-  const origins: Record<string, string[]> = {}
+  const byTitle: Record<string, string[]> = {}
   for (const { job, request } of rows) {
     const key = job.tmdbMovieId
       ? 'movie'
       : `S${job.seasonNumber}E${job.episodeNumber}`
-    ;(origins[key] ??= []).push(request.origin)
+    ;(byTitle[key] ??= []).push(names.get(request.userId) ?? request.userId)
   }
   return Object.fromEntries(
-    Object.entries(origins).map(([k, v]) => [k, v.sort().join(',')]),
+    Object.entries(byTitle).map(([k, v]) => [k, v.sort().join(',')]),
   )
 }
 
@@ -515,18 +519,20 @@ describe('RequestTitle', () => {
 
   it('queues an episode high and the next episode medium', async () => {
     const res = await request(alice, episodeTarget(1, 2))
-    // The reply lists only what the viewer asked for.
+    // The reply lists the queued next episode too, since it is the viewer's request as well.
     expect(res.titles.map((t) => t.target?.target.value)).toMatchObject([
       { seasonNumber: 1, episodeNumber: 2 },
+      { seasonNumber: 1, episodeNumber: 3 },
+    ])
+    expect(res.titles.map((t) => t.status)).toEqual([
+      RequestStatus.REQUESTED,
+      RequestStatus.REQUESTED,
     ])
     expect(await episodeJobPriorities()).toEqual({
       S1E2: 'high',
       S1E3: 'medium',
     })
-    expect(await requestOrigins()).toEqual({
-      S1E2: 'viewer',
-      S1E3: 'automatic',
-    })
+    expect(await requesters()).toEqual({ S1E2: 'alice', S1E3: 'alice' })
     const [job] = await ctx.db
       .select()
       .from(cinemaDownloadJobs)
@@ -569,7 +575,6 @@ describe('RequestTitle', () => {
         details: {
           mode: 'REQUEST_MODE_WHEN_READY',
           priority: 'REQUEST_PRIORITY_MEDIUM',
-          automatic: true,
         },
       },
       {
@@ -588,7 +593,6 @@ describe('RequestTitle', () => {
         details: {
           mode: 'REQUEST_MODE_WHEN_READY',
           priority: 'REQUEST_PRIORITY_MEDIUM',
-          automatic: true,
         },
       },
     ])
@@ -666,32 +670,65 @@ describe('RequestTitle', () => {
       .where(eq(cinemaDownloadJobs.episodeNumber, 3))
 
     const res = await request(bob, episodeTarget(1, 3))
-    expect(res.titles.map((t) => t.status)).toEqual([RequestStatus.REQUESTED])
+    expect(res.titles[0]!.status).toBe(RequestStatus.REQUESTED)
     const [after] = await ctx.db
       .select()
       .from(cinemaDownloadJobs)
       .where(eq(cinemaDownloadJobs.episodeNumber, 3))
     expect(after!.id).toBe(before!.id)
     expect(after!.priority).toBe('high')
-    expect((await requestOrigins()).S1E3).toBe('automatic,viewer')
+    expect((await requesters()).S1E3).toBe('alice,bob')
     expect(await statusesOf(bob, [1, 3])).toEqual([RequestStatus.REQUESTED])
-    expect(await statusesOf(alice, [1, 3])).toEqual([
-      RequestStatus.NOT_REQUESTED,
-    ])
-  })
-
-  it("turns a viewer's own automatic request into theirs when they ask", async () => {
-    await request(alice, episodeTarget(1, 2))
-    await request(alice, episodeTarget(1, 3))
-    expect((await requestOrigins()).S1E3).toBe('viewer')
-    expect(await episodeJobPriorities()).toMatchObject({ S1E3: 'high' })
     expect(await statusesOf(alice, [1, 3])).toEqual([RequestStatus.REQUESTED])
   })
 
-  it('never turns a viewer request back into an automatic one', async () => {
-    await request(alice, seasonTarget(1))
+  it('shows the queued next episode with its download state', async () => {
     await request(alice, episodeTarget(1, 2))
-    expect((await requestOrigins()).S1E3).toBe('viewer')
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({
+        status: 'downloading',
+        downloaderStep: 'downloading',
+        downloadedBytes: 420n,
+        totalBytes: 1000n,
+      })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 3))
+    const res = await sourcesClient(alice.headers).getRequestStatuses({
+      targets: [
+        {
+          target: {
+            case: 'episode',
+            value: {
+              tmdbSeriesId: SERIES_TMDB_ID,
+              seasonNumber: 1,
+              episodeNumber: 3,
+            },
+          },
+        },
+      ],
+    })
+    expect(res.titles[0]).toMatchObject({
+      status: RequestStatus.PREPARING,
+      step: ViewerStep.DOWNLOADING,
+      percent: 42,
+    })
+  })
+
+  it('changes only the priority and mode when asking for a title already queued for you', async () => {
+    await request(alice, episodeTarget(1, 2))
+    await requestNow(alice, episodeTarget(1, 3))
+    const rows = await ctx.db
+      .select({ request: cinemaRequests })
+      .from(cinemaRequests)
+      .innerJoin(
+        cinemaDownloadJobs,
+        eq(cinemaDownloadJobs.id, cinemaRequests.jobId),
+      )
+      .where(eq(cinemaDownloadJobs.episodeNumber, 3))
+    expect(rows.map((r) => [r.request.priority, r.request.mode])).toEqual([
+      ['high', 'asap'],
+    ])
+    expect(await requesters()).toMatchObject({ S1E3: 'alice' })
   })
 
   it('starts a new job when the last one was unavailable', async () => {
@@ -764,10 +801,10 @@ describe('RequestTitle', () => {
     await setSharedLibraryCapBytes(ctx.db, 'cinema', 1025n)
     expect(await codeOf(request(alice, movieTarget))).toBe('ok')
     expect(await codeOf(request(alice, episodeTarget(1, 1)))).toBe('ok')
-    expect(await requestOrigins()).toEqual({
-      movie: 'viewer',
-      S1E1: 'viewer',
-      S1E2: 'automatic',
+    expect(await requesters()).toEqual({
+      movie: 'alice',
+      S1E1: 'alice',
+      S1E2: 'alice',
     })
   })
 
@@ -959,22 +996,22 @@ describe('GetRequestStatuses', () => {
     expect(await movieModeFor(alice)).toBe(RequestMode.UNSPECIFIED)
   })
 
-  it('leaves out an auto-queued next episode', async () => {
+  it('shows an auto-queued next episode as requested', async () => {
     await request(alice, episodeTarget(1, 2))
     expect(await statusesOf(alice, [1, 2], [1, 3])).toEqual([
       RequestStatus.REQUESTED,
-      RequestStatus.NOT_REQUESTED,
+      RequestStatus.REQUESTED,
     ])
   })
 
   it("never shows another viewer's requests", async () => {
     await request(alice, episodeTarget(1, 1))
-    await request(bob, episodeTarget(1, 2))
-    expect(await statusesOf(alice, [1, 1], [1, 2])).toEqual([
+    await request(bob, episodeTarget(2, 2))
+    expect(await statusesOf(alice, [1, 1], [2, 2])).toEqual([
       RequestStatus.REQUESTED,
       RequestStatus.NOT_REQUESTED,
     ])
-    expect(await statusesOf(bob, [1, 1], [1, 2])).toEqual([
+    expect(await statusesOf(bob, [1, 1], [2, 2])).toEqual([
       RequestStatus.NOT_REQUESTED,
       RequestStatus.REQUESTED,
     ])
@@ -1012,7 +1049,8 @@ describe('GetRequestStatuses', () => {
     expect(res.titles.map((t) => t.status)).toEqual([
       RequestStatus.REQUESTED,
       RequestStatus.PREPARING,
-      RequestStatus.NOT_REQUESTED,
+      // Queued for bob as the episode after the one he asked for.
+      RequestStatus.REQUESTED,
       RequestStatus.READY,
       RequestStatus.UNAVAILABLE,
     ])
@@ -1140,42 +1178,53 @@ function pause(ms = 150) {
 }
 
 describe('ListMyRequests', () => {
-  it("lists the caller's own requests newest first, without automatic or others' ones", async () => {
+  it("lists the caller's own requests newest first, without others' ones", async () => {
     await request(alice, movieTarget)
-    await request(alice, episodeTarget(1, 1))
-    await request(bob, episodeTarget(2, 1))
+    // The next episode has not aired, so nothing else is queued.
+    await request(alice, episodeTarget(2, 2))
+    await request(bob, episodeTarget(1, 1))
 
     const mine = await myRequests(alice)
     expect(mine.map((r) => r.displayTitle)).toEqual([
-      'Breaking Bad S01E01',
+      'Breaking Bad S02E02',
       'The Matrix',
     ])
     expect(mine[0]).toMatchObject({
       seriesTitle: 'Breaking Bad',
-      episodeTitle: 'Episode 1',
+      episodeTitle: 'Episode 2',
       mode: RequestMode.WHEN_READY,
       step: ViewerStep.FINDING_A_COPY,
     })
     expect(mine[0]!.target?.target.value).toMatchObject({
       tmdbSeriesId: SERIES_TMDB_ID,
-      seasonNumber: 1,
-      episodeNumber: 1,
+      seasonNumber: 2,
+      episodeNumber: 2,
     })
     expect(mine[0]!.requestedAt).toBeDefined()
     expect(mine[0]!.posterUrl).toContain('/poster/bb-poster.jpg?sig=')
-    expect(mine[0]!.stillUrl).toContain('/still/s1e1.jpg?sig=')
+    expect(mine[0]!.stillUrl).toContain('/still/s2e2.jpg?sig=')
     expect(mine[1]!.seriesTitle).toBe('')
     expect(mine[1]!.episodeTitle).toBe('')
     expect(mine[1]!.posterUrl).toContain('/poster/matrix-poster.jpg?sig=')
     expect(mine[1]!.stillUrl).toBe('')
-    expect((await myRequests(bob)).map((r) => r.displayTitle)).toEqual([
-      'Breaking Bad S02E01',
+    expect((await myRequests(bob)).map((r) => r.displayTitle).sort()).toEqual([
+      'Breaking Bad S01E01',
+      'Breaking Bad S01E02',
+    ])
+  })
+
+  it('lists a next episode queued for the caller', async () => {
+    await request(alice, episodeTarget(1, 2))
+    const mine = await myRequests(alice)
+    expect(mine.map((r) => r.displayTitle).sort()).toEqual([
+      'Breaking Bad S01E02',
+      'Breaking Bad S01E03',
     ])
   })
 
   it('keeps finished requests for 30 days', async () => {
     await request(alice, movieTarget)
-    await request(alice, episodeTarget(1, 1))
+    await request(alice, episodeTarget(2, 2))
     const day = 24 * 60 * 60 * 1000
     await ctx.db
       .update(cinemaDownloadJobs)
@@ -1187,20 +1236,20 @@ describe('ListMyRequests', () => {
         status: 'unavailable',
         updatedAt: new Date(Date.now() - 29 * day),
       })
-      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+      .where(eq(cinemaDownloadJobs.episodeNumber, 2))
     const mine = await myRequests(alice)
     expect(mine.map((r) => [r.displayTitle, r.step])).toEqual([
-      ['Breaking Bad S01E01', ViewerStep.UNAVAILABLE],
+      ['Breaking Bad S02E02', ViewerStep.UNAVAILABLE],
     ])
   })
 
   it('gives the library movie or series ID once the title has one', async () => {
     await request(alice, movieTarget)
-    await request(alice, episodeTarget(1, 1))
+    await request(alice, episodeTarget(2, 2))
     expect((await myRequests(alice)).map((r) => r.libraryId)).toEqual(['', ''])
 
     await addMovieToLibrary()
-    await addEpisodeToLibrary(1, 1)
+    await addEpisodeToLibrary(2, 2)
     const [movie] = await ctx.db.select().from(cinemaMovies)
     const [series] = await ctx.db.select().from(cinemaSeries)
     expect((await myRequests(alice)).map((r) => r.libraryId)).toEqual([
@@ -1253,22 +1302,17 @@ describe('CancelMyRequest', () => {
     expect(await codeOf(cancel(bob, bobs!.id))).toBe('ok')
   })
 
-  it("leaves other viewers' and automatic requests alone", async () => {
+  it("leaves other viewers' requests alone", async () => {
     await request(bob, movieTarget)
     await request(alice, episodeTarget(1, 1))
     const [bobs] = await myRequests(bob)
-    const [automatic] = await ctx.db
-      .select()
-      .from(cinemaRequests)
-      .where(eq(cinemaRequests.origin, 'automatic'))
 
     expect(await codeOf(cancel(alice, bobs!.id))).toBe('ok')
-    expect(await codeOf(cancel(alice, automatic!.id))).toBe('ok')
     expect(await codeOf(cancel(alice, randomUUID()))).toBe('ok')
-    expect(await requestOrigins()).toEqual({
-      movie: 'viewer',
-      S1E1: 'viewer',
-      S1E2: 'automatic',
+    expect(await requesters()).toEqual({
+      movie: 'bob',
+      S1E1: 'alice',
+      S1E2: 'alice',
     })
     expect(await codeOf(cancel(alice, 'nope'))).toBe(Code.InvalidArgument)
     expect(await codeOf(cancel(outsider, bobs!.id))).toBe(
@@ -1276,24 +1320,58 @@ describe('CancelMyRequest', () => {
     )
   })
 
-  it('keeps a job that still has an automatic request', async () => {
+  // Active episode jobs as "S<season>E<episode>" mapped to their status.
+  async function episodeJobStatuses(): Promise<Record<string, string>> {
+    const rows = await ctx.db.select().from(cinemaDownloadJobs)
+    return Object.fromEntries(
+      rows.map((r) => [`S${r.seasonNumber}E${r.episodeNumber}`, r.status]),
+    )
+  }
+
+  function requestFor(
+    items: { id: string; displayTitle: string }[],
+    suffix: string,
+  ) {
+    return items.find((r) => r.displayTitle.endsWith(suffix))!.id
+  }
+
+  it('leaves the next episode queued when the episode before it is cancelled', async () => {
+    await request(alice, episodeTarget(1, 2))
+    await cancel(alice, requestFor(await myRequests(alice), 'S01E02'))
+    expect(await requesters()).toEqual({ S1E3: 'alice' })
+    expect(await episodeJobStatuses()).toEqual({
+      S1E2: 'cancelled',
+      S1E3: 'queued',
+    })
+  })
+
+  it('lets a viewer cancel a next episode queued for them', async () => {
+    await request(alice, episodeTarget(1, 2))
+    await cancel(alice, requestFor(await myRequests(alice), 'S01E03'))
+    expect(await requesters()).toEqual({ S1E2: 'alice' })
+    expect(await episodeJobStatuses()).toEqual({
+      S1E2: 'queued',
+      S1E3: 'cancelled',
+    })
+    expect(await statusesOf(alice, [1, 3])).toEqual([
+      RequestStatus.NOT_REQUESTED,
+    ])
+  })
+
+  it('keeps a job another viewer has queued', async () => {
     await request(bob, episodeTarget(1, 1))
     await request(alice, episodeTarget(1, 2))
-    const [alices] = await myRequests(alice)
-    await cancel(alice, alices!.id)
-    expect(await requestOrigins()).toEqual({
-      S1E1: 'viewer',
-      S1E2: 'automatic',
-      S1E3: 'automatic',
+    await cancel(alice, requestFor(await myRequests(alice), 'S01E02'))
+    expect(await requesters()).toEqual({
+      S1E1: 'bob',
+      S1E2: 'bob',
+      S1E3: 'alice',
     })
-    const statuses = await ctx.db
-      .select({ status: cinemaDownloadJobs.status })
-      .from(cinemaDownloadJobs)
-    expect(statuses.map((s) => s.status)).toEqual([
-      'queued',
-      'queued',
-      'queued',
-    ])
+    expect(await episodeJobStatuses()).toEqual({
+      S1E1: 'queued',
+      S1E2: 'queued',
+      S1E3: 'queued',
+    })
   })
 
   it("lowers a queued job's priority to the requests left on it", async () => {

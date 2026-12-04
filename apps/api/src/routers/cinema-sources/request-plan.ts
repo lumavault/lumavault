@@ -9,7 +9,6 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import { getPlayableEpisodesBySeriesId } from '#/data/cinema/episode/get-episode.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
-import type { RequestOriginValue } from '#/data/cinema/request/types.js'
 import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
 import type { DbOrTx } from '#/db/index.js'
 import type {
@@ -29,9 +28,6 @@ import {
   titleInLibraryError,
   type RequestTargetValue,
 } from './convert.js'
-
-/** A title to queue, and whether the viewer asked for it or it was queued for them. */
-export type PlannedRequest = NewDownloadJob & { origin: RequestOriginValue }
 
 /** A stable key for one movie or episode, for set lookups. */
 export function targetKey(target: DownloadTarget): string {
@@ -94,9 +90,8 @@ function episodeJob(
   seasonNumber: number,
   episode: TmdbEpisodeDetails,
   priority: NewDownloadJob['priority'],
-  origin: RequestOriginValue = 'viewer',
   mode: RequestModeValue = 'when_ready',
-): PlannedRequest {
+): NewDownloadJob {
   return {
     target: {
       kind: 'episode',
@@ -114,7 +109,6 @@ function episodeJob(
     stillPath: episode.stillPath,
     priority,
     mode,
-    origin,
   }
 }
 
@@ -184,7 +178,7 @@ export async function planRequest(
   userId: string,
   mode: RequestModeValue,
   now = new Date(),
-): Promise<PlannedRequest[]> {
+): Promise<NewDownloadJob[]> {
   if (isRelayMode(mode) && target.kind === 'season') {
     throw seasonRelayModeError()
   }
@@ -209,7 +203,6 @@ export async function planRequest(
         posterPath: movie.posterPath,
         priority: 'high',
         mode,
-        origin: 'viewer',
       },
     ]
   }
@@ -234,7 +227,6 @@ export async function planRequest(
       target.seasonNumber,
       episodes[index]!,
       'high',
-      'viewer',
       mode,
     )
     const next = await nextEpisode(
@@ -246,13 +238,7 @@ export async function planRequest(
     )
     const following =
       next && hasAired(next.episode, today)
-        ? episodeJob(
-            series,
-            next.seasonNumber,
-            next.episode,
-            'medium',
-            'automatic',
-          )
+        ? episodeJob(series, next.seasonNumber, next.episode, 'medium')
         : null
     const jobs = following ? [requested, following] : [requested]
     const library = await inLibraryKeys(

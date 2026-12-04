@@ -8,8 +8,14 @@ import {
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import {
+  cinemaEvictions,
+  cinemaPlaybackEvents,
+} from '#/db/schemas/cinema/storage.js'
 import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import type { StorageGateway } from '#/lib/storage-gateway.js'
 import {
@@ -29,17 +35,19 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { asc } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
-const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
 const FILE_BYTES = 950n
 
 let database: TestDatabase
 let ctx: ModuleContext
 let deletedObjects: string[]
 let viewerId: string
+let otherViewerId: string
 let nextTmdbId = 1
 
 function ago(ms: number): Date {
@@ -102,6 +110,42 @@ async function addProgress(movieId: string, daysAgo: number) {
   })
 }
 
+// Older than the usage window, so it charges the requester without adding a request bonus.
+async function addRequest(fileId: string, userId: string) {
+  const [job] = await ctx.db
+    .select({ id: cinemaDownloadJobs.id })
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.mediaFileId, fileId))
+  await ctx.db.insert(cinemaRequests).values({
+    userId,
+    jobId: job!.id,
+    priority: 'low',
+    createdAt: ago(120 * DAY_MS),
+  })
+}
+
+async function addPilot(daysAgo: number): Promise<string> {
+  const [series] = await ctx.db
+    .insert(cinemaSeries)
+    .values({ tmdbId: nextTmdbId++, title: 'Pilot Show' })
+    .returning()
+  const [episode] = await ctx.db
+    .insert(cinemaEpisodes)
+    .values({
+      seriesId: series!.id,
+      tmdbId: nextTmdbId++,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      title: 'Pilot',
+    })
+    .returning()
+  return addFile(
+    { episodeId: episode!.id },
+    { tmdbSeriesId: series!.tmdbId, seasonNumber: 1, episodeNumber: 1 },
+    daysAgo,
+  )
+}
+
 beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
@@ -115,9 +159,11 @@ beforeAll(async () => {
     apps: appDataHooks(await loadModules()),
   })
   viewerId = randomUUID()
-  await ctx.db
-    .insert(user)
-    .values({ id: viewerId, name: 'Viewer', email: `${viewerId}@example.com` })
+  otherViewerId = randomUUID()
+  await ctx.db.insert(user).values([
+    { id: viewerId, name: 'Viewer', email: `${viewerId}@example.com` },
+    { id: otherViewerId, name: 'Other', email: `${otherViewerId}@example.com` },
+  ])
 })
 
 afterAll(async () => {
@@ -127,6 +173,7 @@ afterAll(async () => {
 beforeEach(async () => {
   deletedObjects = []
   await ctx.db.delete(cinemaEvictions)
+  await ctx.db.delete(cinemaPlaybackEvents)
   await ctx.db.delete(cinemaWatchProgress)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
@@ -138,8 +185,8 @@ beforeEach(async () => {
 })
 
 describe('evictColdFiles', () => {
-  it('frees a library over 90% of its cap down to under 80%, coldest first', async () => {
-    // Partly watched last week, so protected even though it is the oldest.
+  it('frees a library over 90% of its cap down to under 80%, lowest keep score first', async () => {
+    // Partly watched last week, so its bonus keeps it even though it is the oldest.
     const protectedMovie = await addMovie('Protected', 120)
     await addProgress(protectedMovie.movieId, 7)
 
@@ -190,6 +237,11 @@ describe('evictColdFiles', () => {
       .select()
       .from(cinemaEvictions)
       .orderBy(asc(cinemaEvictions.lastActivityAt))
+    // Cold files with no bonus score only their last activity, so no factors are recorded.
+    for (const e of evictions) {
+      expect(e.keepScore).toBeGreaterThan(0)
+      expect(e.factors).toEqual([])
+    }
     expect(
       evictions.map((e) => ({
         title: e.displayTitle,
@@ -233,6 +285,27 @@ describe('evictColdFiles', () => {
     expect(again.evicted).toBe(0)
   })
 
+  it("evicts a cold file of the viewer over their fair share before the other viewer's equally cold one", async () => {
+    const mine = []
+    for (let i = 0; i < 3; i++) {
+      const movie = await addMovie(`Mine ${i}`, 60)
+      await addRequest(movie.fileId, viewerId)
+      mine.push(movie)
+    }
+    const theirs = await addMovie('Theirs', 60)
+    await addRequest(theirs.fileId, otherViewerId)
+
+    // 4 files of 950 bytes: 3800 of 4000 is over 90%. Under 80% means 1 must go.
+    await setCinemaLibraryCap(ctx, 4_000n)
+    const summary = await evictColdFiles(ctx, { now: () => NOW })
+    expect(summary.evicted).toBe(1)
+
+    const [eviction] = await ctx.db.select().from(cinemaEvictions)
+    expect(mine.map((m) => m.movieId)).toContain(eviction!.movieId)
+    expect(eviction!.factors!.map((f) => f.kind)).toEqual(['fair_share'])
+    expect(eviction!.factors![0]!.value).toBeLessThan(0)
+  })
+
   it('does nothing at 90% of the cap or below', async () => {
     for (let i = 0; i < 9; i++) {
       await addMovie(`Movie ${i}`, 60)
@@ -261,5 +334,65 @@ describe('evictColdFiles', () => {
     )
     expect(deletedObjects).toEqual([])
     expect(await ctx.db.select().from(cinemaEvictions)).toEqual([])
+  })
+
+  it('never evicts a file played 2 hours ago or one with an active job, and stops without error', async () => {
+    const played = await addMovie('Playing', 60)
+    await ctx.db.insert(cinemaPlaybackEvents).values({
+      userId: viewerId,
+      movieId: played.movieId,
+      mediaFileId: played.fileId,
+      kind: 'playback',
+      createdAt: ago(2 * HOUR_MS),
+    })
+    const busy = await addMovie('Busy', 120)
+    await ctx.db.insert(cinemaDownloadJobs).values({
+      tmdbMovieId: busy.tmdbId,
+      displayTitle: 'Busy',
+      priority: 'low',
+      status: 'queued',
+    })
+    await addMovie('Cold', 60)
+    await addPilot(60)
+
+    // Far over the cap, so only the hard blocks keep anything.
+    await setCinemaLibraryCap(ctx, 1_000n)
+    const errors: unknown[] = []
+    const summary = await evictColdFiles(ctx, {
+      now: () => NOW,
+      onError: (err) => errors.push(err),
+    })
+
+    expect(errors).toEqual([])
+    expect(summary).toMatchObject({
+      usedBytesBefore: 3_800n,
+      usedBytesAfter: 1_900n,
+      evicted: 2,
+      skipped: 0,
+      failed: 0,
+    })
+    const remaining = await ctx.db
+      .select({ id: cinemaMediaFiles.id })
+      .from(cinemaMediaFiles)
+    expect(remaining.map((r) => r.id).sort()).toEqual(
+      [played.fileId, busy.fileId].sort(),
+    )
+
+    // The cold movie goes before the equally cold pilot, whose bonus is recorded.
+    const evictions = await ctx.db
+      .select()
+      .from(cinemaEvictions)
+      .orderBy(asc(cinemaEvictions.keepScore))
+    expect(evictions.map((e) => e.displayTitle)).toEqual([
+      'Cold',
+      'Pilot Show S01E01',
+    ])
+    expect(evictions[1]!.factors).toEqual([
+      { kind: 'pilot', value: expect.any(Number) },
+    ])
+
+    // The next pass finds only hard-blocked files and does nothing.
+    const again = await evictColdFiles(ctx, { now: () => NOW })
+    expect(again).toMatchObject({ evicted: 0, skipped: 0, failed: 0 })
   })
 })

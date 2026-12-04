@@ -9,10 +9,10 @@ import {
   WorkerRunStatus,
   type ApiKeySchema,
   type CreateApiKeyRequest,
-  type GetInstanceStorageResponseSchema,
   type HouseholdInviteSchema,
   type HouseholdSchema,
   type HouseholdSummarySchema,
+  type InstanceStorageSchema,
   type MemberInviteSchema,
   type MemberSchema,
   type UsageSchema,
@@ -40,7 +40,10 @@ import type {
   HouseholdSummary,
   HouseholdView,
 } from '#/services/households/index.js'
-import type { InstanceStorage } from '#/services/quotas/index.js'
+import {
+  SHARED_LIBRARY_APPS,
+  type InstanceStorage,
+} from '#/services/quotas/index.js'
 import type {
   WorkerRunRecord,
   WorkerSnapshot,
@@ -267,7 +270,7 @@ export function workerToWire(
 /** The instance storage picture. Absent values stay unset on the wire. */
 export function instanceStorageToWire(
   s: InstanceStorage,
-): MessageInitShape<typeof GetInstanceStorageResponseSchema> {
+): MessageInitShape<typeof InstanceStorageSchema> {
   return {
     limitBytes: s.limitBytes ?? undefined,
     poolUsedBytes: s.poolUsedBytes,
@@ -292,4 +295,13 @@ export function instanceStorageToWire(
       downloadsInFlightBytes: l.downloadsInFlightBytes,
     })),
   }
+}
+
+/** The shared library app named by a request. Only Cinema and Arcade have one. */
+export function sharedLibraryAppFromWire(app: App): IamApp {
+  const parsed = appFromWire(app)
+  if (!SHARED_LIBRARY_APPS.includes(parsed)) {
+    throw new ConnectError('app has no shared library', Code.InvalidArgument)
+  }
+  return parsed
 }

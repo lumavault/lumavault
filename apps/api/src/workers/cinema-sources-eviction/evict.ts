@@ -11,7 +11,11 @@ import {
   type LibraryStorage,
 } from '#/services/quotas/index.js'
 
-import { EVICTION_START_PERCENT, EVICTION_STOP_PERCENT } from './constants.js'
+import {
+  EVICTION_START_PERCENT,
+  EVICTION_STOP_PERCENT,
+  USAGE_WINDOW_MS,
+} from './constants.js'
 import { rankEvictionCandidates } from './rank.js'
 
 export interface EvictionSweepSummary {
@@ -21,7 +25,7 @@ export interface EvictionSweepSummary {
   usedBytesAfter: bigint
   evicted: number
   freedBytes: bigint
-  /** Candidates that became protected or disappeared before they could be evicted. */
+  /** Candidates that disappeared before they could be evicted. */
   skipped: number
   failed: number
 }
@@ -43,8 +47,9 @@ export function evictionShouldStart(storage: LibraryStorage): boolean {
 }
 
 /**
- * Runs one pass: when library usage passes the start percent of the cap, evicts the coldest
- * unprotected files until usage is under the stop percent. With no cap it does nothing.
+ * Runs one pass: when library usage passes the start percent of the cap, evicts the file with
+ * the lowest keep score, one at a time, until usage is under the stop percent or only
+ * hard-blocked files are left. With no cap it does nothing.
  */
 export async function evictColdFiles(
   ctx: SweepContext,
@@ -66,44 +71,48 @@ export async function evictColdFiles(
     return summary
   }
 
-  const candidates = rankEvictionCandidates(
-    await getEvictionFiles(ctx.db),
-    now(),
-  )
-  for (const candidate of candidates) {
-    if (
-      summary.usedBytesAfter * 100n < cap * EVICTION_STOP_PERCENT ||
-      options.shouldStop?.()
-    ) {
+  // Files that disappeared or failed this pass, so the next ranking does not pick them again.
+  const passedOver = new Set<string>()
+  while (
+    summary.usedBytesAfter * 100n >= cap * EVICTION_STOP_PERCENT &&
+    !options.shouldStop?.()
+  ) {
+    // Reload and rank every file before each delete: the load rechecks the hard blocks, and
+    // each eviction can change the order.
+    const at = now()
+    const files = await getEvictionFiles(
+      ctx.db,
+      new Date(at.getTime() - USAGE_WINDOW_MS),
+    )
+    // Rank every file, so ones passed over still count toward charges and usage.
+    const next = rankEvictionCandidates(files, at).find(
+      (c) => !passedOver.has(c.file.mediaFileId),
+    )
+    if (!next) {
+      // Only hard-blocked files are left; a later pass retries once they are free.
       break
     }
+    passedOver.add(next.file.mediaFileId)
     try {
-      // Rank the file again on fresh data, which rechecks every protection.
-      const [fresh] = rankEvictionCandidates(
-        await getEvictionFiles(ctx.db, candidate.file.mediaFileId),
-        now(),
-      )
-      if (!fresh) {
-        summary.skipped += 1
-        continue
-      }
-      // Accepted race: a playback link handed out between this recheck and the delete points
-      // at a deleted object. The window is milliseconds on a title cold for weeks; the viewer
-      // sees an error and the title shows as not available on reload.
-      if (!(await removeMediaFile(ctx, fresh.file.mediaFileId))) {
+      // Accepted race: a playback link handed out between this load and the delete points
+      // at a deleted object. The window is milliseconds on a cold title; the viewer sees an
+      // error and the title shows as not available on reload.
+      if (!(await removeMediaFile(ctx, next.file.mediaFileId))) {
         summary.skipped += 1
         continue
       }
       await createEviction(ctx.db, {
-        movieId: fresh.file.movieId,
-        episodeId: fresh.file.episodeId,
-        displayTitle: evictionDisplayTitle(fresh.file),
-        sizeBytes: fresh.sizeBytes,
-        lastActivityAt: fresh.lastActivityAt,
+        movieId: next.file.movieId,
+        episodeId: next.file.episodeId,
+        displayTitle: evictionDisplayTitle(next.file),
+        sizeBytes: next.sizeBytes,
+        lastActivityAt: next.lastActivityAt,
+        keepScore: next.keep.score,
+        factors: next.keep.factors,
       })
       summary.evicted += 1
-      summary.freedBytes += fresh.sizeBytes
-      summary.usedBytesAfter -= fresh.sizeBytes
+      summary.freedBytes += next.sizeBytes
+      summary.usedBytesAfter -= next.sizeBytes
     } catch (err) {
       options.onError?.(err)
       summary.failed += 1

@@ -18,12 +18,17 @@ export interface EvictionFile {
   downloaded: boolean
   /** A queued or downloading job exists for the file's movie or episode. */
   hasActiveJob: boolean
-  /** Playback and offline download links handed out for this file. */
-  playback: { count: number; lastAt: Date | null }
+  /**
+   * Playback and offline download links handed out for this file: when the last one was, and
+   * how many and how many different people since the loader's activity cutoff.
+   */
+  playback: { lastAt: Date | null; plays: number; viewers: number }
   /** Latest update across viewers' progress on the file's movie or episode. */
   progress: { lastUnfinishedAt: Date | null; lastFinishedAt: Date | null }
-  /** Requests on every job for the file's movie or episode, history included. */
-  requests: { count: number; lastAt: Date | null }
+  /** Requests since the activity cutoff on every job for the file's movie or episode. */
+  requests: number
+  /** Everyone with a request on any job for the file's movie or episode, at any time. */
+  requesterIds: string[]
   episode: EvictionEpisode | null
 }
 

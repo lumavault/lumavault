@@ -11,10 +11,6 @@ export {
   EVICTION_INTERVAL_MS,
   EVICTION_START_PERCENT,
   EVICTION_STOP_PERCENT,
-  NEXT_UP_WINDOW_MS,
-  PARTLY_WATCHED_WINDOW_MS,
-  RECENT_PLAYBACK_WINDOW_MS,
-  RECENTLY_ADDED_WINDOW_MS,
 } from './constants.js'
 export {
   evictColdFiles,
@@ -23,10 +19,13 @@ export {
   type EvictionSweepSummary,
 } from './evict.js'
 export {
-  evictionProtection,
+  evictionHardBlock,
+  fairShareOverages,
+  keepScore,
   rankEvictionCandidates,
   type EvictionCandidate,
-  type EvictionProtection,
+  type EvictionHardBlock,
+  type KeepScore,
 } from './rank.js'
 
 export interface EvictionWorker {
@@ -164,7 +163,7 @@ export const module: ApiModule = {
       id: CINEMA_SOURCES_EVICTION_WORKER_ID,
       name: 'Cinema library eviction',
       description:
-        'When the shared Cinema library passes 90% of its cap, deletes the stored files of the coldest unprotected titles until it is under 80%. Catalog entries, art, and watch progress stay.',
+        'When the shared Cinema library passes 90% of its cap, deletes the stored files with the lowest keep score, skipping any in use, until it is under 80%. Catalog entries, art, and watch progress stay.',
       schedule: 'Every 5 minutes',
       async run(ctx) {
         const summary = worker

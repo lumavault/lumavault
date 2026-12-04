@@ -138,9 +138,8 @@ function describe(
     case 'requested':
     case 'joined': {
       const verb = d.case === 'requested' ? 'Requested' : 'Joined'
-      const automatic = d.value.automatic ? ', automatic' : ''
       return {
-        title: `${verb} by ${who(event)} (${MODE_LABELS[d.value.mode]}, ${PRIORITY_LABELS[d.value.priority]} priority${automatic})`,
+        title: `${verb} by ${who(event)} (${MODE_LABELS[d.value.mode]}, ${PRIORITY_LABELS[d.value.priority]} priority)`,
       }
     }
     case 'ranked': {

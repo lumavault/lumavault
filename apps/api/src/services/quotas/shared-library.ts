@@ -9,6 +9,7 @@ import type { DbOrTx } from '#/db/index.js'
 import type { IamApp } from '#/iam/constants.js'
 import type { ModuleContext } from '#/server/modules.js'
 
+import { refuseCapBelowHeld } from './limits.js'
 import type { LibraryStorage } from './types.js'
 
 export type Deps = Pick<ModuleContext, 'db' | 'apps'>
@@ -21,13 +22,38 @@ export async function getCinemaLibraryStorage(
   return measureSharedLibrary(ctx, ctx.db, 'cinema', capBytes)
 }
 
-/** Sets or, with null, clears the shared Cinema library cap, and returns the new storage. */
+/**
+ * Sets or, with null, clears the shared Cinema library cap, and returns the new storage.
+ * Unchecked, for the old Cinema Sources RPC until the Admin Storage page replaces it.
+ */
 export async function setCinemaLibraryCap(
   ctx: Deps,
   capBytes: bigint | null,
 ): Promise<LibraryStorage> {
   await setSharedLibraryCapBytes(ctx.db, 'cinema', capBytes)
   return measureSharedLibrary(ctx, ctx.db, 'cinema', capBytes)
+}
+
+/**
+ * Sets or, with null, clears an app's shared library cap, and returns the new storage.
+ * Refused below what the library holds. Holds the instance settings row lock that shared
+ * reservations take, so usage cannot grow while it checks.
+ */
+export async function setSharedLibraryCap(
+  ctx: Deps,
+  app: IamApp,
+  capBytes: bigint | null,
+): Promise<LibraryStorage> {
+  return ctx.db.transaction(async (tx) => {
+    await createInstanceSettingsIfMissing(tx)
+    await getInstanceSettingsForUpdate(tx)
+    const storage = await measureSharedLibrary(ctx, tx, app, capBytes)
+    if (capBytes !== null) {
+      refuseCapBelowHeld(capBytes, storage.usedBytes, 'library')
+    }
+    await setSharedLibraryCapBytes(tx, app, capBytes)
+    return storage
+  })
 }
 
 /**
