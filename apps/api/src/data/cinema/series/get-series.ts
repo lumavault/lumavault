@@ -47,11 +47,19 @@ function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
         sql<number>`count(distinct ${cinemaEpisodes.id}) filter (where ${cinemaWatchProgress.finished} is true)::int`.as(
           'watched_episode_count',
         ),
+      totalSizeBytes:
+        sql<string>`coalesce(sum(${iamObjectClaims.bytes}), 0)::bigint`.as(
+          'total_size_bytes',
+        ),
     })
     .from(cinemaEpisodes)
     .leftJoin(
       cinemaMediaFiles,
       eq(cinemaMediaFiles.episodeId, cinemaEpisodes.id),
+    )
+    .leftJoin(
+      iamObjectClaims,
+      eq(iamObjectClaims.objectId, cinemaMediaFiles.objectId),
     )
     .leftJoin(
       cinemaWatchProgress,
@@ -71,6 +79,7 @@ interface SeriesQueryRow {
   backdropObjectId: string | null
   watchedEpisodeCount: number
   totalEpisodeCount: number
+  totalSizeBytes: string | bigint
   addedAt: Date | string | null
 }
 
@@ -85,6 +94,7 @@ function toCatalogSeriesSummary(row: SeriesQueryRow): CatalogSeriesSummary {
     backdropObjectId: row.backdropObjectId,
     watchedEpisodeCount: Number(row.watchedEpisodeCount),
     totalEpisodeCount: Number(row.totalEpisodeCount),
+    totalSizeBytes: BigInt(row.totalSizeBytes),
     createdAt: row.series.createdAt,
     addedAt: row.addedAt === null ? null : asDate(row.addedAt),
   }
@@ -107,6 +117,7 @@ function selectSeries(db: DbOrTx, userId: string, withFile: boolean) {
       backdropObjectId: backdropClaim.objectId,
       watchedEpisodeCount: stats.watchedEpisodeCount,
       totalEpisodeCount: stats.totalEpisodeCount,
+      totalSizeBytes: stats.totalSizeBytes,
       addedAt: stats.addedAt,
     })
     .from(cinemaSeries)

@@ -30,6 +30,7 @@ export interface CatalogSeriesSummary extends SeriesHeader {
   firstAirYear: number | null
   watchedEpisodeCount: number
   totalEpisodeCount: number
+  totalSizeBytes: bigint
   createdAt: Date
   addedAt: Date | null
 }

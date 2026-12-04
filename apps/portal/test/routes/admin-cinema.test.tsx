@@ -3,10 +3,12 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import type { UploadOptions } from '@lumavault/sdk'
 import {
   AddMediaFileResponseSchema,
+  DeleteMediaFileResponseSchema,
   ListMediaFilesResponseSchema,
   ListSeriesResponseSchema,
   MediaContainer,
   MediaFileFilter,
+  type DeleteMediaFileRequest,
   type ListMediaFilesRequest,
   type ListSeriesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -67,6 +69,7 @@ const SERIES_LIST = create(ListSeriesResponseSchema, {
       title: 'The Bear',
       firstAirYear: 2022,
       totalEpisodeCount: 2,
+      totalSizeBytes: 2560n * 1024n * 1024n,
     },
   ],
 })
@@ -142,12 +145,19 @@ interface Calls {
   cancel: CancelUploadRequest[]
   list: ListMediaFilesRequest[]
   listSeries: ListSeriesRequest[]
+  deleteFiles: DeleteMediaFileRequest[]
 }
 
 function renderCinema(
   options: { addMediaFile?: () => never } = {},
 ): Calls & ReturnType<typeof renderPortal> {
-  const calls: Calls = { prepare: [], cancel: [], list: [], listSeries: [] }
+  const calls: Calls = {
+    prepare: [],
+    cancel: [],
+    list: [],
+    listSeries: [],
+    deleteFiles: [],
+  }
   const rendered = renderPortal({
     initialPath: '/admin/cinema',
     iamHandlers: {
@@ -174,6 +184,10 @@ function renderCinema(
       listSeries: (req) => {
         calls.listSeries.push(req)
         return SERIES_LIST
+      },
+      deleteMediaFile: (req) => {
+        calls.deleteFiles.push(req)
+        return create(DeleteMediaFileResponseSchema, {})
       },
       addMediaFile:
         options.addMediaFile ??
@@ -237,18 +251,29 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Series' }))
     expect(await screen.findByText('The Bear')).toBeInTheDocument()
+    expect(screen.getByText('2.5 GB')).toBeInTheDocument()
     expect(screen.getByText('2 episodes')).toBeInTheDocument()
     expect(listSeries).toHaveLength(1)
 
-    const seriesToggle = screen.getByRole('button', { name: /The Bear/ })
+    const seriesToggle = screen.getByRole('button', { name: /^The Bear/ })
     expect(seriesToggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(seriesToggle)
     expect(seriesToggle).toHaveAttribute('aria-expanded', 'true')
 
-    const season1 = await screen.findByRole('region', { name: 'Season 1' })
+    const season1Toggle = await screen.findByRole('button', {
+      name: /^Season 1/,
+    })
+    expect(season1Toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Hands')).not.toBeInTheDocument()
+
+    fireEvent.click(season1Toggle)
+    expect(season1Toggle).toHaveAttribute('aria-expanded', 'true')
+    const season1 = screen.getByRole('region', { name: 'Season 1' })
     expect(within(season1).getByText('S01E02')).toBeInTheDocument()
     expect(within(season1).getByText('Hands')).toBeInTheDocument()
     expect(within(season1).getByText('the-bear-1x02.mp4')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all seasons' }))
     const season2 = screen.getByRole('region', { name: 'Season 2' })
     expect(within(season2).getByText('S02E01')).toBeInTheDocument()
     expect(within(season2).getByText('Beef')).toBeInTheDocument()
@@ -257,6 +282,41 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Unmatched' }))
     expect(await screen.findByText('home-movie.mp4')).toBeInTheDocument()
     expect(list.at(-1)?.filter).toBe(MediaFileFilter.UNMATCHED)
+  })
+
+  it('bulk deletes selected seasons and selected shows', async () => {
+    const { deleteFiles } = renderCinema()
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Series' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^The Bear/ }))
+    await screen.findByRole('button', { name: /^Season 1/ })
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Season 1' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Season 2' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete selected seasons' }),
+    )
+
+    let confirm = await screen.findByRole('alertdialog', {
+      name: 'Delete 2 files?',
+    })
+    fireEvent.click(
+      within(confirm).getByRole('button', { name: 'Delete 2 files' }),
+    )
+    await waitFor(() => expect(deleteFiles).toHaveLength(2))
+    expect(deleteFiles.map((d) => d.mediaFileId)).toEqual(['file-2', 'file-2b'])
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select The Bear' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete selected shows (1)' }),
+    )
+    confirm = await screen.findByRole('alertdialog', {
+      name: 'Delete 2 files?',
+    })
+    fireEvent.click(
+      within(confirm).getByRole('button', { name: 'Delete 2 files' }),
+    )
+    await waitFor(() => expect(deleteFiles).toHaveLength(4))
   })
 
   it('shows the Sources card below the library files', async () => {

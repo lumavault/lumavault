@@ -186,6 +186,8 @@ message SeriesSummary {
   uint32 watched_episode_count = 8;
   uint32 total_episode_count = 9;
   google.protobuf.Timestamp added_at = 10;
+  // Combined size in bytes of stored media files across all episodes of this series.
+  uint64 total_size_bytes = 11;
 }
 
 message Episode {
@@ -228,6 +230,8 @@ message Series {
   uint32 total_episode_count = 9;
   repeated Season seasons = 10;
   google.protobuf.Timestamp added_at = 11;
+  // Combined size in bytes of stored media files across all episodes of this series.
+  uint64 total_size_bytes = 12;
 }
 
 message CatalogItem {

@@ -9,6 +9,7 @@ import {
 import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { Checkbox } from '@lumavault/ui/components/ui/checkbox'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
@@ -75,8 +76,10 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
   const [fileError, setFileError] = React.useState<string | null>(null)
   const [uploadError, setUploadError] = React.useState<string | null>(null)
   const [isUploading, setIsUploading] = React.useState(false)
-  const [deleteTarget, setDeleteTarget] = React.useState<SubtitleTrack | null>(
-    null,
+  const [isDeleting, setIsDeleting] = React.useState(false)
+  const [deleteTargets, setDeleteTargets] = React.useState<SubtitleTrack[]>([])
+  const [selectedIds, setSelectedIds] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
   )
 
   const clients = React.useMemo(
@@ -104,18 +107,53 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
     [queryClient, file.id],
   )
 
-  const removeTrack = useMutation(CinemaService.method.deleteSubtitleTrack, {
-    onSuccess: () => {
+  const removeTrack = useMutation(CinemaService.method.deleteSubtitleTrack)
+
+  async function confirmDeleteTracks() {
+    if (deleteTargets.length === 0) return
+    setIsDeleting(true)
+    const deleted: string[] = []
+    let failure: unknown
+    for (const track of deleteTargets) {
+      try {
+        await removeTrack.mutateAsync({ subtitleTrackId: track.id })
+        deleted.push(track.id)
+      } catch (err) {
+        failure ??= err
+      }
+    }
+    setIsDeleting(false)
+
+    if (deleted.length > 0) {
       void invalidateTracks()
-      toast.success('Deleted subtitle track.')
-      setDeleteTarget(null)
-    },
-    onError: (err) => {
-      toast.error('Could not delete subtitle track.', {
-        description: rpcErrorMessage(err, 'The delete failed.'),
+      setDeleteTargets((current) =>
+        current.filter((track) => !deleted.includes(track.id)),
+      )
+      setSelectedIds((current) => {
+        const next = new Set(current)
+        for (const id of deleted) {
+          next.delete(id)
+        }
+        return next
       })
-    },
-  })
+    }
+    if (failure === undefined) {
+      toast.success(
+        deleteTargets.length === 1
+          ? 'Deleted subtitle track.'
+          : `Deleted ${deleteTargets.length} subtitle tracks.`,
+      )
+      setDeleteTargets([])
+      return
+    }
+    const failedCount = deleteTargets.length - deleted.length
+    toast.error(
+      deleteTargets.length === 1
+        ? 'Could not delete subtitle track.'
+        : `Could not delete ${failedCount} of ${deleteTargets.length} subtitle tracks.`,
+      { description: rpcErrorMessage(failure, 'The delete failed.') },
+    )
+  }
 
   const form = useAppForm({
     defaultValues: {
@@ -199,17 +237,41 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
   }
 
   function handleOpenChange(open: boolean) {
-    if (!open && !isUploading && !removeTrack.isPending) {
+    if (!open && !isUploading && !isDeleting) {
       onClose()
     }
   }
 
   const tracks = tracksQuery.data?.tracks ?? []
+  const selectedTracks = tracks.filter((track) => selectedIds.has(track.id))
+  const allSelected =
+    tracks.length > 0 && selectedTracks.length === tracks.length
+  const someSelected = selectedTracks.length > 0 && !allSelected
+  const singleDeleteTarget =
+    deleteTargets.length === 1 ? deleteTargets[0] : undefined
+
+  function toggleTrackSelected(trackId: string, checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (checked) {
+        next.add(trackId)
+      } else {
+        next.delete(trackId)
+      }
+      return next
+    })
+  }
+
+  function toggleAllSelected(checked: boolean) {
+    setSelectedIds(
+      checked ? new Set(tracks.map((track) => track.id)) : new Set(),
+    )
+  }
 
   return (
     <>
       <Dialog open onOpenChange={handleOpenChange}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Subtitles for {file.filename}</DialogTitle>
             <DialogDescription>
@@ -238,39 +300,81 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
                 title="No subtitle tracks yet."
               />
             ) : (
-              <ul className="divide-y rounded-md border">
-                {tracks.map((track) => (
-                  <li
-                    key={track.id}
-                    className="flex items-center justify-between gap-3 px-3 py-2"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="truncate font-medium">
-                        {trackTitle(track)}
-                      </span>
-                      {track.language ? (
-                        <Badge variant="outline">{track.language}</Badge>
-                      ) : null}
-                      {track.isDefault ? (
-                        <Badge variant="secondary">Default</Badge>
-                      ) : null}
-                      {track.isForced ? (
-                        <Badge variant="secondary">Forced</Badge>
-                      ) : null}
-                    </div>
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Checkbox
+                      aria-label="Select all subtitles"
+                      checked={allSelected}
+                      indeterminate={someSelected}
+                      disabled={isUploading || isDeleting}
+                      onCheckedChange={(checked) =>
+                        toggleAllSelected(Boolean(checked))
+                      }
+                    />
+                    <span>
+                      {selectedTracks.length > 0
+                        ? `${selectedTracks.length} selected`
+                        : `Select all (${tracks.length})`}
+                    </span>
+                  </label>
+                  {selectedTracks.length > 0 ? (
                     <Button
                       type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Delete ${trackTitle(track)}`}
-                      disabled={isUploading || removeTrack.isPending}
-                      onClick={() => setDeleteTarget(track)}
+                      variant="destructive"
+                      size="xs"
+                      disabled={isUploading || isDeleting}
+                      onClick={() => setDeleteTargets(selectedTracks)}
                     >
-                      <Trash2Icon />
+                      <Trash2Icon data-icon="inline-start" />
+                      Delete selected ({selectedTracks.length})
                     </Button>
-                  </li>
-                ))}
-              </ul>
+                  ) : null}
+                </div>
+                <ul className="max-h-60 divide-y overflow-y-auto rounded-md border">
+                  {tracks.map((track) => (
+                    <li
+                      key={track.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <Checkbox
+                          aria-label={`Select ${trackTitle(track)}`}
+                          checked={selectedIds.has(track.id)}
+                          disabled={isUploading || isDeleting}
+                          onCheckedChange={(checked) =>
+                            toggleTrackSelected(track.id, Boolean(checked))
+                          }
+                        />
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="truncate font-medium">
+                            {trackTitle(track)}
+                          </span>
+                          {track.language ? (
+                            <Badge variant="outline">{track.language}</Badge>
+                          ) : null}
+                          {track.isDefault ? (
+                            <Badge variant="secondary">Default</Badge>
+                          ) : null}
+                          {track.isForced ? (
+                            <Badge variant="secondary">Forced</Badge>
+                          ) : null}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Delete ${trackTitle(track)}`}
+                        disabled={isUploading || isDeleting}
+                        onClick={() => setDeleteTargets([track])}
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
 
             <Separator />
@@ -370,25 +474,30 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
       </Dialog>
 
       <ConfirmDialog
-        open={deleteTarget !== null}
+        open={deleteTargets.length > 0}
         onOpenChange={(open) => {
-          if (!open && !removeTrack.isPending) {
-            setDeleteTarget(null)
+          if (!open && !isDeleting) {
+            setDeleteTargets([])
           }
         }}
         title={
-          deleteTarget
-            ? `Delete ${trackTitle(deleteTarget)}?`
-            : 'Delete subtitle?'
+          singleDeleteTarget
+            ? `Delete ${trackTitle(singleDeleteTarget)}?`
+            : `Delete ${deleteTargets.length} subtitle tracks?`
         }
-        description="This removes the subtitle track and frees its stored file."
-        confirmLabel="Delete subtitle"
+        description={
+          singleDeleteTarget
+            ? 'This removes the subtitle track and frees its stored file.'
+            : 'This removes the selected subtitle tracks and frees their stored files.'
+        }
+        confirmLabel={
+          singleDeleteTarget
+            ? 'Delete subtitle'
+            : `Delete ${deleteTargets.length} subtitles`
+        }
         confirmVariant="destructive"
-        isPending={removeTrack.isPending}
-        onConfirm={() => {
-          if (!deleteTarget) return
-          removeTrack.mutate({ subtitleTrackId: deleteTarget.id })
-        }}
+        isPending={isDeleting}
+        onConfirm={() => void confirmDeleteTracks()}
       />
     </>
   )

@@ -475,6 +475,7 @@ function seriesBaseFields(series: CatalogSeriesSummary, artUrl: ArtUrlSigner) {
     backdropUrl: artUrl(series.backdropObjectId),
     watchedEpisodeCount: series.watchedEpisodeCount,
     totalEpisodeCount: series.totalEpisodeCount,
+    totalSizeBytes: series.totalSizeBytes,
     addedAt: series.addedAt ? timestampFromDate(series.addedAt) : undefined,
   }
 }
@@ -484,7 +485,10 @@ export function seriesSummaryToWire(
   series: PlayableSeriesSummary,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof SeriesSummarySchema> {
-  return seriesBaseFields(series, artUrl)
+  return {
+    ...seriesBaseFields(series, artUrl),
+    totalSizeBytes: series.totalSizeBytes,
+  }
 }
 
 /** An episode row as a CinemaService Episode message, not available with added_at unset when it has no file. */

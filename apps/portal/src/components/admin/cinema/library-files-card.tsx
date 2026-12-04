@@ -145,6 +145,7 @@ export function LibraryFilesCard({
             onPrevious={onPrevious}
             onNext={onNext}
             actions={actions}
+            onDeleteFiles={setDeleteFiles}
           />
         ) : isPending ? (
           <div className="flex flex-col gap-2">
