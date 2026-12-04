@@ -1154,6 +1154,7 @@ describe('ListMyRequests', () => {
     ])
     expect(mine[0]).toMatchObject({
       seriesTitle: 'Breaking Bad',
+      episodeTitle: 'Episode 1',
       mode: RequestMode.WHEN_READY,
       step: ViewerStep.FINDING_A_COPY,
     })
@@ -1164,6 +1165,7 @@ describe('ListMyRequests', () => {
     })
     expect(mine[0]!.requestedAt).toBeDefined()
     expect(mine[1]!.seriesTitle).toBe('')
+    expect(mine[1]!.episodeTitle).toBe('')
     expect((await myRequests(bob)).map((r) => r.displayTitle)).toEqual([
       'Breaking Bad S02E01',
     ])
