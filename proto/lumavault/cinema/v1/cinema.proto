@@ -376,6 +376,9 @@ message GetPlaybackResponse {
   // Active WebVTT subtitle tracks attached to the played media file.
   repeated SubtitleTrack subtitles = 8;
   repeated AudioTrack audio_tracks = 9;
+  // ISO 639-1 code of the movie's or series' original language from TMDB, empty when unknown.
+  // Players start the audio track in this language when the file has one.
+  string original_language = 10;
 }
 
 message GetDownloadRequest {

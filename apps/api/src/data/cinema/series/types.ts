@@ -12,6 +12,7 @@ export interface UpsertSeriesInput {
   firstAirYear: number | null
   posterPath: string | null
   backdropPath: string | null
+  originalLanguage: string | null
 }
 
 /** Series identity and active art object IDs, used when attaching series info to episodes. */

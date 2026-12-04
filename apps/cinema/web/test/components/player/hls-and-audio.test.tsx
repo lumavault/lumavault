@@ -158,6 +158,13 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
+// Audio languages remembered per movie or series, by title key.
+function storedAudioChoices(): Record<string, string> {
+  return JSON.parse(
+    window.localStorage.getItem(AUDIO_LANGUAGE_STORAGE_KEY) ?? '{}',
+  ) as Record<string, string>
+}
+
 describe('HLS playback and audio track selection', () => {
   it('attaches hls.js for HLS sources without native support and destroys on unmount', async () => {
     const { router } = renderPlayer(() =>
@@ -193,9 +200,7 @@ describe('HLS playback and audio track selection', () => {
     const video = await findVideo()
     loadVideo(video, { videoWidth: 0 })
 
-    expect(
-      screen.queryByText("Your browser can't play this file."),
-    ).toBeNull()
+    expect(screen.queryByText("Your browser can't play this file.")).toBeNull()
     expect(video).toBeInTheDocument()
     expect(video.currentTime).toBe(45)
   })
@@ -331,6 +336,7 @@ describe('HLS playback and audio track selection', () => {
     renderPlayer(() =>
       playbackResponse({
         sources: [hlsSource()],
+        movie: makeMovie({ id: 'm1', title: 'Dune' }),
       }),
     )
 
@@ -364,13 +370,16 @@ describe('HLS playback and audio track selection', () => {
     fireEvent.click(jaOption)
 
     expect(hls.audioTrack).toBe(1)
-    expect(window.localStorage.getItem(AUDIO_LANGUAGE_STORAGE_KEY)).toBe('ja')
+    expect(storedAudioChoices()).toEqual({ 'movie:m1': 'ja' })
     expect(await findVideo()).toBe(video)
     expect(video.currentTime).toBe(300)
   })
 
-  it('persists preferred audio language across episode switches using base BCP-47 subtag', async () => {
-    window.localStorage.setItem(AUDIO_LANGUAGE_STORAGE_KEY, 'ja-JP')
+  it('keeps an audio switch for the rest of the series using the base BCP-47 subtag', async () => {
+    window.localStorage.setItem(
+      AUDIO_LANGUAGE_STORAGE_KEY,
+      JSON.stringify({ 'series:s1': 'ja-JP' }),
+    )
 
     const series = makeSeries({ id: 's1', title: 'Andor' })
     const ep2 = create(EpisodeSchema, {
@@ -427,7 +436,7 @@ describe('HLS playback and audio track selection', () => {
     })
     expect(hls1.audioTrack).toBe(1)
 
-    // Switch to episode 3; preference 'ja-JP' still matches 'ja'.
+    // Switch to episode 3; the series choice 'ja-JP' still matches 'ja'.
     fireEvent.click(screen.getByRole('button', { name: 'Next episode' }))
     await waitFor(() => expect(FakeHls.instances).toHaveLength(2))
     const hls2 = FakeHls.instances[1]!
@@ -601,6 +610,7 @@ describe('HLS playback and audio track selection', () => {
       renderPlayer(() =>
         playbackResponse({
           sources: [hlsSource()],
+          movie: makeMovie({ id: 'm1', title: 'Dune' }),
         }),
       )
 
@@ -616,7 +626,7 @@ describe('HLS playback and audio track selection', () => {
       )
       expect(items[0]!.enabled).toBe(false)
       expect(items[1]!.enabled).toBe(true)
-      expect(window.localStorage.getItem(AUDIO_LANGUAGE_STORAGE_KEY)).toBe('fr')
+      expect(storedAudioChoices()).toEqual({ 'movie:m1': 'fr' })
     } finally {
       delete (HTMLVideoElement.prototype as unknown as Record<string, unknown>)
         .audioTracks
@@ -675,7 +685,9 @@ describe('HLS playback and audio track selection', () => {
       await screen.findByRole('menuitemradio', { name: 'English (5.1 AAC)' }),
     ).toHaveAttribute('aria-checked', 'true')
     expect(
-      await screen.findByRole('menuitemradio', { name: 'Turkish (Stereo AAC)' }),
+      await screen.findByRole('menuitemradio', {
+        name: 'Turkish (Stereo AAC)',
+      }),
     ).toBeInTheDocument()
   })
 
@@ -725,6 +737,61 @@ describe('HLS playback and audio track selection', () => {
     expect(
       await screen.findByRole('menuitemradio', { name: 'Japanese (5.1 AAC)' }),
     ).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('starts in the original language before English and the default track', async () => {
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        originalLanguage: 'ja',
+      }),
+    )
+
+    await findVideo()
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+    const hls = FakeHls.instances[0]!
+    act(() => {
+      hls.audioTracks = [
+        { id: 0, name: 'English', lang: 'en', default: true },
+        { id: 1, name: 'Japanese', lang: 'ja', default: false },
+      ]
+      hls.audioTrack = 0
+      hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+        audioTracks: hls.audioTracks,
+      })
+    })
+
+    expect(hls.audioTrack).toBe(1)
+  })
+
+  it('does not carry an audio switch over to another title', async () => {
+    window.localStorage.setItem(
+      AUDIO_LANGUAGE_STORAGE_KEY,
+      JSON.stringify({ 'movie:other': 'en' }),
+    )
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource(), mp4Source()],
+        movie: makeMovie({ id: 'm1', title: 'Spirited Away' }),
+        originalLanguage: 'ja',
+      }),
+    )
+
+    await findVideo()
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+    const hls = FakeHls.instances[0]!
+    act(() => {
+      hls.audioTracks = [
+        { id: 0, name: 'English', lang: 'en', default: true },
+        { id: 1, name: 'Japanese', lang: 'ja', default: false },
+      ]
+      hls.audioTrack = 0
+      hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+        audioTracks: hls.audioTracks,
+      })
+    })
+
+    expect(hls.audioTrack).toBe(1)
   })
 
   it('falls back to the first track when no saved language, English, or default track matches', async () => {

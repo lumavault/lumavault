@@ -17,6 +17,7 @@ export async function upsertSeries(
       firstAirYear: input.firstAirYear,
       posterPath: input.posterPath,
       backdropPath: input.backdropPath,
+      originalLanguage: input.originalLanguage,
     })
     .onConflictDoUpdate({
       target: cinemaSeries.tmdbId,
@@ -26,6 +27,7 @@ export async function upsertSeries(
         firstAirYear: input.firstAirYear,
         posterPath: input.posterPath,
         backdropPath: input.backdropPath,
+        originalLanguage: input.originalLanguage,
         updatedAt: new Date(),
       },
     })

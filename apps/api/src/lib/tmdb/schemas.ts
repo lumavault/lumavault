@@ -30,6 +30,7 @@ export const movieDetailsSchema = z.object({
   runtime: z.number().nullish(),
   poster_path: z.string().nullish(),
   backdrop_path: z.string().nullish(),
+  original_language: z.string().nullish(),
 })
 
 export const seasonSummarySchema = z.object({
@@ -46,6 +47,7 @@ export const seriesDetailsSchema = z.object({
   first_air_date: z.string().nullish(),
   poster_path: z.string().nullish(),
   backdrop_path: z.string().nullish(),
+  original_language: z.string().nullish(),
   seasons: z.array(seasonSummarySchema).default([]),
 })
 

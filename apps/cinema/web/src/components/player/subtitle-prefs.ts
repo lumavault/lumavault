@@ -1,8 +1,21 @@
 import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 
-import { SUBTITLE_PREF_STORAGE_KEY } from './constants'
+import {
+  FOREIGN_AUDIO_SUBTITLE_LANGUAGE,
+  SUBTITLE_PREF_STORAGE_KEY,
+} from './constants'
 
 export interface SubtitlePreference {
+  // Whether subtitles show while the audio is English or of unknown language.
+  enabled: boolean
+  language: string | null
+  // Whether subtitles show while the audio is in another language. On until the viewer turns
+  // them off during such a title.
+  foreignAudioEnabled: boolean
+}
+
+// The on state and language that apply for the audio playing now.
+export interface ActiveSubtitlePreference {
   enabled: boolean
   language: string | null
 }
@@ -16,6 +29,32 @@ export interface SubtitleSelection {
 const DEFAULT_PREFERENCE: SubtitlePreference = {
   enabled: false,
   language: null,
+  foreignAudioEnabled: true,
+}
+
+export function activePreference(
+  pref: SubtitlePreference,
+  foreignAudio: boolean,
+): ActiveSubtitlePreference {
+  if (!foreignAudio) {
+    return { enabled: pref.enabled, language: pref.language }
+  }
+  return {
+    enabled: pref.foreignAudioEnabled,
+    language: pref.language ?? FOREIGN_AUDIO_SUBTITLE_LANGUAGE,
+  }
+}
+
+// Records an on or off choice against the audio it was made for.
+export function withEnabled(
+  pref: SubtitlePreference,
+  enabled: boolean,
+  language: string | null,
+  foreignAudio: boolean,
+): SubtitlePreference {
+  return foreignAudio
+    ? { ...pref, language, foreignAudioEnabled: enabled }
+    : { ...pref, language, enabled }
 }
 
 const languageNames = (() => {
@@ -153,7 +192,11 @@ export function loadSubtitlePreference(): SubtitlePreference {
       typeof candidate.language === 'string' && candidate.language.trim()
         ? candidate.language.trim()
         : null
-    return { enabled: candidate.enabled, language }
+    const foreignAudioEnabled =
+      typeof candidate.foreignAudioEnabled === 'boolean'
+        ? candidate.foreignAudioEnabled
+        : DEFAULT_PREFERENCE.foreignAudioEnabled
+    return { enabled: candidate.enabled, language, foreignAudioEnabled }
   } catch {
     return DEFAULT_PREFERENCE
   }
@@ -230,7 +273,7 @@ export function resolveForcedFallbackTrack(
 
 export function resolveInitialSelection(
   tracks: readonly SubtitleTrack[],
-  pref: SubtitlePreference,
+  pref: ActiveSubtitlePreference,
   browserLanguage: string | undefined,
 ): SubtitleSelection {
   if (tracks.length === 0) {

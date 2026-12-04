@@ -1,3 +1,4 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import {
   Code,
   ConnectError,
@@ -6,21 +7,31 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { LumaVaultClient, Namespace } from '@lumavault/sdk'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   DownloadJobStatus,
+  QualityPreset,
   RequestMode,
+  StoredQualitySchema,
+  VideoCodec,
   type DownloadTask,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
-import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import {
+  getPlayableMovieIdsByTmdbIds,
+  getRecentlyAddedMovies,
+} from '#/data/cinema/movie/get-movie.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaSubtitleTracks,
 } from '#/db/schemas/cinema.js'
+import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import {
   cinemaDownloadJobs,
   type StoredCandidate,
@@ -28,9 +39,11 @@ import {
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
+import { REPLACED_COPY_RELEASE_DELAY_MS } from '#/routers/cinema-sources/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import {
   createTestContext,
   signUp,
@@ -73,6 +86,34 @@ function sourcesClient(headers: Headers): Client<typeof CinemaSourcesService> {
       ],
     }),
   )
+}
+
+function cinemaClient(headers: Headers): Client<typeof CinemaService> {
+  return createClient(
+    CinemaService,
+    createConnectTransport({
+      baseUrl: `http://api.test${RPC_PREFIX}`,
+      fetch: async (input, init) => app.request(new Request(input, init)),
+      interceptors: [
+        (next) => (req) => {
+          headers.forEach((value, key) => req.header.set(key, value))
+          return next(req)
+        },
+      ],
+    }),
+  )
+}
+
+// What the downloader probes on a converted copy; 1080p H.264 unless a test says otherwise.
+function storedQuality(
+  preset: QualityPreset = QualityPreset.QUALITY_PRESET_1080P,
+): MessageInitShape<typeof StoredQualitySchema> {
+  return {
+    height: preset === QualityPreset.QUALITY_PRESET_4K ? 2160 : 1080,
+    videoCodec: VideoCodec.H264,
+    durationMs: 8_160_000n,
+    matchedPreset: preset,
+  }
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
@@ -183,6 +224,7 @@ beforeAll(async () => {
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
       }
     },
     async getSeries(id: number) {
@@ -193,6 +235,7 @@ beforeAll(async () => {
         firstAirYear: 2008,
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
         seasons: [],
       }
     },
@@ -237,6 +280,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaPendingReleases)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
@@ -271,6 +315,7 @@ describe('a fake downloader working a job', () => {
       jobId,
       leaseToken: task.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
 
     const playable = await getPlayableMovieIdsByTmdbIds(ctx.db, [MOVIE_TMDB_ID])
@@ -302,6 +347,7 @@ describe('a fake downloader working a job', () => {
       jobId,
       leaseToken: task.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
     expect(again.mediaFileId).toBe(mediaFileId)
   })
@@ -312,7 +358,12 @@ describe('a fake downloader working a job', () => {
     const objectId = await store(task)
     const { mediaFileId } = await sourcesClient(
       admin.headers,
-    ).finishDownloadJob({ jobId, leaseToken: task.leaseToken, objectId })
+    ).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+    })
 
     const [row] = await ctx.db
       .select({ file: cinemaMediaFiles, episode: cinemaEpisodes })
@@ -351,11 +402,16 @@ describe('a fake downloader working a job', () => {
       jobId,
       leaseToken: task.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
 
     expect(res.mediaFileId).toBe(existing!.id)
     expect(await ctx.gateway.stat(objectId)).toBeNull()
-    expect((await jobRow(jobId)).status).toBe('ready')
+    // A hand upload never counts as downloaded, so the job keeps no file link.
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'ready',
+      mediaFileId: null,
+    })
   })
 
   it('refuses a file that is not MP4 or MOV and removes it', async () => {
@@ -368,6 +424,7 @@ describe('a fake downloader working a job', () => {
           jobId,
           leaseToken: task.leaseToken,
           objectId,
+          quality: storedQuality(),
         }),
       ),
     ).toBe(Code.InvalidArgument)
@@ -396,6 +453,7 @@ describe('a fake downloader working a job', () => {
       jobId: firstJob,
       leaseToken: first.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
 
     const secondJob = await queueJob({ tmdbMovieId: OTHER_MOVIE_TMDB_ID })
@@ -406,11 +464,208 @@ describe('a fake downloader working a job', () => {
           jobId: secondJob,
           leaseToken: second.leaseToken,
           objectId,
+          quality: storedQuality(),
         }),
       ),
     ).toBe(Code.AlreadyExists)
     expect(await ctx.gateway.stat(objectId)).not.toBeNull()
     expect((await jobRow(secondJob)).status).toBe('downloading')
+  })
+})
+
+describe('swapping in an upgraded copy', () => {
+  // A downloaded 1080p copy of the movie with a demuxed HLS video, one subtitle, and one
+  // extracted audio rendition, as the upgrade worker finds it. Each object is claimed but needs
+  // no bytes on the Gateway.
+  async function storedCopy(options: {
+    addedAt: Date
+    quality?: 'none' | '1080p'
+  }) {
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
+      .returning()
+    const suffix = `${Date.now()}-${Math.random()}`
+    const objects = {
+      video: `obj-old-video-${suffix}`,
+      hls: `obj-old-hls-${suffix}`,
+      subtitle: `obj-old-sub-${suffix}`,
+      audio: `obj-old-audio-${suffix}`,
+    }
+    await ctx.db.insert(iamObjectClaims).values([
+      { objectId: objects.video, app: 'cinema', bytes: 5000n },
+      { objectId: objects.hls, app: 'cinema', bytes: 4000n },
+      { objectId: objects.subtitle, app: 'cinema', bytes: 10n },
+      { objectId: objects.audio, app: 'cinema', bytes: 20n },
+    ])
+    const [file] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: objects.video,
+        hlsVideoObjectId: objects.hls,
+        filename: 'old.mp4',
+        container: 'mp4',
+        movieId: movie!.id,
+        addedAt: options.addedAt,
+        ...(options.quality === 'none'
+          ? {}
+          : {
+              height: 1080,
+              videoCodec: 'h264' as const,
+              durationMs: 8_160_000n,
+              matchedPreset: '1080p' as const,
+            }),
+      })
+      .returning()
+    await ctx.db.insert(cinemaSubtitleTracks).values({
+      mediaFileId: file!.id,
+      objectId: objects.subtitle,
+      language: 'en',
+    })
+    await ctx.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file!.id,
+      streamIndex: 1,
+      objectId: objects.audio,
+    })
+    return { movie: movie!, file: file!, objects }
+  }
+
+  async function finishWith(quality: QualityPreset) {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const res = await sourcesClient(admin.headers).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(quality),
+    })
+    return { jobId, objectId, mediaFileId: res.mediaFileId }
+  }
+
+  it('makes the better copy the title file and holds the old objects until their links expire', async () => {
+    const addedAt = new Date('2026-01-01T00:00:00Z')
+    const old = await storedCopy({ addedAt })
+    // Added later, so it leads Recently added before and after the swap.
+    const [newer] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: OTHER_MOVIE_TMDB_ID, title: 'Other', overview: '' })
+      .returning()
+    const newerObject = `obj-newer-${Date.now()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId: newerObject, app: 'cinema', bytes: 1n })
+    await ctx.db.insert(cinemaMediaFiles).values({
+      objectId: newerObject,
+      filename: 'newer.mp4',
+      container: 'mp4',
+      movieId: newer!.id,
+      addedAt: new Date('2026-02-01T00:00:00Z'),
+    })
+    const recentBefore = await getRecentlyAddedMovies(ctx.db, {
+      userId: admin.id,
+      limit: 10,
+    })
+
+    const before = Date.now()
+    const swapped = await finishWith(QualityPreset.QUALITY_PRESET_4K)
+
+    const [file] = await ctx.db
+      .select()
+      .from(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, swapped.mediaFileId))
+    expect(file).toMatchObject({
+      objectId: swapped.objectId,
+      movieId: old.movie.id,
+      height: 2160,
+      videoCodec: 'h264',
+      durationMs: 8_160_000n,
+      matchedPreset: '4k',
+      addedAt,
+    })
+    expect(await jobRow(swapped.jobId)).toMatchObject({
+      status: 'ready',
+      mediaFileId: swapped.mediaFileId,
+    })
+
+    const playback = await cinemaClient(admin.headers).getPlayback({
+      target: { target: { case: 'movieId', value: old.movie.id } },
+    })
+    expect(new URL(playback.sources[0]!.url).pathname).toBe(
+      `/v1/stream/${swapped.objectId}`,
+    )
+
+    // The old copy and its subtitle are gone from the library, but their objects stay claimed
+    // and are listed for release once every link handed out for them has expired.
+    const oldRows = await ctx.db
+      .select()
+      .from(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, old.file.id))
+    expect(oldRows).toHaveLength(0)
+    const pending = await ctx.db.select().from(cinemaPendingReleases)
+    expect(pending.map((row) => row.objectId).sort()).toEqual(
+      Object.values(old.objects).sort(),
+    )
+    for (const row of pending) {
+      expect(row.releaseAt.getTime()).toBeGreaterThanOrEqual(
+        before + REPLACED_COPY_RELEASE_DELAY_MS,
+      )
+      expect(row.releaseAt.getTime()).toBeLessThanOrEqual(
+        Date.now() + REPLACED_COPY_RELEASE_DELAY_MS,
+      )
+    }
+    const claims = await ctx.db.select().from(iamObjectClaims)
+    const claimed = new Set(claims.map((row) => row.objectId))
+    for (const objectId of Object.values(old.objects)) {
+      expect(claimed.has(objectId)).toBe(true)
+    }
+
+    // Pending objects still count toward the library's usage.
+    const storage = await getCinemaLibraryStorage(ctx)
+    const oldBytes = 5000n + 4000n + 10n + 20n
+    expect(storage.storedBytes).toBeGreaterThanOrEqual(oldBytes)
+
+    const recentAfter = await getRecentlyAddedMovies(ctx.db, {
+      userId: admin.id,
+      limit: 10,
+    })
+    expect(recentAfter.map((m) => m.id)).toEqual(recentBefore.map((m) => m.id))
+  })
+
+  it('keeps the stored copy when the new one is not a higher preset', async () => {
+    const old = await storedCopy({ addedAt: new Date() })
+    const same = await finishWith(QualityPreset.QUALITY_PRESET_1080P)
+
+    expect(same.mediaFileId).toBe(old.file.id)
+    expect(await ctx.gateway.stat(same.objectId)).toBeNull()
+    expect((await jobRow(same.jobId)).mediaFileId).toBeNull()
+    expect(await ctx.db.select().from(cinemaPendingReleases)).toHaveLength(0)
+  })
+
+  it('never replaces a hand upload', async () => {
+    const old = await storedCopy({ addedAt: new Date(), quality: 'none' })
+    const better = await finishWith(QualityPreset.QUALITY_PRESET_4K)
+
+    expect(better.mediaFileId).toBe(old.file.id)
+    expect(await ctx.gateway.stat(better.objectId)).toBeNull()
+    expect((await jobRow(better.jobId)).mediaFileId).toBeNull()
+  })
+
+  it('refuses a finish without the probed quality and removes the upload', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    expect(
+      await codeOf(
+        sourcesClient(admin.headers).finishDownloadJob({
+          jobId,
+          leaseToken: task.leaseToken,
+          objectId,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect((await jobRow(jobId)).status).toBe('downloading')
   })
 })
 
@@ -657,6 +912,7 @@ describe('cancelling a job', () => {
           jobId,
           leaseToken: task.leaseToken,
           objectId,
+          quality: storedQuality(),
         }),
       ),
     ).toBe(Code.FailedPrecondition)

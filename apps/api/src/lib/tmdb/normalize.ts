@@ -71,6 +71,7 @@ export function normalizeMovieDetails(body: unknown): TmdbMovieDetails {
     runtimeMinutes: parsePositiveMinutes(movie.runtime),
     posterPath: parseRelativePath(movie.poster_path),
     backdropPath: parseRelativePath(movie.backdrop_path),
+    originalLanguage: parseLanguageCode(movie.original_language),
   }
 }
 
@@ -83,6 +84,7 @@ export function normalizeSeriesDetails(body: unknown): TmdbSeriesDetails {
     firstAirYear: parseYear(series.first_air_date),
     posterPath: parseRelativePath(series.poster_path),
     backdropPath: parseRelativePath(series.backdrop_path),
+    originalLanguage: parseLanguageCode(series.original_language),
     seasons: series.seasons.map((season) => ({
       seasonNumber: season.season_number,
       name: season.name ?? '',
@@ -123,7 +125,11 @@ export function normalizeImdbId(body: unknown): string | null {
 // Returns an ISO 639-1 code, or null when TMDB has no usable original language.
 export function normalizeOriginalLanguage(body: unknown): string | null {
   const parsed = parseOrUnavailable(originalLanguageSchema, body)
-  const code = parsed.original_language?.trim().toLowerCase() ?? ''
+  return parseLanguageCode(parsed.original_language)
+}
+
+function parseLanguageCode(raw: string | null | undefined): string | null {
+  const code = raw?.trim().toLowerCase() ?? ''
   if (!LANGUAGE_CODE_RE.test(code) || code === TMDB_NO_LANGUAGE) {
     return null
   }

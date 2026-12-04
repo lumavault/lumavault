@@ -53,7 +53,9 @@ type fakeAPI struct {
 	// downloaded is the last byte count each job reported.
 	downloaded map[string]uint64
 	finished   map[string]string
-	failures   map[string][]string
+	// quality holds the stored quality each finish carried.
+	quality  map[string]*cinemav1.StoredQuality
+	failures map[string][]string
 	// winners holds each race winner reported. onWinner runs as each is reported, under mu.
 	winners  map[string][]uint32
 	onWinner func(jobID string)
@@ -74,6 +76,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		cancelled:     map[string]bool{},
 		downloaded:    map[string]uint64{},
 		finished:      map[string]string{},
+		quality:       map[string]*cinemav1.StoredQuality{},
 		failures:      map[string][]string{},
 		winners:       map[string][]uint32{},
 		done:          make(chan string, 16),
@@ -164,6 +167,7 @@ func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDow
 	}
 	a.mu.Lock()
 	a.finished[req.GetJobId()] = req.GetObjectId()
+	a.quality[req.GetJobId()] = req.GetQuality()
 	a.mu.Unlock()
 	a.done <- req.GetJobId()
 	return &cinemav1.FinishDownloadJobResponse{MediaFileId: "file-" + req.GetJobId()}, nil
@@ -216,6 +220,13 @@ func (copyConverter) Convert(_ context.Context, src, dst string) error {
 
 func (copyConverter) Subtitles(context.Context, string, string) ([]convert.Subtitle, error) {
 	return nil, nil
+}
+
+// copyQuality is what copyConverter reports every file probes as: a 2-hour 1080p H.264 copy.
+var copyQuality = convert.Quality{Width: 1920, Height: 800, Codec: "h264", Duration: 2 * time.Hour, SizeBytes: 8 << 30}
+
+func (copyConverter) Quality(context.Context, string) (convert.Quality, error) {
+	return copyQuality, nil
 }
 
 // subtitleConverter copies the source and writes the given subtitle tracks into dir, then

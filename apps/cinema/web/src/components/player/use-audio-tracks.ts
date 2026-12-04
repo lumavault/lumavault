@@ -6,6 +6,8 @@ import type { MediaPlaylist } from 'hls.js'
 import {
   AUDIO_LANGUAGE_STORAGE_KEY,
   DEFAULT_AUDIO_FALLBACK_LANGUAGE,
+  FOREIGN_AUDIO_SUBTITLE_LANGUAGE,
+  MAX_TITLE_AUDIO_CHOICES,
 } from './constants'
 
 export interface SelectableAudioTrack {
@@ -106,49 +108,76 @@ export function formatAudioTrackLabel(
   return parts.length > 0 ? `${base} (${parts.join(' ')})` : base
 }
 
-export function readPreferredAudioLanguage(): string {
+function readTitleAudioLanguages(): Record<string, string> {
   try {
-    return baseLanguageTag(
-      window.localStorage.getItem(AUDIO_LANGUAGE_STORAGE_KEY) ?? '',
-    )
+    const raw = window.localStorage.getItem(AUDIO_LANGUAGE_STORAGE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : {}
+    return typeof parsed === 'object' && parsed !== null
+      ? (parsed as Record<string, string>)
+      : {}
   } catch {
-    return ''
+    return {}
   }
 }
 
-export function writePreferredAudioLanguage(language: string): void {
+// The audio language the viewer picked for this movie or series, or empty when none.
+export function readTitleAudioLanguage(titleKey: string): string {
+  if (!titleKey) {
+    return ''
+  }
+  const value = readTitleAudioLanguages()[titleKey]
+  return typeof value === 'string' ? baseLanguageTag(value) : ''
+}
+
+export function writeTitleAudioLanguage(
+  titleKey: string,
+  language: string,
+): void {
   const base = baseLanguageTag(language)
-  if (!base) {
+  if (!titleKey || !base) {
     return
   }
+  const choices = readTitleAudioLanguages()
+  delete choices[titleKey]
+  choices[titleKey] = base
+  // Keep only the most recent choices so the stored map stays small.
+  for (const key of Object.keys(choices).slice(0, -MAX_TITLE_AUDIO_CHOICES)) {
+    delete choices[key]
+  }
   try {
-    window.localStorage.setItem(AUDIO_LANGUAGE_STORAGE_KEY, base)
+    window.localStorage.setItem(
+      AUDIO_LANGUAGE_STORAGE_KEY,
+      JSON.stringify(choices),
+    )
   } catch {
     // Ignore storage errors in restricted environments.
   }
 }
 
+// The viewer's pick for this title, then the original language, then English, then the
+// track the file marks as default, then the first track.
 export function pickPreferredTrackIndex(
   tracks: SelectableAudioTrack[],
-  preferredBaseLang: string,
+  titleChoice: string,
+  originalLanguage: string,
 ): number | null {
   if (tracks.length === 0) {
     return null
   }
-  if (preferredBaseLang) {
+  for (const language of [
+    titleChoice,
+    baseLanguageTag(originalLanguage),
+    DEFAULT_AUDIO_FALLBACK_LANGUAGE,
+  ]) {
+    if (!language) {
+      continue
+    }
     const matched = tracks.find(
-      (track) => baseLanguageTag(track.language) === preferredBaseLang,
+      (track) => baseLanguageTag(track.language) === language,
     )
     if (matched) {
       return matched.index
     }
-  }
-  const english = tracks.find(
-    (track) =>
-      baseLanguageTag(track.language) === DEFAULT_AUDIO_FALLBACK_LANGUAGE,
-  )
-  if (english) {
-    return english.index
   }
   const fallback = tracks.find((track) => track.isDefault)
   if (fallback) {
@@ -248,6 +277,10 @@ export interface UseAudioTracksOptions {
   hls: Hls | null
   protoTracks?: AudioTrack[]
   sourceKey?: string
+  // Movie or series the viewer's pick is remembered for; empty remembers nothing.
+  titleKey?: string
+  // ISO 639-1 code of the title's original language, empty when unknown.
+  originalLanguage?: string
 }
 
 export interface AudioTracksState {
@@ -262,12 +295,16 @@ export function useAudioTracks({
   hls,
   protoTracks = [],
   sourceKey = '',
+  titleKey = '',
+  originalLanguage = '',
 }: UseAudioTracksOptions): AudioTracksState {
   const [tracks, setTracks] = React.useState<SelectableAudioTrack[]>([])
   const [activeIndex, setActiveIndex] = React.useState(0)
   const appliedPreferenceRef = React.useRef(false)
   const protoRef = React.useRef(protoTracks)
   protoRef.current = protoTracks
+  const titleRef = React.useRef({ titleKey, originalLanguage })
+  titleRef.current = { titleKey, originalLanguage }
 
   React.useEffect(() => {
     appliedPreferenceRef.current = false
@@ -284,7 +321,8 @@ export function useAudioTracks({
         appliedPreferenceRef.current = true
         const preferred = pickPreferredTrackIndex(
           mapped,
-          readPreferredAudioLanguage(),
+          readTitleAudioLanguage(titleRef.current.titleKey),
+          titleRef.current.originalLanguage,
         )
         if (preferred !== null && preferred !== hls.audioTrack) {
           hls.audioTrack = preferred
@@ -339,7 +377,8 @@ export function useAudioTracks({
         appliedPreferenceRef.current = true
         const preferred = pickPreferredTrackIndex(
           mapped,
-          readPreferredAudioLanguage(),
+          readTitleAudioLanguage(titleRef.current.titleKey),
+          titleRef.current.originalLanguage,
         )
         if (preferred !== null) {
           for (let i = 0; i < nativeList.length; i += 1) {
@@ -379,7 +418,7 @@ export function useAudioTracks({
     (index: number) => {
       const selected = tracks.find((t) => t.index === index)
       if (selected?.language) {
-        writePreferredAudioLanguage(selected.language)
+        writeTitleAudioLanguage(titleRef.current.titleKey, selected.language)
       }
       if (hls) {
         hls.audioTrack = index
@@ -403,4 +442,20 @@ export function useAudioTracks({
   )
 
   return { tracks, activeIndex, selectTrack }
+}
+
+// The language a file plays when the browser picks the track: the default track's, else the
+// first track's, else the title's original language.
+export function fileAudioLanguage(
+  protoTracks: readonly AudioTrack[],
+  originalLanguage: string,
+): string {
+  const track = protoTracks.find((t) => t.isDefault) ?? protoTracks[0]
+  return track?.language || originalLanguage
+}
+
+// Audio in a known language other than the one foreign-audio subtitles are shown in.
+export function isForeignAudio(language: string): boolean {
+  const base = baseLanguageTag(language)
+  return base !== '' && base !== FOREIGN_AUDIO_SUBTITLE_LANGUAGE
 }
