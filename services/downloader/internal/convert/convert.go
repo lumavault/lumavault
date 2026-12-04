@@ -85,6 +85,12 @@ func Probe(ctx context.Context, path string) ([]Stream, error) {
 	if err := run(ctx, constants.FFprobeBinary, args, &out); err != nil {
 		return nil, err
 	}
+	return ParseStreams([]byte(out.String()))
+}
+
+// ParseStreams reads the streams of ffprobe's JSON output, so a caller that runs ffprobe
+// itself gets the same stream rules.
+func ParseStreams(raw []byte) ([]Stream, error) {
 	var parsed struct {
 		Streams []struct {
 			Index       int               `json:"index"`
@@ -96,7 +102,7 @@ func Probe(ctx context.Context, path string) ([]Stream, error) {
 			Disposition map[string]int    `json:"disposition"`
 		} `json:"streams"`
 	}
-	if err := json.Unmarshal([]byte(out.String()), &parsed); err != nil {
+	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("read ffprobe output: %w", err)
 	}
 	streams := make([]Stream, len(parsed.Streams))

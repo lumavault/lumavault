@@ -10,10 +10,10 @@ import {
   CinemaSourcesService,
   RelayPlaybackState,
   RelayStreamFormat,
+  ViewerStep,
   type GetRelayPlaybackResponse,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useMutation, useQuery, useTransport } from '@lumavault/ui/rpc'
 import { detectPlaybackCapabilities } from '#/components/player/capabilities'
 import { usePlayNowReport } from '#/components/player/play-now-report'
@@ -23,13 +23,14 @@ import {
   type RefreshedPlayback,
 } from '#/components/player/player'
 import type { NowPlaying } from '#/components/player/player-controls'
-import {
-  PlayerBackButton,
-  PlayerMessage,
-} from '#/components/player/player-message'
+import { PlayerMessage } from '#/components/player/player-message'
 import { toRefreshedPlayback } from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import { useCachedCatalogResult } from '#/components/sources/discover'
+import {
+  PreparingScreen,
+  useMyActiveRequestId,
+} from '#/components/sources/relay-preparing'
 import { episodeCode } from '#/lib/format'
 
 function toPlayerSource(
@@ -64,18 +65,6 @@ function useNowPlaying(target: SourceTarget): NowPlaying | undefined {
     : { title: result.title }
 }
 
-function PreparingScreen({ still }: { still: boolean }) {
-  return (
-    <main className="relative flex min-h-svh flex-col items-center justify-center gap-4 bg-black">
-      <PlayerBackButton className="absolute top-4 left-4" />
-      <Spinner aria-hidden className="size-10 text-white" />
-      <p role="status" className="text-base text-white/90">
-        {still ? 'Still preparing' : 'Preparing'}
-      </p>
-    </main>
-  )
-}
-
 // Waits until a Play now title can be watched, then plays it, saving progress to its library
 // title. Once the download is stored, it moves to the library copy at the same position.
 export function RelayWatch({ target }: { target: SourceTarget }) {
@@ -89,6 +78,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   const [library, setLibrary] = React.useState<GetPlaybackResponse | null>(null)
   const nowPlaying = useNowPlaying(target)
   const timings = usePlayNowReport(target)
+  const requestId = useMyActiveRequestId(target)
   const playback = useQuery(
     CinemaSourcesService.method.getRelayPlayback,
     { target },
@@ -109,7 +99,9 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   )
 
   if (playback.isPending) {
-    return <PreparingScreen still={false} />
+    return (
+      <PreparingScreen step={ViewerStep.UNSPECIFIED} requestId={requestId} />
+    )
   }
   if (!playback.data) {
     if (ConnectError.from(playback.error).code === Code.NotFound) {
@@ -132,7 +124,9 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   if (!source) {
     return (
       <PreparingScreen
-        still={playback.data.state === RelayPlaybackState.STILL_PREPARING}
+        step={playback.data.step}
+        percent={playback.data.percent}
+        requestId={requestId}
       />
     )
   }

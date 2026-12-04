@@ -69,6 +69,18 @@ export interface ListPage {
   hasMore: boolean
 }
 
+/** The Gateway's disk: size and free space are live, lumavaultBytes is from the last walk. */
+export interface DiskUsage {
+  totalBytes: bigint
+  /** Free space the Gateway process can write. */
+  freeBytes: bigint
+  /** Disk used by the whole data directory as of measuredAt. */
+  lumavaultBytes: bigint
+  /** Free space the Gateway keeps back from uploads. */
+  reserveBytes: bigint
+  measuredAt: Date
+}
+
 export interface RunGarbageCollectionOptions {
   /**
    * Minimum chunk age in milliseconds before an unreferenced chunk or stale temp file is

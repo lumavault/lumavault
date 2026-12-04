@@ -455,7 +455,8 @@ func (j *job) close() {
 }
 
 // ServeHTTP answers GET /v1/jobs/<job id>/stream?token=... with the job's file and its byte
-// ranges, and /v1/jobs/<job id>/{index.m3u8,init.mp4,seg-<n>.m4s}?token=... for HLS jobs.
+// ranges, and the HLS playlists, segments, and subtitle fragments named in splitPath for HLS
+// jobs.
 // Anything without a valid token for the job in its path gets 403.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	jobID, name, ok := splitPath(req.URL.Path)
@@ -507,13 +508,10 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls *hlsState, name, rawToken string) {
 	switch name {
 	case constants.RelayHLSName:
-		body := hls.renderPlaylist(m, rawToken)
-		w.Header().Set("Content-Type", constants.RelayHLSPlaylistContentType)
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		if req.Method != http.MethodHead {
-			_, _ = io.WriteString(w, body)
-		}
+		writePlaylist(w, req, hls.renderMaster(m, rawToken))
+		return
+	case constants.RelayHLSVideoPlaylistName:
+		writePlaylist(w, req, hls.renderVideoPlaylist(m, rawToken))
 		return
 	case constants.RelayHLSInitName:
 		data, err := hls.getInit(req.Context(), m)
@@ -527,6 +525,10 @@ func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls 
 		if req.Method != http.MethodHead {
 			_, _ = w.Write(data)
 		}
+		return
+	}
+	if n, i, playlist, ok := parseSubtitleName(name); ok {
+		r.serveSubtitle(w, req, m, hls, n, i, playlist, rawToken)
 		return
 	}
 	segIdx, ok := parseSegmentIndex(name)
@@ -551,8 +553,46 @@ func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls 
 	}
 }
 
-// splitPath reads /v1/jobs/<job id>/<name>, where name is stream, index.m3u8, init.mp4, or
-// seg-<n>.m4s.
+// serveSubtitle answers subtitle track n's playlist, or its fragment i as WebVTT.
+func (r *Relay) serveSubtitle(w http.ResponseWriter, req *http.Request, m Media, hls *hlsState, n, i int, playlist bool, rawToken string) {
+	if playlist {
+		body, ok := hls.renderSubtitlePlaylist(m, n, rawToken)
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		writePlaylist(w, req, body)
+		return
+	}
+	data, found, err := hls.getSubtitleSegment(req.Context(), m, n, i)
+	if !found {
+		http.NotFound(w, req)
+		return
+	}
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", constants.RelayHLSSubtitleContentType)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if req.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+// writePlaylist sends an HLS playlist uncached, since playlists grow while the file downloads.
+func writePlaylist(w http.ResponseWriter, req *http.Request, body string) {
+	w.Header().Set("Content-Type", constants.RelayHLSPlaylistContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	if req.Method != http.MethodHead {
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+// splitPath reads /v1/jobs/<job id>/<name>, where name is stream, index.m3u8, video.m3u8,
+// init.mp4, seg-<n>.m4s, subs-<n>.m3u8, or subs-<n>-<i>.vtt.
 func splitPath(path string) (jobID, name string, ok bool) {
 	rest, ok := strings.CutPrefix(path, constants.RelayJobsPrefix)
 	if !ok {
@@ -563,10 +603,13 @@ func splitPath(path string) (jobID, name string, ok bool) {
 		return "", "", false
 	}
 	switch name {
-	case constants.RelayStreamName, constants.RelayHLSName, constants.RelayHLSInitName:
+	case constants.RelayStreamName, constants.RelayHLSName, constants.RelayHLSVideoPlaylistName, constants.RelayHLSInitName:
 		return jobID, name, true
 	}
 	if _, validSeg := parseSegmentIndex(name); validSeg {
+		return jobID, name, true
+	}
+	if _, _, _, validSub := parseSubtitleName(name); validSub {
 		return jobID, name, true
 	}
 	return "", "", false

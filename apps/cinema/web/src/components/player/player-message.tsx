@@ -4,7 +4,7 @@ import { useCanGoBack, useRouter } from '@tanstack/react-router'
 import { ArrowLeftIcon } from 'lucide-react'
 
 // Returns to the page the viewer came from, or home when the player was opened directly.
-function useLeavePlayer() {
+export function useLeavePlayer() {
   const router = useRouter()
   const canGoBack = useCanGoBack()
   return () => {

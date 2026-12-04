@@ -428,6 +428,9 @@ message MyRequest {
   // Whole percent downloaded, set only while downloading with a known total size.
   optional uint32 percent = 7;
   google.protobuf.Timestamp requested_at = 8;
+  // Library movie ID for a movie, or library series ID for an episode, once the title has a
+  // library row. Empty until then.
+  string library_id = 9;
 }
 
 message ListMyRequestsRequest {}
@@ -775,6 +778,36 @@ message Eviction {
   // Latest of when the file was added and when a link to it was last handed out.
   google.protobuf.Timestamp last_activity_at = 5;
   google.protobuf.Timestamp evicted_at = 6;
+  // The file's keep score when it was chosen; higher means keep. Unset on evictions from
+  // before eviction was ranked by score.
+  optional double keep_score = 7;
+  // What made up the keep score. Empty when keep_score is unset.
+  repeated EvictionFactor factors = 8;
+}
+
+// A part of an eviction's keep score.
+enum EvictionFactorKind {
+  EVICTION_FACTOR_KIND_UNSPECIFIED = 0;
+  // Someone started the title and has not finished it.
+  EVICTION_FACTOR_KIND_PARTLY_WATCHED = 1;
+  // The episode after one someone finished.
+  EVICTION_FACTOR_KIND_NEXT_UP = 2;
+  EVICTION_FACTOR_KIND_RECENTLY_ADDED = 3;
+  // The first episode of a series.
+  EVICTION_FACTOR_KIND_PILOT = 4;
+  // Uploaded by hand, so it cannot be downloaded again.
+  EVICTION_FACTOR_KIND_HAND_UPLOAD = 5;
+  EVICTION_FACTOR_KIND_PLAYS = 6;
+  EVICTION_FACTOR_KIND_DISTINCT_VIEWERS = 7;
+  EVICTION_FACTOR_KIND_REQUESTS = 8;
+  // The people charged for the file use more than their fair share of the library.
+  EVICTION_FACTOR_KIND_FAIR_SHARE = 9;
+}
+
+message EvictionFactor {
+  EvictionFactorKind kind = 1;
+  // What the factor added to the keep score; negative when it lowered it.
+  double value = 2;
 }
 
 message ListEvictionsRequest {

@@ -39,6 +39,15 @@ type probeStream struct {
 	sampleRate  int
 }
 
+// subtitleStream is one embedded text subtitle stream the relay serves as an HLS subtitle track.
+type subtitleStream struct {
+	index int
+	// language is a canonical BCP-47 tag, or empty when unknown.
+	language string
+	label    string
+	forced   bool
+}
+
 // probeInfo is what ffprobe reports for a Play now file once its start is on disk.
 type probeInfo struct {
 	formatName string
@@ -49,6 +58,7 @@ type probeInfo struct {
 	// audioNotFirst is true when audio is not the file's first audio track, which a browser
 	// would play if served the file directly.
 	audioNotFirst bool
+	subtitles     []subtitleStream
 }
 
 // probeURL reads a media file's container and streams with ffprobe over the relay's loopback
@@ -128,6 +138,20 @@ func parseProbe(raw []byte, language string) (probeInfo, error) {
 	}
 	if !hasVideo {
 		return probeInfo{}, fmt.Errorf("%w: no video stream", ErrUnsupportedVideo)
+	}
+	streams, err := convert.ParseStreams(raw)
+	if err != nil {
+		return probeInfo{}, err
+	}
+	for _, s := range streams {
+		if convert.IsTextSubtitle(s) {
+			info.subtitles = append(info.subtitles, subtitleStream{
+				index:    s.Index,
+				language: convert.CleanLanguage(s.Language),
+				label:    s.Title,
+				forced:   s.Forced,
+			})
+		}
 	}
 	return info, nil
 }

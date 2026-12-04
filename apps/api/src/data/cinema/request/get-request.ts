@@ -10,6 +10,7 @@ import type {
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
+import { cinemaMovies, cinemaSeries } from '#/db/schemas/cinema.js'
 import {
   cinemaDownloadJobs,
   cinemaRequests,
@@ -35,12 +36,22 @@ export async function getMyRequests(
   userId: string,
   finishedSince: Date,
 ): Promise<MyRequestItem[]> {
-  return db
-    .select({ request: cinemaRequests, job: cinemaDownloadJobs })
+  const rows = await db
+    .select({
+      request: cinemaRequests,
+      job: cinemaDownloadJobs,
+      movie: { id: cinemaMovies.id },
+      series: { id: cinemaSeries.id },
+    })
     .from(cinemaRequests)
     .innerJoin(
       cinemaDownloadJobs,
       eq(cinemaDownloadJobs.id, cinemaRequests.jobId),
+    )
+    .leftJoin(cinemaMovies, eq(cinemaMovies.tmdbId, cinemaDownloadJobs.tmdbMovieId))
+    .leftJoin(
+      cinemaSeries,
+      eq(cinemaSeries.tmdbId, cinemaDownloadJobs.tmdbSeriesId),
     )
     .where(
       and(
@@ -49,6 +60,11 @@ export async function getMyRequests(
       ),
     )
     .orderBy(desc(cinemaRequests.createdAt), desc(cinemaRequests.id))
+  return rows.map(({ request, job, movie, series }) => ({
+    request,
+    job,
+    libraryId: movie?.id ?? series?.id ?? null,
+  }))
 }
 
 /** One of the viewer's own requests by ID, or null when it is missing, automatic, or not theirs. */

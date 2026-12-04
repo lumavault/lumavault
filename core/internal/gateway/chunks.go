@@ -35,6 +35,14 @@ func (g *gateway) putChunk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, chunkstore.ErrChunkTooLarge.Error())
 		return
 	}
+	if err := g.checkReserve(); err != nil {
+		if errors.Is(err, errBelowReserve) {
+			writeError(w, http.StatusInsufficientStorage, err.Error())
+		} else {
+			writeInternalError(w, r, err)
+		}
+		return
+	}
 
 	// One extra byte lets ChunkStore see an oversized body and reject it itself.
 	body := http.MaxBytesReader(w, r.Body, constants.MaxChunkSizeBytes+1)

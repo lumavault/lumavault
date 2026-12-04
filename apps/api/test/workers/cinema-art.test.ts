@@ -127,6 +127,9 @@ class FakeGateway implements StorageGateway {
   async runGarbageCollection(): Promise<number> {
     return 0
   }
+  async getDiskUsage(): Promise<never> {
+    throw new Error('not used')
+  }
 }
 
 function sendImage(
