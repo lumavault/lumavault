@@ -3,6 +3,7 @@ import type {
   cinemaDownloadJobStatus,
   cinemaRequestMode,
   cinemaRequestPriority,
+  StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 
 /** A download job row in cinema.download_jobs. */
@@ -34,6 +35,8 @@ export interface NewDownloadJob {
   displayTitle: string
   priority: RequestPriorityValue
   mode: RequestModeValue
+  /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
+  candidates?: StoredCandidate[]
 }
 
 /** Identifies a job held by one downloader. */

@@ -165,3 +165,15 @@ export async function linkMediaFileToTarget(
     replacedSubtitleObjectIds,
   }
 }
+
+/** Records when the upgrade worker last looked for a better copy of a file. */
+export async function setMediaFileUpgradeCheckedAt(
+  db: DbOrTx,
+  mediaFileId: string,
+  checkedAt: Date,
+): Promise<void> {
+  await db
+    .update(cinemaMediaFiles)
+    .set({ upgradeCheckedAt: checkedAt })
+    .where(eq(cinemaMediaFiles.id, mediaFileId))
+}

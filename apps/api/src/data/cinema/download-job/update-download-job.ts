@@ -2,8 +2,22 @@ import { randomUUID } from 'node:crypto'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, asc, eq, gt, inArray, isNotNull, ne, sql } from 'drizzle-orm'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  ne,
+  sql,
+} from 'drizzle-orm'
 
 import { isActiveJob, whenReadyLast } from './get-download-job.js'
 import { slowerModes } from './modes.js'
@@ -81,8 +95,10 @@ export async function raiseDownloadJobMode(
 
 /**
  * Claims the next queued job that has candidates: Play now and Wait for quality jobs first, in
- * one tier, then the highest priority, then the oldest. Marks it downloading under a new lease token. Returns null when none is waiting. Concurrent claims skip each
- * other's rows, so two downloaders never get the same job.
+ * one tier, then the highest priority, then the oldest. Jobs with no requests, which are
+ * upgrades, wait behind every job a viewer asked for. Marks it downloading under a new lease
+ * token. Returns null when none is waiting. Concurrent claims skip each other's rows, so two
+ * downloaders never get the same job.
  */
 export async function claimNextDownloadJob(
   db: DbOrTx,
@@ -102,7 +118,20 @@ export async function claimNextDownloadJob(
           options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
         ),
       )
-      .orderBy(whenReadyLast(), asc(t.priority), asc(t.createdAt), asc(t.id))
+      .orderBy(
+        desc(
+          exists(
+            tx
+              .select({ one: sql`1` })
+              .from(cinemaRequests)
+              .where(eq(cinemaRequests.jobId, t.id)),
+          ),
+        ),
+        whenReadyLast(),
+        asc(t.priority),
+        asc(t.createdAt),
+        asc(t.id),
+      )
       .limit(1)
       .for('update', { skipLocked: true })
     if (!next) {

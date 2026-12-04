@@ -16,6 +16,7 @@ export {
 export {
   chooseCandidatesForJob,
   chooseCandidatesForQueuedJobs,
+  toStoredCandidate,
   type CandidateSweepOptions,
   type CandidateSweepSummary,
 } from './sweep.js'

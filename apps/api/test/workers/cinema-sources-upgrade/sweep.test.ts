@@ -1,0 +1,329 @@
+import { randomUUID } from 'node:crypto'
+import { createSource } from '#/data/cinema/source/create-source.js'
+import { cinemaMediaFiles, cinemaMovies } from '#/db/schemas/cinema.js'
+import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import { cinemaSources } from '#/db/schemas/cinema/sources.js'
+import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
+import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
+import type { StorageGateway } from '#/lib/storage-gateway.js'
+import { createTmdbClient } from '#/lib/tmdb/index.js'
+import {
+  appDataHooks,
+  loadModules,
+  workerDefinitions,
+  type ModuleContext,
+} from '#/server/modules.js'
+import { setCinemaLibraryCap } from '#/services/quotas/index.js'
+import {
+  CINEMA_SOURCES_UPGRADE_WORKER_ID,
+  upgradeLowCopies,
+} from '#/workers/cinema-sources-upgrade/index.js'
+import { createTestContext } from '#test/support/context.js'
+import {
+  createTestDatabase,
+  pushAllSchemas,
+  type TestDatabase,
+} from '#test/support/db.js'
+import { eq, isNull } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+const NOW = new Date('2026-06-01T12:00:00Z')
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
+const MANIFEST_URL = 'https://alpha.example/manifest.json'
+// Two hours, so sizes below land inside the 4K and 1080p bands.
+const DURATION_MS = 2n * BigInt(HOUR_MS)
+const GIB = 1024 ** 3
+
+let database: TestDatabase
+let ctx: ModuleContext
+let deletedObjects: string[]
+let offered: AddonCandidate[]
+let asked: number
+let nextTmdbId = 1
+
+function ago(ms: number): Date {
+  return new Date(NOW.getTime() - ms)
+}
+
+function candidate(
+  label: string,
+  overrides: Partial<AddonCandidate> = {},
+): AddonCandidate {
+  return {
+    source: { kind: 'url', url: `https://cdn.example/${label}.mkv` },
+    label,
+    filename: null,
+    resolution: '2160p',
+    releaseType: 'web',
+    upscaled: false,
+    is3d: false,
+    languages: [],
+    multiAudio: false,
+    titleMatch: true,
+    videoCodec: 'hevc',
+    audioCodec: null,
+    container: null,
+    hdr: null,
+    sizeBytes: 20 * GIB,
+    seeders: 50,
+    ...overrides,
+  }
+}
+
+const fakeAddons: AddonClient = {
+  async getManifest() {
+    throw new Error('not used')
+  },
+  async getStreams() {
+    asked += 1
+    return offered
+  },
+  async getSeriesEpisodes() {
+    return []
+  },
+}
+
+interface FileOptions {
+  preset?: 'play_now' | '720p' | '1080p' | '4k' | null
+  downloaded?: boolean
+  addedDaysAgo?: number
+  checkedAt?: Date | null
+}
+
+/** Stores a movie with one file, by default a 1080p download added a day ago. */
+async function addMovieFile(options: FileOptions = {}) {
+  const tmdbId = nextTmdbId++
+  const [movie] = await ctx.db
+    .insert(cinemaMovies)
+    .values({ tmdbId, title: `Movie ${tmdbId}` })
+    .returning()
+  const objectId = `obj-${randomUUID()}`
+  await ctx.db
+    .insert(iamObjectClaims)
+    .values({ objectId, app: 'cinema', bytes: 1000n })
+  const preset = options.preset === undefined ? '1080p' : options.preset
+  const [file] = await ctx.db
+    .insert(cinemaMediaFiles)
+    .values({
+      objectId,
+      filename: 'video.mp4',
+      container: 'mp4',
+      movieId: movie!.id,
+      addedAt: ago((options.addedDaysAgo ?? 1) * DAY_MS),
+      upgradeCheckedAt: options.checkedAt ?? null,
+      ...(preset === null
+        ? {}
+        : {
+            height: 1080,
+            videoCodec: 'h264' as const,
+            durationMs: DURATION_MS,
+            matchedPreset: preset,
+          }),
+    })
+    .returning()
+  if (options.downloaded ?? true) {
+    await ctx.db.insert(cinemaDownloadJobs).values({
+      tmdbMovieId: tmdbId,
+      displayTitle: `Movie ${tmdbId}`,
+      priority: 'medium',
+      status: 'ready',
+      mediaFileId: file!.id,
+    })
+  }
+  return { tmdbId, fileId: file!.id }
+}
+
+async function activeJobsFor(tmdbId: number) {
+  return ctx.db
+    .select()
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.tmdbMovieId, tmdbId))
+    .then((rows) => rows.filter((r) => r.status === 'queued'))
+}
+
+async function checkedAt(fileId: string): Promise<Date | null> {
+  const [row] = await ctx.db
+    .select({ at: cinemaMediaFiles.upgradeCheckedAt })
+    .from(cinemaMediaFiles)
+    .where(eq(cinemaMediaFiles.id, fileId))
+  return row!.at
+}
+
+beforeAll(async () => {
+  database = await createTestDatabase()
+  await pushAllSchemas(database)
+  const gateway = {
+    async delete(objectId: string) {
+      deletedObjects.push(objectId)
+    },
+  } as unknown as StorageGateway
+  const tmdb = {
+    ...createTmdbClient({ apiKey: 'unused' }),
+    async getMovieImdbId(id: number) {
+      return `tt${String(id).padStart(7, '0')}`
+    },
+    async getMovie(id: number) {
+      return {
+        tmdbId: id,
+        title: `Movie ${id}`,
+        overview: '',
+        releaseYear: 2020,
+        runtimeMinutes: 120,
+        posterPath: null,
+        backdropPath: null,
+      }
+    },
+    async getMovieOriginalLanguage() {
+      return 'en'
+    },
+  }
+  ctx = createTestContext(database, {
+    gateway,
+    tmdb,
+    addons: fakeAddons,
+    apps: appDataHooks(await loadModules()),
+  })
+})
+
+afterAll(async () => {
+  await database?.drop()
+})
+
+beforeEach(async () => {
+  deletedObjects = []
+  offered = []
+  asked = 0
+  await ctx.db.delete(cinemaPendingReleases)
+  await ctx.db.delete(cinemaRequests)
+  await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaMediaFiles)
+  await ctx.db.delete(cinemaMovies)
+  await ctx.db.delete(iamObjectClaims)
+  await ctx.db.delete(iamInstanceSettings)
+  await ctx.db.delete(cinemaSources)
+  await createSource(ctx.db, { manifestUrl: MANIFEST_URL, name: 'Alpha' })
+})
+
+describe('upgradeLowCopies', () => {
+  it('queues one upgrade job with no requests when a 4K copy exists', async () => {
+    offered = [
+      candidate('movie-1080p', { resolution: '1080p', sizeBytes: 4 * GIB }),
+      candidate('movie-4k-web'),
+    ]
+    const { tmdbId, fileId } = await addMovieFile()
+
+    const summary = await upgradeLowCopies(ctx, { now: () => NOW })
+
+    expect(summary).toMatchObject({ checked: 1, queued: 1, failed: 0 })
+    const jobs = await activeJobsFor(tmdbId)
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0]).toMatchObject({ priority: 'low', mode: 'when_ready' })
+    expect(jobs[0]!.mediaFileId).toBeNull()
+    expect(jobs[0]!.candidates!.map((c) => c.streamTitle)).toEqual([
+      'movie-4k-web',
+    ])
+    const requests = await ctx.db
+      .select()
+      .from(cinemaRequests)
+      .where(eq(cinemaRequests.jobId, jobs[0]!.id))
+    expect(requests).toHaveLength(0)
+    expect(await checkedAt(fileId)).toEqual(NOW)
+
+    // A second pass finds the active job and the fresh check, and queues nothing more.
+    const again = await upgradeLowCopies(ctx, {
+      now: () => new Date(NOW.getTime() + 2 * DAY_MS),
+    })
+    expect(again.queued).toBe(0)
+    expect(await activeJobsFor(tmdbId)).toHaveLength(1)
+  })
+
+  it('records the check and queues nothing when no copy is better', async () => {
+    offered = [
+      candidate('movie-1080p', { resolution: '1080p', sizeBytes: 4 * GIB }),
+    ]
+    const { tmdbId, fileId } = await addMovieFile()
+
+    const summary = await upgradeLowCopies(ctx, { now: () => NOW })
+
+    expect(summary).toMatchObject({ checked: 1, queued: 0 })
+    expect(await activeJobsFor(tmdbId)).toHaveLength(0)
+    expect(await checkedAt(fileId)).toEqual(NOW)
+  })
+
+  it('never upgrades a hand upload, an old file, or one already at the upgrade preset', async () => {
+    offered = [candidate('movie-4k-web')]
+    const handUpload = await addMovieFile({ preset: null, downloaded: false })
+    const unknownQuality = await addMovieFile({ preset: null })
+    const old = await addMovieFile({ addedDaysAgo: 31 })
+    const at4k = await addMovieFile({ preset: '4k' })
+
+    const summary = await upgradeLowCopies(ctx, { now: () => NOW })
+
+    expect(summary.checked).toBe(0)
+    expect(asked).toBe(0)
+    for (const file of [handUpload, unknownQuality, old, at4k]) {
+      expect(await activeJobsFor(file.tmdbId)).toHaveLength(0)
+    }
+  })
+
+  it('skips a file checked an hour ago', async () => {
+    offered = [candidate('movie-4k-web')]
+    const { tmdbId } = await addMovieFile({ checkedAt: ago(HOUR_MS) })
+
+    const summary = await upgradeLowCopies(ctx, { now: () => NOW })
+
+    expect(summary.checked).toBe(0)
+    expect(asked).toBe(0)
+    expect(await activeJobsFor(tmdbId)).toHaveLength(0)
+  })
+
+  it('queues nothing while the library is at the eviction threshold', async () => {
+    offered = [candidate('movie-4k-web')]
+    const { tmdbId, fileId } = await addMovieFile()
+    await setCinemaLibraryCap(ctx, 1000n)
+
+    const summary = await upgradeLowCopies(ctx, { now: () => NOW })
+
+    expect(summary.paused).toBe(true)
+    expect(asked).toBe(0)
+    expect(await activeJobsFor(tmdbId)).toHaveLength(0)
+    expect(await checkedAt(fileId)).toBeNull()
+  })
+
+  it('releases pending objects whose time has come and keeps the rest', async () => {
+    const due = `obj-${randomUUID()}`
+    const later = `obj-${randomUUID()}`
+    await ctx.db.insert(iamObjectClaims).values([
+      { objectId: due, app: 'cinema', bytes: 500n },
+      { objectId: later, app: 'cinema', bytes: 500n },
+    ])
+    await ctx.db.insert(cinemaPendingReleases).values([
+      { objectId: due, releaseAt: ago(1000) },
+      { objectId: later, releaseAt: new Date(NOW.getTime() + HOUR_MS) },
+    ])
+
+    const summary = await upgradeLowCopies(ctx, { now: () => NOW })
+
+    expect(summary.released).toBe(1)
+    expect(deletedObjects).toEqual([due])
+    const pending = await ctx.db.select().from(cinemaPendingReleases)
+    expect(pending.map((p) => p.objectId)).toEqual([later])
+    const active = await ctx.db
+      .select({ objectId: iamObjectClaims.objectId })
+      .from(iamObjectClaims)
+      .where(isNull(iamObjectClaims.releasedAt))
+    expect(active.map((c) => c.objectId)).toEqual([later])
+  })
+})
+
+describe('upgrade worker registration', () => {
+  it('shows on the Workers page', async () => {
+    const defs = workerDefinitions(await loadModules())
+    expect(defs.map((d) => d.id)).toContain(CINEMA_SOURCES_UPGRADE_WORKER_ID)
+  })
+})
