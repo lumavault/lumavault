@@ -28,6 +28,7 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import {
+  cinemaDownloadJobEvents,
   cinemaDownloadJobs,
   cinemaRequests,
   type StoredCandidate,
@@ -56,7 +57,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { asc, eq, isNotNull } from 'drizzle-orm'
+import { asc, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
   afterAll,
@@ -507,6 +508,66 @@ describe('RequestTitle', () => {
       .from(cinemaDownloadJobs)
       .where(eq(cinemaDownloadJobs.episodeNumber, 2))
     expect(job!.displayTitle).toBe('Breaking Bad S01E02')
+  })
+
+  it('logs who started each job and who joined it, with the mode asked for', async () => {
+    await request(alice, episodeTarget(1, 2))
+    await requestNow(bob, episodeTarget(1, 2))
+    const rows = await ctx.db
+      .select({
+        episode: cinemaDownloadJobs.episodeNumber,
+        kind: cinemaDownloadJobEvents.kind,
+        userId: cinemaDownloadJobEvents.userId,
+        details: cinemaDownloadJobEvents.details,
+      })
+      .from(cinemaDownloadJobEvents)
+      .innerJoin(
+        cinemaDownloadJobs,
+        eq(cinemaDownloadJobs.id, cinemaDownloadJobEvents.jobId),
+      )
+      .where(inArray(cinemaDownloadJobEvents.kind, ['requested', 'joined']))
+      .orderBy(asc(cinemaDownloadJobEvents.id))
+    // Details are stored as proto JSON, which leaves out default values.
+    expect(rows).toEqual([
+      {
+        episode: 2,
+        kind: 'requested',
+        userId: alice.id,
+        details: {
+          mode: 'REQUEST_MODE_WHEN_READY',
+          priority: 'REQUEST_PRIORITY_HIGH',
+        },
+      },
+      {
+        episode: 3,
+        kind: 'requested',
+        userId: alice.id,
+        details: {
+          mode: 'REQUEST_MODE_WHEN_READY',
+          priority: 'REQUEST_PRIORITY_MEDIUM',
+          automatic: true,
+        },
+      },
+      {
+        episode: 2,
+        kind: 'joined',
+        userId: bob.id,
+        details: {
+          mode: 'REQUEST_MODE_ASAP',
+          priority: 'REQUEST_PRIORITY_HIGH',
+        },
+      },
+      {
+        episode: 3,
+        kind: 'joined',
+        userId: bob.id,
+        details: {
+          mode: 'REQUEST_MODE_WHEN_READY',
+          priority: 'REQUEST_PRIORITY_MEDIUM',
+          automatic: true,
+        },
+      },
+    ])
   })
 
   it('crosses into the next season after a season finale', async () => {
