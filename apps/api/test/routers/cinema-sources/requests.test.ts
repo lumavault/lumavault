@@ -372,6 +372,7 @@ beforeAll(async () => {
             runtimeMinutes: 136,
             posterPath: null,
             backdropPath: null,
+            originalLanguage: null,
           }
         : null
     },
@@ -384,6 +385,7 @@ beforeAll(async () => {
             firstAirYear: 2008,
             posterPath: null,
             backdropPath: null,
+            originalLanguage: null,
             seasons: Object.keys(SEASONS)
               .map(Number)
               .reverse()

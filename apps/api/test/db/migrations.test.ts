@@ -391,10 +391,10 @@ describe('baselineExistingDatabase', () => {
         householdId: 'org1',
         storageCapBytes: 1024n,
       })
-      await legacy.db.insert(cinemaSchemaTables.cinemaMovies).values({
-        tmdbId: 603,
-        title: 'The Matrix',
-      })
+      // Raw SQL because the baseline movies table predates later columns.
+      await legacy.db.execute(
+        sql`insert into cinema.movies (tmdb_id, title) values (603, 'The Matrix')`,
+      )
 
       // Starting the API without baselining fails cleanly and points to db:baseline.
       await expect(migrateAll(legacy.pool)).rejects.toThrow(/db:baseline/)

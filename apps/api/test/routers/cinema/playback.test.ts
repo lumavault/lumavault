@@ -742,6 +742,53 @@ describe('resume position and duration', () => {
     expect(playback.nextEpisode).toBeUndefined()
   })
 
+  it('returns the stored original language of a movie', async () => {
+    const movie = await insertMovie({ originalLanguage: 'ja' })
+    await attachClaimedFile({ movieId: movie.id })
+    const lookup = vi.spyOn(ctx.tmdb!, 'getMovieOriginalLanguage')
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+    expect(playback.originalLanguage).toBe('ja')
+    expect(lookup).not.toHaveBeenCalled()
+    lookup.mockRestore()
+  })
+
+  it('looks up and keeps the original language of an older series once', async () => {
+    const { series, episode } = await insertEpisode()
+    await attachClaimedFile({ episodeId: episode.id })
+    const lookup = vi
+      .spyOn(ctx.tmdb!, 'getSeriesOriginalLanguage')
+      .mockResolvedValue('ko')
+    const client = cinemaClient(alice.headers)
+
+    const first = await client.getPlayback({ target: episodeRef(episode.id) })
+    const second = await client.getPlayback({ target: episodeRef(episode.id) })
+    expect(first.originalLanguage).toBe('ko')
+    expect(second.originalLanguage).toBe('ko')
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(lookup).toHaveBeenCalledWith(series.tmdbId)
+    lookup.mockRestore()
+  })
+
+  it('plays with no original language when TMDB fails', async () => {
+    const movie = await insertMovie()
+    await attachClaimedFile({ movieId: movie.id })
+    const lookup = vi
+      .spyOn(ctx.tmdb!, 'getMovieOriginalLanguage')
+      .mockRejectedValue(new Error('down'))
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+    expect(playback.originalLanguage).toBe('')
+    expect(playback.sources).toHaveLength(1)
+    lookup.mockRestore()
+    errorSpy.mockRestore()
+  })
+
   it('describes the episode, its series, and the next playable episode', async () => {
     const { series, episode: first } = await insertEpisode({ title: 'Kassa' })
     const addEpisode = async (

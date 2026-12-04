@@ -49,6 +49,7 @@ export function playbackResponse(
     url?: string
     sources?: PlaybackSource[]
     audioTracks?: AudioTrack[]
+    originalLanguage?: string
     expiresInMs?: number
     resumeMs?: bigint
     movie?: Movie

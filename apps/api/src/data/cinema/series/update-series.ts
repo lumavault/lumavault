@@ -78,3 +78,16 @@ export async function updateSeriesArt(
     replacedObjectIds: [...replaced],
   }
 }
+
+/** Stores a series' original language, for series added before the column existed. */
+export async function updateSeriesOriginalLanguage(
+  db: DbOrTx,
+  seriesId: string,
+  originalLanguage: string,
+): Promise<void> {
+  await db
+    .update(cinemaSeries)
+    .set({ originalLanguage })
+    .where(eq(cinemaSeries.id, uuid(seriesId)))
+    .catch(noRowsOnBadUuid)
+}

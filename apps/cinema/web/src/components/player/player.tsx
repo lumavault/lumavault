@@ -30,7 +30,11 @@ import {
   type NowPlaying,
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
-import { useAudioTracks } from './use-audio-tracks'
+import {
+  fileAudioLanguage,
+  isForeignAudio,
+  useAudioTracks,
+} from './use-audio-tracks'
 import { useHls, type HlsFailure } from './use-hls'
 import { useMediaState } from './use-media-state'
 import { useStillPreparing } from './use-still-preparing'
@@ -59,6 +63,10 @@ interface PlayerProps {
   initialSources: PlayerSource[]
   initialSubtitles: SubtitleTrack[]
   initialAudioTracks?: AudioTrack[]
+  // ISO 639-1 code of the title's original language, empty when unknown.
+  originalLanguage?: string
+  // Movie or series an audio switch is remembered for; empty remembers nothing.
+  titleKey?: string
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
   // Asks the server for fresh stream and subtitle links, rejecting when none is available.
@@ -97,6 +105,8 @@ export function Player({
   initialSources,
   initialSubtitles,
   initialAudioTracks,
+  originalLanguage = '',
+  titleKey = '',
   resumePositionMs,
   onReportProgress,
   onRefreshPlayback,
@@ -184,12 +194,19 @@ export function Player({
     const fresh = await onRefreshPlayback()
     return fresh.subtitles
   }, [onRefreshPlayback])
+  const fileLanguage = fileAudioLanguage(
+    initialAudioTracks ?? [],
+    originalLanguage,
+  )
+  // Updated once the audio tracks load or the viewer switches, so subtitles can follow.
+  const [audioLanguage, setAudioLanguage] = React.useState(fileLanguage)
   const subtitles = useSubtitles({
     initialTracks: initialSubtitles,
     nativeControls,
     video,
     currentTime: state.currentTime,
     onRefreshSubtitles: refreshSubtitleTracks,
+    foreignAudio: isForeignAudio(audioLanguage),
   })
   usePlayerShortcuts(
     video,
@@ -317,7 +334,15 @@ export function Player({
     hls,
     protoTracks: initialAudioTracks ?? [],
     sourceKey: `${source.url}:${attempt}`,
+    titleKey,
+    originalLanguage,
   })
+  const playingLanguage =
+    audioTracks.tracks.find((track) => track.index === audioTracks.activeIndex)
+      ?.language || fileLanguage
+  React.useEffect(() => {
+    setAudioLanguage(playingLanguage)
+  }, [playingLanguage])
 
   if (failure === 'unsupported') {
     return (
