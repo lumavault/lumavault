@@ -9,6 +9,7 @@ import {
   WorkerRunStatus,
   type ApiKeySchema,
   type CreateApiKeyRequest,
+  type GetInstanceStorageResponseSchema,
   type HouseholdInviteSchema,
   type HouseholdSchema,
   type HouseholdSummarySchema,
@@ -39,6 +40,7 @@ import type {
   HouseholdSummary,
   HouseholdView,
 } from '#/services/households/index.js'
+import type { InstanceStorage } from '#/services/quotas/index.js'
 import type {
   WorkerRunRecord,
   WorkerSnapshot,
@@ -259,5 +261,35 @@ export function workerToWire(
     supportsIgnoreGracePeriod: worker.supportsIgnoreGracePeriod,
     running: worker.running,
     lastRun: worker.lastRun ? workerRunToWire(worker.lastRun) : undefined,
+  }
+}
+
+/** The instance storage picture. Absent values stay unset on the wire. */
+export function instanceStorageToWire(
+  s: InstanceStorage,
+): MessageInitShape<typeof GetInstanceStorageResponseSchema> {
+  return {
+    limitBytes: s.limitBytes ?? undefined,
+    poolUsedBytes: s.poolUsedBytes,
+    poolRemainingBytes: s.poolRemainingBytes ?? undefined,
+    disk: s.disk
+      ? {
+          totalBytes: s.disk.totalBytes,
+          freeBytes: s.disk.freeBytes,
+          lumavaultBytes: s.disk.lumavaultBytes,
+          reserveBytes: s.disk.reserveBytes,
+          measuredAt: timestampFromDate(s.disk.measuredAt),
+          ceilingBytes: s.disk.ceilingBytes,
+          holdsLimit: s.disk.holdsLimit ?? undefined,
+        }
+      : undefined,
+    households: s.households,
+    sharedLibraries: s.sharedLibraries.map((l) => ({
+      app: appToWire(l.app),
+      capBytes: l.capBytes ?? undefined,
+      storedBytes: l.storedBytes,
+      handUploadsInFlightBytes: l.handUploadsInFlightBytes,
+      downloadsInFlightBytes: l.downloadsInFlightBytes,
+    })),
   }
 }

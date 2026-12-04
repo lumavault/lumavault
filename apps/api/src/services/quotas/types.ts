@@ -1,4 +1,5 @@
 import type { IamApp } from '#/iam/constants.js'
+import type { DiskUsage } from '#/lib/storage-gateway.js'
 
 /** Who pays for an upload. */
 export type Billing =
@@ -63,4 +64,33 @@ export interface LibraryStorage {
   /** Expected size of downloads with no stored file yet, as the app's hook reports it. */
   downloadsInFlightBytes: bigint
   usedBytes: bigint
+}
+
+/** One household's share of the instance pool. */
+export interface HouseholdStorage {
+  householdId: string
+  name: string
+  capBytes: bigint
+  usedBytes: bigint
+  reservedBytes: bigint
+}
+
+/** The Gateway's disk with the highest instance limit it allows today. */
+export interface InstanceDisk extends DiskUsage {
+  ceilingBytes: bigint
+  /** Null when no instance limit is set. */
+  holdsLimit: boolean | null
+}
+
+/** The instance storage picture: the limit, the disk, and every slice of the pool. */
+export interface InstanceStorage {
+  /** Null until the Super-Admin sets a limit. */
+  limitBytes: bigint | null
+  poolUsedBytes: bigint
+  /** Never below zero. Null when no limit is set. */
+  poolRemainingBytes: bigint | null
+  /** Null when the Gateway cannot be reached. */
+  disk: InstanceDisk | null
+  households: HouseholdStorage[]
+  sharedLibraries: (LibraryStorage & { app: IamApp })[]
 }
