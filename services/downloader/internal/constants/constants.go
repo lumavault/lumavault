@@ -208,6 +208,9 @@ const (
 	// Tail bytes prioritized alongside the start so MP4 moov atoms and MKV cues at EOF are
 	// already on disk when the relay probes the file.
 	RelayServableTailBytes = 256 << 10
+	// PlayNowRestPollInterval is how often a Play now fetch checks whether its video's start
+	// and end are on disk, so the rest of the file can start downloading.
+	PlayNowRestPollInterval = 100 * time.Millisecond
 	// How often the relay checks whether a job's start is on disk.
 	RelayPollInterval = 200 * time.Millisecond
 	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.

@@ -31,6 +31,10 @@ type Options struct {
 	PieceLength int64
 	// UploadBytesPerSecond caps the seeder when set, to keep a download in flight.
 	UploadBytesPerSecond int
+	// PeerRates, when set, starts one seeder per entry instead of one, each capped at that many
+	// bytes per second with a one-block burst, and lists them all on the tracker. It models a
+	// slow swarm of uneven peers.
+	PeerRates []int
 }
 
 // Seed is a running seeder.
@@ -68,6 +72,37 @@ func Start(t testing.TB, files []File, opts Options) *Seed {
 	}
 	mi := &metainfo.MetaInfo{InfoBytes: infoBytes}
 
+	rates := opts.PeerRates
+	burst := int(opts.PieceLength)
+	if len(rates) == 0 {
+		rates = []int{opts.UploadBytesPerSecond}
+	} else {
+		burst = blockSize
+	}
+	var peers []map[string]any
+	for _, r := range rates {
+		port := seedOne(t, base, mi, r, burst)
+		peers = append(peers, map[string]any{"ip": "127.0.0.1", "port": port})
+	}
+
+	tracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		body, _ := bencode.Marshal(map[string]any{
+			"interval": 60,
+			"peers":    peers,
+		})
+		w.Write(body)
+	}))
+	t.Cleanup(tracker.Close)
+	return &Seed{InfoHash: mi.HashInfoBytes().HexString(), Tracker: tracker.URL + "/announce", Info: &info}
+}
+
+// blockSize is the request size BitTorrent clients use, the smallest burst a capped seeder needs.
+const blockSize = 16 << 10
+
+// seedOne starts a seeder for mi over the data in base, capped at bps bytes per second when
+// bps is positive, and returns its port once it has verified its data.
+func seedOne(t testing.TB, base string, mi *metainfo.MetaInfo, bps, burst int) int {
+	t.Helper()
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.ListenPort = 0
 	cfg.Seed = true
@@ -78,8 +113,8 @@ func Start(t testing.TB, files []File, opts Options) *Seed {
 	cfg.DefaultStorage = storage.NewFileOpts(storage.NewFileClientOpts{
 		ClientBaseDir: base, PieceCompletion: storage.NewMapPieceCompletion(),
 	})
-	if opts.UploadBytesPerSecond > 0 {
-		cfg.UploadRateLimiter = rate.NewLimiter(rate.Limit(opts.UploadBytesPerSecond), int(opts.PieceLength))
+	if bps > 0 {
+		cfg.UploadRateLimiter = rate.NewLimiter(rate.Limit(bps), burst)
 	}
 	cl, err := torrent.NewClient(cfg)
 	if err != nil {
@@ -96,17 +131,7 @@ func Start(t testing.TB, files []File, opts Options) *Seed {
 	case <-time.After(30 * time.Second):
 		t.Fatal("seeder never verified its data")
 	}
-
-	port := cl.LocalPort()
-	tracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		body, _ := bencode.Marshal(map[string]any{
-			"interval": 60,
-			"peers":    []map[string]any{{"ip": "127.0.0.1", "port": port}},
-		})
-		w.Write(body)
-	}))
-	t.Cleanup(tracker.Close)
-	return &Seed{InfoHash: mi.HashInfoBytes().HexString(), Tracker: tracker.URL + "/announce", Info: &info}
+	return cl.LocalPort()
 }
 
 func write(t testing.TB, path string, data []byte) {
