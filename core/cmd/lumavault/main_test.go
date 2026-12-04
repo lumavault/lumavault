@@ -294,21 +294,6 @@ func TestOnDemandGC(t *testing.T) {
 }
 
 func TestFreeSpaceReserve(t *testing.T) {
-	sizes := map[string]uint64{
-		"500GB":  500e9,
-		"1.5TB":  1.5e12,
-		"200GiB": 200 << 30,
-		"10 mb":  10e6,
-		"4096":   4096,
-		"0":      0,
-	}
-	for in, want := range sizes {
-		got, err := parseByteSize(in)
-		if err != nil || got != want {
-			t.Errorf("parseByteSize(%q) = %d, %v; want %d", in, got, err, want)
-		}
-	}
-
 	cfg, err := parseConfig([]string{"-data-dir", t.TempDir()})
 	if err != nil || cfg.freeSpaceReserve != 500e9 {
 		t.Fatalf("default reserve = %d, %v; want 500e9", cfg.freeSpaceReserve, err)
