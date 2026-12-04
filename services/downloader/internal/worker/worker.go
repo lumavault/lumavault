@@ -39,9 +39,10 @@ type Uploader interface {
 
 // Converter writes a source file to dst as the standard MP4, and its text subtitles, with
 // loose subtitle files under its folder, to WebVTT in dir. Subtitles returns the tracks it
-// wrote even when some failed.
+// wrote even when some failed. Quality probes the converted file.
 type Converter interface {
 	Convert(ctx context.Context, src, dst string) error
+	Quality(ctx context.Context, path string) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
 }
 
@@ -86,8 +87,12 @@ type Config struct {
 	DiskCapBytes uint64
 	// PollInterval is the wait before asking again when the queue was empty.
 	PollInterval time.Duration
-	// ProgressInterval is how often a running job reports progress, which renews its lease.
+	// ProgressInterval is how often a running job reports progress when nothing changed, which
+	// renews its lease.
 	ProgressInterval time.Duration
+	// CheckInterval is how often a running job looks for changes to report. Defaults to
+	// DefaultCheckInterval when unset.
+	CheckInterval time.Duration
 	// RaceWindow and PlayNowStallTimeout default to the constants when unset.
 	RaceWindow          time.Duration
 	PlayNowStallTimeout time.Duration
@@ -127,6 +132,9 @@ type Worker struct {
 func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetcher fetch.Fetcher, converter Converter, subtitles SubtitleAttacher, tunnel Tunnel, cfg Config, log *slog.Logger) *Worker {
 	if cfg.RaceWindow <= 0 {
 		cfg.RaceWindow = constants.RaceWindow
+	}
+	if cfg.CheckInterval <= 0 {
+		cfg.CheckInterval = DefaultCheckInterval
 	}
 	if cfg.PlayNowStallTimeout <= 0 {
 		cfg.PlayNowStallTimeout = constants.PlayNowStallTimeout
@@ -202,6 +210,7 @@ func (w *Worker) Run(ctx context.Context) {
 
 		jobCtx, stop := context.WithCancelCause(ctx)
 		lease := newLease(task)
+		lease.relayed = w.cfg.Relay != nil && relay.Serves(task.GetMode())
 		active := &activeJob{
 			id:        task.GetJobId(),
 			mode:      task.GetMode(),
@@ -358,7 +367,7 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 		if w.cfg.Relay != nil {
 			w.cfg.Relay.Drop(jobID)
 		}
-		next, ferr := w.fail(ctx, jobID, lease.token(), err)
+		next, ferr := w.fail(ctx, jobID, lease.token(), lease.currentStep(), err)
 		if ferr != nil {
 			log.Warn("could not report the failure; the lease will expire", "err", ferr)
 			return
@@ -384,7 +393,7 @@ func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir s
 	space := w.disk.Space()
 	defer space.Close()
 	w.promote(task, srcDir)
-	src, err := w.fetch(ctx, task, srcDir, space, lease.setProgress)
+	src, err := w.fetch(ctx, task, srcDir, space, lease)
 	if err != nil {
 		return nil, err
 	}
@@ -416,28 +425,36 @@ func waitReady(ctx context.Context, ready <-chan struct{}) error {
 // fetch gets one candidate's source into srcDir. A Play now or Wait for quality candidate fails
 // once it fetches no new bytes for the Play now stall timeout, so the next one is tried while
 // the viewer waits.
-func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, progress fetch.Progress) (string, error) {
+func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, report fetch.Reporter) (string, error) {
 	if !relay.Serves(task.GetMode()) {
-		return w.fetcher.Fetch(ctx, task, srcDir, space, progress)
+		return w.fetcher.Fetch(ctx, task, srcDir, space, report)
 	}
 	fetchCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	moved := make(chan struct{}, 1)
 	go watchStall(fetchCtx, stop, w.cfg.PlayNowStallTimeout, moved)
-	var last atomic.Uint64
-	src, err := w.fetcher.Fetch(fetchCtx, task, srcDir, space, func(downloaded, total uint64) {
-		progress(downloaded, total)
-		if downloaded > last.Swap(downloaded) {
-			select {
-			case moved <- struct{}{}:
-			default:
-			}
-		}
-	})
+	src, err := w.fetcher.Fetch(fetchCtx, task, srcDir, space, &movedReporter{Reporter: report, moved: moved})
 	if cause := context.Cause(fetchCtx); err != nil && errors.Is(cause, errNoProgress) {
 		return "", cause
 	}
 	return src, err
+}
+
+// movedReporter passes reports on and signals moved whenever the byte count grows.
+type movedReporter struct {
+	fetch.Reporter
+	last  atomic.Uint64
+	moved chan<- struct{}
+}
+
+func (m *movedReporter) Progress(downloaded, total uint64) {
+	m.Reporter.Progress(downloaded, total)
+	if downloaded > m.last.Swap(downloaded) {
+		select {
+		case m.moved <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // watchStall stops ctx with errNoProgress once timeout passes with nothing on moved. It returns
@@ -464,12 +481,24 @@ type stored struct {
 	subtitles   []convert.Subtitle
 }
 
-// store converts a fetched source to the standard file, writes its subtitles to WebVTT,
-// uploads the file, and finishes the job.
+// store converts a fetched source to the standard file and probes its quality. An upgrade
+// that would not beat the stored copy fails here, before anything is uploaded. Otherwise it
+// writes the subtitles to WebVTT, uploads the file, and finishes the job with its quality.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
+	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 	path := filepath.Join(dir, convertedName(src))
 	if err := w.converter.Convert(ctx, src, path); err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
+	}
+	probed, err := w.converter.Quality(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("probe: %w", err)
+	}
+	quality := storedQuality(probed)
+	if base := task.GetUpgrade(); base != nil {
+		if err := checkUpgrade(base, quality); err != nil {
+			return nil, err
+		}
 	}
 	subs, err := w.converter.Subtitles(ctx, src, filepath.Join(dir, constants.SubtitlesDirName))
 	if err != nil {
@@ -484,6 +513,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		return nil, err
 	}
 
+	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	prepared, err := w.api.PrepareDownloadUpload(rpcCtx, &cinemav1.PrepareDownloadUploadRequest{
 		JobId: task.GetJobId(), LeaseToken: lease.token(), SizeBytes: uint64(info.Size()),
@@ -502,7 +532,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	rpcCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.FinishDownloadJob(rpcCtx, &cinemav1.FinishDownloadJobRequest{
-		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID,
+		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID, Quality: quality,
 	})
 	if err != nil {
 		return nil, err
@@ -523,11 +553,11 @@ func (w *Worker) attachSubtitles(ctx context.Context, done *stored, log *slog.Lo
 	}
 }
 
-func (w *Worker) fail(ctx context.Context, jobID, token string, cause error) (*cinemav1.DownloadTask, error) {
+func (w *Worker) fail(ctx context.Context, jobID, token string, step cinemav1.DownloadStep, cause error) (*cinemav1.DownloadTask, error) {
 	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.FailDownloadJob(ctx, &cinemav1.FailDownloadJobRequest{
-		JobId: jobID, LeaseToken: token, Error: cause.Error(),
+		JobId: jobID, LeaseToken: token, Error: cause.Error(), Step: step,
 	})
 	return res.GetNext(), err
 }
@@ -539,46 +569,6 @@ func (w *Worker) release(ctx context.Context, jobID, token string, log *slog.Log
 		JobId: jobID, LeaseToken: token,
 	}); err != nil && ctx.Err() == nil {
 		log.Warn("could not release preempted job; its lease will expire", "err", err)
-	}
-}
-
-// keepLease reports progress on a timer, which renews the lease, and stops the job when the
-// API says it was cancelled or the lease runs out before a renewal gets through.
-func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jobID string, l *lease, log *slog.Logger) {
-	ticker := time.NewTicker(w.cfg.ProgressInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		downloaded, total := l.progress()
-		req := &cinemav1.ReportDownloadProgressRequest{JobId: jobID, LeaseToken: l.token(), DownloadedBytes: downloaded}
-		if w.cfg.Relay != nil {
-			req.Stalled = w.cfg.Relay.Stalled(jobID)
-		}
-		if total > 0 {
-			req.TotalBytes = &total
-		}
-		rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
-		res, err := w.api.ReportDownloadProgress(rpcCtx, req)
-		cancel()
-		switch {
-		case err != nil && ctx.Err() == nil:
-			log.Warn("progress report failed", "err", err)
-			if time.Now().After(l.expiresAt()) {
-				stop(errLeaseLate)
-				return
-			}
-		case err != nil:
-			return
-		case res.GetCancelled():
-			stop(errCancelled)
-			return
-		default:
-			l.renewed(res.GetLeaseExpiresAt().AsTime())
-		}
 	}
 }
 
@@ -638,6 +628,9 @@ func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCau
 			JobId: jobID, LeaseToken: l.token(), Format: wireFormat,
 		})
 		cancel()
+		if err == nil {
+			l.servingStarted()
+		}
 		markReady()
 		if err == nil || ctx.Err() != nil {
 			return

@@ -1,5 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { getDownloadJobById } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getDownloadJobPage } from '#/data/cinema/download-job/get-download-job-page.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
@@ -36,9 +37,22 @@ export const module: ApiModule = {
     router.rpc(
       CinemaSourcesService.method.cancelDownloadJob,
       async (req, call) => {
-        await requireSuperAdmin(call, ctx)
+        const admin = await requireSuperAdmin(call, ctx)
         const jobId = parseInput(jobIdSchema, req.jobId)
-        const cancelled = await cancelDownloadJob(ctx.db, jobId)
+        const cancelled = await ctx.db.transaction(async (tx) => {
+          const row = await cancelDownloadJob(tx, jobId)
+          if (row) {
+            await createDownloadJobEvents(tx, [
+              {
+                jobId: row.id,
+                kind: 'cancelled',
+                details: { bySuperAdmin: true },
+                userId: admin.userId,
+              },
+            ])
+          }
+          return row
+        })
         if (cancelled) {
           return { job: downloadJobToWire(cancelled) }
         }

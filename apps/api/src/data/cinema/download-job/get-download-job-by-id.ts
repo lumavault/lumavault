@@ -43,3 +43,17 @@ export async function getLeasedDownloadJobForUpdate(
     .catch(noRowsOnBadUuid)
   return row ?? null
 }
+
+/** Locks one job for the rest of the transaction. Null when there is none. */
+export async function getDownloadJobByIdForUpdate(
+  db: DbOrTx,
+  jobId: string,
+): Promise<DownloadJobRow | null> {
+  const [row] = await db
+    .select()
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.id, uuid(jobId)))
+    .for('update')
+    .catch(noRowsOnBadUuid)
+  return row ?? null
+}

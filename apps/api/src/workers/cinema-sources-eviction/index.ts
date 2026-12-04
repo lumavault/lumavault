@@ -18,6 +18,7 @@ export {
 } from './constants.js'
 export {
   evictColdFiles,
+  evictionShouldStart,
   type EvictionSweepOptions,
   type EvictionSweepSummary,
 } from './evict.js'

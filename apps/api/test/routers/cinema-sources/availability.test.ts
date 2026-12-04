@@ -85,6 +85,7 @@ function movieDetails(title: string): TmdbMovieDetails {
     runtimeMinutes: 136,
     posterPath: null,
     backdropPath: null,
+    originalLanguage: null,
   }
 }
 
@@ -96,6 +97,7 @@ function seriesDetails(title: string): TmdbSeriesDetails {
     firstAirYear: 2008,
     posterPath: null,
     backdropPath: null,
+    originalLanguage: null,
     seasons: [],
   }
 }
@@ -390,7 +392,7 @@ describe('ListCandidates', () => {
       target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
     })
     expect(candidates).toHaveLength(1)
-    expect(candidates[0]).toMatchObject({
+    expect(candidates[0]?.candidate).toMatchObject({
       sourceId: good.id,
       sourceName: 'good add-on',
       streamTitle: 'Good Direct\nThe Matrix 1080p WEB',
@@ -398,7 +400,7 @@ describe('ListCandidates', () => {
       resolutionHeight: 1080,
       sizeBytes: 2_000_000_000n,
     })
-    expect(candidates[0]?.seeders).toBeUndefined()
+    expect(candidates[0]?.candidate?.seeders).toBeUndefined()
   })
 
   it('is refused for a viewer', async () => {

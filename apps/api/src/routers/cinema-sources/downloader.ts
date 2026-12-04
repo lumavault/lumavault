@@ -1,13 +1,23 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  CinemaSourcesService,
+  type TorrentFileChoiceSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
+import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import type { NewDownloadJobEvent } from '#/data/cinema/download-job-event/types.js'
 import {
   getDownloadJobById,
   getLeasedDownloadJobForUpdate,
 } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
-import type { DownloadJobLease } from '#/data/cinema/download-job/types.js'
+import type {
+  DownloadJobLease,
+  DownloadJobRow,
+  DownloadStepValue,
+} from '#/data/cinema/download-job/types.js'
 import {
   claimNextDownloadJob,
   releaseLeasedDownloadJob,
@@ -15,8 +25,14 @@ import {
 } from '#/data/cinema/download-job/update-download-job.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
+import type {
+  MediaFileQuality,
+  MediaFileRow,
+} from '#/data/cinema/media-file/types.js'
 import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
+import { createPendingReleases } from '#/data/cinema/pending-release/create-pending-release.js'
 import { requireSuperAdmin } from '#/guards.js'
+import { isHigherPreset } from '#/lib/addons/index.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
@@ -45,12 +61,17 @@ import {
   DOWNLOAD_LEASE_MS,
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
+  REPLACED_COPY_RELEASE_DELAY_MS,
 } from './constants.js'
 import {
+  downloadStepFromWire,
+  downloadStepToWire,
   downloadTaskToWire,
   notPlayNowJobError,
   relayStreamFormatFromWire,
+  relayStreamFormatToWire,
   staleLeaseError,
+  storedQualityFromWire,
   type RelayStreamFormatValue,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
@@ -77,6 +98,52 @@ function leaseFrom(req: {
 
 function leaseExpiry(): Date {
   return new Date(Date.now() + DOWNLOAD_LEASE_MS)
+}
+
+/**
+ * The file choice with the index of the candidate it belongs to. The downloader knows the index
+ * only after a race and sends 0 otherwise, so any other attempt uses the job's current one.
+ * Races only start at the first attempt.
+ */
+function fileChoiceWithIndex(
+  job: DownloadJobRow,
+  choice: MessageInitShape<typeof TorrentFileChoiceSchema>,
+): MessageInitShape<typeof TorrentFileChoiceSchema> {
+  const raced = job.raceWinner !== null && job.attempts === 0
+  return raced ? choice : { ...choice, candidateIndex: job.attempts }
+}
+
+/** Events for a progress report: a new step, a stall starting or ending, and a file choice. */
+function progressEvents(
+  job: DownloadJobRow,
+  report: {
+    step: DownloadStepValue | null
+    stalled: boolean
+    fileChoice?: MessageInitShape<typeof TorrentFileChoiceSchema>
+  },
+): NewDownloadJobEvent[] {
+  const jobId = job.id
+  const events: NewDownloadJobEvent[] = []
+  if (report.step !== null && report.step !== job.downloaderStep) {
+    events.push({
+      jobId,
+      kind: 'step_changed',
+      details: { step: downloadStepToWire(report.step) },
+    })
+  }
+  if (report.stalled && job.stalledAt === null) {
+    events.push({ jobId, kind: 'stall_started', details: {} })
+  } else if (!report.stalled && job.stalledAt !== null) {
+    events.push({ jobId, kind: 'stall_ended', details: {} })
+  }
+  if (report.fileChoice) {
+    events.push({
+      jobId,
+      kind: 'file_chosen',
+      details: { choice: fileChoiceWithIndex(job, report.fileChoice) },
+    })
+  }
+  return events
 }
 
 /** The committed object and its container, or an error that tells the downloader to fail it. */
@@ -108,14 +175,33 @@ async function inspectObject(
 }
 
 /**
+ * A finish replaces the title's file only when that file was downloaded, so it has a recorded
+ * quality, and the new copy climbs to a higher preset, as an upgrade job's copy always does.
+ * Hand uploads are never replaced.
+ */
+function replacesStoredCopy(
+  current: MediaFileRow,
+  quality: MediaFileQuality,
+): boolean {
+  const from = current.matchedPreset
+  const to = quality.matchedPreset
+  if (from === null || to === 'play_now') {
+    return false
+  }
+  return from === 'play_now' || isHigherPreset(to, from)
+}
+
+/**
  * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
- * in one transaction. Returns duplicate when the title already had a file, which the job then
- * points at instead.
+ * in one transaction. When the title already has a file the new copy either replaces it, with
+ * the old copy's objects held until its links expire, or is a duplicate: the job then ends with
+ * no file and the caller releases the upload.
  */
 async function finishJob(
   ctx: ModuleContext,
   lease: DownloadJobLease,
   objectId: string,
+  quality: MediaFileQuality,
 ): Promise<{ mediaFileId: string; duplicate: boolean }> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
@@ -131,9 +217,18 @@ async function finishJob(
   )
 
   return ctx.db.transaction(async (tx) => {
-    if (!(await getLeasedDownloadJobForUpdate(tx, lease))) {
+    const locked = await getLeasedDownloadJobForUpdate(tx, lease)
+    if (!locked) {
       throw staleLeaseError()
     }
+    const finished = (mediaFileId: string) =>
+      createDownloadJobEvents(tx, [
+        {
+          jobId: locked.id,
+          kind: 'finished',
+          details: { candidateIndex: locked.attempts, mediaFileId },
+        },
+      ])
     const target = await upsertCatalogTarget(tx, fetched)
     const existing = await getOriginalMediaFileByTarget(
       tx,
@@ -141,14 +236,16 @@ async function finishJob(
         ? { kind: 'movie', id: target.movieId }
         : { kind: 'episode', id: target.episodeId },
     )
-    if (existing.status === 'ok') {
-      const mediaFileId = existing.source.file.id
+    const current = existing.status === 'ok' ? existing.source.file : null
+    if (current && !replacesStoredCopy(current, quality)) {
+      // The job keeps no file link, so a file it did not download never counts as downloaded.
       await updateLeasedDownloadJob(tx, lease, {
         status: 'ready',
-        mediaFileId,
+        mediaFileId: null,
         error: null,
       })
-      return { mediaFileId, duplicate: true }
+      await finished(current.id)
+      return { mediaFileId: current.id, duplicate: true }
     }
 
     await claimServerObject(tx, {
@@ -160,24 +257,42 @@ async function finishJob(
       objectId,
       filename: stored.filename,
       container,
+      quality,
+      // An upgrade keeps the title's place in Recently added.
+      addedAt: current?.addedAt,
     })
     const linked = await linkMediaFileToTarget(tx, {
       mediaFileId: file.id,
       target,
-      replaceExisting: false,
+      replaceExisting: current !== null,
     })
-    if (linked.status !== 'linked') {
-      // Someone added a file for the title after the check above; roll back and let it retry.
+    if (
+      linked.status !== 'linked' ||
+      linked.replacedObjectId !== (current?.objectId ?? null)
+    ) {
+      // The title's file changed after the check above; roll back and let it retry.
       throw new ConnectError(
         'the title changed while finishing, try again',
         Code.Aborted,
       )
     }
+    // Subtitles and audio renditions stay with the old copy and go with it.
+    await createPendingReleases(
+      tx,
+      [
+        linked.replacedObjectId,
+        linked.replacedHlsVideoObjectId,
+        ...linked.replacedSubtitleObjectIds,
+        ...linked.replacedAudioObjectIds,
+      ].filter((id) => id !== null),
+      new Date(Date.now() + REPLACED_COPY_RELEASE_DELAY_MS),
+    )
     await updateLeasedDownloadJob(tx, lease, {
       status: 'ready',
       mediaFileId: file.id,
       error: null,
     })
+    await finished(file.id)
     return { mediaFileId: file.id, duplicate: false }
   })
 }
@@ -217,6 +332,15 @@ async function startServing(
       servingStartedAt: locked.servingStartedAt ?? new Date(),
       leaseExpiresAt: leaseExpiry(),
     })
+    if (locked.servingStartedAt === null) {
+      await createDownloadJobEvents(tx, [
+        {
+          jobId: locked.id,
+          kind: 'serving_started',
+          details: { format: relayStreamFormatToWire(format) },
+        },
+      ])
+    }
   })
 }
 
@@ -230,21 +354,44 @@ export const module: ApiModule = {
         // A claimed job with no candidate left cannot run, so it ends unavailable and the
         // next one is tried. Each pass takes a job off the queue, so this always ends.
         for (;;) {
-          const row = await claimNextDownloadJob(ctx.db, leaseExpiry(), {
-            asapOnly: req.asapOnly,
+          const claimed = await ctx.db.transaction(async (tx) => {
+            const row = await claimNextDownloadJob(tx, leaseExpiry(), {
+              asapOnly: req.asapOnly,
+            })
+            if (!row) {
+              return null
+            }
+            const jobId = row.id
+            const events: NewDownloadJobEvent[] = [
+              { jobId, kind: 'claimed', details: {} },
+            ]
+            const claim = claimedTask(row)
+            if (claim) {
+              for (const candidateIndex of claim.candidateIndexes) {
+                events.push({
+                  jobId,
+                  kind: 'attempt_started',
+                  details: { candidateIndex },
+                })
+              }
+            } else {
+              const error = 'no candidates left to try'
+              await updateLeasedDownloadJob(
+                tx,
+                { jobId, leaseToken: row.leaseToken! },
+                { status: 'unavailable', error },
+              )
+              events.push({ jobId, kind: 'unavailable', details: { error } })
+            }
+            await createDownloadJobEvents(tx, events)
+            return { task: claim?.task }
           })
-          if (!row) {
+          if (!claimed) {
             return {}
           }
-          const task = claimedTask(row)
-          if (task) {
-            return { task }
+          if (claimed.task) {
+            return { task: claimed.task }
           }
-          await updateLeasedDownloadJob(
-            ctx.db,
-            { jobId: row.id, leaseToken: row.leaseToken! },
-            { status: 'unavailable', error: 'no candidates left to try' },
-          )
         }
       },
     )
@@ -261,7 +408,7 @@ export const module: ApiModule = {
         const row = await recordRaceWinner(
           ctx.db,
           lease,
-          candidateIndex,
+          { candidateIndex, racers: req.racers },
           leaseExpiry(),
         )
         return { leaseExpiresAt: timestampFromDate(row.leaseExpiresAt!) }
@@ -286,11 +433,27 @@ export const module: ApiModule = {
                 req.totalBytes,
                 'total_bytes is out of range',
               )
-        const row = await updateLeasedDownloadJob(ctx.db, lease, {
-          downloadedBytes,
-          ...(totalBytes === undefined ? {} : { totalBytes }),
-          stalledAt: req.stalled ? new Date() : null,
-          leaseExpiresAt: leaseExpiry(),
+        const step = downloadStepFromWire(req.step)
+        const row = await ctx.db.transaction(async (tx) => {
+          const job = await getLeasedDownloadJobForUpdate(tx, lease)
+          if (!job) {
+            return null
+          }
+          await createDownloadJobEvents(
+            tx,
+            progressEvents(job, {
+              step,
+              stalled: req.stalled,
+              fileChoice: req.fileChoice,
+            }),
+          )
+          return updateLeasedDownloadJob(tx, lease, {
+            downloadedBytes,
+            ...(totalBytes === undefined ? {} : { totalBytes }),
+            ...(step === null ? {} : { downloaderStep: step }),
+            stalledAt: req.stalled ? new Date() : null,
+            leaseExpiresAt: leaseExpiry(),
+          })
         })
         if (!row) {
           return { cancelled: true }
@@ -351,7 +514,8 @@ export const module: ApiModule = {
         }
 
         try {
-          const outcome = await finishJob(ctx, lease, objectId)
+          const quality = storedQualityFromWire(req.quality)
+          const outcome = await finishJob(ctx, lease, objectId, quality)
           if (outcome.duplicate) {
             await deleteUnclaimedObject(ctx, objectId)
           }
@@ -383,12 +547,25 @@ export const module: ApiModule = {
           const raceLost = job.mode === 'asap' && job.raceWinner === null
           const attempts = job.attempts + 1
           const candidate = job.candidates?.[attempts]
+          const failed: NewDownloadJobEvent = {
+            jobId: job.id,
+            kind: 'attempt_failed',
+            details: {
+              candidateIndex: job.attempts,
+              step: req.step,
+              error,
+            },
+          }
           if (raceLost || attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
             await updateLeasedDownloadJob(tx, lease, {
               status: 'unavailable',
               attempts,
               error,
             })
+            await createDownloadJobEvents(tx, [
+              failed,
+              { jobId: job.id, kind: 'unavailable', details: { error } },
+            ])
             return null
           }
           const row = await updateLeasedDownloadJob(tx, lease, {
@@ -400,8 +577,17 @@ export const module: ApiModule = {
             servingFormat: null,
             servingStartedAt: null,
             stalledAt: null,
+            downloaderStep: null,
             leaseExpiresAt: leaseExpiry(),
           })
+          await createDownloadJobEvents(tx, [
+            failed,
+            {
+              jobId: job.id,
+              kind: 'attempt_started',
+              details: { candidateIndex: attempts },
+            },
+          ])
           return downloadTaskToWire(row!, candidate)
         })
         return next ? { next } : {}
@@ -413,7 +599,14 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
-        await releaseLeasedDownloadJob(ctx.db, lease)
+        await ctx.db.transaction(async (tx) => {
+          const row = await releaseLeasedDownloadJob(tx, lease)
+          if (row) {
+            await createDownloadJobEvents(tx, [
+              { jobId: row.id, kind: 'released', details: {} },
+            ])
+          }
+        })
         return {}
       },
     )

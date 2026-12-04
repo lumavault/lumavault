@@ -4,6 +4,8 @@ import {
   rankCandidates,
   type AddonCandidate,
   type CandidateContext,
+  type CandidateDropReason,
+  type CandidateRanking,
 } from '#/lib/addons/index.js'
 import { describe, expect, it } from 'vitest'
 
@@ -43,8 +45,23 @@ function at1080p(originalLanguage: string | null): CandidateContext {
   }
 }
 
-function labels(candidates: AddonCandidate[]): string[] {
-  return candidates.map((c) => c.label)
+// Labels of the ranked candidates, best first, whether stored or not.
+function labels(ranking: CandidateRanking): string[] {
+  return ranking.candidates
+    .filter((r) => r.verdict.kind !== 'dropped')
+    .map((r) => r.candidate.label)
+}
+
+function dropReasons(
+  ranking: CandidateRanking,
+): Record<string, CandidateDropReason> {
+  const reasons: Record<string, CandidateDropReason> = {}
+  for (const { candidate, verdict } of ranking.candidates) {
+    if (verdict.kind === 'dropped') {
+      reasons[candidate.label] = verdict.reason
+    }
+  }
+  return reasons
 }
 
 describe('rankCandidates at 1080p', () => {
@@ -151,7 +168,7 @@ describe('rankCandidates at 1080p', () => {
       candidate('high', { seeders: 2 }),
     ]
     rankCandidates(input, at1080p('en'))
-    expect(labels(input)).toEqual(['low', 'high'])
+    expect(input.map((c) => c.label)).toEqual(['low', 'high'])
   })
 })
 
@@ -218,7 +235,7 @@ describe('rankCandidates for Play now', () => {
       ],
     ]
     for (const sample of samples) {
-      const first = rankCandidates(sample, asap())[0]?.label
+      const first = labels(rankCandidates(sample, asap()))[0]
       expect([
         'cam',
         'telesync',
@@ -309,9 +326,13 @@ describe('rankCandidates for Play now', () => {
       torrent('unknown-type', { resolution: null, releaseType: null }),
     ]
     expect(labels(rankCandidates(list, asap()))).toEqual(['bluray-big'])
+    const unknownRuntime = rankCandidates(list, asap({ runtimeMinutes: null }))
+    expect(unknownRuntime.usedFallback).toBe(true)
     expect(
-      labels(rankCandidates(list, asap({ runtimeMinutes: null }))),
-    ).toEqual([])
+      unknownRuntime.candidates.every(
+        (r) => r.playNowReason === 'low_resolution',
+      ),
+    ).toBe(true)
   })
 
   it('allows 576p or a DVD source only for films before 1970', () => {
@@ -474,7 +495,7 @@ describe('rankCandidates by preset', () => {
       '720p',
       'play_now',
     ] as const) {
-      expect(rankCandidates(list, byPreset(preset))).toEqual([])
+      expect(labels(rankCandidates(list, byPreset(preset)))).toEqual([])
     }
   })
 
@@ -570,5 +591,154 @@ describe('isHigherPreset', () => {
     expect(isHigherPreset('1080p', '720p')).toBe(true)
     expect(isHigherPreset('1080p', '1080p')).toBe(false)
     expect(isHigherPreset('720p', '4k')).toBe(false)
+  })
+})
+
+describe('rankCandidates verdicts', () => {
+  it('names the first rule that dropped each candidate at every preset', () => {
+    const list = [
+      torrent('other-film', { titleMatch: false, is3d: true }),
+      torrent('3d', { is3d: true, upscaled: true }),
+      torrent('upscaled', { upscaled: true, releaseType: 'cam' }),
+      torrent('cam', { releaseType: 'cam', resolution: null }),
+      torrent('remux', { releaseType: 'remux', languages: ['fr'] }),
+      torrent('french-dub', { languages: ['fr'] }),
+      torrent('english'),
+    ]
+    const expected = {
+      'other-film': 'wrong_title',
+      '3d': 'stereo_3d',
+      upscaled: 'upscaled',
+      cam: 'release_type',
+      remux: 'release_type',
+      'french-dub': 'language',
+    }
+    expect(dropReasons(rankCandidates(list, at1080p('en')))).toEqual(expected)
+    expect(dropReasons(rankCandidates(list, asap()))).toEqual(expected)
+  })
+
+  it('drops a remux that matches no tier at the 4K Remux preset', () => {
+    const ranking = rankCandidates(
+      [
+        candidate('480p-remux', { resolution: '480p', releaseType: 'remux' }),
+        candidate('480p-web', { resolution: '480p' }),
+      ],
+      byPreset('4k_remux'),
+    )
+    expect(labels(ranking)).toEqual(['480p-web'])
+    expect(dropReasons(ranking)).toEqual({ '480p-remux': 'release_type' })
+  })
+
+  it('names the Play now floor rule that dropped each candidate', () => {
+    const ranking = rankCandidates(
+      [
+        candidate('https', { sizeBytes: 4 * 1024 ** 3, seeders: 900 }),
+        torrent('two-seeders', { seeders: 2, sizeBytes: null }),
+        torrent('unknown-size', { sizeBytes: null, videoCodec: 'hevc' }),
+        torrent('hevc', { videoCodec: 'hevc', sizeBytes: 1024 }),
+        torrent('small', { sizeBytes: 0.6 * 1024 ** 3, resolution: '480p' }),
+        torrent('480p', { resolution: '480p' }),
+        torrent('unknown-resolution-web', { resolution: null }),
+        torrent('good'),
+      ],
+      asap(),
+    )
+    expect(ranking.usedFallback).toBe(false)
+    expect(labels(ranking)).toEqual(['good'])
+    expect(dropReasons(ranking)).toEqual({
+      https: 'not_torrent',
+      'two-seeders': 'few_seeders',
+      'unknown-size': 'unknown_size',
+      hevc: 'needs_reencode',
+      small: 'low_bitrate',
+      '480p': 'low_resolution',
+      'unknown-resolution-web': 'low_resolution',
+    })
+  })
+
+  it('stores the top 3 and ranks the rest as not stored', () => {
+    const ranking = rankCandidates(
+      [
+        candidate('d', { seeders: 1 }),
+        candidate('a', { seeders: 4 }),
+        candidate('dropped', { titleMatch: false }),
+        candidate('c', { seeders: 2 }),
+        candidate('b', { seeders: 3 }),
+      ],
+      at1080p('en'),
+    )
+    expect(
+      ranking.candidates.map((r) => [r.candidate.label, r.verdict]),
+    ).toEqual([
+      ['a', { kind: 'stored', rank: 1 }],
+      ['b', { kind: 'stored', rank: 2 }],
+      ['c', { kind: 'stored', rank: 3 }],
+      ['d', { kind: 'not_stored', rank: 4 }],
+      ['dropped', { kind: 'dropped', reason: 'wrong_title' }],
+    ])
+    expect(ranking.usedFallback).toBe(false)
+  })
+
+  it('lists dropped candidates in offered order after the ranked ones', () => {
+    const ranking = rankCandidates(
+      [
+        torrent('hevc', { videoCodec: 'hevc' }),
+        torrent('cam', { releaseType: 'cam', resolution: null }),
+        torrent('good'),
+        torrent('few', { seeders: 1 }),
+      ],
+      asap(),
+    )
+    expect(ranking.candidates.map((r) => r.candidate.label)).toEqual([
+      'good',
+      'hevc',
+      'cam',
+      'few',
+    ])
+  })
+
+  it('falls back to the When ready preset when nothing is watchable, keeping each floor reason', () => {
+    const ranking = rankCandidates(
+      [
+        torrent('hevc-mp4', {
+          videoCodec: 'hevc',
+          container: 'mp4',
+          audioCodec: 'aac',
+          seeders: 900,
+        }),
+        candidate('https-1080p', { seeders: 5 }),
+        torrent('direct-720p', {
+          resolution: '720p',
+          container: 'mp4',
+          audioCodec: 'aac',
+          seeders: 1,
+        }),
+        torrent('cam', { releaseType: 'cam', resolution: null }),
+      ],
+      asap(),
+    )
+    expect(ranking.usedFallback).toBe(true)
+    // 1080p preset order: no direct-play preference, the 1080p tier before 720p.
+    expect(
+      ranking.candidates.map((r) => [
+        r.candidate.label,
+        r.verdict,
+        r.playNowReason,
+      ]),
+    ).toEqual([
+      ['hevc-mp4', { kind: 'stored', rank: 1 }, 'needs_reencode'],
+      ['https-1080p', { kind: 'stored', rank: 2 }, 'not_torrent'],
+      ['direct-720p', { kind: 'stored', rank: 3 }, 'few_seeders'],
+      ['cam', { kind: 'dropped', reason: 'release_type' }, undefined],
+    ])
+  })
+
+  it('does not fall back when every candidate fails a rule for every preset', () => {
+    const ranking = rankCandidates(
+      [torrent('french-dub', { languages: ['fr'] })],
+      asap(),
+    )
+    expect(ranking.usedFallback).toBe(false)
+    expect(dropReasons(ranking)).toEqual({ 'french-dub': 'language' })
   })
 })

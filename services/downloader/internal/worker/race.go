@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,19 +37,40 @@ type racer struct {
 	mu         sync.Mutex
 	downloaded uint64
 	total      uint64
+	// started is when the race began, firstByte when this racer's first data arrived, and
+	// ended when its fetch returned, each zero until it happens.
+	started   time.Time
+	firstByte time.Time
+	ended     time.Time
+	choice    *cinemav1.TorrentFileChoice
 	// lease receives this racer's progress once it wins.
 	lease *lease
 }
 
-func (r *racer) setProgress(downloaded, total uint64) {
+// Progress matches fetch.Reporter.
+func (r *racer) Progress(downloaded, total uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.downloaded = downloaded
 	if total > 0 {
 		r.total = total
 	}
+	if downloaded > 0 && r.firstByte.IsZero() {
+		r.firstByte = time.Now()
+	}
 	if r.lease != nil {
-		r.lease.setProgress(downloaded, total)
+		r.lease.Progress(downloaded, total)
+	}
+}
+
+// FileChosen matches fetch.Reporter. The choice reaches the job's lease only if this racer wins.
+func (r *racer) FileChosen(choice *cinemav1.TorrentFileChoice) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	choice.CandidateIndex = r.index
+	r.choice = choice
+	if r.lease != nil {
+		r.lease.FileChosen(choice)
 	}
 }
 
@@ -58,12 +80,37 @@ func (r *racer) bytes() uint64 {
 	return r.downloaded
 }
 
-// win sends this racer's progress to the job's lease from now on.
+// win sends this racer's progress and file choice to the job's lease from now on.
 func (r *racer) win(l *lease) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lease = l
-	l.setProgress(r.downloaded, r.total)
+	l.Progress(r.downloaded, r.total)
+	if r.choice != nil {
+		l.FileChosen(r.choice)
+	}
+}
+
+// stats reports how the racer did from the race start until it ended or until at.
+func (r *racer) stats(at time.Time) *cinemav1.RacerStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := &cinemav1.RacerStats{CandidateIndex: r.index, DownloadedBytes: r.downloaded}
+	if !r.firstByte.IsZero() {
+		ms := uint32(min(r.firstByte.Sub(r.started).Milliseconds(), math.MaxUint32))
+		s.FirstByteMs = &ms
+	}
+	end := at
+	if !r.ended.IsZero() && r.ended.Before(at) {
+		end = r.ended
+		if r.err != nil {
+			s.Error = r.err.Error()
+		}
+	}
+	if elapsed := end.Sub(r.started).Seconds(); elapsed > 0 {
+		s.BytesPerSecond = uint64(float64(r.downloaded) / elapsed)
+	}
+	return s
 }
 
 func (r *racer) finished() bool {
@@ -102,8 +149,9 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 			}
 		}
 	}
+	started := time.Now()
 	for _, c := range task.GetRace() {
-		r, err := w.startRacer(ctx, task, c, dir)
+		r, err := w.startRacer(ctx, task, c, dir, started)
 		if err != nil {
 			stopAll(err, nil)
 			return nil, err
@@ -116,6 +164,11 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 		stopAll(err, nil)
 		return nil, err
 	}
+	pickedAt := time.Now()
+	stats := make([]*cinemav1.RacerStats, len(racers))
+	for i, r := range racers {
+		stats[i] = r.stats(pickedAt)
+	}
 	stopAll(errLostRace, winner)
 	defer winner.space.Close()
 	log.Info("race won", "candidate", winner.index, "bytes", winner.bytes(), "location", describe(winner.task.GetLocation()))
@@ -123,7 +176,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	res, err := w.api.ReportRaceWinner(rpcCtx, &cinemav1.ReportRaceWinnerRequest{
-		JobId: task.GetJobId(), LeaseToken: lease.token(), CandidateIndex: winner.index,
+		JobId: task.GetJobId(), LeaseToken: lease.token(), CandidateIndex: winner.index, Racers: stats,
 	})
 	cancel()
 	if err != nil {
@@ -145,16 +198,17 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 }
 
 // startRacer starts fetching one raced candidate into its own folder.
-func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c *cinemav1.RaceCandidate, dir string) (*racer, error) {
+func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c *cinemav1.RaceCandidate, dir string, started time.Time) (*racer, error) {
 	r := &racer{
 		index: c.GetCandidateIndex(),
 		task: &cinemav1.DownloadTask{
 			JobId: task.GetJobId(), LeaseToken: task.GetLeaseToken(), LeaseExpiresAt: task.GetLeaseExpiresAt(),
 			Target: task.GetTarget(), Location: c.GetLocation(), SizeBytes: c.SizeBytes, Mode: task.GetMode(),
 		},
-		dir:   filepath.Join(dir, constants.RaceDirPrefix+strconv.FormatUint(uint64(c.GetCandidateIndex()), 10)),
-		space: w.disk.Space(),
-		done:  make(chan struct{}),
+		dir:     filepath.Join(dir, constants.RaceDirPrefix+strconv.FormatUint(uint64(c.GetCandidateIndex()), 10)),
+		space:   w.disk.Space(),
+		done:    make(chan struct{}),
+		started: started,
 	}
 	if err := os.MkdirAll(r.dir, constants.JobDirPerm); err != nil {
 		r.space.Close()
@@ -164,7 +218,10 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 	r.cancel = cancel
 	go func() {
 		defer close(r.done)
-		r.src, r.err = w.fetch(fetchCtx, r.task, r.dir, r.space, r.setProgress)
+		src, err := w.fetch(fetchCtx, r.task, r.dir, r.space, r)
+		r.mu.Lock()
+		r.src, r.err, r.ended = src, err, time.Now()
+		r.mu.Unlock()
 	}()
 	return r, nil
 }

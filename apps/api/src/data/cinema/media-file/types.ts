@@ -1,3 +1,4 @@
+import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import type {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -11,11 +12,21 @@ export type MediaFileRow = typeof cinemaMediaFiles.$inferSelect
 export type MediaFileKindValue = MediaFileRow['kind']
 export type MediaContainerValue = MediaFileRow['container']
 
-/** What it takes to record a newly uploaded original media file. */
+/** Probed quality of a downloaded copy. Hand uploads have none. */
+export type MediaFileQuality = {
+  [K in 'height' | 'videoCodec' | 'durationMs' | 'matchedPreset']: NonNullable<
+    MediaFileRow[K]
+  >
+}
+
+/**
+ * What it takes to record a newly uploaded original media file. Downloaded copies carry their
+ * quality, and a swapped-in copy keeps the added time of the one it replaces.
+ */
 export type NewMediaFile = Pick<
   typeof cinemaMediaFiles.$inferInsert,
-  'objectId' | 'hlsVideoObjectId' | 'filename' | 'container'
->
+  'objectId' | 'hlsVideoObjectId' | 'filename' | 'container' | 'addedAt'
+> & { quality?: MediaFileQuality }
 
 /** Match filter for listing library media files. */
 export type MediaFileFilterMode = 'all' | 'unmatched' | 'matched'
@@ -44,6 +55,7 @@ export type LinkMediaFileResult =
       replacedObjectId: string | null
       replacedHlsVideoObjectId: string | null
       replacedSubtitleObjectIds: string[]
+      replacedAudioObjectIds: string[]
     }
 
 /** Identifies either a movie or an episode target for a media file lookup. */
@@ -61,3 +73,24 @@ export type PlayableOriginalLookup =
   | { status: 'missing_target' }
   | { status: 'no_file' }
   | { status: 'ok'; source: PlayableOriginalFile }
+
+/** A preset a stored copy can match, best first. */
+export type QualityPresetValue = NonNullable<MediaFileRow['matchedPreset']>
+
+/** Which files the upgrade worker looks at in one pass. */
+export interface UpgradableMediaFileFilter {
+  upgradePreset: QualityPresetValue
+  addedAfter: Date
+  checkedBefore: Date
+  limit: number
+}
+
+/** A downloaded file below the upgrade preset, with the title its upgrade job fetches. */
+export interface UpgradableMediaFile {
+  mediaFileId: string
+  matchedPreset: QualityPresetValue
+  durationMs: bigint
+  target: DownloadTarget
+  /** The movie title, or the series title for an episode. */
+  title: string
+}

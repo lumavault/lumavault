@@ -5,11 +5,14 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   DownloadJobStatus,
+  DownloadStep,
+  QualityPreset,
   RelayStreamFormat,
   RequestMode,
   RequestPriority,
   RequestStatus,
   SourceTransport,
+  VideoCodec,
   type DownloadJobSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
@@ -20,16 +23,19 @@ import {
   type SourceSchema,
   type SourceTarget,
   type SourceTargetSchema,
+  type StoredQuality,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
   DownloadJobRow,
   DownloadJobStatusValue,
+  DownloadStepValue,
   DownloadTarget,
   RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
+import type { MediaFileQuality } from '#/data/cinema/media-file/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import type {
   cinemaRelayStreamFormat,
@@ -41,6 +47,7 @@ import {
   type AddonErrorReason,
 } from '#/lib/addons/index.js'
 import {
+  nonNegativeBigintSchema,
   nonNegativeIntSchema,
   parseInput,
   positiveIntSchema,
@@ -253,6 +260,50 @@ const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
   low: RequestPriority.LOW,
 }
 
+const MODE_TO_WIRE: Record<RequestModeValue, RequestMode> = {
+  when_ready: RequestMode.WHEN_READY,
+  asap: RequestMode.ASAP,
+  wait_for_quality: RequestMode.WAIT_FOR_QUALITY,
+}
+
+const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
+  connecting: DownloadStep.CONNECTING,
+  downloading: DownloadStep.DOWNLOADING,
+  preparing_playback: DownloadStep.PREPARING_PLAYBACK,
+  converting: DownloadStep.CONVERTING,
+  saving: DownloadStep.SAVING,
+}
+
+const DOWNLOAD_STEP_FROM_WIRE = new Map(
+  Object.entries(DOWNLOAD_STEP_TO_WIRE).map(
+    ([value, wire]) => [wire, value as DownloadStepValue] as const,
+  ),
+)
+
+export function requestModeToWire(mode: RequestModeValue): RequestMode {
+  return MODE_TO_WIRE[mode]
+}
+
+export function requestPriorityToWire(
+  priority: RequestPriorityValue,
+): RequestPriority {
+  return PRIORITY_TO_WIRE[priority]
+}
+
+/** The wire DownloadStep for a stored step; unspecified when none is stored. */
+export function downloadStepToWire(
+  step: DownloadStepValue | null,
+): DownloadStep {
+  return step === null ? DownloadStep.UNSPECIFIED : DOWNLOAD_STEP_TO_WIRE[step]
+}
+
+/** The stored step for a wire DownloadStep; null for unspecified or an unknown value. */
+export function downloadStepFromWire(
+  step: DownloadStep,
+): DownloadStepValue | null {
+  return DOWNLOAD_STEP_FROM_WIRE.get(step) ?? null
+}
+
 /** A candidate stored on a job as a SourceCandidate message, for Super-Admins only. */
 export function storedCandidateToWire(
   c: StoredCandidate,
@@ -451,4 +502,57 @@ export function notPlayNowJobError(): ConnectError {
 /** NotFound error when a title has no Play now job a viewer can watch. */
 export function noRelayPlaybackError(): ConnectError {
   return new ConnectError('no Play now job for this title', Code.NotFound)
+}
+
+export function playbackReportLimitError(): ConnectError {
+  return new ConnectError(
+    'playback report limit reached',
+    Code.ResourceExhausted,
+  )
+}
+
+const QUALITY_PRESET_FROM_WIRE: Partial<
+  Record<QualityPreset, NonNullable<MediaFileQuality['matchedPreset']>>
+> = {
+  [QualityPreset.QUALITY_PRESET_4K_REMUX]: '4k_remux',
+  [QualityPreset.QUALITY_PRESET_4K]: '4k',
+  [QualityPreset.QUALITY_PRESET_1080P]: '1080p',
+  [QualityPreset.QUALITY_PRESET_720P]: '720p',
+  [QualityPreset.QUALITY_PRESET_PLAY_NOW]: 'play_now',
+}
+
+const VIDEO_CODEC_FROM_WIRE: Partial<
+  Record<VideoCodec, NonNullable<MediaFileQuality['videoCodec']>>
+> = {
+  [VideoCodec.H264]: 'h264',
+  [VideoCodec.HEVC]: 'hevc',
+  [VideoCodec.AV1]: 'av1',
+}
+
+const storedQualitySchema = z.object({
+  height: positiveIntSchema('quality.height'),
+  videoCodec: z.enum(['h264', 'hevc', 'av1'], {
+    error: 'quality.video_codec is required',
+  }),
+  durationMs: nonNegativeBigintSchema.min(1n, {
+    error: 'quality.duration_ms must be positive',
+  }),
+  matchedPreset: z.enum(['4k_remux', '4k', '1080p', '720p', 'play_now'], {
+    error: 'quality.matched_preset is required',
+  }),
+})
+
+/** The probed quality a downloader reports on finish; every field is required. */
+export function storedQualityFromWire(
+  quality: StoredQuality | undefined,
+): MediaFileQuality {
+  if (!quality) {
+    throw new ConnectError('quality is required', Code.InvalidArgument)
+  }
+  return parseInput(storedQualitySchema, {
+    height: quality.height,
+    videoCodec: VIDEO_CODEC_FROM_WIRE[quality.videoCodec],
+    durationMs: quality.durationMs,
+    matchedPreset: QUALITY_PRESET_FROM_WIRE[quality.matchedPreset],
+  })
 }

@@ -14,6 +14,7 @@ export interface UpsertMovieInput {
   runtimeMinutes: number | null
   posterPath: string | null
   backdropPath: string | null
+  originalLanguage: string | null
 }
 
 /** A catalog movie with active art and the caller's progress. addedAt is null when it has no media file. */

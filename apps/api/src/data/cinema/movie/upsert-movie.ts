@@ -18,6 +18,7 @@ export async function upsertMovie(
       runtimeMinutes: input.runtimeMinutes,
       posterPath: input.posterPath,
       backdropPath: input.backdropPath,
+      originalLanguage: input.originalLanguage,
     })
     .onConflictDoUpdate({
       target: cinemaMovies.tmdbId,
@@ -28,6 +29,7 @@ export async function upsertMovie(
         runtimeMinutes: input.runtimeMinutes,
         posterPath: input.posterPath,
         backdropPath: input.backdropPath,
+        originalLanguage: input.originalLanguage,
         updatedAt: new Date(),
       },
     })

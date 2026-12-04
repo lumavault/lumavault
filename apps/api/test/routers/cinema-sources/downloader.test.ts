@@ -1,4 +1,9 @@
 import {
+  fromJson,
+  type JsonValue,
+  type MessageInitShape,
+} from '@bufbuild/protobuf'
+import {
   Code,
   ConnectError,
   createClient,
@@ -6,21 +11,40 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { LumaVaultClient, Namespace } from '@lumavault/sdk'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   DownloadJobStatus,
-  type DownloadTask,
+  DownloadStep,
+  FileChoiceReason,
+  QualityPreset,
+  RelayStreamFormat,
   RequestMode,
+  RequestPriority,
+  StoredQualitySchema,
+  VideoCodec,
+  type DownloadTask,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
-import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { createMember } from '#/data/auth/member/create-member.js'
+import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
+import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
+import {
+  getPlayableMovieIdsByTmdbIds,
+  getRecentlyAddedMovies,
+} from '#/data/cinema/movie/get-movie.js'
+import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaSubtitleTracks,
 } from '#/db/schemas/cinema.js'
+import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import {
   cinemaDownloadJobs,
   type StoredCandidate,
@@ -28,9 +52,11 @@ import {
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
+import { REPLACED_COPY_RELEASE_DELAY_MS } from '#/routers/cinema-sources/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import {
   createTestContext,
   signUp,
@@ -72,6 +98,34 @@ function sourcesClient(headers: Headers): Client<typeof CinemaSourcesService> {
       ],
     }),
   )
+}
+
+function cinemaClient(headers: Headers): Client<typeof CinemaService> {
+  return createClient(
+    CinemaService,
+    createConnectTransport({
+      baseUrl: `http://api.test${RPC_PREFIX}`,
+      fetch: async (input, init) => app.request(new Request(input, init)),
+      interceptors: [
+        (next) => (req) => {
+          headers.forEach((value, key) => req.header.set(key, value))
+          return next(req)
+        },
+      ],
+    }),
+  )
+}
+
+// What the downloader probes on a converted copy; 1080p H.264 unless a test says otherwise.
+function storedQuality(
+  preset: QualityPreset = QualityPreset.QUALITY_PRESET_1080P,
+): MessageInitShape<typeof StoredQualitySchema> {
+  return {
+    height: preset === QualityPreset.QUALITY_PRESET_4K ? 2160 : 1080,
+    videoCodec: VideoCodec.H264,
+    durationMs: 8_160_000n,
+    matchedPreset: preset,
+  }
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
@@ -140,6 +194,57 @@ async function jobRow(jobId: string) {
   return row!
 }
 
+// A job's events oldest first, with their details decoded.
+async function jobEvents(jobId: string) {
+  const items = await getDownloadJobEvents(ctx.db, jobId)
+  return items.map(({ event }) => ({
+    kind: event.kind,
+    details: fromJson(
+      DOWNLOAD_JOB_EVENT_SCHEMAS[event.kind],
+      event.details as JsonValue,
+    ),
+    userId: event.userId,
+  }))
+}
+
+async function eventKinds(jobId: string): Promise<string[]> {
+  return (await jobEvents(jobId)).map((e) => e.kind)
+}
+
+// A torrent's file list with the second file chosen, for the given candidate.
+function fileChoice(candidateIndex: number) {
+  return {
+    candidateIndex,
+    files: [
+      { index: 0, path: 'Movie/sample.mkv', sizeBytes: 10n },
+      { index: 1, path: 'Movie/movie.mkv', sizeBytes: 1000n },
+    ],
+    chosenIndex: 1,
+    reason: FileChoiceReason.LARGEST_VIDEO,
+  }
+}
+
+async function makeCinemaViewer(email: string): Promise<TestUser> {
+  const account = await signUp(ctx, email)
+  const org = await createOrganization(ctx.db, {
+    name: `${email} household`,
+    createdAt: new Date(),
+  })
+  await createMember(ctx.db, {
+    organizationId: org.id,
+    userId: account.id,
+    role: HOUSEHOLD_OWNER_ROLE,
+    createdAt: new Date(),
+  })
+  await createHousehold(ctx.db, {
+    householdId: org.id,
+    storageCapBytes: 10n * 2n ** 30n,
+    enabledApps: ['cinema'],
+    memberLimit: 5,
+  })
+  return account
+}
+
 async function claim(): Promise<DownloadTask> {
   const res = await sourcesClient(admin.headers).claimDownloadJob({})
   expect(res.task).toBeDefined()
@@ -182,6 +287,7 @@ beforeAll(async () => {
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
       }
     },
     async getSeries(id: number) {
@@ -192,6 +298,7 @@ beforeAll(async () => {
         firstAirYear: 2008,
         posterPath: null,
         backdropPath: null,
+        originalLanguage: null,
         seasons: [],
       }
     },
@@ -236,6 +343,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaPendingReleases)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
@@ -270,6 +378,7 @@ describe('a fake downloader working a job', () => {
       jobId,
       leaseToken: task.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
 
     const playable = await getPlayableMovieIdsByTmdbIds(ctx.db, [MOVIE_TMDB_ID])
@@ -301,6 +410,7 @@ describe('a fake downloader working a job', () => {
       jobId,
       leaseToken: task.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
     expect(again.mediaFileId).toBe(mediaFileId)
   })
@@ -311,7 +421,12 @@ describe('a fake downloader working a job', () => {
     const objectId = await store(task)
     const { mediaFileId } = await sourcesClient(
       admin.headers,
-    ).finishDownloadJob({ jobId, leaseToken: task.leaseToken, objectId })
+    ).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+    })
 
     const [row] = await ctx.db
       .select({ file: cinemaMediaFiles, episode: cinemaEpisodes })
@@ -350,11 +465,16 @@ describe('a fake downloader working a job', () => {
       jobId,
       leaseToken: task.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
 
     expect(res.mediaFileId).toBe(existing!.id)
     expect(await ctx.gateway.stat(objectId)).toBeNull()
-    expect((await jobRow(jobId)).status).toBe('ready')
+    // A hand upload never counts as downloaded, so the job keeps no file link.
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'ready',
+      mediaFileId: null,
+    })
   })
 
   it('refuses a file that is not MP4 or MOV and removes it', async () => {
@@ -367,6 +487,7 @@ describe('a fake downloader working a job', () => {
           jobId,
           leaseToken: task.leaseToken,
           objectId,
+          quality: storedQuality(),
         }),
       ),
     ).toBe(Code.InvalidArgument)
@@ -395,6 +516,7 @@ describe('a fake downloader working a job', () => {
       jobId: firstJob,
       leaseToken: first.leaseToken,
       objectId,
+      quality: storedQuality(),
     })
 
     const secondJob = await queueJob({ tmdbMovieId: OTHER_MOVIE_TMDB_ID })
@@ -405,11 +527,208 @@ describe('a fake downloader working a job', () => {
           jobId: secondJob,
           leaseToken: second.leaseToken,
           objectId,
+          quality: storedQuality(),
         }),
       ),
     ).toBe(Code.AlreadyExists)
     expect(await ctx.gateway.stat(objectId)).not.toBeNull()
     expect((await jobRow(secondJob)).status).toBe('downloading')
+  })
+})
+
+describe('swapping in an upgraded copy', () => {
+  // A downloaded 1080p copy of the movie with a demuxed HLS video, one subtitle, and one
+  // extracted audio rendition, as the upgrade worker finds it. Each object is claimed but needs
+  // no bytes on the Gateway.
+  async function storedCopy(options: {
+    addedAt: Date
+    quality?: 'none' | '1080p'
+  }) {
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
+      .returning()
+    const suffix = `${Date.now()}-${Math.random()}`
+    const objects = {
+      video: `obj-old-video-${suffix}`,
+      hls: `obj-old-hls-${suffix}`,
+      subtitle: `obj-old-sub-${suffix}`,
+      audio: `obj-old-audio-${suffix}`,
+    }
+    await ctx.db.insert(iamObjectClaims).values([
+      { objectId: objects.video, app: 'cinema', bytes: 5000n },
+      { objectId: objects.hls, app: 'cinema', bytes: 4000n },
+      { objectId: objects.subtitle, app: 'cinema', bytes: 10n },
+      { objectId: objects.audio, app: 'cinema', bytes: 20n },
+    ])
+    const [file] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: objects.video,
+        hlsVideoObjectId: objects.hls,
+        filename: 'old.mp4',
+        container: 'mp4',
+        movieId: movie!.id,
+        addedAt: options.addedAt,
+        ...(options.quality === 'none'
+          ? {}
+          : {
+              height: 1080,
+              videoCodec: 'h264' as const,
+              durationMs: 8_160_000n,
+              matchedPreset: '1080p' as const,
+            }),
+      })
+      .returning()
+    await ctx.db.insert(cinemaSubtitleTracks).values({
+      mediaFileId: file!.id,
+      objectId: objects.subtitle,
+      language: 'en',
+    })
+    await ctx.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file!.id,
+      streamIndex: 1,
+      objectId: objects.audio,
+    })
+    return { movie: movie!, file: file!, objects }
+  }
+
+  async function finishWith(quality: QualityPreset) {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const res = await sourcesClient(admin.headers).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(quality),
+    })
+    return { jobId, objectId, mediaFileId: res.mediaFileId }
+  }
+
+  it('makes the better copy the title file and holds the old objects until their links expire', async () => {
+    const addedAt = new Date('2026-01-01T00:00:00Z')
+    const old = await storedCopy({ addedAt })
+    // Added later, so it leads Recently added before and after the swap.
+    const [newer] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: OTHER_MOVIE_TMDB_ID, title: 'Other', overview: '' })
+      .returning()
+    const newerObject = `obj-newer-${Date.now()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId: newerObject, app: 'cinema', bytes: 1n })
+    await ctx.db.insert(cinemaMediaFiles).values({
+      objectId: newerObject,
+      filename: 'newer.mp4',
+      container: 'mp4',
+      movieId: newer!.id,
+      addedAt: new Date('2026-02-01T00:00:00Z'),
+    })
+    const recentBefore = await getRecentlyAddedMovies(ctx.db, {
+      userId: admin.id,
+      limit: 10,
+    })
+
+    const before = Date.now()
+    const swapped = await finishWith(QualityPreset.QUALITY_PRESET_4K)
+
+    const [file] = await ctx.db
+      .select()
+      .from(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, swapped.mediaFileId))
+    expect(file).toMatchObject({
+      objectId: swapped.objectId,
+      movieId: old.movie.id,
+      height: 2160,
+      videoCodec: 'h264',
+      durationMs: 8_160_000n,
+      matchedPreset: '4k',
+      addedAt,
+    })
+    expect(await jobRow(swapped.jobId)).toMatchObject({
+      status: 'ready',
+      mediaFileId: swapped.mediaFileId,
+    })
+
+    const playback = await cinemaClient(admin.headers).getPlayback({
+      target: { target: { case: 'movieId', value: old.movie.id } },
+    })
+    expect(new URL(playback.sources[0]!.url).pathname).toBe(
+      `/v1/stream/${swapped.objectId}`,
+    )
+
+    // The old copy and its subtitle are gone from the library, but their objects stay claimed
+    // and are listed for release once every link handed out for them has expired.
+    const oldRows = await ctx.db
+      .select()
+      .from(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, old.file.id))
+    expect(oldRows).toHaveLength(0)
+    const pending = await ctx.db.select().from(cinemaPendingReleases)
+    expect(pending.map((row) => row.objectId).sort()).toEqual(
+      Object.values(old.objects).sort(),
+    )
+    for (const row of pending) {
+      expect(row.releaseAt.getTime()).toBeGreaterThanOrEqual(
+        before + REPLACED_COPY_RELEASE_DELAY_MS,
+      )
+      expect(row.releaseAt.getTime()).toBeLessThanOrEqual(
+        Date.now() + REPLACED_COPY_RELEASE_DELAY_MS,
+      )
+    }
+    const claims = await ctx.db.select().from(iamObjectClaims)
+    const claimed = new Set(claims.map((row) => row.objectId))
+    for (const objectId of Object.values(old.objects)) {
+      expect(claimed.has(objectId)).toBe(true)
+    }
+
+    // Pending objects still count toward the library's usage.
+    const storage = await getCinemaLibraryStorage(ctx)
+    const oldBytes = 5000n + 4000n + 10n + 20n
+    expect(storage.storedBytes).toBeGreaterThanOrEqual(oldBytes)
+
+    const recentAfter = await getRecentlyAddedMovies(ctx.db, {
+      userId: admin.id,
+      limit: 10,
+    })
+    expect(recentAfter.map((m) => m.id)).toEqual(recentBefore.map((m) => m.id))
+  })
+
+  it('keeps the stored copy when the new one is not a higher preset', async () => {
+    const old = await storedCopy({ addedAt: new Date() })
+    const same = await finishWith(QualityPreset.QUALITY_PRESET_1080P)
+
+    expect(same.mediaFileId).toBe(old.file.id)
+    expect(await ctx.gateway.stat(same.objectId)).toBeNull()
+    expect((await jobRow(same.jobId)).mediaFileId).toBeNull()
+    expect(await ctx.db.select().from(cinemaPendingReleases)).toHaveLength(0)
+  })
+
+  it('never replaces a hand upload', async () => {
+    const old = await storedCopy({ addedAt: new Date(), quality: 'none' })
+    const better = await finishWith(QualityPreset.QUALITY_PRESET_4K)
+
+    expect(better.mediaFileId).toBe(old.file.id)
+    expect(await ctx.gateway.stat(better.objectId)).toBeNull()
+    expect((await jobRow(better.jobId)).mediaFileId).toBeNull()
+  })
+
+  it('refuses a finish without the probed quality and removes the upload', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    expect(
+      await codeOf(
+        sourcesClient(admin.headers).finishDownloadJob({
+          jobId,
+          leaseToken: task.leaseToken,
+          objectId,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect((await jobRow(jobId)).status).toBe('downloading')
   })
 })
 
@@ -628,6 +947,7 @@ describe('cancelling a job', () => {
           jobId,
           leaseToken: task.leaseToken,
           objectId,
+          quality: storedQuality(),
         }),
       ),
     ).toBe(Code.FailedPrecondition)
@@ -702,5 +1022,241 @@ describe('access', () => {
       expect(await codeOf(call())).toBe(Code.PermissionDenied)
     }
     expect((await jobRow(jobId)).status).toBe('queued')
+  })
+})
+
+describe('the job event log', () => {
+  it('records a requested movie from request to ready, in order', async () => {
+    const requester = await makeCinemaViewer(`log-${Date.now()}@example.com`)
+    await sourcesClient(requester.headers).requestTitle({
+      target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
+    })
+    const [job] = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.tmdbMovieId, MOVIE_TMDB_ID))
+    const jobId = job!.id
+    // Stands in for the candidate worker.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ candidates: [candidate(0), candidate(1)] })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 0n,
+      step: DownloadStep.CONNECTING,
+    })
+    expect((await jobRow(jobId)).downloaderStep).toBe('connecting')
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 100n,
+      totalBytes: 1000n,
+      step: DownloadStep.DOWNLOADING,
+      fileChoice: fileChoice(0),
+    })
+    // The same step again logs nothing.
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 900n,
+      step: DownloadStep.DOWNLOADING,
+    })
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 1000n,
+      step: DownloadStep.SAVING,
+    })
+    const objectId = await store(task)
+    const { mediaFileId } = await client.finishDownloadJob({
+      ...lease,
+      objectId,
+      quality: storedQuality(),
+    })
+
+    const events = await jobEvents(jobId)
+    expect(events.map((e) => e.kind)).toEqual([
+      'requested',
+      'claimed',
+      'attempt_started',
+      'step_changed',
+      'step_changed',
+      'file_chosen',
+      'step_changed',
+      'finished',
+    ])
+    expect(events[0]).toMatchObject({
+      userId: requester.id,
+      details: {
+        mode: RequestMode.WHEN_READY,
+        priority: RequestPriority.HIGH,
+        automatic: false,
+      },
+    })
+    expect(events[2]!.details).toMatchObject({ candidateIndex: 0 })
+    expect(events.slice(3, 7).map((e) => e.details)).toMatchObject([
+      { step: DownloadStep.CONNECTING },
+      { step: DownloadStep.DOWNLOADING },
+      { choice: { candidateIndex: 0, chosenIndex: 1, files: [{}, {}] } },
+      { step: DownloadStep.SAVING },
+    ])
+    expect(events[7]!.details).toMatchObject({ candidateIndex: 0, mediaFileId })
+  })
+
+  it('records a Play now race, a stall, and a failed candidate', async () => {
+    const jobId = await queueJob({ mode: 'asap' })
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+
+    const racers = [0, 1, 2].map((candidateIndex) => ({
+      candidateIndex,
+      downloadedBytes: BigInt(candidateIndex * 100),
+      bytesPerSecond: BigInt(candidateIndex * 10),
+    }))
+    await client.reportRaceWinner({ ...lease, candidateIndex: 2, racers })
+    // A retry after a lost reply logs nothing more.
+    await client.reportRaceWinner({ ...lease, candidateIndex: 2, racers })
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 200n,
+      step: DownloadStep.DOWNLOADING,
+      fileChoice: fileChoice(2),
+    })
+    await client.startServingDownload({
+      ...lease,
+      format: RelayStreamFormat.FILE,
+    })
+    await client.startServingDownload({
+      ...lease,
+      format: RelayStreamFormat.FILE,
+    })
+    for (const stalled of [true, true, false]) {
+      await client.reportDownloadProgress({
+        ...lease,
+        downloadedBytes: 300n,
+        step: DownloadStep.DOWNLOADING,
+        stalled,
+      })
+    }
+    const failed = await client.failDownloadJob({
+      ...lease,
+      error: 'lost its peers',
+      step: DownloadStep.DOWNLOADING,
+    })
+    expect(failed.next?.location?.location.value).toBe(
+      'https://cdn.example.com/0.mp4',
+    )
+    const reset = await jobRow(jobId)
+    expect(reset.downloadedBytes).toBe(0n)
+    expect(reset.downloaderStep).toBeNull()
+    // The next candidate is not raced, so the downloader sends 0 and the job's own index is kept.
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 0n,
+      step: DownloadStep.CONNECTING,
+      fileChoice: fileChoice(0),
+    })
+
+    const events = await jobEvents(jobId)
+    expect(events.map((e) => e.kind)).toEqual([
+      'claimed',
+      'attempt_started',
+      'attempt_started',
+      'attempt_started',
+      'race_finished',
+      'step_changed',
+      'file_chosen',
+      'serving_started',
+      'stall_started',
+      'stall_ended',
+      'attempt_failed',
+      'attempt_started',
+      'step_changed',
+      'file_chosen',
+    ])
+    expect(events.slice(1, 4).map((e) => e.details)).toMatchObject([
+      { candidateIndex: 0 },
+      { candidateIndex: 1 },
+      { candidateIndex: 2 },
+    ])
+    expect(events[4]!.details).toMatchObject({
+      winnerIndex: 2,
+      racers: racers.map((r) => ({ candidateIndex: r.candidateIndex })),
+    })
+    expect(events[6]!.details).toMatchObject({ choice: { candidateIndex: 2 } })
+    expect(events[7]!.details).toMatchObject({ format: RelayStreamFormat.FILE })
+    expect(events[10]!.details).toMatchObject({
+      candidateIndex: 0,
+      step: DownloadStep.DOWNLOADING,
+      error: 'lost its peers',
+    })
+    expect(events[11]!.details).toMatchObject({ candidateIndex: 1 })
+    expect(events[13]!.details).toMatchObject({ choice: { candidateIndex: 1 } })
+  })
+
+  it('records a lost race as a failed attempt and the job unavailable', async () => {
+    const jobId = await queueJob({ mode: 'asap' })
+    const task = await claim()
+    await sourcesClient(admin.headers).failDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'no candidate moved any bytes',
+      step: DownloadStep.CONNECTING,
+    })
+    const events = await jobEvents(jobId)
+    expect(events.slice(-2)).toMatchObject([
+      { kind: 'attempt_failed', details: { step: DownloadStep.CONNECTING } },
+      {
+        kind: 'unavailable',
+        details: { error: 'no candidate moved any bytes' },
+      },
+    ])
+  })
+
+  it('records a claimed job with no candidate left as unavailable', async () => {
+    const jobId = await queueJob({ candidates: [] })
+    const res = await sourcesClient(admin.headers).claimDownloadJob({})
+    expect(res.task).toBeUndefined()
+    expect(await eventKinds(jobId)).toEqual(['claimed', 'unavailable'])
+  })
+
+  it('records a release and clears the reported step', async () => {
+    const jobId = await queueJob({})
+    const client = sourcesClient(admin.headers)
+    const task = await claim()
+    const lease = { jobId, leaseToken: task.leaseToken }
+    await client.reportDownloadProgress({
+      ...lease,
+      downloadedBytes: 10n,
+      step: DownloadStep.DOWNLOADING,
+    })
+    await client.releaseDownloadJob(lease)
+    // A repeat finds no lease and logs nothing.
+    await client.releaseDownloadJob(lease)
+
+    expect((await jobRow(jobId)).downloaderStep).toBeNull()
+    expect(await eventKinds(jobId)).toEqual([
+      'claimed',
+      'attempt_started',
+      'step_changed',
+      'released',
+    ])
+  })
+
+  it('records who cancelled a job, once', async () => {
+    const jobId = await queueJob({})
+    const client = sourcesClient(admin.headers)
+    await client.cancelDownloadJob({ jobId })
+    await client.cancelDownloadJob({ jobId })
+    expect(await jobEvents(jobId)).toMatchObject([
+      {
+        kind: 'cancelled',
+        userId: admin.id,
+        details: { bySuperAdmin: true },
+      },
+    ])
   })
 })

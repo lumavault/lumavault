@@ -10,6 +10,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useMutation, useQuery, useTransport } from '@lumavault/ui/rpc'
+import { usePlayNowReport } from '#/components/player/play-now-report'
 import { Player, type PlayerSource } from '#/components/player/player'
 import type { NowPlaying } from '#/components/player/player-controls'
 import {
@@ -69,6 +70,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   const transport = useTransport()
   const client = createClient(CinemaSourcesService, transport)
   const nowPlaying = useNowPlaying(target)
+  const timings = usePlayNowReport(target)
   const playback = useQuery(
     CinemaSourcesService.method.getRelayPlayback,
     { target },
@@ -125,6 +127,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
       initialSubtitles={[]}
       resumePositionMs={0n}
       nowPlaying={nowPlaying}
+      timings={timings}
       onReportProgress={(report) => {
         if (libraryTarget) {
           reportProgress({ target: libraryTarget, ...report })

@@ -301,3 +301,20 @@ export async function getSeriesNeedingArt(
     backdropClaimActive: row.backdropClaim !== null,
   }))
 }
+
+/** A series' TMDB ID and stored original language, or null when the series does not exist. */
+export async function getSeriesLanguageById(
+  db: DbOrTx,
+  seriesId: string,
+): Promise<{ tmdbId: number; originalLanguage: string | null } | null> {
+  const [row] = await db
+    .select({
+      tmdbId: cinemaSeries.tmdbId,
+      originalLanguage: cinemaSeries.originalLanguage,
+    })
+    .from(cinemaSeries)
+    .where(eq(cinemaSeries.id, uuid(seriesId)))
+    .limit(1)
+    .catch(noRowsOnBadUuid)
+  return row ?? null
+}

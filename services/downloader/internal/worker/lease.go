@@ -5,16 +5,25 @@ import (
 	"time"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
-// lease is a running job's lease token, expiry, and progress, shared by the job and the
-// goroutine that renews its lease.
+// lease is a running job's lease token, expiry, step, and progress, shared by the job and the
+// goroutine that reports progress and renews its lease. It is the job's fetch.Reporter.
 type lease struct {
 	mu         sync.Mutex
 	tok        string
 	expires    time.Time
+	step       cinemav1.DownloadStep
 	downloaded uint64
 	total      uint64
+	// choice is the torrent file choice waiting to go out on the next progress report.
+	choice *cinemav1.TorrentFileChoice
+	// relayed is set for Play now and Wait for quality jobs the relay serves, which prepare
+	// playback before serving.
+	// serving is set once the current candidate's file is served.
+	relayed bool
+	serving bool
 }
 
 func newLease(task *cinemav1.DownloadTask) *lease {
@@ -29,8 +38,11 @@ func (l *lease) reset(task *cinemav1.DownloadTask) {
 	defer l.mu.Unlock()
 	l.tok = task.GetLeaseToken()
 	l.expires = task.GetLeaseExpiresAt().AsTime()
+	l.step = cinemav1.DownloadStep_DOWNLOAD_STEP_CONNECTING
 	l.downloaded = 0
 	l.total = task.GetSizeBytes()
+	l.choice = nil
+	l.serving = false
 }
 
 func (l *lease) token() string {
@@ -51,18 +63,90 @@ func (l *lease) renewed(expires time.Time) {
 	l.expires = expires
 }
 
-// setProgress matches fetch.Progress. A total of 0 keeps the size the source reported.
-func (l *lease) setProgress(downloaded, total uint64) {
+// Progress records bytes fetched so far. A total of 0 keeps the size the source reported. The
+// first byte moves a connecting job to downloading.
+func (l *lease) Progress(downloaded, total uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.downloaded = downloaded
 	if total > 0 {
 		l.total = total
 	}
+	if downloaded > 0 && l.step == cinemav1.DownloadStep_DOWNLOAD_STEP_CONNECTING {
+		l.step = cinemav1.DownloadStep_DOWNLOAD_STEP_DOWNLOADING
+	}
+	if l.relayed && !l.serving && l.step == cinemav1.DownloadStep_DOWNLOAD_STEP_DOWNLOADING && readyToPrepare(l.downloaded, l.total) {
+		l.step = cinemav1.DownloadStep_DOWNLOAD_STEP_PREPARING_PLAYBACK
+	}
+}
+
+// readyToPrepare is the one rule for when a Play now job starts getting ready to play: once
+// it holds as many bytes as the relay needs at the start of the file. For a torrent this only
+// approximates the start being on disk, since pieces arrive out of order.
+func readyToPrepare(downloaded, total uint64) bool {
+	need := uint64(constants.RelayServableBytes)
+	if total > 0 {
+		need = min(need, total)
+	}
+	return downloaded >= need
+}
+
+// servingStarted marks the candidate's file as served, which ends getting ready to play.
+func (l *lease) servingStarted() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.serving = true
+	if l.step == cinemav1.DownloadStep_DOWNLOAD_STEP_PREPARING_PLAYBACK {
+		l.step = cinemav1.DownloadStep_DOWNLOAD_STEP_DOWNLOADING
+	}
+}
+
+// FileChosen queues the torrent file choice for the next progress report.
+func (l *lease) FileChosen(choice *cinemav1.TorrentFileChoice) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.choice = choice
 }
 
 func (l *lease) progress() (downloaded, total uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.downloaded, l.total
+}
+
+func (l *lease) setStep(step cinemav1.DownloadStep) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.step = step
+}
+
+func (l *lease) currentStep() cinemav1.DownloadStep {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.step
+}
+
+// leaseState is what a progress report carries, read in one go.
+type leaseState struct {
+	token      string
+	step       cinemav1.DownloadStep
+	downloaded uint64
+	total      uint64
+	choice     *cinemav1.TorrentFileChoice
+}
+
+func (l *lease) state() leaseState {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return leaseState{token: l.tok, step: l.step, downloaded: l.downloaded, total: l.total, choice: l.choice}
+}
+
+// choiceSent drops the queued file choice once a report carried it, unless a newer one
+// replaced it meanwhile.
+func (l *lease) choiceSent(choice *cinemav1.TorrentFileChoice) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.choice == choice {
+		l.choice = nil
+	}
 }

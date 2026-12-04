@@ -42,7 +42,7 @@ type Torrent struct {
 // folder. Jobs for other files of the same torrent share it meanwhile. A Play now or Wait for
 // quality job's file is also offered to the relay, keyed by dir, as soon as it starts
 // downloading, so the relay owns the torrent and the source's disk space until it deletes it.
-func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, progress Progress) (path string, err error) {
+func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, report Reporter) (path string, err error) {
 	loc := task.GetLocation().GetTorrent()
 	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
 	t, err := f.Client.Add(loc.GetInfoHash(), loc.GetTrackers())
@@ -73,6 +73,7 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if file.Length() <= 0 {
 		return "", errors.New("chosen torrent file is empty")
 	}
+	report.FileChosen(fileChoice(t, file, loc.FileIndex))
 	sidecars := t.Sidecars(file)
 	files := append([]*torrent.File{file}, sidecars...)
 	size := sum(files, (*torrent.File).Length)
@@ -100,7 +101,7 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 			return !slices.ContainsFunc(files, func(w *torrent.File) bool { return !bittorrent.Complete(w) })
 		},
 		paused: t.Paused,
-	}, uint64(size), stall, progress); err != nil {
+	}, uint64(size), stall, report); err != nil {
 		return "", err
 	}
 	// A link outlives the shared copy, which is deleted once the last job drops the torrent,
@@ -119,6 +120,20 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		}
 	}
 	return dst, nil
+}
+
+// fileChoice describes the torrent's files and the one taken, and why it was taken.
+func fileChoice(t *bittorrent.Torrent, file *torrent.File, sourceIndex *uint32) *cinemav1.TorrentFileChoice {
+	listed, chosen := t.Listing(file)
+	files := make([]*cinemav1.TorrentFile, len(listed))
+	for i, l := range listed {
+		files[i] = &cinemav1.TorrentFile{Index: uint32(i), Path: l.Path, SizeBytes: uint64(l.Size)}
+	}
+	reason := cinemav1.FileChoiceReason_FILE_CHOICE_REASON_LARGEST_VIDEO
+	if sourceIndex != nil {
+		reason = cinemav1.FileChoiceReason_FILE_CHOICE_REASON_SOURCE_INDEX
+	}
+	return &cinemav1.TorrentFileChoice{Files: files, ChosenIndex: chosen, Reason: reason}
 }
 
 func sum(files []*torrent.File, size func(*torrent.File) int64) int64 {
@@ -142,14 +157,14 @@ type counters struct {
 // new bytes for stall: a file waiting while a sibling job's file in the same torrent downloads
 // or while paused for a Play now fetch is queued, not stuck. Its lease keeps renewing
 // meanwhile, since progress reports run on their own timer.
-func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.Duration, progress Progress) error {
+func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.Duration, report Reporter) error {
 	ticker := time.NewTicker(orDefault(f.PollInterval, constants.TorrentPollInterval))
 	defer ticker.Stop()
 	last, lastTorrent, lastChange := int64(-1), int64(-1), time.Now()
 	for {
 		done, torrentDone := c.file(), c.torrent()
 		if done != last {
-			progress(uint64(done), total)
+			report.Progress(uint64(done), total)
 		}
 		if done != last || torrentDone != lastTorrent || (c.paused != nil && c.paused()) {
 			last, lastTorrent, lastChange = done, torrentDone, time.Now()

@@ -1,8 +1,10 @@
 import type {
   cinemaDownloadJobs,
   cinemaDownloadJobStatus,
+  cinemaDownloadStep,
   cinemaRequestMode,
   cinemaRequestPriority,
+  StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 
 /** A download job row in cinema.download_jobs. */
@@ -17,6 +19,9 @@ export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 export type DownloadJobStatusValue =
   (typeof cinemaDownloadJobStatus.enumValues)[number]
+
+/** A step the downloader reports; steps the API works out on read are not stored. */
+export type DownloadStepValue = (typeof cinemaDownloadStep.enumValues)[number]
 
 /** The movie or episode a job fetches, by TMDB IDs. */
 export type DownloadTarget =
@@ -34,6 +39,8 @@ export interface NewDownloadJob {
   displayTitle: string
   priority: RequestPriorityValue
   mode: RequestModeValue
+  /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
+  candidates?: StoredCandidate[]
 }
 
 /** Identifies a job held by one downloader. */
@@ -58,5 +65,6 @@ export type LeasedDownloadJobChanges = Partial<
     | 'servingFormat'
     | 'servingStartedAt'
     | 'stalledAt'
+    | 'downloaderStep'
   >
 >

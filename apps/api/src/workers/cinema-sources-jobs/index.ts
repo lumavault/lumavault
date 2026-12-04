@@ -12,11 +12,11 @@ export {
   CANDIDATE_INTERVAL_MS,
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
-  STORED_CANDIDATE_COUNT,
 } from './constants.js'
 export {
   chooseCandidatesForJob,
   chooseCandidatesForQueuedJobs,
+  toStoredCandidate,
   type CandidateSweepOptions,
   type CandidateSweepSummary,
 } from './sweep.js'

@@ -1,3 +1,4 @@
+import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
 import type {
   DownloadJobRow,
@@ -123,6 +124,7 @@ function movieDetails(): TmdbMovieDetails {
     runtimeMinutes: 136,
     posterPath: null,
     backdropPath: null,
+    originalLanguage: null,
   }
 }
 
@@ -134,6 +136,7 @@ function seriesDetails(): TmdbSeriesDetails {
     firstAirYear: 2008,
     posterPath: null,
     backdropPath: null,
+    originalLanguage: null,
     seasons: [],
   }
 }
@@ -149,6 +152,14 @@ async function queue(
     mode,
   })
   return row!
+}
+
+// The job's events as kind and details, oldest first.
+async function eventsOf(jobId: string) {
+  return (await getDownloadJobEvents(database.db, jobId)).map((e) => ({
+    kind: e.event.kind,
+    details: e.event.details,
+  }))
 }
 
 async function readJob(id: string): Promise<DownloadJobRow> {
@@ -242,6 +253,69 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect((await readJob(job.id)).status).toBe('queued')
   })
 
+  it('records every offer with its verdict and each failed source in one ranked event', async () => {
+    streams.set(ALPHA_URL, [
+      candidate('good-a', { sizeBytes: 3_000_000_000 }),
+      candidate('cam', { releaseType: 'cam', resolution: null }),
+      candidate('good-b'),
+      candidate('good-c'),
+      candidate('good-d'),
+    ])
+    streams.set(BETA_URL, new AddonError('timeout', 'slow'))
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    expect((await chooseCandidatesForQueuedJobs(ctx)).ranked).toBe(1)
+
+    const events = await eventsOf(job.id)
+    expect(events).toHaveLength(1)
+    expect(events[0]!.kind).toBe('ranked')
+    const details = events[0]!.details as {
+      mode: string
+      candidates: Array<{
+        candidate: Record<string, unknown>
+        verdict: Record<string, unknown>
+      }>
+      fallbackUsed?: boolean
+      sourceErrors: unknown[]
+    }
+    expect(details.mode).toBe('REQUEST_MODE_WHEN_READY')
+    expect(details.fallbackUsed).toBeUndefined()
+    expect(details.candidates).toHaveLength(5)
+    const verdictOf = (title: string) =>
+      details.candidates.find((c) => c.candidate.streamTitle === title)!.verdict
+    expect(
+      details.candidates.find((c) => c.candidate.streamTitle === 'good-a')!
+        .candidate,
+    ).toEqual({
+      sourceId: expect.any(String),
+      sourceName: 'Alpha',
+      streamTitle: 'good-a',
+      transport: 'SOURCE_TRANSPORT_HTTPS',
+      resolutionHeight: 1080,
+      sizeBytes: '3000000000',
+    })
+    expect(verdictOf('cam')).toEqual({
+      outcome: 'CANDIDATE_OUTCOME_DROPPED',
+      dropReason: 'CANDIDATE_DROP_REASON_RELEASE_TYPE',
+    })
+    const outcomes = details.candidates
+      .map((c) => c.verdict)
+      .filter((v) => v.outcome !== 'CANDIDATE_OUTCOME_DROPPED')
+    expect(outcomes).toEqual([
+      { outcome: 'CANDIDATE_OUTCOME_KEPT', rank: 0 },
+      { outcome: 'CANDIDATE_OUTCOME_KEPT', rank: 1 },
+      { outcome: 'CANDIDATE_OUTCOME_KEPT', rank: 2 },
+      { outcome: 'CANDIDATE_OUTCOME_NOT_STORED', rank: 3 },
+    ])
+    expect(details.sourceErrors).toEqual([
+      {
+        sourceId: expect.any(String),
+        sourceName: 'Beta',
+        error: 'slow',
+      },
+    ])
+  })
+
   it('ranks an episode job against the series original language', async () => {
     streams.set(ALPHA_URL, [
       candidate('spanish', { languages: ['es'] }),
@@ -301,6 +375,24 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const row = await readJob(job.id)
     expect(row.mode).toBe('asap')
     expect(row.candidates!.map((c) => c.streamTitle)).toEqual(['https-link'])
+    expect(await eventsOf(job.id)).toEqual([
+      {
+        kind: 'ranked',
+        details: {
+          mode: 'REQUEST_MODE_ASAP',
+          candidates: [
+            {
+              candidate: expect.objectContaining({ streamTitle: 'https-link' }),
+              verdict: {
+                outcome: 'CANDIDATE_OUTCOME_KEPT_BY_FALLBACK',
+                rank: 0,
+              },
+            },
+          ],
+          fallbackUsed: true,
+        },
+      },
+    ])
   })
 
   it('ends a job Unavailable when no candidate is acceptable', async () => {
@@ -314,6 +406,23 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(row.status).toBe('unavailable')
     expect(row.error).toBe(NO_ACCEPTABLE_CANDIDATE_REASON)
     expect(row.candidates).toBeNull()
+    expect(await eventsOf(job.id)).toEqual([
+      {
+        kind: 'ranked',
+        details: {
+          mode: 'REQUEST_MODE_WHEN_READY',
+          candidates: [
+            {
+              candidate: expect.objectContaining({ streamTitle: 'cam' }),
+              verdict: {
+                outcome: 'CANDIDATE_OUTCOME_DROPPED',
+                dropReason: 'CANDIDATE_DROP_REASON_RELEASE_TYPE',
+              },
+            },
+          ],
+        },
+      },
+    ])
   })
 
   it('ends a job Unavailable when sources cannot look the title up', async () => {
@@ -324,6 +433,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const row = await readJob(job.id)
     expect(row.status).toBe('unavailable')
     expect(row.error).toBe(NO_LOOKUP_REASON)
+    expect(await eventsOf(job.id)).toEqual([])
   })
 
   it('leaves a job queued when every source fails or none is enabled', async () => {
@@ -341,6 +451,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const row = await readJob(job.id)
     expect(row.status).toBe('queued')
     expect(row.candidates).toBeNull()
+    expect(await eventsOf(job.id)).toEqual([])
   })
 
   it('leaves a job cancelled while its sources were asked alone', async () => {
@@ -359,6 +470,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const row = await readJob(job.id)
     expect(row.status).toBe('cancelled')
     expect(row.candidates).toBeNull()
+    expect(await eventsOf(job.id)).toEqual([])
   })
 
   it('returns a job with an expired lease to the queue', async () => {
@@ -404,6 +516,13 @@ describe('chooseCandidatesForQueuedJobs', () => {
     })
     expect(requeued.candidates).toHaveLength(1)
     expect((await readJob(other.id)).status).toBe('downloading')
+    const requeuedEvents = (await eventsOf(job.id)).filter(
+      (e) => e.kind === 'requeued',
+    )
+    expect(requeuedEvents).toEqual([{ kind: 'requeued', details: {} }])
+    expect(
+      (await eventsOf(other.id)).filter((e) => e.kind === 'requeued'),
+    ).toEqual([])
 
     const reclaimed = await claimNextDownloadJob(database.db, now)
     expect(reclaimed!.id).toBe(job.id)
