@@ -221,16 +221,6 @@ export function ContinueCard({ entry }: { entry: ContinueWatchingItem }) {
         sideOffset={8}
         className={cn(widthClassName, 'flex-row items-center gap-2 p-2.5')}
       >
-        <PlayLink
-          playable={details.playable}
-          className={buttonVariants({
-            size: 'sm',
-            className: 'flex-1 gap-1.5 text-xs font-semibold',
-          })}
-        >
-          <PlayIcon className="size-3.5 fill-current" />
-          Play
-        </PlayLink>
         <Link
           {...details.page}
           className={buttonVariants({
@@ -241,6 +231,16 @@ export function ContinueCard({ entry }: { entry: ContinueWatchingItem }) {
         >
           {details.pageAction}
         </Link>
+        <PlayLink
+          playable={details.playable}
+          className={buttonVariants({
+            size: 'sm',
+            className: 'flex-1 gap-1.5 text-xs font-semibold',
+          })}
+        >
+          <PlayIcon className="size-3.5 fill-current" />
+          Play
+        </PlayLink>
       </PopoverContent>
     </Popover>
   )
