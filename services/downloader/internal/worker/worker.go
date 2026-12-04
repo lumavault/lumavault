@@ -55,7 +55,8 @@ type Tunnel interface {
 	Check(ctx context.Context) error
 }
 
-// Relay serves Play now files to the player. The torrent fetcher offers it each Play now file;
+// Relay serves Play now and Wait for quality files to the player. The torrent fetcher offers it
+// each such file;
 // the worker picks the one to serve, reports when it can be served and whether the player is
 // stalled, and ends each job's use of the relay.
 type Relay interface {
@@ -65,8 +66,9 @@ type Relay interface {
 	// disk so the race can end early.
 	CandidateReady(jobID, key string) bool
 	// WaitServable returns once the job serves a file whose start is on disk and has been
-	// probed, reporting whether it is served directly or as HLS.
-	WaitServable(ctx context.Context, jobID string) (relay.Format, error)
+	// probed, reporting whether it is served directly or as HLS. With stayAhead it also waits
+	// until the download stays far enough ahead to play to the end without stalling.
+	WaitServable(ctx context.Context, jobID string, stayAhead bool) (relay.Format, error)
 	Stalled(jobID string) bool
 	// Drop deletes the job's file at once, after a failed candidate.
 	Drop(jobID string)
@@ -89,12 +91,12 @@ type Config struct {
 	// RaceWindow and PlayNowStallTimeout default to the constants when unset.
 	RaceWindow          time.Duration
 	PlayNowStallTimeout time.Duration
-	// Relay serves Play now jobs, nil when the worker serves none.
+	// Relay serves Play now and Wait for quality jobs, nil when the worker serves none.
 	Relay Relay
 }
 
-// activeJob tracks one running job so a Play now claim can preempt a When ready job when all
-// slots are busy.
+// activeJob tracks one running job so a Play now claim can preempt a job that does not serve
+// from the relay when all slots are busy.
 type activeJob struct {
 	id        string
 	mode      cinemav1.RequestMode
@@ -254,21 +256,21 @@ func (w *Worker) hasPreemptable() bool {
 	w.runningMu.Lock()
 	defer w.runningMu.Unlock()
 	for _, j := range w.running {
-		if j.mode != cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		if !relay.Serves(j.mode) {
 			return true
 		}
 	}
 	return false
 }
 
-// preemptOne cancels the When ready job with the least downloaded progress (newest on ties)
-// and waits for it to free its slot.
+// preemptOne cancels the job not served from the relay with the least downloaded progress
+// (newest on ties) and waits for it to free its slot.
 func (w *Worker) preemptOne(ctx context.Context) {
 	w.runningMu.Lock()
 	var victim *activeJob
 	var victimBytes uint64
 	for _, j := range w.running {
-		if j.mode == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+		if relay.Serves(j.mode) {
 			continue
 		}
 		downloaded, _ := j.lease.progress()
@@ -411,10 +413,11 @@ func waitReady(ctx context.Context, ready <-chan struct{}) error {
 	}
 }
 
-// fetch gets one candidate's source into srcDir. A Play now candidate fails once it fetches no
-// new bytes for the Play now stall timeout, so the next one is tried while the viewer waits.
+// fetch gets one candidate's source into srcDir. A Play now or Wait for quality candidate fails
+// once it fetches no new bytes for the Play now stall timeout, so the next one is tried while
+// the viewer waits.
 func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, progress fetch.Progress) (string, error) {
-	if task.GetMode() != cinemav1.RequestMode_REQUEST_MODE_ASAP {
+	if !relay.Serves(task.GetMode()) {
 		return w.fetcher.Fetch(ctx, task, srcDir, space, progress)
 	}
 	fetchCtx, stop := context.WithCancelCause(ctx)
@@ -579,39 +582,48 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 	}
 }
 
-// promote tells the relay to serve the file a Play now fetch into dir offers: the plain
-// candidate's, or a race winner's.
+// promote tells the relay to serve the file a Play now or Wait for quality fetch into dir
+// offers: the plain candidate's, or a race winner's.
 func (w *Worker) promote(task *cinemav1.DownloadTask, dir string) {
-	if w.cfg.Relay != nil && task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_ASAP {
+	if w.cfg.Relay != nil && relay.Serves(task.GetMode()) {
 		w.cfg.Relay.Promote(task.GetJobId(), dir)
 	}
 }
 
-// announceServing tells the API, in the background, once the relay can serve a Play now
-// candidate's file, so it hands out links. If the probe rejects the file (for example video
-// that needs re-encoding), it cancels the attempt via failAttempt so the next candidate is
-// tried. The returned channel closes once probing and the first announcement attempt finish;
-// call stop when the candidate ends.
+// announceServing tells the API, in the background, once the relay can serve a Play now or
+// Wait for quality candidate's file, so it hands out links. A Wait for quality file is servable
+// only once its download stays ahead of playback. If the probe rejects a Play now file (for
+// example video that needs re-encoding), it cancels the attempt via failAttempt so the next
+// candidate is tried; a rejected Wait for quality file is never served and the job stores it
+// as usual. The returned channel closes once probing and the first announcement attempt
+// finish; call stop when the candidate ends.
 func (w *Worker) announceServing(ctx context.Context, failAttempt context.CancelCauseFunc, task *cinemav1.DownloadTask, l *lease) (ready <-chan struct{}, stop func()) {
-	if w.cfg.Relay == nil || task.GetMode() != cinemav1.RequestMode_REQUEST_MODE_ASAP {
+	if w.cfg.Relay == nil || !relay.Serves(task.GetMode()) {
 		return nil, func() {}
 	}
+	forQuality := task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY
 	ch := make(chan struct{})
 	ctx, stop = context.WithCancel(ctx)
-	go w.startServing(ctx, failAttempt, task.GetJobId(), l, ch)
+	go w.startServing(ctx, failAttempt, task.GetJobId(), forQuality, l, ch)
 	return ch, stop
 }
 
 // startServing waits for the relay to probe the file, then calls StartServingDownload,
-// retrying on the progress timer until the call gets through or ctx ends.
-func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, jobID string, l *lease, ready chan<- struct{}) {
+// retrying on the progress timer until the call gets through or ctx ends. A Wait for quality
+// job waits for the download to stay ahead, and leaves a file the relay cannot serve to be
+// stored instead of failing the attempt.
+func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, jobID string, forQuality bool, l *lease, ready chan<- struct{}) {
 	var once sync.Once
 	markReady := func() { once.Do(func() { close(ready) }) }
 	defer markReady()
 
-	format, err := w.cfg.Relay.WaitServable(ctx, jobID)
+	format, err := w.cfg.Relay.WaitServable(ctx, jobID, forQuality)
 	if err != nil {
-		if ctx.Err() == nil {
+		switch {
+		case ctx.Err() != nil:
+		case forQuality:
+			w.log.Info("not serving the file until it is stored", "job", jobID, "err", err)
+		default:
 			failAttempt(err)
 		}
 		return
