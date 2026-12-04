@@ -144,6 +144,26 @@ export interface QualityPresetRule {
   maxGibPerHour: number
 }
 
+/** Technical release traits from a previously successful download of a series. */
+export interface ShowLayoutEntry {
+  releaseType: AddonReleaseType | null
+  videoCodec: string | null
+  container: string | null
+}
+
+/**
+ * Release layout traits learned from previous good downloads for the same series,
+ * used to prefer matching packs or releases on later seasons.
+ */
+export interface ShowLayoutPreference {
+  /** Release group names (lowercased) that previously succeeded for this series. */
+  releaseGroups: ReadonlySet<string>
+  /** Add-on binge group identifiers that previously succeeded for this series. */
+  bingeGroups: ReadonlySet<string>
+  /** Technical layout signatures from good release history rows for this series. */
+  layouts: readonly ShowLayoutEntry[]
+}
+
 /** What the picker knows about the request and the requested title. */
 export interface CandidateContext {
   /** The preset to rank by. Picking steps down to lower presets when nothing matches. */
@@ -156,6 +176,14 @@ export interface CandidateContext {
   releaseYear: number | null
   /** Runtime in minutes from TMDB, or null when unknown. Sizes are judged per hour of it. */
   runtimeMinutes: number | null
+  /** Lowercased info hashes that previously succeeded for this movie or series season. */
+  preferredInfoHashes?: ReadonlySet<string>
+  /** Lowercased info hashes that previously failed for this movie or series season. */
+  badInfoHashes?: ReadonlySet<string>
+  /** Proven release layout from earlier good downloads of the same series. */
+  preferredLayout?: ShowLayoutPreference | null
+  /** True for series episodes, so season and series packs rank ahead of single episodes. */
+  preferSeasonPacks?: boolean
 }
 
 /**

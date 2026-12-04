@@ -6,9 +6,14 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import { claimNextDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
 import { updateQualitySettings } from '#/data/cinema/quality-settings/update-quality-settings.js'
+import {
+  recordReleaseFailure,
+  recordReleaseSuccess,
+} from '#/data/cinema/release-history/upsert-release-history.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
 import { cinemaQualitySettings } from '#/db/schemas/cinema/quality.js'
+import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
 import {
@@ -211,6 +216,7 @@ beforeEach(async () => {
   streams = new Map()
   onAsk = null
   await database.db.delete(cinemaDownloadJobs)
+  await database.db.delete(cinemaReleaseHistory)
   await database.db.delete(cinemaSources)
   await database.db.delete(cinemaQualitySettings)
   await createSource(ctx.db, { manifestUrl: ALPHA_URL, name: 'Alpha' })
@@ -617,6 +623,171 @@ describe('chooseCandidatesForQueuedJobs', () => {
         releaseGroup: 'FLUX',
         bingeGroup: 'torrentio|1080p|FLUX',
       }),
+    ])
+  })
+
+  it('picks the info hash that succeeded for episode 1 over a higher-seeder single episode and keeps fresh fallbacks', async () => {
+    const provenHash = '1'.repeat(40)
+    const freshHashA = '2'.repeat(40)
+    const freshHashB = '3'.repeat(40)
+    await recordReleaseSuccess(database.db, {
+      target: { kind: 'series', tmdbSeriesId: SERIES_TMDB_ID, seasonNumber: 1 },
+      infoHash: provenHash,
+      packScope: 'season',
+      releaseType: 'web',
+      videoCodec: 'h264',
+      container: 'mkv',
+      releaseGroup: 'FLUX',
+    })
+    streams.set(ALPHA_URL, [
+      torrent('ep2-single-popular', 500, {
+        source: {
+          kind: 'torrent',
+          infoHash: freshHashA,
+          fileIndex: 0,
+          trackers: [],
+        },
+        packScope: 'episode',
+      }),
+      torrent('ep2-proven-pack', 15, {
+        source: {
+          kind: 'torrent',
+          infoHash: provenHash,
+          fileIndex: 1,
+          trackers: [],
+        },
+        packScope: 'season',
+      }),
+      torrent('ep2-single-backup', 200, {
+        source: {
+          kind: 'torrent',
+          infoHash: freshHashB,
+          fileIndex: 0,
+          trackers: [],
+        },
+        packScope: 'episode',
+      }),
+    ])
+    const job = await queue({
+      kind: 'episode',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+
+    expect((await chooseCandidatesForQueuedJobs(ctx)).ranked).toBe(1)
+
+    const stored = (await readJob(job.id)).candidates!
+    expect(stored.map((c) => c.infoHash)).toEqual([
+      provenHash,
+      freshHashA,
+      freshHashB,
+    ])
+  })
+
+  it('prefers a season 2 pack matching season 1 release group and layout', async () => {
+    const matchingPackHash = '4'.repeat(40)
+    const otherPackHash = '5'.repeat(40)
+    await recordReleaseSuccess(database.db, {
+      target: { kind: 'series', tmdbSeriesId: SERIES_TMDB_ID, seasonNumber: 1 },
+      infoHash: '1'.repeat(40),
+      packScope: 'season',
+      releaseType: 'web',
+      videoCodec: 'h264',
+      container: 'mkv',
+      releaseGroup: 'FLUX',
+    })
+    streams.set(ALPHA_URL, [
+      torrent('s2-other-pack', 600, {
+        source: {
+          kind: 'torrent',
+          infoHash: otherPackHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+        packScope: 'season',
+        releaseGroup: 'OTHER',
+        releaseType: 'web',
+        videoCodec: 'h264',
+        container: 'mkv',
+      }),
+      torrent('s2-flux-pack', 20, {
+        source: {
+          kind: 'torrent',
+          infoHash: matchingPackHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+        packScope: 'season',
+        releaseGroup: 'FLUX',
+        releaseType: 'web',
+        videoCodec: 'h264',
+        container: 'mkv',
+      }),
+    ])
+    const job = await queue({
+      kind: 'episode',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 2,
+      episodeNumber: 1,
+    })
+
+    expect((await chooseCandidatesForQueuedJobs(ctx)).ranked).toBe(1)
+
+    const stored = (await readJob(job.id)).candidates!
+    expect(stored.map((c) => c.infoHash)).toEqual([
+      matchingPackHash,
+      otherPackHash,
+    ])
+  })
+
+  it('ranks a remembered movie hash first and demotes a failed hash behind untried candidates', async () => {
+    const goodHash = 'a'.repeat(40)
+    const badHash = 'b'.repeat(40)
+    const freshHash = 'c'.repeat(40)
+    await recordReleaseSuccess(database.db, {
+      target: { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
+      infoHash: goodHash,
+    })
+    await recordReleaseFailure(database.db, {
+      target: { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
+      infoHash: badHash,
+    })
+    streams.set(ALPHA_URL, [
+      torrent('bad-movie', 900, {
+        source: {
+          kind: 'torrent',
+          infoHash: badHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+      }),
+      torrent('fresh-movie', 200, {
+        source: {
+          kind: 'torrent',
+          infoHash: freshHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+      }),
+      torrent('good-movie', 10, {
+        source: {
+          kind: 'torrent',
+          infoHash: goodHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+      }),
+    ])
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    expect((await chooseCandidatesForQueuedJobs(ctx)).ranked).toBe(1)
+
+    const stored = (await readJob(job.id)).candidates!
+    expect(stored.map((c) => c.infoHash)).toEqual([
+      goodHash,
+      freshHash,
+      badHash,
     ])
   })
 })

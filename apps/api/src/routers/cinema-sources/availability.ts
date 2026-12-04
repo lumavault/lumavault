@@ -59,6 +59,7 @@ export const module: ApiModule = {
         const settings = await loadQualitySettings(ctx.db)
         const context = await withCatalogErrors(() =>
           candidateContextFor(
+            ctx.db,
             tmdbClientFor(ctx),
             target,
             rankingRulesFor(mode, settings),

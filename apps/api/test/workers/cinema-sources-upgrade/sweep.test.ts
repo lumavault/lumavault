@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import {
+  recordReleaseFailure,
+  recordReleaseSuccess,
+} from '#/data/cinema/release-history/upsert-release-history.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { cinemaMediaFiles, cinemaMovies } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
+import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import {
   cinemaDownloadJobs,
   cinemaRequests,
@@ -204,6 +209,7 @@ beforeEach(async () => {
   offered = []
   asked = 0
   await ctx.db.delete(cinemaPendingReleases)
+  await ctx.db.delete(cinemaReleaseHistory)
   await ctx.db.delete(cinemaRequests)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
@@ -323,6 +329,66 @@ describe('upgradeLowCopies', () => {
       .from(iamObjectClaims)
       .where(isNull(iamObjectClaims.releasedAt))
     expect(active.map((c) => c.objectId)).toEqual([later])
+  })
+
+  it('still upgrades to a higher quality tier over a remembered lower-tier torrent and demotes bad 4K hashes', async () => {
+    const remembered1080pHash = '1'.repeat(40)
+    const bad4kHash = '2'.repeat(40)
+    const fresh4kHash = '3'.repeat(40)
+    const { tmdbId } = await addMovieFile({ preset: '1080p' })
+    await recordReleaseSuccess(ctx.db, {
+      target: { kind: 'movie', tmdbMovieId: tmdbId },
+      infoHash: remembered1080pHash,
+    })
+    await recordReleaseFailure(ctx.db, {
+      target: { kind: 'movie', tmdbMovieId: tmdbId },
+      infoHash: bad4kHash,
+    })
+    offered = [
+      candidate('remembered-1080p', {
+        source: {
+          kind: 'torrent',
+          infoHash: remembered1080pHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+        resolution: '1080p',
+        sizeBytes: 4 * GIB,
+        seeders: 900,
+      }),
+      candidate('bad-4k', {
+        source: {
+          kind: 'torrent',
+          infoHash: bad4kHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+        resolution: '2160p',
+        sizeBytes: 20 * GIB,
+        seeders: 500,
+      }),
+      candidate('fresh-4k', {
+        source: {
+          kind: 'torrent',
+          infoHash: fresh4kHash,
+          fileIndex: 0,
+          trackers: [],
+        },
+        resolution: '2160p',
+        sizeBytes: 20 * GIB,
+        seeders: 20,
+      }),
+    ]
+
+    const summary = await upgradeLowCopies(ctx, { now: () => NOW })
+
+    expect(summary).toMatchObject({ checked: 1, queued: 1, failed: 0 })
+    const jobs = await activeJobsFor(tmdbId)
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0]!.candidates!.map((c) => c.infoHash)).toEqual([
+      fresh4kHash,
+      bad4kHash,
+    ])
   })
 })
 

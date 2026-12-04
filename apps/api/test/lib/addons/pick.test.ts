@@ -768,3 +768,268 @@ describe('rankCandidates verdicts', () => {
     expect(dropReasons(ranking)).toEqual({ 'french-dub': 'language' })
   })
 })
+
+const GOOD_HASH = '1111111111111111111111111111111111111111'
+const BAD_HASH = '2222222222222222222222222222222222222222'
+const OTHER_HASH_A = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+const OTHER_HASH_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+const OTHER_HASH_C = 'cccccccccccccccccccccccccccccccccccccccc'
+
+function hashedTorrent(
+  label: string,
+  infoHash: string,
+  overrides: Partial<AddonCandidate> = {},
+): AddonCandidate {
+  return torrent(label, {
+    source: { kind: 'torrent', infoHash, fileIndex: 0, trackers: [] },
+    ...overrides,
+  })
+}
+
+describe('rankCandidates with release history and season packs', () => {
+  it('picks a known-good info hash over a higher-seeder single episode in the same tier', () => {
+    const ranking = rankCandidates(
+      [
+        hashedTorrent('ep2-popular-single', OTHER_HASH_A, {
+          seeders: 500,
+          packScope: 'episode',
+        }),
+        hashedTorrent('ep1-proven-pack', GOOD_HASH, {
+          seeders: 12,
+          packScope: 'season',
+        }),
+        hashedTorrent('ep2-fresh-fallback', OTHER_HASH_B, {
+          seeders: 200,
+          packScope: 'episode',
+        }),
+      ],
+      byPreset('1080p', {
+        preferredInfoHashes: new Set([GOOD_HASH]),
+        preferSeasonPacks: true,
+      }),
+    )
+    expect(labels(ranking)).toEqual([
+      'ep1-proven-pack',
+      'ep2-popular-single',
+      'ep2-fresh-fallback',
+    ])
+  })
+
+  it('prefers a pack matching the show layout (group first, then technical layout) on a new season', () => {
+    const ranking = rankCandidates(
+      [
+        hashedTorrent('other-group-pack', OTHER_HASH_A, {
+          seeders: 900,
+          packScope: 'season',
+          releaseGroup: 'OTHER',
+          releaseType: 'bluray',
+          videoCodec: 'hevc',
+          container: 'mkv',
+        }),
+        hashedTorrent('same-tech-layout-pack', OTHER_HASH_B, {
+          seeders: 400,
+          packScope: 'season',
+          releaseGroup: 'NTb',
+          releaseType: 'web',
+          videoCodec: 'h264',
+          container: 'mkv',
+        }),
+        hashedTorrent('same-group-single', OTHER_HASH_C, {
+          seeders: 800,
+          packScope: 'episode',
+          releaseGroup: 'flux',
+          releaseType: 'web',
+          videoCodec: 'h264',
+          container: 'mkv',
+        }),
+        hashedTorrent('same-group-pack', GOOD_HASH, {
+          seeders: 20,
+          packScope: 'season',
+          releaseGroup: 'FLUX',
+          releaseType: 'web',
+          videoCodec: 'h264',
+          container: 'mkv',
+        }),
+      ],
+      byPreset('1080p', {
+        preferredLayout: {
+          releaseGroups: new Set(['flux']),
+          bingeGroups: new Set(),
+          layouts: [
+            { releaseType: 'web', videoCodec: 'h264', container: 'mkv' },
+          ],
+        },
+        preferSeasonPacks: true,
+      }),
+    )
+    expect(labels(ranking)).toEqual([
+      'same-group-pack',
+      'same-group-single',
+      'same-tech-layout-pack',
+      'other-group-pack',
+    ])
+  })
+
+  it('matches bingeGroup when preferring a show layout', () => {
+    const ranking = rankCandidates(
+      [
+        hashedTorrent('other-pack', OTHER_HASH_A, {
+          seeders: 500,
+          packScope: 'season',
+          bingeGroup: 'torrentio|1080p|OTHER',
+        }),
+        hashedTorrent('matching-binge-pack', OTHER_HASH_B, {
+          seeders: 10,
+          packScope: 'season',
+          bingeGroup: 'torrentio|1080p|FLUX',
+        }),
+      ],
+      byPreset('1080p', {
+        preferredLayout: {
+          releaseGroups: new Set(),
+          bingeGroups: new Set(['torrentio|1080p|FLUX']),
+          layouts: [],
+        },
+        preferSeasonPacks: true,
+      }),
+    )
+    expect(labels(ranking)).toEqual(['matching-binge-pack', 'other-pack'])
+  })
+
+  it('prefers season and series packs over single episodes in the same tier only when enabled', () => {
+    const list = [
+      hashedTorrent('single-busy', OTHER_HASH_A, {
+        seeders: 800,
+        packScope: 'episode',
+      }),
+      hashedTorrent('season-pack', OTHER_HASH_B, {
+        seeders: 5,
+        packScope: 'season',
+      }),
+      hashedTorrent('series-pack', OTHER_HASH_C, {
+        seeders: 8,
+        packScope: 'series',
+      }),
+    ]
+    expect(
+      labels(
+        rankCandidates(list, byPreset('1080p', { preferSeasonPacks: true })),
+      ),
+    ).toEqual(['series-pack', 'season-pack', 'single-busy'])
+    expect(
+      labels(
+        rankCandidates(list, byPreset('1080p', { preferSeasonPacks: false })),
+      ),
+    ).toEqual(['single-busy', 'series-pack', 'season-pack'])
+  })
+
+  it('ranks a remembered movie hash first and keeps fresh fallbacks in slots 2 and 3', () => {
+    const ranking = rankCandidates(
+      [
+        hashedTorrent('fresh-1', OTHER_HASH_A, { seeders: 400 }),
+        hashedTorrent('fresh-2', OTHER_HASH_B, { seeders: 300 }),
+        hashedTorrent('fresh-3', OTHER_HASH_C, { seeders: 200 }),
+        hashedTorrent('remembered', GOOD_HASH, { seeders: 15 }),
+      ],
+      byPreset('1080p', { preferredInfoHashes: new Set([GOOD_HASH]) }),
+    )
+    expect(
+      ranking.candidates.map((r) => [r.candidate.label, r.verdict]),
+    ).toEqual([
+      ['remembered', { kind: 'stored', rank: 1 }],
+      ['fresh-1', { kind: 'stored', rank: 2 }],
+      ['fresh-2', { kind: 'stored', rank: 3 }],
+      ['fresh-3', { kind: 'not_stored', rank: 4 }],
+    ])
+  })
+
+  it('demotes known-bad info hashes behind untried candidates in both ladder and Play now modes', () => {
+    const list = [
+      hashedTorrent('bad-high-seeders', BAD_HASH, {
+        seeders: 900,
+        container: 'mp4',
+        audioCodec: 'aac',
+      }),
+      hashedTorrent('untried-lower-seeders', OTHER_HASH_A, {
+        seeders: 10,
+        container: 'mkv',
+        audioCodec: 'ac3',
+      }),
+    ]
+    expect(
+      labels(
+        rankCandidates(
+          list,
+          byPreset('1080p', { badInfoHashes: new Set([BAD_HASH]) }),
+        ),
+      ),
+    ).toEqual(['untried-lower-seeders', 'bad-high-seeders'])
+    expect(
+      labels(
+        rankCandidates(list, asap({ badInfoHashes: new Set([BAD_HASH]) })),
+      ),
+    ).toEqual(['untried-lower-seeders', 'bad-high-seeders'])
+  })
+
+  it('still prefers a higher quality tier over a lower-tier remembered torrent', () => {
+    const ranking = rankCandidates(
+      [
+        hashedTorrent('remembered-720p', GOOD_HASH, {
+          resolution: '720p',
+          seeders: 500,
+          ...sized(3),
+        }),
+        hashedTorrent('fresh-4k', OTHER_HASH_A, {
+          resolution: '2160p',
+          videoCodec: 'hevc',
+          seeders: 20,
+          ...sized(20),
+        }),
+      ],
+      byPreset('4k', { preferredInfoHashes: new Set([GOOD_HASH]) }),
+    )
+    expect(labels(ranking)).toEqual(['fresh-4k', 'remembered-720p'])
+  })
+
+  it('does not reject a whole-pack season torrent for exceeding maxGibPerHour', () => {
+    const seasonPack = hashedTorrent('season-pack-40gib', OTHER_HASH_A, {
+      resolution: '1080p',
+      releaseType: 'web',
+      videoCodec: 'h264',
+      sizeBytes: 40 * 1024 ** 3,
+      sizeScope: 'pack',
+      packScope: 'season',
+      seeders: 15,
+    })
+    const singleEpisode = hashedTorrent('single-ep-2gib', OTHER_HASH_B, {
+      resolution: '1080p',
+      releaseType: 'web',
+      videoCodec: 'h264',
+      sizeBytes: 2 * 1024 ** 3,
+      sizeScope: 'file',
+      packScope: 'episode',
+      seeders: 200,
+    })
+
+    // 45-minute episode: 40 GiB would be 53 GiB/hr if mistakenly divided by one episode.
+    expect(matchPreset(seasonPack, 45)).toBe('1080p')
+    expect(
+      labels(
+        rankCandidates(
+          [singleEpisode, seasonPack],
+          byPreset('1080p', { runtimeMinutes: 45, preferSeasonPacks: true }),
+        ),
+      ),
+    ).toEqual(['season-pack-40gib', 'single-ep-2gib'])
+
+    // Play now also accepts a pack with sizeScope pack when resolution and seeders pass.
+    expect(
+      labels(
+        rankCandidates(
+          [singleEpisode, seasonPack],
+          asap({ runtimeMinutes: 45, preferSeasonPacks: true }),
+        ),
+      ),
+    ).toEqual(['season-pack-40gib', 'single-ep-2gib'])
+  })
+})

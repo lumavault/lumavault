@@ -145,6 +145,7 @@ export async function chooseCandidatesForJob(
 
   const settings = await loadQualitySettings(ctx.db)
   const context = await candidateContextFor(
+    ctx.db,
     tmdbClientFor(ctx),
     target,
     rankingRulesFor(job.mode, settings),
