@@ -22,6 +22,7 @@ export async function createDownloadJobIfNoneActive(
       displayTitle: input.displayTitle,
       priority: input.priority,
       mode: input.mode,
+      candidates: input.candidates ?? null,
     })
     .onConflictDoNothing()
     .returning()

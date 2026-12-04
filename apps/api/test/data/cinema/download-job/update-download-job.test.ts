@@ -11,8 +11,10 @@ import {
   releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
+import { user } from '#/db/schemas/auth.js'
 import {
   cinemaDownloadJobs,
+  cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import {
@@ -151,6 +153,27 @@ describe('claimNextDownloadJob', () => {
       leaseExpiresAt: LEASE_EXPIRES_AT,
     })
     expect(first?.leaseToken).toBeTruthy()
+  })
+
+  it('hands out a job with no requests, an upgrade, after every job a viewer asked for', async () => {
+    const upgrade = await queue('high')
+    const requested = await queue('low')
+    const viewerId = randomUUID()
+    await database.db
+      .insert(user)
+      .values({
+        id: viewerId,
+        name: 'Viewer',
+        email: `${viewerId}@example.com`,
+      })
+    await database.db
+      .insert(cinemaRequests)
+      .values({ userId: viewerId, jobId: requested.id, priority: 'low' })
+
+    const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
+    expect(first?.id).toBe(requested.id)
+    expect(second?.id).toBe(upgrade.id)
   })
 
   it('never gives the same job to two concurrent claims', async () => {

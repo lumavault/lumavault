@@ -1,3 +1,4 @@
+import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import type {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -61,3 +62,24 @@ export type PlayableOriginalLookup =
   | { status: 'missing_target' }
   | { status: 'no_file' }
   | { status: 'ok'; source: PlayableOriginalFile }
+
+/** A preset a stored copy can match, best first. */
+export type QualityPresetValue = NonNullable<MediaFileRow['matchedPreset']>
+
+/** Which files the upgrade worker looks at in one pass. */
+export interface UpgradableMediaFileFilter {
+  upgradePreset: QualityPresetValue
+  addedAfter: Date
+  checkedBefore: Date
+  limit: number
+}
+
+/** A downloaded file below the upgrade preset, with the title its upgrade job fetches. */
+export interface UpgradableMediaFile {
+  mediaFileId: string
+  matchedPreset: QualityPresetValue
+  durationMs: bigint
+  target: DownloadTarget
+  /** The movie title, or the series title for an episode. */
+  title: string
+}

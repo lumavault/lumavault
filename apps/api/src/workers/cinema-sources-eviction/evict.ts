@@ -6,7 +6,10 @@ import {
   episodeDisplayTitle,
   removeMediaFile,
 } from '#/services/cinema-library/index.js'
-import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
+import {
+  getCinemaLibraryStorage,
+  type LibraryStorage,
+} from '#/services/quotas/index.js'
 
 import { EVICTION_START_PERCENT, EVICTION_STOP_PERCENT } from './constants.js'
 import { rankEvictionCandidates } from './rank.js'
@@ -31,6 +34,14 @@ export interface EvictionSweepOptions {
 
 type SweepContext = Pick<ModuleContext, 'db' | 'gateway' | 'apps'>
 
+/** True once library usage passes the start percent of a set cap. Upgrades pause while it is. */
+export function evictionShouldStart(storage: LibraryStorage): boolean {
+  return (
+    storage.capBytes !== null &&
+    storage.usedBytes * 100n > storage.capBytes * EVICTION_START_PERCENT
+  )
+}
+
 /**
  * Runs one pass: when library usage passes the start percent of the cap, evicts the coldest
  * unprotected files until usage is under the stop percent. With no cap it does nothing.
@@ -51,10 +62,7 @@ export async function evictColdFiles(
     failed: 0,
   }
   const cap = storage.capBytes
-  if (
-    cap === null ||
-    storage.usedBytes * 100n <= cap * EVICTION_START_PERCENT
-  ) {
+  if (cap === null || !evictionShouldStart(storage)) {
     return summary
   }
 

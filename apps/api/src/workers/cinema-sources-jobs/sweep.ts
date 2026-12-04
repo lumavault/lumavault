@@ -204,7 +204,8 @@ function originalLanguageOf(
     : tmdb.getSeriesOriginalLanguage(target.tmdbSeriesId)
 }
 
-function toStoredCandidate(
+/** The stored form of a ranked candidate, as a job keeps it. */
+export function toStoredCandidate(
   source: SourceRow,
   candidate: AddonCandidate,
 ): StoredCandidate {
