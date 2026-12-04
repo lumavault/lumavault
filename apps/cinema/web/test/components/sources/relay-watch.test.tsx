@@ -350,24 +350,39 @@ describe('Play now', () => {
   })
 
   it.each([
-    [ViewerStep.UNSPECIFIED, 'Preparing'],
-    [ViewerStep.FINDING_A_COPY, 'Finding a copy'],
-    [ViewerStep.WAITING_IN_LINE, 'Waiting in line'],
-    [ViewerStep.CONNECTING, 'Connecting'],
-    [ViewerStep.TRYING_ANOTHER_COPY, 'Trying another copy'],
-    [ViewerStep.GETTING_READY_TO_PLAY, 'Getting ready to play'],
-    [ViewerStep.FINISHING_UP, 'Finishing up'],
-  ])('shows step %i as %s with no progress bar', async (step, label) => {
-    renderPlayNow('/discover/watch/movie/693134', { state: 'preparing', step })
+    [ViewerStep.UNSPECIFIED, 'Preparing', 'finding'],
+    [ViewerStep.FINDING_A_COPY, 'Finding a copy', 'finding'],
+    [ViewerStep.WAITING_IN_LINE, 'Waiting in line', 'finding'],
+    [ViewerStep.CONNECTING, 'Connecting', 'connecting'],
+    [ViewerStep.TRYING_ANOTHER_COPY, 'Trying another copy', 'connecting'],
+    [ViewerStep.GETTING_READY_TO_PLAY, 'Getting ready to play', 'ready'],
+    [ViewerStep.FINISHING_UP, 'Finishing up', 'ready'],
+  ])(
+    'shows step %i as %s with overall progress and loading steps',
+    async (step, label, activeId) => {
+      renderPlayNow('/discover/watch/movie/693134', {
+        state: 'preparing',
+        step,
+      })
 
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(label),
-    )
-    expect(screen.queryByRole('progressbar')).toBeNull()
-    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
-  })
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(label),
+      )
+      expect(
+        screen.getByRole('progressbar', { name: 'Overall progress' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('progressbar', { name: 'Downloaded' }),
+      ).toBeNull()
+      const steps = screen.getByRole('list', { name: 'Loading steps' })
+      expect(
+        steps.querySelector(`[data-step-id="${activeId}"]`),
+      ).toHaveAttribute('data-step-state', 'current')
+      expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
+    },
+  )
 
-  it('shows the download percent and a progress bar, then the next copy', async () => {
+  it('shows Downloading with progress bars and no written percent, then the next copy', async () => {
     const { relay } = renderPlayNow('/discover/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.DOWNLOADING,
@@ -375,12 +390,15 @@ describe('Play now', () => {
     })
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Downloading 42%'),
+      expect(screen.getByRole('status')).toHaveTextContent(/^Downloading$/),
     )
-    expect(screen.getByRole('progressbar')).toHaveAttribute(
-      'aria-valuenow',
-      '42',
-    )
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloaded' }),
+    ).toHaveAttribute('aria-valuenow', '42')
+    expect(
+      screen.getByRole('progressbar', { name: 'Overall progress' }),
+    ).toHaveAttribute('aria-valuenow', '56')
+    expect(document.body.textContent).not.toMatch(/42%/)
 
     relay.answer = { state: 'preparing', step: ViewerStep.TRYING_ANOTHER_COPY }
     await waitForRefresh()
@@ -389,10 +407,10 @@ describe('Play now', () => {
         'Trying another copy',
       ),
     )
-    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.queryByRole('progressbar', { name: 'Downloaded' })).toBeNull()
   })
 
-  it('shows Downloading without a bar while the size is unknown', async () => {
+  it('shows Downloading without a download bar while the size is unknown', async () => {
     renderPlayNow('/discover/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.DOWNLOADING,
@@ -401,7 +419,10 @@ describe('Play now', () => {
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(/^Downloading$/),
     )
-    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.queryByRole('progressbar', { name: 'Downloaded' })).toBeNull()
+    expect(
+      screen.getByRole('progressbar', { name: 'Overall progress' }),
+    ).toBeInTheDocument()
   })
 
   it('shows the step while a title that started playing is held up', async () => {
@@ -412,8 +433,11 @@ describe('Play now', () => {
     })
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Downloading 7%'),
+      expect(screen.getByRole('status')).toHaveTextContent(/^Downloading$/),
     )
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloaded' }),
+    ).toHaveAttribute('aria-valuenow', '7')
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
   })
 
@@ -602,15 +626,15 @@ describe('Play now', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Preparing')
   })
 
-  it('keeps Play now on offer for a title already requested', async () => {
+  it('shows Play and Downloading to library for a title already requested', async () => {
     const { statuses, requests, history } = renderPlayNow('/discover?q=dune')
     statuses.set(`movie:${MOVIE.tmdbId}`, RequestStatus.PREPARING)
     await openTitle('Dune: Part Two')
 
     expect(
-      await screen.findByRole('button', { name: 'Preparing' }),
-    ).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Play now' }))
+      await screen.findByText('Downloading to library'),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
 
     await waitFor(() =>
       expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
@@ -647,8 +671,11 @@ describe('Wait for quality', () => {
     }
     await waitForRefresh()
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Downloading 42%'),
+      expect(screen.getByRole('status')).toHaveTextContent(/^Downloading$/),
     )
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloaded' }),
+    ).toHaveAttribute('aria-valuenow', '42')
     expect(screen.getByTestId('relay-mode')).toHaveTextContent(
       'Wait for quality',
     )
@@ -660,7 +687,7 @@ describe('Wait for quality', () => {
     expect(video).toHaveAttribute('src', RELAY_URL)
   })
 
-  it('offers only the running mode once a title is on its way, and updates its progress', async () => {
+  it('shows Play and Downloading to library with progress, joining the running mode', async () => {
     const { statuses, jobs, requests, history } =
       renderPlayNow('/discover?q=dune')
     const key = `movie:${MOVIE.tmdbId}`
@@ -672,13 +699,17 @@ describe('Wait for quality', () => {
     })
     await openTitle('Dune: Part Two')
 
-    const join = await screen.findByRole('button', {
-      name: 'Wait for quality',
-    })
+    const join = await screen.findByRole('button', { name: 'Play' })
     expect(screen.queryByRole('button', { name: 'Play now' })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Wait for quality' }),
+    ).toBeNull()
     expect(screen.getByTestId('request-progress')).toHaveTextContent(
-      'Wait for quality · Downloading 10%',
+      'Downloading to library',
     )
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloading to library' }),
+    ).toHaveAttribute('aria-valuenow', '40')
 
     jobs.set(key, {
       mode: RequestMode.WAIT_FOR_QUALITY,
@@ -687,7 +718,7 @@ describe('Wait for quality', () => {
     await act(() => vi.advanceTimersByTimeAsync(REQUEST_STATUS_REFRESH_MS))
     await waitFor(() =>
       expect(screen.getByTestId('request-progress')).toHaveTextContent(
-        'Wait for quality · Finishing up',
+        'Downloading to library · Finishing up',
       ),
     )
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
@@ -699,21 +730,19 @@ describe('Wait for quality', () => {
     expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
   })
 
-  it('hides Wait for quality while a Play now job runs', async () => {
+  it('shows Play and the active step while a Play now job runs', async () => {
     const { statuses, jobs } = renderPlayNow('/discover?q=dune')
     const key = `movie:${MOVIE.tmdbId}`
     statuses.set(key, RequestStatus.REQUESTED)
     jobs.set(key, { mode: RequestMode.ASAP, step: ViewerStep.CONNECTING })
     await openTitle('Dune: Part Two')
 
-    expect(
-      await screen.findByRole('button', { name: 'Play now' }),
-    ).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeEnabled()
     expect(
       screen.queryByRole('button', { name: 'Wait for quality' }),
     ).toBeNull()
     expect(screen.getByTestId('request-progress')).toHaveTextContent(
-      'Play now · Connecting',
+      'Downloading to library · Connecting',
     )
   })
 

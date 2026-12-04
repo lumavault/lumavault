@@ -3,7 +3,6 @@ import {
   RequestStatus,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
-import { cn } from '@lumavault/ui/lib/utils'
 import {
   RequestProgress,
   type JobProgress,
@@ -11,8 +10,6 @@ import {
 import type { RelayMode } from '#/components/sources/use-request-status'
 import {
   CheckIcon,
-  ClockIcon,
-  LoaderCircleIcon,
   PlayIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -118,26 +115,23 @@ export function RequestControl({
     case RequestStatus.PREPARING: {
       const preparing = status === RequestStatus.PREPARING
       return (
-        <span className="inline-flex flex-wrap items-center gap-3">
-          {/* A relay request joins the running download, so it stays on offer. */}
-          {watchButtons}
-          <Button
-            variant="secondary"
-            disabled
-            data-request-status={preparing ? 'preparing' : 'requested'}
-            className={cn(sizeClass, 'disabled:opacity-80')}
-          >
-            {preparing ? (
-              <LoaderCircleIcon
-                aria-hidden
-                className="size-4 animate-spin motion-reduce:animate-none"
-              />
-            ) : (
-              <ClockIcon aria-hidden className="size-4" />
-            )}
-            {preparing ? 'Preparing' : 'Requested'}
-          </Button>
-          {progress ? <RequestProgress progress={progress} /> : null}
+        <span
+          data-request-status={preparing ? 'preparing' : 'requested'}
+          className="inline-flex flex-wrap items-center gap-3"
+        >
+          {onWatch ? (
+            <Button
+              variant="default"
+              disabled={disabled}
+              aria-label={label ? `Play ${label}` : undefined}
+              onClick={() => onWatch(joinMode ?? RequestMode.ASAP)}
+              className={sizeClass}
+            >
+              <PlayIcon aria-hidden className="size-4 fill-current" />
+              Play
+            </Button>
+          ) : null}
+          <RequestProgress progress={progress} />
         </span>
       )
     }

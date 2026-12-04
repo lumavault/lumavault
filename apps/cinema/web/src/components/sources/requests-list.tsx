@@ -42,7 +42,7 @@ function StepText({ request }: { request: MyRequest }) {
       {step === ViewerStep.READY ? (
         <CheckIcon aria-hidden className="size-4 text-primary" />
       ) : null}
-      {stepLabel(step, request.percent)}
+      {stepLabel(step)}
     </span>
   )
 }

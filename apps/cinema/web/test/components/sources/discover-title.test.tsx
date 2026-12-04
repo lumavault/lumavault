@@ -171,8 +171,12 @@ describe('When ready on the Discovery title page', () => {
     fireEvent.click(request)
 
     expect(
-      await screen.findByRole('button', { name: 'Requested' }),
-    ).toBeDisabled()
+      await screen.findByText('Downloading to library'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloading to library' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
     expect(requests[0]?.target?.target).toEqual({
       case: 'tmdbMovieId',
       value: MOVIE.tmdbId,
@@ -181,9 +185,11 @@ describe('When ready on the Discovery title page', () => {
 
     statuses.set(`movie:${MOVIE.tmdbId}`, RequestStatus.PREPARING)
     await refresh()
-    expect(
-      await screen.findByRole('button', { name: 'Preparing' }),
-    ).toBeDisabled()
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-request-status="preparing"]'),
+      ).toBeInTheDocument(),
+    )
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
 
     statuses.set(`movie:${MOVIE.tmdbId}`, RequestStatus.READY)
@@ -210,7 +216,7 @@ describe('When ready on the Discovery title page', () => {
     cinema.full = false
     fireEvent.click(screen.getByRole('button', { name: 'When ready' }))
     expect(
-      await screen.findByRole('button', { name: 'Requested' }),
+      await screen.findByText('Downloading to library'),
     ).toBeInTheDocument()
     expect(requests).toHaveLength(2)
   })
@@ -224,7 +230,7 @@ describe('When ready on the Discovery title page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Request again' }))
 
     expect(
-      await screen.findByRole('button', { name: 'Requested' }),
+      await screen.findByText('Downloading to library'),
     ).toBeInTheDocument()
     expect(requests).toHaveLength(1)
   })
@@ -264,9 +270,9 @@ describe('When ready on the Discovery title page', () => {
       }),
     })
     await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: 'Requested' })).toHaveLength(
-        4,
-      ),
+      expect(
+        document.querySelectorAll('[data-request-status="requested"]'),
+      ).toHaveLength(4),
     )
     expect(screen.getByTestId('season-ready-count')).toHaveTextContent(
       '0 of 4 Ready',
@@ -282,7 +288,7 @@ describe('When ready on the Discovery title page', () => {
 
     expect(await screen.findByText('Ready')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Preparing' }),
+      document.querySelector('[data-request-status="preparing"]'),
     ).toBeInTheDocument()
     expect(screen.getByTestId('season-ready-count')).toHaveTextContent(
       '1 of 4 Ready',
@@ -314,7 +320,9 @@ describe('When ready on the Discovery title page', () => {
     expect(await screen.findByText('Ready')).toBeInTheDocument()
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Request episode 2 when ready' }),
+      await screen.findByRole('button', {
+        name: 'Request episode 2 when ready',
+      }),
     )
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
@@ -355,12 +363,14 @@ describe('When ready on the Discovery title page', () => {
       .getAllByRole('listitem')
       .slice(2)
     expect(
-      await within(third!).findByRole('button', { name: 'Requested' }),
-    ).toBeDisabled()
+      await within(third!).findByText('Downloading to library'),
+    ).toBeInTheDocument()
     // The server queued episode 4 too, but the page shows nothing for it.
     expect(queued).toContain('episode:1:4')
     await refresh()
-    expect(screen.getAllByRole('button', { name: 'Requested' })).toHaveLength(1)
+    expect(
+      document.querySelectorAll('[data-request-status="requested"]'),
+    ).toHaveLength(1)
     expect(
       within(fourth!).getByRole('button', {
         name: 'Request episode 4 when ready',

@@ -1,6 +1,10 @@
 import * as React from 'react'
 import type { Series } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  RequestStatus,
+  ViewerStep,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -9,6 +13,11 @@ import {
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
 import { EpisodeList } from '#/components/series/episode-list'
+import { stepLabel } from '#/components/sources/my-requests'
+import {
+  episodeTarget,
+  useRequestStatuses,
+} from '#/components/sources/use-request-status'
 import { NotAvailableLabel } from '#/components/title/not-available'
 import { PlayButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
@@ -34,6 +43,26 @@ export function SeriesDetails({ series }: { series: Series }) {
   const nextCode = next
     ? episodeCode(next.episode.seasonNumber, next.episode.episodeNumber)
     : ''
+  const nextTarget =
+    next && !next.episode.available
+      ? episodeTarget(
+          series.tmdbId,
+          next.episode.seasonNumber,
+          next.episode.episodeNumber,
+        )
+      : undefined
+  const nextStatuses = useRequestStatuses(nextTarget ? [nextTarget] : [])
+  const nextStatus = nextTarget ? nextStatuses.statusOf(nextTarget) : undefined
+  const nextProgress = nextTarget
+    ? nextStatuses.progressOf(nextTarget)
+    : undefined
+  const nextActive =
+    nextStatus === RequestStatus.REQUESTED ||
+    nextStatus === RequestStatus.PREPARING
+  const nextStepText =
+    nextProgress && nextProgress.step !== ViewerStep.UNSPECIFIED
+      ? stepLabel(nextProgress.step)
+      : 'Preparing'
 
   return (
     <>
@@ -54,6 +83,13 @@ export function SeriesDetails({ series }: { series: Series }) {
               >
                 {next.resume ? 'Resume' : 'Play'} {nextCode}
               </PlayButton>
+            ) : nextActive ? (
+              <span
+                data-testid="next-episode-status"
+                className="text-base font-medium text-muted-foreground"
+              >
+                {`${nextCode} · ${nextStepText}`}
+              </span>
             ) : (
               // Its episode row below holds the Request button.
               <NotAvailableLabel className="text-base">
