@@ -16,6 +16,7 @@ import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
 import { createConnectQueryKey, useQueryClient } from '@lumavault/ui/rpc'
 import { CancelDownloadDialog } from '#/components/admin/cinema/sources/cancel-download-dialog'
+import { DownloadJobSheet } from '#/components/admin/cinema/sources/download-job-sheet'
 import {
   createDownloadJobsColumns,
   DOWNLOAD_STATUS_OPTIONS,
@@ -43,10 +44,16 @@ export function DownloadsCard({
 }: DownloadsCardProps) {
   const queryClient = useQueryClient()
   const [cancelJob, setCancelJob] = React.useState<DownloadJob | null>(null)
+  const [openJob, setOpenJob] = React.useState<DownloadJob | null>(null)
   const columns = React.useMemo(
-    () => createDownloadJobsColumns({ onCancel: setCancelJob }),
+    () =>
+      createDownloadJobsColumns({ onOpen: setOpenJob, onCancel: setCancelJob }),
     [],
   )
+  // Follows the list's refreshes so the open job's step and progress stay current.
+  const shownJob = openJob
+    ? (jobs.find((job) => job.id === openJob.id) ?? openJob)
+    : null
 
   function refreshJobs() {
     void queryClient.invalidateQueries({
@@ -97,6 +104,7 @@ export function DownloadsCard({
           />
         )}
       </CardContent>
+      <DownloadJobSheet job={shownJob} onClose={() => setOpenJob(null)} />
       <CancelDownloadDialog
         job={cancelJob}
         onCancelled={refreshJobs}

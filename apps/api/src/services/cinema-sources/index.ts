@@ -1,4 +1,4 @@
-export { candidateContextFor } from './candidate-context.js'
+export { candidateContextFor, rankingRulesFor } from './candidate-context.js'
 export { RESOLUTION_HEIGHTS, SOURCE_CHECK_TIMEOUT_MS } from './constants.js'
 export {
   fetchSourceStreams,

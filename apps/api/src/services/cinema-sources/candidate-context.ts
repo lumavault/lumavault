@@ -1,8 +1,28 @@
 // Builds what ranking needs to know about a requested title. Shared by the candidate worker
-// and, later, ListCandidates.
-import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
+// and ListCandidates.
+import type {
+  DownloadTarget,
+  RequestModeValue,
+} from '#/data/cinema/download-job/types.js'
+import type { QualitySettingsRow } from '#/data/cinema/quality-settings/types.js'
 import type { CandidateContext } from '#/lib/addons/index.js'
 import type { TmdbClient } from '#/lib/tmdb/index.js'
+
+import { presetForMode } from './quality-settings.js'
+
+type RankingRules = Pick<CandidateContext, 'preset' | 'relayFirst'>
+
+/** The ranking rules a job in the given mode is ranked by under the current settings. */
+export function rankingRulesFor(
+  mode: RequestModeValue,
+  settings: QualitySettingsRow,
+): RankingRules {
+  return {
+    preset: presetForMode(mode, settings),
+    // Wait for quality watches from the relay, so it prefers candidates the relay can serve.
+    relayFirst: mode === 'wait_for_quality',
+  }
+}
 
 /**
  * The ranking inputs for one title under a preset. Only Play now needs the release year
@@ -11,7 +31,7 @@ import type { TmdbClient } from '#/lib/tmdb/index.js'
 export async function candidateContextFor(
   tmdb: TmdbClient,
   target: DownloadTarget,
-  ranking: Pick<CandidateContext, 'preset' | 'relayFirst'>,
+  ranking: RankingRules,
 ): Promise<CandidateContext> {
   const [originalLanguage, details] = await Promise.all([
     originalLanguageOf(tmdb, target),

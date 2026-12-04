@@ -1,6 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { getDownloadJobById } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getDownloadJobPage } from '#/data/cinema/download-job/get-download-job-page.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
@@ -9,7 +10,7 @@ import { paged } from '#/lib/paging.js'
 import { parseInput, requiredUuidSchema, uuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 
-import { downloadJobToWire } from './convert.js'
+import { downloadJobEventToWire, downloadJobToWire } from './convert.js'
 
 const jobIdSchema = requiredUuidSchema('job_id')
 
@@ -67,6 +68,22 @@ export const module: ApiModule = {
           )
         }
         return { job: downloadJobToWire(job) }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.getDownloadJobEvents,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const jobId = parseInput(jobIdSchema, req.jobId)
+        const [job, events] = await Promise.all([
+          getDownloadJobById(ctx.db, jobId),
+          getDownloadJobEvents(ctx.db, jobId),
+        ])
+        if (!job) {
+          throw new ConnectError('no such download job', Code.NotFound)
+        }
+        return { events: events.map(downloadJobEventToWire) }
       },
     )
   },

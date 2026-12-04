@@ -8,7 +8,9 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import {
+  CandidateOutcome,
   CinemaSourcesService,
+  RequestMode,
   SourceTransport,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
@@ -211,6 +213,9 @@ beforeAll(async () => {
     async getMovie(id: number) {
       return id === MOVIE_TMDB_ID ? movieDetails('The Matrix') : null
     },
+    async getMovieOriginalLanguage() {
+      return null
+    },
     async getSeries(id: number) {
       return id === SERIES_TMDB_ID ? seriesDetails('Breaking Bad') : null
     },
@@ -401,6 +406,24 @@ describe('ListCandidates', () => {
       sizeBytes: 2_000_000_000n,
     })
     expect(candidates[0]?.candidate?.seeders).toBeUndefined()
+    expect(candidates[0]?.verdict).toMatchObject({
+      outcome: CandidateOutcome.KEPT,
+      rank: 0,
+    })
+  })
+
+  it('judges the offers by the rules of the mode asked for', async () => {
+    await addSource('good')
+    // Play now streams torrents only, so the one direct link is kept by the fallback.
+    const { candidates } = await sourcesClient(
+      superAdmin.headers,
+    ).listCandidates({
+      target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
+      mode: RequestMode.ASAP,
+    })
+    expect(candidates.map((c) => c.verdict)).toMatchObject([
+      { outcome: CandidateOutcome.KEPT_BY_FALLBACK, rank: 0 },
+    ])
   })
 
   it('is refused for a viewer', async () => {
