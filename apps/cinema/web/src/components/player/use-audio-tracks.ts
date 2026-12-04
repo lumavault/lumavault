@@ -9,6 +9,7 @@ import {
   FOREIGN_AUDIO_SUBTITLE_LANGUAGE,
   MAX_TITLE_AUDIO_CHOICES,
 } from './constants'
+import { baseLanguage, formatAudioTrackLabels } from './track-labels'
 
 export interface SelectableAudioTrack {
   index: number
@@ -34,80 +35,6 @@ interface MediaWithAudioTracks extends HTMLVideoElement {
   audioTracks?: NativeAudioTrackList
 }
 
-const displayNames =
-  typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
-    ? new Intl.DisplayNames(['en'], { type: 'language' })
-    : null
-
-export function baseLanguageTag(tag: string | undefined): string {
-  if (!tag) {
-    return ''
-  }
-  return tag.trim().toLowerCase().split(/[-_]/)[0] ?? ''
-}
-
-function languageName(code: string): string {
-  const trimmed = code.trim()
-  if (!trimmed) {
-    return ''
-  }
-  if (displayNames) {
-    try {
-      const name = displayNames.of(trimmed)
-      if (name && name.toLowerCase() !== trimmed.toLowerCase()) {
-        return name
-      }
-    } catch {
-      // Ignore invalid BCP-47 tags and fall back to the raw tag.
-    }
-  }
-  return trimmed
-}
-
-function formatChannels(channels: number | undefined): string {
-  if (!channels || channels <= 0) {
-    return ''
-  }
-  if (channels === 1) {
-    return 'Mono'
-  }
-  if (channels === 2) {
-    return 'Stereo'
-  }
-  if (channels === 6) {
-    return '5.1'
-  }
-  if (channels === 8) {
-    return '7.1'
-  }
-  return `${channels}ch`
-}
-
-export function formatAudioTrackLabel(
-  track: {
-    label?: string
-    language?: string
-    codec?: string
-    channels?: number
-  },
-  index: number,
-): string {
-  const rawLabel = track.label?.trim() ?? ''
-  const rawLang = track.language?.trim() ?? ''
-  const langLabel = languageName(rawLang)
-  // Treat a label that just repeats the raw language code (such as HLS NAME="tr") as unset
-  // so the display name ("Turkish") is shown instead.
-  const distinctLabel =
-    rawLabel && rawLabel.toLowerCase() !== rawLang.toLowerCase() ? rawLabel : ''
-  const base = distinctLabel || langLabel || `Audio ${index + 1}`
-  const channelHint = formatChannels(track.channels)
-  const codecHint = track.codec?.trim() ? track.codec.trim().toUpperCase() : ''
-  const parts = [channelHint, codecHint].filter(
-    (part) => part && !base.toLowerCase().includes(part.toLowerCase()),
-  )
-  return parts.length > 0 ? `${base} (${parts.join(' ')})` : base
-}
-
 function readTitleAudioLanguages(): Record<string, string> {
   try {
     const raw = window.localStorage.getItem(AUDIO_LANGUAGE_STORAGE_KEY)
@@ -126,14 +53,14 @@ export function readTitleAudioLanguage(titleKey: string): string {
     return ''
   }
   const value = readTitleAudioLanguages()[titleKey]
-  return typeof value === 'string' ? baseLanguageTag(value) : ''
+  return typeof value === 'string' ? baseLanguage(value) : ''
 }
 
 export function writeTitleAudioLanguage(
   titleKey: string,
   language: string,
 ): void {
-  const base = baseLanguageTag(language)
+  const base = baseLanguage(language)
   if (!titleKey || !base) {
     return
   }
@@ -166,14 +93,14 @@ export function pickPreferredTrackIndex(
   }
   for (const language of [
     titleChoice,
-    baseLanguageTag(originalLanguage),
+    baseLanguage(originalLanguage),
     DEFAULT_AUDIO_FALLBACK_LANGUAGE,
   ]) {
     if (!language) {
       continue
     }
     const matched = tracks.find(
-      (track) => baseLanguageTag(track.language) === language,
+      (track) => baseLanguage(track.language) === language,
     )
     if (matched) {
       return matched.index
@@ -199,10 +126,10 @@ function matchProtoTrack(
   if (byStream) {
     return byStream
   }
-  const hlsLang = baseLanguageTag(hlsTrack.lang)
+  const hlsLang = baseLanguage(hlsTrack.lang)
   return protoTracks.find(
     (t) =>
-      (hlsLang && baseLanguageTag(t.language) === hlsLang) ||
+      (hlsLang && baseLanguage(t.language) === hlsLang) ||
       (hlsTrack.name && t.label === hlsTrack.name),
   )
 }
@@ -211,41 +138,40 @@ function mapHlsTracks(
   hlsTracks: MediaPlaylist[],
   protoTracks: AudioTrack[],
 ): SelectableAudioTrack[] {
-  return hlsTracks.map((track, index) => {
+  const prepared = hlsTracks.map((track, index) => {
     const meta = matchProtoTrack(track, index, hlsTracks.length, protoTracks)
     const language = track.lang || meta?.language || ''
     const channels =
       meta?.channels || (track.channels ? Number(track.channels) : 0)
-    const codec = meta?.codec || track.audioCodec || ''
-    const rawName = track.name?.trim() ?? ''
-    const metaLabel = meta?.label?.trim() ?? ''
-    const label =
-      metaLabel ||
-      (rawName && rawName.toLowerCase() !== language.toLowerCase()
-        ? rawName
-        : '')
+    const label = meta?.label?.trim() || track.name?.trim() || ''
     return {
       index,
       language,
-      label: formatAudioTrackLabel(
-        {
-          label,
-          language,
-          codec,
-          channels,
-        },
-        index,
-      ),
+      label,
+      channels,
       isDefault: Boolean(track.default || meta?.isDefault),
     }
   })
+  const labels = formatAudioTrackLabels(prepared)
+  return prepared.map((track, i) => ({
+    index: track.index,
+    language: track.language,
+    label: labels[i]!,
+    isDefault: track.isDefault,
+  }))
 }
 
 function mapNativeTracks(
   audioTracks: NativeAudioTrackList,
   protoTracks: AudioTrack[],
 ): SelectableAudioTrack[] {
-  const mapped: SelectableAudioTrack[] = []
+  const prepared: Array<{
+    index: number
+    language: string
+    label: string
+    channels: number | undefined
+    isDefault: boolean
+  }> = []
   for (let i = 0; i < audioTracks.length; i += 1) {
     const track = audioTracks[i]
     if (!track) {
@@ -254,22 +180,21 @@ function mapNativeTracks(
     const meta =
       protoTracks.length === audioTracks.length ? protoTracks[i] : undefined
     const language = track.language || meta?.language || ''
-    mapped.push({
+    prepared.push({
       index: i,
       language,
-      label: formatAudioTrackLabel(
-        {
-          label: track.label || meta?.label || '',
-          language,
-          codec: meta?.codec,
-          channels: meta?.channels,
-        },
-        i,
-      ),
+      label: track.label || meta?.label || '',
+      channels: meta?.channels,
       isDefault: Boolean(meta?.isDefault ?? track.enabled),
     })
   }
-  return mapped
+  const labels = formatAudioTrackLabels(prepared)
+  return prepared.map((track, i) => ({
+    index: track.index,
+    language: track.language,
+    label: labels[i]!,
+    isDefault: track.isDefault,
+  }))
 }
 
 export interface UseAudioTracksOptions {
@@ -456,6 +381,6 @@ export function fileAudioLanguage(
 
 // Audio in a known language other than the one foreign-audio subtitles are shown in.
 export function isForeignAudio(language: string): boolean {
-  const base = baseLanguageTag(language)
+  const base = baseLanguage(language)
   return base !== '' && base !== FOREIGN_AUDIO_SUBTITLE_LANGUAGE
 }

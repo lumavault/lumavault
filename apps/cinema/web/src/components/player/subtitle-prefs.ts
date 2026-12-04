@@ -4,6 +4,7 @@ import {
   FOREIGN_AUDIO_SUBTITLE_LANGUAGE,
   SUBTITLE_PREF_STORAGE_KEY,
 } from './constants'
+import { baseLanguage, canonicalLanguage } from './track-labels'
 
 export interface SubtitlePreference {
   // Whether subtitles show while the audio is English or of unknown language.
@@ -57,123 +58,6 @@ export function withEnabled(
     : { ...pref, language, enabled }
 }
 
-const languageNames = (() => {
-  try {
-    return new Intl.DisplayNames(['en'], {
-      type: 'language',
-      fallback: 'none',
-    })
-  } catch {
-    return null
-  }
-})()
-
-export function baseLanguage(code: string): string {
-  const trimmed = code.trim().toLowerCase()
-  if (!trimmed) {
-    return ''
-  }
-  return trimmed.split('-')[0] ?? ''
-}
-
-function formatLanguageName(code: string): string {
-  const trimmed = code.trim()
-  if (!trimmed) {
-    return ''
-  }
-  try {
-    const formatted = languageNames?.of(trimmed)
-    if (formatted) {
-      return formatted
-    }
-  } catch {
-    // Fall back to the raw tag if Intl rejects it.
-  }
-  return trimmed
-}
-
-function includesLanguageName(
-  label: string,
-  code: string,
-  languageName: string,
-): boolean {
-  const lower = label.toLowerCase()
-  if (lower.includes(languageName.toLowerCase())) {
-    return true
-  }
-  const base = baseLanguage(code)
-  if (base && base !== code.trim().toLowerCase()) {
-    const baseName = formatLanguageName(base)
-    if (baseName && lower.includes(baseName.toLowerCase())) {
-      return true
-    }
-  }
-  return false
-}
-
-// Formats a readable track label, normalizing SDH to CC and prepending the language name to qualifier-only labels.
-export function subtitleTrackLabel(
-  track: Pick<SubtitleTrack, 'label' | 'language' | 'isForced'>,
-): string {
-  const langName = formatLanguageName(track.language)
-  const rawLabel = track.label.trim().replace(/\bsdh\b/gi, 'CC')
-
-  let base: string
-  if (!rawLabel) {
-    base = langName || 'Unknown'
-  } else if (
-    !langName ||
-    includesLanguageName(rawLabel, track.language, langName)
-  ) {
-    base = rawLabel
-  } else if (/^forced$/i.test(rawLabel)) {
-    base = `${langName} (Forced)`
-  } else if (/\s*\(forced\)\s*$/i.test(rawLabel)) {
-    const qualifier = rawLabel.replace(/\s*\(forced\)\s*$/i, '').trim()
-    base = qualifier
-      ? `${langName} (${qualifier}, Forced)`
-      : `${langName} (Forced)`
-  } else if (track.isForced && !/\bforced\b/i.test(rawLabel)) {
-    base = `${langName} (${rawLabel}, Forced)`
-  } else {
-    base = `${langName} (${rawLabel})`
-  }
-
-  if (track.isForced && !/\bforced\b/i.test(base)) {
-    return `${base} (Forced)`
-  }
-  return base
-}
-
-// Builds display labels for a video's tracks, numbering duplicates when two tracks share the same label.
-export function subtitleTrackLabels(
-  tracks: readonly Pick<
-    SubtitleTrack,
-    'id' | 'label' | 'language' | 'isForced'
-  >[],
-): Map<string, string> {
-  const entries = tracks.map((track) => ({
-    id: track.id,
-    label: subtitleTrackLabel(track),
-  }))
-  const counts = new Map<string, number>()
-  for (const entry of entries) {
-    counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1)
-  }
-  const seen = new Map<string, number>()
-  const labels = new Map<string, string>()
-  for (const entry of entries) {
-    if ((counts.get(entry.label) ?? 0) > 1) {
-      const index = (seen.get(entry.label) ?? 0) + 1
-      seen.set(entry.label, index)
-      labels.set(entry.id, `${entry.label} (${index})`)
-    } else {
-      labels.set(entry.id, entry.label)
-    }
-  }
-  return labels
-}
-
 export function loadSubtitlePreference(): SubtitlePreference {
   try {
     const raw = window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)
@@ -214,12 +98,19 @@ function findMatchingTrack(
   tracks: readonly SubtitleTrack[],
   language: string | null | undefined,
 ): SubtitleTrack | undefined {
-  const target = language?.trim().toLowerCase()
+  const target = (
+    canonicalLanguage(language) ||
+    language?.trim() ||
+    ''
+  ).toLowerCase()
   if (!target) {
     return undefined
   }
   const exact = tracks.filter(
-    (track) => track.language.toLowerCase() === target,
+    (track) =>
+      (
+        canonicalLanguage(track.language) || track.language.trim()
+      ).toLowerCase() === target,
   )
   if (exact.length > 0) {
     return exact.find((track) => track.isDefault) ?? exact[0]

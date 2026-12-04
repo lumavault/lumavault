@@ -1,7 +1,7 @@
 import * as React from 'react'
 import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 
-import { subtitleTrackLabel, subtitleTrackLabels } from './subtitle-prefs'
+import { subtitleTrackLabel, subtitleTrackLabels } from './track-labels'
 
 export interface NativeSubtitleTrack {
   id: string

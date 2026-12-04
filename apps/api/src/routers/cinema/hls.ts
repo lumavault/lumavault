@@ -21,6 +21,7 @@ import {
 } from './constants.js'
 import { createMediaUrlSigner, type SignedMediaUrl } from './convert.js'
 import { parseFmp4Layout, type Fmp4Layout } from './hls-bmff.js'
+import { canonicalHlsLanguage, formatHlsAudioTrackNames } from './hls-labels.js'
 
 export type HlsUrlSigner = (mediaFileId: string) => SignedMediaUrl
 
@@ -88,17 +89,11 @@ function renderMasterPlaylist(
 ): string {
   const lines = ['#EXTM3U', '#EXT-X-VERSION:7']
   // HLS requires unique NAME values and at most one DEFAULT=YES within a group.
-  const usedNames = new Set<string>()
+  const names = formatHlsAudioTrackNames(tracks)
   let defaultEmitted = false
-  for (const track of tracks) {
-    let name = escapeHlsAttr(
-      track.label || track.language || `Track ${track.streamIndex + 1}`,
-    )
-    if (usedNames.has(name)) {
-      name = `${name} (${track.streamIndex + 1})`
-    }
-    usedNames.add(name)
-    const language = escapeHlsAttr(track.language || 'und')
+  tracks.forEach((track, index) => {
+    const name = escapeHlsAttr(names[index]!)
+    const language = escapeHlsAttr(canonicalHlsLanguage(track.language))
     const isDefault = track.isDefault && !defaultEmitted ? 'YES' : 'NO'
     if (track.isDefault) {
       defaultEmitted = true
@@ -112,7 +107,7 @@ function renderMasterPlaylist(
     lines.push(
       `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="${name}",LANGUAGE="${language}",DEFAULT=${isDefault},AUTOSELECT=YES,URI="${uri}"`,
     )
-  }
+  })
 
   const videoUri = signHlsPath(
     apiUrl,

@@ -106,8 +106,8 @@ func TestMasterPlaylistListsTextSubtitleTracks(t *testing.T) {
 	}
 	master := rec.Body.String()
 	for _, want := range []string{
-		`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Full",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI="subs-0.m3u8?token=` + tok + `"`,
-		`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Japanese",LANGUAGE="ja",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES,URI="subs-1.m3u8?token=` + tok + `"`,
+		`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI="subs-0.m3u8?token=` + tok + `"`,
+		`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Japanese (Forced)",LANGUAGE="ja",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES,URI="subs-1.m3u8?token=` + tok + `"`,
 		`SUBTITLES="subs"`,
 		"\nvideo.m3u8?token=" + tok + "\n",
 	} {
@@ -306,11 +306,20 @@ func TestParseSubtitleName(t *testing.T) {
 func TestTrackNamesAreUniqueAndSafe(t *testing.T) {
 	got := trackNames([]subtitleStream{
 		{language: "en", label: "Signs \"&\" Songs"},
+		{language: "en", label: "English [SDH]"},
+		{language: "es-419", label: "Español (Latinoamérica)", forced: true},
 		{language: "pt-BR"},
 		{language: "pt-BR"},
 		{},
 	})
-	want := []string{"Signs '&' Songs", "Brazilian Portuguese", "Brazilian Portuguese 2", "Subtitles"}
+	want := []string{
+		"English (Signs & Songs)",
+		"English (CC)",
+		"Spanish (Latin America, Forced)",
+		"Portuguese (Brazil) (1)",
+		"Portuguese (Brazil) (2)",
+		"Unknown",
+	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("trackNames = %q, want %q", got, want)
 	}
