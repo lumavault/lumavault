@@ -6,7 +6,18 @@ import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, exists, gt, isNotNull, ne, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  ne,
+  sql,
+} from 'drizzle-orm'
 
 import { isActiveJob, whenReadyLast } from './get-download-job.js'
 import type { RelayModeValue } from './modes.js'
@@ -207,4 +218,78 @@ export async function lowerQueuedDownloadJob(
         : {}),
     })
     .where(and(eq(t.id, jobId), eq(t.status, 'queued')))
+}
+
+export interface ClearQueuedSiblingCandidatesInput {
+  tmdbSeriesId: number
+  // Null clears across every season of the series, for multi-season packs.
+  seasonNumber: number | null
+  failedInfoHashes: string[]
+  excludeJobId: string
+}
+
+/**
+ * Clears ranked candidates on queued sibling episode jobs whose remaining untried candidates
+ * reference any of the failed info hashes, so the next candidate sweep re-ranks them against the
+ * updated release history. Jobs already downloading or finished are left untouched.
+ */
+export async function clearQueuedSiblingCandidates(
+  db: DbOrTx,
+  input: ClearQueuedSiblingCandidatesInput,
+): Promise<string[]> {
+  const hashes = new Set(
+    input.failedInfoHashes.map((h) => h.trim().toLowerCase()).filter(Boolean),
+  )
+  if (hashes.size === 0) {
+    return []
+  }
+  const t = cinemaDownloadJobs
+  const siblings = await db
+    .select({
+      id: t.id,
+      candidates: t.candidates,
+      attempts: t.attempts,
+    })
+    .from(t)
+    .where(
+      and(
+        eq(t.status, 'queued'),
+        ne(t.id, input.excludeJobId),
+        eq(t.tmdbSeriesId, input.tmdbSeriesId),
+        input.seasonNumber === null
+          ? undefined
+          : eq(t.seasonNumber, input.seasonNumber),
+        isNotNull(t.candidates),
+      ),
+    )
+
+  const idsToClear = siblings
+    .filter((row) =>
+      (row.candidates ?? [])
+        .slice(row.attempts)
+        .some(
+          (candidate) =>
+            candidate.transport === 'bittorrent' &&
+            typeof candidate.infoHash === 'string' &&
+            hashes.has(candidate.infoHash.toLowerCase()),
+        ),
+    )
+    .map((row) => row.id)
+
+  if (idsToClear.length === 0) {
+    return []
+  }
+
+  const cleared = await db
+    .update(t)
+    .set({
+      candidates: null,
+      attempts: 0,
+      error: null,
+      raceWinner: null,
+    })
+    .where(and(inArray(t.id, idsToClear), eq(t.status, 'queued')))
+    .returning({ id: t.id })
+
+  return cleared.map((row) => row.id)
 }

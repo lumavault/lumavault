@@ -6,6 +6,7 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import {
   claimNextDownloadJob,
+  clearQueuedSiblingCandidates,
   raiseDownloadJobPriority,
   raiseDownloadJobToRelayMode,
   releaseLeasedDownloadJob,
@@ -344,5 +345,147 @@ describe('updateLeasedDownloadJob', () => {
         { status: 'ready' },
       ),
     ).toBeNull()
+  })
+})
+
+describe('clearQueuedSiblingCandidates', () => {
+  const SERIES_ID = 1396
+  const OTHER_SERIES_ID = 1399
+
+  function torrent(hexChar: string): StoredCandidate {
+    return {
+      sourceId: randomUUID(),
+      sourceName: 'Torrentio',
+      streamTitle: `Pack ${hexChar}`,
+      transport: 'bittorrent',
+      infoHash: hexChar.repeat(40),
+    }
+  }
+
+  async function queueEpisode(options: {
+    tmdbSeriesId?: number
+    seasonNumber: number
+    episodeNumber: number
+    candidates: StoredCandidate[] | null
+    attempts?: number
+    status?: 'queued' | 'downloading' | 'ready'
+  }): Promise<DownloadJobRow> {
+    const [row] = await database.db
+      .insert(cinemaDownloadJobs)
+      .values({
+        tmdbSeriesId: options.tmdbSeriesId ?? SERIES_ID,
+        seasonNumber: options.seasonNumber,
+        episodeNumber: options.episodeNumber,
+        displayTitle: 'Breaking Bad',
+        priority: 'medium',
+        mode: 'when_ready',
+        status: options.status ?? 'queued',
+        candidates: options.candidates,
+        attempts: options.attempts ?? 0,
+      })
+      .returning()
+    return row!
+  }
+
+  async function byId(id: string): Promise<DownloadJobRow> {
+    const [row] = await database.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.id, id))
+    return row!
+  }
+
+  it('clears queued same-season siblings referencing the failed info hash and skips non-matching or downloading jobs', async () => {
+    const badHash = 'a'.repeat(40)
+    const ep1 = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 1,
+      candidates: [torrent('a'), torrent('b')],
+    })
+    const ep2 = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 2,
+      candidates: [torrent('A'), torrent('b')],
+    })
+    const ep3 = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 3,
+      candidates: [torrent('c')],
+    })
+    const ep4Downloading = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 4,
+      candidates: [torrent('a')],
+      status: 'downloading',
+    })
+    const ep5AlreadyPast = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 5,
+      candidates: [torrent('a'), torrent('c')],
+      attempts: 1,
+    })
+    const season2 = await queueEpisode({
+      seasonNumber: 2,
+      episodeNumber: 1,
+      candidates: [torrent('a')],
+    })
+    const otherSeries = await queueEpisode({
+      tmdbSeriesId: OTHER_SERIES_ID,
+      seasonNumber: 1,
+      episodeNumber: 1,
+      candidates: [torrent('a')],
+    })
+
+    const cleared = await clearQueuedSiblingCandidates(database.db, {
+      tmdbSeriesId: SERIES_ID,
+      seasonNumber: 1,
+      failedInfoHashes: [badHash],
+      excludeJobId: ep1.id,
+    })
+
+    expect(cleared).toEqual([ep2.id])
+    expect((await byId(ep2.id)).candidates).toBeNull()
+    expect((await byId(ep1.id)).candidates).not.toBeNull()
+    expect((await byId(ep3.id)).candidates).not.toBeNull()
+    expect((await byId(ep4Downloading.id)).candidates).not.toBeNull()
+    expect((await byId(ep5AlreadyPast.id)).candidates).not.toBeNull()
+    expect((await byId(season2.id)).candidates).not.toBeNull()
+    expect((await byId(otherSeries.id)).candidates).not.toBeNull()
+  })
+
+  it('clears matching queued episodes across all seasons when seasonNumber is null', async () => {
+    const ep1 = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 1,
+      candidates: [torrent('e')],
+    })
+    const ep2 = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 2,
+      candidates: [torrent('e')],
+    })
+    const s2Ep1 = await queueEpisode({
+      seasonNumber: 2,
+      episodeNumber: 1,
+      candidates: [torrent('e')],
+    })
+    const otherSeries = await queueEpisode({
+      tmdbSeriesId: OTHER_SERIES_ID,
+      seasonNumber: 2,
+      episodeNumber: 1,
+      candidates: [torrent('e')],
+    })
+
+    const cleared = await clearQueuedSiblingCandidates(database.db, {
+      tmdbSeriesId: SERIES_ID,
+      seasonNumber: null,
+      failedInfoHashes: ['e'.repeat(40)],
+      excludeJobId: ep1.id,
+    })
+
+    expect(cleared.sort()).toEqual([ep2.id, s2Ep1.id].sort())
+    expect((await byId(ep2.id)).candidates).toBeNull()
+    expect((await byId(s2Ep1.id)).candidates).toBeNull()
+    expect((await byId(otherSeries.id)).candidates).not.toBeNull()
   })
 })
