@@ -161,14 +161,15 @@ function toCandidate(
   const hintedSize = stream.behaviorHints?.videoSize
   const hasHintedSize = typeof hintedSize === 'number' && hintedSize > 0
   const sizeBytes = hasHintedSize ? Math.round(hintedSize) : parseSize(text)
+  // Torrentio sizes the named file even inside a pack, so only a pack stream with no file
+  // index is sized as the whole torrent.
+  const namesFile = source.kind === 'torrent' && source.fileIndex !== null
   const sizeScope: AddonSizeScope | null =
     sizeBytes === null
       ? null
-      : hasHintedSize
+      : hasHintedSize || namesFile || !isPack
         ? 'file'
-        : isPack
-          ? 'pack'
-          : 'file'
+        : 'pack'
   // The filename names the exact file, so it beats a collection name for non-pack releases.
   // Season and series packs often omit the series name in the file basename, so check the body too.
   const titleLines =
@@ -178,18 +179,23 @@ function toCandidate(
         ? [filename, ...bodyLines]
         : bodyLines
 
+  const resolution = isPreRelease(releaseType) ? null : parseResolution(hints)
+  const videoCodec = parseVideoCodec(text)
+
   return {
     source,
     label,
     filename,
-    resolution: isPreRelease(releaseType) ? null : parseResolution(hints),
+    resolution,
     releaseType,
-    upscaled: isUpscaled(hints),
+    // Real 4K masters ship as HEVC or AV1, so a 2160p H.264 encode is almost always an upscale.
+    upscaled:
+      isUpscaled(hints) || (resolution === '2160p' && videoCodec === 'h264'),
     is3d: is3d(hints),
     languages: parseLanguages(hints, title),
     multiAudio: isMultiAudio(hints),
     titleMatch: matchesTitle(titleLines, title, year),
-    videoCodec: parseVideoCodec(text),
+    videoCodec,
     audioCodec: parseAudioCodec(text),
     container: parseContainer(label, filename),
     hdr: parseHdr(text),
