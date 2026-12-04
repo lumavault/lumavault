@@ -32,6 +32,7 @@ export const streamSchema = z.object({
     .object({
       filename: z.string().nullish(),
       videoSize: z.number().nonnegative().nullish(),
+      bingeGroup: z.string().nullish(),
     })
     .nullish(),
 })

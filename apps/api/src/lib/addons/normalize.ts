@@ -17,6 +17,8 @@ import {
   parseContainer,
   parseHdr,
   parseLanguages,
+  parsePackScope,
+  parseReleaseGroup,
   parseReleaseType,
   parseResolution,
   parseSeeders,
@@ -38,6 +40,7 @@ import {
   type AddonEpisode,
   type AddonManifest,
   type AddonMediaKind,
+  type AddonSizeScope,
 } from './types.js'
 
 const MEDIA_KINDS: readonly AddonMediaKind[] = ['movie', 'series']
@@ -142,12 +145,38 @@ function toCandidate(
   }
 
   const filename = stream.behaviorHints?.filename?.trim() || null
+  const bingeGroup = stream.behaviorHints?.bingeGroup?.trim() || null
   const body = (stream.title ?? stream.description)?.trim() || ''
+  const bodyLines = body ? body.split('\n') : []
+  const torrentTitle = bodyLines[0]?.trim() || ''
   const label = [stream.name?.trim(), body].filter(Boolean).join('\n')
   const text = [label, filename].filter(Boolean).join('\n')
   const hints = hintText(label, filename)
   const releaseType = parseReleaseType(hints)
+  const packScope =
+    source.kind === 'torrent'
+      ? parsePackScope(torrentTitle, source.fileIndex, filename)
+      : null
+  const isPack = packScope === 'season' || packScope === 'series'
   const hintedSize = stream.behaviorHints?.videoSize
+  const hasHintedSize = typeof hintedSize === 'number' && hintedSize > 0
+  const sizeBytes = hasHintedSize ? Math.round(hintedSize) : parseSize(text)
+  const sizeScope: AddonSizeScope | null =
+    sizeBytes === null
+      ? null
+      : hasHintedSize
+        ? 'file'
+        : isPack
+          ? 'pack'
+          : 'file'
+  // The filename names the exact file, so it beats a collection name for non-pack releases.
+  // Season and series packs often omit the series name in the file basename, so check the body too.
+  const titleLines =
+    filename && !isPack
+      ? [filename]
+      : filename
+        ? [filename, ...bodyLines]
+        : bodyLines
 
   return {
     source,
@@ -159,21 +188,17 @@ function toCandidate(
     is3d: is3d(hints),
     languages: parseLanguages(hints, title),
     multiAudio: isMultiAudio(hints),
-    // The filename names the exact file, so it beats a pack name in the stream title.
-    titleMatch: matchesTitle(
-      filename ? [filename] : body.split('\n'),
-      title,
-      year,
-    ),
+    titleMatch: matchesTitle(titleLines, title, year),
     videoCodec: parseVideoCodec(text),
     audioCodec: parseAudioCodec(text),
     container: parseContainer(label, filename),
     hdr: parseHdr(text),
-    sizeBytes:
-      typeof hintedSize === 'number' && hintedSize > 0
-        ? Math.round(hintedSize)
-        : parseSize(text),
+    sizeBytes,
+    sizeScope,
     seeders: parseSeeders(text),
+    packScope,
+    releaseGroup: parseReleaseGroup(torrentTitle, filename),
+    bingeGroup,
   }
 }
 

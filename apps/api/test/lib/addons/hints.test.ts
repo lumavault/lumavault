@@ -8,6 +8,8 @@ import {
   parseAudioCodec,
   parseContainer,
   parseLanguages,
+  parsePackScope,
+  parseReleaseGroup,
   parseReleaseType,
   parseResolution,
   parseVideoCodec,
@@ -319,5 +321,161 @@ describe('matchesTitle', () => {
         'Logan',
       ),
     ).toBe(true)
+  })
+
+  it('checks parent folders when a pack file basename omits the series title', () => {
+    expect(
+      matchesTitle(['Show.Name.S01.1080p/01 - Pilot.mkv'], 'Show Name'),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['Breaking.Bad.Complete.S01-S05.1080p/Season 01/S01E01.mkv'],
+        'Breaking Bad',
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['Breaking.Bad.Seasons.1-5.1080p.BluRay/01.mkv'],
+        'Breaking Bad',
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(['Show.Name.S01.1080p.WEB-DL/Pilot.mkv'], 'Show Name'),
+    ).toBe(true)
+  })
+
+  it('still refuses a movie folder parent when the basename names another film', () => {
+    expect(
+      matchesTitle(
+        ['The.Matrix.1999.1080p/The.Matrix.Reloaded.2003.1080p.mkv'],
+        'The Matrix',
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('parsePackScope', () => {
+  it.each([
+    [
+      'The.Bear.S01.1080p.WEB-DL.DDP5.1.H.264-NTb',
+      2,
+      'The.Bear.S01E03.1080p.WEB-DL.DDP5.1.H.264-NTb.mkv',
+      'season',
+    ],
+    ['Severance Season 1 1080p WEB-DL', 0, null, 'season'],
+    ['The.Bear.S01.Complete.1080p.WEB-DL-FLUX', 0, null, 'season'],
+    ['Frieren.S01E01-E28.1080p.BluRay.x265', 5, null, 'season'],
+    ['[Judas] Frieren (01-28) [1080p][HEVC x265]', 3, null, 'season'],
+    ['[SubsPlease] Frieren (1080p) [Batch]', 1, null, 'season'],
+    [
+      'The.Bear.2022.1080p.WEB-DL-NTb',
+      2,
+      'The.Bear.S01E03.1080p.WEB-DL-NTb.mkv',
+      'season',
+    ],
+  ] as const)(
+    'classifies season pack %j',
+    (title, fileIdx, filename, expected) => {
+      expect(parsePackScope(title, fileIdx, filename)).toBe(expected)
+    },
+  )
+
+  it.each([
+    ['Breaking.Bad.S01-S05.1080p.BluRay.x264-ROVERS', 12, null, 'series'],
+    ['The.Wire.S01-05.1080p.BluRay.x264', 4, null, 'series'],
+    ['Succession Seasons 1-4 2160p WEB-DL', 1, null, 'series'],
+    ['Show.Name.S01.S02.S03.1080p.BluRay', 2, null, 'series'],
+    [
+      'Avatar.The.Last.Airbender.Complete.Series.1080p.BluRay',
+      0,
+      null,
+      'series',
+    ],
+    ['Breaking.Bad.Complete.2008-2013.1080p.BluRay', 5, null, 'series'],
+  ] as const)(
+    'classifies series pack %j',
+    (title, fileIdx, filename, expected) => {
+      expect(parsePackScope(title, fileIdx, filename)).toBe(expected)
+    },
+  )
+
+  it.each([
+    ['Breaking.Bad.S01E02.720p.HDTV.x264', null, null, 'episode'],
+    // Single-episode folder that also holds a sample clip has a non-null fileIdx.
+    [
+      'The.Bear.S03E01.1080p.WEB-DL.DDP5.1.H.264-NTb',
+      1,
+      'The.Bear.S03E01.1080p.WEB-DL.DDP5.1.H.264-NTb.mkv',
+      'episode',
+    ],
+    ['Breaking.Bad.1x02.720p.HDTV.x264', 0, null, 'episode'],
+    ['Show.Name.Season.01.Episode.02.1080p.WEB-DL', 0, null, 'episode'],
+    ['Stranger.Things.S04E08-E09.1080p.WEB-DL', 0, null, 'episode'],
+    ['[SubsPlease] Frieren - 01 (1080p) [ABCD1234].mkv', null, null, 'episode'],
+  ] as const)(
+    'classifies single episode %j',
+    (title, fileIdx, filename, expected) => {
+      expect(parsePackScope(title, fileIdx, filename)).toBe(expected)
+    },
+  )
+
+  it('returns null for movies and movie collections', () => {
+    expect(
+      parsePackScope('The.Matrix.1999.2160p.UHD.BluRay.x265.DV', 0, null),
+    ).toBeNull()
+    expect(
+      parsePackScope(
+        'Gladiator Collection 2000-2024 1080p BluRay',
+        0,
+        'Gladiator.2000.EXTENDED.1080p.BluRay.x264.mkv',
+      ),
+    ).toBeNull()
+    expect(
+      parsePackScope('A.Complete.Unknown.2024.1080p.WEB-DL.x264', 0, null),
+    ).toBeNull()
+  })
+})
+
+describe('parseReleaseGroup', () => {
+  it.each([
+    ['The.Bear.S03E01.1080p.WEB-DL.DDP5.1.H.264-NTb', null, 'NTb'],
+    ['Oppenheimer.2023.1080p.BluRay.x264-SPARKS.mkv', null, 'SPARKS'],
+    ['Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.HEVC-FGT', null, 'FGT'],
+    ['The.Bear.S01.1080p.WEB-DL.DDP5.1.H.264-FLUX[rartv]', null, 'FLUX'],
+    [
+      'Show.S01E01.1080p.WEB-DL.DDP5.1.x265-MeGusta[EZTVx.to].mkv',
+      null,
+      'MeGusta',
+    ],
+    ['Gladiator II 2024 1080p HDTS x264 AAC - HushRips', null, 'HushRips'],
+    ['Show.S01E01.1080p.WEB-DL.x264-d3g', null, 'd3g'],
+    ['[SubsPlease] Frieren - 01 (1080p) [ABCD1234].mkv', null, 'SubsPlease'],
+    [
+      '[Erai-raws] Jujutsu Kaisen - 01 [1080p][Multiple Subtitle].mkv',
+      null,
+      'Erai-raws',
+    ],
+    ['[TGx] Show.S01E01.1080p.WEB-DL.x264-NTb', null, 'NTb'],
+    [
+      'The.Bear.S01.1080p.WEB-DL',
+      'The.Bear.S01.1080p.WEB-DL-NTb/01 - Pilot.mkv',
+      'NTb',
+    ],
+  ] as const)('reads %j as %s', (title, filename, expected) => {
+    expect(parseReleaseGroup(title, filename)).toBe(expected)
+  })
+
+  it.each([
+    'The.Matrix.1999.2160p.UHD.BluRay.x265.DV',
+    'Show.S01E01.1080p.WEB-DL',
+    'Show.S01E01.1080p.DTS-HD',
+    'Show.S01E01.1080p.Blu-Ray',
+    '[www.UHD-Movies.org] Oppenheimer (2023) BluRay x264',
+    '[1080p] Movie.2024.BluRay.x264',
+    'Spider-Man',
+    '01 - Pilot.mkv',
+    'Breaking.Bad.S01-S05',
+  ])('returns null when no release group is present in %j', (title) => {
+    expect(parseReleaseGroup(title, null)).toBeNull()
   })
 })

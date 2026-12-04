@@ -70,7 +70,11 @@ function candidate(
     container: null,
     hdr: null,
     sizeBytes: 20 * GIB,
+    sizeScope: 'file',
     seeders: 50,
+    packScope: null,
+    releaseGroup: null,
+    bingeGroup: null,
     ...overrides,
   }
 }
