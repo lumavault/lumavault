@@ -829,24 +829,16 @@ describe('RequestTitle with Wait for quality', () => {
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
   })
 
-  it('makes a joined When ready job Wait for quality, and Play now makes it Play now', async () => {
+  it('makes a joined When ready job Wait for quality, and keeps it when Play now joins', async () => {
     await request(alice, movieTarget)
     await requestQuality(bob, movieTarget)
     expect((await movieJob()).mode).toBe('wait_for_quality')
-    await waitForCandidates()
+    const ranked = await waitForCandidates()
 
     await requestNow(alice, movieTarget)
-    expect((await movieJob()).mode).toBe('asap')
-    await requestQuality(alice, movieTarget)
-    expect((await movieJob()).mode).toBe('asap')
-    await waitForCandidates()
-
-    const modes = await ctx.db
-      .select({ userId: cinemaRequests.userId, mode: cinemaRequests.mode })
-      .from(cinemaRequests)
-    expect(Object.fromEntries(modes.map((m) => [m.userId, m.mode]))).toEqual({
-      [alice.id]: 'asap',
-      [bob.id]: 'wait_for_quality',
+    expect(await movieJob()).toMatchObject({
+      mode: 'wait_for_quality',
+      candidates: ranked,
     })
   })
 

@@ -41,11 +41,26 @@ describe('touchApiKeyLastUsed', () => {
     const later = new Date('2026-12-01T00:02:00Z')
     const minute = 60_000
 
-    await touchApiKeyLastUsed(database.db, key.id, first, new Date(first.getTime() - minute))
-    await touchApiKeyLastUsed(database.db, key.id, soon, new Date(soon.getTime() - minute))
+    await touchApiKeyLastUsed(
+      database.db,
+      key.id,
+      first,
+      new Date(first.getTime() - minute),
+    )
+    await touchApiKeyLastUsed(
+      database.db,
+      key.id,
+      soon,
+      new Date(soon.getTime() - minute),
+    )
     expect(await lastUsed(key.id)).toEqual(first)
 
-    await touchApiKeyLastUsed(database.db, key.id, later, new Date(later.getTime() - minute))
+    await touchApiKeyLastUsed(
+      database.db,
+      key.id,
+      later,
+      new Date(later.getTime() - minute),
+    )
     expect(await lastUsed(key.id)).toEqual(later)
   })
 })

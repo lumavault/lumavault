@@ -9,8 +9,8 @@ import {
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import {
-  raiseDownloadJobMode,
   raiseDownloadJobPriority,
+  raiseDownloadJobToRelayMode,
 } from '#/data/cinema/download-job/update-download-job.js'
 import { createOrRaiseRequest } from '#/data/cinema/request/create-request.js'
 import { getJobIdsWithViewerRequests } from '#/data/cinema/request/get-request.js'
@@ -46,9 +46,9 @@ import {
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 
 // Joins the title's active job or queues one, then records the request with its origin. When the
-// active job finishes between the insert and the read, the second pass queues a new one. The job
-// takes the fastest mode among its requests, so a Play now request makes a joined When ready or
-// Wait for quality job Play now; the returned row reflects that.
+// active job finishes between the insert and the read, the second pass queues a new one. A Play
+// now or Wait for quality request makes a joined When ready job that mode; a job already in a
+// relay mode keeps it, and the viewer watches what it serves. The returned row reflects that.
 async function joinOrQueueJob(
   tx: DbOrTx,
   userId: string,
@@ -60,7 +60,9 @@ async function joinOrQueueJob(
       (await getActiveDownloadJob(tx, job.target))
     if (row) {
       await raiseDownloadJobPriority(tx, row.id, job.priority)
-      const raised = await raiseDownloadJobMode(tx, row.id, job.mode)
+      const raised = isRelayMode(job.mode)
+        ? await raiseDownloadJobToRelayMode(tx, row.id, job.mode)
+        : null
       await createOrRaiseRequest(tx, {
         userId,
         jobId: row.id,

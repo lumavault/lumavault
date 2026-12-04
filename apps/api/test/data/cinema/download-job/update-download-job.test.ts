@@ -6,8 +6,8 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import {
   claimNextDownloadJob,
-  raiseDownloadJobMode,
   raiseDownloadJobPriority,
+  raiseDownloadJobToRelayMode,
   releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
@@ -99,45 +99,46 @@ describe('raiseDownloadJobPriority', () => {
   })
 })
 
-describe('raiseDownloadJobMode', () => {
+describe('raiseDownloadJobToRelayMode', () => {
   it('clears a queued job so its candidates are chosen again for Play now', async () => {
     const job = await queue('low')
-    const raised = await raiseDownloadJobMode(database.db, job.id, 'asap')
+    const raised = await raiseDownloadJobToRelayMode(
+      database.db,
+      job.id,
+      'asap',
+    )
     expect(raised).toMatchObject({
       mode: 'asap',
       candidates: null,
       attempts: 0,
       raceWinner: null,
     })
-    expect(await raiseDownloadJobMode(database.db, job.id, 'asap')).toBeNull()
+    expect(
+      await raiseDownloadJobToRelayMode(database.db, job.id, 'asap'),
+    ).toBeNull()
   })
 
-  it('raises When ready to Wait for quality and Wait for quality to Play now, never back', async () => {
-    const job = await queue('low')
+  it('keeps the first relay mode a job gets', async () => {
+    const quality = await queue('low')
     expect(
-      await raiseDownloadJobMode(database.db, job.id, 'wait_for_quality'),
+      await raiseDownloadJobToRelayMode(
+        database.db,
+        quality.id,
+        'wait_for_quality',
+      ),
     ).toMatchObject({ mode: 'wait_for_quality', candidates: null })
     expect(
-      await raiseDownloadJobMode(database.db, job.id, 'when_ready'),
+      await raiseDownloadJobToRelayMode(database.db, quality.id, 'asap'),
     ).toBeNull()
-    expect(
-      await raiseDownloadJobMode(database.db, job.id, 'asap'),
-    ).toMatchObject({ mode: 'asap' })
-    expect(
-      await raiseDownloadJobMode(database.db, job.id, 'wait_for_quality'),
-    ).toBeNull()
-  })
 
-  it('keeps a downloading Wait for quality job racing when Play now joins', async () => {
-    await queue('high', { mode: 'wait_for_quality' })
-    const claimed = (await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))!
-    const raised = await raiseDownloadJobMode(database.db, claimed.id, 'asap')
-    expect(raised).toMatchObject({
-      mode: 'asap',
-      status: 'downloading',
-      candidates: CANDIDATES,
-      raceWinner: null,
-    })
+    const asap = await queue('low', { mode: 'asap' })
+    expect(
+      await raiseDownloadJobToRelayMode(
+        database.db,
+        asap.id,
+        'wait_for_quality',
+      ),
+    ).toBeNull()
   })
 
   it('keeps a downloading job on its candidate, recorded as the winner', async () => {
@@ -148,7 +149,7 @@ describe('raiseDownloadJobMode', () => {
       { jobId: claimed.id, leaseToken: claimed.leaseToken! },
       { attempts: 1 },
     )
-    const raised = await raiseDownloadJobMode(
+    const raised = await raiseDownloadJobToRelayMode(
       database.db,
       claimed.id,
       'wait_for_quality',
@@ -201,13 +202,11 @@ describe('claimNextDownloadJob', () => {
     const upgrade = await queue('high')
     const requested = await queue('low')
     const viewerId = randomUUID()
-    await database.db
-      .insert(user)
-      .values({
-        id: viewerId,
-        name: 'Viewer',
-        email: `${viewerId}@example.com`,
-      })
+    await database.db.insert(user).values({
+      id: viewerId,
+      name: 'Viewer',
+      email: `${viewerId}@example.com`,
+    })
     await database.db
       .insert(cinemaRequests)
       .values({ userId: viewerId, jobId: requested.id, priority: 'low' })

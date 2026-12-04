@@ -6,26 +6,14 @@ import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  exists,
-  gt,
-  inArray,
-  isNotNull,
-  ne,
-  sql,
-} from 'drizzle-orm'
+import { and, asc, desc, eq, exists, gt, isNotNull, ne, sql } from 'drizzle-orm'
 
 import { isActiveJob, whenReadyLast } from './get-download-job.js'
-import { slowerModes } from './modes.js'
+import type { RelayModeValue } from './modes.js'
 import type {
   DownloadJobLease,
   DownloadJobRow,
   LeasedDownloadJobChanges,
-  RequestModeValue,
   RequestPriorityValue,
 } from './types.js'
 
@@ -43,26 +31,21 @@ export async function raiseDownloadJobPriority(
 }
 
 /**
- * Raises an active job to a faster mode, returning it, or null when it already was at least that
- * fast or is no longer active. A queued job has downloaded nothing yet, so its candidates are
- * cleared to be chosen again under the new mode's rules. A downloading job keeps its candidate.
- * A When ready job records it as the race winner, so a later failure moves on to the next
- * candidate rather than ending the job; a Wait for quality job already raced and keeps its winner.
+ * Makes an active When ready job a Play now or Wait for quality job, returning it, or null when
+ * it already runs in a relay mode or is no longer active. The first relay mode a job gets is
+ * kept: later viewers join it rather than switch it. A queued job has downloaded nothing yet,
+ * so its candidates are cleared to be chosen again under the new mode's rules. A downloading
+ * job keeps its candidate, recorded as the race winner so a later failure moves on to the next
+ * candidate rather than ending the job.
  */
-export async function raiseDownloadJobMode(
+export async function raiseDownloadJobToRelayMode(
   db: DbOrTx,
   jobId: string,
-  mode: RequestModeValue,
+  mode: RelayModeValue,
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
-  const slower = slowerModes(mode)
-  if (slower.length === 0) {
-    return null
-  }
-  const isActiveIn = (
-    status: 'queued' | 'downloading',
-    modes: RequestModeValue[],
-  ) => and(eq(t.id, jobId), eq(t.status, status), inArray(t.mode, modes))
+  const isWhenReady = (status: 'queued' | 'downloading') =>
+    and(eq(t.id, jobId), eq(t.status, status), eq(t.mode, 'when_ready'))
   const [queued] = await db
     .update(t)
     .set({
@@ -72,23 +55,15 @@ export async function raiseDownloadJobMode(
       error: null,
       raceWinner: null,
     })
-    .where(isActiveIn('queued', slower))
+    .where(isWhenReady('queued'))
     .returning()
   if (queued) {
     return queued
   }
-  const [fromWhenReady] = await db
-    .update(t)
-    .set({ mode, raceWinner: sql`${t.attempts}` })
-    .where(isActiveIn('downloading', ['when_ready']))
-    .returning()
-  if (fromWhenReady) {
-    return fromWhenReady
-  }
   const [downloading] = await db
     .update(t)
-    .set({ mode })
-    .where(isActiveIn('downloading', slower))
+    .set({ mode, raceWinner: sql`${t.attempts}` })
+    .where(isWhenReady('downloading'))
     .returning()
   return downloading ?? null
 }

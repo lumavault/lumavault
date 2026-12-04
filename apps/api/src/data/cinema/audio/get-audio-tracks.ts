@@ -15,7 +15,10 @@ export async function listAudioTracksByMediaFileId(
     .select()
     .from(cinemaAudioTracks)
     .where(eq(cinemaAudioTracks.mediaFileId, uuid(mediaFileId)))
-    .orderBy(desc(cinemaAudioTracks.isDefault), asc(cinemaAudioTracks.streamIndex))
+    .orderBy(
+      desc(cinemaAudioTracks.isDefault),
+      asc(cinemaAudioTracks.streamIndex),
+    )
     .catch(noRowsOnBadUuid)
 }
 
