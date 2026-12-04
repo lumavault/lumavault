@@ -128,21 +128,50 @@ describe('Cinema home', () => {
     ).toBeInTheDocument()
   })
 
-  it('opens the player from Continue Watching with progress shown', async () => {
+  it('opens a Continue Watching popover on click with Play and title page links', async () => {
     renderHome()
 
     await screen.findByRole('region', { name: 'Continue Watching' })
-    const episode = row('Continue Watching').getByRole('link', {
-      name: 'Resume Severance, S1 E3',
+    const continueRow = row('Continue Watching')
+    const episode = continueRow.getByRole('button', {
+      name: 'Severance, S1 E3',
     })
-    expect(episode).toHaveAttribute('href', '/watch/episode/e-sev-1-3')
+    expect(episode).toHaveAttribute('aria-expanded', 'false')
     expect(episode).toHaveTextContent('S1 E3: In Perpetuity')
     expect(
       within(episode).getByRole('progressbar', { name: '50% watched' }),
     ).toBeInTheDocument()
     expect(
-      row('Continue Watching').getByRole('link', { name: 'Resume Arrival' }),
+      screen.queryByRole('dialog', { name: 'Severance, S1 E3' }),
+    ).toBeNull()
+
+    fireEvent.click(episode)
+    const episodePopover = await screen.findByRole('dialog', {
+      name: 'Severance, S1 E3',
+    })
+    expect(episode).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      within(episodePopover).getByRole('link', { name: 'Play' }),
+    ).toHaveAttribute('href', '/watch/episode/e-sev-1-3')
+    expect(
+      within(episodePopover).getByRole('link', { name: 'Go to series' }),
+    ).toHaveAttribute('href', '/series/s-severance')
+
+    const movie = continueRow.getByRole('button', { name: 'Arrival' })
+    fireEvent.click(movie)
+    const moviePopover = await screen.findByRole('dialog', { name: 'Arrival' })
+    expect(
+      within(moviePopover).getByRole('link', { name: 'Play' }),
     ).toHaveAttribute('href', '/watch/movie/m-arrival')
+    expect(
+      within(moviePopover).getByRole('link', { name: 'Go to movie' }),
+    ).toHaveAttribute('href', '/movie/m-arrival')
+
+    fireEvent.keyDown(moviePopover, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Arrival' })).toBeNull(),
+    )
+    expect(movie).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('plays a movie card and opens the page for a series card', async () => {

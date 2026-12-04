@@ -4,6 +4,13 @@ import type {
   Movie,
   SeriesSummary,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { buttonVariants } from '@lumavault/ui/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@lumavault/ui/components/ui/popover'
+import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
 import {
   NOT_AVAILABLE_ART_CLASS,
@@ -14,7 +21,7 @@ import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
 import type { BrowseTab } from '#/lib/browse'
 import { episodeCode } from '#/lib/format'
-import { ChevronRightIcon } from 'lucide-react'
+import { ChevronRightIcon, PlayIcon } from 'lucide-react'
 
 const CARD_LINK_CLASS =
   'group/card block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
@@ -104,7 +111,7 @@ interface ContinueDetails {
   label: string
   playable: PlayTarget
   available: boolean
-  // The title page a not available entry opens, where it can be requested again.
+  pageAction: string
   page:
     | { to: '/movie/$movieId'; params: { movieId: string } }
     | { to: '/series/$seriesId'; params: { seriesId: string } }
@@ -118,9 +125,10 @@ function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
         title: movie.title,
         subtitle: '',
         artUrl: movie.backdropUrl || movie.posterUrl,
-        label: `Resume ${movie.title}`,
+        label: movie.title,
         playable: { case: 'movieId', value: movie.id },
         available: movie.available,
+        pageAction: 'Go to movie',
         page: { to: '/movie/$movieId', params: { movieId: movie.id } },
       }
     }
@@ -135,9 +143,10 @@ function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
         title: seriesTitle,
         subtitle: episode.title ? `${code}: ${episode.title}` : code,
         artUrl: episode.stillUrl || seriesBackdropUrl,
-        label: `Resume ${seriesTitle}, ${code}`,
+        label: `${seriesTitle}, ${code}`,
         playable: { case: 'episodeId', value: episode.id },
         available: episode.available,
+        pageAction: 'Go to series',
         page: { to: '/series/$seriesId', params: { seriesId } },
       }
     }
@@ -146,16 +155,16 @@ function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
   }
 }
 
-// Landscape card that resumes a movie or episode where the viewer left off. A title whose file
-// was removed shows dimmed and opens its title page instead.
+// Landscape card that opens a popover on click with Play and Go to series/movie links.
+// A title whose file was removed shows dimmed and opens its title page directly.
 export function ContinueCard({ entry }: { entry: ContinueWatchingItem }) {
   const details = continueDetails(entry)
   if (!details) {
     return null
   }
 
-  const className = `${CARD_LINK_CLASS} w-64 sm:w-72 2xl:w-80`
-  const content = (
+  const widthClassName = 'w-64 sm:w-72 2xl:w-80'
+  const cardBody = (
     <>
       <TitleArt
         title={details.title}
@@ -187,19 +196,52 @@ export function ContinueCard({ entry }: { entry: ContinueWatchingItem }) {
       <Link
         {...details.page}
         aria-label={`${details.title}${details.subtitle ? `, ${details.subtitle}` : ''}, not available`}
-        className={className}
+        className={`${CARD_LINK_CLASS} ${widthClassName}`}
       >
-        {content}
+        {cardBody}
       </Link>
     )
   }
+
   return (
-    <PlayLink
-      playable={details.playable}
-      aria-label={details.label}
-      className={className}
-    >
-      {content}
-    </PlayLink>
+    <Popover>
+      <PopoverTrigger
+        aria-label={details.label}
+        className={cn(
+          CARD_LINK_CLASS,
+          widthClassName,
+          'cursor-pointer text-left',
+        )}
+      >
+        {cardBody}
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={details.label}
+        side="bottom"
+        sideOffset={8}
+        className={cn(widthClassName, 'flex-row items-center gap-2 p-2.5')}
+      >
+        <Link
+          {...details.page}
+          className={buttonVariants({
+            variant: 'secondary',
+            size: 'sm',
+            className: 'flex-1 text-xs font-semibold whitespace-nowrap',
+          })}
+        >
+          {details.pageAction}
+        </Link>
+        <PlayLink
+          playable={details.playable}
+          className={buttonVariants({
+            size: 'sm',
+            className: 'flex-1 gap-1.5 text-xs font-semibold',
+          })}
+        >
+          <PlayIcon className="size-3.5 fill-current" />
+          Play
+        </PlayLink>
+      </PopoverContent>
+    </Popover>
   )
 }
