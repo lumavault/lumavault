@@ -504,6 +504,13 @@ export function noRelayPlaybackError(): ConnectError {
   return new ConnectError('no Play now job for this title', Code.NotFound)
 }
 
+export function playbackReportLimitError(): ConnectError {
+  return new ConnectError(
+    'playback report limit reached',
+    Code.ResourceExhausted,
+  )
+}
+
 const QUALITY_PRESET_FROM_WIRE: Partial<
   Record<QualityPreset, NonNullable<MediaFileQuality['matchedPreset']>>
 > = {
