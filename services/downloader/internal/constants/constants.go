@@ -245,3 +245,21 @@ const (
 // Video codecs the relay can serve without re-encoding video. Matches C.2's
 // REENCODE_VIDEO_CODECS: HEVC, XviD, DivX, and 10-bit H.264 fail the candidate instead.
 var RelayVideoCodecs = []string{"h264", "av1"}
+
+// Stored quality. A converted copy matches a preset by width or height, whichever reaches
+// the tier first, since widescreen films are shorter than their tier (1080p is often 1920x800).
+const (
+	Preset4KMinWidth     = 3200
+	Preset4KMinHeight    = 1800
+	Preset1080pMinWidth  = 1600
+	Preset1080pMinHeight = 900
+	Preset720pMinWidth   = 1100
+	Preset720pMinHeight  = 650
+	// A 4K copy this large per hour of runtime is a remux, the bottom of the 4K Remux size
+	// band in apps/api/src/lib/addons/constants.ts.
+	RemuxMinGiBPerHour = 15
+	// An upgrade's duration may differ from the stored copy's by the smaller of these, so a
+	// different cut of the title is never swapped in.
+	UpgradeDurationTolerancePercent = 2
+	UpgradeDurationToleranceMax     = 2 * time.Minute
+)

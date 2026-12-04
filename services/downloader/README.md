@@ -6,6 +6,12 @@ All of its traffic goes through the Surfshark VPN. It runs inside the network of
 
 `make dev` and `make prod` start the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: both refuse to start until the VPN settings below are in `.env`.
 
+## Stored quality and upgrades
+
+After conversion the downloader probes the file and reports its height, video codec, duration, and the preset it matches when it finishes the job. The preset comes from width or height, whichever reaches it, since widescreen films are shorter than their tier: 4K from 3200 wide or 1800 high, 1080p from 1600 or 900, 720p from 1100 or 650, and Play now below that. A 4K copy of at least 15 GiB per hour is 4K Remux.
+
+An upgrade job carries the stored copy's preset and duration. The downloader fails the candidate before uploading when the new copy is not a higher preset, or when its duration differs by more than the smaller of 2% and 2 minutes, so the next candidate is tried. A stored duration of 0 skips the duration check.
+
 ## How the VPN is enforced
 
 - The downloader shares gluetun's network, so it has no route of its own.

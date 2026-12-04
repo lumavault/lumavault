@@ -39,9 +39,10 @@ type Uploader interface {
 
 // Converter writes a source file to dst as the standard MP4, and its text subtitles, with
 // loose subtitle files under its folder, to WebVTT in dir. Subtitles returns the tracks it
-// wrote even when some failed.
+// wrote even when some failed. Quality probes the converted file.
 type Converter interface {
 	Convert(ctx context.Context, src, dst string) error
+	Quality(ctx context.Context, path string) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
 }
 
@@ -461,12 +462,23 @@ type stored struct {
 	subtitles   []convert.Subtitle
 }
 
-// store converts a fetched source to the standard file, writes its subtitles to WebVTT,
-// uploads the file, and finishes the job.
+// store converts a fetched source to the standard file and probes its quality. An upgrade
+// that would not beat the stored copy fails here, before anything is uploaded. Otherwise it
+// writes the subtitles to WebVTT, uploads the file, and finishes the job with its quality.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	path := filepath.Join(dir, convertedName(src))
 	if err := w.converter.Convert(ctx, src, path); err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
+	}
+	probed, err := w.converter.Quality(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("probe: %w", err)
+	}
+	quality := storedQuality(probed)
+	if base := task.GetUpgrade(); base != nil {
+		if err := checkUpgrade(base, quality); err != nil {
+			return nil, err
+		}
 	}
 	subs, err := w.converter.Subtitles(ctx, src, filepath.Join(dir, constants.SubtitlesDirName))
 	if err != nil {
@@ -499,7 +511,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	rpcCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.FinishDownloadJob(rpcCtx, &cinemav1.FinishDownloadJobRequest{
-		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID,
+		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID, Quality: quality,
 	})
 	if err != nil {
 		return nil, err
