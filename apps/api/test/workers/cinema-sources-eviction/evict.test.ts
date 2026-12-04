@@ -10,7 +10,7 @@ import {
 } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
-import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
+import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import type { StorageGateway } from '#/lib/storage-gateway.js'
 import {
   appDataHooks,
@@ -134,7 +134,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
-  await ctx.db.delete(iamInstanceSettings)
+  await ctx.db.delete(iamSharedLibraryCaps)
 })
 
 describe('evictColdFiles', () => {

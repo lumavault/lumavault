@@ -111,9 +111,20 @@ func contiguousReadyBytes(m Media, size int64) int64 {
 	return lo
 }
 
-// renderPlaylist builds an HLS v7 fMP4 media playlist carrying rawToken on the init segment
-// and every media segment link.
-func (h *hlsState) renderPlaylist(m Media, rawToken string) string {
+// renderVideoPlaylist builds the HLS v7 fMP4 video playlist carrying rawToken on the init
+// segment and every media segment link.
+func (h *hlsState) renderVideoPlaylist(m Media, rawToken string) string {
+	tok := url.QueryEscape(rawToken)
+	mapLine := fmt.Sprintf("#EXT-X-MAP:URI=\"%s?%s=%s\"\n", constants.RelayHLSInitName, constants.RelayTokenParam, tok)
+	return h.renderMediaPlaylist(m, mapLine, func(i int) string {
+		return fmt.Sprintf("%s%d%s?%s=%s", constants.RelayHLSSegmentPrefix, i, constants.RelayHLSSegmentExt, constants.RelayTokenParam, tok)
+	})
+}
+
+// renderMediaPlaylist lists the current segments, linking segment i as link(i), after the
+// optional header lines in extra. Video and subtitle playlists share it so they list the same
+// segments.
+func (h *hlsState) renderMediaPlaylist(m Media, extra string, link func(i int) string) string {
 	segs, ended := h.currentSegments(m)
 	targetSec := int(math.Ceil(constants.RelayHLSTargetSegmentDuration.Seconds()))
 	for _, s := range segs {
@@ -121,7 +132,6 @@ func (h *hlsState) renderPlaylist(m Media, rawToken string) string {
 			targetSec = d
 		}
 	}
-	tok := url.QueryEscape(rawToken)
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	b.WriteString("#EXT-X-VERSION:7\n")
@@ -132,10 +142,11 @@ func (h *hlsState) renderPlaylist(m Media, rawToken string) string {
 	} else {
 		b.WriteString("#EXT-X-PLAYLIST-TYPE:EVENT\n")
 	}
-	fmt.Fprintf(&b, "#EXT-X-MAP:URI=\"%s?%s=%s\"\n", constants.RelayHLSInitName, constants.RelayTokenParam, tok)
+	b.WriteString(extra)
 	for i, s := range segs {
 		fmt.Fprintf(&b, "#EXTINF:%.6f,\n", s.duration().Seconds())
-		fmt.Fprintf(&b, "%s%d%s?%s=%s\n", constants.RelayHLSSegmentPrefix, i, constants.RelayHLSSegmentExt, constants.RelayTokenParam, tok)
+		b.WriteString(link(i))
+		b.WriteString("\n")
 	}
 	if ended {
 		b.WriteString("#EXT-X-ENDLIST\n")
@@ -257,10 +268,10 @@ func formatSeconds(d time.Duration) string {
 }
 
 type mp4Fragment struct {
-	raw        []byte
-	trafCount  int
-	firstTFDT  uint64
-	hasTFDT    bool
+	raw       []byte
+	trafCount int
+	firstTFDT uint64
+	hasTFDT   bool
 }
 
 // splitFMP4 separates ffmpeg's fMP4 output into the init segment (ftyp + moov) and media
