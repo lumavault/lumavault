@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent"
@@ -175,11 +176,39 @@ func (t *Torrent) WantPlayNow(video *torrent.File, sidecars ...*torrent.File) {
 	}
 	for _, f := range files {
 		t.s.asapWanted[f]++
-		f.Download()
+		if f != video {
+			f.Download()
+		}
 	}
-	prioritizeRange(t.Torrent, video, 0, min(constants.RelayServableBytes, video.Length()), torrent.PiecePriorityNow)
+	head := min(constants.RelayServableBytes, video.Length())
 	tail := min(constants.RelayServableTailBytes, video.Length())
-	prioritizeRange(t.Torrent, video, video.Length()-tail, tail, torrent.PiecePriorityNow)
+	// The end goes right after the start, so the start, which the relay needs to serve
+	// anything, gets the whole swarm first. Setting it first keeps a small file's start at Now
+	// where the two overlap.
+	prioritizeRange(t.Torrent, video, video.Length()-tail, tail, torrent.PiecePriorityHigh)
+	prioritizeRange(t.Torrent, video, 0, head, torrent.PiecePriorityNow)
+	// The rest of the video waits until its start and end are on disk, so on a slow swarm
+	// every peer's request queue holds only the pieces the player needs first.
+	go t.downloadRestWhenReady(video, head, tail)
+}
+
+// downloadRestWhenReady starts the rest of a Play now video once its start and end pieces
+// are complete, unless the job has dropped it by then.
+func (t *Torrent) downloadRestWhenReady(video *torrent.File, head, tail int64) {
+	ticker := time.NewTicker(constants.PlayNowRestPollInterval)
+	defer ticker.Stop()
+	for !rangeComplete(t.Torrent, video, 0, head) || !rangeComplete(t.Torrent, video, video.Length()-tail, tail) {
+		select {
+		case <-ticker.C:
+		case <-t.Closed():
+			return
+		}
+	}
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	if t.s.asapWanted[video] > 0 {
+		video.Download()
+	}
 }
 
 // EndPlayNow releases this fetch's Play now bandwidth hold, resuming paused When ready files
@@ -226,6 +255,21 @@ func (c *Client) resumeBackgroundLocked() {
 			}
 		}
 	}
+}
+
+// rangeComplete reports whether every piece under n bytes of f from off is complete.
+func rangeComplete(t *torrent.Torrent, f *torrent.File, off, n int64) bool {
+	if n <= 0 {
+		return true
+	}
+	pieceLen := t.Info().PieceLength
+	start := f.Offset() + off
+	for i := start / pieceLen; i <= (start+n-1)/pieceLen; i++ {
+		if !t.PieceState(int(i)).Complete {
+			return false
+		}
+	}
+	return true
 }
 
 func prioritizeRange(t *torrent.Torrent, f *torrent.File, off, n int64, prio torrent.PiecePriority) {
