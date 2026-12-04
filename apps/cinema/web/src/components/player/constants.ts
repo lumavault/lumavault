@@ -53,8 +53,15 @@ export const SUBTITLE_PREF_STORAGE_KEY = 'lumavault.cinema.subtitles'
 // Base language whose tracks the subtitle picker lists before Show more.
 export const SUBTITLE_SHORT_LIST_LANGUAGE = 'en'
 
-// LocalStorage key for persisting the user's preferred audio language subtag.
-export const AUDIO_LANGUAGE_STORAGE_KEY = 'lumavault:cinema:audio-language'
+// LocalStorage key for the audio language each movie or series was switched to, by title.
+export const AUDIO_LANGUAGE_STORAGE_KEY =
+  'lumavault:cinema:title-audio-languages'
 
-// Fallback audio language when no saved user preference matches.
+// Most titles whose audio choice is remembered; older choices are dropped first.
+export const MAX_TITLE_AUDIO_CHOICES = 200
+
+// Audio language used when neither the viewer's pick nor the original language is available.
 export const DEFAULT_AUDIO_FALLBACK_LANGUAGE = 'en'
+
+// Subtitle language turned on when the audio is not English and the viewer never picked one.
+export const FOREIGN_AUDIO_SUBTITLE_LANGUAGE = 'en'

@@ -3,11 +3,13 @@ import { timestampDate } from '@bufbuild/protobuf/wkt'
 import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 
 import {
+  activePreference,
   loadSubtitlePreference,
   resolveForcedFallbackTrack,
   resolveInitialSelection,
   resolveRegularTrack,
   saveSubtitlePreference,
+  withEnabled,
   type SubtitlePreference,
   type SubtitleSelection,
 } from './subtitle-prefs'
@@ -34,6 +36,8 @@ interface UseSubtitlesOptions {
   video: HTMLVideoElement | null
   currentTime: number
   onRefreshSubtitles: () => Promise<SubtitleTrack[]>
+  // The audio playing is in a known language other than English.
+  foreignAudio: boolean
 }
 
 function trackCacheKey(track: Pick<SubtitleTrack, 'id' | 'url'>): string {
@@ -58,6 +62,7 @@ export function useSubtitles({
   video,
   currentTime,
   onRefreshSubtitles,
+  foreignAudio,
 }: UseSubtitlesOptions): SubtitlesController {
   const [tracks, setTracks] = React.useState<SubtitleTrack[]>(initialTracks)
   const prefRef = React.useRef<SubtitlePreference | null>(null)
@@ -65,8 +70,20 @@ export function useSubtitles({
     prefRef.current = loadSubtitlePreference()
   }
 
+  const foreignAudioRef = React.useRef(foreignAudio)
+  foreignAudioRef.current = foreignAudio
+  const currentActivePreference = () =>
+    activePreference(
+      prefRef.current ?? loadSubtitlePreference(),
+      foreignAudioRef.current,
+    )
+
   const [selection, setSelection] = React.useState<SubtitleSelection>(() =>
-    resolveInitialSelection(initialTracks, prefRef.current!, browserLanguage()),
+    resolveInitialSelection(
+      initialTracks,
+      activePreference(prefRef.current!, foreignAudio),
+      browserLanguage(),
+    ),
   )
   const selectionRef = React.useRef(selection)
   selectionRef.current = selection
@@ -105,11 +122,30 @@ export function useSubtitles({
       }
       return resolveInitialSelection(
         nextTracks,
-        prefRef.current ?? loadSubtitlePreference(),
+        currentActivePreference(),
         browserLanguage(),
       )
     })
   }, [])
+
+  // Switching between English and other audio applies the subtitle choice kept for that kind.
+  const appliedForeignAudioRef = React.useRef(foreignAudio)
+  React.useEffect(() => {
+    if (appliedForeignAudioRef.current === foreignAudio) {
+      return
+    }
+    appliedForeignAudioRef.current = foreignAudio
+    setSelection(
+      resolveInitialSelection(
+        tracks,
+        activePreference(
+          prefRef.current ?? loadSubtitlePreference(),
+          foreignAudio,
+        ),
+        browserLanguage(),
+      ),
+    )
+  }, [foreignAudio, tracks])
 
   const requestFreshTracks = React.useCallback(async () => {
     if (!refreshPromiseRef.current) {
@@ -247,7 +283,14 @@ export function useSubtitles({
     (trackId: string | null) => {
       const currentPref = prefRef.current ?? loadSubtitlePreference()
       if (!trackId) {
-        persistPreference({ enabled: false, language: currentPref.language })
+        persistPreference(
+          withEnabled(
+            currentPref,
+            false,
+            currentPref.language,
+            foreignAudioRef.current,
+          ),
+        )
         setSelection((current) => ({
           ...current,
           activeTrackId: null,
@@ -260,10 +303,14 @@ export function useSubtitles({
         return
       }
       if (track.isForced) {
-        persistPreference({
-          enabled: false,
-          language: track.language || currentPref.language,
-        })
+        persistPreference(
+          withEnabled(
+            currentPref,
+            false,
+            track.language || currentPref.language,
+            foreignAudioRef.current,
+          ),
+        )
         setSelection((current) => ({
           ...current,
           activeTrackId: track.id,
@@ -271,10 +318,14 @@ export function useSubtitles({
         }))
         return
       }
-      persistPreference({
-        enabled: true,
-        language: track.language || currentPref.language,
-      })
+      persistPreference(
+        withEnabled(
+          currentPref,
+          true,
+          track.language || currentPref.language,
+          foreignAudioRef.current,
+        ),
+      )
       setSelection({
         activeTrackId: track.id,
         regularEnabled: true,
@@ -292,7 +343,14 @@ export function useSubtitles({
     const currentPref = prefRef.current ?? loadSubtitlePreference()
     const hasRegular = tracks.some((track) => !track.isForced)
     if (!hasRegular && current.activeTrackId) {
-      persistPreference({ enabled: false, language: currentPref.language })
+      persistPreference(
+        withEnabled(
+          currentPref,
+          false,
+          currentPref.language,
+          foreignAudioRef.current,
+        ),
+      )
       setSelection({
         activeTrackId: null,
         regularEnabled: false,
@@ -301,10 +359,17 @@ export function useSubtitles({
       return
     }
     if (current.regularEnabled) {
-      persistPreference({ enabled: false, language: currentPref.language })
+      persistPreference(
+        withEnabled(
+          currentPref,
+          false,
+          currentPref.language,
+          foreignAudioRef.current,
+        ),
+      )
       const forced = resolveForcedFallbackTrack(
         tracks,
-        currentPref.language,
+        activePreference(currentPref, foreignAudioRef.current).language,
         browserLanguage(),
       )
       setSelection({
@@ -319,14 +384,22 @@ export function useSubtitles({
       ? tracks.find((track) => track.id === current.lastRegularTrackId)
       : undefined
     const picked =
-      remembered ?? resolveRegularTrack(tracks, currentPref.language)
+      remembered ??
+      resolveRegularTrack(
+        tracks,
+        activePreference(currentPref, foreignAudioRef.current).language,
+      )
     if (!picked) {
       return
     }
-    persistPreference({
-      enabled: true,
-      language: picked.language || currentPref.language,
-    })
+    persistPreference(
+      withEnabled(
+        currentPref,
+        true,
+        picked.language || currentPref.language,
+        foreignAudioRef.current,
+      ),
+    )
     setSelection({
       activeTrackId: picked.id,
       regularEnabled: true,

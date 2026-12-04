@@ -674,6 +674,73 @@ describe('Player subtitles on desktop', () => {
     expect(getPlayback).toHaveBeenCalledTimes(2)
     expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
   })
+
+  it('turns on English subtitles when the original audio is not English', async () => {
+    const en = makeSubtitleTrack({
+      id: 'en-1',
+      language: 'en',
+      url: 'http://gw/sub/en.vtt',
+    })
+    mockVttFetch({ [en.url]: SAMPLE_EN_VTT })
+
+    renderPlayer(() =>
+      playbackResponse({ subtitles: [en], originalLanguage: 'ja' }),
+    )
+    const video = await findVideo()
+    loadVideo(video)
+    playTo(video, 2)
+
+    expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
+      'Hello & welcome',
+    )
+  })
+
+  it('keeps subtitles off for non-English audio once the viewer turned them off', async () => {
+    const en = makeSubtitleTrack({
+      id: 'en-1',
+      language: 'en',
+      url: 'http://gw/sub/en.vtt',
+    })
+    mockVttFetch({ [en.url]: SAMPLE_EN_VTT })
+
+    const first = renderPlayer(() =>
+      playbackResponse({ subtitles: [en], originalLanguage: 'ja' }),
+    )
+    const firstVideo = await findVideo()
+    loadVideo(firstVideo)
+    playTo(firstVideo, 2)
+    await screen.findByTestId('subtitle-overlay')
+    fireEvent.keyDown(window, { key: 'c' })
+    expect(
+      JSON.parse(window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)!),
+    ).toEqual({ enabled: false, language: null, foreignAudioEnabled: false })
+    first.unmount()
+
+    renderPlayer(() =>
+      playbackResponse({ subtitles: [en], originalLanguage: 'ko' }),
+    )
+    const video = await findVideo()
+    loadVideo(video)
+    playTo(video, 2)
+    expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
+  })
+
+  it('leaves subtitles off for English audio', async () => {
+    const en = makeSubtitleTrack({
+      id: 'en-1',
+      language: 'en',
+      url: 'http://gw/sub/en.vtt',
+    })
+    mockVttFetch({ [en.url]: SAMPLE_EN_VTT })
+
+    renderPlayer(() =>
+      playbackResponse({ subtitles: [en], originalLanguage: 'en' }),
+    )
+    const video = await findVideo()
+    loadVideo(video)
+    playTo(video, 2)
+    expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
+  })
 })
 
 describe('Player subtitles on touch screens', () => {
@@ -768,7 +835,7 @@ describe('Player subtitles on touch screens', () => {
     })
     expect(
       JSON.parse(window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)!),
-    ).toEqual({ enabled: true, language: 'fr' })
+    ).toEqual({ enabled: true, language: 'fr', foreignAudioEnabled: true })
 
     // Turning native subtitles off updates localStorage while keeping last language.
     fakeTextTracks[1].mode = 'disabled'
@@ -777,7 +844,7 @@ describe('Player subtitles on touch screens', () => {
     })
     expect(
       JSON.parse(window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)!),
-    ).toEqual({ enabled: false, language: 'fr' })
+    ).toEqual({ enabled: false, language: 'fr', foreignAudioEnabled: true })
 
     unmount()
     expect(createObjectURL).toHaveBeenCalledTimes(2)

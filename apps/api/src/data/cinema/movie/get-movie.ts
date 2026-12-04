@@ -306,3 +306,20 @@ export async function getMoviesNeedingArt(
     backdropClaimActive: row.backdropClaim !== null,
   }))
 }
+
+/** A movie's TMDB ID and stored original language, or null when the movie does not exist. */
+export async function getMovieLanguageById(
+  db: DbOrTx,
+  movieId: string,
+): Promise<{ tmdbId: number; originalLanguage: string | null } | null> {
+  const [row] = await db
+    .select({
+      tmdbId: cinemaMovies.tmdbId,
+      originalLanguage: cinemaMovies.originalLanguage,
+    })
+    .from(cinemaMovies)
+    .where(eq(cinemaMovies.id, uuid(movieId)))
+    .limit(1)
+    .catch(noRowsOnBadUuid)
+  return row ?? null
+}

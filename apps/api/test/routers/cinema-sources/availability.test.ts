@@ -85,6 +85,7 @@ function movieDetails(title: string): TmdbMovieDetails {
     runtimeMinutes: 136,
     posterPath: null,
     backdropPath: null,
+    originalLanguage: null,
   }
 }
 
@@ -96,6 +97,7 @@ function seriesDetails(title: string): TmdbSeriesDetails {
     firstAirYear: 2008,
     posterPath: null,
     backdropPath: null,
+    originalLanguage: null,
     seasons: [],
   }
 }

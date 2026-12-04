@@ -43,6 +43,8 @@ export const cinemaMovies = cinemaSchema.table(
     overview: text('overview').notNull().default(''),
     releaseYear: integer('release_year'),
     runtimeMinutes: integer('runtime_minutes'),
+    // ISO 639-1 code from TMDB, null until known.
+    originalLanguage: text('original_language'),
     posterPath: text('poster_path'),
     backdropPath: text('backdrop_path'),
     posterSyncedPath: text('poster_synced_path'),
@@ -86,6 +88,8 @@ export const cinemaSeries = cinemaSchema.table(
     title: text('title').notNull(),
     overview: text('overview').notNull().default(''),
     firstAirYear: integer('first_air_year'),
+    // ISO 639-1 code from TMDB, null until known.
+    originalLanguage: text('original_language'),
     posterPath: text('poster_path'),
     backdropPath: text('backdrop_path'),
     posterSyncedPath: text('poster_synced_path'),
