@@ -36,6 +36,7 @@ import {
   useAudioTracks,
 } from './use-audio-tracks'
 import { useHls, type HlsFailure } from './use-hls'
+import { useHlsSubtitles } from './use-hls-subtitles'
 import { useMediaState } from './use-media-state'
 import {
   usePlaybackTimings,
@@ -351,6 +352,26 @@ export function Player({
   React.useEffect(() => {
     setAudioLanguage(playingLanguage)
   }, [playingLanguage])
+  // A relay stream carries its subtitles while it downloads. Library tracks win once the
+  // relay reply has them.
+  const liveSubtitles = useHlsSubtitles({
+    enabled:
+      relay &&
+      source.format === 'hls' &&
+      !subtitles.tracks.some((track) => track.url),
+    video,
+    hls,
+    nativeHls: useNativeHls,
+    activeTrackId: subtitles.activeTrackId,
+    showNative: nativeControls,
+    onSelectTrack: subtitles.selectTrack,
+  })
+  const { replaceTracks } = subtitles
+  React.useEffect(() => {
+    if (liveSubtitles.tracks.length > 0) {
+      replaceTracks(liveSubtitles.tracks)
+    }
+  }, [liveSubtitles.tracks, replaceTracks])
 
   if (failure === 'unsupported') {
     return (
@@ -425,7 +446,11 @@ export function Player({
       </video>
       {!nativeControls ? (
         <CaptionOverlay
-          cues={subtitles.activeCues}
+          cues={
+            liveSubtitles.activeCues.length > 0
+              ? liveSubtitles.activeCues
+              : subtitles.activeCues
+          }
           controlsVisible={controls.visible}
         />
       ) : null}

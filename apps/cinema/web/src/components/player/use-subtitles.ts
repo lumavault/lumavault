@@ -65,6 +65,8 @@ export function useSubtitles({
   foreignAudio,
 }: UseSubtitlesOptions): SubtitlesController {
   const [tracks, setTracks] = React.useState<SubtitleTrack[]>(initialTracks)
+  const tracksRef = React.useRef(tracks)
+  tracksRef.current = tracks
   const prefRef = React.useRef<SubtitlePreference | null>(null)
   if (prefRef.current === null) {
     prefRef.current = loadSubtitlePreference()
@@ -105,10 +107,14 @@ export function useSubtitles({
   }, [])
 
   const replaceTracks = React.useCallback((nextTracks: SubtitleTrack[]) => {
+    // Tracks that arrive after the player starts, such as a stream's own, are picked like
+    // tracks present from the start.
+    const hadNone = tracksRef.current.length === 0
+    tracksRef.current = nextTracks
     setTracks(nextTracks)
     setSelection((current) => {
       if (
-        current.activeTrackId === null ||
+        (current.activeTrackId === null && !hadNone) ||
         nextTracks.some((track) => track.id === current.activeTrackId)
       ) {
         return {
@@ -239,7 +245,8 @@ export function useSubtitles({
   )
 
   React.useEffect(() => {
-    if (nativeControls || !activeTrack) {
+    // Tracks without a url load their cues with the HLS stream instead.
+    if (nativeControls || !activeTrack || !activeTrack.url) {
       setActiveVttText(null)
       return
     }
@@ -407,10 +414,14 @@ export function useSubtitles({
     })
   }, [tracks, persistPreference])
 
-  const tracksKey = tracks.map(trackCacheKey).join('\n')
+  const fileTracks = React.useMemo(
+    () => tracks.filter((track) => track.url),
+    [tracks],
+  )
+  const tracksKey = fileTracks.map(trackCacheKey).join('\n')
   const nativeTracks = useNativeSubtitles({
     enabled: nativeControls,
-    tracks,
+    tracks: fileTracks,
     tracksKey,
     video,
     activeTrackIdRef,

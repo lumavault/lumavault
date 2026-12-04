@@ -50,7 +50,8 @@ function isAllowedStyleTag(name: string): name is CueStyleTag {
   return ALLOWED_TAGS.has(name as CueStyleTag)
 }
 
-function parseCuePayload(payload: string): CueNode[] {
+// Parses one cue's text into safe inline nodes.
+export function parseCuePayload(payload: string): CueNode[] {
   const root: CueNode[] = []
   const stack: Array<{ tag: CueStyleTag; children: CueNode[] }> = []
 

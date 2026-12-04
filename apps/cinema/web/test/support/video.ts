@@ -1,8 +1,25 @@
 import { fireEvent } from '@testing-library/react'
 import { vi } from 'vitest'
 
+// jsdom's text track list has no events, so each media element gets a fake one.
+const textTrackLists = new WeakMap<HTMLMediaElement, EventTarget>()
+
+export function textTrackList(media: HTMLMediaElement): EventTarget {
+  let list = textTrackLists.get(media)
+  if (!list) {
+    list = Object.assign(new EventTarget(), { length: 0 })
+    textTrackLists.set(media, list)
+  }
+  return list
+}
+
 // jsdom has no media playback, so tests drive the video element by hand.
 export function stubMediaPlayback() {
+  vi.spyOn(HTMLMediaElement.prototype, 'textTracks', 'get').mockImplementation(
+    function (this: HTMLMediaElement) {
+      return textTrackList(this) as unknown as TextTrackList
+    },
+  )
   const play = vi
     .spyOn(HTMLMediaElement.prototype, 'play')
     .mockResolvedValue(undefined)
