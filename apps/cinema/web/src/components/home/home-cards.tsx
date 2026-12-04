@@ -1,4 +1,3 @@
-import * as React from 'react'
 import type {
   CatalogItem,
   ContinueWatchingItem,
@@ -6,6 +5,11 @@ import type {
   SeriesSummary,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { buttonVariants } from '@lumavault/ui/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@lumavault/ui/components/ui/popover'
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
 import {
@@ -151,45 +155,41 @@ function continueDetails(entry: ContinueWatchingItem): ContinueDetails | null {
   }
 }
 
-interface ContinueCardProps {
-  entry: ContinueWatchingItem
-  expanded?: boolean
-  onToggle?: () => void
-  onCollapse?: () => void
-}
-
-// Landscape card that expands on click to offer Play or Go to series/movie.
+// Landscape card that opens a popover on click with Play and Go to series/movie links.
 // A title whose file was removed shows dimmed and opens its title page directly.
-export function ContinueCard({
-  entry,
-  expanded = false,
-  onToggle,
-  onCollapse,
-}: ContinueCardProps) {
+export function ContinueCard({ entry }: { entry: ContinueWatchingItem }) {
   const details = continueDetails(entry)
-  const cardRef = React.useRef<HTMLDivElement>(null)
-  const triggerRef = React.useRef<HTMLButtonElement>(null)
-
-  React.useEffect(() => {
-    if (!expanded || !onCollapse) {
-      return
-    }
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!cardRef.current?.contains(event.target as Node)) {
-        onCollapse()
-      }
-    }
-    document.addEventListener('pointerdown', handlePointerDown)
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown)
-    }
-  }, [expanded, onCollapse])
-
   if (!details) {
     return null
   }
 
   const widthClassName = 'w-64 sm:w-72 2xl:w-80'
+  const cardBody = (
+    <>
+      <TitleArt
+        title={details.title}
+        src={details.artUrl}
+        aspect="backdrop"
+        className={
+          details.available ? ART_HOVER_CLASS : NOT_AVAILABLE_ART_CLASS
+        }
+      >
+        <ProgressBar
+          progress={entry.progress}
+          className="absolute inset-x-0 bottom-0"
+        />
+      </TitleArt>
+      <div className="mt-2 flex flex-col px-0.5">
+        <span className="truncate text-sm font-semibold">{details.title}</span>
+        {details.subtitle ? (
+          <span className="truncate text-xs text-muted-foreground">
+            {details.subtitle}
+          </span>
+        ) : null}
+        {details.available ? null : <NotAvailableLabel className="text-xs" />}
+      </div>
+    </>
+  )
 
   if (!details.available) {
     return (
@@ -198,107 +198,50 @@ export function ContinueCard({
         aria-label={`${details.title}${details.subtitle ? `, ${details.subtitle}` : ''}, not available`}
         className={`${CARD_LINK_CLASS} ${widthClassName}`}
       >
-        <TitleArt
-          title={details.title}
-          src={details.artUrl}
-          aspect="backdrop"
-          className={NOT_AVAILABLE_ART_CLASS}
-        >
-          <ProgressBar
-            progress={entry.progress}
-            className="absolute inset-x-0 bottom-0"
-          />
-        </TitleArt>
-        <div className="mt-2 flex flex-col px-0.5">
-          <span className="truncate text-sm font-semibold">
-            {details.title}
-          </span>
-          {details.subtitle ? (
-            <span className="truncate text-xs text-muted-foreground">
-              {details.subtitle}
-            </span>
-          ) : null}
-          <NotAvailableLabel className="text-xs" />
-        </div>
+        {cardBody}
       </Link>
     )
   }
 
   return (
-    <div
-      ref={cardRef}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && expanded) {
-          event.stopPropagation()
-          onCollapse?.()
-          triggerRef.current?.focus()
-        }
-      }}
-      className={cn(
-        widthClassName,
-        'rounded-lg transition-[background-color,box-shadow] duration-200 motion-reduce:transition-none',
-        expanded && 'bg-card shadow-lg ring-1 ring-border',
-      )}
-    >
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-expanded={expanded}
+    <Popover>
+      <PopoverTrigger
         aria-label={details.label}
-        onClick={onToggle}
-        className={cn(CARD_LINK_CLASS, 'w-full cursor-pointer text-left')}
+        className={cn(
+          CARD_LINK_CLASS,
+          widthClassName,
+          'cursor-pointer text-left',
+        )}
       >
-        <TitleArt
-          title={details.title}
-          src={details.artUrl}
-          aspect="backdrop"
-          className={cn(ART_HOVER_CLASS, expanded && 'rounded-b-none')}
+        {cardBody}
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={details.label}
+        side="bottom"
+        sideOffset={8}
+        className={cn(widthClassName, 'flex-row items-center gap-2 p-2.5')}
+      >
+        <PlayLink
+          playable={details.playable}
+          className={buttonVariants({
+            size: 'sm',
+            className: 'flex-1 gap-1.5 text-xs font-semibold',
+          })}
         >
-          <ProgressBar
-            progress={entry.progress}
-            className="absolute inset-x-0 bottom-0"
-          />
-        </TitleArt>
-        <div
-          className={cn(
-            'flex flex-col transition-[padding] duration-200 motion-reduce:transition-none',
-            expanded ? 'px-2.5 pt-2 pb-1' : 'px-0.5 pt-2',
-          )}
+          <PlayIcon className="size-3.5 fill-current" />
+          Play
+        </PlayLink>
+        <Link
+          {...details.page}
+          className={buttonVariants({
+            variant: 'secondary',
+            size: 'sm',
+            className: 'flex-1 text-xs font-semibold whitespace-nowrap',
+          })}
         >
-          <span className="truncate text-sm font-semibold">
-            {details.title}
-          </span>
-          {details.subtitle ? (
-            <span className="truncate text-xs text-muted-foreground">
-              {details.subtitle}
-            </span>
-          ) : null}
-        </div>
-      </button>
-      {expanded ? (
-        <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2.5">
-          <PlayLink
-            playable={details.playable}
-            className={buttonVariants({
-              size: 'sm',
-              className: 'flex-1 gap-1.5 text-xs font-semibold',
-            })}
-          >
-            <PlayIcon className="size-3.5 fill-current" />
-            Play
-          </PlayLink>
-          <Link
-            {...details.page}
-            className={buttonVariants({
-              variant: 'secondary',
-              size: 'sm',
-              className: 'flex-1 text-xs font-semibold whitespace-nowrap',
-            })}
-          >
-            {details.pageAction}
-          </Link>
-        </div>
-      ) : null}
-    </div>
+          {details.pageAction}
+        </Link>
+      </PopoverContent>
+    </Popover>
   )
 }
