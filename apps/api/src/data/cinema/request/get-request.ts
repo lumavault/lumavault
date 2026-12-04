@@ -2,6 +2,7 @@ import {
   isActiveJob,
   isJobFor,
 } from '#/data/cinema/download-job/get-download-job.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
@@ -116,6 +117,6 @@ export async function getRemainingRequests(
   )
   return {
     priority,
-    hasAsap: rows.some((row) => row.mode === 'asap'),
+    hasRelayMode: rows.some((row) => isRelayMode(row.mode)),
   }
 }

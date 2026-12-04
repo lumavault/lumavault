@@ -19,8 +19,8 @@ export interface MyRequestItem {
   job: DownloadJobRow
 }
 
-/** The requests left on a job: the highest priority, null when none is left, and whether any is Play now. */
+/** The requests left on a job: the highest priority, null when none is left, and whether any is Play now or Wait for quality. */
 export interface RemainingRequests {
   priority: RequestPriorityValue | null
-  hasAsap: boolean
+  hasRelayMode: boolean
 }

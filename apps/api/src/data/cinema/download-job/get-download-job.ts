@@ -1,6 +1,6 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, desc, eq, inArray, or, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
 
 import type { DownloadJobRow, DownloadTarget } from './types.js'
 
@@ -32,6 +32,14 @@ export function downloadJobTarget(row: DownloadJobRow): DownloadTarget {
 /** Matches queued and downloading jobs, the ones a title may have only one of. */
 export function isActiveJob(): SQL {
   return inArray(cinemaDownloadJobs.status, ['queued', 'downloading'])
+}
+
+/**
+ * Orders Play now and Wait for quality jobs before When ready ones (false sorts first), in one
+ * tier, matching the claim index.
+ */
+export function whenReadyLast(): SQL {
+  return sql`(${cinemaDownloadJobs.mode} = 'when_ready')`
 }
 
 /** The title's queued or downloading job, or null. */

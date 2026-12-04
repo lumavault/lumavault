@@ -7,12 +7,13 @@ import {
   downloadJobTarget,
   getActiveDownloadJob,
 } from '#/data/cinema/download-job/get-download-job.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
 import {
   lowerQueuedDownloadJob,
   raiseDownloadJobPriority,
-  raiseDownloadJobToAsap,
+  raiseDownloadJobToRelayMode,
 } from '#/data/cinema/download-job/update-download-job.js'
 import { createOrRaiseRequest } from '#/data/cinema/request/create-request.js'
 import { deleteMyRequest } from '#/data/cinema/request/delete-request.js'
@@ -109,15 +110,16 @@ async function cancelMyRequest(
   if (job.status === 'queued') {
     await lowerQueuedDownloadJob(tx, job.id, {
       priority: remaining.priority,
-      whenReady: job.mode === 'asap' && !remaining.hasAsap,
+      whenReady: isRelayMode(job.mode) && !remaining.hasRelayMode,
     })
   }
 }
 
 // Joins the title's active job or queues one, then records the request with its origin and logs
 // it on the job. When the active job finishes between the insert and the read, the second pass
-// queues a new one. A Play now request makes a joined When ready job Play now; the returned row
-// reflects that.
+// queues a new one. A Play now or Wait for quality request makes a joined When ready job that
+// mode; a job already in a relay mode keeps it, and the viewer watches what it serves. The
+// returned row reflects that.
 async function joinOrQueueJob(
   tx: DbOrTx,
   userId: string,
@@ -129,10 +131,9 @@ async function joinOrQueueJob(
     const row = created ?? (found && (await lockActiveJob(tx, found.id)))
     if (row) {
       await raiseDownloadJobPriority(tx, row.id, job.priority)
-      const raised =
-        job.mode === 'asap' && row.mode === 'when_ready'
-          ? await raiseDownloadJobToAsap(tx, row.id)
-          : null
+      const raised = isRelayMode(job.mode)
+        ? await raiseDownloadJobToRelayMode(tx, row.id, job.mode)
+        : null
       await createOrRaiseRequest(tx, {
         userId,
         jobId: row.id,
@@ -181,12 +182,17 @@ export const module: ApiModule = {
         }
         return joined
       })
-      // A Play now job gets its candidates now rather than on the worker's next pass. The
-      // reply does not wait for the sources; the worker retries anything that fails here.
+      // A Play now or Wait for quality job gets its candidates now rather than on the worker's
+      // next pass. The reply does not wait for the sources; the worker retries anything that
+      // fails here.
       for (const row of rows) {
-        if (row.mode === 'asap' && row.status === 'queued' && !row.candidates) {
+        if (
+          isRelayMode(row.mode) &&
+          row.status === 'queued' &&
+          !row.candidates
+        ) {
           void chooseCandidatesForJob(ctx, row).catch((err: unknown) =>
-            console.error('cinema play now candidate choice failed', err),
+            console.error('cinema relay candidate choice failed', err),
           )
         }
       }

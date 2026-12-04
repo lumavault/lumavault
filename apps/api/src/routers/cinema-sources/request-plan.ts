@@ -1,6 +1,7 @@
 // Turns a viewer's request for a movie, an episode, or a season into the titles to queue and
 // their priorities, using TMDB for episode lists and the library for what is already playable.
 import { Code, ConnectError } from '@connectrpc/connect'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadTarget,
   NewDownloadJob,
@@ -24,7 +25,7 @@ import {
 } from '#/services/cinema-library/index.js'
 
 import {
-  seasonPlayNowError,
+  seasonRelayModeError,
   titleInLibraryError,
   type RequestTargetValue,
 } from './convert.js'
@@ -170,9 +171,9 @@ async function nextEpisode(
  * The jobs a request needs, in title order. A movie or episode is high; an episode also queues
  * the next aired episode at medium. A season queues its aired episodes low, with the first two
  * high and medium. Titles already in the library are left out, and a request for nothing but
- * in-library titles fails with AlreadyExists. Play now applies to the movie or episode asked
- * for only; a next episode queued alongside it stays When ready, and a season fails with
- * InvalidArgument.
+ * in-library titles fails with AlreadyExists. Play now and Wait for quality apply to the movie
+ * or episode asked for only; a next episode queued alongside it stays When ready, and a season
+ * fails with InvalidArgument.
  */
 export async function planRequest(
   ctx: ModuleContext,
@@ -181,8 +182,8 @@ export async function planRequest(
   mode: RequestModeValue,
   now = new Date(),
 ): Promise<PlannedRequest[]> {
-  if (mode === 'asap' && target.kind === 'season') {
-    throw seasonPlayNowError()
+  if (isRelayMode(mode) && target.kind === 'season') {
+    throw seasonRelayModeError()
   }
   const tmdb = resolveTmdb(ctx)
   const today = now.toISOString().slice(0, 10)

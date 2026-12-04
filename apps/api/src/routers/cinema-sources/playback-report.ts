@@ -7,6 +7,7 @@ import type {
 } from '#/data/cinema/download-job-event/types.js'
 import { getDownloadJobByIdForUpdate } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getLatestDownloadJobs } from '#/data/cinema/download-job/get-download-job.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import { requireCinemaAccess } from '#/routers/cinema/convert.js'
 import type { ApiModule } from '#/server/modules.js'
 
@@ -28,13 +29,13 @@ export const module: ApiModule = {
     router.rpc(
       CinemaSourcesService.method.reportPlayNowPlayback,
       async (req, call) => {
-        // Same rule as the relay: anyone who can request the title may watch its Play now job.
+        // Same rule as the relay: anyone who can request the title may watch its relay job.
         const { viewer } = await requireCinemaAccess(call, ctx)
         const target = sourceTargetFromWire(req.target)
         const [latest] = await getLatestDownloadJobs(ctx.db, [target])
         // A report sent on leaving may arrive after the relay dropped the file, so any Play now
-        // job that ever served counts.
-        if (latest?.mode !== 'asap' || !latest.servingStartedAt) {
+        // or Wait for quality job that ever served counts.
+        if (!latest || !isRelayMode(latest.mode) || !latest.servingStartedAt) {
           throw noRelayPlaybackError()
         }
         const jobId = latest.id
