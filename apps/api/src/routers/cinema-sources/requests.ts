@@ -8,7 +8,10 @@ import {
   getActiveDownloadJob,
 } from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
-import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
+import type {
+  DownloadJobRow,
+  NewDownloadJob,
+} from '#/data/cinema/download-job/types.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
 import {
   lowerQueuedDownloadJob,
@@ -52,12 +55,7 @@ import {
   sourceTargetFromWire,
   titleRequestStatusToWire,
 } from './convert.js'
-import {
-  inLibraryKeys,
-  planRequest,
-  targetKey,
-  type PlannedRequest,
-} from './request-plan.js'
+import { inLibraryKeys, planRequest, targetKey } from './request-plan.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 const requestIdSchema = requiredUuidSchema('request_id')
@@ -73,7 +71,7 @@ async function lockActiveJob(
 }
 
 // Withdraws or dismisses one of the viewer's own requests, holding the job's lock throughout.
-// A job left with no request of any origin is cancelled unless the relay is serving it; a queued
+// A job left with no request is cancelled unless the relay is serving it; a queued
 // job keeps going with the priority and mode of the requests left on it.
 async function cancelMyRequest(
   tx: DbOrTx,
@@ -115,15 +113,14 @@ async function cancelMyRequest(
   }
 }
 
-// Joins the title's active job or queues one, then records the request with its origin and logs
-// it on the job. When the active job finishes between the insert and the read, the second pass
+// Joins the title's active job or queues one, then records the request and logs it on the job. When the active job finishes between the insert and the read, the second pass
 // queues a new one. A Play now or Wait for quality request makes a joined When ready job that
 // mode; a job already in a relay mode keeps it, and the viewer watches what it serves. The
 // returned row reflects that.
 async function joinOrQueueJob(
   tx: DbOrTx,
   userId: string,
-  job: PlannedRequest,
+  job: NewDownloadJob,
 ): Promise<DownloadJobRow> {
   for (let pass = 0; pass < 2; pass++) {
     const created = await createDownloadJobIfNoneActive(tx, job)
@@ -139,7 +136,6 @@ async function joinOrQueueJob(
         jobId: row.id,
         priority: job.priority,
         mode: job.mode,
-        origin: job.origin,
       })
       await createDownloadJobEvents(tx, [
         {
@@ -148,7 +144,6 @@ async function joinOrQueueJob(
           details: {
             mode: requestModeToWire(job.mode),
             priority: requestPriorityToWire(job.priority),
-            automatic: job.origin !== 'viewer',
           },
           userId,
         },
@@ -196,12 +191,9 @@ export const module: ApiModule = {
           )
         }
       }
-      // Titles queued for the viewer, such as the next episode, stay out of the reply.
       return {
-        titles: jobs.flatMap((job, i) =>
-          job.origin === 'viewer'
-            ? [titleRequestStatusToWire(job.target, false, rows[i])]
-            : [],
+        titles: jobs.map((job, i) =>
+          titleRequestStatusToWire(job.target, false, rows[i]),
         ),
       }
     })
@@ -211,7 +203,7 @@ export const module: ApiModule = {
       async (req, call) => {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const targets = req.targets.map(sourceTargetFromWire)
-        // Only the caller's own requests count; others' and automatic ones look untouched.
+        // Only the caller's own requests count; others' look untouched.
         const [library, jobs] = await Promise.all([
           inLibraryKeys(ctx.db, targets, viewer.userId),
           getMyLatestRequestedJobs(ctx.db, viewer.userId, targets),

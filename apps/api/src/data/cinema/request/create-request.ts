@@ -7,12 +7,9 @@ import type { DbOrTx } from '#/db/index.js'
 import { cinemaRequests } from '#/db/schemas/cinema/requests.js'
 import { and, eq, gt, inArray } from 'drizzle-orm'
 
-import type { RequestOriginValue } from './types.js'
-
 /**
- * Records a viewer's request for a job's title. Asking again keeps one row, raises its
- * priority and mode when the new one is higher or faster, and turns an automatic row into a
- * viewer row when the viewer now asks themselves. A viewer row never goes back to automatic.
+ * Records a viewer's request for a job's title. Asking again keeps one row and raises its
+ * priority and mode when the new one is higher or faster.
  */
 export async function createOrRaiseRequest(
   db: DbOrTx,
@@ -21,7 +18,6 @@ export async function createOrRaiseRequest(
     jobId: string
     priority: RequestPriorityValue
     mode: RequestModeValue
-    origin: RequestOriginValue
   },
 ): Promise<void> {
   const t = cinemaRequests
@@ -34,12 +30,6 @@ export async function createOrRaiseRequest(
     return
   }
   const sameRow = and(eq(t.userId, input.userId), eq(t.jobId, input.jobId))
-  if (input.origin === 'viewer') {
-    await db
-      .update(t)
-      .set({ origin: 'viewer' })
-      .where(and(sameRow, eq(t.origin, 'automatic')))
-  }
   const slower = slowerModes(input.mode)
   if (slower.length > 0) {
     await db
