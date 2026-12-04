@@ -37,6 +37,12 @@ export const DISTINCT_VIEWER_POINTS = 5
 // Each request on the title; someone asked for it on purpose.
 export const REQUEST_POINTS = 3
 
+// Fair share
+
+// A person over their fair share has their files' scores multiplied by (share / charge) to this
+// power, so at 1 someone charged twice their share keeps half the score. Higher punishes harder.
+export const FAIR_SHARE_EXPONENT = 1
+
 // Worker
 
 // How often the worker checks library usage against the cap.

@@ -33,8 +33,8 @@ import type { EvictionEpisode, EvictionFile } from './types.js'
 
 /**
  * Every stored Cinema video with the facts eviction ranking reads. Plays, viewers, and requests
- * count only activity at or after activitySince. Files whose video object is already
- * released, such as one mid-delete, are left out.
+ * count only activity at or after activitySince; requesters include every request on the title.
+ * Files whose video object is already released, such as one mid-delete, are left out.
  */
 export async function getEvictionFiles(
   db: DbOrTx,
@@ -82,6 +82,7 @@ export async function getEvictionFiles(
     recentPlaybackRows,
     progressRows,
     jobRows,
+    requesterRows,
     catalogRows,
   ] = await Promise.all([
     db
@@ -157,6 +158,21 @@ export async function getEvictionFiles(
         ),
       )
       .groupBy(cinemaDownloadJobs.id),
+    db
+      .selectDistinct({
+        job: {
+          tmdbMovieId: cinemaDownloadJobs.tmdbMovieId,
+          tmdbSeriesId: cinemaDownloadJobs.tmdbSeriesId,
+          seasonNumber: cinemaDownloadJobs.seasonNumber,
+          episodeNumber: cinemaDownloadJobs.episodeNumber,
+        },
+        userId: cinemaRequests.userId,
+      })
+      .from(cinemaRequests)
+      .innerJoin(
+        cinemaDownloadJobs,
+        eq(cinemaDownloadJobs.id, cinemaRequests.jobId),
+      ),
     seriesIds.length === 0
       ? Promise.resolve([])
       : db
@@ -209,6 +225,19 @@ export async function getEvictionFiles(
       activeTitles.add(key)
     }
     requests.set(key, (requests.get(key) ?? 0) + requestCount)
+  }
+
+  const requesters = new Map<string, Set<string>>()
+  for (const { job, userId } of requesterRows) {
+    const key = titleKey(
+      job.tmdbMovieId,
+      job.tmdbSeriesId,
+      job.seasonNumber,
+      job.episodeNumber,
+    )
+    const ids = requesters.get(key) ?? new Set<string>()
+    ids.add(userId)
+    requesters.set(key, ids)
   }
 
   const lowestRegularSeason = new Map<string, number>()
@@ -269,6 +298,7 @@ export async function getEvictionFiles(
         lastFinishedAt: titleId ? (finishedAt.get(titleId) ?? null) : null,
       },
       requests: (key && requests.get(key)) || 0,
+      requesterIds: [...((key && requesters.get(key)) || [])],
       episode: evictionEpisode,
     }
   })

@@ -20,6 +20,7 @@ export {
 } from './evict.js'
 export {
   evictionHardBlock,
+  fairShareOverages,
   keepScore,
   rankEvictionCandidates,
   type EvictionCandidate,

@@ -84,9 +84,9 @@ export async function evictColdFiles(
       ctx.db,
       new Date(at.getTime() - USAGE_WINDOW_MS),
     )
-    const [next] = rankEvictionCandidates(
-      files.filter((f) => !passedOver.has(f.mediaFileId)),
-      at,
+    // Rank every file, so ones passed over still count toward charges and usage.
+    const next = rankEvictionCandidates(files, at).find(
+      (c) => !passedOver.has(c.file.mediaFileId),
     )
     if (!next) {
       // Only hard-blocked files are left; a later pass retries once they are free.

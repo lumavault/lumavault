@@ -27,6 +27,8 @@ export interface EvictionFile {
   progress: { lastUnfinishedAt: Date | null; lastFinishedAt: Date | null }
   /** Requests since the activity cutoff on every job for the file's movie or episode. */
   requests: number
+  /** Everyone with a request on any job for the file's movie or episode, at any time. */
+  requesterIds: string[]
   episode: EvictionEpisode | null
 }
 

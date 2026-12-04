@@ -17,6 +17,7 @@ import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import {
   evictionHardBlock,
+  fairShareOverages,
   keepScore,
   rankEvictionCandidates,
 } from '#/workers/cinema-sources-eviction/index.js'
@@ -25,6 +26,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
@@ -42,6 +44,7 @@ let database: TestDatabase
 let nextTmdbId = 1
 let viewerId: string
 let otherViewerId: string
+let adminId: string
 
 function ago(ms: number): Date {
   return new Date(NOW.getTime() - ms)
@@ -68,6 +71,20 @@ async function addUnfinishedProgress(movieId: string, at: Date) {
     positionMs: 60_000n,
     durationMs: 600_000n,
     updatedAt: at,
+  })
+}
+
+// Older than the usage window, so it charges the requester without adding a request bonus.
+async function addRequest(fileId: string, userId: string) {
+  const [job] = await database.db
+    .select({ id: cinemaDownloadJobs.id })
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.mediaFileId, fileId))
+  await database.db.insert(cinemaRequests).values({
+    userId,
+    jobId: job!.id,
+    priority: 'low',
+    createdAt: ago(120 * DAY_MS),
   })
 }
 
@@ -167,9 +184,11 @@ beforeAll(async () => {
   await pushAllSchemas(database)
   viewerId = randomUUID()
   otherViewerId = randomUUID()
+  adminId = randomUUID()
   await database.db.insert(user).values([
     { id: viewerId, name: 'Viewer', email: `${viewerId}@example.com` },
     { id: otherViewerId, name: 'Other', email: `${otherViewerId}@example.com` },
+    { id: adminId, name: 'Admin', email: `${adminId}@example.com` },
   ])
 })
 
@@ -362,5 +381,104 @@ describe('rankEvictionCandidates', () => {
       16 + 10 * 0.5 ** (1 / 3),
       6,
     )
+  })
+
+  it("ranks the files of a viewer over their fair share before the other viewer's equally cold ones", async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const mine = [await addMovie(old), await addMovie(old), await addMovie(old)]
+    for (const movie of mine) await addRequest(movie.fileId, viewerId)
+    const theirs = await addMovie(old)
+    await addRequest(theirs.fileId, otherViewerId)
+    // Downloaded, but its requesters are gone: charged to no one and neutral.
+    const orphan = await addMovie(old)
+
+    // Five equal files and two people charged: a share is 2.5 files, the viewer is charged 3.
+    const files = await loadFiles()
+    expect(fairShareOverages(files)).toEqual(new Map([[viewerId, 1.2]]))
+
+    const ranked = rankEvictionCandidates(files, NOW)
+    const order = ranked.map((c) => c.file.mediaFileId)
+    expect(order.slice(0, 3).sort()).toEqual(mine.map((m) => m.fileId).sort())
+    expect(order.slice(3).sort()).toEqual([theirs.fileId, orphan.fileId].sort())
+
+    const keepOf = (fileId: string) =>
+      ranked.find((c) => c.file.mediaFileId === fileId)!.keep
+    const neutral = keepOf(theirs.fileId)
+    expect(neutral.factors).toEqual([])
+    expect(keepOf(orphan.fileId)).toEqual(neutral)
+    // Charged 1.2 times the share, so the score is divided by 1.2.
+    const penalized = keepOf(mine[0]!.fileId)
+    expect(penalized.score).toBeCloseTo(neutral.score / 1.2, 9)
+    expect(penalized.factors.map((f) => f.kind)).toEqual(['fair_share'])
+    expect(penalized.factors[0]!.value).toBeCloseTo(
+      penalized.score - neutral.score,
+      9,
+    )
+  })
+
+  it('averages the fair share effect of everyone a shared file is charged to', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const shared = await addMovie(old)
+    await addRequest(shared.fileId, viewerId)
+    await addRequest(shared.fileId, otherViewerId)
+    const mine = await addMovie(old)
+    await addRequest(mine.fileId, viewerId)
+    const alsoMine = await addMovie(old)
+    await addRequest(alsoMine.fileId, viewerId)
+
+    // A share is 1.5 files; the viewer is charged 2.5 and the other viewer 0.5.
+    const files = await loadFiles()
+    expect(fairShareOverages(files)).toEqual(new Map([[viewerId, 2.5 / 1.5]]))
+
+    const ranked = rankEvictionCandidates(files, NOW)
+    const keepOf = (fileId: string) =>
+      ranked.find((c) => c.file.mediaFileId === fileId)!.keep
+    const unscaled = keepScore(
+      files.find((f) => f.mediaFileId === shared.fileId)!,
+      NOW,
+    ).score
+    // The viewer's half keeps 0.6 of the score and the other viewer's half all of it.
+    expect(keepOf(mine.fileId).score).toBeCloseTo(unscaled * 0.6, 9)
+    expect(keepOf(shared.fileId).score).toBeCloseTo(unscaled * 0.8, 9)
+    expect(ranked.at(-1)!.file.mediaFileId).toBe(shared.fileId)
+  })
+
+  it('charges a Super-Admin nothing for hand uploads, even on titles they requested', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const uploads = [
+      await addMovie({ ...old, downloaded: false }),
+      await addMovie({ ...old, downloaded: false }),
+      await addMovie({ ...old, downloaded: false }),
+    ]
+    for (const upload of uploads) {
+      const [job] = await database.db
+        .insert(cinemaDownloadJobs)
+        .values({
+          tmdbMovieId: upload.tmdbMovieId,
+          displayTitle: 'Requested before the upload',
+          priority: 'low',
+          status: 'cancelled',
+        })
+        .returning()
+      await database.db
+        .insert(cinemaRequests)
+        .values({ userId: adminId, jobId: job!.id, priority: 'low' })
+    }
+    const mine = await addMovie(old)
+    await addRequest(mine.fileId, viewerId)
+    const theirs = await addMovie(old)
+    await addRequest(theirs.fileId, otherViewerId)
+
+    const files = await loadFiles()
+    expect(
+      files.find((f) => f.mediaFileId === uploads[0]!.fileId)!.requesterIds,
+    ).toEqual([adminId])
+    // Only the two viewers are charged, one file each, so no one is over.
+    expect(fairShareOverages(files)).toEqual(new Map())
+    for (const candidate of rankEvictionCandidates(files, NOW)) {
+      expect(candidate.keep.factors.map((f) => f.kind)).not.toContain(
+        'fair_share',
+      )
+    }
   })
 })
