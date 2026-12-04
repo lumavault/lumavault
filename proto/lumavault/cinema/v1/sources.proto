@@ -67,7 +67,7 @@ service CinemaSourcesService {
   }
 
   // Lists the caller's own requests: every active one, plus finished ones from the last 30
-  // days. Automatic requests are left out.
+  // days. A next episode queued for the caller counts as their request.
   rpc ListMyRequests(ListMyRequestsRequest) returns (ListMyRequestsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -472,7 +472,8 @@ message RequestTitleRequest {
 }
 
 message RequestTitleResponse {
-  // One entry per requested movie or episode; a season lists every episode.
+  // One entry per movie or episode queued for the caller, including a next episode queued
+  // with the one asked for; a season lists every episode.
   repeated TitleRequestStatus titles = 1;
 }
 
@@ -662,9 +663,8 @@ message RequeuedEvent {}
 message RequestedEvent {
   RequestMode mode = 1;
   RequestPriority priority = 2;
-  // True when the request was queued for the viewer rather than asked for, such as the next
-  // episode.
-  bool automatic = 3;
+  reserved 3;
+  reserved "automatic";
 }
 
 // A downloader took the job under a new lease.

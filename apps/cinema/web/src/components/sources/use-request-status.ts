@@ -85,7 +85,7 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
     (query.data?.titles ?? []).map((title) => [targetKey(title.target), title]),
   )
   return {
-    // The server leaves out titles a viewer did not request, such as the episode it queues next.
+    // The server reports only the caller's requests, including a next episode queued for them.
     statusOf: (target) =>
       query.data
         ? (byKey.get(targetKey(target))?.status ?? RequestStatus.NOT_REQUESTED)

@@ -1121,7 +1121,6 @@ describe('the job event log', () => {
       details: {
         mode: RequestMode.WHEN_READY,
         priority: RequestPriority.HIGH,
-        automatic: false,
       },
     })
     expect(events[2]!.details).toMatchObject({ candidateIndex: 0 })

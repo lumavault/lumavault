@@ -19,14 +19,6 @@ import { and, desc, eq, gt, or } from 'drizzle-orm'
 
 import type { MyRequestItem, RemainingRequests, RequestRow } from './types.js'
 
-// Only requests the viewer made themselves; automatic ones stay out of their view.
-function isOwnViewerRequest(userId: string) {
-  return and(
-    eq(cinemaRequests.userId, userId),
-    eq(cinemaRequests.origin, 'viewer'),
-  )
-}
-
 /**
  * The viewer's own requests on active jobs, plus those whose job finished after the given time,
  * newest first.
@@ -48,14 +40,17 @@ export async function getMyRequests(
       cinemaDownloadJobs,
       eq(cinemaDownloadJobs.id, cinemaRequests.jobId),
     )
-    .leftJoin(cinemaMovies, eq(cinemaMovies.tmdbId, cinemaDownloadJobs.tmdbMovieId))
+    .leftJoin(
+      cinemaMovies,
+      eq(cinemaMovies.tmdbId, cinemaDownloadJobs.tmdbMovieId),
+    )
     .leftJoin(
       cinemaSeries,
       eq(cinemaSeries.tmdbId, cinemaDownloadJobs.tmdbSeriesId),
     )
     .where(
       and(
-        isOwnViewerRequest(userId),
+        eq(cinemaRequests.userId, userId),
         or(isActiveJob(), gt(cinemaDownloadJobs.updatedAt, finishedSince)),
       ),
     )
@@ -67,7 +62,7 @@ export async function getMyRequests(
   }))
 }
 
-/** One of the viewer's own requests by ID, or null when it is missing, automatic, or not theirs. */
+/** One of the viewer's own requests by ID, or null when it is missing or not theirs. */
 export async function getMyRequestById(
   db: DbOrTx,
   userId: string,
@@ -77,14 +72,17 @@ export async function getMyRequestById(
     .select()
     .from(cinemaRequests)
     .where(
-      and(eq(cinemaRequests.id, uuid(requestId)), isOwnViewerRequest(userId)),
+      and(
+        eq(cinemaRequests.id, uuid(requestId)),
+        eq(cinemaRequests.userId, userId),
+      ),
     )
     .limit(1)
     .catch(noRowsOnBadUuid)
   return row ?? null
 }
 
-/** The newest job of each given title that the viewer asked for themselves. */
+/** The newest job of each given title that the viewer has a request on. */
 export async function getMyLatestRequestedJobs(
   db: DbOrTx,
   userId: string,
@@ -101,7 +99,7 @@ export async function getMyLatestRequestedJobs(
     )
     .from(cinemaRequests)
     .innerJoin(t, eq(t.id, cinemaRequests.jobId))
-    .where(and(isOwnViewerRequest(userId), or(...targets.map(isJobFor))))
+    .where(and(eq(cinemaRequests.userId, userId), or(...targets.map(isJobFor))))
     .orderBy(
       t.tmdbMovieId,
       t.tmdbSeriesId,
@@ -113,7 +111,7 @@ export async function getMyLatestRequestedJobs(
   return rows.map((row) => row.job)
 }
 
-/** The requests of any origin still on a job. */
+/** The requests still on a job. */
 export async function getRemainingRequests(
   db: DbOrTx,
   jobId: string,
