@@ -1,9 +1,14 @@
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { requireSuperAdmin } from '#/guards.js'
+import { parseNonNegativeBigint } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
-import { getInstanceStorage } from '#/services/quotas/index.js'
+import {
+  getInstanceStorage,
+  setInstanceStorageLimit,
+  setSharedLibraryCap,
+} from '#/services/quotas/index.js'
 
-import { instanceStorageToWire } from './convert.js'
+import { instanceStorageToWire, sharedLibraryAppFromWire } from './convert.js'
 
 // The instance storage limit and how the pool is shared. Super-Admin only.
 export const module: ApiModule = {
@@ -11,7 +16,25 @@ export const module: ApiModule = {
   rpc(router, ctx) {
     router.rpc(IamService.method.getInstanceStorage, async (_req, call) => {
       await requireSuperAdmin(call, ctx)
-      return instanceStorageToWire(await getInstanceStorage(ctx))
+      return { storage: instanceStorageToWire(await getInstanceStorage(ctx)) }
+    })
+
+    router.rpc(IamService.method.setInstanceStorageLimit, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const limitBytes = parseNonNegativeBigint(req.limitBytes, 'limit_bytes')
+      await setInstanceStorageLimit(ctx, limitBytes)
+      return { storage: instanceStorageToWire(await getInstanceStorage(ctx)) }
+    })
+
+    router.rpc(IamService.method.setSharedLibraryCap, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const app = sharedLibraryAppFromWire(req.app)
+      const capBytes =
+        req.capBytes === undefined
+          ? null
+          : parseNonNegativeBigint(req.capBytes, 'cap_bytes')
+      await setSharedLibraryCap(ctx, app, capBytes)
+      return { storage: instanceStorageToWire(await getInstanceStorage(ctx)) }
     })
   },
 }

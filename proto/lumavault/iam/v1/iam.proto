@@ -74,6 +74,14 @@ service IamService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Sets the instance storage limit. Refused below pool usage, above the disk ceiling, or
+  // when the Gateway cannot be reached. Once set, the limit cannot be cleared. Super-Admin only.
+  rpc SetInstanceStorageLimit(SetInstanceStorageLimitRequest) returns (SetInstanceStorageLimitResponse);
+
+  // Sets one app's shared library cap, or clears it when no cap is given. Refused below what
+  // the library holds. Super-Admin only.
+  rpc SetSharedLibraryCap(SetSharedLibraryCapRequest) returns (SetSharedLibraryCapResponse);
+
   // Creates a long-lived API key for background tools, owned by the caller. The key is
   // returned only here. Super-Admin only, and only from a signed-in session.
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
@@ -360,9 +368,33 @@ message RunWorkerResponse {
 
 message GetInstanceStorageRequest {}
 
+message GetInstanceStorageResponse {
+  InstanceStorage storage = 1;
+}
+
+message SetInstanceStorageLimitRequest {
+  // Billed bytes. Must lie between pool usage and the disk ceiling.
+  uint64 limit_bytes = 1;
+}
+
+message SetInstanceStorageLimitResponse {
+  InstanceStorage storage = 1;
+}
+
+message SetSharedLibraryCapRequest {
+  // An app with a shared library: Cinema or Arcade.
+  App app = 1;
+  // Unset clears the cap. Must not be below what the library holds.
+  optional uint64 cap_bytes = 2;
+}
+
+message SetSharedLibraryCapResponse {
+  InstanceStorage storage = 1;
+}
+
 // The instance storage picture. Households and shared libraries all draw from one pool
 // bounded by the instance limit.
-message GetInstanceStorageResponse {
+message InstanceStorage {
   // Unset until the Super-Admin sets a limit.
   optional uint64 limit_bytes = 1;
   // Billed bytes held by every household and shared library.

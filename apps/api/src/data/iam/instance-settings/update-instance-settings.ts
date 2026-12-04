@@ -10,3 +10,14 @@ export async function markSetupCompleted(db: DbOrTx, at: Date): Promise<void> {
     .set({ setupCompletedAt: at })
     .where(eq(iamInstanceSettings.id, INSTANCE_SETTINGS_ID))
 }
+
+/** Sets the instance storage limit in billed bytes. */
+export async function setInstanceStorageLimitBytes(
+  db: DbOrTx,
+  limitBytes: bigint,
+): Promise<void> {
+  await db
+    .update(iamInstanceSettings)
+    .set({ storageLimitBytes: limitBytes })
+    .where(eq(iamInstanceSettings.id, INSTANCE_SETTINGS_ID))
+}
