@@ -6,6 +6,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   DownloadJobStatus,
   DownloadStep,
+  EvictionFactorKind,
   QualityPreset,
   RelayStreamFormat,
   RequestMode,
@@ -48,6 +49,7 @@ import type {
   cinemaRelayStreamFormat,
   StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
+import type { EvictionFactorKindValue } from '#/db/schemas/cinema/storage.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -327,6 +329,7 @@ const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 export function myRequestToWire({
   request,
   job,
+  libraryId,
 }: MyRequestItem): MessageInitShape<typeof MyRequestSchema> {
   return {
     id: request.id,
@@ -340,6 +343,7 @@ export function myRequestToWire({
     step: viewerStepFor(job),
     percent: viewerPercentFor(job),
     requestedAt: timestampFromDate(request.createdAt),
+    libraryId: libraryId ?? '',
   }
 }
 
@@ -577,7 +581,27 @@ export function evictionToWire({
     sizeBytes: eviction.sizeBytes,
     lastActivityAt: timestampFromDate(eviction.lastActivityAt),
     evictedAt: timestampFromDate(eviction.evictedAt),
+    keepScore: eviction.keepScore ?? undefined,
+    factors: (eviction.factors ?? []).map((f) => ({
+      kind: EVICTION_FACTOR_TO_WIRE[f.kind],
+      value: f.value,
+    })),
   }
+}
+
+const EVICTION_FACTOR_TO_WIRE: Record<
+  EvictionFactorKindValue,
+  EvictionFactorKind
+> = {
+  partly_watched: EvictionFactorKind.PARTLY_WATCHED,
+  next_up: EvictionFactorKind.NEXT_UP,
+  recently_added: EvictionFactorKind.RECENTLY_ADDED,
+  pilot: EvictionFactorKind.PILOT,
+  hand_upload: EvictionFactorKind.HAND_UPLOAD,
+  plays: EvictionFactorKind.PLAYS,
+  distinct_viewers: EvictionFactorKind.DISTINCT_VIEWERS,
+  requests: EvictionFactorKind.REQUESTS,
+  fair_share: EvictionFactorKind.FAIR_SHARE,
 }
 
 /** file or hls: how the relay serves a Play now job. */

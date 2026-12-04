@@ -42,6 +42,9 @@ func (g *gateway) CommitObject(ctx context.Context, req *lumavaultv1.CommitObjec
 	if err := validate.CommitRequest(req); err != nil {
 		return nil, toConnectError(ctx, err)
 	}
+	if err := g.checkReserve(); err != nil {
+		return nil, toConnectError(ctx, err)
+	}
 
 	hashes := req.GetChunkHashes()
 	if thumb := req.GetThumbnailChunkHash(); thumb != "" {

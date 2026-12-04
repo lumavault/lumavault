@@ -1,5 +1,5 @@
 {
-  "id": "37fa9ed3-64bb-491f-a59d-9d9b9d50efe6",
+  "id": "057c5c56-8088-4918-84de-81f86b87d887",
   "prevId": "4fef9efe-c341-489c-989f-603817ed2719",
   "version": "7",
   "dialect": "postgresql",
@@ -1573,12 +1573,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "original_language": {
-          "name": "original_language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "attempts": {
           "name": "attempts",
           "type": "integer",
@@ -2072,6 +2066,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "keep_score": {
+          "name": "keep_score",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "factors": {
+          "name": "factors",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

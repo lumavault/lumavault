@@ -1,5 +1,14 @@
 import { sql } from 'drizzle-orm'
-import { bigint, check, index, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import {
+  bigint,
+  check,
+  doublePrecision,
+  index,
+  jsonb,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core'
 
 import { user } from '../auth.js'
 import { cinemaEpisodes, cinemaMediaFiles, cinemaMovies } from '../cinema.js'
@@ -56,6 +65,24 @@ export const cinemaPlaybackEvents = cinemaSchema.table(
 
 // Evictions
 
+// A part of the keep score, matching EvictionFactorKind in sources.proto.
+export type EvictionFactorKindValue =
+  | 'partly_watched'
+  | 'next_up'
+  | 'recently_added'
+  | 'pilot'
+  | 'hand_upload'
+  | 'plays'
+  | 'distinct_viewers'
+  | 'requests'
+  | 'fair_share'
+
+// One factor of an eviction's keep score and what it added to the score.
+export interface StoredEvictionFactor {
+  kind: EvictionFactorKindValue
+  value: number
+}
+
 // One row per file the eviction worker deleted. The title is saved at eviction time so the
 // row still reads after the catalog entry is gone; the links go null then.
 export const cinemaEvictions = cinemaSchema.table(
@@ -77,6 +104,10 @@ export const cinemaEvictions = cinemaSchema.table(
     evictedAt: timestamp('evicted_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // The file's keep score when it was chosen and its breakdown. Null on rows from before
+    // eviction was ranked by score.
+    keepScore: doublePrecision('keep_score'),
+    factors: jsonb('factors').$type<StoredEvictionFactor[]>(),
   },
   (t) => [
     check(

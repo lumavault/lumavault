@@ -13,6 +13,9 @@ import (
 	"github.com/lumavault/lumavault/core/internal/validate"
 )
 
+// errBelowReserve means free disk space is under the Gateway's reserve, so new writes are refused.
+var errBelowReserve = errors.New("free disk space is below the reserve")
+
 // toConnectError maps store errors to Connect codes. Internal errors are logged and sent
 // with a generic message so file paths and other server details stay off the wire.
 func toConnectError(ctx context.Context, err error) error {
@@ -30,6 +33,8 @@ func toConnectError(ctx context.Context, err error) error {
 		code = connect.CodeInvalidArgument
 	case errors.Is(err, metadata.ErrObjectNotFound):
 		code = connect.CodeNotFound
+	case errors.Is(err, errBelowReserve):
+		code = connect.CodeResourceExhausted
 	case errors.Is(err, chunkstore.ErrChunkNotFound):
 		code = connect.CodeFailedPrecondition
 	case errors.Is(err, context.Canceled):

@@ -1190,6 +1190,21 @@ describe('ListMyRequests', () => {
     ])
   })
 
+  it('gives the library movie or series ID once the title has one', async () => {
+    await request(alice, movieTarget)
+    await request(alice, episodeTarget(1, 1))
+    expect((await myRequests(alice)).map((r) => r.libraryId)).toEqual(['', ''])
+
+    await addMovieToLibrary()
+    await addEpisodeToLibrary(1, 1)
+    const [movie] = await ctx.db.select().from(cinemaMovies)
+    const [series] = await ctx.db.select().from(cinemaSeries)
+    expect((await myRequests(alice)).map((r) => r.libraryId)).toEqual([
+      series!.id,
+      movie!.id,
+    ])
+  })
+
   it('never names sources, candidates, or downloader steps', async () => {
     await requestNow(alice, movieTarget)
     await waitForCandidates()
