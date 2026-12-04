@@ -105,8 +105,15 @@ export function useMyRequests() {
   )
 }
 
+interface CancelCallbacks {
+  onSuccess?: () => void
+  onSettled?: () => void
+}
+
 // Withdraws an active request or dismisses a finished one, then reloads the list and statuses.
-export function useCancelMyRequest() {
+export function useCancelMyRequest(
+  errorMessage = "Couldn't update this request.",
+) {
   const queryClient = useQueryClient()
   const mutation = useMutation(CinemaSourcesService.method.cancelMyRequest, {
     onSuccess: () =>
@@ -124,11 +131,11 @@ export function useCancelMyRequest() {
           }),
         }),
       ]),
-    onError: () => toast.error("Couldn't update this request."),
+    onError: () => toast.error(errorMessage),
   })
   return {
-    cancel: (requestId: string, onDone?: () => void) =>
-      mutation.mutate({ requestId }, { onSettled: onDone }),
+    cancel: (requestId: string, callbacks?: CancelCallbacks) =>
+      mutation.mutate({ requestId }, callbacks),
     pendingId: mutation.isPending ? mutation.variables.requestId : undefined,
   }
 }
