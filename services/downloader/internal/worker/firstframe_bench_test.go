@@ -47,7 +47,7 @@ func TestFirstFrameOnSlowSwarm(t *testing.T) {
 		reads []string
 	}{
 		{"file", "movie.mp4", mp4, []string{"stream"}},
-		{"hls", "movie.mkv", mkv, []string{"index.m3u8", "init.mp4", "seg-0.m4s"}},
+		{"hls", "movie.mkv", mkv, []string{"index.m3u8", "video.m3u8", "init.mp4", "seg-0.m4s"}},
 	}
 	for _, c := range cases {
 		seed := seedtest.Start(t, []seedtest.File{{Path: c.file, Data: c.data}},

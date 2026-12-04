@@ -222,8 +222,8 @@ func (f *fakeRelay) CandidateReady(jobID, key string) bool {
 	}
 	return false
 }
-func (f *fakeRelay) Drop(jobID string)             { f.record("drop " + jobID) }
-func (f *fakeRelay) Retire(jobID string)           { f.record("retire " + jobID) }
+func (f *fakeRelay) Drop(jobID string)   { f.record("drop " + jobID) }
+func (f *fakeRelay) Retire(jobID string) { f.record("retire " + jobID) }
 
 func (f *fakeRelay) record(call string) {
 	f.mu.Lock()
@@ -375,7 +375,7 @@ func TestPlayNowMKVWithAC3ServesAsHLS(t *testing.T) {
 	}
 
 	tok := relayToken(t, "job-hls")
-	res, err := http.Get(player.URL + "/v1/jobs/job-hls/index.m3u8?token=" + tok)
+	res, err := http.Get(player.URL + "/v1/jobs/job-hls/video.m3u8?token=" + tok)
 	if err != nil {
 		t.Fatal(err)
 	}
