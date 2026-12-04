@@ -1,7 +1,6 @@
 import type * as React from 'react'
 import {
   DownloadJobStatus,
-  RequestPriority,
   type DownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
@@ -13,6 +12,8 @@ import {
   type DataTableFacetedFilterOption,
 } from '@lumavault/ui/data-table'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { isActive } from '#/components/admin/cinema/sources/download-job-history'
+import { PRIORITY_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
 import { XIcon } from 'lucide-react'
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline'
@@ -65,25 +66,16 @@ export const DOWNLOAD_STATUS_OPTIONS: readonly DataTableFacetedFilterOption[] =
     value: STATUSES[status].key,
   }))
 
-const PRIORITY_LABELS: Record<RequestPriority, string> = {
-  [RequestPriority.UNSPECIFIED]: '—',
-  [RequestPriority.HIGH]: 'High',
-  [RequestPriority.MEDIUM]: 'Medium',
-  [RequestPriority.LOW]: 'Low',
-}
-
-export function isCancellable(job: DownloadJob): boolean {
-  return (
-    job.status === DownloadJobStatus.QUEUED ||
-    job.status === DownloadJobStatus.DOWNLOADING
-  )
+export function JobStatusBadge({ status }: { status: DownloadJobStatus }) {
+  const { variant, label } = STATUSES[status]
+  return <Badge variant={variant}>{label}</Badge>
 }
 
 function Muted({ children = '—' }: { children?: React.ReactNode }) {
   return <span className="text-muted-foreground">{children}</span>
 }
 
-function JobProgress({ job }: { job: DownloadJob }) {
+export function JobProgress({ job }: { job: DownloadJob }) {
   const { downloadedBytes, totalBytes } = job
   if (totalBytes === undefined || totalBytes === 0n) {
     return downloadedBytes > 0n ? formatBytes(downloadedBytes) : <Muted />
@@ -117,6 +109,7 @@ function ChosenSource({ job }: { job: DownloadJob }) {
 }
 
 export function createDownloadJobsColumns(actions: {
+  onOpen: (job: DownloadJob) => void
   onCancel: (job: DownloadJob) => void
 }): DataTableColumnDef<DownloadJob>[] {
   return [
@@ -126,6 +119,16 @@ export function createDownloadJobsColumns(actions: {
         <DataTableColumnHeader column={column} title="Title" />
       ),
       meta: { label: 'Title', cellClassName: 'font-medium' },
+      cell: ({ row }) => (
+        <Button
+          type="button"
+          variant="link"
+          className="h-auto px-0 font-medium"
+          onClick={() => actions.onOpen(row.original)}
+        >
+          {row.original.displayTitle}
+        </Button>
+      ),
     },
     {
       id: 'priority',
@@ -146,10 +149,7 @@ export function createDownloadJobsColumns(actions: {
         <DataTableColumnHeader column={column} title="Status" />
       ),
       meta: { label: 'Status' },
-      cell: ({ row }) => {
-        const status = STATUSES[row.original.status]
-        return <Badge variant={status.variant}>{status.label}</Badge>
-      },
+      cell: ({ row }) => <JobStatusBadge status={row.original.status} />,
     },
     {
       id: 'progress',
@@ -188,7 +188,7 @@ export function createDownloadJobsColumns(actions: {
       header: () => <span className="sr-only">Actions</span>,
       meta: { headerClassName: 'w-12', cellClassName: 'text-right' },
       cell: ({ row }) =>
-        isCancellable(row.original) ? (
+        isActive(row.original) ? (
           <Button
             type="button"
             variant="ghost"

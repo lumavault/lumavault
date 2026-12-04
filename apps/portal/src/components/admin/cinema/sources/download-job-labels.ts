@@ -1,0 +1,87 @@
+// Words the Portal uses for download job steps, modes, and ranking verdicts.
+import {
+  CandidateDropReason,
+  CandidateOutcome,
+  DownloadStep,
+  FileChoiceReason,
+  RelayStreamFormat,
+  RequestMode,
+  RequestPriority,
+  type CandidateVerdict,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import type { OfferRef } from '#/components/admin/cinema/sources/download-job-history'
+
+export const STEP_LABELS: Record<DownloadStep, string> = {
+  [DownloadStep.UNSPECIFIED]: 'No step reported',
+  [DownloadStep.CONNECTING]: 'Connecting',
+  [DownloadStep.DOWNLOADING]: 'Downloading',
+  [DownloadStep.PREPARING_PLAYBACK]: 'Preparing playback',
+  [DownloadStep.CONVERTING]: 'Converting',
+  [DownloadStep.SAVING]: 'Saving',
+}
+
+export const MODE_LABELS: Record<RequestMode, string> = {
+  [RequestMode.UNSPECIFIED]: 'When ready',
+  [RequestMode.WHEN_READY]: 'When ready',
+  [RequestMode.ASAP]: 'Play now',
+  [RequestMode.WAIT_FOR_QUALITY]: 'Wait for quality',
+}
+
+export const PRIORITY_LABELS: Record<RequestPriority, string> = {
+  [RequestPriority.UNSPECIFIED]: '—',
+  [RequestPriority.HIGH]: 'High',
+  [RequestPriority.MEDIUM]: 'Medium',
+  [RequestPriority.LOW]: 'Low',
+}
+
+const DROP_REASON_LABELS: Record<CandidateDropReason, string> = {
+  [CandidateDropReason.UNSPECIFIED]: 'Dropped',
+  [CandidateDropReason.WRONG_TITLE]: 'Wrong title',
+  [CandidateDropReason.LANGUAGE]: 'Language',
+  [CandidateDropReason.RELEASE_TYPE]: 'Release type',
+  [CandidateDropReason.THREE_D]: '3D',
+  [CandidateDropReason.UPSCALED]: 'Upscaled',
+  [CandidateDropReason.NOT_TORRENT]: 'Not a torrent',
+  [CandidateDropReason.TOO_FEW_SEEDERS]: 'Too few seeders',
+  [CandidateDropReason.UNKNOWN_SIZE]: 'Unknown size',
+  [CandidateDropReason.NEEDS_REENCODING]: 'Needs re-encoding',
+  [CandidateDropReason.BELOW_PLAY_NOW_FLOOR]: 'Below the Play now floor',
+}
+
+export const FILE_CHOICE_LABELS: Record<FileChoiceReason, string> = {
+  [FileChoiceReason.UNSPECIFIED]: '',
+  [FileChoiceReason.SOURCE_INDEX]: 'named by the source',
+  [FileChoiceReason.LARGEST_VIDEO]: 'largest video file',
+}
+
+export const RELAY_FORMAT_LABELS: Record<RelayStreamFormat, string> = {
+  [RelayStreamFormat.UNSPECIFIED]: 'unknown format',
+  [RelayStreamFormat.FILE]: 'the file as is',
+  [RelayStreamFormat.HLS]: 'HLS segments',
+}
+
+/** A verdict in a few words, with ranks counted from 1. */
+export function verdictLabel(verdict: CandidateVerdict | undefined): string {
+  const rank = verdict?.rank === undefined ? '' : ` #${verdict.rank + 1}`
+  switch (verdict?.outcome) {
+    case CandidateOutcome.KEPT:
+      return `Kept${rank}`
+    case CandidateOutcome.KEPT_BY_FALLBACK:
+      return `Kept by fallback${rank}`
+    case CandidateOutcome.NOT_STORED:
+      return `Ranked${rank}, not stored`
+    case CandidateOutcome.DROPPED:
+      return DROP_REASON_LABELS[verdict.dropReason]
+    default:
+      return 'Unknown'
+  }
+}
+
+/** Names an offer by its ranked position, and by its slot when a race moved it. */
+export function offerLabel(ref: OfferRef | undefined): string {
+  if (!ref) return 'an offer'
+  const name = `offer #${ref.rank + 1}`
+  return ref.slot === ref.rank
+    ? name
+    : `${name} (slot ${ref.slot + 1} after the race)`
+}

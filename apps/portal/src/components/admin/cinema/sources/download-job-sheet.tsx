@@ -1,0 +1,143 @@
+import * as React from 'react'
+import {
+  CinemaSourcesService,
+  DownloadStep,
+  RequestMode,
+  type DownloadJob,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { Separator } from '@lumavault/ui/components/ui/separator'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@lumavault/ui/components/ui/sheet'
+import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
+import { useQuery } from '@lumavault/ui/rpc'
+import { CheckSourcesPanel } from '#/components/admin/cinema/sources/check-sources-panel'
+import {
+  isActive,
+  jobMode,
+  jobTimings,
+} from '#/components/admin/cinema/sources/download-job-history'
+import {
+  MODE_LABELS,
+  PRIORITY_LABELS,
+  STEP_LABELS,
+} from '#/components/admin/cinema/sources/download-job-labels'
+import { DownloadJobTimeline } from '#/components/admin/cinema/sources/download-job-timeline'
+import { DownloadJobTimings } from '#/components/admin/cinema/sources/download-job-timings'
+import {
+  JobProgress,
+  JobStatusBadge,
+} from '#/components/admin/cinema/sources/download-jobs-columns'
+import { rpcErrorMessage } from '#/lib/format'
+
+const EVENTS_REFRESH_MS = 5000
+
+function Section({
+  title,
+  children,
+}: {
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium">{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+interface DownloadJobSheetProps {
+  /** Job to show. The sheet is open while this is set. */
+  job: DownloadJob | null
+  onClose: () => void
+}
+
+/** A download job's step, progress, timings, and everything recorded about it. */
+export function DownloadJobSheet({ job, onClose }: DownloadJobSheetProps) {
+  return (
+    <Sheet open={job !== null} onOpenChange={(open) => !open && onClose()}>
+      <SheetContent className="w-full overflow-y-auto data-[side=right]:sm:max-w-3xl">
+        {job ? <JobDetail job={job} /> : null}
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+function JobDetail({ job }: { job: DownloadJob }) {
+  const active = isActive(job)
+  const eventsQuery = useQuery(
+    CinemaSourcesService.method.getDownloadJobEvents,
+    { jobId: job.id },
+    { refetchInterval: active ? EVENTS_REFRESH_MS : false },
+  )
+  const events = eventsQuery.data?.events ?? []
+  const mode = jobMode(events)
+  // Spans still running end at the time of the latest fetch.
+  const now = eventsQuery.dataUpdatedAt || Date.now()
+
+  return (
+    <>
+      <SheetHeader>
+        <SheetTitle>{job.displayTitle}</SheetTitle>
+        <SheetDescription>
+          {mode === RequestMode.UNSPECIFIED ? '' : `${MODE_LABELS[mode]}, `}
+          {PRIORITY_LABELS[job.priority]} priority
+        </SheetDescription>
+      </SheetHeader>
+      <div className="flex flex-col gap-6 px-4 pb-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <JobStatusBadge status={job.status} />
+          {job.step === DownloadStep.UNSPECIFIED ? null : (
+            <span>{STEP_LABELS[job.step]}</span>
+          )}
+          <div className="min-w-48 flex-1">
+            <JobProgress job={job} />
+          </div>
+        </div>
+        {job.error ? (
+          <StatusAlert variant="destructive" description={job.error} />
+        ) : null}
+
+        {eventsQuery.isPending ? (
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-40 w-full" />
+          </div>
+        ) : eventsQuery.error ? (
+          <StatusAlert
+            variant="destructive"
+            description={rpcErrorMessage(
+              eventsQuery.error,
+              'Could not load this job’s history.',
+            )}
+          />
+        ) : (
+          <>
+            <Section title="Timings">
+              <DownloadJobTimings timings={jobTimings(job, events, now)} />
+            </Section>
+            <Separator />
+            <Section title="Timeline">
+              <DownloadJobTimeline events={events} />
+            </Section>
+          </>
+        )}
+        <Separator />
+        <Section title="Check sources">
+          {/* Starts over at the job's mode once its log says what that is. */}
+          <CheckSourcesPanel
+            key={mode}
+            target={job.target}
+            initialMode={mode}
+          />
+        </Section>
+      </div>
+    </>
+  )
+}

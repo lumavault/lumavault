@@ -1,0 +1,334 @@
+import { create, type MessageInitShape } from '@bufbuild/protobuf'
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
+import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CandidateDropReason,
+  CandidateOutcome,
+  DownloadJobStatus,
+  DownloadStep,
+  FileChoiceReason,
+  GetDownloadJobEventsResponseSchema,
+  ListCandidatesResponseSchema,
+  ListDownloadJobsResponseSchema,
+  ListSourcesResponseSchema,
+  RelayStreamFormat,
+  RequestMode,
+  RequestPriority,
+  SourceTransport,
+  type DownloadJobEventSchema,
+  type GetDownloadJobEventsRequest,
+  type ListCandidatesRequest,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderPortal } from '#test/support/render-portal'
+import { superAdminViewer } from '#test/support/viewers'
+import { describe, expect, it } from 'vitest'
+
+type EventInit = MessageInitShape<typeof DownloadJobEventSchema>
+
+const T0 = Date.UTC(2026, 11, 3, 20, 0, 0)
+const VIEWER = { userId: 'user-ada', userName: 'Ada' }
+
+function offer(title: string, rank?: number) {
+  return {
+    candidate: {
+      sourceId: 'src-alpha',
+      sourceName: 'Alpha',
+      streamTitle: title,
+      transport: SourceTransport.BITTORRENT,
+      resolutionHeight: 1080,
+      sizeBytes: 4_000_000_000n,
+      seeders: 40,
+    },
+    verdict:
+      rank === undefined
+        ? {
+            outcome: CandidateOutcome.DROPPED,
+            dropReason: CandidateDropReason.RELEASE_TYPE,
+          }
+        : { outcome: CandidateOutcome.KEPT, rank },
+  }
+}
+
+// A Play now job: a race won by the third offer, which then failed, and the first offer
+// finishing from the second slot.
+const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
+  [
+    0,
+    {
+      case: 'requested',
+      value: { mode: RequestMode.ASAP, priority: RequestPriority.HIGH },
+    },
+    VIEWER,
+  ],
+  [
+    1,
+    {
+      case: 'ranked',
+      value: {
+        mode: RequestMode.ASAP,
+        candidates: [
+          offer('Arrival A', 0),
+          offer('Arrival B', 1),
+          offer('Arrival C', 2),
+          offer('Arrival CAM'),
+        ],
+      },
+    },
+  ],
+  [2, { case: 'claimed', value: {} }],
+  [2, { case: 'stepChanged', value: { step: DownloadStep.CONNECTING } }],
+  [
+    6,
+    {
+      case: 'raceFinished',
+      value: {
+        winnerIndex: 2,
+        racers: [
+          { candidateIndex: 0, downloadedBytes: 0n, error: 'no peers' },
+          { candidateIndex: 1, downloadedBytes: 1_000_000n },
+          {
+            candidateIndex: 2,
+            downloadedBytes: 8_000_000n,
+            firstByteMs: 900,
+            bytesPerSecond: 2_000_000n,
+          },
+        ],
+      },
+    },
+  ],
+  [
+    6,
+    {
+      case: 'fileChosen',
+      value: {
+        choice: {
+          candidateIndex: 2,
+          files: [
+            { index: 0, path: 'Sample/sample.mkv', sizeBytes: 50_000_000n },
+            { index: 1, path: 'Arrival.2016.mkv', sizeBytes: 4_000_000_000n },
+          ],
+          chosenIndex: 1,
+          reason: FileChoiceReason.LARGEST_VIDEO,
+        },
+      },
+    },
+  ],
+  [6, { case: 'stepChanged', value: { step: DownloadStep.DOWNLOADING } }],
+  [
+    8,
+    { case: 'stepChanged', value: { step: DownloadStep.PREPARING_PLAYBACK } },
+  ],
+  [10, { case: 'servingStarted', value: { format: RelayStreamFormat.HLS } }],
+  [13, { case: 'firstFrame', value: { firstFrameMs: 2500 } }, VIEWER],
+  [
+    15,
+    {
+      case: 'buffering',
+      value: { spell: { positionSeconds: 75, durationMs: 1500 } },
+    },
+    VIEWER,
+  ],
+  [
+    18,
+    {
+      case: 'buffering',
+      value: {
+        spell: { positionSeconds: 600, durationMs: 500, afterSeek: true },
+      },
+    },
+    VIEWER,
+  ],
+  [
+    20,
+    {
+      case: 'attemptFailed',
+      value: {
+        candidateIndex: 0,
+        step: DownloadStep.PREPARING_PLAYBACK,
+        error: 'torrent lost its peers',
+      },
+    },
+  ],
+  [21, { case: 'claimed', value: {} }],
+  [21, { case: 'attemptStarted', value: { candidateIndex: 1 } }],
+  [22, { case: 'stepChanged', value: { step: DownloadStep.DOWNLOADING } }],
+  [40, { case: 'stepChanged', value: { step: DownloadStep.SAVING } }],
+  [45, { case: 'finished', value: { candidateIndex: 1 } }],
+]
+
+function renderJob() {
+  const calls = {
+    events: [] as GetDownloadJobEventsRequest[],
+    candidates: [] as ListCandidatesRequest[],
+  }
+  renderPortal({
+    initialPath: '/admin/cinema',
+    iamHandlers: { getViewer: () => superAdminViewer() },
+    cinemaHandlers: {
+      listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
+    },
+    sourcesHandlers: {
+      listSources: () => create(ListSourcesResponseSchema, {}),
+      listDownloadJobs: () =>
+        create(ListDownloadJobsResponseSchema, {
+          jobs: [
+            {
+              id: 'job-arrival',
+              target: { target: { case: 'tmdbMovieId', value: 329865 } },
+              displayTitle: 'Arrival (2016)',
+              priority: RequestPriority.HIGH,
+              status: DownloadJobStatus.READY,
+              attempts: 1,
+              downloadedBytes: 4_000_000_000n,
+              totalBytes: 4_000_000_000n,
+              createdAt: timestampFromMs(T0),
+            },
+          ],
+        }),
+      getDownloadJobEvents: (req) => {
+        calls.events.push(req)
+        return create(GetDownloadJobEventsResponseSchema, {
+          events: EVENTS.map(([seconds, details, extra], i) => ({
+            id: String(i + 1),
+            occurredAt: timestampFromMs(T0 + seconds * 1000),
+            details,
+            ...extra,
+          })),
+        })
+      },
+      listCandidates: (req) => {
+        calls.candidates.push(req)
+        return create(ListCandidatesResponseSchema, {
+          candidates: [offer('Arrival D', 0), offer('Arrival TS')],
+        })
+      },
+    },
+  })
+  return calls
+}
+
+async function openJob() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Arrival (2016)' }))
+  return screen.findByRole('dialog', { name: 'Arrival (2016)' })
+}
+
+function timing(sheet: HTMLElement, label: string) {
+  const term = within(sheet).getByText(label, { selector: 'dt' })
+  return term.nextElementSibling?.textContent
+}
+
+describe('Download job sheet', () => {
+  it('shows a job with its ranked, race, file-chosen, and viewing events and its timings', async () => {
+    const calls = renderJob()
+    const sheet = await openJob()
+    expect(
+      await within(sheet).findByText('Play now, High priority'),
+    ).toBeInTheDocument()
+    await within(sheet).findByRole('list', { name: 'Timeline' })
+    expect(calls.events[0]?.jobId).toBe('job-arrival')
+
+    // Timings come from the log: each step summed across attempts.
+    expect(timing(sheet, 'Waiting in line')).toBe('2.0 s')
+    expect(timing(sheet, 'Connecting')).toBe('4.0 s')
+    expect(timing(sheet, 'Downloading')).toBe('20 s')
+    expect(timing(sheet, 'Preparing playback')).toBe('12 s')
+    expect(timing(sheet, 'Converting')).toBe('—')
+    expect(timing(sheet, 'Saving')).toBe('5.0 s')
+    expect(timing(sheet, 'Time to serve')).toBe('10 s')
+    const viewers = within(sheet).getByRole('table', { name: 'Viewer timings' })
+    const ada = within(viewers).getByRole('row', { name: /Ada/ })
+    expect(within(ada).getByText('2.5 s')).toBeInTheDocument()
+    expect(within(ada).getByText('13 s')).toBeInTheDocument()
+    expect(within(ada).getByText('2.0 s in 2 spells')).toBeInTheDocument()
+
+    // The ranked table shows kept offers until asked for all of them.
+    const timeline = within(sheet).getByRole('list', { name: 'Timeline' })
+    expect(
+      within(timeline).getByText('Ranked 4 offers by Play now rules'),
+    ).toBeInTheDocument()
+    expect(within(timeline).queryByText('Arrival CAM')).not.toBeInTheDocument()
+    fireEvent.click(
+      within(timeline).getByRole('button', { name: 'Show all 4 offers' }),
+    )
+    expect(within(timeline).getByText('Arrival CAM')).toBeInTheDocument()
+    expect(within(timeline).getByText('Release type')).toBeInTheDocument()
+    expect(within(timeline).getByText('Kept #3')).toBeInTheDocument()
+
+    // The race names offers by rank; later events say which slot the move gave them.
+    expect(
+      within(timeline).getByText('Race won by offer #3'),
+    ).toBeInTheDocument()
+    const racers = within(timeline).getByRole('table', { name: 'Racers' })
+    expect(
+      within(racers).getByRole('row', { name: /offer #3\s*Winner/ }),
+    ).toBeInTheDocument()
+    expect(within(racers).getByText('no peers')).toBeInTheDocument()
+    expect(
+      within(timeline).getByText(
+        'Chose a file in offer #3, largest video file',
+      ),
+    ).toBeInTheDocument()
+    const files = within(timeline).getByRole('table', { name: 'Torrent files' })
+    expect(
+      within(files).getByRole('row', { name: /Arrival\.2016\.mkv\s*Chosen/ }),
+    ).toBeInTheDocument()
+    expect(
+      within(timeline).getByText(
+        'Offer #3 (slot 1 after the race) failed while preparing playback',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(timeline).getByText(
+        'Finished with offer #1 (slot 2 after the race), added to the library',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(timeline).getByText('Ada saw the first frame after 2.5 s'),
+    ).toBeInTheDocument()
+    expect(
+      within(timeline).getByText('Ada buffered 500 ms at 10:00 after a seek'),
+    ).toBeInTheDocument()
+  })
+
+  it('checks sources for the job title by the mode the Super-Admin picks', async () => {
+    const calls = renderJob()
+    const sheet = await openJob()
+    await within(sheet).findByRole('list', { name: 'Timeline' })
+    fireEvent.click(
+      within(sheet).getByRole('button', { name: 'Check sources' }),
+    )
+
+    const section = within(sheet).getByRole('region', {
+      name: 'Check sources',
+    })
+    expect(await within(section).findByText('Arrival D')).toBeInTheDocument()
+    // The picker starts at the job's own mode.
+    expect(calls.candidates[0]).toMatchObject({
+      mode: RequestMode.ASAP,
+      target: { target: { case: 'tmdbMovieId', value: 329865 } },
+    })
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Show all 2 offers' }),
+    )
+    expect(within(section).getByText('Arrival TS')).toBeInTheDocument()
+
+    fireEvent.click(within(section).getByLabelText('Ranking mode'))
+    const whenReady = await screen.findByRole('option', { name: 'When ready' })
+    fireEvent.pointerDown(whenReady)
+    fireEvent.mouseDown(whenReady)
+    fireEvent.pointerUp(whenReady)
+    fireEvent.click(whenReady)
+    await waitFor(() =>
+      expect(within(section).getByLabelText('Ranking mode')).toHaveTextContent(
+        'When ready',
+      ),
+    )
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Check sources' }),
+    )
+    await waitFor(() =>
+      expect(calls.candidates.at(-1)?.mode).toBe(RequestMode.WHEN_READY),
+    )
+  })
+})
