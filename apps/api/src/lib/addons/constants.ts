@@ -222,16 +222,14 @@ export const DISC_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
   'dvd',
 ])
 
-// The relay cannot re-encode video at play speed, so ASAP never picks these.
+// The relay serves only video every supported browser plays, and cannot re-encode at play
+// speed, so ASAP never picks these and Wait for quality ranks them after relay-servable ones.
+// HEVC is here because Firefox cannot play it and Chrome only with hardware support.
 export const REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> = new Set([
   'hevc',
   'xvid',
   'divx',
 ])
-
-// The ingest rule re-encodes these, so the relay cannot serve them while they download.
-export const INGEST_REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> =
-  new Set(['xvid', 'divx'])
 
 // Quality presets, best first. Picking steps down this list when nothing matches, and an
 // upgrade counts only when it climbs it. 4K Remux is opt-in and never a step-down target.
