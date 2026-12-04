@@ -124,7 +124,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     <Player
       relay
       initialSources={[source]}
-      initialSubtitles={[]}
+      initialSubtitles={playback.data.subtitles}
       resumePositionMs={0n}
       nowPlaying={nowPlaying}
       timings={timings}
@@ -134,11 +134,12 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
         }
       }}
       onRefreshPlayback={async () => {
-        const fresh = toPlayerSource(await client.getRelayPlayback({ target }))
+        const response = await client.getRelayPlayback({ target })
+        const fresh = toPlayerSource(response)
         if (!fresh) {
           throw new Error('relay link not ready')
         }
-        return { sources: [fresh], subtitles: [] }
+        return { sources: [fresh], subtitles: response.subtitles }
       }}
       onCheckWaiting={async () =>
         (await client.getRelayPlayback({ target })).state ===

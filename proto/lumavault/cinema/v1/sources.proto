@@ -518,6 +518,9 @@ message GetRelayPlaybackResponse {
   ViewerStep step = 4;
   // Whole percent downloaded, set only while downloading with a known total size.
   optional uint32 percent = 5;
+  // Subtitles attached to the library file, set only when the state is ready. Empty while the
+  // title is still downloading, since tracks are attached once the download finishes.
+  repeated SubtitleTrack subtitles = 6;
 }
 
 message ListCatalogSeasonsRequest {

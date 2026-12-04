@@ -18,6 +18,7 @@ import {
   type DownloadTask,
   type SourceTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { TicketError, verifyRelayTicket } from '#/auth/tickets.js'
 import { createMember } from '#/data/auth/member/create-member.js'
@@ -142,7 +143,10 @@ function candidate(n: number): StoredCandidate {
 }
 
 async function queueJob(
-  options: { episode?: [number, number]; mode?: 'when_ready' | 'asap' } = {},
+  options: {
+    episode?: [number, number]
+    mode?: 'when_ready' | 'asap' | 'wait_for_quality'
+  } = {},
 ): Promise<string> {
   const [row] = await ctx.db
     .insert(cinemaDownloadJobs)
@@ -238,6 +242,38 @@ async function finish(task: DownloadTask): Promise<string> {
     },
   })
   return mediaFileId
+}
+
+// Stores a WebVTT track on the Gateway and attaches it, as the downloader does after finishing.
+async function attachSubtitle(mediaFileId: string): Promise<void> {
+  const vtt = new TextEncoder().encode(
+    'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n',
+  )
+  const prepared = await createClient(
+    IamService,
+    transport(admin.headers),
+  ).prepareUpload({
+    app: App.CINEMA,
+    sizeBytes: BigInt(vtt.byteLength),
+    sharedLibrary: true,
+  })
+  const uploaded = await new LumaVaultClient({ baseUrl: gw.baseUrl }).upload(
+    vtt,
+    {
+      namespace: Namespace.CINEMA,
+      filename: 'download.ja.vtt',
+      mimeType: 'text/vtt',
+      ticket: prepared.uploadTicket,
+    },
+  )
+  await cinemaClient(admin.headers).addSubtitleTrack({
+    mediaFileId,
+    reservationId: prepared.reservationId,
+    objectId: uploaded.id,
+    language: 'ja',
+    label: 'Japanese',
+    isDefault: true,
+  })
 }
 
 function relayPlayback(account: TestUser, target = movieTarget) {
@@ -368,6 +404,24 @@ describe('GetRelayPlayback', () => {
     )
   })
 
+  it('serves a Wait for quality job the same way', async () => {
+    const jobId = await queueJob({ mode: 'wait_for_quality' })
+    expect((await relayPlayback(viewer)).state).toBe(
+      RelayPlaybackState.PREPARING,
+    )
+    const task = await claimAndWin()
+    expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
+    await startServing(task)
+
+    const res = await relayPlayback(viewer)
+    expect(res.state).toBe(RelayPlaybackState.READY)
+    const token = new URL(res.stream!.url).searchParams.get('token')!
+    expect(verifyRelayTicket(ctx.config.relaySecret, token)).toMatchObject({
+      jobId,
+      userId: viewer.id,
+    })
+  })
+
   it('adds the title to the library with no file when the job starts serving', async () => {
     await queueJob()
     const task = await claimAndWin()
@@ -464,6 +518,29 @@ describe('GetRelayPlayback', () => {
       .set({ updatedAt: new Date(Date.now() - SIX_HOURS_MS - 60_000) })
       .where(eq(cinemaDownloadJobs.id, jobId))
     expect(await codeOf(relayPlayback(viewer))).toBe(Code.NotFound)
+  })
+
+  it('adds the library file subtitles once the finished download has them', async () => {
+    await queueJob()
+    const task = await claimAndWin()
+    await startServing(task)
+    expect((await relayPlayback(viewer)).subtitles).toEqual([])
+
+    const mediaFileId = await finish(task)
+    expect((await relayPlayback(viewer)).subtitles).toEqual([])
+
+    await attachSubtitle(mediaFileId)
+    const res = await relayPlayback(viewer)
+    expect(res.state).toBe(RelayPlaybackState.READY)
+    expect(res.subtitles).toHaveLength(1)
+    expect(res.subtitles[0]).toMatchObject({
+      language: 'ja',
+      label: 'Japanese',
+      isDefault: true,
+    })
+    expect(new URL(res.subtitles[0]!.url).origin).toBe(
+      new URL(gw.baseUrl).origin,
+    )
   })
 
   it('fails with NotFound when the title has no Play now job', async () => {

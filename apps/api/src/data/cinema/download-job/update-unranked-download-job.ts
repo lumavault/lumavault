@@ -5,7 +5,7 @@ import {
 } from '#/db/schemas/cinema/requests.js'
 import { and, eq, isNull } from 'drizzle-orm'
 
-import type { DownloadJobRow } from './types.js'
+import type { DownloadJobRow, RequestModeValue } from './types.js'
 
 // Only a job still queued without candidates may change, so a job cancelled while its sources
 // were asked stays cancelled.
@@ -16,18 +16,20 @@ function isUnranked(jobId: string) {
 
 /**
  * Stores a queued job's ranked candidates and the title's original language, making it
- * claimable. Null if the job moved on.
+ * claimable. Null if the job moved on, or was raised to a faster mode than the one the
+ * candidates were ranked for.
  */
 export async function setDownloadJobCandidates(
   db: DbOrTx,
   jobId: string,
+  rankedFor: RequestModeValue,
   candidates: StoredCandidate[],
   originalLanguage: string | null,
 ): Promise<DownloadJobRow | null> {
   const [row] = await db
     .update(cinemaDownloadJobs)
     .set({ candidates, originalLanguage })
-    .where(isUnranked(jobId))
+    .where(and(isUnranked(jobId), eq(cinemaDownloadJobs.mode, rankedFor)))
     .returning()
   return row ?? null
 }

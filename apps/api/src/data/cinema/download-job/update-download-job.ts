@@ -6,9 +6,10 @@ import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, exists, gt, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, gt, isNotNull, ne, sql } from 'drizzle-orm'
 
-import { isActiveJob } from './get-download-job.js'
+import { isActiveJob, whenReadyLast } from './get-download-job.js'
+import type { RelayModeValue } from './modes.js'
 import type {
   DownloadJobLease,
   DownloadJobRow,
@@ -30,14 +31,17 @@ export async function raiseDownloadJobPriority(
 }
 
 /**
- * Makes an active When ready job Play now, returning it, or null when it already was or is no
- * longer active. A queued job has downloaded nothing yet, so its candidates are cleared to be
- * chosen again under the Play now rules. A downloading job keeps its candidate, recorded as the
- * race winner so a later failure moves on to the next candidate rather than ending the job.
+ * Makes an active When ready job a Play now or Wait for quality job, returning it, or null when
+ * it already runs in a relay mode or is no longer active. The first relay mode a job gets is
+ * kept: later viewers join it rather than switch it. A queued job has downloaded nothing yet,
+ * so its candidates are cleared to be chosen again under the new mode's rules. A downloading
+ * job keeps its candidate, recorded as the race winner so a later failure moves on to the next
+ * candidate rather than ending the job.
  */
-export async function raiseDownloadJobToAsap(
+export async function raiseDownloadJobToRelayMode(
   db: DbOrTx,
   jobId: string,
+  mode: RelayModeValue,
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   const isWhenReady = (status: 'queued' | 'downloading') =>
@@ -45,7 +49,7 @@ export async function raiseDownloadJobToAsap(
   const [queued] = await db
     .update(t)
     .set({
-      mode: 'asap',
+      mode,
       candidates: null,
       attempts: 0,
       error: null,
@@ -58,22 +62,23 @@ export async function raiseDownloadJobToAsap(
   }
   const [downloading] = await db
     .update(t)
-    .set({ mode: 'asap', raceWinner: sql`${t.attempts}` })
+    .set({ mode, raceWinner: sql`${t.attempts}` })
     .where(isWhenReady('downloading'))
     .returning()
   return downloading ?? null
 }
 
 /**
- * Claims the next queued job that has candidates: Play now jobs first, then the highest
- * priority, then the oldest. Jobs with no requests, which are upgrades, wait behind every job
- * a viewer asked for. Marks it downloading under a new lease token. Returns null when none is
- * waiting. Concurrent claims skip each other's rows, so two downloaders never get the same job.
+ * Claims the next queued job that has candidates: Play now and Wait for quality jobs first, in
+ * one tier, then the highest priority, then the oldest. Jobs with no requests, which are
+ * upgrades, wait behind every job a viewer asked for. Marks it downloading under a new lease
+ * token. Returns null when none is waiting. Concurrent claims skip each other's rows, so two
+ * downloaders never get the same job.
  */
 export async function claimNextDownloadJob(
   db: DbOrTx,
   leaseExpiresAt: Date,
-  options: { asapOnly?: boolean } = {},
+  options: { relayOnly?: boolean } = {},
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   // Pick and lock first, then update by id: an IN subquery can be re-run per row and claim many jobs.
@@ -85,7 +90,7 @@ export async function claimNextDownloadJob(
         and(
           eq(t.status, 'queued'),
           isNotNull(t.candidates),
-          options.asapOnly ? eq(t.mode, 'asap') : undefined,
+          options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
         ),
       )
       .orderBy(
@@ -97,7 +102,7 @@ export async function claimNextDownloadJob(
               .where(eq(cinemaRequests.jobId, t.id)),
           ),
         ),
-        desc(t.mode),
+        whenReadyLast(),
         asc(t.priority),
         asc(t.createdAt),
         asc(t.id),

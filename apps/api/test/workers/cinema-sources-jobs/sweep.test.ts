@@ -363,6 +363,28 @@ describe('chooseCandidatesForQueuedJobs', () => {
     ).toEqual(['mp4-few', 'mkv-many'])
   })
 
+  it('ranks a Wait for quality job by its preset, relay-servable first, ahead of When ready jobs', async () => {
+    streams.set(ALPHA_URL, [
+      candidate('https-1080p'),
+      torrent('torrent-720p', 99, { resolution: '720p' }),
+      torrent('torrent-1080p', 5),
+      torrent('torrent-1080p-cam', 99, { releaseType: 'cam' }),
+    ])
+    const whenReady = await queue({ kind: 'movie', tmdbMovieId: 604 })
+    const quality = await queue(
+      { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
+      'wait_for_quality',
+    )
+
+    const summary = await chooseCandidatesForQueuedJobs(ctx, { batchSize: 1 })
+
+    expect(summary.ranked).toBe(1)
+    expect((await readJob(whenReady.id)).candidates).toBeNull()
+    expect(
+      (await readJob(quality.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['torrent-1080p', 'https-1080p', 'torrent-720p'])
+  })
+
   it('gives a Play now job the When ready pick when nothing is watchable', async () => {
     streams.set(ALPHA_URL, [candidate('https-link')])
     const job = await queue(

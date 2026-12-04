@@ -7,16 +7,23 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signRelayTicket } from '#/auth/tickets.js'
 import { getLatestDownloadJobs } from '#/data/cinema/download-job/get-download-job.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
 } from '#/data/cinema/download-job/types.js'
 import { getEpisodeIdByTmdbIds } from '#/data/cinema/episode/get-episode.js'
+import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
 import { getMovieIdByTmdbId } from '#/data/cinema/movie/get-movie.js'
+import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
+import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
+  createMediaUrlSigner,
   playableRefToWire,
   requireCinemaAccess,
+  subtitleTrackToWire,
+  type MediaUrlSigner,
 } from '#/routers/cinema/convert.js'
 import type { ApiModule } from '#/server/modules.js'
 
@@ -31,7 +38,8 @@ import {
 type RelayState = 'none' | 'preparing' | 'still_preparing' | 'ready'
 
 /**
- * What a viewer sees for a title's newest job. A Play now job is preparing until the relay
+ * What a viewer sees for a title's newest job. A Play now or Wait for quality job is preparing
+ * until the relay
  * serves it, still preparing while the relay reports a stall, and stays watchable for as long
  * as the relay keeps the file after the download finishes.
  */
@@ -39,7 +47,7 @@ export function relayState(
   job: DownloadJobRow | undefined,
   now: Date,
 ): RelayState {
-  if (job?.mode !== 'asap') {
+  if (!job || !isRelayMode(job.mode)) {
     return 'none'
   }
   switch (job.status) {
@@ -74,25 +82,52 @@ export function relayStreamUrl(
 }
 
 // The library movie or episode the job added when it started serving.
-async function getLibraryTarget(db: DbOrTx, target: DownloadTarget) {
+async function getLibraryTarget(
+  db: DbOrTx,
+  target: DownloadTarget,
+): Promise<WatchProgressTarget | undefined> {
   if (target.kind === 'movie') {
     const id = await getMovieIdByTmdbId(db, target.tmdbMovieId)
-    return id ? playableRefToWire({ kind: 'movie', id }) : undefined
+    return id ? { kind: 'movie', id } : undefined
   }
   const id = await getEpisodeIdByTmdbIds(db, target)
-  return id ? playableRefToWire({ kind: 'episode', id }) : undefined
+  return id ? { kind: 'episode', id } : undefined
+}
+
+// Subtitles exist only once the finished download is in the library with its tracks attached.
+async function getLibrarySubtitles(
+  db: DbOrTx,
+  target: WatchProgressTarget | undefined,
+  signMediaUrl: MediaUrlSigner,
+) {
+  if (!target) {
+    return []
+  }
+  const lookup = await getOriginalMediaFileByTarget(db, target)
+  if (lookup.status !== 'ok') {
+    return []
+  }
+  const tracks = await listActiveSubtitleTracksByMediaFileId(
+    db,
+    lookup.source.file.id,
+  )
+  return tracks.map((track) =>
+    subtitleTrackToWire(track, signMediaUrl(track.objectId)),
+  )
 }
 
 export const module: ApiModule = {
   name: 'cinema-sources-relay',
   rpc(router, ctx) {
+    const signMediaUrl = createMediaUrlSigner(ctx)
+
     router.rpc(
       CinemaSourcesService.method.getRelayPlayback,
       async (
         req,
         call,
       ): Promise<MessageInitShape<typeof GetRelayPlaybackResponseSchema>> => {
-        // Anyone who can request the title may watch its Play now job; no request row needed.
+        // Anyone who can request the title may watch its relay job; no request row needed.
         const { viewer } = await requireCinemaAccess(call, ctx)
         const target = sourceTargetFromWire(req.target)
         const [job] = await getLatestDownloadJobs(ctx.db, [target])
@@ -105,10 +140,11 @@ export const module: ApiModule = {
           return { state: RelayPlaybackState.PREPARING }
         }
         const libraryTarget = await getLibraryTarget(ctx.db, target)
+        const libraryRef = libraryTarget && playableRefToWire(libraryTarget)
         if (state === 'still_preparing') {
           return {
             state: RelayPlaybackState.STILL_PREPARING,
-            libraryTarget,
+            libraryTarget: libraryRef,
           }
         }
         const format = job.servingFormat!
@@ -129,7 +165,12 @@ export const module: ApiModule = {
             expiresAt: timestampFromDate(signed.expiresAt),
             format: relayStreamFormatToWire(format),
           },
-          libraryTarget,
+          libraryTarget: libraryRef,
+          subtitles: await getLibrarySubtitles(
+            ctx.db,
+            libraryTarget,
+            signMediaUrl,
+          ),
         }
       },
     )
