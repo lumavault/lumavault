@@ -426,6 +426,9 @@ message MyRequest {
   // Whole percent downloaded, set only while downloading with a known total size.
   optional uint32 percent = 7;
   google.protobuf.Timestamp requested_at = 8;
+  // Library movie ID for a movie, or library series ID for an episode, once the title has a
+  // library row. Empty until then.
+  string library_id = 9;
 }
 
 message ListMyRequestsRequest {}

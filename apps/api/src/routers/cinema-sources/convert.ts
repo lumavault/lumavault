@@ -327,6 +327,7 @@ const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 export function myRequestToWire({
   request,
   job,
+  libraryId,
 }: MyRequestItem): MessageInitShape<typeof MyRequestSchema> {
   return {
     id: request.id,
@@ -340,6 +341,7 @@ export function myRequestToWire({
     step: viewerStepFor(job),
     percent: viewerPercentFor(job),
     requestedAt: timestampFromDate(request.createdAt),
+    libraryId: libraryId ?? '',
   }
 }
 

@@ -103,12 +103,20 @@ export function useRequestTitle() {
   const refreshCatalogResults = useRefreshCatalogResults()
   const mutation = useMutation(CinemaSourcesService.method.requestTitle, {
     onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: CinemaSourcesService.method.getRequestStatuses,
-          cardinality: 'finite',
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaSourcesService.method.getRequestStatuses,
+            cardinality: 'finite',
+          }),
         }),
-      }),
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaSourcesService.method.listMyRequests,
+            cardinality: 'finite',
+          }),
+        }),
+      ]),
     onError: (error) => {
       const { code } = ConnectError.from(error)
       // The title reached the library meanwhile, so reload it to open its library page.
@@ -125,8 +133,12 @@ export function useRequestTitle() {
   })
 
   return {
-    request: (target: RequestTargetInit) =>
-      mutation.mutate({ target: { target }, mode: RequestMode.WHEN_READY }),
+    // Runs onRequested once the request is in, such as dismissing the request it replaces.
+    request: (target: RequestTargetInit, onRequested?: () => void) =>
+      mutation.mutate(
+        { target: { target }, mode: RequestMode.WHEN_READY },
+        { onSuccess: onRequested },
+      ),
     // Asks for Play now, then runs onRequested, such as opening the watch page.
     playNow: (target: RequestTargetInit, onRequested: () => void) =>
       mutation.mutate(
