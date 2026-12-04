@@ -187,6 +187,9 @@ export const PREFERRED_RESOLUTIONS: readonly AddonResolution[] = [
 // Language every title is accepted in besides its original language.
 export const FALLBACK_LANGUAGE = 'en'
 
+// Ranked candidates stored per job, matching the 3 attempts a job gets.
+export const STORED_CANDIDATE_COUNT = 3
+
 // The ASAP watchable floor from the quality spike. Sizes are GiB per hour of runtime.
 export const ASAP_MIN_SEEDERS = 3
 export const ASAP_MIN_GIB_PER_HOUR = 0.4

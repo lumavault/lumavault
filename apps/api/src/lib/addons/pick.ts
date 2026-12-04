@@ -10,82 +10,149 @@ import {
   PREFERRED_RESOLUTIONS,
   REENCODE_VIDEO_CODECS,
   SKIPPED_RELEASE_TYPES,
+  STORED_CANDIDATE_COUNT,
 } from './constants.js'
-import type { AddonCandidate, CandidateContext } from './types.js'
+import type {
+  AddonCandidate,
+  CandidateContext,
+  CandidateDropReason,
+  CandidateRanking,
+  RankedCandidate,
+} from './types.js'
 
 const GIB = 1024 ** 3
 
 /**
- * Drops candidates the request's mode refuses and orders the rest best first. When ready
- * keeps the simple rule. ASAP also applies the watchable floor and puts files a browser
- * plays directly first.
+ * Gives every offered candidate a verdict. When ready keeps the simple rule. ASAP also
+ * applies the watchable floor and puts files a browser plays directly first; when nothing
+ * passes the floor it falls back to When ready rules, so the job still downloads a copy and
+ * the viewer waits for the stored file. The best STORED_CANDIDATE_COUNT ranked are stored.
  */
 export function rankCandidates(
   candidates: AddonCandidate[],
   context: CandidateContext,
-): AddonCandidate[] {
+): CandidateRanking {
   const accepted = new Set([FALLBACK_LANGUAGE])
   if (context.originalLanguage) {
     accepted.add(context.originalLanguage.toLowerCase())
   }
+
   const asap = context.mode === 'asap'
+  const baseReasons = new Map<AddonCandidate, CandidateDropReason>()
+  const floorReasons = new Map<AddonCandidate, CandidateDropReason>()
+  for (const candidate of candidates) {
+    const base = acceptReason(candidate, accepted)
+    const floor = base || !asap ? null : floorReason(candidate, context)
+    if (base) {
+      baseReasons.set(candidate, base)
+    } else if (floor) {
+      floorReasons.set(candidate, floor)
+    }
+  }
+
+  const acceptable = candidates.filter((c) => !baseReasons.has(c))
+  let survivors = acceptable.filter((c) => !floorReasons.has(c))
+  const usedFallback = survivors.length === 0 && floorReasons.size > 0
+  if (usedFallback) {
+    survivors = acceptable
+  }
+
+  const directFirst = asap && !usedFallback
   // Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
-  return candidates
-    .filter(
-      (candidate) =>
-        isAcceptable(candidate, accepted) &&
-        (!asap || isWatchable(candidate, context)),
-    )
+  const ranked = [...survivors]
     .sort(
       (a, b) =>
-        (asap ? Number(!playsDirectly(a)) - Number(!playsDirectly(b)) : 0) ||
+        (directFirst ? Number(!playsDirectly(a)) - Number(!playsDirectly(b)) : 0) ||
         resolutionRank(a) - resolutionRank(b) ||
         (b.seeders ?? -1) - (a.seeders ?? -1),
     )
+    .map((candidate, index): RankedCandidate => {
+      const rank = index + 1
+      const kind = rank <= STORED_CANDIDATE_COUNT ? 'stored' : 'not_stored'
+      const playNowReason = usedFallback
+        ? floorReasons.get(candidate)
+        : undefined
+      return playNowReason
+        ? { candidate, verdict: { kind, rank }, playNowReason }
+        : { candidate, verdict: { kind, rank } }
+    })
+
+  const dropped = candidates.flatMap((candidate): RankedCandidate[] => {
+    const reason =
+      baseReasons.get(candidate) ??
+      (usedFallback ? undefined : floorReasons.get(candidate))
+    return reason ? [{ candidate, verdict: { kind: 'dropped', reason } }] : []
+  })
+  return { candidates: [...ranked, ...dropped], usedFallback }
 }
 
-function isAcceptable(
+// The rules for both modes, checked in this order. Null when the candidate passes.
+function acceptReason(
   candidate: AddonCandidate,
   acceptedLanguages: ReadonlySet<string>,
-): boolean {
+): CandidateDropReason | null {
+  if (!candidate.titleMatch) {
+    return 'wrong_title'
+  }
+  if (candidate.is3d) {
+    return 'stereo_3d'
+  }
+  if (candidate.upscaled) {
+    return 'upscaled'
+  }
   if (
-    !candidate.titleMatch ||
-    candidate.is3d ||
-    candidate.upscaled ||
-    (candidate.releaseType !== null &&
-      SKIPPED_RELEASE_TYPES.has(candidate.releaseType))
+    candidate.releaseType !== null &&
+    SKIPPED_RELEASE_TYPES.has(candidate.releaseType)
   ) {
-    return false
+    return 'release_type'
   }
   // Multi Audio releases often carry the original track without a flag for it.
-  if (candidate.multiAudio || candidate.languages.length === 0) {
-    return true
+  if (
+    candidate.multiAudio ||
+    candidate.languages.length === 0 ||
+    candidate.languages.some((language) => acceptedLanguages.has(language))
+  ) {
+    return null
   }
-  return candidate.languages.some((language) => acceptedLanguages.has(language))
+  return 'language'
 }
 
-// The ASAP floor on top of isAcceptable. Play now streams torrents only, through the relay.
-function isWatchable(
+// The ASAP floor on top of acceptReason. Play now streams torrents only, through the relay.
+function floorReason(
   candidate: AddonCandidate,
   context: CandidateContext,
-): boolean {
+): CandidateDropReason | null {
+  if (candidate.source.kind !== 'torrent') {
+    return 'not_torrent'
+  }
+  if ((candidate.seeders ?? 0) < ASAP_MIN_SEEDERS) {
+    return 'few_seeders'
+  }
+  if (candidate.sizeBytes === null) {
+    return 'unknown_size'
+  }
   if (
-    candidate.source.kind !== 'torrent' ||
-    (candidate.seeders ?? 0) < ASAP_MIN_SEEDERS ||
-    candidate.sizeBytes === null ||
-    (candidate.videoCodec !== null &&
-      REENCODE_VIDEO_CODECS.has(candidate.videoCodec))
+    candidate.videoCodec !== null &&
+    REENCODE_VIDEO_CODECS.has(candidate.videoCodec)
   ) {
-    return false
+    return 'needs_reencode'
   }
   const perHour = gibPerHour(candidate.sizeBytes, context.runtimeMinutes)
   if (perHour !== null && perHour < ASAP_MIN_GIB_PER_HOUR) {
-    return false
+    return 'low_bitrate'
   }
-  const disc =
-    candidate.releaseType !== null &&
-    DISC_RELEASE_TYPES.has(candidate.releaseType)
+  return resolutionPasses(candidate, context, perHour) ? null : 'low_resolution'
+}
+
+function resolutionPasses(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+  perHour: number | null,
+): boolean {
   if (candidate.resolution === null) {
+    const disc =
+      candidate.releaseType !== null &&
+      DISC_RELEASE_TYPES.has(candidate.releaseType)
     return (
       disc &&
       perHour !== null &&
