@@ -68,6 +68,12 @@ service IamService {
   // Super-Admin only.
   rpc RunWorker(RunWorkerRequest) returns (RunWorkerResponse);
 
+  // Returns the instance storage limit, the Gateway disk, and usage for every household and
+  // shared library, all in billed bytes. Super-Admin only.
+  rpc GetInstanceStorage(GetInstanceStorageRequest) returns (GetInstanceStorageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Creates a long-lived API key for background tools, owned by the caller. The key is
   // returned only here. Super-Admin only, and only from a signed-in session.
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
@@ -350,6 +356,63 @@ message RunWorkerRequest {
 message RunWorkerResponse {
   Worker worker = 1;
   WorkerRun run = 2;
+}
+
+message GetInstanceStorageRequest {}
+
+// The instance storage picture. Households and shared libraries all draw from one pool
+// bounded by the instance limit.
+message GetInstanceStorageResponse {
+  // Unset until the Super-Admin sets a limit.
+  optional uint64 limit_bytes = 1;
+  // Billed bytes held by every household and shared library.
+  uint64 pool_used_bytes = 2;
+  // Limit minus pool usage, never below zero. Unset when no limit is set.
+  optional uint64 pool_remaining_bytes = 3;
+  // Unset when the Gateway cannot be reached.
+  GatewayDisk disk = 4;
+  repeated HouseholdStorage households = 5;
+  // One entry per app with a shared library: Cinema and Arcade.
+  repeated SharedLibraryStorage shared_libraries = 6;
+}
+
+// The Gateway's disk and what it allows today.
+message GatewayDisk {
+  uint64 total_bytes = 1;
+  // Free space the Gateway process can write.
+  uint64 free_bytes = 2;
+  // Disk used by the whole data directory as of measured_at.
+  uint64 lumavault_bytes = 3;
+  // Free space the Gateway keeps back from uploads.
+  uint64 reserve_bytes = 4;
+  google.protobuf.Timestamp measured_at = 5;
+  // The highest limit the disk allows today: pool usage plus free space above the reserve.
+  uint64 ceiling_bytes = 6;
+  // Whether the limit still fits under the ceiling. Unset when no limit is set.
+  optional bool holds_limit = 7;
+}
+
+// One household's share of the pool.
+message HouseholdStorage {
+  string household_id = 1;
+  string name = 2;
+  uint64 cap_bytes = 3;
+  uint64 used_bytes = 4;
+  // Uploads prepared but not finished.
+  uint64 reserved_bytes = 5;
+}
+
+// How full one shared library is. Usage is the sum of the three byte counts.
+message SharedLibraryStorage {
+  App app = 1;
+  // Unset when no cap is set.
+  optional uint64 cap_bytes = 2;
+  // Every stored shared object of this app.
+  uint64 stored_bytes = 3;
+  // Hand uploads reserved but not finished.
+  uint64 hand_uploads_in_flight_bytes = 4;
+  // Expected size of downloads that have no stored file yet.
+  uint64 downloads_in_flight_bytes = 5;
 }
 
 // ApiKeyOwner is the Super-Admin who created an API key. The key acts as them.

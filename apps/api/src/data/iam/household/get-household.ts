@@ -89,3 +89,14 @@ export async function getHouseholdPage(
     .orderBy(...keysetOrder(organization.createdAt, organization.id))
     .limit(page.limit)
 }
+
+/** Every household in creation order, each with its organization row. */
+export async function getAllHouseholds(
+  db: DbOrTx,
+): Promise<{ organization: Organization; household: Household }[]> {
+  return db
+    .select({ organization, household: iamHouseholds })
+    .from(iamHouseholds)
+    .innerJoin(organization, eq(organization.id, iamHouseholds.householdId))
+    .orderBy(...keysetOrder(organization.createdAt, organization.id))
+}
