@@ -188,7 +188,13 @@ export async function chooseCandidatesForJob(
   }
 
   return ctx.db.transaction(async (tx) => {
-    const row = await setDownloadJobCandidates(tx, job.id, job.mode, stored)
+    const row = await setDownloadJobCandidates(
+      tx,
+      job.id,
+      job.mode,
+      stored,
+      context.originalLanguage,
+    )
     if (!row) {
       return 'unchanged'
     }

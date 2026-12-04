@@ -74,7 +74,7 @@ func makeSubtitledMKV(t *testing.T) []byte {
 func serveHLSJob(t *testing.T, r *Relay, m Media) {
 	t.Helper()
 	serve(r, m)
-	format, err := r.WaitServable(context.Background(), testJob, false)
+	format, err := r.WaitServable(context.Background(), testJob, "", false)
 	if err != nil || format != FormatHLS {
 		t.Fatalf("WaitServable = (%v, %v), want FormatHLS", format, err)
 	}

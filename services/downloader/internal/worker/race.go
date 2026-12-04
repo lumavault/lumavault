@@ -204,6 +204,7 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 		task: &cinemav1.DownloadTask{
 			JobId: task.GetJobId(), LeaseToken: task.GetLeaseToken(), LeaseExpiresAt: task.GetLeaseExpiresAt(),
 			Target: task.GetTarget(), Location: c.GetLocation(), SizeBytes: c.SizeBytes, Mode: task.GetMode(),
+			OriginalLanguage: task.GetOriginalLanguage(),
 		},
 		dir:     filepath.Join(dir, constants.RaceDirPrefix+strconv.FormatUint(uint64(c.GetCandidateIndex()), 10)),
 		space:   w.disk.Space(),

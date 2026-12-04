@@ -302,10 +302,11 @@ func (r *Relay) serveBridge(w http.ResponseWriter, req *http.Request) {
 }
 
 // WaitServable waits until the job serves a file whose start is on disk, probes the real file,
-// and prepares HLS when the browser cannot play it directly. With stayAhead, for Wait for
-// quality, it then also waits until the download stays far enough ahead to play to the end
-// without stalling. It returns ErrUnsupportedVideo when the video stream needs re-encoding.
-func (r *Relay) WaitServable(ctx context.Context, jobID string, stayAhead bool) (Format, error) {
+// and prepares HLS when the browser cannot play it directly or would play an audio track other
+// than the one in language. With stayAhead, for Wait for quality, it then also waits until the
+// download stays far enough ahead to play to the end without stalling. It returns
+// ErrUnsupportedVideo when the video stream needs re-encoding.
+func (r *Relay) WaitServable(ctx context.Context, jobID, language string, stayAhead bool) (Format, error) {
 	interval := r.PollInterval
 	if interval <= 0 {
 		interval = constants.RelayPollInterval
@@ -330,7 +331,7 @@ func (r *Relay) WaitServable(ctx context.Context, jobID string, stayAhead bool) 
 			p.add(r.clock.Now(), m.Completed())
 		}
 		if m != nil && m.Ready(0, min(constants.RelayServableBytes, m.Size())) {
-			format, duration, ok, err := r.probe(ctx, jobID, j, m)
+			format, duration, ok, err := r.probe(ctx, jobID, language, j, m)
 			if err != nil {
 				return 0, err
 			}
@@ -346,9 +347,9 @@ func (r *Relay) WaitServable(ctx context.Context, jobID string, stayAhead bool) 
 	}
 }
 
-// probe returns the format and duration of the job's file m, probing it on first use. ok is
-// false when the job moved to another file meanwhile.
-func (r *Relay) probe(ctx context.Context, jobID string, j *job, m Media) (format Format, duration time.Duration, ok bool, err error) {
+// probe returns the format and duration of the job's file m, probing it on first use and
+// picking its audio track in language. ok is false when the job moved to another file meanwhile.
+func (r *Relay) probe(ctx context.Context, jobID, language string, j *job, m Media) (format Format, duration time.Duration, ok bool, err error) {
 	r.mu.Lock()
 	if j.probed == m && j.format != 0 {
 		format, duration = j.format, j.duration
@@ -360,7 +361,7 @@ func (r *Relay) probe(ctx context.Context, jobID string, j *job, m Media) (forma
 	if err != nil {
 		return 0, 0, false, err
 	}
-	info, err := probeURL(ctx, localURL)
+	info, err := probeURL(ctx, localURL, language)
 	if err != nil {
 		return 0, 0, false, err
 	}

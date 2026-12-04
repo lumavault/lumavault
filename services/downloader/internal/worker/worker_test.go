@@ -246,7 +246,7 @@ type harness struct {
 // copyConverter stands in for ffmpeg by copying the source unchanged.
 type copyConverter struct{}
 
-func (copyConverter) Convert(_ context.Context, src, dst string) error {
+func (copyConverter) Convert(_ context.Context, src, dst, _ string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err

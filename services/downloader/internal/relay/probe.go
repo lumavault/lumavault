@@ -53,13 +53,18 @@ type probeInfo struct {
 	formatName string
 	duration   time.Duration
 	video      probeStream
-	audio      *probeStream
-	subtitles  []subtitleStream
+	// audio is the track to play: the first in the wanted language, else the file's first.
+	audio *probeStream
+	// audioNotFirst is true when audio is not the file's first audio track, which a browser
+	// would play if served the file directly.
+	audioNotFirst bool
+	subtitles     []subtitleStream
 }
 
 // probeURL reads a media file's container and streams with ffprobe over the relay's loopback
-// bridge, so any seeks fetch missing bytes player-first.
-func probeURL(ctx context.Context, rawURL string) (probeInfo, error) {
+// bridge, so any seeks fetch missing bytes player-first. It picks the audio track in language,
+// an ISO 639-1 code or empty, when the file has one.
+func probeURL(ctx context.Context, rawURL, language string) (probeInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, constants.RelayProbeTimeout)
 	defer cancel()
 	args := []string{
@@ -73,23 +78,24 @@ func probeURL(ctx context.Context, rawURL string) (probeInfo, error) {
 	if err != nil {
 		return probeInfo{}, err
 	}
-	return parseProbe(out)
+	return parseProbe(out, language)
 }
 
-func parseProbe(raw []byte) (probeInfo, error) {
+func parseProbe(raw []byte, language string) (probeInfo, error) {
 	var parsed struct {
 		Format struct {
 			FormatName string `json:"format_name"`
 			Duration   string `json:"duration"`
 		} `json:"format"`
 		Streams []struct {
-			Index       int            `json:"index"`
-			CodecType   string         `json:"codec_type"`
-			CodecName   string         `json:"codec_name"`
-			PixFmt      string         `json:"pix_fmt"`
-			Channels    int            `json:"channels"`
-			SampleRate  string         `json:"sample_rate"`
-			Disposition map[string]int `json:"disposition"`
+			Index       int               `json:"index"`
+			CodecType   string            `json:"codec_type"`
+			CodecName   string            `json:"codec_name"`
+			PixFmt      string            `json:"pix_fmt"`
+			Channels    int               `json:"channels"`
+			SampleRate  string            `json:"sample_rate"`
+			Disposition map[string]int    `json:"disposition"`
+			Tags        map[string]string `json:"tags"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -101,6 +107,7 @@ func parseProbe(raw []byte) (probeInfo, error) {
 		info.duration = time.Duration(sec * float64(time.Second))
 	}
 	hasVideo := false
+	matched := false
 	for _, s := range parsed.Streams {
 		switch s.CodecType {
 		case "video":
@@ -114,9 +121,12 @@ func parseProbe(raw []byte) (probeInfo, error) {
 				pixelFormat: strings.ToLower(s.PixFmt),
 			}
 		case "audio":
-			if info.audio != nil {
+			same := convert.SameLanguage(s.Tags["language"], language)
+			if matched || (info.audio != nil && !same) {
 				continue
 			}
+			matched = same
+			info.audioNotFirst = info.audio != nil
 			sr, _ := strconv.Atoi(s.SampleRate)
 			info.audio = &probeStream{
 				index:      s.Index,
@@ -152,7 +162,7 @@ func decideFormat(info probeInfo) (Format, error) {
 	if !canRelayVideo(info.video) {
 		return 0, fmt.Errorf("%w: %s (%s)", ErrUnsupportedVideo, info.video.codec, info.video.pixelFormat)
 	}
-	if isMP4Container(info.formatName) && (info.audio == nil || slices.Contains(constants.BrowserAudioCodecs, info.audio.codec)) {
+	if isMP4Container(info.formatName) && !info.audioNotFirst && (info.audio == nil || slices.Contains(constants.BrowserAudioCodecs, info.audio.codec)) {
 		return FormatFile, nil
 	}
 	return FormatHLS, nil

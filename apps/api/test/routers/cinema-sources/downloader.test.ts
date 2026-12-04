@@ -165,6 +165,7 @@ async function queueJob(options: {
   priority?: 'high' | 'medium' | 'low'
   mode?: 'when_ready' | 'asap' | 'wait_for_quality'
   candidates?: StoredCandidate[] | null
+  originalLanguage?: string | null
 }): Promise<string> {
   const [row] = await ctx.db
     .insert(cinemaDownloadJobs)
@@ -182,6 +183,7 @@ async function queueJob(options: {
         options.candidates === undefined
           ? [candidate(0), candidate(1), candidate(2)]
           : options.candidates,
+      originalLanguage: options.originalLanguage ?? null,
     })
     .returning()
   return row!.id
@@ -509,6 +511,16 @@ describe('a fake downloader working a job', () => {
     const res = await sourcesClient(admin.headers).claimDownloadJob({})
     expect(res.task).toBeUndefined()
   })
+
+  it('sends the title original language with the task, empty when unknown', async () => {
+    const hindi = await queueJob({ priority: 'high', originalLanguage: 'hi' })
+    await queueJob({ tmdbMovieId: OTHER_MOVIE_TMDB_ID, priority: 'low' })
+
+    const first = await claim()
+    expect(first.jobId).toBe(hindi)
+    expect(first.originalLanguage).toBe('hi')
+    expect((await claim()).originalLanguage).toBe('')
+  })
   it('never deletes an object that is already claimed when finishing fails', async () => {
     const firstJob = await queueJob({})
     const first = await claim()
@@ -802,12 +814,14 @@ describe('Play now races', () => {
       tmdbMovieId: OTHER_MOVIE_TMDB_ID,
       priority: 'low',
       mode: 'asap',
+      originalLanguage: 'ja',
     })
 
     const task = await claim()
 
     expect(task.jobId).toBe(asapId)
     expect(task.mode).toBe(RequestMode.ASAP)
+    expect(task.originalLanguage).toBe('ja')
     expect(task.location).toBeUndefined()
     expect(task.sizeBytes).toBeUndefined()
     expect(
