@@ -180,3 +180,31 @@ export async function updateLeasedDownloadJob(
     .catch(noRowsOnBadUuid)
   return row ?? null
 }
+
+/**
+ * Sets a queued job's priority from the requests left on it, and turns a Play now or Wait for
+ * quality job back into When ready when no such request is left. Its candidates are cleared
+ * then, so they are chosen again under the When ready rules. A job no longer queued is left alone.
+ */
+export async function lowerQueuedDownloadJob(
+  db: DbOrTx,
+  jobId: string,
+  changes: { priority: RequestPriorityValue; whenReady: boolean },
+): Promise<void> {
+  const t = cinemaDownloadJobs
+  await db
+    .update(t)
+    .set({
+      priority: changes.priority,
+      ...(changes.whenReady
+        ? {
+            mode: 'when_ready',
+            candidates: null,
+            attempts: 0,
+            error: null,
+            raceWinner: null,
+          }
+        : {}),
+    })
+    .where(and(eq(t.id, jobId), eq(t.status, 'queued')))
+}

@@ -32,6 +32,8 @@ import {
   noRelayPlaybackError,
   relayStreamFormatToWire,
   sourceTargetFromWire,
+  viewerPercentFor,
+  viewerStepFor,
   type RelayStreamFormatValue,
 } from './convert.js'
 
@@ -136,8 +138,12 @@ export const module: ApiModule = {
         if (state === 'none' || !job) {
           throw noRelayPlaybackError()
         }
+        const progress = {
+          step: viewerStepFor(job),
+          percent: viewerPercentFor(job),
+        }
         if (state === 'preparing') {
-          return { state: RelayPlaybackState.PREPARING }
+          return { state: RelayPlaybackState.PREPARING, ...progress }
         }
         const libraryTarget = await getLibraryTarget(ctx.db, target)
         const libraryRef = libraryTarget && playableRefToWire(libraryTarget)
@@ -145,6 +151,7 @@ export const module: ApiModule = {
           return {
             state: RelayPlaybackState.STILL_PREPARING,
             libraryTarget: libraryRef,
+            ...progress,
           }
         }
         const format = job.servingFormat!
@@ -171,6 +178,7 @@ export const module: ApiModule = {
             libraryTarget,
             signMediaUrl,
           ),
+          ...progress,
         }
       },
     )
