@@ -61,15 +61,20 @@ export async function getHouseholdForUpdate(
   return household ?? null
 }
 
-/** Used plus reserved bytes across every household. */
-export async function getHouseholdsHeldBytes(db: DbOrTx): Promise<bigint> {
+/** Used and reserved bytes, each summed across every household. */
+export async function getHouseholdsBytes(
+  db: DbOrTx,
+): Promise<{ usedBytes: bigint; reservedBytes: bigint }> {
   const [row] = await db
     .select({
       used: sum(iamHouseholds.usedBytes),
       reserved: sum(iamHouseholds.reservedBytes),
     })
     .from(iamHouseholds)
-  return BigInt(row?.used ?? 0) + BigInt(row?.reserved ?? 0)
+  return {
+    usedBytes: BigInt(row?.used ?? 0),
+    reservedBytes: BigInt(row?.reserved ?? 0),
+  }
 }
 
 /** A page of households in creation order, each with its organization row. */

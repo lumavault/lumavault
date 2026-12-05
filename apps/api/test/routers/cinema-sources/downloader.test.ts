@@ -36,6 +36,7 @@ import {
 } from '#/data/cinema/movie/get-movie.js'
 import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
+import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -51,14 +52,17 @@ import {
   cinemaDownloadJobs,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
-import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
 import { REPLACED_COPY_RELEASE_DELAY_MS } from '#/routers/cinema-sources/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
-import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
+import {
+  getCinemaLibraryStorage,
+  getPoolUsedBytes,
+} from '#/services/quotas/index.js'
 import {
   createTestContext,
   signUp,
@@ -1731,5 +1735,33 @@ describe('queued sibling episode re-ranking on pack failure', () => {
 
     expect((await jobRow(s1Ep2Id)).candidates).toBeNull()
     expect((await jobRow(s2Ep1Id)).candidates).toBeNull()
+  })
+})
+
+describe('storage checks on the upload ticket', () => {
+  it('refuses a ticket the pool cannot hold and grants one that fits exactly', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    expect(task.jobId).toBe(jobId)
+    const client = sourcesClient(admin.headers)
+    const prepare = (sizeBytes: bigint) =>
+      client.prepareDownloadUpload({
+        jobId,
+        leaseToken: task.leaseToken,
+        sizeBytes,
+      })
+
+    // The job's 1000 byte estimate already counts as in flight, so only bytes beyond it need room.
+    await createInstanceSettingsIfMissing(ctx.db)
+    await ctx.db
+      .update(iamInstanceSettings)
+      .set({ storageLimitBytes: (await getPoolUsedBytes(ctx, ctx.db)) + 500n })
+    try {
+      expect(await codeOf(prepare(1501n))).toBe(Code.ResourceExhausted)
+      expect(await codeOf(prepare(1500n))).toBe('ok')
+    } finally {
+      await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: null })
+      await client.cancelDownloadJob({ jobId })
+    }
   })
 })

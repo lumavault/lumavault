@@ -6,6 +6,7 @@ import type { DbOrTx } from '#/db/index.js'
 import type { DiskUsage } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
+import { readDiskOrRefuse } from './disk.js'
 import { getInstanceLimitCeilingBytes, getPoolUsedBytes } from './pool.js'
 import type { Deps } from './shared-library.js'
 
@@ -63,21 +64,6 @@ export function refuseCapBelowHeld(
     throw new ConnectError(
       `cap is below the ${heldBytes} bytes the ${holder} holds`,
       Code.FailedPrecondition,
-    )
-  }
-}
-
-/** Reads the Gateway disk, failing with Unavailable when the Gateway cannot be reached. */
-export async function readDiskOrRefuse(
-  ctx: Pick<ModuleContext, 'gateway'>,
-): Promise<DiskUsage> {
-  try {
-    return await ctx.gateway.getDiskUsage()
-  } catch (err) {
-    console.warn('instance limit: Gateway disk usage unavailable', err)
-    throw new ConnectError(
-      'the Gateway cannot be reached to check free disk space',
-      Code.Unavailable,
     )
   }
 }

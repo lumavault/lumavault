@@ -73,7 +73,7 @@ const streamIndexSchema = nonNegativeIntSchema('stream_index')
 const channelsSchema = positiveIntSchema('channels')
 
 async function finishSharedCinemaReservation(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  ctx: Pick<ModuleContext, 'db' | 'apps' | 'gateway'>,
   userId: string,
   reservationId: string,
   objectId: string,
@@ -135,7 +135,7 @@ async function inspectStoredHlsVideo(
 }
 
 async function claimOptionalHlsVideoUpload(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  ctx: Pick<ModuleContext, 'db' | 'apps' | 'gateway'>,
   userId: string,
   rawReservationId: string,
   rawObjectId: string,
@@ -209,7 +209,7 @@ async function claimOptionalHlsVideoUpload(
  * error releases only objects this request claimed, never ones owned by other records.
  */
 async function claimAudioTrackUploads(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  ctx: Pick<ModuleContext, 'db' | 'apps' | 'gateway'>,
   userId: string,
   tracks: readonly AudioTrackInput[],
   releasable: Set<string>,
