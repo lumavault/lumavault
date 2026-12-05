@@ -96,8 +96,8 @@ jobs:
         ports:
           - 1025:1025
           - 8025:8025
-    # API settings, matching the scripts/dev.sh defaults. The Gateway is not started; the
-    # suite never uploads.
+    # API settings, matching the scripts/dev.sh defaults. Playwright starts the Gateway too,
+    # since first-run setup checks the instance limit against its disk.
     env:
       DATABASE_URL: postgres://lumavault:lumavault@localhost:5432/lumavault
       LUMAVAULT_GATEWAY_URL: http://localhost:8080
@@ -115,6 +115,10 @@ jobs:
       - uses: bufbuild/buf-setup-action@v1
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
 
       - uses: pnpm/action-setup@v4
 
