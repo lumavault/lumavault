@@ -52,22 +52,75 @@ describe('normalizeStreams pack and release metadata', () => {
       bingeGroup: null,
       titleMatch: true,
       sizeBytes: 16 * 1024 ** 3,
-      sizeScope: 'pack',
+      sizeScope: 'file',
     })
   })
 
-  it('parses complete series packs with pack-scoped size fallback', () => {
-    const [candidate] = normalizeStreams(
+  it('sizes a series pack stream by its named file, and the whole pack without a file index', () => {
+    const [named, unnamed] = normalizeStreams(
       {
         streams: [
           {
             name: 'Torrentio\n1080p',
             title:
-              'Breaking.Bad.S01-S05.1080p.BluRay.x264-ROVERS\n👤 85 💾 120 GB',
+              'Breaking.Bad.S01-S05.1080p.BluRay.x264-ROVERS\n👤 85 💾 4.2 GB',
             infoHash: HASH_A,
             fileIdx: 12,
             behaviorHints: {
               filename: 'Season 02/05 - Breakage.mkv',
+            },
+          },
+          {
+            name: 'Torrentio\n1080p',
+            title:
+              'Breaking.Bad.S01-S05.1080p.BluRay.x264-ROVERS\n👤 85 💾 120 GB',
+            infoHash: HASH_B,
+          },
+        ],
+      },
+      'Breaking Bad',
+      null,
+    )
+
+    expect(named).toMatchObject({
+      packScope: 'series',
+      releaseGroup: 'ROVERS',
+      bingeGroup: null,
+      titleMatch: true,
+      sizeBytes: Math.round(4.2 * 1024 ** 3),
+      sizeScope: 'file',
+    })
+    expect(unnamed).toMatchObject({
+      packScope: 'series',
+      sizeBytes: 120 * 1024 ** 3,
+      sizeScope: 'pack',
+    })
+  })
+
+  it('marks 2160p H.264 encodes as upscaled but not 2160p HEVC', () => {
+    const [x264, x265] = normalizeStreams(
+      {
+        streams: [
+          {
+            name: 'Torrentio\n4k',
+            title:
+              'Breaking.Bad.S01.2160p.WEBRip.DTS-HD.MA5.1.x264-TrollUHD\n👤 34 💾 50.81 GB',
+            infoHash: HASH_A,
+            fileIdx: 0,
+            behaviorHints: {
+              filename:
+                'Breaking.Bad.S01E01.2160p.WEBRip.DTS-HD.MA5.1.x264-TrollUHD.mkv',
+            },
+          },
+          {
+            name: 'Torrentio\n4k',
+            title:
+              'Breaking.Bad.S01.2160p.NF.WEB-DL.DDP5.1.HDR.HEVC-NTb\n👤 20 💾 9.1 GB',
+            infoHash: HASH_B,
+            fileIdx: 0,
+            behaviorHints: {
+              filename:
+                'Breaking.Bad.S01E01.2160p.NF.WEB-DL.DDP5.1.HDR.HEVC-NTb.mkv',
             },
           },
         ],
@@ -76,13 +129,15 @@ describe('normalizeStreams pack and release metadata', () => {
       null,
     )
 
-    expect(candidate).toMatchObject({
-      packScope: 'series',
-      releaseGroup: 'ROVERS',
-      bingeGroup: null,
-      titleMatch: true,
-      sizeBytes: 120 * 1024 ** 3,
-      sizeScope: 'pack',
+    expect(x264).toMatchObject({
+      resolution: '2160p',
+      videoCodec: 'h264',
+      upscaled: true,
+    })
+    expect(x265).toMatchObject({
+      resolution: '2160p',
+      videoCodec: 'hevc',
+      upscaled: false,
     })
   })
 
