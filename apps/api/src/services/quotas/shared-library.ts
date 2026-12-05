@@ -1,4 +1,3 @@
-import { Code, ConnectError } from '@connectrpc/connect'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
 import { getInstanceSettingsForUpdate } from '#/data/iam/instance-settings/get-instance-settings.js'
 import { getSharedLibraryStoredBytes } from '#/data/iam/object-claim/get-object-claim.js'
@@ -57,28 +56,23 @@ export async function setSharedLibraryCap(
 }
 
 /**
- * Fails with ResourceExhausted when holding sizeBytes more would pass the shared Cinema
- * library cap. Locks the instance settings row, so call it inside the transaction that
- * creates the reservation; parallel shared Cinema reservations then check one at a time.
+ * Why holding sizeBytes more in the shared Cinema library is refused, or null when it fits
+ * its cap. Call with the instance settings row locked, so shared Cinema uploads check one at
+ * a time.
  */
-export async function checkCinemaLibraryFits(
+export async function getCinemaLibraryRefusal(
   ctx: Deps,
   tx: DbOrTx,
   sizeBytes: bigint,
-): Promise<void> {
-  await createInstanceSettingsIfMissing(tx)
-  await getInstanceSettingsForUpdate(tx)
+): Promise<string | null> {
   const capBytes = await getSharedLibraryCapBytes(tx, 'cinema')
   if (capBytes === null) {
-    return
+    return null
   }
   const storage = await measureSharedLibrary(ctx, tx, 'cinema', capBytes)
-  if (storage.usedBytes + sizeBytes > capBytes) {
-    throw new ConnectError(
-      'Cinema library storage is full',
-      Code.ResourceExhausted,
-    )
-  }
+  return storage.usedBytes + sizeBytes > capBytes
+    ? 'Cinema library storage is full'
+    : null
 }
 
 /** An app's shared library usage against capBytes, which may be null for no cap. */

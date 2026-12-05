@@ -12,6 +12,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { createRoomyDiskGateway } from '#test/support/gateway.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -29,7 +30,10 @@ const servers: Server[] = []
 async function freshServer(env: Record<string, string> = {}): Promise<Server> {
   const database = await createTestDatabase()
   await pushAllSchemas(database)
-  const ctx = createTestContext(database, { env })
+  const ctx = createTestContext(database, {
+    env,
+    gateway: createRoomyDiskGateway(),
+  })
   const server = { database, ctx, app: createApp(ctx, await loadModules()) }
   servers.push(server)
   return server

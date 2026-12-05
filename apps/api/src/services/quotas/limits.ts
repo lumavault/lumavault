@@ -2,9 +2,9 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
 import { getInstanceSettingsForUpdate } from '#/data/iam/instance-settings/get-instance-settings.js'
 import { setInstanceStorageLimitBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
-import type { DiskUsage } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
+import { readDisk } from './disk.js'
 import { getInstanceLimitCeilingBytes, getPoolUsedBytes } from './pool.js'
 import type { Deps } from './shared-library.js'
 
@@ -17,7 +17,7 @@ export async function setInstanceStorageLimit(
   limitBytes: bigint,
 ): Promise<void> {
   // Read before taking the lock, so a slow Gateway never holds up uploads.
-  const disk = await readDiskOrRefuse(ctx)
+  const disk = await readDisk(ctx.gateway)
   await ctx.db.transaction(async (tx) => {
     await createInstanceSettingsIfMissing(tx)
     await getInstanceSettingsForUpdate(tx)
@@ -49,20 +49,6 @@ export function refuseCapBelowHeld(
     throw new ConnectError(
       `cap is below the ${heldBytes} bytes the ${holder} holds`,
       Code.FailedPrecondition,
-    )
-  }
-}
-
-async function readDiskOrRefuse(
-  ctx: Pick<ModuleContext, 'gateway'>,
-): Promise<DiskUsage> {
-  try {
-    return await ctx.gateway.getDiskUsage()
-  } catch (err) {
-    console.warn('instance limit: Gateway disk usage unavailable', err)
-    throw new ConnectError(
-      'the Gateway cannot be reached to check free disk space',
-      Code.Unavailable,
     )
   }
 }
