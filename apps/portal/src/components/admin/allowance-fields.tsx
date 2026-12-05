@@ -8,29 +8,18 @@ import {
   FieldLegend,
   FieldSet,
 } from '@lumavault/ui/components/ui/field'
-import { Input } from '@lumavault/ui/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@lumavault/ui/components/ui/select'
 import { withFieldGroup } from '@lumavault/ui/form'
 import { appLabel } from '@lumavault/ui/household'
+import { ByteAmountInput } from '#/components/storage/byte-amount-input'
 import {
   ALL_APPS,
   MAX_MEMBER_LIMIT,
   parseMemberLimit,
   parseStorageCapDraft,
   toggleEnabledApp,
-  type CapUnit,
   type StorageCapDraft,
 } from '#/lib/storage-cap'
 import { z } from 'zod'
-
-const UNIT_ITEMS = { B: 'B', MB: 'MB', GB: 'GB', TB: 'TB' } as const
 
 export interface AllowanceFormValues {
   capDraft: StorageCapDraft
@@ -117,46 +106,18 @@ export const AllowanceFields = withFieldGroup({
                   </label>
                 </div>
                 {!draft.unlimited ? (
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id={inputId}
-                      name={field.name}
-                      inputMode="numeric"
-                      value={draft.amount}
-                      onBlur={field.handleBlur}
-                      onChange={(e) =>
-                        field.handleChange({ ...draft, amount: e.target.value })
-                      }
-                      aria-invalid={isInvalid || undefined}
-                      disabled={disabled}
-                    />
-                    <Select
-                      items={UNIT_ITEMS}
-                      value={draft.unit}
-                      disabled={disabled}
-                      onValueChange={(val) => {
-                        if (val && val in UNIT_ITEMS) {
-                          field.handleChange({
-                            ...draft,
-                            unit: val as CapUnit,
-                          })
-                        }
-                      }}
-                    >
-                      <SelectTrigger className="w-24" aria-label="Storage unit">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {Object.entries(UNIT_ITEMS).map(([value, label]) => (
-                            <SelectItem key={value} value={value}>
-                              {label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <ByteAmountInput
+                    id={inputId}
+                    name={field.name}
+                    amount={draft.amount}
+                    unit={draft.unit}
+                    onBlur={field.handleBlur}
+                    onChange={(next) =>
+                      field.handleChange({ ...draft, ...next })
+                    }
+                    invalid={isInvalid}
+                    disabled={disabled}
+                  />
                 ) : (
                   <FieldDescription>
                     Uses the full server setup cap (unlimited).

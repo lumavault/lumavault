@@ -195,6 +195,7 @@ describe('LumaVault stack definition', () => {
         email: ownerEmail,
         password: ownerPassword,
         householdName: 'Test Household',
+        storageLimitBytes: '0',
       },
       { origin: setupBranch.handles.portalUrl },
     )

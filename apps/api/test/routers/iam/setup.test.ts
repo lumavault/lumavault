@@ -4,6 +4,7 @@ import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { user } from '#/db/schemas/auth.js'
 import { iamHouseholds } from '#/db/schemas/iam.js'
 import { IAM_APPS, SETUP_STORAGE_CAP_BYTES } from '#/iam/constants.js'
+import type { DiskUsage, StorageGateway } from '#/lib/storage-gateway.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { createTestContext, signUp } from '#test/support/context.js'
@@ -12,7 +13,6 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { createRoomyDiskGateway } from '#test/support/gateway.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -26,14 +26,32 @@ interface Server {
 
 const servers: Server[] = []
 
+// Free space above the reserve is 1000 bytes, and the pool is empty, so the ceiling is 1000.
+const CEILING = 1000n
+
+// What the fake Gateway reports; null makes it unreachable.
+let disk: DiskUsage | null = {
+  totalBytes: 10_000n,
+  freeBytes: 1500n,
+  lumavaultBytes: 0n,
+  reserveBytes: 500n,
+  measuredAt: new Date('2026-12-01T00:00:00Z'),
+}
+
+const gateway = {
+  async getDiskUsage() {
+    if (!disk) {
+      throw new ConnectError('connection refused', Code.Unavailable)
+    }
+    return disk
+  },
+} as unknown as StorageGateway
+
 // Setup closes for good once it runs, so each scenario gets its own fresh database.
 async function freshServer(env: Record<string, string> = {}): Promise<Server> {
   const database = await createTestDatabase()
   await pushAllSchemas(database)
-  const ctx = createTestContext(database, {
-    env,
-    gateway: createRoomyDiskGateway(),
-  })
+  const ctx = createTestContext(database, { env, gateway })
   const server = { database, ctx, app: createApp(ctx, await loadModules()) }
   servers.push(server)
   return server
@@ -57,6 +75,7 @@ const setup = {
   email: 'root@example.com',
   password: 'correct horse battery',
   householdName: 'Home',
+  storageLimitBytes: 800n,
 }
 
 /** Runs setup and returns headers carrying the session cookie it set. */
@@ -81,7 +100,20 @@ describe('first-run setup', () => {
       needsSetup: true,
       adminEmailRequired: false,
       portalUrl: server.ctx.config.portalUrl,
+      storageLimitCeilingBytes: CEILING,
     })
+  })
+
+  it('leaves the ceiling unset when the Gateway cannot be reached', async () => {
+    const saved = disk
+    disk = null
+    try {
+      const status = await iamClient(server.app).getSetupStatus({})
+      expect(status.needsSetup).toBe(true)
+      expect(status.storageLimitCeilingBytes).toBeUndefined()
+    } finally {
+      disk = saved
+    }
   })
 
   it('rejects bad input before touching anything', async () => {
@@ -98,9 +130,32 @@ describe('first-run setup', () => {
     expect(
       await codeOf(client.completeSetup({ ...setup, email: 'not-an-email' })),
     ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(
+        client.completeSetup({ ...setup, storageLimitBytes: undefined }),
+      ),
+    ).toBe(Code.InvalidArgument)
     expect((await iamClient(server.app).getSetupStatus({})).needsSetup).toBe(
       true,
     )
+  })
+
+  it('refuses a limit above the ceiling, or when the Gateway cannot be reached', async () => {
+    const client = iamClient(server.app)
+    expect(
+      await codeOf(
+        client.completeSetup({ ...setup, storageLimitBytes: CEILING + 1n }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    const saved = disk
+    disk = null
+    try {
+      expect(await codeOf(client.completeSetup(setup))).toBe(Code.Unavailable)
+    } finally {
+      disk = saved
+    }
+    expect((await client.getSetupStatus({})).needsSetup).toBe(true)
+    expect(await server.database.db.select().from(user)).toHaveLength(0)
   })
 
   it('makes exactly one admin when three calls race', async () => {
@@ -133,6 +188,11 @@ describe('first-run setup', () => {
         }),
       ),
     ).toBe(Code.FailedPrecondition)
+  })
+
+  it('stops reporting the ceiling', async () => {
+    const status = await iamClient(server.app).getSetupStatus({})
+    expect(status.storageLimitCeilingBytes).toBeUndefined()
   })
 })
 
@@ -172,6 +232,20 @@ describe('the setup response', () => {
       reservedBytes: 0n,
       remainingBytes: SETUP_STORAGE_CAP_BYTES,
     })
+  })
+
+  it('stores the instance limit for the storage RPC', async () => {
+    const res = await iamClient(server.app, headers).getInstanceStorage({})
+    expect(res.storage?.limitBytes).toBe(setup.storageLimitBytes)
+  })
+
+  it('accepts a zero limit', async () => {
+    const other = await freshServer()
+    expect(
+      await codeOf(
+        iamClient(other.app).completeSetup({ ...setup, storageLimitBytes: 0n }),
+      ),
+    ).toBe('ok')
   })
 
   it('lets the admin sign in again with the same password', async () => {

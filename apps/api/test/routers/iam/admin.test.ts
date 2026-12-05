@@ -105,6 +105,7 @@ beforeAll(async () => {
       email: 'root@example.com',
       password: 'correct horse battery',
       householdName: 'Home',
+      storageLimitBytes: 0n,
     },
     { onHeader: (h) => (setCookie = h.getSetCookie()) },
   )
