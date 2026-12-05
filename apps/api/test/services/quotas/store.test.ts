@@ -74,6 +74,9 @@ class FakeGateway implements StorageGateway {
 
   async setThumbnail() {}
 
+  async listObjects(): Promise<never> {
+    throw new Error('not used')
+  }
   async runGarbageCollection() {
     return 0
   }

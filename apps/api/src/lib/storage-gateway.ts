@@ -1,3 +1,4 @@
+import { timestampDate } from '@bufbuild/protobuf/wkt'
 import {
   Code,
   ConnectError,
@@ -23,6 +24,20 @@ export interface StoredObject {
   filename: string
 }
 
+/** One object from a namespace listing. */
+export interface ListedObject {
+  id: string
+  /** Null when the Gateway sent no commit time. */
+  createdAt: Date | null
+}
+
+/** One page of a namespace listing, newest first. */
+export interface ObjectPage {
+  objects: ListedObject[]
+  /** Pass to the next call. Undefined on the last page. */
+  cursor?: string
+}
+
 /** Input for uploading a small server-held file as one Gateway object. */
 export interface UploadObjectInput {
   bytes: Uint8Array
@@ -46,6 +61,8 @@ export interface StorageGateway {
   readHead(objectId: string, maxBytes: number): Promise<Uint8Array | null>
   /** Uploads a byte buffer as a new object with the service key. */
   upload(input: UploadObjectInput): Promise<StoredObject>
+  /** One page of the objects in a namespace. */
+  listObjects(namespace: number, cursor?: string): Promise<ObjectPage>
   /** Deletes an object's manifest. Deleting an object that is already gone succeeds. */
   delete(objectId: string): Promise<void>
   /** Points an object at a thumbnail chunk that is already uploaded. */
@@ -111,6 +128,19 @@ export function createStorageGateway(options: {
         mimeType,
       })
       return toStored(object)
+    },
+    async listObjects(namespace, cursor) {
+      const page = await client.list({
+        namespace: namespace as Namespace,
+        cursor,
+      })
+      return {
+        objects: page.objects.map((o) => ({
+          id: o.id,
+          createdAt: o.createdAt ? timestampDate(o.createdAt) : null,
+        })),
+        cursor: page.cursor,
+      }
     },
     async delete(objectId) {
       try {
