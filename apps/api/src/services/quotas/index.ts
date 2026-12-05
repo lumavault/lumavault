@@ -3,7 +3,8 @@
 // Cinema library storage functions, and never touch ledger tables, so the ledger can move to
 // its own service later. IamService also uses reserveUpload, cancelReservation, and
 // expireReservations. The Super-Admin storage RPCs use getInstanceStorage,
-// setInstanceStorageLimit, setSharedLibraryCap, and refuseCapBelowHeld.
+// setInstanceStorageLimit, setSharedLibraryCap, and refuseCapBelowHeld. First-run setup uses
+// getInstanceLimitCeiling, readDiskOrRefuse, and storeInstanceStorageLimit.
 export { finishUpload } from './finish.js'
 export { signObjectReadTicket, signThumbnailReadTicket } from './read-ticket.js'
 export {
@@ -12,8 +13,16 @@ export {
   releaseObject,
 } from './release.js'
 export { getInstanceLimitCeilingBytes, getPoolUsedBytes } from './pool.js'
-export { getInstanceStorage } from './instance-storage.js'
-export { refuseCapBelowHeld, setInstanceStorageLimit } from './limits.js'
+export {
+  getInstanceLimitCeiling,
+  getInstanceStorage,
+} from './instance-storage.js'
+export {
+  readDiskOrRefuse,
+  refuseCapBelowHeld,
+  setInstanceStorageLimit,
+  storeInstanceStorageLimit,
+} from './limits.js'
 export { reserveUpload } from './reserve.js'
 export {
   getCinemaLibraryStorage,

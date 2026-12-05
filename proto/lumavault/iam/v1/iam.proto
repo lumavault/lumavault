@@ -19,8 +19,8 @@ service IamService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Creates the first account, makes it Super-Admin and the Owner of a new household, and
-  // signs it in. Runs only while no Super-Admin exists.
+  // Creates the first account, makes it Super-Admin and the Owner of a new household, sets
+  // the instance storage limit, and signs it in. Runs only while no Super-Admin exists.
   rpc CompleteSetup(CompleteSetupRequest) returns (CompleteSetupResponse);
 
   // Returns who is signed in, their household and role, and its allowance and usage.
@@ -216,6 +216,9 @@ message GetSetupStatusResponse {
   bool admin_email_required = 2;
   // Public URL of the LumaVault Portal for this server.
   string portal_url = 3;
+  // The highest instance storage limit the disk allows today, in billed bytes. Unset once
+  // setup is done or when the Gateway cannot be reached.
+  optional uint64 storage_limit_ceiling_bytes = 4;
 }
 
 message CompleteSetupRequest {
@@ -223,6 +226,9 @@ message CompleteSetupRequest {
   string email = 2;
   string password = 3;
   string household_name = 4;
+  // The instance storage limit in billed bytes. Required, and must not be above the disk
+  // ceiling. Setup is refused when the Gateway cannot be reached.
+  optional uint64 storage_limit_bytes = 5;
 }
 
 message CompleteSetupResponse {

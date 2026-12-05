@@ -93,12 +93,20 @@ export function createTestContext(
     sendResetPassword: ({ email: to, url }) =>
       email.sendResetPassword(to, { url }),
   })
-  const gateway =
-    options.gateway ??
-    createStorageGateway({
+  // Tests run no real Gateway, so first-run setup checks its limit against a roomy fake disk.
+  const gateway = options.gateway ?? {
+    ...createStorageGateway({
       baseUrl: config.gatewayInternalUrl,
       serviceKey: config.serviceKey,
-    })
+    }),
+    getDiskUsage: async () => ({
+      totalBytes: 2n ** 50n,
+      freeBytes: 2n ** 50n,
+      lumavaultBytes: 0n,
+      reserveBytes: 0n,
+      measuredAt: new Date(),
+    }),
+  }
   const tmdb = options.tmdb ?? createTmdbClient({ apiKey: config.tmdbApiKey })
   return {
     config,

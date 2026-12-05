@@ -32,7 +32,8 @@ function SetupPage() {
     }
   }, [alreadySetUp, isFinishing, router])
 
-  if (alreadySetUp && !isFinishing) {
+  // The form prefills the limit from the status, so it waits for it.
+  if ((alreadySetUp && !isFinishing) || setupQuery.isPending) {
     return <FullScreenSpinner />
   }
 
@@ -87,6 +88,7 @@ function SetupPage() {
     >
       <SetupForm
         adminEmailRequired={setupQuery.data?.adminEmailRequired}
+        storageLimitCeilingBytes={setupQuery.data?.storageLimitCeilingBytes}
         isSubmitting={isFinishing}
         error={submitError}
         onSubmit={handleSubmit}

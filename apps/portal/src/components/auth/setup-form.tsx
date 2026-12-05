@@ -1,29 +1,64 @@
 import { signUpPasswordSchema } from '@lumavault/ui/auth'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { FieldGroup } from '@lumavault/ui/components/ui/field'
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
+import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { ByteAmountInput } from '#/components/storage/byte-amount-input'
+import { floorBytesToAmount, parseByteAmount } from '#/lib/storage-cap'
 import { InfoIcon } from 'lucide-react'
 import { z } from 'zod'
 
-const setupSchema = signUpPasswordSchema
-  .extend({
-    confirmPassword: z.string().min(1, 'Confirm your password.'),
-    householdName: z.string().trim().min(1, 'Enter a name for your household.'),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    path: ['confirmPassword'],
-    message: 'Passwords do not match.',
-  })
+function setupSchema(ceilingBytes: bigint | undefined) {
+  return signUpPasswordSchema
+    .extend({
+      confirmPassword: z.string().min(1, 'Confirm your password.'),
+      householdName: z
+        .string()
+        .trim()
+        .min(1, 'Enter a name for your household.'),
+      storageLimit: z
+        .object({
+          amount: z.string(),
+          unit: z.enum(['B', 'MB', 'GB', 'TB']),
+        })
+        .refine(
+          ({ amount, unit }) => parseByteAmount(amount, unit) !== null,
+          'Enter a whole number.',
+        )
+        .refine(
+          ({ amount, unit }) => {
+            const bytes = parseByteAmount(amount, unit)
+            return bytes === null || ceilingBytes === undefined
+              ? true
+              : bytes <= ceilingBytes
+          },
+          `Enter at most ${formatBytes(ceilingBytes ?? 0n)}.`,
+        ),
+    })
+    .refine((data) => data.password === data.confirmPassword, {
+      path: ['confirmPassword'],
+      message: 'Passwords do not match.',
+    })
+}
 
 export interface SetupFormValues {
   name: string
   email: string
   password: string
   householdName: string
+  storageLimitBytes: bigint
 }
 
 export interface SetupFormProps {
   adminEmailRequired?: boolean
+  // The highest instance limit the disk allows today. Unset when the Gateway cannot be reached.
+  storageLimitCeilingBytes?: bigint
   isSubmitting: boolean
   error: string | null
   onSubmit: (values: SetupFormValues) => Promise<void> | void
@@ -31,6 +66,7 @@ export interface SetupFormProps {
 
 export function SetupForm({
   adminEmailRequired = false,
+  storageLimitCeilingBytes,
   isSubmitting,
   error,
   onSubmit,
@@ -42,9 +78,13 @@ export function SetupForm({
       password: '',
       confirmPassword: '',
       householdName: '',
+      storageLimit:
+        storageLimitCeilingBytes === undefined
+          ? { amount: '', unit: 'GB' as const }
+          : floorBytesToAmount(storageLimitCeilingBytes),
     },
     validators: {
-      onSubmit: setupSchema,
+      onSubmit: setupSchema(storageLimitCeilingBytes),
     },
     onSubmit: async ({ value }) => {
       await onSubmit({
@@ -52,6 +92,9 @@ export function SetupForm({
         email: value.email,
         password: value.password,
         householdName: value.householdName.trim(),
+        storageLimitBytes:
+          parseByteAmount(value.storageLimit.amount, value.storageLimit.unit) ??
+          0n,
       })
     },
   })
@@ -126,6 +169,37 @@ export function SetupForm({
                   disabled={isSubmitting}
                 />
               )}
+            </form.AppField>
+
+            <form.AppField name="storageLimit">
+              {(field) => {
+                const inputId = `${field.form.formId}-${field.name}`
+                const isInvalid =
+                  field.state.meta.isTouched && !field.state.meta.isValid
+                return (
+                  <Field data-invalid={isInvalid || undefined}>
+                    <FieldLabel htmlFor={inputId}>Storage limit</FieldLabel>
+                    <ByteAmountInput
+                      id={inputId}
+                      name={field.name}
+                      amount={field.state.value.amount}
+                      unit={field.state.value.unit}
+                      onBlur={field.handleBlur}
+                      onChange={field.handleChange}
+                      invalid={isInvalid}
+                      disabled={isSubmitting}
+                    />
+                    <FieldDescription>
+                      {storageLimitCeilingBytes === undefined
+                        ? 'The storage Gateway cannot be reached, so free disk space is unknown.'
+                        : `Everything stored on this server shares this limit. The disk allows up to ${formatBytes(storageLimitCeilingBytes)} today.`}
+                    </FieldDescription>
+                    {isInvalid ? (
+                      <FieldError errors={field.state.meta.errors} />
+                    ) : null}
+                  </Field>
+                )
+              }}
             </form.AppField>
 
             <form.SubmitButton loading={isSubmitting} className="w-full">

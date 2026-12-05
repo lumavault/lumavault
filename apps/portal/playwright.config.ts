@@ -19,8 +19,16 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  // Both servers inherit process.env, so the API settings come from CI or the local shell.
+  // Every server inherits process.env, so the settings come from CI or the local shell.
   webServer: [
+    {
+      // First-run setup checks the instance limit against the Gateway's disk.
+      command: 'go run ./core/cmd/lumavault',
+      cwd: '../..',
+      url: 'http://localhost:8080/healthz',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
     {
       command: process.env.CI
         ? 'pnpm --dir ../api start'

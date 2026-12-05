@@ -112,6 +112,14 @@ beforeAll(async () => {
   })
   app = createApp(ctx, await loadModules())
 
+  // Setup checks its limit against the disk, so the fake Gateway answers from the start.
+  disk = {
+    totalBytes: 100_000n,
+    freeBytes: 50_000n,
+    lumavaultBytes: 0n,
+    reserveBytes: 1000n,
+    measuredAt: MEASURED_AT,
+  }
   let setCookie: string[] = []
   await iamClient(app).completeSetup(
     {
@@ -119,6 +127,7 @@ beforeAll(async () => {
       email: 'root@example.com',
       password: 'correct horse battery',
       householdName: 'Home',
+      storageLimitBytes: 20_000n,
     },
     { onHeader: (h) => (setCookie = h.getSetCookie()) },
   )
