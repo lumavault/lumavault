@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest'
 describe('Setup route (/setup)', () => {
   it('shows admin email hint, completes setup, and lands on / when session is active', async () => {
     let setupDone = false
+    let sentLimit: bigint | undefined
     const { router } = renderPortal({
       initialPath: '/setup',
       unauthenticated: true,
@@ -21,9 +22,11 @@ describe('Setup route (/setup)', () => {
           create(GetSetupStatusResponseSchema, {
             needsSetup: !setupDone,
             adminEmailRequired: true,
+            storageLimitCeilingBytes: 1536n * 1024n ** 3n + 7n,
           }),
         completeSetup: (req) => {
           setupDone = true
+          sentLimit = req.storageLimitBytes
           return create(CompleteSetupResponseSchema, {
             user: {
               id: 'admin-1',
@@ -78,11 +81,25 @@ describe('Setup route (/setup)', () => {
       target: { value: 'Agrawal Home' },
     })
 
+    // Prefilled with the ceiling rounded down to whole units.
+    expect(screen.getByLabelText('Storage limit')).toHaveValue('1')
+    expect(screen.getByText(/allows up to 1\.5 TB today/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Storage limit'), {
+      target: { value: '2' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Complete setup' }))
+    expect(await screen.findByText('Enter at most 1.5 TB.')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Storage limit'), {
+      target: { value: '0' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Complete setup' }))
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/')
     })
+    expect(sentLimit).toBe(0n)
   })
 
   it('sends the admin to /login with a notice if automatic sign-in failed after setup', async () => {
@@ -122,6 +139,10 @@ describe('Setup route (/setup)', () => {
     })
     fireEvent.change(screen.getByLabelText('Household name'), {
       target: { value: 'Home' },
+    })
+    expect(screen.getByText(/free disk space is unknown/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Storage limit'), {
+      target: { value: '500' },
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Complete setup' }))

@@ -2,6 +2,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
 import { getInstanceSettingsForUpdate } from '#/data/iam/instance-settings/get-instance-settings.js'
 import { setInstanceStorageLimitBytes } from '#/data/iam/instance-settings/update-instance-settings.js'
+import type { DbOrTx } from '#/db/index.js'
 import type { DiskUsage } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
@@ -21,22 +22,35 @@ export async function setInstanceStorageLimit(
   await ctx.db.transaction(async (tx) => {
     await createInstanceSettingsIfMissing(tx)
     await getInstanceSettingsForUpdate(tx)
-    const poolUsedBytes = await getPoolUsedBytes(ctx, tx)
-    if (limitBytes < poolUsedBytes) {
-      throw new ConnectError(
-        `limit is below pool usage of ${poolUsedBytes} bytes`,
-        Code.FailedPrecondition,
-      )
-    }
-    const ceilingBytes = getInstanceLimitCeilingBytes(poolUsedBytes, disk)
-    if (limitBytes > ceilingBytes) {
-      throw new ConnectError(
-        `limit is above the disk ceiling of ${ceilingBytes} bytes`,
-        Code.FailedPrecondition,
-      )
-    }
-    await setInstanceStorageLimitBytes(tx, limitBytes)
+    await storeInstanceStorageLimit(ctx, tx, limitBytes, disk)
   })
+}
+
+/**
+ * Checks the limit against pool usage and the disk ceiling, then stores it. The caller holds
+ * the instance settings row lock inside tx.
+ */
+export async function storeInstanceStorageLimit(
+  ctx: Deps,
+  tx: DbOrTx,
+  limitBytes: bigint,
+  disk: DiskUsage,
+): Promise<void> {
+  const poolUsedBytes = await getPoolUsedBytes(ctx, tx)
+  if (limitBytes < poolUsedBytes) {
+    throw new ConnectError(
+      `limit is below pool usage of ${poolUsedBytes} bytes`,
+      Code.FailedPrecondition,
+    )
+  }
+  const ceilingBytes = getInstanceLimitCeilingBytes(poolUsedBytes, disk)
+  if (limitBytes > ceilingBytes) {
+    throw new ConnectError(
+      `limit is above the disk ceiling of ${ceilingBytes} bytes`,
+      Code.FailedPrecondition,
+    )
+  }
+  await setInstanceStorageLimitBytes(tx, limitBytes)
 }
 
 /** Fails with FailedPrecondition when capBytes is below the bytes something already holds. */
@@ -53,7 +67,8 @@ export function refuseCapBelowHeld(
   }
 }
 
-async function readDiskOrRefuse(
+/** Reads the Gateway disk, failing with Unavailable when the Gateway cannot be reached. */
+export async function readDiskOrRefuse(
   ctx: Pick<ModuleContext, 'gateway'>,
 ): Promise<DiskUsage> {
   try {

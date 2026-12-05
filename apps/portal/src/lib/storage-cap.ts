@@ -47,19 +47,28 @@ export function parseStorageCapDraft(draft: StorageCapDraft): bigint | null {
   if (draft.unlimited) {
     return MAX_STORAGE_CAP_BYTES
   }
-  const trimmed = draft.amount.trim()
+  const bytes = parseByteAmount(draft.amount, draft.unit)
+  return bytes === null || bytes === 0n ? null : bytes
+}
+
+// Parses a whole number of units, zero included, into exact bytes. Null when malformed or too large.
+export function parseByteAmount(amount: string, unit: CapUnit): bigint | null {
+  const trimmed = amount.trim()
   if (!/^\d+$/.test(trimmed)) {
     return null
   }
-  const count = BigInt(trimmed)
-  if (count <= 0n) {
-    return null
-  }
-  const bytes = count * CAP_UNIT_BYTES[draft.unit]
-  if (bytes > MAX_STORAGE_CAP_BYTES) {
-    return null
-  }
-  return bytes
+  const bytes = BigInt(trimmed) * CAP_UNIT_BYTES[unit]
+  return bytes > MAX_STORAGE_CAP_BYTES ? null : bytes
+}
+
+// The largest whole amount of the biggest fitting unit that does not exceed bytes.
+export function floorBytesToAmount(bytes: bigint): {
+  amount: string
+  unit: CapUnit
+} {
+  const unit =
+    (['TB', 'GB', 'MB'] as const).find((u) => bytes >= CAP_UNIT_BYTES[u]) ?? 'B'
+  return { amount: (bytes / CAP_UNIT_BYTES[unit]).toString(), unit }
 }
 
 export function parseMemberLimit(raw: string): number | null {

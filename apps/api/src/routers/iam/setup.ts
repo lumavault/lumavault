@@ -17,8 +17,13 @@ import {
   IAM_APPS,
   SETUP_STORAGE_CAP_BYTES,
 } from '#/iam/constants.js'
-import { emailSchema } from '#/lib/validation.js'
+import { emailSchema, parseNonNegativeBigint } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import {
+  getInstanceLimitCeiling,
+  readDiskOrRefuse,
+  storeInstanceStorageLimit,
+} from '#/services/quotas/index.js'
 
 import { householdToWire, required, userToWire } from './convert.js'
 
@@ -44,10 +49,15 @@ export const module: ApiModule = {
   rpc(router, ctx) {
     router.rpc(IamService.method.getSetupStatus, async () => {
       const settings = await getInstanceSettings(ctx.db)
+      const needsSetup = !settings?.setupCompletedAt
       return {
-        needsSetup: !settings?.setupCompletedAt,
+        needsSetup,
         adminEmailRequired: Boolean(ctx.config.adminEmail),
         portalUrl: ctx.config.portalUrl,
+        // Free disk space is shown to anyone only while setup is open, so the form can offer it.
+        storageLimitCeilingBytes: needsSetup
+          ? ((await getInstanceLimitCeiling(ctx)) ?? undefined)
+          : undefined,
       }
     })
 
@@ -67,11 +77,22 @@ export const module: ApiModule = {
           Code.PermissionDenied,
         )
       }
+      if (req.storageLimitBytes === undefined) {
+        throw new ConnectError(
+          'storage_limit_bytes is required',
+          Code.InvalidArgument,
+        )
+      }
+      const storageLimitBytes = parseNonNegativeBigint(
+        req.storageLimitBytes,
+        'storage_limit_bytes',
+      )
       const password = await checkPassword(ctx, req.password)
-      // Hashing is slow on purpose, so it runs before the lock is taken.
+      // Hashing and the Gateway read are slow, so they run before the lock is taken.
       const passwordHash = await (
         await ctx.auth.$context
       ).password.hash(password)
+      const disk = await readDiskOrRefuse(ctx)
 
       // Everything is written here rather than through Better Auth's API, which commits on its
       // own connections, so a failure partway leaves nothing behind. The settings row lock
@@ -85,6 +106,7 @@ export const module: ApiModule = {
             Code.FailedPrecondition,
           )
         }
+        await storeInstanceStorageLimit(ctx, tx, storageLimitBytes, disk)
         const now = new Date()
         const admin = await createUser(tx, {
           name,

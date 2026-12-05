@@ -2,7 +2,9 @@ import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
 import {
   CAP_UNIT_BYTES,
   capBytesToDraft,
+  floorBytesToAmount,
   MAX_MEMBER_LIMIT,
+  parseByteAmount,
   parseMemberLimit,
   parseStorageCapDraft,
 } from '#/lib/storage-cap'
@@ -87,5 +89,21 @@ describe('storage cap and member limit helpers', () => {
     expect(parseMemberLimit('-1')).toBeNull()
     expect(parseMemberLimit('4abc')).toBeNull()
     expect(parseMemberLimit(String(MAX_MEMBER_LIMIT + 1))).toBeNull()
+  })
+
+  it('parses byte amounts with zero allowed, and floors bytes to whole units', () => {
+    expect(parseByteAmount('0', 'TB')).toBe(0n)
+    expect(parseByteAmount(' 3 ', 'GB')).toBe(3n * CAP_UNIT_BYTES.GB)
+    expect(parseByteAmount('1.5', 'GB')).toBeNull()
+    expect(parseByteAmount('9999999999', 'TB')).toBeNull()
+    expect(floorBytesToAmount(1536n * CAP_UNIT_BYTES.GB + 7n)).toEqual({
+      amount: '1',
+      unit: 'TB',
+    })
+    expect(floorBytesToAmount(CAP_UNIT_BYTES.GB - 1n)).toEqual({
+      amount: '1023',
+      unit: 'MB',
+    })
+    expect(floorBytesToAmount(0n)).toEqual({ amount: '0', unit: 'B' })
   })
 })

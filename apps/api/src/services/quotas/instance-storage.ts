@@ -5,7 +5,7 @@ import type { DiskUsage } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { SHARED_LIBRARY_APPS } from './constants.js'
-import { getInstanceLimitCeilingBytes } from './pool.js'
+import { getInstanceLimitCeilingBytes, getPoolUsedBytes } from './pool.js'
 import { measureSharedLibrary, type Deps } from './shared-library.js'
 import type { InstanceStorage } from './types.js'
 
@@ -69,6 +69,15 @@ export async function getInstanceStorage(
     households,
     sharedLibraries,
   }
+}
+
+/** The highest instance limit the disk allows today, or null when the Gateway cannot be reached. */
+export async function getInstanceLimitCeiling(
+  ctx: Deps & Pick<ModuleContext, 'gateway'>,
+): Promise<bigint | null> {
+  const disk = await readDisk(ctx)
+  if (!disk) return null
+  return getInstanceLimitCeilingBytes(await getPoolUsedBytes(ctx, ctx.db), disk)
 }
 
 async function readDisk(
