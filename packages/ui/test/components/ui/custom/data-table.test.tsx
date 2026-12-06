@@ -89,6 +89,10 @@ describe('DataTable', () => {
     expect(screen.queryByText('Alice')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'View' }))
+    // Columns without a meta label use their text header, as in the full view's menus.
+    expect(
+      await screen.findByRole('menuitemcheckbox', { name: 'Email' }),
+    ).toBeInTheDocument()
     fireEvent.click(
       await screen.findByRole('menuitemcheckbox', { name: 'Full Name' }),
     )
