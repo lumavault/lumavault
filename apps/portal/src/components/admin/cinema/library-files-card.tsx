@@ -16,6 +16,15 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@lumavault/ui/components/ui/tabs'
 import { DataTable, type RowSelectionState } from '@lumavault/ui/data-table'
+import {
+  ShortcutRegistration,
+  useShortcutAction,
+} from '@lumavault/ui/shortcuts'
+import {
+  CINEMA_SHORTCUTS,
+  LIBRARY_TABS,
+  type LibraryTabKey,
+} from '#/components/admin/cinema/constants'
 import { DeleteFileDialog } from '#/components/admin/cinema/delete-file-dialog'
 import { LibraryMoviesList } from '#/components/admin/cinema/library-movies-list'
 import { LibrarySeriesList } from '#/components/admin/cinema/library-series-list'
@@ -25,9 +34,7 @@ import {
   type MediaFileActions,
 } from '#/components/admin/cinema/media-files-columns'
 import { SubtitlesDialog } from '#/components/admin/cinema/subtitles-dialog'
-import { FilmIcon, Trash2Icon } from 'lucide-react'
-
-export type LibraryTabKey = 'movies' | 'series' | 'unmatched'
+import { FilmIcon, SearchIcon, Trash2Icon } from 'lucide-react'
 
 interface LibraryFilesCardProps {
   tab: LibraryTabKey
@@ -77,6 +84,7 @@ export function LibraryFilesCard({
     [actions],
   )
   const selectedFiles = files.filter((file) => rowSelection[file.id])
+  const cardRef = React.useRef<HTMLDivElement>(null)
 
   // Selection covers only the rows on screen, so it clears whenever the rows change.
   function clearingSelection<A extends unknown[]>(fn: (...args: A) => void) {
@@ -85,6 +93,27 @@ export function LibraryFilesCard({
       fn(...args)
     }
   }
+
+  function changeTab(next: LibraryTabKey) {
+    // Picking the open tab again would wipe its search and page for nothing.
+    if (next === tab) return
+    setRowSelection({})
+    onTabChange(next)
+  }
+
+  useShortcutAction({
+    id: 'admin.cinema.library.search',
+    label: 'Search the library',
+    group: 'Actions',
+    keys: CINEMA_SHORTCUTS.searchLibrary,
+    icon: SearchIcon,
+    keywords: ['find', 'filter', 'movies', 'series', 'files'],
+    // Each tab renders its own search box, so look it up when the key is pressed.
+    run: () =>
+      cardRef.current
+        ?.querySelector<HTMLInputElement>('input[type="search"]')
+        ?.focus(),
+  })
 
   function handleDeleted(ids: string[]) {
     setDeleteFiles((current) =>
@@ -98,7 +127,7 @@ export function LibraryFilesCard({
   }
 
   return (
-    <Card>
+    <Card ref={cardRef}>
       <CardHeader>
         <CardTitle>Library files</CardTitle>
         <CardDescription>
@@ -109,16 +138,35 @@ export function LibraryFilesCard({
       <CardContent className="flex flex-col gap-4">
         <Tabs
           value={tab}
-          onValueChange={clearingSelection((value) =>
-            onTabChange(value as LibraryTabKey),
-          )}
+          onValueChange={(value) => changeTab(value as LibraryTabKey)}
         >
           <TabsList>
-            <TabsTrigger value="movies">Movies</TabsTrigger>
-            <TabsTrigger value="series">Series</TabsTrigger>
-            <TabsTrigger value="unmatched">Unmatched</TabsTrigger>
+            {LIBRARY_TABS.map((item) => (
+              <TabsTrigger
+                key={item.value}
+                value={item.value}
+                aria-keyshortcuts={item.keys}
+              >
+                {item.label}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </Tabs>
+        {LIBRARY_TABS.map((item) => (
+          <ShortcutRegistration
+            key={item.value}
+            id={`admin.cinema.library.${item.value}`}
+            label={item.actionLabel}
+            group="Actions"
+            keys={item.keys}
+            icon={item.icon}
+            keywords={['library', 'tab', item.label]}
+            run={() => {
+              changeTab(item.value)
+              cardRef.current?.scrollIntoView?.({ block: 'nearest' })
+            }}
+          />
+        ))}
 
         {tab === 'movies' ? (
           <LibraryMoviesList
@@ -156,9 +204,12 @@ export function LibraryFilesCard({
           <StatusAlert variant="destructive" description={errorMessage} />
         ) : (
           <DataTable
+            title="Unmatched files"
+            rowNoun={{ singular: 'file', plural: 'files' }}
             columns={unmatchedColumns}
             data={files}
             getRowId={(row) => row.id}
+            onRowOpen={setMatchFile}
             enableRowSelection
             rowSelection={rowSelection}
             onRowSelectionChange={setRowSelection}
@@ -187,6 +238,11 @@ export function LibraryFilesCard({
                   query
                     ? 'No unmatched files match this search.'
                     : 'No unmatched files.'
+                }
+                description={
+                  query
+                    ? 'Try another filename, or clear the search.'
+                    : 'Every uploaded file is matched to a movie or episode.'
                 }
               />
             }

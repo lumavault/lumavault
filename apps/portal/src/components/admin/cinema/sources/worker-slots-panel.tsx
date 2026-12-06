@@ -86,7 +86,7 @@ export function WorkerSlotsPanel({
                 {occupiedCount > 0 ? 'Working' : 'Idle'}
               </Badge>
             </div>
-            <span className="text-xs text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground lv-num">
               {occupiedCount} of {slots.length} slots occupied
               {inFlightTotal > 0n
                 ? ` · ${formatBytes(inFlightDownloaded)} / ${formatBytes(inFlightTotal)} in flight`
@@ -276,7 +276,7 @@ function OccupiedSlotCard({
           </div>
 
           <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between text-[11px] tabular-nums">
+            <div className="flex items-center justify-between text-[11px] lv-num">
               <span className="truncate text-muted-foreground">
                 {job.totalBytes && job.totalBytes > 0n
                   ? `${formatBytes(job.downloadedBytes)} / ${formatBytes(job.totalBytes)}`

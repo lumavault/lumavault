@@ -96,9 +96,13 @@ const READY: JobInit = {
   createdAt: timestampFromMs(T0 - 5000),
 }
 
+const SECOND_PAGE_TOKEN = 'page-2'
+
 function renderDownloads(
   options: {
     jobs?: JobInit[]
+    /** Jobs on a second history page, which gives the first page a next token. */
+    secondPage?: JobInit[]
     eventsByJobId?: Record<string, EventInit[]>
     cancelError?: ConnectError
   } = {},
@@ -136,7 +140,15 @@ function renderDownloads(
       listSources: () => create(ListSourcesResponseSchema, {}),
       listDownloadJobs: (req) => {
         calls.list.push(req)
-        return create(ListDownloadJobsResponseSchema, { jobs })
+        if (req.pageToken === SECOND_PAGE_TOKEN) {
+          return create(ListDownloadJobsResponseSchema, {
+            jobs: options.secondPage ?? [],
+          })
+        }
+        return create(ListDownloadJobsResponseSchema, {
+          jobs,
+          nextPageToken: options.secondPage ? SECOND_PAGE_TOKEN : '',
+        })
       },
       getDownloadJobEvents: (req) =>
         create(GetDownloadJobEventsResponseSchema, {
@@ -299,6 +311,47 @@ describe('Cinema downloads card', () => {
     expect(
       within(heat).queryByRole('button', { name: /^Cancel/ }),
     ).not.toBeInTheDocument()
+  })
+
+  it('opens the highlighted job from the full history view with Enter', async () => {
+    renderDownloads()
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Maximize Download history' }),
+    )
+    const view = await screen.findByRole('dialog', {
+      name: 'Download history',
+    })
+    expect(
+      within(view).getByRole('row', { name: /^Arrival/ }),
+    ).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'j' })
+    fireEvent.keyDown(window, { key: 'Enter' })
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Arrival (2016)' }),
+    ).toBeInTheDocument()
+  })
+
+  it('counts active downloads in the header from the newest jobs on every history page', async () => {
+    renderDownloads({ jobs: [DOWNLOADING, QUEUED], secondPage: [READY] })
+    expect(
+      await screen.findByText('1 downloading · 1 waiting'),
+    ).toBeInTheDocument()
+    // Older jobs exist on the next page, so the header says what it counted.
+    expect(
+      screen.getByText('Active downloads counts the newest 2 jobs.'),
+    ).toBeInTheDocument()
+
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+
+    expect(await screen.findByText('Heat (1995)')).toBeInTheDocument()
+    expect(screen.getByText('1 downloading · 1 waiting')).toBeInTheDocument()
   })
 
   it('shows an empty state in History when there are no jobs', async () => {

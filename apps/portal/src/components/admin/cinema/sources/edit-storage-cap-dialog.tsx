@@ -14,8 +14,13 @@ import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { useMutation } from '@lumavault/ui/rpc'
+import {
+  STORAGE_EVICTION_START_PERCENT,
+  STORAGE_EVICTION_TARGET_PERCENT,
+} from '#/components/admin/cinema/constants'
 import { rpcErrorMessage } from '#/lib/format'
 import { CAP_UNIT_BYTES, parseStorageCapDraft } from '#/lib/storage-cap'
+import { HardDriveIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
@@ -58,8 +63,7 @@ export function EditStorageCapDialog({
         <DialogHeader>
           <DialogTitle>Edit storage cap</DialogTitle>
           <DialogDescription>
-            Past 90% of the cap, the coldest titles are evicted until usage is
-            under 80%. At the cap, new requests and hand uploads are refused.
+            {`Past ${STORAGE_EVICTION_START_PERCENT}% of the cap, the coldest titles are evicted until usage is under ${STORAGE_EVICTION_TARGET_PERCENT}%. At the cap, new requests and hand uploads are refused.`}
           </DialogDescription>
         </DialogHeader>
         <EditStorageCapForm
@@ -140,6 +144,8 @@ function EditStorageCapForm({
                   <field.TextField
                     label="Cap (GiB)"
                     inputMode="numeric"
+                    icon={HardDriveIcon}
+                    className="lv-num"
                     disabled={noCap || setCap.isPending}
                   />
                 )}

@@ -27,7 +27,7 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 py-1">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="tabular-nums">{value}</dd>
+      <dd className="lv-num">{value}</dd>
     </div>
   )
 }
@@ -62,13 +62,13 @@ export function DownloadJobTimings({ timings }: { timings: JobTimings }) {
             {timings.viewers.map((v) => (
               <TableRow key={v.userId}>
                 <TableCell>{v.name}</TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right lv-num">
                   {msText(v.firstFrameMs)}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right lv-num">
                   {msText(v.timeToPlayMs)}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right lv-num">
                   {v.bufferingSpells === 0
                     ? '—'
                     : `${formatDurationMs(v.bufferingMs)} in ${v.bufferingSpells} ${v.bufferingSpells === 1 ? 'spell' : 'spells'}`}

@@ -293,7 +293,7 @@ export function EpisodesStep({
                     })
                   }
                 >
-                  <span className="w-6 shrink-0 text-right text-muted-foreground tabular-nums">
+                  <span className="w-6 shrink-0 text-right text-muted-foreground lv-num">
                     {episode.episodeNumber}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">

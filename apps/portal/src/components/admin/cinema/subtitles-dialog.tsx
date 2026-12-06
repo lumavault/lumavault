@@ -41,7 +41,7 @@ import {
 } from '#/components/admin/cinema/subtitle-file'
 import { portalConfig } from '#/config'
 import { rpcErrorMessage } from '#/lib/format'
-import { SubtitlesIcon, Trash2Icon } from 'lucide-react'
+import { LanguagesIcon, SubtitlesIcon, TagIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
@@ -414,6 +414,7 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
                     <field.TextField
                       label="Language"
                       placeholder="en, es, pt-BR"
+                      icon={LanguagesIcon}
                       disabled={isUploading}
                     />
                   )}
@@ -424,6 +425,7 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
                     <field.TextField
                       label="Label"
                       placeholder="English (SDH)"
+                      icon={TagIcon}
                       disabled={isUploading}
                     />
                   )}

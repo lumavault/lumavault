@@ -122,6 +122,21 @@ describe('Cinema evictions card', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('opens the evictions table in a full view', async () => {
+    renderEvictions({ '': { evictions: [HEAT, ALIEN] } })
+    await screen.findByText('Heat (1995)')
+
+    fireEvent.click(
+      evictionsCard().getByRole('button', { name: 'Maximize Evictions' }),
+    )
+
+    const view = await screen.findByRole('dialog', { name: 'Evictions' })
+    expect(within(view).getByRole('row', { name: /^Heat/ })).toBeInTheDocument()
+    expect(
+      within(view).getByRole('row', { name: /^Alien/ }),
+    ).toBeInTheDocument()
+  })
+
   it('says when nothing has been evicted', async () => {
     renderEvictions({})
 

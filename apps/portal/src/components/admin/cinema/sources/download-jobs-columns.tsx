@@ -1,6 +1,7 @@
 import type * as React from 'react'
 import {
   DownloadJobStatus,
+  RequestPriority,
   type DownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
@@ -14,6 +15,7 @@ import {
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import { PRIORITY_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
+import { formatDateTime } from '#/lib/format'
 import { XIcon } from 'lucide-react'
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline'
@@ -66,6 +68,19 @@ export const DOWNLOAD_STATUS_OPTIONS: readonly DataTableFacetedFilterOption[] =
     value: STATUSES[status].key,
   }))
 
+// Filter values are strings, so each option carries the priority enum number as text.
+const PRIORITY_OPTIONS: readonly DataTableFacetedFilterOption[] = [
+  RequestPriority.HIGH,
+  RequestPriority.MEDIUM,
+  RequestPriority.LOW,
+].map((priority) => ({
+  label: PRIORITY_LABELS[priority],
+  value: String(priority),
+}))
+
+/** Columns the full table view can show but the card leaves hidden. */
+export const DOWNLOAD_JOBS_HIDDEN_COLUMNS = { created: false, updated: false }
+
 export function JobStatusBadge({ status }: { status: DownloadJobStatus }) {
   const { variant, label } = STATUSES[status]
   return <Badge variant={variant}>{label}</Badge>
@@ -75,21 +90,25 @@ function Muted({ children = '—' }: { children?: React.ReactNode }) {
   return <span className="text-muted-foreground">{children}</span>
 }
 
+function progressPercent(job: DownloadJob): number | undefined {
+  const { downloadedBytes, totalBytes } = job
+  if (totalBytes === undefined || totalBytes === 0n) return undefined
+  const capped = downloadedBytes > totalBytes ? totalBytes : downloadedBytes
+  // Bigint math keeps precision on files above 2^53 bytes; one decimal of percent is enough.
+  return Number((capped * 1000n) / totalBytes) / 10
+}
+
 export function JobProgress({ job }: { job: DownloadJob }) {
   const { downloadedBytes, totalBytes } = job
   if (totalBytes === undefined || totalBytes === 0n) {
     return downloadedBytes > 0n ? formatBytes(downloadedBytes) : <Muted />
   }
-  const capped = downloadedBytes > totalBytes ? totalBytes : downloadedBytes
-  // Bigint math keeps precision on files above 2^53 bytes; one decimal of percent is enough.
-  const percent = Number((capped * 1000n) / totalBytes) / 10
+  const percent = progressPercent(job) ?? 0
   const label = `${formatBytes(downloadedBytes)} of ${formatBytes(totalBytes)}`
   return (
     <div className="flex min-w-36 flex-col gap-1">
       <Progress value={percent} aria-label={`${job.displayTitle} progress`} />
-      <span className="text-xs text-muted-foreground tabular-nums">
-        {label}
-      </span>
+      <span className="lv-num text-xs text-muted-foreground">{label}</span>
     </div>
   )
 }
@@ -118,7 +137,11 @@ export function createDownloadJobsColumns(actions: {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Title" />
       ),
-      meta: { label: 'Title', cellClassName: 'font-medium' },
+      meta: {
+        label: 'Title',
+        cellClassName: 'font-medium',
+        filterVariant: 'text',
+      },
       cell: ({ row }) => (
         <Button
           type="button"
@@ -133,36 +156,46 @@ export function createDownloadJobsColumns(actions: {
     {
       id: 'priority',
       accessorFn: (row) => row.priority,
+      // Enum numbers, percents and epoch seconds never appear on screen, so search skips them.
+      enableGlobalFilter: false,
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Priority" />
       ),
-      meta: { label: 'Priority' },
+      meta: {
+        label: 'Priority',
+        filterVariant: 'select',
+        filterOptions: PRIORITY_OPTIONS,
+      },
       cell: ({ row }) => PRIORITY_LABELS[row.original.priority],
     },
     {
       id: 'status',
       accessorFn: (row) => STATUSES[row.status].key,
-      // The faceted filter stores the picked statuses as an array; the row value is one status.
-      filterFn: (row, columnId, picked: string[]) =>
-        picked.includes(row.getValue<string>(columnId)),
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Status" />
       ),
-      meta: { label: 'Status' },
+      meta: {
+        label: 'Status',
+        filterVariant: 'select',
+        filterOptions: DOWNLOAD_STATUS_OPTIONS,
+      },
       cell: ({ row }) => <JobStatusBadge status={row.original.status} />,
     },
     {
       id: 'progress',
+      accessorFn: progressPercent,
+      enableGlobalFilter: false,
       enableSorting: false,
       header: () => 'Progress',
-      meta: { label: 'Progress' },
+      meta: { label: 'Progress (%)', filterVariant: 'number' },
       cell: ({ row }) => <JobProgress job={row.original} />,
     },
     {
       id: 'source',
+      accessorFn: (row) => row.candidates[row.attempts]?.sourceName ?? '',
       enableSorting: false,
       header: () => 'Source',
-      meta: { label: 'Source' },
+      meta: { label: 'Source', filterVariant: 'select' },
       cell: ({ row }) => <ChosenSource job={row.original} />,
     },
     {
@@ -170,7 +203,11 @@ export function createDownloadJobsColumns(actions: {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Failed attempts" />
       ),
-      meta: { label: 'Failed attempts', cellClassName: 'tabular-nums' },
+      meta: {
+        label: 'Failed attempts',
+        cellClassName: 'lv-num',
+        filterVariant: 'number',
+      },
     },
     {
       accessorKey: 'error',
@@ -179,12 +216,42 @@ export function createDownloadJobsColumns(actions: {
       meta: {
         label: 'Error',
         cellClassName: 'max-w-64 whitespace-normal text-destructive',
+        filterVariant: 'text',
       },
       cell: ({ row }) => row.original.error || <Muted />,
     },
     {
+      id: 'created',
+      accessorFn: (row) => Number(row.createdAt?.seconds ?? 0n),
+      enableGlobalFilter: false,
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title="Requested" />
+      ),
+      meta: {
+        label: 'Requested',
+        cellClassName: 'lv-num text-muted-foreground',
+        filterVariant: 'date',
+      },
+      cell: ({ row }) => formatDateTime(row.original.createdAt),
+    },
+    {
+      id: 'updated',
+      accessorFn: (row) => Number(row.updatedAt?.seconds ?? 0n),
+      enableGlobalFilter: false,
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title="Updated" />
+      ),
+      meta: {
+        label: 'Updated',
+        cellClassName: 'lv-num text-muted-foreground',
+        filterVariant: 'date',
+      },
+      cell: ({ row }) => formatDateTime(row.original.updatedAt),
+    },
+    {
       id: 'actions',
       enableHiding: false,
+      enableColumnFilter: false,
       header: () => <span className="sr-only">Actions</span>,
       meta: { headerClassName: 'w-12', cellClassName: 'text-right' },
       cell: ({ row }) =>

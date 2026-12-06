@@ -61,15 +61,15 @@ function RaceTable({
                 <Badge className="ml-2">Winner</Badge>
               ) : null}
             </TableCell>
-            <TableCell className="text-right tabular-nums">
+            <TableCell className="text-right lv-num">
               {formatBytes(r.downloadedBytes)}
             </TableCell>
-            <TableCell className="text-right tabular-nums">
+            <TableCell className="text-right lv-num">
               {r.firstByteMs === undefined
                 ? '—'
                 : formatDurationMs(r.firstByteMs)}
             </TableCell>
-            <TableCell className="text-right tabular-nums">
+            <TableCell className="text-right lv-num">
               {`${formatBytes(r.bytesPerSecond)}/s`}
             </TableCell>
             <TableCell className="whitespace-normal text-destructive">
@@ -103,7 +103,7 @@ function FileTable({ choice }: { choice: TorrentFileChoice }) {
                 <Badge className="ml-2">Chosen</Badge>
               ) : null}
             </TableCell>
-            <TableCell className="text-right tabular-nums">
+            <TableCell className="text-right lv-num">
               {formatBytes(f.sizeBytes)}
             </TableCell>
           </TableRow>
@@ -269,7 +269,7 @@ export function DownloadJobTimeline({
         return (
           <li key={event.id} className="flex flex-col gap-1">
             <div className="flex flex-wrap items-baseline gap-x-2">
-              <time className="text-muted-foreground tabular-nums">
+              <time className="text-muted-foreground lv-num">
                 {formatDateTime(event.occurredAt)}
               </time>
               <span className="font-medium">{title}</span>

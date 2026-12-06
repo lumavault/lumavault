@@ -93,6 +93,30 @@ describe('Cinema storage card', () => {
     expect(storageCard().getByText('No cap')).toBeInTheDocument()
   })
 
+  it('opens the cap dialog with the E key once usage has loaded', async () => {
+    renderStorage()
+    await screen.findByText('500 GB of 1000 GB used')
+    expect(
+      storageCard().getByRole('button', { name: 'Edit cap' }),
+    ).toHaveAttribute('aria-keyshortcuts', 'E')
+
+    fireEvent.keyDown(window, { key: 'e' })
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Edit storage cap' }),
+    ).toBeInTheDocument()
+  })
+
+  it('sums usage into the stat strip under the page header', async () => {
+    renderStorage()
+    await screen.findByText('500 GB of 1000 GB used')
+
+    expect(
+      screen.getByRole('meter', { name: 'Library storage used' }),
+    ).toHaveAttribute('aria-valuenow', '50')
+    expect(screen.getByText('of 1000 GB · 50%')).toBeInTheDocument()
+  })
+
   it('sets the cap in GiB', async () => {
     const calls = renderStorage()
     const dialog = await openEditDialog()

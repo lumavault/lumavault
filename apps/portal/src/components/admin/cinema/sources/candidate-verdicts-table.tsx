@@ -75,17 +75,17 @@ export function CandidateVerdictsTable({
                     </span>
                   </div>
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right lv-num">
                   {c.candidate?.resolutionHeight
                     ? `${c.candidate.resolutionHeight}p`
                     : '—'}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right lv-num">
                   {c.candidate?.sizeBytes === undefined
                     ? '—'
                     : formatBytes(c.candidate.sizeBytes)}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right lv-num">
                   {c.candidate?.seeders ?? '—'}
                 </TableCell>
               </TableRow>

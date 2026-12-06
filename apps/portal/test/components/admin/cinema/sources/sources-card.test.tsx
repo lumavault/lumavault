@@ -118,6 +118,37 @@ describe('Cinema sources card', () => {
     ).toBeInTheDocument()
   })
 
+  it('opens the add source dialog with the C key', async () => {
+    renderSources()
+    await screen.findByText('Alpha')
+    expect(screen.getByRole('button', { name: 'Add source' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'C',
+    )
+    expect(
+      screen.queryByRole('dialog', { name: 'Add a source' }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'c' })
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Add a source' }),
+    ).toBeInTheDocument()
+  })
+
+  it('opens the sources table in a full view with filters', async () => {
+    renderSources()
+    await screen.findByText('Alpha')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize Sources' }))
+
+    const view = await screen.findByRole('dialog', { name: 'Sources' })
+    expect(
+      within(view).getByRole('row', { name: /^Alpha/ }),
+    ).toBeInTheDocument()
+    expect(within(view).getByRole('row', { name: /^Beta/ })).toBeInTheDocument()
+  })
+
   it('adds a source from its manifest link and shows the saved name', async () => {
     const calls = renderSources()
     await screen.findByText('Alpha')

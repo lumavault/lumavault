@@ -4,7 +4,6 @@ import {
   type LibraryStorage,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
-import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardAction,
@@ -13,11 +12,13 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
+import { ShortcutButton } from '@lumavault/ui/components/ui/custom/shortcut-button'
 import { StackedBar } from '@lumavault/ui/components/ui/custom/stacked-bar'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { createConnectQueryKey, useQueryClient } from '@lumavault/ui/rpc'
+import { CINEMA_SHORTCUTS } from '#/components/admin/cinema/constants'
 import { EditStorageCapDialog } from '#/components/admin/cinema/sources/edit-storage-cap-dialog'
 import { PencilIcon } from 'lucide-react'
 
@@ -53,8 +54,14 @@ export function StorageCard({
           files plus hand uploads and downloads still in flight.
         </CardDescription>
         <CardAction>
-          <Button
-            type="button"
+          <ShortcutButton
+            shortcut={{
+              id: 'admin.cinema.storage.edit-cap',
+              label: 'Edit storage cap',
+              keys: CINEMA_SHORTCUTS.editStorageCap,
+              icon: PencilIcon,
+              keywords: ['storage', 'quota', 'limit', 'space'],
+            }}
             size="sm"
             variant="outline"
             disabled={!storage}
@@ -62,7 +69,7 @@ export function StorageCard({
           >
             <PencilIcon data-icon="inline-start" />
             Edit cap
-          </Button>
+          </ShortcutButton>
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -97,7 +104,7 @@ function StorageUsage({ storage }: { storage: LibraryStorage }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span>
+        <span className="lv-num">
           {capBytes === undefined
             ? `${formatBytes(usedBytes)} used`
             : `${formatBytes(usedBytes)} of ${formatBytes(capBytes)} used`}
@@ -107,7 +114,7 @@ function StorageUsage({ storage }: { storage: LibraryStorage }) {
         ) : isOverCap ? (
           <Badge variant="destructive">Full</Badge>
         ) : (
-          <Badge variant="secondary">
+          <Badge variant="secondary" className="lv-num">
             {Number((usedBytes * 100n) / capBytes)}% used
           </Badge>
         )}

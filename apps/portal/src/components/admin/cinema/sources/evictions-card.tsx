@@ -19,6 +19,7 @@ import {
   type DataTableColumnDef,
 } from '@lumavault/ui/data-table'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { STORAGE_EVICTION_START_PERCENT } from '#/components/admin/cinema/constants'
 import { formatDateTime } from '#/lib/format'
 import { ArchiveIcon } from 'lucide-react'
 
@@ -48,28 +49,51 @@ function evictionReasons(eviction: Eviction): string[] {
   return reasons.slice(0, MAX_REASONS)
 }
 
+const REASON_OPTIONS = [
+  'Requester over fair share',
+  ...MISSING_BONUS_REASONS.map(([, reason]) => reason),
+].map((reason) => ({ label: reason, value: reason }))
+
+const HIDDEN_COLUMNS = { keepScore: false }
+
 const COLUMNS: DataTableColumnDef<Eviction>[] = [
   {
     accessorKey: 'displayTitle',
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title="Title" />
     ),
-    meta: { label: 'Title', cellClassName: 'font-medium' },
+    meta: {
+      label: 'Title',
+      cellClassName: 'font-medium',
+      filterVariant: 'text',
+    },
   },
   {
     id: 'size',
-    accessorFn: (row) => row.sizeBytes,
+    accessorFn: (row) => Number(row.sizeBytes),
+    // Raw bytes, epoch seconds and unrounded scores never appear on screen, so search skips them.
+    enableGlobalFilter: false,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title="Size" />
     ),
-    meta: { label: 'Size', cellClassName: 'tabular-nums' },
+    meta: {
+      label: 'Size',
+      cellClassName: 'lv-num',
+      filterVariant: 'number',
+      filterUnit: 'bytes',
+    },
     cell: ({ row }) => formatBytes(row.original.sizeBytes),
   },
   {
     id: 'reasons',
+    accessorFn: evictionReasons,
     enableSorting: false,
     header: () => 'Why',
-    meta: { label: 'Why' },
+    meta: {
+      label: 'Why',
+      filterVariant: 'select',
+      filterOptions: REASON_OPTIONS,
+    },
     cell: ({ row }) => (
       <div className="flex flex-wrap gap-1">
         {evictionReasons(row.original).map((reason) => (
@@ -82,21 +106,46 @@ const COLUMNS: DataTableColumnDef<Eviction>[] = [
   },
   {
     id: 'lastActivity',
-    accessorFn: (row) => row.lastActivityAt?.seconds,
+    accessorFn: (row) => Number(row.lastActivityAt?.seconds ?? 0n),
+    enableGlobalFilter: false,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title="Last activity" />
     ),
-    meta: { label: 'Last activity' },
+    meta: {
+      label: 'Last activity',
+      cellClassName: 'lv-num',
+      filterVariant: 'date',
+    },
     cell: ({ row }) => formatDateTime(row.original.lastActivityAt),
   },
   {
     id: 'evicted',
-    accessorFn: (row) => row.evictedAt?.seconds,
+    accessorFn: (row) => Number(row.evictedAt?.seconds ?? 0n),
+    enableGlobalFilter: false,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title="Evicted" />
     ),
-    meta: { label: 'Evicted' },
+    meta: { label: 'Evicted', cellClassName: 'lv-num', filterVariant: 'date' },
     cell: ({ row }) => formatDateTime(row.original.evictedAt),
+  },
+  {
+    id: 'keepScore',
+    accessorFn: (row) => row.keepScore,
+    enableGlobalFilter: false,
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title="Keep score" />
+    ),
+    meta: {
+      label: 'Keep score',
+      cellClassName: 'lv-num',
+      filterVariant: 'number',
+    },
+    cell: ({ row }) =>
+      row.original.keepScore === undefined ? (
+        <span className="text-muted-foreground">—</span>
+      ) : (
+        row.original.keepScore.toFixed(2)
+      ),
   },
 ]
 
@@ -139,11 +188,18 @@ export function EvictionsCard({
           <StatusAlert variant="destructive" description={errorMessage} />
         ) : (
           <DataTable
+            title="Evictions"
+            rowNoun={{ singular: 'eviction', plural: 'evictions' }}
             columns={COLUMNS}
             data={evictions}
             getRowId={(row) => row.id}
+            initialColumnVisibility={HIDDEN_COLUMNS}
             emptyState={
-              <EmptyState icon={<ArchiveIcon />} title="Nothing evicted yet." />
+              <EmptyState
+                icon={<ArchiveIcon />}
+                title="Nothing evicted yet."
+                description={`Files are evicted only when a capped library passes ${STORAGE_EVICTION_START_PERCENT}% of its cap.`}
+              />
             }
             cursorPagination={{
               hasPrevious,

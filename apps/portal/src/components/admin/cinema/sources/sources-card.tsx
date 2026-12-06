@@ -3,8 +3,6 @@ import {
   CinemaSourcesService,
   type Source,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { Badge } from '@lumavault/ui/components/ui/badge'
-import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardAction,
@@ -13,27 +11,25 @@ import {
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
-import { Checkbox } from '@lumavault/ui/components/ui/checkbox'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
+import { ShortcutButton } from '@lumavault/ui/components/ui/custom/shortcut-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@lumavault/ui/components/ui/table'
+import { DataTable } from '@lumavault/ui/data-table'
 import {
   createConnectQueryKey,
   useMutation,
   useQueryClient,
 } from '@lumavault/ui/rpc'
+import { CINEMA_SHORTCUTS } from '#/components/admin/cinema/constants'
 import { AddSourceDialog } from '#/components/admin/cinema/sources/add-source-dialog'
 import { RemoveSourceDialog } from '#/components/admin/cinema/sources/remove-source-dialog'
+import {
+  createSourcesColumns,
+  SOURCES_HIDDEN_COLUMNS,
+} from '#/components/admin/cinema/sources/sources-columns'
 import { rpcErrorMessage } from '#/lib/format'
-import { PlugIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { PlugIcon, PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 interface SourcesCardProps {
@@ -71,6 +67,18 @@ export function SourcesCard({
       ),
   })
 
+  const { mutate: toggleSource, isPending: isToggling } = setEnabled
+  const columns = React.useMemo(
+    () =>
+      createSourcesColumns({
+        onToggle: (source, enabled) =>
+          toggleSource({ sourceId: source.id, enabled }),
+        onRemove: setRemoveSource,
+        isToggling,
+      }),
+    [toggleSource, isToggling],
+  )
+
   return (
     <Card>
       <CardHeader>
@@ -80,10 +88,20 @@ export function SourcesCard({
           request titles that are not in the library yet.
         </CardDescription>
         <CardAction>
-          <Button type="button" size="sm" onClick={() => setAddOpen(true)}>
+          <ShortcutButton
+            shortcut={{
+              id: 'admin.cinema.sources.add',
+              label: 'Add source',
+              keys: CINEMA_SHORTCUTS.addSource,
+              icon: PlusIcon,
+              keywords: ['manifest', 'add-on', 'addon', 'new source'],
+            }}
+            size="sm"
+            onClick={() => setAddOpen(true)}
+          >
             <PlusIcon data-icon="inline-start" />
             Add source
-          </Button>
+          </ShortcutButton>
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -94,67 +112,22 @@ export function SourcesCard({
           </div>
         ) : errorMessage ? (
           <StatusAlert variant="destructive" description={errorMessage} />
-        ) : sources.length === 0 ? (
-          <EmptyState icon={<PlugIcon />} title="No sources yet." />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Manifest link</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Last error</TableHead>
-                <TableHead>Enabled</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sources.map((source) => (
-                <TableRow key={source.id}>
-                  <TableCell className="font-medium">{source.name}</TableCell>
-                  <TableCell className="max-w-64 truncate text-muted-foreground">
-                    {source.manifestUrl}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={source.enabled ? 'secondary' : 'outline'}>
-                      {source.enabled ? 'Enabled' : 'Disabled'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="max-w-64 whitespace-normal text-destructive">
-                    {source.lastError || (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Checkbox
-                      aria-label={`Enable ${source.name}`}
-                      checked={source.enabled}
-                      disabled={setEnabled.isPending}
-                      onCheckedChange={(checked) =>
-                        setEnabled.mutate({
-                          sourceId: source.id,
-                          enabled: checked,
-                        })
-                      }
-                    />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove ${source.name}`}
-                      onClick={() => setRemoveSource(source)}
-                    >
-                      <Trash2Icon />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable
+            title="Sources"
+            rowNoun={{ singular: 'source', plural: 'sources' }}
+            columns={columns}
+            data={sources}
+            getRowId={(row) => row.id}
+            initialColumnVisibility={SOURCES_HIDDEN_COLUMNS}
+            emptyState={
+              <EmptyState
+                icon={<PlugIcon />}
+                title="No sources yet."
+                description="Add a source add-on by its manifest link so viewers can request titles."
+              />
+            }
+          />
         )}
       </CardContent>
       <AddSourceDialog
