@@ -1,5 +1,6 @@
 import { createFormHook } from '@tanstack/react-form'
 
+import { ConfirmPasswordField } from './confirm-password-field'
 import { fieldContext, formContext } from './context'
 import {
   CheckboxField,
@@ -23,6 +24,7 @@ export const {
   fieldComponents: {
     TextField,
     PasswordField,
+    ConfirmPasswordField,
     TextareaField,
     CheckboxField,
     SelectField,

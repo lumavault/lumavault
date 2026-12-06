@@ -7,6 +7,7 @@ import {
   PasswordInput,
   type PasswordInputProps,
 } from '#components/ui/custom/inputs/password-input'
+import { PasswordStrength } from '#components/ui/custom/password-strength'
 import {
   Field,
   FieldContent,
@@ -15,6 +16,12 @@ import {
   FieldLabel,
 } from '#components/ui/field'
 import { Input } from '#components/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupTextarea,
+} from '#components/ui/input-group'
 import { Popover, PopoverContent, PopoverTrigger } from '#components/ui/popover'
 import {
   Select,
@@ -30,7 +37,8 @@ import { CalendarIcon } from 'lucide-react'
 
 import { useFieldContext } from './context'
 
-function normalizeFieldErrors(
+/** Turns TanStack Form errors (strings or Zod issues) into what FieldError renders. */
+export function normalizeFieldErrors(
   errors: ReadonlyArray<unknown>,
 ): Array<{ message?: string } | undefined> {
   return errors.map((error) => {
@@ -45,6 +53,23 @@ function normalizeFieldErrors(
   })
 }
 
+/** A lucide-style icon component shown at the start of a text control. */
+export type FieldIcon = React.ComponentType<{ className?: string }>
+
+function LeadingIcon({
+  icon: Icon,
+  className,
+}: {
+  icon: FieldIcon
+  className?: string
+}) {
+  return (
+    <InputGroupAddon aria-hidden="true" className={className}>
+      <Icon />
+    </InputGroupAddon>
+  )
+}
+
 export type TextFieldProps = Omit<
   React.ComponentProps<typeof Input>,
   'name' | 'value' | 'defaultValue' | 'onChange' | 'onBlur' | 'aria-invalid'
@@ -53,6 +78,7 @@ export type TextFieldProps = Omit<
   description?: React.ReactNode
   fieldClassName?: string
   action?: React.ReactNode
+  icon?: FieldIcon
 }
 
 export function TextField({
@@ -62,23 +88,33 @@ export function TextField({
   disabled,
   fieldClassName,
   action,
+  icon,
+  className,
   ...props
 }: TextFieldProps) {
   const field = useFieldContext<string>()
   const inputId = id ?? `${field.form.formId}-${field.name}`
   const isInvalid = field.state.meta.isTouched && !field.state.meta.isValid
 
-  const input = (
-    <Input
-      id={inputId}
-      name={field.name}
-      value={field.state.value}
-      onBlur={field.handleBlur}
-      onChange={(e) => field.handleChange(e.target.value)}
-      aria-invalid={isInvalid || undefined}
-      disabled={disabled}
-      {...props}
-    />
+  const inputProps = {
+    id: inputId,
+    name: field.name,
+    value: field.state.value,
+    onBlur: field.handleBlur,
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+      field.handleChange(e.target.value),
+    'aria-invalid': isInvalid || undefined,
+    disabled,
+    ...props,
+  }
+
+  const input = icon ? (
+    <InputGroup data-disabled={disabled || undefined} className={className}>
+      <LeadingIcon icon={icon} />
+      <InputGroupInput {...inputProps} />
+    </InputGroup>
+  ) : (
+    <Input className={className} {...inputProps} />
   )
 
   return (
@@ -110,6 +146,10 @@ export type PasswordFieldProps = Omit<
   label: React.ReactNode
   description?: React.ReactNode
   fieldClassName?: string
+  /** Leading icon inside the input, such as a lock. */
+  icon?: FieldIcon
+  /** Shows a strength meter and checklist under the input, for new passwords. */
+  showStrength?: boolean
 }
 
 export function PasswordField({
@@ -118,6 +158,7 @@ export function PasswordField({
   description,
   disabled,
   fieldClassName,
+  showStrength = false,
   ...props
 }: PasswordFieldProps) {
   const field = useFieldContext<string>()
@@ -144,6 +185,7 @@ export function PasswordField({
         disabled={disabled}
         {...props}
       />
+      {showStrength ? <PasswordStrength value={field.state.value} /> : null}
     </FormField>
   )
 }
@@ -155,6 +197,7 @@ export type TextareaFieldProps = Omit<
   label: React.ReactNode
   description?: React.ReactNode
   fieldClassName?: string
+  icon?: FieldIcon
 }
 
 export function TextareaField({
@@ -163,11 +206,25 @@ export function TextareaField({
   description,
   disabled,
   fieldClassName,
+  icon,
+  className,
   ...props
 }: TextareaFieldProps) {
   const field = useFieldContext<string>()
   const inputId = id ?? `${field.form.formId}-${field.name}`
   const isInvalid = field.state.meta.isTouched && !field.state.meta.isValid
+
+  const textareaProps = {
+    id: inputId,
+    name: field.name,
+    value: field.state.value,
+    onBlur: field.handleBlur,
+    onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) =>
+      field.handleChange(e.target.value),
+    'aria-invalid': isInvalid || undefined,
+    disabled,
+    ...props,
+  }
 
   return (
     <FormField
@@ -179,16 +236,14 @@ export function TextareaField({
       disabled={disabled}
       className={fieldClassName}
     >
-      <Textarea
-        id={inputId}
-        name={field.name}
-        value={field.state.value}
-        onBlur={field.handleBlur}
-        onChange={(e) => field.handleChange(e.target.value)}
-        aria-invalid={isInvalid || undefined}
-        disabled={disabled}
-        {...props}
-      />
+      {icon ? (
+        <InputGroup data-disabled={disabled || undefined} className={className}>
+          <LeadingIcon icon={icon} className="self-start pt-2.5" />
+          <InputGroupTextarea className="pl-1.5" {...textareaProps} />
+        </InputGroup>
+      ) : (
+        <Textarea className={className} {...textareaProps} />
+      )}
     </FormField>
   )
 }
