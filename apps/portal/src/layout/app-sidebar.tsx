@@ -237,7 +237,7 @@ function NavGroup({
                 <span>{item.title}</span>
                 <ShortcutKeys
                   keys={item.keys}
-                  className="ml-auto opacity-0 transition-opacity group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 group-data-[collapsible=icon]:hidden"
+                  className="ml-auto opacity-0 transition-opacity group-hover/menu-item:opacity-100 group-has-focus-visible/menu-item:opacity-100 group-data-[collapsible=icon]:hidden"
                   kbdClassName="h-4 min-w-4 bg-sidebar text-[0.5625rem]"
                 />
               </SidebarMenuButton>

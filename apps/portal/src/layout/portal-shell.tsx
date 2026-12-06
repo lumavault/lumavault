@@ -86,7 +86,11 @@ function HeaderCommands() {
         <span className="hidden flex-1 text-left sm:inline">
           Command palette
         </span>
-        <ShortcutKeys keys="mod+k" className="hidden sm:inline-flex" />
+        <ShortcutKeys
+          keys="mod+k"
+          className="hidden gap-0.5 sm:inline-flex"
+          kbdClassName="h-4 min-w-4 px-0.5 text-[0.5625rem]"
+        />
       </Button>
       <Tooltip>
         <TooltipTrigger
@@ -128,7 +132,7 @@ export function PortalShell({ children }: PortalShellProps) {
     <TooltipProvider>
       <SidebarProvider>
         <AppSidebar />
-        <SidebarInset className="lv-aurora min-w-0">
+        <SidebarInset className="min-w-0">
           <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 rounded-t-[inherit] bg-background/70 backdrop-blur-md supports-backdrop-filter:bg-background/50 md:h-16">
             <div className="flex items-center gap-2 px-4">
               <SidebarTrigger className="-ml-1" />
