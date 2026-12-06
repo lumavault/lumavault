@@ -35,13 +35,8 @@ export function ProfileCard({
   }
 
   return (
-    <Card className="relative">
-      {/* A faint wash of the brand gradient, the one loud touch on this page. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-linear-to-r from-primary/15 via-indigo-500/10 to-transparent"
-      />
-      <CardContent className="relative flex flex-col gap-4 sm:flex-row sm:items-center">
+    <Card>
+      <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <Avatar className="size-16 shadow-lg ring-4 shadow-primary/10 ring-card">
           {imageUrl ? <AvatarImage src={imageUrl} alt="" /> : null}
           <AvatarFallback className="lv-brand-mark text-lg font-semibold text-primary-foreground">
