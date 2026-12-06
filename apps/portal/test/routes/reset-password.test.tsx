@@ -81,4 +81,34 @@ describe('Reset password route (/reset-password)', () => {
     ).toBeInTheDocument()
     expect(resetPassword).not.toHaveBeenCalled()
   })
+
+  it('shows password strength and a live match hint', async () => {
+    renderPortal({
+      initialPath: '/reset-password?token=valid-token-123',
+      unauthenticated: true,
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Set a new password',
+      }),
+    ).toBeInTheDocument()
+
+    const newPassword = screen.getByLabelText('New password', {
+      selector: 'input',
+    })
+    expect(newPassword).toHaveFocus()
+    fireEvent.change(newPassword, { target: { value: 'short' } })
+    expect(screen.getByText('Strength: Too weak')).toBeInTheDocument()
+
+    fireEvent.change(newPassword, { target: { value: 'new-secret-password' } })
+    const confirm = screen.getByLabelText('Confirm new password', {
+      selector: 'input',
+    })
+    fireEvent.change(confirm, { target: { value: 'new-secret' } })
+    expect(screen.queryByText('Passwords match')).toBeNull()
+    fireEvent.change(confirm, { target: { value: 'new-secret-password' } })
+    expect(screen.getByText('Passwords match')).toBeInTheDocument()
+  })
 })

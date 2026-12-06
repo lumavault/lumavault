@@ -20,7 +20,7 @@ import { Link, useRouter } from '@tanstack/react-router'
 import { AuthCard } from '#/components/auth/auth-card'
 import { SignUpForm } from '#/components/auth/sign-up-form'
 import { formatDate, rpcErrorMessage } from '#/lib/format'
-import { AlertCircleIcon, LogOutIcon } from 'lucide-react'
+import { AlertCircleIcon, Link2OffIcon, LogOutIcon } from 'lucide-react'
 
 import { InviteAcceptForm } from './invite-accept-form'
 
@@ -53,7 +53,11 @@ function InviteUnavailableCard({
         </Button>
       }
     >
-      <StatusAlert variant="destructive" description={message} />
+      <StatusAlert
+        variant="destructive"
+        icon={<Link2OffIcon />}
+        description={message}
+      />
     </AuthCard>
   )
 }

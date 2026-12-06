@@ -3,7 +3,7 @@ import { Button } from '@lumavault/ui/components/ui/button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
-import { MailIcon } from 'lucide-react'
+import { MailCheckIcon, MailIcon } from 'lucide-react'
 
 export interface MagicLinkFormProps {
   externalEmail?: string
@@ -44,7 +44,8 @@ export function MagicLinkForm({
       : form.state.values.email
     const alert = (
       <StatusAlert
-        icon={<MailIcon />}
+        variant="success"
+        icon={<MailCheckIcon />}
         title="Check your email"
         description={
           sentDescription ??
@@ -84,6 +85,7 @@ export function MagicLinkForm({
                   label="Email"
                   type="email"
                   autoComplete="email"
+                  icon={MailIcon}
                   disabled={disabled || isSubmitting}
                 />
               )}

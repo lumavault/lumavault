@@ -1,6 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { GetViewerResponseSchema } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import { isApplePlatform } from '@lumavault/ui/shortcuts'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import {
   createFakeAuthClient,
@@ -241,5 +242,71 @@ describe('Login route (/login)', () => {
     expect(
       screen.getByRole('link', { name: 'Forgot password?' }),
     ).toHaveAttribute('href', '/forgot-password')
+  })
+
+  it('focuses Email on first load but keeps focus on the tab when returning to Password', async () => {
+    renderPortal({ initialPath: '/login', unauthenticated: true })
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Email')).toHaveFocus()
+    })
+
+    const magicLinkTab = screen.getByRole('tab', { name: 'Magic link' })
+    magicLinkTab.focus()
+    fireEvent.click(magicLinkTab)
+    expect(
+      await screen.findByRole('button', { name: 'Send sign-in link' }),
+    ).toBeInTheDocument()
+
+    const passwordTab = screen.getByRole('tab', { name: 'Password' })
+    passwordTab.focus()
+    fireEvent.click(passwordTab)
+
+    expect(
+      await screen.findByRole('button', { name: 'Sign in' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).not.toHaveFocus()
+    expect(passwordTab).toHaveFocus()
+  })
+
+  it('renders the title as the page heading and submits with Cmd or Ctrl+Enter', async () => {
+    const email = vi.fn(async () => ({ data: {} }))
+    const authClient = createFakeAuthClient({
+      signIn: {
+        email,
+        magicLink: vi.fn(async () => ({ data: {} })),
+        passkey: vi.fn(async () => ({ data: {} })),
+      },
+    })
+
+    renderPortal({
+      initialPath: '/login',
+      unauthenticated: true,
+      authClient,
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Sign in to LumaVault',
+      }),
+    ).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'vishrut@example.com' },
+    })
+    const password = screen.getByLabelText('Password', { selector: 'input' })
+    fireEvent.change(password, { target: { value: 'secret-password' } })
+    fireEvent.keyDown(password, {
+      key: 'Enter',
+      ...(isApplePlatform() ? { metaKey: true } : { ctrlKey: true }),
+    })
+
+    await waitFor(() => {
+      expect(email).toHaveBeenCalledWith({
+        email: 'vishrut@example.com',
+        password: 'secret-password',
+      })
+    })
   })
 })

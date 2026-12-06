@@ -10,7 +10,7 @@ import {
 import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Separator } from '@lumavault/ui/components/ui/separator'
-import { CheckCircle2Icon, KeyRoundIcon } from 'lucide-react'
+import { FingerprintPatternIcon } from 'lucide-react'
 
 import { AuthMethodTabs } from './auth-method-tabs'
 import { MagicLinkForm } from './magic-link-form'
@@ -41,6 +41,8 @@ export function LoginForm({
     'password' | 'magic-link' | 'passkey' | null
   >(null)
   const [magicLinkSent, setMagicLinkSent] = React.useState(false)
+  // Hidden tab panels unmount, so focus the Email field only on first load, not when the Password tab remounts.
+  const [autoFocusEmail, setAutoFocusEmail] = React.useState(true)
 
   async function handlePasswordSubmit(values: PasswordSignInValues) {
     setSubmitError(null)
@@ -115,13 +117,13 @@ export function LoginForm({
     <>
       {notice === 'setup-complete' ? (
         <StatusAlert
-          icon={<CheckCircle2Icon />}
+          variant="success"
           title="Setup complete"
           description="Your server and household are ready. Sign in below to continue."
         />
       ) : notice === 'password-reset' ? (
         <StatusAlert
-          icon={<CheckCircle2Icon />}
+          variant="success"
           title="Password updated"
           description="Your password has been reset. Sign in below with your new password."
         />
@@ -132,8 +134,10 @@ export function LoginForm({
       ) : null}
 
       <AuthMethodTabs
+        onValueChange={() => setAutoFocusEmail(false)}
         passwordContent={
           <PasswordSignInForm
+            autoFocusEmail={autoFocusEmail}
             disabled={pendingAction !== null}
             isSubmitting={pendingAction === 'password'}
             onSubmit={handlePasswordSubmit}
@@ -155,7 +159,9 @@ export function LoginForm({
 
       <div className="relative flex items-center py-1">
         <Separator className="flex-1" />
-        <span className="px-2 text-xs text-muted-foreground">or</span>
+        <span className="px-3 text-[0.625rem] font-medium tracking-widest text-muted-foreground uppercase">
+          or
+        </span>
         <Separator className="flex-1" />
       </div>
 
@@ -165,7 +171,7 @@ export function LoginForm({
         className="w-full"
         loading={pendingAction === 'passkey'}
         disabled={pendingAction !== null}
-        icon={<KeyRoundIcon data-icon="inline-start" />}
+        icon={<FingerprintPatternIcon data-icon="inline-start" />}
         onClick={() => void handlePasskeySignIn()}
       >
         Sign in with a passkey

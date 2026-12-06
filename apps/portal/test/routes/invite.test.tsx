@@ -73,8 +73,16 @@ describe('Invite redemption routes', () => {
       },
     })
 
-    expect(await screen.findByText('Create your household')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Create your household',
+      }),
+    ).toBeInTheDocument()
     expect(screen.getByLabelText('Email')).toBeDisabled()
+    expect(
+      screen.getByText('This invite only works for this address.'),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: 'Sign in to accept' }),
     ).toHaveAttribute(

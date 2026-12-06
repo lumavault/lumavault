@@ -1,6 +1,7 @@
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
+import { HouseIcon } from 'lucide-react'
 import { z } from 'zod'
 
 const newHouseholdSchema = z.object({
@@ -52,6 +53,8 @@ export function InviteAcceptForm({
                 <field.TextField
                   label="Household name"
                   placeholder="For example, Patel Home"
+                  icon={HouseIcon}
+                  autoFocus
                   disabled={isSubmitting}
                 />
               )}

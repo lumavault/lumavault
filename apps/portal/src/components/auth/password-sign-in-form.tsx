@@ -2,6 +2,7 @@ import { signInPasswordSchema } from '@lumavault/ui/auth'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { Link } from '@tanstack/react-router'
+import { LockKeyholeIcon, MailIcon } from 'lucide-react'
 
 export interface PasswordSignInValues {
   email: string
@@ -10,6 +11,7 @@ export interface PasswordSignInValues {
 
 export interface PasswordSignInFormProps {
   disabled?: boolean
+  autoFocusEmail?: boolean
   isSubmitting?: boolean
   submitLabel?: string
   onSubmit: (values: PasswordSignInValues) => Promise<void> | void
@@ -17,6 +19,7 @@ export interface PasswordSignInFormProps {
 
 export function PasswordSignInForm({
   disabled = false,
+  autoFocusEmail = false,
   isSubmitting = false,
   submitLabel = 'Sign in',
   onSubmit,
@@ -50,6 +53,8 @@ export function PasswordSignInForm({
                 label="Email"
                 type="email"
                 autoComplete="email"
+                icon={MailIcon}
+                autoFocus={autoFocusEmail}
                 disabled={disabled || isSubmitting}
               />
             )}
@@ -60,6 +65,7 @@ export function PasswordSignInForm({
               <field.PasswordField
                 label="Password"
                 autoComplete="current-password"
+                icon={LockKeyholeIcon}
                 disabled={disabled || isSubmitting}
               />
             )}

@@ -9,6 +9,7 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { Link } from '@tanstack/react-router'
+import { ArrowLeftIcon, Link2OffIcon, LockKeyholeIcon } from 'lucide-react'
 
 export interface ResetPasswordFormProps {
   token?: string
@@ -77,6 +78,7 @@ export function ResetPasswordForm({
       <div className="flex flex-col gap-3">
         <StatusAlert
           variant="destructive"
+          icon={<Link2OffIcon />}
           description={
             urlError ??
             'That password reset link is invalid or has expired. Request a new one.'
@@ -85,7 +87,8 @@ export function ResetPasswordForm({
         <Link to="/forgot-password" className={buttonVariants()}>
           Request a new reset link
         </Link>
-        <Link to="/login" className={buttonVariants({ variant: 'outline' })}>
+        <Link to="/login" className={buttonVariants({ variant: 'ghost' })}>
+          <ArrowLeftIcon data-icon="inline-start" />
           Back to sign in
         </Link>
       </div>
@@ -112,6 +115,9 @@ export function ResetPasswordForm({
               <field.PasswordField
                 label="New password"
                 autoComplete="new-password"
+                icon={LockKeyholeIcon}
+                showStrength
+                autoFocus
                 disabled={isSubmitting}
               />
             )}
@@ -119,9 +125,11 @@ export function ResetPasswordForm({
 
           <form.AppField name="confirmPassword">
             {(field) => (
-              <field.PasswordField
+              <field.ConfirmPasswordField
+                matchField="newPassword"
                 label="Confirm new password"
                 autoComplete="new-password"
+                icon={LockKeyholeIcon}
                 disabled={isSubmitting}
               />
             )}
