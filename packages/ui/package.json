@@ -13,6 +13,7 @@
     "./household": "./src/household/index.ts",
     "./auth": "./src/auth/index.ts",
     "./form": "./src/form/index.ts",
+    "./shortcuts": "./src/shortcuts/index.ts",
     "./data-table": "./src/components/ui/custom/data-table/index.ts"
   },
   "imports": {
@@ -27,6 +28,8 @@
     "#auth/*": "./src/auth/*.ts",
     "#form": "./src/form/index.ts",
     "#form/*": "./src/form/*.ts",
+    "#shortcuts": "./src/shortcuts/index.ts",
+    "#shortcuts/*": "./src/shortcuts/*.ts",
     "#data-table": "./src/components/ui/custom/data-table/index.ts",
     "#test/*": "./test/*"
   },
