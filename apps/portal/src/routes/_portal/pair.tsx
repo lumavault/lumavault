@@ -6,11 +6,9 @@ import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { useViewer } from '@lumavault/ui/household'
 import { useMutation } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  PAIRING_CODE_LENGTH,
-  PairTvCard,
-  resolveAppReturnTarget,
-} from '#/components/pair/pair-tv-card'
+import { PAIRING_CODE_LENGTH } from '#/components/pair/constants'
+import { PairTvCard } from '#/components/pair/pair-tv-card'
+import { resolveAppReturnTarget } from '#/components/pair/pairing'
 import { rpcErrorMessage } from '#/lib/format'
 import { TvIcon } from 'lucide-react'
 
@@ -55,7 +53,7 @@ function PairPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-6">
-      <PageHeader title={title} description={description} />
+      <PageHeader icon={TvIcon} title={title} description={description} />
 
       {!canApprove ? (
         <EmptyState

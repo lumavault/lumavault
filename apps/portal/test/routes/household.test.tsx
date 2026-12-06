@@ -12,6 +12,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
+import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
 
 describe('Household management route (/household)', () => {
@@ -161,6 +162,154 @@ describe('Household management route (/household)', () => {
     expect(await screen.findByText('2 seats remaining')).toBeInTheDocument()
     expect(cancelSpy).toHaveBeenCalled()
     expect(screen.queryByText('pending@example.com')).not.toBeInTheDocument()
+  })
+
+  it('jumps to the invite form with C or the header button, refreshes with R, and offers maximized tables', async () => {
+    const listMembers = vi.fn(() =>
+      create(ListMembersResponseSchema, {
+        members: [
+          {
+            user: {
+              id: 'user-1',
+              name: 'Vishrut',
+              email: 'vishrut@example.com',
+            },
+            role: Role.OWNER,
+          },
+        ],
+        pendingInvites: [
+          { id: 'inv-1', email: 'pending@example.com', role: Role.ADMIN },
+        ],
+        seatsRemaining: 2,
+      }),
+    )
+
+    renderPortal({ initialPath: '/household', iamHandlers: { listMembers } })
+
+    expect(await screen.findByText('pending@example.com')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Maximize Household members' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Maximize Pending invitations' }),
+    ).toBeInTheDocument()
+
+    const email = screen.getByLabelText('Email')
+    expect(email).not.toHaveFocus()
+    fireEvent.keyDown(window, { key: 'c' })
+    expect(email).toHaveFocus()
+
+    email.blur()
+    fireEvent.click(screen.getByRole('button', { name: 'Invite member' }))
+    expect(email).toHaveFocus()
+
+    email.blur()
+    const callsBefore = listMembers.mock.calls.length
+    fireEvent.keyDown(window, { key: 'r' })
+    await waitFor(() => {
+      expect(listMembers.mock.calls.length).toBeGreaterThan(callsBefore)
+    })
+    expect(await screen.findByText('Household refreshed.')).toBeInTheDocument()
+  })
+
+  it('reports a failed R refresh instead of claiming success', async () => {
+    // Sonner replays still-active toasts to a new Toaster, so clear the last test's success toast.
+    toast.dismiss()
+    let failing = false
+    renderPortal({
+      initialPath: '/household',
+      iamHandlers: {
+        listMembers: () => {
+          if (failing) {
+            throw new ConnectError('members unavailable', Code.PermissionDenied)
+          }
+          return create(ListMembersResponseSchema, {
+            members: [
+              {
+                user: {
+                  id: 'user-1',
+                  name: 'Vishrut',
+                  email: 'vishrut@example.com',
+                },
+                role: Role.OWNER,
+              },
+            ],
+            seatsRemaining: 3,
+          })
+        },
+      },
+    })
+
+    expect(await screen.findByText('3 seats remaining')).toBeInTheDocument()
+    failing = true
+    fireEvent.keyDown(window, { key: 'r' })
+
+    expect(
+      await screen.findByText('Could not refresh household.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Household refreshed.')).not.toBeInTheDocument()
+  })
+
+  it('shows an error toast when the palette copies an invite link without clipboard access', async () => {
+    // Plain http LAN hosts have no navigator.clipboard at all.
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    })
+    // The palette list scrolls its active item into view, which jsdom does not implement.
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    })
+    try {
+      renderPortal({
+        initialPath: '/household',
+        iamHandlers: {
+          inviteMember: (req) =>
+            create(InviteMemberResponseSchema, {
+              invite: { id: 'inv-9', email: req.email, role: req.role },
+              inviteUrl: 'http://localhost:3000/invite/member/inv-9',
+            }),
+          listMembers: () =>
+            create(ListMembersResponseSchema, {
+              members: [
+                {
+                  user: {
+                    id: 'user-1',
+                    name: 'Vishrut',
+                    email: 'vishrut@example.com',
+                  },
+                  role: Role.OWNER,
+                },
+              ],
+              seatsRemaining: 3,
+            }),
+        },
+      })
+
+      expect(await screen.findByText('3 seats remaining')).toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Email'), {
+        target: { value: 'guest@example.com' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Send invite' }))
+      expect(
+        await screen.findByDisplayValue(
+          'http://localhost:3000/invite/member/inv-9',
+        ),
+      ).toBeInTheDocument()
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Open command palette' }),
+      )
+      fireEvent.click(await screen.findByText('Copy last invite link'))
+
+      expect(
+        await screen.findByText('Could not copy to clipboard.'),
+      ).toBeInTheDocument()
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard')
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
   })
 
   it('lets the Owner transfer ownership and immediately refreshes viewer role controls', async () => {

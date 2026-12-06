@@ -18,10 +18,14 @@ import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
 import { roleLabel, useViewer } from '@lumavault/ui/household'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
+import { useShortcutAction } from '@lumavault/ui/shortcuts'
 import { rpcErrorMessage } from '#/lib/format'
+import { CrownIcon, RefreshCwIcon, UserRoundMinusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { MEMBER_ROW_NOUN, MEMBERS_INITIAL_COLUMN_VISIBILITY } from './constants'
 import { createHouseholdMembersColumns } from './household-members-columns'
+import { SeatMeter } from './seat-meter'
 import { useRefreshHousehold } from './use-refresh-household'
 
 export function HouseholdMembersCard() {
@@ -46,6 +50,32 @@ export function HouseholdMembersCard() {
     null,
   )
   const [selfDemoteOpen, setSelfDemoteOpen] = React.useState(false)
+
+  useShortcutAction({
+    id: 'household.refresh',
+    label: 'Refresh household',
+    group: 'Actions',
+    keys: 'r',
+    icon: RefreshCwIcon,
+    keywords: ['reload', 'members', 'seats'],
+    enabled: !membersQuery.isFetching,
+    run: () => {
+      void onRefresh({ throwOnError: true }).then(
+        () => toast.success('Household refreshed.'),
+        () => toast.error('Could not refresh household.'),
+      )
+    },
+  })
+  useShortcutAction(
+    viewer.role === Role.ADMIN && {
+      id: 'household.step-down',
+      label: 'Step down to Member',
+      group: 'Actions',
+      icon: UserRoundMinusIcon,
+      keywords: ['role', 'demote', 'admin'],
+      run: () => setSelfDemoteOpen(true),
+    },
+  )
 
   const handleRoleChange = React.useCallback(
     async (member: Member, nextRole: Role | null) => {
@@ -136,14 +166,28 @@ export function HouseholdMembersCard() {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
-            <div>
+            <div className="flex flex-col gap-1">
               <CardTitle>Members</CardTitle>
-              <CardDescription>
-                {members.length} of {memberLimit} seats in use
-                {pendingCount > 0 ? ` (${pendingCount} pending)` : ''}
+              <CardDescription className="flex flex-wrap items-center gap-2">
+                {membersQuery.data ? (
+                  <SeatMeter
+                    used={members.length}
+                    pending={pendingCount}
+                    limit={memberLimit}
+                  />
+                ) : null}
+                <span className="lv-num">
+                  {members.length} of {memberLimit} seats in use
+                  {pendingCount > 0 ? ` (${pendingCount} pending)` : ''}
+                </span>
               </CardDescription>
             </div>
-            <Badge variant="outline">{roleLabel(viewer.role)}</Badge>
+            <Badge variant="outline">
+              {viewer.isHouseholdOwner ? (
+                <CrownIcon data-icon="inline-start" />
+              ) : null}
+              {roleLabel(viewer.role)}
+            </Badge>
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -152,9 +196,17 @@ export function HouseholdMembersCard() {
           ) : null}
 
           {membersQuery.isPending ? (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
+            <div className="flex flex-col gap-3 rounded-md border p-3">
+              {[0, 1].map((index) => (
+                <div key={index} className="flex items-center gap-2.5">
+                  <Skeleton className="size-6 rounded-full" />
+                  <div className="flex flex-1 flex-col gap-1.5">
+                    <Skeleton className="h-3 w-32" />
+                    <Skeleton className="h-2.5 w-44" />
+                  </div>
+                  <Skeleton className="h-5 w-16" />
+                </div>
+              ))}
             </div>
           ) : membersQuery.error ? (
             <StatusAlert
@@ -166,8 +218,11 @@ export function HouseholdMembersCard() {
             />
           ) : (
             <DataTable
+              title="Household members"
+              rowNoun={MEMBER_ROW_NOUN}
               columns={columns}
               data={members}
+              initialColumnVisibility={MEMBERS_INITIAL_COLUMN_VISIBILITY}
               getRowId={(row, index) => row.user?.id ?? String(index)}
             />
           )}

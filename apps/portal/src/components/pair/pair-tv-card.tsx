@@ -2,12 +2,14 @@ import * as React from 'react'
 import { Button, buttonVariants } from '@lumavault/ui/components/ui/button'
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
+import { ShortcutKeys } from '@lumavault/ui/components/ui/custom/shortcut-keys'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import {
@@ -17,42 +19,24 @@ import {
   InputOTPSlot,
 } from '@lumavault/ui/components/ui/input-otp'
 import { useAppForm } from '@lumavault/ui/form'
-import { CheckCircle2Icon } from 'lucide-react'
+import { cn } from '@lumavault/ui/lib/utils'
+import { useShortcutAction } from '@lumavault/ui/shortcuts'
+import {
+  ArrowUpRightIcon,
+  CheckCircle2Icon,
+  ClipboardPasteIcon,
+  RectangleEllipsisIcon,
+  TvIcon,
+} from 'lucide-react'
+import { toast } from 'sonner'
 
-export const PAIRING_CODE_LENGTH = 6
-
-export interface AppReturnTarget {
-  label: string
-  url: string
-}
-
-// Fixed allowlist of native LumaVault apps that can return from Portal pairing.
-const APP_RETURN_TARGETS: Record<string, AppReturnTarget> = {
-  cinema: {
-    label: 'LumaVault Cinema',
-    url: 'lumavault-cinema://paired',
-  },
-}
-
-export function resolveAppReturnTarget(
-  app: string | undefined,
-): AppReturnTarget | null {
-  if (!app) {
-    return null
-  }
-  const key = app.trim().toLowerCase()
-  if (!Object.hasOwn(APP_RETURN_TARGETS, key)) {
-    return null
-  }
-  return APP_RETURN_TARGETS[key] ?? null
-}
-
-export function normalizePairingCode(raw: string): string {
-  return raw
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, PAIRING_CODE_LENGTH)
-}
+import {
+  CODE_GROUP_SIZE,
+  CODE_GROUP_STARTS,
+  PAIRING_CODE_LENGTH,
+  type AppReturnTarget,
+} from './constants'
+import { normalizePairingCode } from './pairing'
 
 export interface PairTvCardProps {
   householdName: string | null
@@ -77,6 +61,7 @@ export function PairTvCard({
   onCodeChange,
   onReset,
 }: PairTvCardProps) {
+  const codeRef = React.useRef<HTMLInputElement>(null)
   const form = useAppForm({
     defaultValues: {
       code: normalizePairingCode(initialCode),
@@ -85,6 +70,65 @@ export function PairTvCard({
       await onSubmit(value.code)
     },
   })
+
+  // The clipboard API exists only on https and localhost, so plain http LAN hosts rely on native paste.
+  const canReadClipboard = typeof navigator.clipboard?.readText === 'function'
+
+  async function pasteCode() {
+    // Resetting the mutation mid-approval would drop its success handler.
+    if (isSubmitting) return
+    let text: string
+    try {
+      text = await navigator.clipboard.readText()
+    } catch {
+      toast.error('Could not read the clipboard.')
+      return
+    }
+    const code = normalizePairingCode(text)
+    if (!code) {
+      toast.error('No pairing code found on the clipboard.')
+      return
+    }
+    onCodeChange()
+    form.setFieldValue('code', code)
+    codeRef.current?.focus()
+  }
+
+  useShortcutAction(
+    !approvedDevice && {
+      id: 'pair.enter-code',
+      label: 'Enter pairing code',
+      group: 'Actions',
+      keys: 'c',
+      icon: RectangleEllipsisIcon,
+      keywords: ['pair', 'tv', 'code', 'device'],
+      enabled: !isSubmitting,
+      run: () => codeRef.current?.focus(),
+    },
+  )
+  useShortcutAction(
+    !approvedDevice &&
+      canReadClipboard && {
+        id: 'pair.paste-code',
+        label: 'Paste pairing code',
+        group: 'Actions',
+        icon: ClipboardPasteIcon,
+        keywords: ['pair', 'tv', 'clipboard'],
+        enabled: !isSubmitting,
+        run: () => void pasteCode(),
+      },
+  )
+  useShortcutAction(
+    Boolean(approvedDevice) &&
+      !returnTarget && {
+        id: 'pair.another',
+        label: 'Pair another Apple TV',
+        group: 'Actions',
+        icon: TvIcon,
+        keywords: ['pair', 'tv', 'again'],
+        run: onReset,
+      },
+  )
 
   React.useEffect(() => {
     if (approvedDevice) {
@@ -111,18 +155,30 @@ export function PairTvCard({
       <CardHeader>
         <CardTitle>{cardTitle}</CardTitle>
         <CardDescription>{cardDescription}</CardDescription>
+        {!approvedDevice ? (
+          <CardAction
+            aria-hidden="true"
+            className="hidden items-center gap-1.5 text-[0.625rem] text-muted-foreground sm:flex"
+          >
+            Code
+            <ShortcutKeys keys="c" />
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {approvedDevice ? (
           <div className="flex flex-col gap-4">
             <StatusAlert
+              variant="success"
               icon={<CheckCircle2Icon />}
               title={approvedTitle}
               description={approvedDescription}
+              className="duration-300 animate-in fade-in-0 zoom-in-95 motion-reduce:animate-none"
             />
             {returnTarget ? (
               <a href={returnTarget.url} className={buttonVariants()}>
                 Return to {returnTarget.label}
+                <ArrowUpRightIcon data-icon="inline-end" />
               </a>
             ) : (
               <Button type="button" variant="outline" onClick={onReset}>
@@ -147,15 +203,17 @@ export function PairTvCard({
                 <form.Field name="code">
                   {(field) => {
                     const inputId = `${field.form.formId}-${field.name}`
+                    const complete =
+                      field.state.value.length === PAIRING_CODE_LENGTH
                     return (
                       <FormField
                         id={inputId}
                         label="Pairing code"
-                        description="Spaces, dashes, and lowercase letters are handled automatically."
                         disabled={isSubmitting}
                       >
-                        <div className="flex justify-center py-2">
+                        <div className="flex flex-col items-center gap-3 py-2">
                           <InputOTP
+                            ref={codeRef}
                             id={inputId}
                             name={field.name}
                             maxLength={PAIRING_CODE_LENGTH}
@@ -167,24 +225,53 @@ export function PairTvCard({
                             }}
                             pasteTransformer={normalizePairingCode}
                             disabled={isSubmitting}
+                            aria-keyshortcuts="C"
+                            containerClassName="gap-2"
                           >
-                            {[0, 3].map((start) => (
+                            {CODE_GROUP_STARTS.map((start) => (
                               <React.Fragment key={start}>
                                 {start > 0 ? <InputOTPSeparator /> : null}
-                                <InputOTPGroup>
-                                  {[start, start + 1, start + 2].map(
-                                    (index) => (
-                                      <InputOTPSlot
-                                        key={index}
-                                        index={index}
-                                        className="size-10 font-mono text-base"
-                                      />
-                                    ),
+                                <InputOTPGroup
+                                  className={cn(
+                                    'transition-shadow duration-300',
+                                    complete &&
+                                      !error &&
+                                      'shadow-[0_0_0_4px_var(--glow)]',
                                   )}
+                                >
+                                  {Array.from(
+                                    { length: CODE_GROUP_SIZE },
+                                    (_, offset) => start + offset,
+                                  ).map((index) => (
+                                    <InputOTPSlot
+                                      key={index}
+                                      index={index}
+                                      aria-invalid={error ? true : undefined}
+                                      className={cn(
+                                        'size-11 font-mono text-xl font-semibold sm:size-12',
+                                        complete &&
+                                          !error &&
+                                          'border-ring/70 bg-ring/5',
+                                      )}
+                                    />
+                                  ))}
                                 </InputOTPGroup>
                               </React.Fragment>
                             ))}
                           </InputOTP>
+                          {canReadClipboard ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="text-muted-foreground"
+                              disabled={isSubmitting}
+                              onClick={() => void pasteCode()}
+                            >
+                              <ClipboardPasteIcon data-icon="inline-start" />
+                              Paste code
+                            </Button>
+                          ) : null}
                         </div>
                       </FormField>
                     )

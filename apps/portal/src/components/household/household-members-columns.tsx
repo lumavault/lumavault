@@ -1,4 +1,9 @@
 import { Role, type Member } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from '@lumavault/ui/components/ui/avatar'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
@@ -14,8 +19,10 @@ import {
   type DataTableColumnDef,
 } from '@lumavault/ui/data-table'
 import { ASSIGNABLE_ROLE_ITEMS, roleLabel } from '@lumavault/ui/household'
-import { formatDate } from '#/lib/format'
+import { formatDate, initialsFor } from '#/lib/format'
 import { CrownIcon } from 'lucide-react'
+
+import { MEMBER_ROLE_FILTER_OPTIONS } from './constants'
 
 export interface HouseholdMembersColumnsOptions {
   viewerUserId?: string
@@ -41,28 +48,57 @@ export function createHouseholdMembersColumns({
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Member" />
       ),
-      meta: { label: 'Member' },
+      meta: { label: 'Member', filterVariant: 'text' },
       cell: ({ row }) => {
         const user = row.original.user
         if (!user) return null
 
         return (
-          <div className="flex flex-col">
-            <span className="font-medium">
-              {user.name}
-              {user.id === viewerUserId ? ' (you)' : ''}
-            </span>
-            <span className="text-xs text-muted-foreground">{user.email}</span>
+          <div className="flex items-center gap-2.5">
+            <Avatar size="sm">
+              {user.imageUrl ? (
+                <AvatarImage src={user.imageUrl} alt="" />
+              ) : null}
+              <AvatarFallback className="font-medium">
+                {initialsFor(user.name, user.email)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="flex min-w-0 flex-col">
+              <span className="flex items-center gap-1.5">
+                <span className="truncate font-medium">{user.name}</span>
+                {user.id === viewerUserId ? (
+                  <Badge variant="outline" className="h-4 px-1.5">
+                    You
+                  </Badge>
+                ) : null}
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {user.email}
+              </span>
+            </div>
           </div>
         )
       },
+    },
+    {
+      // Hidden inline, where the member cell already shows it; makes email searchable when maximized.
+      id: 'email',
+      accessorFn: (row) => row.user?.email ?? '',
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title="Email" />
+      ),
+      meta: { label: 'Email', filterVariant: 'text' },
     },
     {
       accessorKey: 'role',
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Role" />
       ),
-      meta: { label: 'Role' },
+      meta: {
+        label: 'Role',
+        filterVariant: 'select',
+        filterOptions: MEMBER_ROLE_FILTER_OPTIONS,
+      },
       cell: ({ row }) => {
         const member = row.original
         const user = member.user
@@ -72,6 +108,7 @@ export function createHouseholdMembersColumns({
         if (!canEditRole || !user) {
           return (
             <Badge variant={isOwner ? 'default' : 'secondary'}>
+              {isOwner ? <CrownIcon data-icon="inline-start" /> : null}
               {roleLabel(member.role)}
             </Badge>
           )
@@ -106,7 +143,11 @@ export function createHouseholdMembersColumns({
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Joined" />
       ),
-      meta: { label: 'Joined', cellClassName: 'text-muted-foreground' },
+      meta: {
+        label: 'Joined',
+        filterVariant: 'date',
+        cellClassName: 'lv-num text-muted-foreground',
+      },
       cell: ({ row }) => formatDate(row.original.joinedAt),
     },
   ]
@@ -115,6 +156,8 @@ export function createHouseholdMembersColumns({
     columns.push({
       id: 'ownership',
       enableHiding: false,
+      enableColumnFilter: false,
+      enableSorting: false,
       header: 'Ownership',
       meta: {
         headerClassName: 'text-right',

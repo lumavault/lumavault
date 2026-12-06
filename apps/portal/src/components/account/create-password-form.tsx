@@ -5,6 +5,7 @@ import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { useMutation as useRpcMutation } from '@lumavault/ui/rpc'
 import { rpcErrorMessage } from '#/lib/format'
+import { LockKeyholeIcon } from 'lucide-react'
 
 export interface CreatePasswordFormProps {
   onSuccess: () => Promise<void> | void
@@ -65,6 +66,8 @@ export function CreatePasswordForm({ onSuccess }: CreatePasswordFormProps) {
               <field.PasswordField
                 label="New password"
                 autoComplete="new-password"
+                icon={LockKeyholeIcon}
+                showStrength
                 disabled={isCreating}
               />
             )}
@@ -72,9 +75,11 @@ export function CreatePasswordForm({ onSuccess }: CreatePasswordFormProps) {
 
           <form.AppField name="confirmPassword">
             {(field) => (
-              <field.PasswordField
+              <field.ConfirmPasswordField
+                matchField="newPassword"
                 label="Confirm new password"
                 autoComplete="new-password"
+                icon={LockKeyholeIcon}
                 disabled={isCreating}
               />
             )}

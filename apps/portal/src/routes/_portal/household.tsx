@@ -4,6 +4,7 @@ import { useViewer } from '@lumavault/ui/household'
 import { createFileRoute } from '@tanstack/react-router'
 import { HouseholdInvitesCard } from '#/components/household/household-invites-card'
 import { HouseholdMembersCard } from '#/components/household/household-members-card'
+import { InviteMemberButton } from '#/components/household/invite-member-button'
 import { StorageSummaryCard } from '#/components/household/storage-summary-card'
 import { UsersIcon } from 'lucide-react'
 
@@ -14,6 +15,7 @@ function HouseholdPage() {
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
         <PageHeader
+          icon={UsersIcon}
           title="Household"
           description="View storage usage and manage household members."
         />
@@ -31,8 +33,10 @@ function HouseholdPage() {
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <PageHeader
+        icon={UsersIcon}
         title={viewer.household.name}
         description="Storage quota, household members, and member invitations."
+        actions={viewer.isHouseholdAdmin ? <InviteMemberButton /> : null}
       />
 
       {viewer.usage ? (
