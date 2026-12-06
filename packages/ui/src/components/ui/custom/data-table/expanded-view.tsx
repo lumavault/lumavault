@@ -17,12 +17,18 @@ import { useShortcutAction, useShortcutScope } from '#shortcuts'
 import { Minimize2Icon, SearchIcon, Table2Icon } from 'lucide-react'
 import { createPortal } from 'react-dom'
 
+import { columnLabel } from './column-label'
 import { DataTableColumnLayout } from './column-layout'
 import { DataTableDensityToggle, useDataTableDensity } from './density'
+import { DataTableFacetedFilter } from './faceted-filter'
 import type { DataTableInstance, DataTableRow } from './features'
 import { DataTableFilterChips } from './filter-chips'
 import { DataTableFilterMenu } from './filter-menu'
-import type { DataTableKnownFilterOptions } from './filters'
+import {
+  getColumnFilterVariant,
+  getColumnSelectOptions,
+  type DataTableKnownFilterOptions,
+} from './filters'
 import { DataTableGrid } from './grid'
 import { lockPageBehind } from './modal-background'
 import { hasDataTableSelectColumn } from './select-column'
@@ -133,6 +139,14 @@ export function DataTableExpandedView<TData extends RowData>({
   const totalCount = table.getCoreRowModel().rows.length
   const selectedCount = Object.keys(table.state.rowSelection ?? {}).length
   const canSelect = hasDataTableSelectColumn(table)
+  // Columns with a fixed set of values get their own faceted button instead of a menu entry and chip.
+  const facetColumns = table
+    .getAllLeafColumns()
+    .filter(
+      (column) =>
+        getColumnFilterVariant(column, knownOptions?.[column.id]) === 'select',
+    )
+  const facetColumnIds = facetColumns.map((column) => column.id)
   const cursorIndex = rows.findIndex((row) => row.id === cursorRowId)
   const cursorRow: DataTableRow<TData> | undefined = rows[cursorIndex]
   const isPartial = Boolean(cursorPagination || serverSearch)
@@ -295,142 +309,168 @@ export function DataTableExpandedView<TData extends RowData>({
   if (!mounted) return null
 
   return createPortal(
+    // Phones get the whole screen; larger screens get a 90% panel over a dimmed page.
     <div
-      ref={rootRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      tabIndex={-1}
-      data-shortcut-scope=""
-      data-slot="data-table-expanded"
-      className="fixed inset-0 z-40 flex flex-col bg-background text-xs outline-none animate-in fade-in-0 zoom-in-[0.985] duration-150"
+      data-slot="data-table-expanded-backdrop"
+      className="fixed inset-0 z-40 flex items-center justify-center animate-in fade-in-0 duration-150 sm:bg-black/40"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
     >
-      <header className="data-table-expanded-header relative flex items-center gap-3 border-b px-4 py-3 md:px-6">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20">
-          <Table2Icon className="size-4" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center gap-2">
-            <h2 id={titleId} className="truncate text-sm font-semibold">
-              {title}
-            </h2>
-            <Badge variant="secondary" className="font-mono tabular-nums">
-              {totalCount}
-            </Badge>
+      <div
+        ref={rootRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        data-shortcut-scope=""
+        data-slot="data-table-expanded"
+        className="flex size-full flex-col overflow-hidden bg-background text-xs outline-none animate-in zoom-in-[0.985] duration-150 sm:h-[90vh] sm:w-[90vw] sm:rounded-xl sm:border sm:shadow-2xl"
+      >
+        <header className="relative flex items-center gap-3 border-b px-4 py-3 md:px-6">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20">
+            <Table2Icon className="size-4" />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex items-center gap-2">
+              <h2 id={titleId} className="truncate text-sm font-semibold">
+                {title}
+              </h2>
+              <Badge variant="secondary" className="font-mono tabular-nums">
+                {totalCount}
+              </Badge>
+            </div>
+            <p className="truncate text-muted-foreground">
+              {rows.length === totalCount
+                ? `${totalCount} ${noun}`
+                : `${rows.length} of ${totalCount} ${noun} match`}
+              {isPartial
+                ? ' · filters apply to the rows loaded on this page'
+                : ''}
+            </p>
           </div>
-          <p className="truncate text-muted-foreground">
-            {rows.length === totalCount
-              ? `${totalCount} ${noun}`
-              : `${rows.length} of ${totalCount} ${noun} match`}
-            {isPartial
-              ? ' · filters apply to the rows loaded on this page'
-              : ''}
-          </p>
-        </div>
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-          <Minimize2Icon data-icon="inline-start" />
-          Close
-          <Kbd aria-hidden className="ml-1">
-            Esc
-          </Kbd>
-        </Button>
-      </header>
+          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+            <Minimize2Icon data-icon="inline-start" />
+            Close
+            <Kbd aria-hidden className="ml-1">
+              Esc
+            </Kbd>
+          </Button>
+        </header>
 
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 md:px-6">
-        <InputGroup className="h-7 w-full sm:w-64">
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            ref={searchRef}
-            type="text"
-            aria-label={`Search ${title}`}
-            placeholder="Search rows…"
-            value={(table.state.globalFilter as string | undefined) ?? ''}
-            onChange={(event) => table.setGlobalFilter(event.target.value)}
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 md:px-6">
+          <InputGroup className="h-7 w-full sm:w-64">
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            <InputGroupInput
+              ref={searchRef}
+              type="text"
+              aria-label={`Search ${title}`}
+              placeholder="Search rows…"
+              value={(table.state.globalFilter as string | undefined) ?? ''}
+              onChange={(event) => table.setGlobalFilter(event.target.value)}
+            />
+            <InputGroupAddon align="inline-end">
+              <Kbd aria-hidden>/</Kbd>
+            </InputGroupAddon>
+          </InputGroup>
+          {facetColumns.map((column) => (
+            <DataTableFacetedFilter
+              key={column.id}
+              column={column}
+              title={columnLabel(column)}
+              options={getColumnSelectOptions(
+                column,
+                knownOptions?.[column.id],
+              )}
+              size="default"
+            />
+          ))}
+          <DataTableFilterMenu
+            table={table}
+            knownOptions={knownOptions}
+            excludeColumnIds={facetColumnIds}
+            open={filterMenuOpen}
+            onOpenChange={setFilterMenuOpen}
+            editingColumnId={editingColumnId}
+            onEditingColumnIdChange={setEditingColumnId}
           />
-          <InputGroupAddon align="inline-end">
-            <Kbd aria-hidden>/</Kbd>
-          </InputGroupAddon>
-        </InputGroup>
-        <DataTableFilterMenu
+          {serverSearch ? <DataTableServerSearch {...serverSearch} /> : null}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <DataTableDensityToggle
+              value={density}
+              onValueChange={setDensity}
+            />
+            <DataTableColumnLayout
+              table={table}
+              freezeFirstColumn={freezeFirstColumn}
+              onFreezeFirstColumnChange={setFreezeFirstColumn}
+            />
+            {actionButton}
+          </div>
+        </div>
+
+        <DataTableFilterChips
           table={table}
           knownOptions={knownOptions}
-          open={filterMenuOpen}
-          onOpenChange={setFilterMenuOpen}
-          editingColumnId={editingColumnId}
-          onEditingColumnIdChange={setEditingColumnId}
+          excludeColumnIds={facetColumnIds}
+          className="border-b px-4 py-2 md:px-6"
+          onEdit={(columnId) => {
+            setEditingColumnId(columnId)
+            setFilterMenuOpen(true)
+          }}
         />
-        {serverSearch ? <DataTableServerSearch {...serverSearch} /> : null}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <DataTableDensityToggle value={density} onValueChange={setDensity} />
-          <DataTableColumnLayout
+
+        {/* The scroll padding keeps rows that scroll in from the top out from under the sticky header. */}
+        <div
+          ref={scrollRef}
+          className="min-h-0 flex-1 scroll-pt-11 overflow-auto"
+        >
+          <DataTableGrid
             table={table}
+            rows={rows}
+            emptyMessage={
+              totalCount > 0 ? 'No rows match these filters.' : emptyMessage
+            }
+            density={density}
+            stickyHeader
             freezeFirstColumn={freezeFirstColumn}
-            onFreezeFirstColumnChange={setFreezeFirstColumn}
+            cursorRowId={cursorRowId}
+            onRowClick={handleRowClick}
+            containerClassName="overflow-visible [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4 md:[&_td:first-child]:pl-6 md:[&_td:last-child]:pr-6 md:[&_th:first-child]:pl-6 md:[&_th:last-child]:pr-6"
           />
-          {actionButton}
         </div>
-      </div>
 
-      <DataTableFilterChips
-        table={table}
-        knownOptions={knownOptions}
-        className="border-b px-4 py-2 md:px-6"
-        onEdit={(columnId) => {
-          setEditingColumnId(columnId)
-          setFilterMenuOpen(true)
-        }}
-      />
-
-      {/* The scroll padding keeps rows that scroll in from the top out from under the sticky header. */}
-      <div
-        ref={scrollRef}
-        className="min-h-0 flex-1 scroll-pt-11 overflow-auto"
-      >
-        <DataTableGrid
-          table={table}
-          rows={rows}
-          emptyMessage={
-            totalCount > 0 ? 'No rows match these filters.' : emptyMessage
-          }
-          density={density}
-          stickyHeader
-          freezeFirstColumn={freezeFirstColumn}
-          cursorRowId={cursorRowId}
-          onRowClick={handleRowClick}
-          containerClassName="overflow-visible [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4 md:[&_td:first-child]:pl-6 md:[&_td:last-child]:pr-6 md:[&_th:first-child]:pl-6 md:[&_th:last-child]:pr-6"
-        />
-      </div>
-
-      <footer className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-muted/30 px-4 py-2 text-muted-foreground md:px-6">
-        <span className="tabular-nums">
-          {rows.length} shown
-          {selectedCount > 0 ? ` · ${selectedCount} selected` : ''}
-        </span>
-        <span className="hidden items-center gap-3 lg:flex">
-          <span className="flex items-center gap-1">
-            <ShortcutKeys keys="j" />
-            <ShortcutKeys keys="k" />
-            move
+        <footer className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-muted/30 px-4 py-2 text-muted-foreground md:px-6">
+          <span className="tabular-nums">
+            {rows.length} shown
+            {selectedCount > 0 ? ` · ${selectedCount} selected` : ''}
           </span>
-          {canSelect ? (
+          <span className="hidden items-center gap-3 lg:flex">
             <span className="flex items-center gap-1">
-              <ShortcutKeys keys="x" />
-              select
+              <ShortcutKeys keys="j" />
+              <ShortcutKeys keys="k" />
+              move
             </span>
-          ) : null}
-          <span className="flex items-center gap-1">
-            <ShortcutKeys keys="enter" />
-            open
+            {canSelect ? (
+              <span className="flex items-center gap-1">
+                <ShortcutKeys keys="x" />
+                select
+              </span>
+            ) : null}
+            <span className="flex items-center gap-1">
+              <ShortcutKeys keys="enter" />
+              open
+            </span>
+            <span className="flex items-center gap-1">
+              <ShortcutKeys keys="shift+f" />
+              filter
+            </span>
           </span>
-          <span className="flex items-center gap-1">
-            <ShortcutKeys keys="shift+f" />
-            filter
-          </span>
-        </span>
-        {cursorPagination ? <CursorPagination {...cursorPagination} /> : null}
-      </footer>
+          {cursorPagination ? <CursorPagination {...cursorPagination} /> : null}
+        </footer>
+      </div>
     </div>,
     mounted,
   )

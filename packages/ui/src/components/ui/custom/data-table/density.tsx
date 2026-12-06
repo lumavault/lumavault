@@ -63,7 +63,7 @@ export function DataTableDensityToggle({
     <div
       role="group"
       aria-label="Row density"
-      className="inline-flex items-center rounded-md border bg-muted/40 p-0.5"
+      className="inline-flex h-7 items-center rounded-md border bg-muted/40 p-0.5"
     >
       {DENSITIES.map((item) => {
         const checked = item.value === value
@@ -78,7 +78,7 @@ export function DataTableDensityToggle({
                   variant="ghost"
                   size="icon-sm"
                   className={cn(
-                    'size-6 text-muted-foreground',
+                    'size-5.5 text-muted-foreground',
                     checked &&
                       'bg-background text-foreground shadow-xs hover:bg-background',
                   )}

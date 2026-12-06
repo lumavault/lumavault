@@ -43,6 +43,8 @@ const VARIANT_ICONS: Record<
 export interface DataTableFilterMenuProps<TData extends RowData> {
   table: DataTableInstance<TData>
   knownOptions?: DataTableKnownFilterOptions
+  /** Column ids that already have their own filter control, so the menu leaves them out. */
+  excludeColumnIds?: readonly string[]
   /** Column whose editor should open, set by clicking a filter chip. */
   editingColumnId: string | null
   onEditingColumnIdChange: (columnId: string | null) => void
@@ -54,6 +56,7 @@ export interface DataTableFilterMenuProps<TData extends RowData> {
 export function DataTableFilterMenu<TData extends RowData>({
   table,
   knownOptions = {},
+  excludeColumnIds = [],
   editingColumnId,
   onEditingColumnIdChange,
   open,
@@ -61,6 +64,7 @@ export function DataTableFilterMenu<TData extends RowData>({
 }: DataTableFilterMenuProps<TData>) {
   const filterable = table
     .getAllLeafColumns()
+    .filter((column) => !excludeColumnIds.includes(column.id))
     .map((column) => ({
       column,
       variant: getColumnFilterVariant(column, knownOptions[column.id]),
@@ -73,7 +77,9 @@ export function DataTableFilterMenu<TData extends RowData>({
         variant: DataTableFilterVariant
       } => item.variant !== undefined,
     )
-  const activeCount = table.state.columnFilters.length
+  const activeCount = table.state.columnFilters.filter(
+    (filter) => !excludeColumnIds.includes(filter.id),
+  ).length
   const editing = filterable.find((item) => item.column.id === editingColumnId)
 
   if (filterable.length === 0) return null
@@ -86,9 +92,7 @@ export function DataTableFilterMenu<TData extends RowData>({
         if (!next) onEditingColumnIdChange(null)
       }}
     >
-      <PopoverTrigger
-        render={<Button type="button" variant="outline" size="sm" />}
-      >
+      <PopoverTrigger render={<Button type="button" variant="outline" />}>
         <ListFilterIcon data-icon="inline-start" />
         Filter
         {activeCount > 0 ? (

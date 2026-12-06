@@ -51,9 +51,7 @@ export function DataTableColumnLayout<TData extends RowData>({
 
   return (
     <Popover>
-      <PopoverTrigger
-        render={<Button type="button" variant="outline" size="sm" />}
-      >
+      <PopoverTrigger render={<Button type="button" variant="outline" />}>
         <Columns3Icon data-icon="inline-start" />
         Columns
       </PopoverTrigger>

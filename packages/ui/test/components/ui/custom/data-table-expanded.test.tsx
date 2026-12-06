@@ -380,7 +380,7 @@ describe('DataTable maximized view', () => {
     expect(isInert(screen.getByText('Page text'))).toBe(false)
   })
 
-  it('guesses a select filter from every loaded row, so the search cannot shrink it or its options', async () => {
+  it('gives a guessed select column its own faceted button whose options ignore the search', async () => {
     renderTable()
     const dialog = openMaximized()
     fireEvent.change(
@@ -389,15 +389,24 @@ describe('DataTable maximized view', () => {
     )
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Filter' }))
-    fireEvent.click(await screen.findByRole('option', { name: /Role/ }))
-    expect(screen.queryByLabelText('Contains')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', { name: /Role/ }),
+    ).not.toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Role/ }))
     expect(
       await screen.findByRole('option', { name: /Owner/ }),
     ).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Admin/ })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('option', { name: /Member/ }))
-    expect(within(dialog).getByText('is Member')).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: /^Role.*Member/ }),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('is Member')).not.toBeInTheDocument()
   })
 
   it('shows row density as toggle buttons', () => {
