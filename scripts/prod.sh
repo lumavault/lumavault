@@ -38,9 +38,8 @@ if [[ "${1:-}" == "tunnel" ]]; then
 fi
 
 : "${POSTGRES_USER:=lumavault}"
-: "${POSTGRES_PASSWORD:=lumavault}"
 : "${POSTGRES_DB:=lumavault}"
-: "${DATABASE_URL:=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:5432/${POSTGRES_DB}}"
+: "${DATABASE_URL:=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD:-}@localhost:5432/${POSTGRES_DB}}"
 
 # Public URLs. The API signs browser stream and download links with LUMAVAULT_GATEWAY_URL,
 # so it must be the public storage subdomain rather than localhost.
@@ -66,6 +65,16 @@ export LUMAVAULT_DOMAIN GATEWAY_PORT PORT CADDY_PORT RELAY_PORT DATABASE_URL LUM
 
 if [[ "${1:-}" != "build" ]]; then
   require_downloader_env
+  # The development password is public, so prod refuses to run with it.
+  if [[ -z "${POSTGRES_PASSWORD:-}" || "${POSTGRES_PASSWORD}" == "lumavault" ]]; then
+    cat >&2 <<EOF
+POSTGRES_PASSWORD in .env is unset or the development default; set your own (openssl rand -hex 32).
+Postgres keeps the password it was created with, so on an existing database also run
+  docker compose exec postgres psql -U ${POSTGRES_USER} -d ${POSTGRES_DB} -c "ALTER USER ${POSTGRES_USER} PASSWORD 'your-new-password'"
+then docker compose up -d so the backup service picks up the new password.
+EOF
+    exit 1
+  fi
 fi
 
 # Generated stubs, dependencies, and the web SDK build, each only if out of date.
