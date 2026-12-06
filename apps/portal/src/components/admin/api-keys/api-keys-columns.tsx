@@ -1,3 +1,4 @@
+import type * as React from 'react'
 import {
   ApiKeyKind,
   type ApiKey,
@@ -9,24 +10,34 @@ import {
   type DataTableColumnDef,
 } from '@lumavault/ui/data-table'
 import { formatDate } from '#/lib/format'
-import { Trash2Icon } from 'lucide-react'
+import {
+  CircleCheckIcon,
+  CircleOffIcon,
+  HourglassIcon,
+  InfinityIcon,
+  Trash2Icon,
+} from 'lucide-react'
 
-const EXPIRING_SOON_MS = 14 * 24 * 60 * 60 * 1000
+import { expiryStatus, type ExpiryStatus } from './expiry-status'
 
-type ExpiryStatus = 'never' | 'active' | 'soon' | 'expired'
+const STATUS_OPTIONS = [
+  { value: 'active', label: 'Active', icon: CircleCheckIcon },
+  { value: 'soon', label: 'Expiring soon', icon: HourglassIcon },
+  { value: 'expired', label: 'Expired', icon: CircleOffIcon },
+  { value: 'never', label: 'No expiry', icon: InfinityIcon },
+] as const satisfies ReadonlyArray<{
+  value: ExpiryStatus
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}>
 
 const KIND_LABELS: Partial<Record<ApiKeyKind, string>> = {
   [ApiKeyKind.SUPER_ADMIN]: 'Super-Admin',
   [ApiKeyKind.DOWNLOADER]: 'Downloader',
 }
 
-function expiryStatus(key: ApiKey, now: number): ExpiryStatus {
-  if (!key.expiresAt) return 'never'
-  const expiresMs = Number(key.expiresAt.seconds) * 1000
-  if (expiresMs <= now) return 'expired'
-  if (expiresMs - now <= EXPIRING_SOON_MS) return 'soon'
-  return 'active'
-}
+/** The status column only feeds the full view's filter, so it starts hidden. */
+export const API_KEYS_INITIAL_VISIBILITY = { status: false }
 
 export interface ApiKeysColumnsOptions {
   onRevoke: (key: ApiKey) => void
@@ -41,7 +52,11 @@ export function createApiKeysColumns({
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Name" />
       ),
-      meta: { label: 'Name', cellClassName: 'font-medium' },
+      meta: {
+        label: 'Name',
+        cellClassName: 'font-medium',
+        filterVariant: 'text',
+      },
     },
     {
       id: 'kind',
@@ -53,7 +68,9 @@ export function createApiKeysColumns({
       cell: ({ row }) => (
         <Badge
           variant={
-            row.original.kind === ApiKeyKind.DOWNLOADER ? 'secondary' : 'outline'
+            row.original.kind === ApiKeyKind.DOWNLOADER
+              ? 'secondary'
+              : 'outline'
           }
         >
           {KIND_LABELS[row.original.kind] ?? 'Unknown'}
@@ -63,14 +80,24 @@ export function createApiKeysColumns({
     {
       accessorKey: 'description',
       header: 'Description',
-      meta: { label: 'Description', cellClassName: 'text-muted-foreground' },
+      meta: {
+        label: 'Description',
+        cellClassName: 'text-muted-foreground',
+        filterVariant: 'text',
+      },
       cell: ({ row }) => row.original.description || '—',
     },
     {
-      accessorKey: 'shortId',
+      id: 'shortId',
+      // With the prefix, so a filter for the full lvk_ id or a fragment both match.
+      accessorFn: (row) => `lvk_${row.shortId}`,
       header: 'Key',
-      meta: { label: 'Key', cellClassName: 'font-mono text-xs' },
-      cell: ({ row }) => `lvk_${row.original.shortId}`,
+      meta: { label: 'Key', filterVariant: 'text' },
+      cell: ({ row }) => (
+        <code className="rounded-md border bg-muted/50 px-1.5 py-0.5 font-mono text-[0.6875rem]">
+          {`lvk_${row.original.shortId}`}
+        </code>
+      ),
     },
     {
       id: 'owner',
@@ -78,26 +105,54 @@ export function createApiKeysColumns({
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Owner" />
       ),
-      meta: { label: 'Owner' },
+      meta: { label: 'Owner', filterVariant: 'select' },
       cell: ({ row }) => row.original.owner?.name || row.original.owner?.email,
+    },
+    {
+      id: 'status',
+      accessorFn: (row) => expiryStatus(row, Date.now()),
+      // The status words are filter values, not visible text, so search skips them.
+      enableGlobalFilter: false,
+      header: 'Status',
+      meta: {
+        label: 'Status',
+        filterVariant: 'select',
+        filterOptions: STATUS_OPTIONS,
+      },
+      cell: ({ row }) =>
+        STATUS_OPTIONS.find(
+          (option) => option.value === expiryStatus(row.original, Date.now()),
+        )?.label,
     },
     {
       id: 'createdAt',
       accessorFn: (row) => Number(row.createdAt?.seconds ?? 0n),
+      // Raw epoch seconds never appear on screen, so search skips them.
+      enableGlobalFilter: false,
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Created" />
       ),
-      meta: { label: 'Created', cellClassName: 'text-muted-foreground' },
+      meta: {
+        label: 'Created',
+        cellClassName: 'lv-num text-muted-foreground',
+        filterVariant: 'date',
+      },
       cell: ({ row }) => formatDate(row.original.createdAt),
     },
     {
       id: 'expiresAt',
+      // Keys without an expiry sort after every dated key.
       accessorFn: (row) =>
         row.expiresAt ? Number(row.expiresAt.seconds) : Number.MAX_SAFE_INTEGER,
+      enableGlobalFilter: false,
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Expires" />
       ),
-      meta: { label: 'Expires', cellClassName: 'text-muted-foreground' },
+      meta: {
+        label: 'Expires',
+        cellClassName: 'lv-num text-muted-foreground',
+        filterVariant: 'date',
+      },
       cell: ({ row }) => {
         const status = expiryStatus(row.original, Date.now())
         if (status === 'never') return 'Never'
@@ -107,7 +162,12 @@ export function createApiKeysColumns({
             {status === 'expired' ? (
               <Badge variant="destructive">Expired</Badge>
             ) : status === 'soon' ? (
-              <Badge variant="outline">Expires soon</Badge>
+              <Badge
+                variant="outline"
+                className="border-amber-500/40 text-amber-700 dark:text-amber-300"
+              >
+                Expires soon
+              </Badge>
             ) : null}
           </div>
         )
@@ -116,15 +176,22 @@ export function createApiKeysColumns({
     {
       id: 'lastUsedAt',
       accessorFn: (row) => Number(row.lastUsedAt?.seconds ?? 0n),
+      enableGlobalFilter: false,
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Last used" />
       ),
-      meta: { label: 'Last used', cellClassName: 'text-muted-foreground' },
+      meta: {
+        label: 'Last used',
+        cellClassName: 'lv-num text-muted-foreground',
+        filterVariant: 'date',
+      },
       cell: ({ row }) => formatDate(row.original.lastUsedAt, 'Never'),
     },
     {
       id: 'actions',
       enableHiding: false,
+      enableSorting: false,
+      enableColumnFilter: false,
       header: 'Action',
       meta: {
         headerClassName: 'text-right',

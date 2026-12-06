@@ -1,6 +1,5 @@
 import * as React from 'react'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Card,
   CardContent,
@@ -12,12 +11,11 @@ import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-p
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { Input } from '@lumavault/ui/components/ui/input'
-import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
-import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
+import { RefreshButton } from '#/components/admin/refresh-button'
+import { TableSkeleton } from '#/components/admin/table-skeleton'
 import { usersColumns } from '#/components/admin/users-columns'
 import { rpcErrorMessage } from '#/lib/format'
 import { UsersIcon } from 'lucide-react'
@@ -27,11 +25,6 @@ const PAGE_SIZE = 20
 function AdminUsersPage() {
   const [submittedQuery, setSubmittedQuery] = React.useState('')
   const pagination = useCursorPagination()
-
-  const search = useDebouncedSearch(submittedQuery, (query) => {
-    setSubmittedQuery(query)
-    pagination.reset()
-  })
 
   const usersQuery = useQuery(
     IamService.method.listUsers,
@@ -53,8 +46,17 @@ function AdminUsersPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        icon={UsersIcon}
         title="Users"
         description="Browse and search all accounts on this LumaVault server."
+        actions={
+          <RefreshButton
+            id="admin.users.refresh"
+            label="Refresh users"
+            isFetching={usersQuery.isFetching}
+            onRefresh={() => void usersQuery.refetch()}
+          />
+        }
       />
 
       <Card>
@@ -65,47 +67,34 @@ function AdminUsersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              search.submit()
+          {/* Loading and errors render inside the table, so its search box never remounts mid-typing. */}
+          <DataTable
+            title="Users"
+            rowNoun={{ singular: 'user', plural: 'users' }}
+            columns={usersColumns}
+            data={users}
+            getRowId={(row) => row.id}
+            serverSearch={{
+              query: submittedQuery,
+              onQueryChange: (query) => {
+                setSubmittedQuery(query)
+                pagination.reset()
+              },
+              placeholder: 'Search users',
+              shortcut: { id: 'admin.users.search', label: 'Search users' },
             }}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <Input
-              type="search"
-              value={search.draft}
-              onChange={(e) => search.setDraft(e.target.value)}
-              placeholder="Search by name or email"
-              aria-label="Search users"
-              className="max-w-sm"
-            />
-            {search.draft ? (
-              <Button type="button" variant="ghost" onClick={search.clear}>
-                Clear
-              </Button>
-            ) : null}
-          </form>
-
-          {usersQuery.isPending ? (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : usersQuery.error ? (
-            <StatusAlert
-              variant="destructive"
-              description={rpcErrorMessage(
-                usersQuery.error,
-                'Could not load users.',
-              )}
-            />
-          ) : (
-            <DataTable
-              columns={usersColumns}
-              data={users}
-              getRowId={(row) => row.id}
-              emptyState={
+            emptyState={
+              usersQuery.isPending ? (
+                <TableSkeleton columns={4} />
+              ) : usersQuery.error ? (
+                <StatusAlert
+                  variant="destructive"
+                  description={rpcErrorMessage(
+                    usersQuery.error,
+                    'Could not load users.',
+                  )}
+                />
+              ) : (
                 <EmptyState
                   icon={<UsersIcon />}
                   title="No matching users"
@@ -115,15 +104,15 @@ function AdminUsersPage() {
                       : 'No user accounts exist yet.'
                   }
                 />
-              }
-              cursorPagination={{
-                hasPrevious: pagination.hasPrevious,
-                nextPageToken,
-                onPrevious: pagination.goPrevious,
-                onNext: pagination.goNext,
-              }}
-            />
-          )}
+              )
+            }
+            cursorPagination={{
+              hasPrevious: pagination.hasPrevious,
+              nextPageToken,
+              onPrevious: pagination.goPrevious,
+              onNext: pagination.goNext,
+            }}
+          />
         </CardContent>
       </Card>
     </div>

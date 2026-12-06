@@ -21,19 +21,29 @@ import {
   parseStorageCapDraft,
   sameApps,
 } from '#/lib/storage-cap'
+import { SlidersHorizontalIcon, Undo2Icon } from 'lucide-react'
 import { z } from 'zod'
 
 import {
   AllowanceFields,
   allowanceSchema,
   type AllowanceFormValues,
+  type AllowanceUsage,
 } from './allowance-fields'
+import { DialogIconTitle } from './dialog-icon-title'
+import { HouseholdUsageMeter } from './household-usage-meter'
 
 const DEFAULT_MEMBER_LIMIT = 4
 
 const editAllowanceSchema = z.object({
   allowance: allowanceSchema,
 })
+
+const CHANGE_LABELS: Record<string, string> = {
+  storage_cap_bytes: 'storage cap',
+  enabled_apps: 'apps',
+  member_limit: 'member limit',
+}
 
 export interface AllowanceUpdatePayload {
   householdId: string
@@ -63,6 +73,13 @@ function buildInitialAllowance(
   }
 }
 
+function describeChanges(changedPaths: readonly string[]): string {
+  if (changedPaths.length === 0) return 'No changes yet'
+  const labels = changedPaths.map((path) => CHANGE_LABELS[path] ?? path)
+  const count = `${changedPaths.length} ${changedPaths.length === 1 ? 'change' : 'changes'}`
+  return `${count}: ${labels.join(', ')}`
+}
+
 export function EditAllowanceDialog({
   household,
   isPending,
@@ -75,6 +92,18 @@ export function EditAllowanceDialog({
   const originalCapDraft = capBytesToDraft(originalCapBytes)
   const originalApps = originalAllowance?.enabledApps ?? []
   const originalLimit = originalAllowance?.memberLimit ?? DEFAULT_MEMBER_LIMIT
+
+  const usage = React.useMemo<AllowanceUsage | undefined>(
+    () =>
+      household
+        ? {
+            usedBytes: household.usage?.usedBytes ?? 0n,
+            memberCount: household.memberCount,
+            pendingInviteCount: household.pendingInviteCount,
+          }
+        : undefined,
+    [household],
+  )
 
   function computeChanges(values: AllowanceFormValues) {
     const capEdited =
@@ -145,6 +174,8 @@ export function EditAllowanceDialog({
     form.reset({ allowance: buildInitialAllowance(household) })
   }, [form, household])
 
+  const ownerName = household?.owner?.name || household?.owner?.email
+
   return (
     <Dialog
       open={Boolean(household)}
@@ -152,15 +183,30 @@ export function EditAllowanceDialog({
         if (!open) onClose()
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>
-            Edit allowance: {household?.household?.name}
-          </DialogTitle>
+          <DialogIconTitle icon={SlidersHorizontalIcon}>
+            <DialogTitle>
+              Edit allowance: {household?.household?.name}
+            </DialogTitle>
+          </DialogIconTitle>
           <DialogDescription>
-            Only the fields you change are sent to the server.
+            {ownerName
+              ? `Owned by ${ownerName}. Only the fields you change are sent to the server.`
+              : 'Only the fields you change are sent to the server.'}
           </DialogDescription>
         </DialogHeader>
+
+        {household ? (
+          <HouseholdUsageMeter
+            usedBytes={household.usage?.usedBytes ?? 0n}
+            reservedBytes={household.usage?.reservedBytes ?? 0n}
+            capBytes={originalCapBytes}
+            memberCount={household.memberCount}
+            pendingInviteCount={household.pendingInviteCount}
+            memberLimit={originalLimit}
+          />
+        ) : null}
 
         <form
           onSubmit={(e) => {
@@ -170,34 +216,56 @@ export function EditAllowanceDialog({
           noValidate
           className="flex flex-col gap-4"
         >
-          {error ? (
-            <StatusAlert variant="destructive" description={error} />
-          ) : null}
-
           <form.AppForm>
             <FieldGroup>
               <AllowanceFields
                 form={form}
                 fields="allowance"
                 disabled={isPending}
+                usage={usage}
               />
             </FieldGroup>
 
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose}>
-                Cancel
-              </Button>
-              <form.Subscribe selector={(state) => state.values.allowance}>
-                {(allowance) => (
-                  <form.SubmitButton
-                    loading={isPending}
-                    disabled={!computeChanges(allowance).canSave}
-                  >
-                    Save changes
-                  </form.SubmitButton>
-                )}
-              </form.Subscribe>
-            </DialogFooter>
+            {error ? (
+              <StatusAlert variant="destructive" description={error} />
+            ) : null}
+
+            <form.Subscribe selector={(state) => state.values.allowance}>
+              {(allowance) => {
+                const { canSave, changedPaths } = computeChanges(allowance)
+                return (
+                  <DialogFooter className="sm:items-center">
+                    <p
+                      aria-live="polite"
+                      className="text-xs text-muted-foreground sm:mr-auto"
+                    >
+                      {describeChanges(changedPaths)}
+                    </p>
+                    {changedPaths.length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={isPending}
+                        onClick={() =>
+                          form.reset({
+                            allowance: buildInitialAllowance(household),
+                          })
+                        }
+                      >
+                        <Undo2Icon data-icon="inline-start" />
+                        Reset
+                      </Button>
+                    ) : null}
+                    <Button type="button" variant="outline" onClick={onClose}>
+                      Cancel
+                    </Button>
+                    <form.SubmitButton loading={isPending} disabled={!canSave}>
+                      Save changes
+                    </form.SubmitButton>
+                  </DialogFooter>
+                )
+              }}
+            </form.Subscribe>
           </form.AppForm>
         </form>
       </DialogContent>

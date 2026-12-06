@@ -1,16 +1,15 @@
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import { Button } from '@lumavault/ui/components/ui/button'
 import { Checkbox } from '@lumavault/ui/components/ui/checkbox'
 import {
-  Field,
   FieldDescription,
   FieldError,
-  FieldLabel,
   FieldLegend,
   FieldSet,
 } from '@lumavault/ui/components/ui/field'
-import { withFieldGroup } from '@lumavault/ui/form'
-import { appLabel } from '@lumavault/ui/household'
-import { ByteAmountInput } from '#/components/storage/byte-amount-input'
+import { normalizeFieldErrors, withFieldGroup } from '@lumavault/ui/form'
+import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { APP_CATALOG } from '#/lib/apps'
 import {
   ALL_APPS,
   MAX_MEMBER_LIMIT,
@@ -19,12 +18,22 @@ import {
   toggleEnabledApp,
   type StorageCapDraft,
 } from '#/lib/storage-cap'
+import { MinusIcon, PlusIcon, UsersIcon } from 'lucide-react'
 import { z } from 'zod'
+
+import { StorageCapPicker } from './storage-cap-picker'
 
 export interface AllowanceFormValues {
   capDraft: StorageCapDraft
   enabledApps: App[]
   memberLimit: string
+}
+
+/** What a household already uses, so lowering its allowance can warn in place. */
+export interface AllowanceUsage {
+  usedBytes: bigint
+  memberCount: number
+  pendingInviteCount: number
 }
 
 export const defaultAllowanceValues: AllowanceFormValues = {
@@ -53,80 +62,81 @@ export const allowanceSchema = z.object({
     ),
 })
 
-function fieldErrors(
-  errors: ReadonlyArray<unknown>,
-): Array<{ message?: string } | undefined> {
-  return errors.map((error) => {
-    if (typeof error === 'string') {
-      return { message: error }
-    }
-    if (error && typeof error === 'object' && 'message' in error) {
-      const message = (error as { message?: unknown }).message
-      return typeof message === 'string' ? { message } : undefined
-    }
-    return undefined
-  })
+const WARNING_CLASSES = 'text-amber-600 dark:text-amber-400'
+
+function capWarning(
+  draft: StorageCapDraft,
+  usage: AllowanceUsage | undefined,
+): string | null {
+  if (!usage || draft.unlimited) return null
+  const capBytes = parseStorageCapDraft(draft)
+  if (capBytes === null || capBytes >= usage.usedBytes) return null
+  return `Below the ${formatBytes(usage.usedBytes)} already stored. New uploads will be blocked until usage drops.`
+}
+
+function memberWarning(
+  raw: string,
+  usage: AllowanceUsage | undefined,
+): string | null {
+  if (!usage) return null
+  const limit = parseMemberLimit(raw)
+  const seats = usage.memberCount + usage.pendingInviteCount
+  if (limit === null || limit >= seats) return null
+  return `Below the ${seats} members and pending invites already counted. New invites will be blocked.`
 }
 
 export const AllowanceFields = withFieldGroup({
   defaultValues: defaultAllowanceValues,
   props: {
     disabled: false as boolean | undefined,
+    usage: undefined as AllowanceUsage | undefined,
   },
-  render: function Render({ group, disabled }) {
+  render: function Render({ group, disabled, usage }) {
     return (
       <>
         <group.Field name="capDraft">
           {(field) => {
             const inputId = `${field.form.formId}-${field.name}`
+            const legendId = `${inputId}-legend`
             const isInvalid =
               field.state.meta.isTouched && !field.state.meta.isValid
             const draft = field.state.value
+            const warning = capWarning(draft, usage)
 
             return (
-              <Field
+              <FieldSet
                 data-invalid={isInvalid || undefined}
                 data-disabled={disabled || undefined}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <FieldLabel htmlFor={inputId}>Storage cap</FieldLabel>
-                  <label className="flex items-center gap-2 text-xs">
-                    <Checkbox
-                      checked={draft.unlimited}
-                      disabled={disabled}
-                      onCheckedChange={(checked) => {
-                        field.handleChange({
-                          ...draft,
-                          unlimited: checked === true,
-                        })
-                        field.handleBlur()
-                      }}
-                    />
-                    Unlimited
-                  </label>
-                </div>
-                {!draft.unlimited ? (
-                  <ByteAmountInput
-                    id={inputId}
-                    name={field.name}
-                    amount={draft.amount}
-                    unit={draft.unit}
-                    onBlur={field.handleBlur}
-                    onChange={(next) =>
-                      field.handleChange({ ...draft, ...next })
-                    }
-                    invalid={isInvalid}
-                    disabled={disabled}
-                  />
-                ) : (
+                <FieldLegend id={legendId} variant="label">
+                  Storage cap
+                </FieldLegend>
+                <StorageCapPicker
+                  id={inputId}
+                  name={field.name}
+                  labelId={legendId}
+                  draft={draft}
+                  onChange={field.handleChange}
+                  onBlur={field.handleBlur}
+                  invalid={isInvalid}
+                  disabled={disabled}
+                />
+                {draft.unlimited ? (
                   <FieldDescription>
                     Uses the full server setup cap (unlimited).
                   </FieldDescription>
-                )}
-                {isInvalid ? (
-                  <FieldError errors={fieldErrors(field.state.meta.errors)} />
                 ) : null}
-              </Field>
+                {warning ? (
+                  <FieldDescription className={WARNING_CLASSES}>
+                    {warning}
+                  </FieldDescription>
+                ) : null}
+                {isInvalid ? (
+                  <FieldError
+                    errors={normalizeFieldErrors(field.state.meta.errors)}
+                  />
+                ) : null}
+              </FieldSet>
             )
           }}
         </group.Field>
@@ -138,11 +148,11 @@ export const AllowanceFields = withFieldGroup({
             return (
               <FieldSet data-invalid={isInvalid || undefined}>
                 <FieldLegend variant="label">Enabled apps</FieldLegend>
-                <div className="flex flex-wrap gap-4">
-                  {ALL_APPS.map((app) => (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {APP_CATALOG.map(({ app, title, icon: Icon }) => (
                     <label
                       key={app}
-                      className="flex items-center gap-2 text-sm"
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border p-2 text-sm transition-colors hover:bg-muted/50 has-data-checked:border-ring/60 has-data-checked:bg-ring/5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-60"
                     >
                       <Checkbox
                         checked={field.state.value.includes(app)}
@@ -158,12 +168,15 @@ export const AllowanceFields = withFieldGroup({
                           field.handleBlur()
                         }}
                       />
-                      {appLabel(app)}
+                      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{title}</span>
                     </label>
                   ))}
                 </div>
                 {isInvalid ? (
-                  <FieldError errors={fieldErrors(field.state.meta.errors)} />
+                  <FieldError
+                    errors={normalizeFieldErrors(field.state.meta.errors)}
+                  />
                 ) : null}
               </FieldSet>
             )
@@ -171,15 +184,62 @@ export const AllowanceFields = withFieldGroup({
         </group.Field>
 
         <group.AppField name="memberLimit">
-          {(field) => (
-            <field.TextField
-              label="Member limit"
-              type="number"
-              min={1}
-              max={MAX_MEMBER_LIMIT}
-              disabled={disabled}
-            />
-          )}
+          {(field) => {
+            const current = parseMemberLimit(field.state.value)
+            const warning = memberWarning(field.state.value, usage)
+            const step = (delta: 1 | -1) => {
+              const next = Math.min(
+                Math.max((current ?? 1) + delta, 1),
+                MAX_MEMBER_LIMIT,
+              )
+              field.handleChange(String(next))
+              field.handleBlur()
+            }
+
+            return (
+              <field.TextField
+                label="Member limit"
+                type="number"
+                min={1}
+                max={MAX_MEMBER_LIMIT}
+                icon={UsersIcon}
+                className="lv-num"
+                disabled={disabled}
+                description={
+                  warning ? (
+                    <span className={WARNING_CLASSES}>{warning}</span>
+                  ) : undefined
+                }
+                action={
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label="Decrease member limit"
+                      disabled={disabled || current === null || current <= 1}
+                      onClick={() => step(-1)}
+                    >
+                      <MinusIcon />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label="Increase member limit"
+                      disabled={
+                        disabled ||
+                        (current !== null && current >= MAX_MEMBER_LIMIT)
+                      }
+                      onClick={() => step(1)}
+                    >
+                      <PlusIcon />
+                    </Button>
+                  </div>
+                }
+              />
+            )
+          }}
         </group.AppField>
       </>
     )

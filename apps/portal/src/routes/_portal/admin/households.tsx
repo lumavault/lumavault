@@ -13,9 +13,9 @@ import {
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
+import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
 import { useViewer } from '@lumavault/ui/household'
 import {
@@ -29,9 +29,16 @@ import {
   EditAllowanceDialog,
   type AllowanceUpdatePayload,
 } from '#/components/admin/edit-allowance-dialog'
-import { createHouseholdsColumns } from '#/components/admin/households-columns'
+import {
+  createHouseholdsColumns,
+  HOUSEHOLDS_INITIAL_VISIBILITY,
+} from '#/components/admin/households-columns'
+import { HouseholdsStats } from '#/components/admin/households-stats'
+import { RefreshButton } from '#/components/admin/refresh-button'
+import { TableSkeleton } from '#/components/admin/table-skeleton'
 import { useRefreshHousehold } from '#/components/household/use-refresh-household'
 import { rpcErrorMessage } from '#/lib/format'
+import { Building2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
 const PAGE_SIZE = 20
@@ -42,10 +49,12 @@ function AdminHouseholdsPage() {
   const pagination = useCursorPagination()
   const refreshOwnHousehold = useRefreshHousehold()
 
-  const householdsQuery = useQuery(IamService.method.listHouseholds, {
-    pageSize: PAGE_SIZE,
-    pageToken: pagination.pageToken,
-  })
+  const householdsQuery = useQuery(
+    IamService.method.listHouseholds,
+    { pageSize: PAGE_SIZE, pageToken: pagination.pageToken },
+    // Keeps the table, and its open full view, mounted while the next page loads.
+    { placeholderData: (previous) => previous },
+  )
   const updateAllowance = useMutation(
     IamService.method.updateHouseholdAllowance,
   )
@@ -93,23 +102,38 @@ function AdminHouseholdsPage() {
   )
   const nextPageToken = householdsQuery.data?.nextPageToken ?? ''
 
+  const openEditor = React.useCallback((summary: HouseholdSummary) => {
+    setFormError(null)
+    setEditing(summary)
+  }, [])
+
   const columns = React.useMemo(
-    () =>
-      createHouseholdsColumns({
-        onEdit: (summary) => {
-          setFormError(null)
-          setEditing(summary)
-        },
-      }),
-    [],
+    () => createHouseholdsColumns({ onEdit: openEditor }),
+    [openEditor],
   )
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        icon={Building2Icon}
         title="Households"
         description="Inspect every household on this server and adjust storage caps, enabled apps, and member limits."
+        actions={
+          <RefreshButton
+            id="admin.households.refresh"
+            label="Refresh households"
+            isFetching={householdsQuery.isFetching}
+            onRefresh={() => void householdsQuery.refetch()}
+          />
+        }
       />
+
+      {householdsQuery.isSuccess ? (
+        <HouseholdsStats
+          households={households}
+          partial={pagination.hasPrevious || nextPageToken !== ''}
+        />
+      ) : null}
 
       <Card>
         <CardHeader>
@@ -121,10 +145,7 @@ function AdminHouseholdsPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {householdsQuery.isPending ? (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
+            <TableSkeleton columns={5} />
           ) : householdsQuery.error ? (
             <StatusAlert
               variant="destructive"
@@ -135,9 +156,20 @@ function AdminHouseholdsPage() {
             />
           ) : (
             <DataTable
+              title="Households"
+              rowNoun={{ singular: 'household', plural: 'households' }}
               columns={columns}
               data={households}
               getRowId={(row, index) => row.household?.id ?? String(index)}
+              initialColumnVisibility={HOUSEHOLDS_INITIAL_VISIBILITY}
+              onRowOpen={openEditor}
+              emptyState={
+                <EmptyState
+                  icon={<Building2Icon />}
+                  title="No households"
+                  description="Households appear here once someone redeems a household invite."
+                />
+              }
               cursorPagination={{
                 hasPrevious: pagination.hasPrevious,
                 nextPageToken,
