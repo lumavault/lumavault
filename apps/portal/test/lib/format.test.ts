@@ -1,4 +1,4 @@
-import { initialsFor } from '#/layout/app-sidebar'
+import { initialsFor } from '#/lib/format'
 import { describe, expect, it } from 'vitest'
 
 describe('initialsFor', () => {

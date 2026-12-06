@@ -1,3 +1,160 @@
 @import '@lumavault/ui/globals.css';
 
 @source './';
+
+/*
+  Vault Aurora: the portal's own layer on top of the shared tokens. The one loud
+  element is the aurora band behind the page header; everything else stays quiet
+  (teal focus glow, tabular numerals, tighter headings, faint grain).
+*/
+
+:root {
+  --ring: oklch(0.6 0.118 184.7);
+  --aurora-teal: oklch(0.82 0.11 184 / 0.55);
+  --aurora-indigo: oklch(0.78 0.11 268 / 0.4);
+  --aurora-mint: oklch(0.9 0.08 165 / 0.45);
+  --glow: oklch(0.6 0.118 184.7 / 0.28);
+  --brand-from: oklch(0.66 0.12 184);
+  --brand-to: oklch(0.52 0.13 236);
+  --grain-opacity: 0.035;
+}
+
+.dark {
+  --ring: oklch(0.72 0.13 183);
+  --aurora-teal: oklch(0.55 0.11 186 / 0.6);
+  --aurora-indigo: oklch(0.5 0.15 270 / 0.5);
+  --aurora-mint: oklch(0.6 0.1 165 / 0.32);
+  --glow: oklch(0.72 0.13 183 / 0.32);
+  --brand-from: oklch(0.72 0.13 183);
+  --brand-to: oklch(0.55 0.14 245);
+  --grain-opacity: 0.05;
+}
+
+@layer base {
+  /* Keeps focused and scrolled-to elements clear of the sticky page header. */
+  html {
+    scroll-padding-top: 4.5rem;
+  }
+
+  ::selection {
+    background: var(--glow);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-feature-settings: 'cv11', 'ss03';
+    letter-spacing: -0.015em;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(
+        in oklab,
+        var(--muted-foreground) 35%,
+        transparent
+      )
+      transparent;
+  }
+
+  /*
+    Shared components draw their own teal ring from --ring. Plain links have no
+    ring, so give them the same glow instead of the browser outline.
+  */
+  :where(a:not([data-slot])):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 5px var(--glow);
+  }
+}
+
+@layer components {
+  .lv-aurora {
+    position: relative;
+    isolation: isolate;
+    overflow: clip;
+  }
+
+  .lv-aurora::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 18rem;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background:
+      radial-gradient(38% 70% at 12% 0%, var(--aurora-teal), transparent 72%),
+      radial-gradient(
+        30% 60% at 52% -8%,
+        var(--aurora-indigo),
+        transparent 70%
+      ),
+      radial-gradient(28% 55% at 92% 6%, var(--aurora-mint), transparent 72%);
+    filter: blur(28px) saturate(1.1);
+    mask-image: linear-gradient(to bottom, black 20%, transparent);
+    animation: lv-aurora-drift 22s ease-in-out infinite alternate;
+  }
+
+  .lv-aurora::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    opacity: var(--grain-opacity);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    mix-blend-mode: multiply;
+  }
+
+  .dark .lv-aurora::after {
+    mix-blend-mode: screen;
+  }
+
+  .lv-brand-mark {
+    background: linear-gradient(140deg, var(--brand-from), var(--brand-to));
+    box-shadow:
+      inset 0 1px 0 0 oklch(1 0 0 / 0.25),
+      0 4px 14px -4px var(--glow);
+  }
+
+  /* Numbers that line up: bytes, counts, seats, dates. */
+  .lv-num {
+    font-variant-numeric: tabular-nums slashed-zero;
+    font-feature-settings: 'tnum', 'zero';
+  }
+
+  /*
+    The dialog's ring-1 utility owns box-shadow and beats this layer, but it
+    appends --tw-shadow, so the drop shadow and teal ring go there.
+  */
+  .command-palette {
+    --tw-shadow:
+      0 24px 60px -20px oklch(0 0 0 / 0.45),
+      0 0 0 1px color-mix(in oklab, var(--ring) 25%, transparent);
+  }
+
+  .data-table-expanded-header {
+    background:
+      radial-gradient(40% 140% at 0% 0%, var(--aurora-teal), transparent 70%),
+      radial-gradient(30% 120% at 70% 0%, var(--aurora-indigo), transparent 70%);
+    background-color: var(--background);
+  }
+}
+
+@keyframes lv-aurora-drift {
+  from {
+    transform: translate3d(-3%, -2%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(3%, 1%, 0) scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lv-aurora::before {
+    animation: none;
+  }
+}

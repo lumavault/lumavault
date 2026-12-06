@@ -6,6 +6,7 @@ import {
   AvatarImage,
 } from '@lumavault/ui/components/ui/avatar'
 import { ModeToggle } from '@lumavault/ui/components/ui/custom/mode-toggle'
+import { ShortcutKeys } from '@lumavault/ui/components/ui/custom/shortcut-keys'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,11 +36,11 @@ import {
   useRouter,
   type LinkProps,
 } from '@tanstack/react-router'
+import { initialsFor } from '#/lib/format'
 import {
   Building2Icon,
   ChevronsUpDownIcon,
   FilmIcon,
-  HardDriveIcon,
   HomeIcon,
   KeyRoundIcon,
   LogOutIcon,
@@ -52,39 +53,48 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-interface NavItem {
+import { BrandMark } from './brand-mark'
+
+export interface NavItem {
   title: string
   to: NonNullable<LinkProps['to']>
-  icon: React.ComponentType
+  icon: React.ComponentType<{ className?: string }>
+  /** Two-key go-to shortcut, Linear style. */
+  keys: string
 }
 
 export const PRIMARY_NAV: readonly NavItem[] = [
-  { title: 'Home', to: '/', icon: HomeIcon },
-  { title: 'Household', to: '/household', icon: UsersIcon },
-  { title: 'Pair TV', to: '/pair', icon: TvIcon },
+  { title: 'Home', to: '/', icon: HomeIcon, keys: 'g h' },
+  { title: 'Household', to: '/household', icon: UsersIcon, keys: 'g m' },
+  { title: 'Pair TV', to: '/pair', icon: TvIcon, keys: 'g t' },
 ]
+
+export const ACCOUNT_NAV: NavItem = {
+  title: 'Account',
+  to: '/account',
+  icon: UserCircleIcon,
+  keys: 'g s',
+}
 
 export const ADMIN_NAV: readonly NavItem[] = [
-  { title: 'Households', to: '/admin/households', icon: Building2Icon },
-  { title: 'Invites', to: '/admin/invites', icon: MailIcon },
-  { title: 'Users', to: '/admin/users', icon: UsersIcon },
-  { title: 'API keys', to: '/admin/api-keys', icon: KeyRoundIcon },
-  { title: 'Cinema', to: '/admin/cinema', icon: FilmIcon },
-  { title: 'Workers', to: '/admin/workers', icon: WrenchIcon },
-  { title: 'Activity', to: '/admin/activity', icon: ScrollTextIcon },
+  {
+    title: 'Households',
+    to: '/admin/households',
+    icon: Building2Icon,
+    keys: 'g o',
+  },
+  { title: 'Invites', to: '/admin/invites', icon: MailIcon, keys: 'g i' },
+  { title: 'Users', to: '/admin/users', icon: UsersIcon, keys: 'g u' },
+  { title: 'API keys', to: '/admin/api-keys', icon: KeyRoundIcon, keys: 'g k' },
+  { title: 'Cinema', to: '/admin/cinema', icon: FilmIcon, keys: 'g c' },
+  { title: 'Workers', to: '/admin/workers', icon: WrenchIcon, keys: 'g w' },
+  {
+    title: 'Activity',
+    to: '/admin/activity',
+    icon: ScrollTextIcon,
+    keys: 'g a',
+  },
 ]
-
-export function initialsFor(
-  name: string | undefined,
-  email: string | undefined,
-) {
-  const source = name?.trim() || email?.trim() || 'U'
-  const parts = source.split(/\s+/).filter(Boolean)
-  if (parts.length >= 2) {
-    return `${parts[0]?.[0] ?? ''}${parts[1]?.[0] ?? ''}`.toUpperCase()
-  }
-  return source.slice(0, 2).toUpperCase()
-}
 
 export function isRouteActive(pathname: string, target: string): boolean {
   if (target === '/') {
@@ -118,18 +128,12 @@ function UserIdentity({
   )
 }
 
-function NavUser() {
-  const { isMobile } = useSidebar()
-  const viewer = useViewer()
+/** Signs out and returns to the login page, or shows a toast when it fails. */
+export function useSignOutAndLeave() {
   const router = useRouter()
   const { signOut, isPending } = useSignOut()
 
-  const name = viewer.user?.name || 'Account'
-  const email = viewer.user?.email || ''
-  const avatar = viewer.user?.imageUrl || ''
-  const initials = initialsFor(viewer.user?.name, email)
-
-  async function handleSignOut() {
+  async function run() {
     const ok = await signOut()
     if (!ok) {
       toast.error('Could not sign out. Please try again.')
@@ -137,6 +141,19 @@ function NavUser() {
     }
     await router.navigate({ to: '/login', replace: true })
   }
+
+  return { run, isPending }
+}
+
+function NavUser() {
+  const { isMobile } = useSidebar()
+  const viewer = useViewer()
+  const signOut = useSignOutAndLeave()
+
+  const name = viewer.user?.name || 'Account'
+  const email = viewer.user?.email || ''
+  const avatar = viewer.user?.imageUrl || ''
+  const initials = initialsFor(viewer.user?.name, email)
 
   return (
     <SidebarMenu>
@@ -178,12 +195,13 @@ function NavUser() {
               <DropdownMenuItem render={<Link to="/account" />}>
                 <UserCircleIcon />
                 Account
+                <ShortcutKeys keys={ACCOUNT_NAV.keys} className="ml-auto" />
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              disabled={isPending}
-              onClick={() => void handleSignOut()}
+              disabled={signOut.isPending}
+              onClick={() => void signOut.run()}
             >
               <LogOutIcon />
               Sign out
@@ -217,6 +235,11 @@ function NavGroup({
               >
                 <item.icon />
                 <span>{item.title}</span>
+                <ShortcutKeys
+                  keys={item.keys}
+                  className="ml-auto opacity-0 transition-opacity group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 group-data-[collapsible=icon]:hidden"
+                  kbdClassName="h-4 min-w-4 bg-sidebar text-[0.5625rem]"
+                />
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
@@ -236,9 +259,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" render={<Link to="/" />}>
-              <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                <HardDriveIcon className="size-4" />
-              </div>
+              <BrandMark size="sm" />
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">LumaVault</span>
                 <span className="truncate text-xs text-muted-foreground">

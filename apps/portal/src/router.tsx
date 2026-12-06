@@ -3,6 +3,7 @@ import type { Transport } from '@connectrpc/connect'
 import { AuthProvider, type AuthClient } from '@lumavault/ui/auth'
 import { ThemeProvider } from '@lumavault/ui/components/theme-provider'
 import { RpcProvider } from '@lumavault/ui/rpc'
+import { ShortcutsProvider } from '@lumavault/ui/shortcuts'
 import type { QueryClient } from '@tanstack/react-query'
 import {
   createRouter,
@@ -53,7 +54,9 @@ export function PortalApp({
           allowedOrigins={portalConfig.allowedOrigins}
           authClient={authClient}
         >
-          <RouterProvider router={resolvedRouter} />
+          <ShortcutsProvider>
+            <RouterProvider router={resolvedRouter} />
+          </ShortcutsProvider>
         </AuthProvider>
       </RpcProvider>
     </ThemeProvider>

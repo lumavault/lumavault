@@ -66,3 +66,16 @@ export function formatDurationMs(ms: bigint | number): string {
   const remSeconds = Math.round(seconds % 60)
   return `${minutes}m ${remSeconds}s`
 }
+
+/** Two letters for an avatar fallback, from the name or else the email. */
+export function initialsFor(
+  name: string | undefined,
+  email: string | undefined,
+) {
+  const source = name?.trim() || email?.trim() || 'U'
+  const parts = source.split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) {
+    return `${parts[0]?.[0] ?? ''}${parts[1]?.[0] ?? ''}`.toUpperCase()
+  }
+  return source.slice(0, 2).toUpperCase()
+}
