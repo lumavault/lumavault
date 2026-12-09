@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/fakegateway"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
+	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
 
@@ -77,6 +79,13 @@ type fakeAPI struct {
 	racers    map[string][]*cinemav1.RacerStats
 	choices   map[string][]*cinemav1.TorrentFileChoice
 	failSteps map[string][]cinemav1.DownloadStep
+	// failKinds holds the kind each failure reported. A retryable failure requeues nothing and
+	// ends the job, as the API puts it back in its own queue.
+	failKinds map[string][]cinemav1.DownloadFailureKind
+	// refuseFinish is how many FinishDownloadJob calls to fail as unavailable.
+	refuseFinish int
+	// claims counts ClaimDownloadJob calls that handed out a task.
+	claims int
 	// onPrepare runs, outside mu, before PrepareDownloadUpload answers.
 	onPrepare func(jobID string)
 	// refusePrepare is how many PrepareDownloadUpload calls to refuse for space.
@@ -110,6 +119,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		racers:        map[string][]*cinemav1.RacerStats{},
 		choices:       map[string][]*cinemav1.TorrentFileChoice{},
 		failSteps:     map[string][]cinemav1.DownloadStep{},
+		failKinds:     map[string][]cinemav1.DownloadFailureKind{},
 		waits:         map[string][]string{},
 		manifests:     map[string][]string{},
 	}
@@ -144,6 +154,7 @@ func (a *fakeAPI) ClaimDownloadJob(ctx context.Context, req *cinemav1.ClaimDownl
 			continue
 		}
 		a.queue = append(a.queue[:i], a.queue[i+1:]...)
+		a.claims++
 		return &cinemav1.ClaimDownloadJobResponse{Task: task}, nil
 	}
 	return &cinemav1.ClaimDownloadJobResponse{}, nil
@@ -248,6 +259,11 @@ func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDow
 		return nil, err
 	}
 	a.mu.Lock()
+	if a.refuseFinish > 0 {
+		a.refuseFinish--
+		a.mu.Unlock()
+		return nil, connect.NewError(connect.CodeUnavailable, "database restarting")
+	}
 	a.finished[req.GetJobId()] = req.GetObjectId()
 	a.quality[req.GetJobId()] = req.GetQuality()
 	a.finishes[req.GetJobId()] = req
@@ -265,7 +281,12 @@ func (a *fakeAPI) FailDownloadJob(ctx context.Context, req *cinemav1.FailDownloa
 	id := req.GetJobId()
 	a.failures[id] = append(a.failures[id], req.GetError())
 	a.failSteps[id] = append(a.failSteps[id], req.GetStep())
+	a.failKinds[id] = append(a.failKinds[id], req.GetKind())
 	delete(a.lastStep, id)
+	if req.GetKind() == cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RETRYABLE {
+		a.done <- id
+		return &cinemav1.FailDownloadJobResponse{}, nil
+	}
 	if next := a.nextTasks[id]; len(next) > 0 {
 		a.nextTasks[id] = next[1:]
 		return &cinemav1.FailDownloadJobResponse{Next: next[0]}, nil
@@ -406,6 +427,7 @@ type options struct {
 	playNowStall time.Duration
 	relay        Relay
 	gateway      *fakegateway.Gateway
+	retryBackoff time.Duration
 }
 
 // fakeTunnel is up until set down.
@@ -456,6 +478,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.subtitles, opt.tunnel, Config{
 		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
+		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
 		Relay: opt.relay,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -889,4 +912,100 @@ type fetchFunc func(ctx context.Context, task *cinemav1.DownloadTask, dir string
 
 func (f fetchFunc) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
 	return f(ctx, task, dir, space, report)
+}
+
+func TestFailureReportsReleaseKind(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "bad"))
+	api.nextTasks["job-1"] = []*cinemav1.DownloadTask{task("job-1", "good")}
+	h := start(t, api, failFirst{localFetcher{path}}, 1)
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RELEASE}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+}
+
+// tooLarge fails every candidate as too large for the temp disk.
+type tooLarge struct{}
+
+func (tooLarge) Fetch(context.Context, *cinemav1.DownloadTask, string, fetch.Space, fetch.Reporter) (string, error) {
+	return "", fmt.Errorf("reserve: %w", tempdisk.ErrTooLarge)
+}
+
+func TestTooLargeCandidateIsSkipped(t *testing.T) {
+	api := newFakeAPI(task("job-1", "https://example.com/huge"))
+	h := start(t, api, tooLarge{}, 1)
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_SKIPPED}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+}
+
+func TestFinishErrorRequeuesAndPausesClaims(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "good"), task("job-2", "good"))
+	api.refuseFinish = 1
+	h := start(t, api, localFetcher{path}, 1, options{retryBackoff: time.Hour})
+	h.waitDone(t, 1)
+	// Give the claim loop several polls to pick up job-2 if it were not paused.
+	time.Sleep(100 * time.Millisecond)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RETRYABLE}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+	if api.claims != 1 {
+		t.Errorf("claims = %d, want 1 while paused", api.claims)
+	}
+}
+
+func TestFinishErrorPauseEnds(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "good"), task("job-2", "good"))
+	api.refuseFinish = 1
+	h := start(t, api, localFetcher{path}, 1, options{retryBackoff: 20 * time.Millisecond})
+	h.waitDone(t, 2)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	if _, ok := api.finished["job-2"]; !ok {
+		t.Error("job-2 was not claimed after the pause")
+	}
+}
+
+// dropsTunnel takes the tunnel down, then fails the fetch the way a dead connection does.
+type dropsTunnel struct{ tunnel *fakeTunnel }
+
+func (f dropsTunnel) Fetch(context.Context, *cinemav1.DownloadTask, string, fetch.Space, fetch.Reporter) (string, error) {
+	f.tunnel.down.Store(true)
+	return "", errors.New("connection reset by peer")
+}
+
+func TestFailureWithVPNDownIsRetryable(t *testing.T) {
+	tunnel := &fakeTunnel{}
+	api := newFakeAPI(task("job-1", "https://example.com/movie"))
+	h := start(t, api, dropsTunnel{tunnel}, 1, options{tunnel: tunnel})
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RETRYABLE}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
 }

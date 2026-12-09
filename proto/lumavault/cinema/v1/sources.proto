@@ -607,6 +607,22 @@ message CancelDownloadJobResponse {
   DownloadJob job = 1;
 }
 
+// Who is to blame for a failed download attempt.
+enum DownloadFailureKind {
+  // Treated as RELEASE.
+  DOWNLOAD_FAILURE_KIND_UNSPECIFIED = 0;
+  // The release is bad: the attempt counts, release history records the failure, and queued
+  // sibling episodes that share the torrent drop it.
+  DOWNLOAD_FAILURE_KIND_RELEASE = 1;
+  // The release is fine but cannot be stored here, such as a file too large for the temp disk
+  // or an upgrade that would not beat the stored copy. The attempt counts and the job moves to
+  // its next candidate, but nothing is recorded against the release.
+  DOWNLOAD_FAILURE_KIND_SKIPPED = 2;
+  // The host or a service failed, such as a VPN drop or a Gateway or API error. The job goes
+  // back to the queue on the same candidate without using an attempt.
+  DOWNLOAD_FAILURE_KIND_RETRYABLE = 3;
+}
+
 // What the downloader is doing with a job. Never sent to viewers, who see ViewerStep.
 enum DownloadStep {
   DOWNLOAD_STEP_UNSPECIFIED = 0;
@@ -714,6 +730,7 @@ message AttemptFailedEvent {
   // Step the attempt was at when it failed.
   DownloadStep step = 2;
   string error = 3;
+  DownloadFailureKind kind = 4;
 }
 
 // The downloader gave the job back without a failed attempt, to make room for Play now.
@@ -1067,6 +1084,8 @@ message FailDownloadJobRequest {
   string error = 3;
   // Step the attempt was at when it failed.
   DownloadStep step = 4;
+  // Who is to blame for the failure, which decides what happens to the job next.
+  DownloadFailureKind kind = 5;
 }
 
 message FailDownloadJobResponse {

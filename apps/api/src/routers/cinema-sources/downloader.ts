@@ -7,6 +7,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaSourcesService,
+  DownloadFailureKind,
   type TorrentFileChoiceSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
@@ -846,15 +847,41 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
         const error = downloaderError(req.error, 'download failed')
+        const kind =
+          req.kind === DownloadFailureKind.UNSPECIFIED
+            ? DownloadFailureKind.RELEASE
+            : req.kind
 
         const next = await ctx.db.transaction(async (tx) => {
           const job = await getLeasedDownloadJobForUpdate(tx, lease)
           if (!job) {
             throw staleLeaseError()
           }
+          const failed: NewDownloadJobEvent = {
+            jobId: job.id,
+            kind: 'attempt_failed',
+            details: {
+              candidateIndex: job.attempts,
+              step: req.step,
+              error,
+              kind,
+            },
+          }
+          // Not the release's fault and may pass later, so the same candidate goes back to the
+          // queue with its attempts and release history untouched.
+          if (kind === DownloadFailureKind.RETRYABLE) {
+            if (!(await releaseLeasedDownloadJob(tx, lease))) {
+              throw staleLeaseError()
+            }
+            await createDownloadJobEvents(tx, [failed])
+            return null
+          }
           // A race that failed before any winner means none of its candidates moved bytes.
           const raceLost = isRelayMode(job.mode) && job.raceWinner === null
-          const failedHashes = await recordFailedReleases(tx, job, raceLost)
+          const failedHashes =
+            kind === DownloadFailureKind.SKIPPED
+              ? { seasonHashes: [], seriesHashes: [] }
+              : await recordFailedReleases(tx, job, raceLost)
           if (job.tmdbSeriesId !== null && job.seasonNumber !== null) {
             if (failedHashes.seriesHashes.length > 0) {
               await clearQueuedSiblingCandidates(tx, {
@@ -875,15 +902,6 @@ export const module: ApiModule = {
           }
           const attempts = job.attempts + 1
           const candidate = job.candidates?.[attempts]
-          const failed: NewDownloadJobEvent = {
-            jobId: job.id,
-            kind: 'attempt_failed',
-            details: {
-              candidateIndex: job.attempts,
-              step: req.step,
-              error,
-            },
-          }
           if (raceLost || attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
             await updateLeasedDownloadJob(tx, lease, {
               status: 'unavailable',

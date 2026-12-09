@@ -15,6 +15,7 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  DownloadFailureKind,
   DownloadJobStatus,
   DownloadStep,
   FileChoiceReason,
@@ -2035,6 +2036,108 @@ describe('queued sibling episode re-ranking on pack failure', () => {
     const ep7 = await jobRow(ep7DownloadingId)
     expect(ep7.status).toBe('downloading')
     expect(ep7.candidates).toEqual([badPack, fallback])
+  })
+
+  // A season pack shared by two queued episodes, with the first one claimed.
+  async function claimedSharedPack() {
+    const pack = torrentCandidate('a', { packScope: 'season' })
+    const fallback = torrentCandidate('b', { packScope: 'episode' })
+    const jobId = await queueJob({
+      episode: [1, 1],
+      priority: 'high',
+      candidates: [pack, fallback],
+    })
+    const siblingId = await queueJob({
+      episode: [1, 2],
+      priority: 'low',
+      candidates: [pack, fallback],
+    })
+    const task = await claim()
+    expect(task.jobId).toBe(jobId)
+    return { pack, fallback, jobId, siblingId, task }
+  }
+
+  async function seasonHistory() {
+    return getReleaseHistoryForTarget(ctx.db, {
+      kind: 'series',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+    })
+  }
+
+  it('requeues a retryable failure on the same candidate without blaming the release', async () => {
+    const { pack, fallback, jobId, siblingId, task } = await claimedSharedPack()
+
+    const res = await sourcesClient(admin.headers).failDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'gateway unreachable',
+      step: DownloadStep.SAVING,
+      kind: DownloadFailureKind.RETRYABLE,
+    })
+
+    expect(res.next).toBeUndefined()
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'queued',
+      attempts: 0,
+      leaseToken: null,
+      candidates: [pack, fallback],
+    })
+    expect((await jobRow(siblingId)).candidates).toEqual([pack, fallback])
+    expect(await seasonHistory()).toEqual([])
+    const failed = (await jobEvents(jobId)).at(-1)!
+    expect(failed.kind).toBe('attempt_failed')
+    expect(failed.details).toMatchObject({
+      candidateIndex: 0,
+      error: 'gateway unreachable',
+      kind: DownloadFailureKind.RETRYABLE,
+    })
+
+    const again = await claim()
+    expect(again.jobId).toBe(jobId)
+    expect(again.location?.location).toMatchObject({
+      case: 'torrent',
+      value: { infoHash: pack.infoHash },
+    })
+  })
+
+  it('moves a skipped candidate to the next one without blaming the release', async () => {
+    const { pack, fallback, jobId, siblingId, task } = await claimedSharedPack()
+
+    const res = await sourcesClient(admin.headers).failDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'file is too large for the temp disk cap',
+      step: DownloadStep.CONNECTING,
+      kind: DownloadFailureKind.SKIPPED,
+    })
+
+    expect(res.next?.leaseToken).toBe(task.leaseToken)
+    expect((await jobRow(jobId)).attempts).toBe(1)
+    expect((await jobRow(siblingId)).candidates).toEqual([pack, fallback])
+    expect(await seasonHistory()).toEqual([])
+    expect(
+      (await jobEvents(jobId)).find((e) => e.kind === 'attempt_failed')
+        ?.details,
+    ).toMatchObject({ kind: DownloadFailureKind.SKIPPED })
+  })
+
+  it('counts a failure with no kind against the release', async () => {
+    const { jobId, siblingId, task } = await claimedSharedPack()
+
+    await sourcesClient(admin.headers).failDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'stalled',
+      step: DownloadStep.DOWNLOADING,
+    })
+
+    expect((await jobRow(siblingId)).candidates).toBeNull()
+    expect(await seasonHistory()).toHaveLength(1)
+    expect(
+      (await jobEvents(jobId)).find((e) => e.kind === 'attempt_failed')
+        ?.details,
+    ).toMatchObject({ kind: DownloadFailureKind.RELEASE })
   })
 
   it('clears queued sibling episodes matching any failed info hash from a lost relay race', async () => {
