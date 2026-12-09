@@ -48,6 +48,17 @@
         "exp": 1800000060,
         "obj": "o"
       }
+    },
+    {
+      "name": "upload bound to a manifest",
+      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwODY0MDAsIm5zIjozLCJtYXgiOjkwMDcxOTkyNTQ3NDA5OTMsIm1hbiI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIifQ._DTn_uZuBPGgNW2ns4uEcgCUFO7s2GHlPO0UEhA37Kg",
+      "claims": {
+        "k": "up",
+        "exp": 1800086400,
+        "ns": 3,
+        "max": 9007199254740993,
+        "man": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
     }
   ],
   "invalid": [
@@ -124,6 +135,11 @@
     {
       "name": "upload without max size",
       "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwMDAwNjAsIm5zIjoxfQ.vbptDXb2SfqTuZrK9gDQjmwGQiYSB084_3qpUWdiG8M",
+      "error": "claims"
+    },
+    {
+      "name": "upload manifest hash not a SHA-256",
+      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwMDAwNjAsIm5zIjoxLCJtYXgiOjEsIm1hbiI6IkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkIifQ.oNn5EyEUvl8GHxJiUtPwn-Bs8jHPtRQMsQnYdnNdibM",
       "error": "claims"
     }
   ]

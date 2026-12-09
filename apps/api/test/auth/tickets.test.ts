@@ -5,6 +5,7 @@ import {
   UPLOAD_TICKET_TTL_SECONDS,
 } from '#/auth/constants.js'
 import {
+  manifestHash,
   signReadTicket,
   signRelayTicket,
   signUploadTicket,
@@ -25,6 +26,7 @@ interface Vectors {
       exp: number
       ns?: number
       max?: number
+      man?: string
       obj?: string
       chk?: string
     }
@@ -71,6 +73,30 @@ describe('minting matches the shared vectors byte for byte', () => {
     )
   })
 
+  it('upload ticket bound to a manifest', () => {
+    const bound = vectors.valid.find(
+      (v) => v.name === 'upload bound to a manifest',
+    )!
+    const signed = signUploadTicket(
+      secret,
+      {
+        namespace: bound.claims.ns!,
+        // Above 2^53, which the vectors file loses when parsed as a number.
+        maxSizeBytes: 2n ** 53n + 1n,
+        manifestHash: bound.claims.man!,
+      },
+      NOW,
+    )
+    expect(signed.ticket).toBe(bound.token)
+    expect(verifyTicket(secret, signed.ticket, NOW)).toEqual({
+      kind: 'up',
+      exp: bound.claims.exp,
+      namespace: bound.claims.ns,
+      maxSizeBytes: 2n ** 53n + 1n,
+      manifestHash: bound.claims.man,
+    })
+  })
+
   it('read ticket for a thumbnail chunk', () => {
     expect(
       signReadTicket(secret, { chunkSha256: readChunk!.claims.chk! }, NOW)
@@ -96,6 +122,35 @@ describe('verifying the shared vectors', () => {
         expect(err).toBeInstanceOf(TicketError)
         expect((err as TicketError).reason).toBe(v.error)
       }
+    })
+  }
+})
+
+interface ManifestVectors {
+  vectors: {
+    name: string
+    sizeBytes: bigint
+    chunkSizeBytes: number
+    thumbnailChunkHash: string
+    chunkHashes: string[]
+    manifestHash: string
+  }[]
+}
+
+const manifestVectors = JSON.parse(
+  readFileSync(
+    new URL('../../../../sdk/testdata/manifest-vectors.json', import.meta.url),
+    'utf8',
+  ),
+  // Sizes over 2^53 must stay exact.
+  (key, value, context?: { source?: string }) =>
+    key === 'sizeBytes' && context?.source ? BigInt(context.source) : value,
+) as ManifestVectors
+
+describe('manifest hashes match the shared vectors', () => {
+  for (const v of manifestVectors.vectors) {
+    it(v.name, () => {
+      expect(manifestHash(v)).toBe(v.manifestHash)
     })
   }
 })
@@ -152,6 +207,13 @@ describe('tickets', () => {
       signUploadTicket(secret, { namespace: 1, maxSizeBytes: 0n }),
     ).toThrow()
     expect(() => signReadTicket(secret, { chunkSha256: 'ABC' })).toThrow()
+    expect(() =>
+      signUploadTicket(secret, {
+        namespace: 1,
+        maxSizeBytes: 1n,
+        manifestHash: 'B'.repeat(64),
+      }),
+    ).toThrow()
   })
 })
 

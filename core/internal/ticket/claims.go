@@ -21,6 +21,8 @@ type Claims struct {
 	Namespace int32 `json:"ns,omitempty"`
 	// MaxSizeBytes is the largest size_bytes an upload ticket may commit.
 	MaxSizeBytes uint64 `json:"max,omitempty"`
+	// ManifestHash, when set, is the one manifest an upload ticket may commit, as computed by the ManifestHash function.
+	ManifestHash string `json:"man,omitempty"`
 	// ObjectID is the one object a read ticket covers.
 	ObjectID string `json:"obj,omitempty"`
 	// ChunkSHA256 is the one chunk a read ticket covers, used instead of ObjectID for thumbnails.
@@ -47,6 +49,11 @@ func (c Claims) validate() error {
 		}
 		if c.MaxSizeBytes == 0 {
 			return fmt.Errorf("%w: upload ticket needs max", ErrClaims)
+		}
+		if c.ManifestHash != "" {
+			if err := validate.Hash(c.ManifestHash); err != nil {
+				return fmt.Errorf("%w: man: %v", ErrClaims, err)
+			}
 		}
 	case KindRead:
 		if (c.ObjectID == "") == (c.ChunkSHA256 == "") {

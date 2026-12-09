@@ -221,6 +221,57 @@ func TestUploadTicketCommitLimits(t *testing.T) {
 	}
 }
 
+func TestUploadTicketManifestHash(t *testing.T) {
+	h := newAuthHarness(t)
+	_, commit := h.seed()
+	put := func(p []byte) {
+		h.do("PUT", "/v1/chunks/"+sha(p), bytesReader(p), map[string]string{headerServiceKey: testServiceKey})
+	}
+	thumb := pattern(10)
+	put(thumb)
+	commit.ThumbnailChunkHash = sha(thumb)
+	bound := func(req *lumavaultv1.CommitObjectRequest) context.Context {
+		man := ticket.ManifestHash(req.GetSizeBytes(), req.GetChunkSizeBytes(), req.GetThumbnailChunkHash(), req.GetChunkHashes())
+		return bearer(mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(req.GetNamespace()), MaxSizeBytes: 1 << 40, ManifestHash: man}))
+	}
+
+	// A second object whose chunks are already stored, so only the manifest check can refuse it.
+	data := pattern(3000)
+	parts, hashes := split(data, 1000)
+	for _, p := range parts {
+		put(p)
+	}
+	other := commitReq(data, 1000, hashes)
+	other.SkipDedup = true
+	other.ThumbnailChunkHash = commit.GetThumbnailChunkHash()
+
+	reordered := cloneCommit(other)
+	reordered.ChunkHashes = []string{hashes[1], hashes[0], hashes[2]}
+	smaller := cloneCommit(other)
+	smaller.SizeBytes--
+	noThumb := cloneCommit(other)
+	noThumb.ThumbnailChunkHash = ""
+	cases := []struct {
+		name   string
+		ticket *lumavaultv1.CommitObjectRequest
+		commit *lumavaultv1.CommitObjectRequest
+	}{
+		{"different object", commit, other},
+		{"reordered chunks", other, reordered},
+		{"different size", other, smaller},
+		{"thumbnail dropped", other, noThumb},
+		{"thumbnail added", noThumb, other},
+	}
+	for _, tc := range cases {
+		if got := codeOf(callCommit(h, bound(tc.ticket), tc.commit)); got != "permission_denied" {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+	}
+	if got := codeOf(callCommit(h, bound(other), other)); got != "ok" {
+		t.Errorf("matching manifest: %s", got)
+	}
+}
+
 func TestChecksOffAllowsEverything(t *testing.T) {
 	h := newHarness(t)
 	data := pattern(10)
