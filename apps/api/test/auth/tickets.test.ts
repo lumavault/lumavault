@@ -42,24 +42,10 @@ const vectors = JSON.parse(
 ) as Vectors
 const NOW = new Date(vectors.now * 1000)
 const { secret } = vectors
+const MANIFEST = 'a'.repeat(64)
 
 describe('minting matches the shared vectors byte for byte', () => {
-  const [upload, readObject, readChunk] = vectors.valid
-
-  it('upload ticket', () => {
-    const signed = signUploadTicket(
-      secret,
-      {
-        namespace: upload!.claims.ns!,
-        maxSizeBytes: BigInt(upload!.claims.max!),
-      },
-      NOW,
-    )
-    expect(signed.ticket).toBe(upload!.token)
-    expect(signed.expiresAt.getTime() / 1000).toBe(
-      vectors.now + UPLOAD_TICKET_TTL_SECONDS,
-    )
-  })
+  const [, readObject, readChunk] = vectors.valid
 
   it('read ticket for an object', () => {
     const signed = signReadTicket(
@@ -88,6 +74,9 @@ describe('minting matches the shared vectors byte for byte', () => {
       NOW,
     )
     expect(signed.ticket).toBe(bound.token)
+    expect(signed.expiresAt.getTime() / 1000).toBe(
+      vectors.now + UPLOAD_TICKET_TTL_SECONDS,
+    )
     expect(verifyTicket(secret, signed.ticket, NOW)).toEqual({
       kind: 'up',
       exp: bound.claims.exp,
@@ -160,7 +149,7 @@ describe('tickets', () => {
     const max = 2n ** 60n + 1n
     const { ticket } = signUploadTicket(
       secret,
-      { namespace: 2, maxSizeBytes: max },
+      { namespace: 2, maxSizeBytes: max, manifestHash: MANIFEST },
       NOW,
     )
     expect(verifyTicket(secret, ticket, NOW)).toMatchObject({
@@ -184,7 +173,7 @@ describe('tickets', () => {
   it('reject every one-byte change', () => {
     const { ticket } = signUploadTicket(
       secret,
-      { namespace: 1, maxSizeBytes: 10n },
+      { namespace: 1, maxSizeBytes: 10n, manifestHash: MANIFEST },
       NOW,
     )
     for (let i = 3; i < ticket.length; i++) {
@@ -201,10 +190,18 @@ describe('tickets', () => {
 
   it('refuse to mint malformed scopes', () => {
     expect(() =>
-      signUploadTicket(secret, { namespace: 0, maxSizeBytes: 1n }),
+      signUploadTicket(secret, {
+        namespace: 0,
+        maxSizeBytes: 1n,
+        manifestHash: MANIFEST,
+      }),
     ).toThrow()
     expect(() =>
-      signUploadTicket(secret, { namespace: 1, maxSizeBytes: 0n }),
+      signUploadTicket(secret, {
+        namespace: 1,
+        maxSizeBytes: 0n,
+        manifestHash: MANIFEST,
+      }),
     ).toThrow()
     expect(() => signReadTicket(secret, { chunkSha256: 'ABC' })).toThrow()
     expect(() =>

@@ -51,8 +51,19 @@ describe('storage tickets against a gateway with checks on', () => {
   const bytes = patternBytes(7, 5 * MIB)
   const file = () =>
     client.prepareUpload(new File([bytes], 'clip.bin', { type: 'video/mp4' }))
-  const uploadTicket = () =>
-    mintTicket({ k: 'up', ns: Namespace.CINEMA, max: bytes.length })
+  // Prepares the file and uploads it under a ticket bound to its manifest, as apps/api mints.
+  const uploadFile = async () => {
+    const prepared = await file()
+    return client.upload(prepared, {
+      namespace: Namespace.CINEMA,
+      ticket: mintTicket({
+        k: 'up',
+        ns: Namespace.CINEMA,
+        max: bytes.length,
+        man: prepared.manifestHash,
+      }),
+    })
+  }
 
   it('rejects calls without a ticket as unauthenticated', async () => {
     expect(
@@ -64,10 +75,7 @@ describe('storage tickets against a gateway with checks on', () => {
   })
 
   it('uploads with an upload ticket, then downloads and streams with a read ticket', async () => {
-    const obj = await client.upload(await file(), {
-      namespace: Namespace.CINEMA,
-      ticket: uploadTicket(),
-    })
+    const obj = await uploadFile()
     const read = mintTicket({ k: 'rd', obj: obj.id })
 
     expect((await client.get(obj.id, { ticket: read })).id).toBe(obj.id)
@@ -118,10 +126,7 @@ describe('storage tickets against a gateway with checks on', () => {
   })
 
   it('maps a ticket used outside its scope to permission_denied', async () => {
-    const obj = await client.upload(await file(), {
-      namespace: Namespace.CINEMA,
-      ticket: uploadTicket(),
-    })
+    const obj = await uploadFile()
     const other = mintTicket({ k: 'rd', obj: 'another-object' })
     expect(await codeOf(client.get(obj.id, { ticket: other }))).toBe(
       Code.PermissionDenied,
@@ -135,10 +140,7 @@ describe('storage tickets against a gateway with checks on', () => {
   })
 
   it('lets the service key list, rename, and delete', async () => {
-    const obj = await client.upload(await file(), {
-      namespace: Namespace.CINEMA,
-      ticket: uploadTicket(),
-    })
+    const obj = await uploadFile()
     expect(
       (await server.update(obj.id, { filename: 'renamed.bin' })).filename,
     ).toBe('renamed.bin')
@@ -155,10 +157,7 @@ describe('storage tickets against a gateway with checks on', () => {
   })
 
   it('lets the service key copy an object, and refuses a client with no key', async () => {
-    const obj = await client.upload(await file(), {
-      namespace: Namespace.CINEMA,
-      ticket: uploadTicket(),
-    })
+    const obj = await uploadFile()
     const copy = await server.copy(obj.id)
     expect(copy.id).not.toBe(obj.id)
     expect(copy.chunkHashes).toEqual(obj.chunkHashes)

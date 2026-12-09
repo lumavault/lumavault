@@ -38,15 +38,10 @@ func New(storage lumavaultv1connect.StorageServiceClient, httpClient *http.Clien
 	return &Uploader{storage: storage, httpClient: httpClient, baseURL: strings.TrimSuffix(baseURL, "/")}
 }
 
-// Upload plans the file, sends only the chunks the Gateway lacks, and commits it to the Cinema
-// namespace. It returns the new object ID. CommitObject is never retried, since a lost reply
-// would leave a duplicate object.
-func (u *Uploader) Upload(ctx context.Context, path, ticket string) (string, error) {
-	plan, err := PlanFile(path)
-	if err != nil {
-		return "", err
-	}
-
+// Upload sends only the chunks the Gateway lacks and commits the file to the Cinema namespace.
+// plan comes from PlanFile, and ticket must be bound to plan.ManifestHash. It returns the new
+// object ID. CommitObject is never retried, since a lost reply would leave a duplicate object.
+func (u *Uploader) Upload(ctx context.Context, path string, plan Plan, ticket string) (string, error) {
 	has, err := u.storage.HasChunks(withTicket(ctx, ticket), &lumavaultv1.HasChunksRequest{ChunkHashes: plan.ChunkHashes})
 	if err != nil {
 		return "", fmt.Errorf("has chunks: %w", err)

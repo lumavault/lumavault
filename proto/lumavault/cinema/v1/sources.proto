@@ -1015,6 +1015,9 @@ message PrepareDownloadUploadRequest {
   string job_id = 1;
   string lease_token = 2;
   uint64 size_bytes = 3;
+  // Lowercase hex SHA-256 of the one manifest the ticket may commit, computed the same way as
+  // IamService PrepareUpload's manifest_hash. Required.
+  string manifest_hash = 4;
 }
 
 message PrepareDownloadUploadResponse {

@@ -93,6 +93,42 @@ func TestPlanFileMatchesVectors(t *testing.T) {
 	}
 }
 
+// Shared with the Gateway, the API, and the SDKs, so every side binds a ticket to the same hash.
+func TestManifestHashMatchesVectors(t *testing.T) {
+	raw, err := os.ReadFile("../../../../sdk/testdata/manifest-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Vectors []struct {
+			Name               string   `json:"name"`
+			SizeBytes          int64    `json:"sizeBytes"`
+			ChunkSizeBytes     int64    `json:"chunkSizeBytes"`
+			ThumbnailChunkHash string   `json:"thumbnailChunkHash"`
+			ChunkHashes        []string `json:"chunkHashes"`
+			ManifestHash       string   `json:"manifestHash"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Vectors) == 0 {
+		t.Fatal("no manifest vectors")
+	}
+	for _, tc := range v.Vectors {
+		if got := manifestHash(tc.SizeBytes, tc.ChunkSizeBytes, tc.ThumbnailChunkHash, tc.ChunkHashes); got != tc.ManifestHash {
+			t.Errorf("%s: manifestHash = %s, want %s", tc.Name, got, tc.ManifestHash)
+		}
+		if tc.ThumbnailChunkHash != "" {
+			continue
+		}
+		plan := Plan{SizeBytes: tc.SizeBytes, ChunkSizeBytes: tc.ChunkSizeBytes, ChunkHashes: tc.ChunkHashes}
+		if got := plan.ManifestHash(); got != tc.ManifestHash {
+			t.Errorf("%s: Plan.ManifestHash = %s, want %s", tc.Name, got, tc.ManifestHash)
+		}
+	}
+}
+
 func TestPlanFileRejectsEmptyFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "empty")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
@@ -109,6 +145,16 @@ func newUploader(g *fakegateway.Gateway) *Uploader {
 	return New(storage, client, g.Server.URL+"/")
 }
 
+// upload plans the file and stores it, as the downloader does.
+func upload(t *testing.T, g *fakegateway.Gateway, path, ticket string) (string, error) {
+	t.Helper()
+	plan, err := PlanFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newUploader(g).Upload(context.Background(), path, plan, ticket)
+}
+
 func TestUploadStoresFileAndSkipsKnownChunks(t *testing.T) {
 	g := fakegateway.New(testTicket)
 	defer g.Server.Close()
@@ -121,7 +167,7 @@ func TestUploadStoresFileAndSkipsKnownChunks(t *testing.T) {
 	}
 	g.Seed(data[:4194304])
 
-	id, err := newUploader(g).Upload(context.Background(), path, testTicket)
+	id, err := upload(t, g, path, testTicket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +194,7 @@ func TestUploadSendsRepeatedChunkOnce(t *testing.T) {
 	if err := os.WriteFile(path, make([]byte, 2*4194304), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newUploader(g).Upload(context.Background(), path, testTicket); err != nil {
+	if _, err := upload(t, g, path, testTicket); err != nil {
 		t.Fatal(err)
 	}
 	if g.Puts() != 1 {
@@ -160,7 +206,7 @@ func TestUploadFailsWithWrongTicket(t *testing.T) {
 	g := fakegateway.New(testTicket)
 	defer g.Server.Close()
 
-	if _, err := newUploader(g).Upload(context.Background(), patternFile(t, 1000), "wrong"); err == nil {
+	if _, err := upload(t, g, patternFile(t, 1000), "wrong"); err == nil {
 		t.Fatal("upload succeeded with a wrong ticket")
 	}
 }
@@ -171,7 +217,7 @@ func TestUploadRefusedForSpaceIsErrNoSpace(t *testing.T) {
 	g.SetFull(true)
 
 	path := patternFile(t, 1000)
-	if _, err := newUploader(g).Upload(context.Background(), path, testTicket); !errors.Is(err, ErrNoSpace) {
+	if _, err := upload(t, g, path, testTicket); !errors.Is(err, ErrNoSpace) {
 		t.Fatalf("chunk refused with 507: err = %v, want ErrNoSpace", err)
 	}
 
@@ -181,7 +227,7 @@ func TestUploadRefusedForSpaceIsErrNoSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.Seed(data)
-	if _, err := newUploader(g).Upload(context.Background(), path, testTicket); !errors.Is(err, ErrNoSpace) {
+	if _, err := upload(t, g, path, testTicket); !errors.Is(err, ErrNoSpace) {
 		t.Fatalf("commit refused with resource_exhausted: err = %v, want ErrNoSpace", err)
 	}
 }
@@ -190,7 +236,7 @@ func TestUploadOtherFailureIsNotErrNoSpace(t *testing.T) {
 	g := fakegateway.New(testTicket)
 	defer g.Server.Close()
 
-	if _, err := newUploader(g).Upload(context.Background(), patternFile(t, 1000), "wrong"); err == nil || errors.Is(err, ErrNoSpace) {
+	if _, err := upload(t, g, patternFile(t, 1000), "wrong"); err == nil || errors.Is(err, ErrNoSpace) {
 		t.Fatalf("err = %v, want a failure that is not ErrNoSpace", err)
 	}
 }

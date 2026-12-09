@@ -198,6 +198,7 @@ describe('LumaVaultClient against a real gateway', () => {
           k: 'up',
           ns: Namespace.CINEMA,
           max: bytes.length,
+          man: prepared.manifestHash,
         }),
       })
 
