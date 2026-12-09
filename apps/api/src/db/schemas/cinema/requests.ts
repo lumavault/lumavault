@@ -137,6 +137,9 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     status: cinemaDownloadJobStatus('status').notNull().default('queued'),
     // Ranked list, null until candidates are chosen.
     candidates: jsonb('candidates').$type<StoredCandidate[]>(),
+    // The title's original language (ISO 639-1) as ranking saw it, null when TMDB did not say.
+    // The downloader plays the matching audio track first.
+    originalLanguage: text('original_language'),
     // Failed candidates so far; the next one to try is at this index.
     attempts: integer('attempts').notNull().default(0),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })

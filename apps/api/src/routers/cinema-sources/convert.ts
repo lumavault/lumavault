@@ -633,6 +633,7 @@ function leasedTaskBase(row: DownloadJobRow) {
       : undefined,
     target: downloadTargetToWire(downloadJobTarget(row)),
     mode: requestModeToWire(row.mode),
+    originalLanguage: row.originalLanguage ?? '',
   }
 }
 
