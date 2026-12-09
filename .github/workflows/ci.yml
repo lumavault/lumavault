@@ -111,6 +111,8 @@ jobs:
       LUMAVAULT_PORTAL_URL: http://localhost:3000
       LUMAVAULT_WEB_ORIGINS: http://localhost:3000
       SMTP_URL: smtp://localhost:1025
+      # Required outside development. Nothing proxies in CI, so only loopback is trusted.
+      LUMAVAULT_TRUSTED_PROXIES: 127.0.0.1
     steps:
       - uses: actions/checkout@v4
 
