@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lumavault/lumavault/core/internal/constants"
+	"github.com/lumavault/lumavault/core/internal/fsutil"
 )
 
 const (
@@ -26,6 +27,8 @@ type LocalChunkStore struct {
 	mu        sync.RWMutex
 	chunksDir string
 	tmpDir    string
+	// syncDir makes a folder's entries durable; tests swap it to record or fail syncs.
+	syncDir func(dir string) error
 }
 
 var _ ChunkStore = (*LocalChunkStore)(nil)
@@ -39,7 +42,7 @@ func NewLocalChunkStore(rootDir string) (*LocalChunkStore, error) {
 	chunksDir := filepath.Join(rootDir, chunksSubdir)
 	tmpDir := filepath.Join(rootDir, tmpSubdir)
 
-	if err := os.MkdirAll(chunksDir, 0o755); err != nil {
+	if err := fsutil.MkdirAll(chunksDir, 0o755, fsutil.SyncDir); err != nil {
 		return nil, fmt.Errorf("chunkstore: create chunks dir: %w", err)
 	}
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
@@ -49,6 +52,7 @@ func NewLocalChunkStore(rootDir string) (*LocalChunkStore, error) {
 	return &LocalChunkStore{
 		chunksDir: chunksDir,
 		tmpDir:    tmpDir,
+		syncDir:   fsutil.SyncDir,
 	}, nil
 }
 
@@ -130,8 +134,9 @@ func (s *LocalChunkStore) PutChunk(ctx context.Context, hash string, r io.Reader
 	}
 
 	destPath := s.chunkPath(hash)
-	// Create the <ab>/<cd> shard directories if missing (mkdir -p with rwxr-xr-x).
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+	shardDir := filepath.Dir(destPath)
+	// Create the <ab>/<cd> shard directories if missing, syncing each new one into its parent.
+	if err := fsutil.MkdirAll(shardDir, 0o755, s.syncDir); err != nil {
 		return 0, fmt.Errorf("chunkstore: create shard dir: %w", err)
 	}
 
@@ -149,6 +154,10 @@ func (s *LocalChunkStore) PutChunk(ctx context.Context, hash string, r io.Reader
 	s.mu.RUnlock()
 	if err != nil {
 		return 0, fmt.Errorf("chunkstore: publish chunk file: %w", err)
+	}
+	// Sync the shard folder so the new name survives a power cut once PutChunk returns.
+	if err := s.syncDir(shardDir); err != nil {
+		return 0, fmt.Errorf("chunkstore: sync shard dir: %w", err)
 	}
 
 	return written, nil
@@ -311,17 +320,24 @@ func (s *LocalChunkStore) DeleteChunk(ctx context.Context, hash string) error {
 		return err
 	}
 
+	path := s.chunkPath(hash)
 	s.mu.Lock()
-	err := os.Remove(s.chunkPath(hash))
+	err := os.Remove(path)
 	s.mu.Unlock()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("chunkstore: delete chunk %s: %w", hash, err)
+	}
+	// Sync even when already absent: an earlier delete may have failed its sync.
+	if err := s.syncDir(filepath.Dir(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("chunkstore: sync shard dir: %w", err)
 	}
 	return nil
 }
 
 // GarbageCollect walks stored chunks and temporary files, removing any unreferenced chunk
-// or stale temporary upload file whose mtime is older than gracePeriod.
+// or stale temporary upload file whose mtime is older than gracePeriod. It does not sync
+// folders: a removal undone by a power cut only restores an unreferenced chunk, which the
+// next run deletes again.
 func (s *LocalChunkStore) GarbageCollect(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err

@@ -642,3 +642,93 @@ func TestConcurrentMixedWorkloadAndGCLeaseRace(t *testing.T) {
 		t.Fatalf("GetChunk size = %d, want %d", size, len(payload))
 	}
 }
+
+// syncRecorder replaces a store's syncDir to record which folders were synced and
+// optionally fail every sync.
+type syncRecorder struct {
+	mu   sync.Mutex
+	dirs []string
+	fail error
+}
+
+func (r *syncRecorder) sync(dir string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dirs = append(r.dirs, dir)
+	return r.fail
+}
+
+func (r *syncRecorder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	dirs := r.dirs
+	r.dirs = nil
+	return dirs
+}
+
+func TestPutChunkAndDeleteChunkSyncFolders(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	rec := &syncRecorder{}
+	store.syncDir = rec.sync
+
+	payload := []byte("durable-chunk")
+	hash := sha256Hex(payload)
+	outerShard := filepath.Join(store.chunksDir, hash[0:2])
+	innerShard := filepath.Join(outerShard, hash[2:4])
+
+	// First put creates both shard folders, syncs each into its parent, then syncs the new name.
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("PutChunk failed: %v", err)
+	}
+	if got, want := rec.take(), []string{store.chunksDir, outerShard, innerShard}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("first PutChunk synced %v, want %v", got, want)
+	}
+
+	// A repeat put reuses the shard folders and only syncs the rename.
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("repeat PutChunk failed: %v", err)
+	}
+	if got, want := rec.take(), []string{innerShard}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("repeat PutChunk synced %v, want %v", got, want)
+	}
+
+	if err := store.DeleteChunk(ctx, hash); err != nil {
+		t.Fatalf("DeleteChunk failed: %v", err)
+	}
+	if got, want := rec.take(), []string{innerShard}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("DeleteChunk synced %v, want %v", got, want)
+	}
+
+	// GC removals are not synced.
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("PutChunk before GC failed: %v", err)
+	}
+	rec.take()
+	if _, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, 0); err != nil {
+		t.Fatalf("GarbageCollect failed: %v", err)
+	}
+	if got := rec.take(); len(got) != 0 {
+		t.Fatalf("GarbageCollect synced %v, want none", got)
+	}
+}
+
+func TestPutChunkAndDeleteChunkFailWhenFolderSyncFails(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	payload := []byte("sync-fails")
+	hash := sha256Hex(payload)
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("PutChunk setup failed: %v", err)
+	}
+
+	syncErr := errors.New("disk failing")
+	store.syncDir = (&syncRecorder{fail: syncErr}).sync
+
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); !errors.Is(err, syncErr) {
+		t.Fatalf("PutChunk with failing sync: got %v, want %v", err, syncErr)
+	}
+	if err := store.DeleteChunk(ctx, hash); !errors.Is(err, syncErr) {
+		t.Fatalf("DeleteChunk with failing sync: got %v, want %v", err, syncErr)
+	}
+}
