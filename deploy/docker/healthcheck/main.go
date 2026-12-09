@@ -1,6 +1,7 @@
 // Command healthcheck is the Gateway image's Docker healthcheck. The image has no shell or
-// HTTP tools, so this static binary asks the Gateway's GET /healthz and exits 0 when it answers
-// 200, or 1 otherwise. It is built only by deploy/docker/gateway.Dockerfile.
+// HTTP tools, so this static binary asks the Gateway's GET /readyz and exits 0 when it answers
+// 200, or 1 otherwise. Readiness rather than liveness, so a data folder that stops taking writes
+// shows as unhealthy. It is built only by deploy/docker/gateway.Dockerfile.
 package main
 
 import (
@@ -16,7 +17,7 @@ const (
 	envAddr     = "LUMAVAULT_ADDR"
 	defaultAddr = ":8080"
 	loopback    = "127.0.0.1"
-	healthPath  = "/healthz"
+	healthPath  = "/readyz"
 	timeout     = 3 * time.Second
 )
 
