@@ -20,8 +20,8 @@ import (
 )
 
 // GCFunc runs one chunk garbage-collection sweep with the given grace period and returns the
-// number of deleted files.
-type GCFunc func(ctx context.Context, grace time.Duration) (int, error)
+// number of deleted files. allowLargeSweep lifts chunkstore.SweepGuard's refusals.
+type GCFunc func(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error)
 
 // gateway implements lumavaultv1connect.StorageServiceHandler and the data plane handlers.
 type gateway struct {
@@ -56,12 +56,12 @@ func WithOnDemandGC(defaultGrace time.Duration, run GCFunc) Option {
 			g.onDemandGC = run
 			return
 		}
-		g.onDemandGC = func(ctx context.Context, grace time.Duration) (int, error) {
+		g.onDemandGC = func(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error) {
 			g.gcMu.Lock()
 			defer g.gcMu.Unlock()
 			return g.chunks.GarbageCollect(ctx, func(hash string) (bool, error) {
 				return g.meta.IsChunkReferenced(ctx, hash)
-			}, grace)
+			}, grace, chunkstore.SweepGuard(allowLargeSweep))
 		}
 	}
 }

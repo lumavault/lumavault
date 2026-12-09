@@ -75,7 +75,7 @@ func TestGetDiskUsageAfterPutAndDelete(t *testing.T) {
 	}
 
 	h.backdate(sha(pattern(size)), 2*constants.MinGCGracePeriod)
-	if _, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{GracePeriod: durationpb.New(constants.MinGCGracePeriod)}); err != nil {
+	if _, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{GracePeriod: durationpb.New(constants.MinGCGracePeriod), AllowLargeSweep: true}); err != nil {
 		t.Fatal(err)
 	}
 	afterDelete := usage()

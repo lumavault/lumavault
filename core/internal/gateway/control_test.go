@@ -208,6 +208,31 @@ func TestRunGarbageCollectionGracePeriodAndOverride(t *testing.T) {
 	}
 }
 
+// With no object referencing any chunk, GC refuses unless allow_large_sweep is set.
+func TestRunGarbageCollectionRefusesWithNoObjects(t *testing.T) {
+	h := newHarnessWith(t, []Option{WithOnDemandGC(24*time.Hour, nil)})
+	ctx := context.Background()
+	orphan := pattern(128)
+	h.putChunk(orphan)
+	h.backdate(sha(orphan), 2*time.Hour)
+	req := &lumavaultv1.RunGarbageCollectionRequest{GracePeriod: durationpb.New(constants.MinGCGracePeriod)}
+
+	_, err := h.client.RunGarbageCollection(ctx, req)
+	wantCode(t, err, connect.CodeFailedPrecondition)
+	if _, err := os.Stat(h.chunkPath(sha(orphan))); err != nil {
+		t.Fatalf("refused sweep removed the chunk: %v", err)
+	}
+
+	req.AllowLargeSweep = true
+	res, err := h.client.RunGarbageCollection(ctx, req)
+	if err != nil {
+		t.Fatalf("RunGarbageCollection with allow_large_sweep: %v", err)
+	}
+	if res.GetDeletedCount() != 1 {
+		t.Fatalf("deleted_count = %d, want 1", res.GetDeletedCount())
+	}
+}
+
 // A GC sweep that lands between a commit's chunk check and its metadata write must not
 // remove the chunks, even when their last lease is older than the shortest allowed grace.
 func TestCommitKeepsChunksFromConcurrentGC(t *testing.T) {

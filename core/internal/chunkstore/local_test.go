@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -311,7 +312,7 @@ func TestHasChunksOrderDeduplicationAndLeaseRenewal(t *testing.T) {
 	// Verify GarbageCollect(24h) preserves unreferenced chunk A because HasChunks renewed its lease.
 	deleted, err := store.GarbageCollect(ctx, func(string) (bool, error) {
 		return false, nil
-	}, 24*time.Hour)
+	}, 24*time.Hour, SweepGuard(true))
 	if err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}
@@ -400,7 +401,7 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 	// 2. Unreferenced old chunk -> must be deleted.
 	unrefOld := []byte("unreferenced-old-chunk")
 	hashUnrefOld := sha256Hex(unrefOld)
-	// 3. Unreferenced fresh chunk (< 24h) -> must be kept without even querying isReferenced.
+	// 3. Unreferenced fresh chunk (< 24h) -> must be kept.
 	unrefFresh := []byte("unreferenced-fresh-chunk")
 	hashUnrefFresh := sha256Hex(unrefFresh)
 
@@ -450,7 +451,7 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 	sentinelErr := errors.New("metadata store unavailable")
 	if _, err := store.GarbageCollect(ctx, func(string) (bool, error) {
 		return false, sentinelErr
-	}, 24*time.Hour); !errors.Is(err, sentinelErr) {
+	}, 24*time.Hour, SweepGuard(true)); !errors.Is(err, sentinelErr) {
 		t.Fatalf("expected GarbageCollect to propagate sentinelErr, got %v", err)
 	}
 
@@ -458,7 +459,7 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 	deleted, err := store.GarbageCollect(ctx, func(hash string) (bool, error) {
 		queriedHashes = append(queriedHashes, hash)
 		return hash == hashRefOld, nil
-	}, 24*time.Hour)
+	}, 24*time.Hour, SweepGuard(true))
 	if err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}
@@ -468,11 +469,12 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 		t.Fatalf("GarbageCollect deleted = %d, want 2", deleted)
 	}
 
-	// Ensure hashUnrefFresh was never even passed to isReferenced since its mtime was < 24h.
-	for _, q := range queriedHashes {
-		if q == hashUnrefFresh {
-			t.Fatal("GarbageCollect queried isReferenced for a chunk newer than gracePeriod")
-		}
+	// Every chunk is checked, fresh ones included, so the plan can tell an empty metadata store apart.
+	sort.Strings(queriedHashes)
+	wantQueried := []string{hashRefOld, hashUnrefOld, hashUnrefFresh}
+	sort.Strings(wantQueried)
+	if !reflect.DeepEqual(queriedHashes, wantQueried) {
+		t.Fatalf("isReferenced queried %v, want %v", queriedHashes, wantQueried)
 	}
 
 	// Verify remaining chunks and temp files.
@@ -521,10 +523,13 @@ func TestMidStreamCancellationAndContextArgs(t *testing.T) {
 	if _, err := store.PutChunk(context.Background(), validHash, nil); err == nil {
 		t.Fatal("expected error for nil reader in PutChunk")
 	}
-	if _, err := store.GarbageCollect(context.Background(), nil, time.Hour); err == nil {
+	if _, err := store.GarbageCollect(context.Background(), nil, time.Hour, SweepGuard(true)); err == nil {
 		t.Fatal("expected error for nil isReferenced predicate")
 	}
-	if _, err := store.GarbageCollect(context.Background(), func(string) (bool, error) { return false, nil }, -time.Second); err == nil {
+	if _, err := store.GarbageCollect(context.Background(), func(string) (bool, error) { return false, nil }, time.Hour, nil); err == nil {
+		t.Fatal("expected error for nil approve check")
+	}
+	if _, err := store.GarbageCollect(context.Background(), func(string) (bool, error) { return false, nil }, -time.Second, SweepGuard(true)); err == nil {
 		t.Fatal("expected error for negative gracePeriod")
 	}
 
@@ -549,7 +554,7 @@ func TestMidStreamCancellationAndContextArgs(t *testing.T) {
 	if err := store.DeleteChunk(canceledCtx, validHash); !errors.Is(err, context.Canceled) {
 		t.Errorf("DeleteChunk with canceled ctx: got %v, want context.Canceled", err)
 	}
-	if _, err := store.GarbageCollect(canceledCtx, func(string) (bool, error) { return false, nil }, time.Hour); !errors.Is(err, context.Canceled) {
+	if _, err := store.GarbageCollect(canceledCtx, func(string) (bool, error) { return false, nil }, time.Hour, SweepGuard(true)); !errors.Is(err, context.Canceled) {
 		t.Errorf("GarbageCollect with canceled ctx: got %v, want context.Canceled", err)
 	}
 }
@@ -583,7 +588,7 @@ func TestConcurrentMixedWorkloadAndGCLeaseRace(t *testing.T) {
 			return false, errors.New("expected chunk to be present during HasChunks")
 		}
 		return false, nil
-	}, 24*time.Hour)
+	}, 24*time.Hour, SweepGuard(true))
 	if err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}
@@ -705,7 +710,7 @@ func TestPutChunkAndDeleteChunkSyncFolders(t *testing.T) {
 		t.Fatalf("PutChunk before GC failed: %v", err)
 	}
 	rec.take()
-	if _, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, 0); err != nil {
+	if _, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, 0, SweepGuard(true)); err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}
 	if got := rec.take(); len(got) != 0 {
@@ -762,7 +767,7 @@ func TestGarbageCollectMinimumGraceKeepsStalledUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deleted, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, constants.MinGCGracePeriod)
+	deleted, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, constants.MinGCGracePeriod, SweepGuard(true))
 	if err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}

@@ -10,6 +10,13 @@ import (
 const (
 	// StreamBufferSize is the buffer size (32 KiB) used when streaming chunk uploads to disk.
 	StreamBufferSize int = 32 << 10
+
+	// SweepGuardMinChunks is how many chunks one GC sweep may delete before the share guard
+	// applies, so small stores can still empty out without an override.
+	SweepGuardMinChunks = 100
+	// SweepGuardMaxPercent is the largest share of all stored chunks one GC sweep may delete
+	// once it deletes more than SweepGuardMinChunks.
+	SweepGuardMaxPercent = 50
 )
 
 var (
@@ -23,7 +30,19 @@ var (
 	ErrChunkTooLarge = errors.New("chunkstore: chunk exceeds maximum size of 64 MiB")
 	// ErrInvalidRange is returned when a sub-chunk byte range is negative or exceeds the chunk size.
 	ErrInvalidRange = errors.New("chunkstore: invalid byte range")
+	// ErrSweepRefused is returned when a GC sweep's approve check refuses its plan. Nothing is deleted.
+	ErrSweepRefused = errors.New("chunkstore: gc sweep refused")
 )
+
+// SweepPlan counts what one GC sweep found before it deletes anything.
+type SweepPlan struct {
+	// TotalChunks is every chunk in the store, including those still inside the grace period.
+	TotalChunks int
+	// ReferencedChunks is how many chunks at least one object manifest still uses.
+	ReferencedChunks int
+	// DeleteChunks is how many unreferenced chunks are older than the grace period.
+	DeleteChunks int
+}
 
 // ChunkStore defines the pluggable Data Plane contract for content-addressed single-chunk storage.
 // Implementations store immutable blobs keyed by their lowercase hex-encoded SHA-256 digest.
@@ -52,8 +71,10 @@ type ChunkStore interface {
 	// DeleteChunk removes a chunk by its SHA-256 hash. It is idempotent if the chunk is already absent.
 	DeleteChunk(ctx context.Context, hash string) error
 
-	// GarbageCollect scans stored chunks and temporary upload files. Any chunk whose mtime is older
-	// than gracePeriod is checked via isReferenced(hash) and deleted if unreferenced. Stale temporary
-	// staging files older than gracePeriod are also removed. Returns the number of deleted files.
-	GarbageCollect(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration) (int, error)
+	// GarbageCollect first scans every stored chunk, checking each via isReferenced(hash), and
+	// passes the resulting SweepPlan to approve. If approve returns an error, nothing is deleted
+	// and the error is returned. Otherwise every unreferenced chunk whose mtime is older than
+	// gracePeriod is deleted, along with stale temporary staging files older than gracePeriod.
+	// Returns the number of deleted files.
+	GarbageCollect(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration, approve func(SweepPlan) error) (int, error)
 }

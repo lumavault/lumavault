@@ -204,7 +204,7 @@ export class LumaVaultClient {
         ? durationFromMs(options.gracePeriodMs)
         : undefined
     const { deletedCount } = await this.#rpc.runGarbageCollection(
-      gracePeriod ? { gracePeriod } : {},
+      { gracePeriod, allowLargeSweep: options.allowLargeSweep ?? false },
       { signal: options.signal, headers: this.#headers() },
     )
     return Number(deletedCount)

@@ -166,6 +166,7 @@ func (g *gateway) DeleteObject(ctx context.Context, req *lumavaultv1.DeleteObjec
 
 // RunGarbageCollection triggers one chunk garbage-collection pass on demand. Service-key only.
 // A grace below constants.MinGCGracePeriod is refused so GC cannot race commits or uploads.
+// A sweep chunkstore.SweepGuard refuses fails with FailedPrecondition unless allow_large_sweep is set.
 func (g *gateway) RunGarbageCollection(ctx context.Context, req *lumavaultv1.RunGarbageCollectionRequest) (*lumavaultv1.RunGarbageCollectionResponse, error) {
 	if err := g.requireService(ctx, "RunGarbageCollection"); err != nil {
 		return nil, err
@@ -183,7 +184,7 @@ func (g *gateway) RunGarbageCollection(ctx context.Context, req *lumavaultv1.Run
 			return nil, connect.Errorf(connect.CodeInvalidArgument, "grace_period must be at least %s", constants.MinGCGracePeriod)
 		}
 	}
-	deleted, err := g.onDemandGC(ctx, grace)
+	deleted, err := g.onDemandGC(ctx, grace, req.GetAllowLargeSweep())
 	if err != nil {
 		return nil, toConnectError(ctx, err)
 	}
