@@ -84,6 +84,9 @@ const (
 	rangeSpecPrefix  = rangeUnitBytes + "="
 	contentRangeFull = rangeUnitBytes + " %d-%d/%d"
 	contentRangeNone = rangeUnitBytes + " */%d"
+
+	// msgChunkMissing is the stream error body when an object's bytes cannot all be found.
+	msgChunkMissing = "object chunk missing from storage"
 )
 
 // Storage ticket credentials. Clients send a ticket as a Bearer token; apps/api sends the

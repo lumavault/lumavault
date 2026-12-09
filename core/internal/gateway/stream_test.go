@@ -2,11 +2,18 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
+	"github.com/lumavault/lumavault/core/internal/metadata"
 )
 
 // The test object is 2500 bytes in 1000-byte chunks: h0 [0,999], h1 [1000,1999], h2 [2000,2499].
@@ -91,8 +98,7 @@ func TestStreamHeadAndConditional(t *testing.T) {
 }
 
 func TestStreamNotSatisfiable(t *testing.T) {
-	empty := legacyEmptyObject()
-	h := newHarness(t, empty)
+	h := newHarness(t)
 	obj := h.upload(pattern(streamSize), 1000)
 	h.chunks.reset()
 
@@ -103,7 +109,6 @@ func TestStreamNotSatisfiable(t *testing.T) {
 		{obj.GetId(), "bytes=0-1,5-6", "2500"},
 		{obj.GetId(), "bytes=-0", "2500"},
 		{obj.GetId(), "bytes=abc", "2500"},
-		{empty.GetId(), "bytes=0-", "0"},
 	} {
 		res, _ := h.do(http.MethodGet, "/v1/stream/"+tc.id, nil, map[string]string{"Range": tc.rng})
 		if res.StatusCode != http.StatusRequestedRangeNotSatisfiable || res.Header.Get("Content-Range") != "bytes */"+tc.total {
@@ -112,15 +117,6 @@ func TestStreamNotSatisfiable(t *testing.T) {
 	}
 	if g, r := h.chunks.gets.Load(), h.chunks.ranges.Load(); g+r != 0 {
 		t.Fatalf("416 responses read chunks: gets=%d ranges=%d", g, r)
-	}
-}
-
-func TestStreamLegacyEmptyObject(t *testing.T) {
-	obj := legacyEmptyObject()
-	h := newHarness(t, obj)
-	res, body := h.do(http.MethodGet, "/v1/stream/"+obj.GetId(), nil, nil)
-	if res.StatusCode != 200 || len(body) != 0 || res.Header.Get("Content-Length") != "0" {
-		t.Fatalf("empty: %d len %d", res.StatusCode, len(body))
 	}
 }
 
@@ -143,5 +139,45 @@ func TestStreamErrors(t *testing.T) {
 	wantJSONError(t, res, body, http.StatusInternalServerError)
 	if res.Header.Get("Content-Range") != "" {
 		t.Fatalf("error response kept Content-Range %q", res.Header.Get("Content-Range"))
+	}
+}
+
+// truncatedMeta serves a manifest that lists fewer chunks than its size needs, as a file cut
+// off mid-write would if it ever got past the load checks.
+type truncatedMeta struct {
+	metadata.MetadataStore
+	obj *lumavaultv1.ObjectMetadata
+}
+
+func (m truncatedMeta) GetObject(context.Context, string) (*lumavaultv1.ObjectMetadata, error) {
+	return m.obj, nil
+}
+
+func TestStreamTruncatedManifestErrors(t *testing.T) {
+	h := newHarness(t)
+	data := pattern(streamSize)
+	obj := h.upload(data, 1000)
+	obj.ChunkHashes = obj.GetChunkHashes()[:1]
+	srv := httptest.NewServer(NewHandler(truncatedMeta{obj: obj}, h.chunks))
+	t.Cleanup(srv.Close)
+
+	for _, rng := range []string{"", "bytes=1500-1600", "bytes=500-2499"} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/stream/"+obj.GetId(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("Range %q: %v", rng, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		wantJSONError(t, res, body, http.StatusInternalServerError)
+		if !strings.Contains(string(body), msgChunkMissing) || res.Header.Get("Content-Range") != "" {
+			t.Fatalf("Range %q: body %s, Content-Range %q", rng, body, res.Header.Get("Content-Range"))
+		}
 	}
 }

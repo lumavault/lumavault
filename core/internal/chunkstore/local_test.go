@@ -789,3 +789,24 @@ func TestGarbageCollectMinimumGraceKeepsStalledUpload(t *testing.T) {
 		t.Fatalf("chunk not published: %v", err)
 	}
 }
+
+// Staging files left by an upload cut off mid-write are gone once the store reopens.
+func TestNewLocalChunkStoreRemovesLeftoverTempFiles(t *testing.T) {
+	root := t.TempDir()
+	tmpDir := filepath.Join(root, tmpSubdir)
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(tmpDir, "chunk-123.tmp")
+	if err := os.WriteFile(leftover, []byte("half a chunk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewLocalChunkStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("leftover temp file survived startup: %v", err)
+	}
+	assertNoTempFiles(t, store)
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -82,12 +83,17 @@ func (g *gateway) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	plan := planChunkReads(obj, br)
+	plan, err := planChunkReads(obj, br)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "gateway: damaged object manifest", "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, msgChunkMissing)
+		return
+	}
 	// Open the first chunk before sending the status so a missing chunk still gets a clean error.
 	first, err := g.openChunkRead(r, plan[0])
 	if err != nil {
 		if errors.Is(err, chunkstore.ErrChunkNotFound) {
-			writeError(w, http.StatusInternalServerError, "object chunk missing from storage")
+			writeError(w, http.StatusInternalServerError, msgChunkMissing)
 			return
 		}
 		writeInternalError(w, r, err)
@@ -125,12 +131,19 @@ type chunkRead struct {
 }
 
 // planChunkReads maps an inclusive object byte range to per-chunk reads using
-// offset / chunk_size_bytes, with no disk access.
-func planChunkReads(obj *lumavaultv1.ObjectMetadata, br byteRange) []chunkRead {
+// offset / chunk_size_bytes, with no disk access. It fails when the manifest lists too few
+// chunks for its size, which load checks should already have caught.
+func planChunkReads(obj *lumavaultv1.ObjectMetadata, br byteRange) ([]chunkRead, error) {
 	chunkSize := int64(obj.GetChunkSizeBytes())
 	size := int64(obj.GetSizeBytes())
 	hashes := obj.GetChunkHashes()
+	if chunkSize <= 0 {
+		return nil, fmt.Errorf("object %s has chunk_size_bytes 0", obj.GetId())
+	}
 	startIdx, endIdx := br.start/chunkSize, br.end/chunkSize
+	if endIdx >= int64(len(hashes)) {
+		return nil, fmt.Errorf("object %s lists %d chunks but byte %d needs chunk %d", obj.GetId(), len(hashes), br.end, endIdx)
+	}
 
 	reads := make([]chunkRead, 0, endIdx-startIdx+1)
 	for idx := startIdx; idx <= endIdx; idx++ {
@@ -140,7 +153,7 @@ func planChunkReads(obj *lumavaultv1.ObjectMetadata, br byteRange) []chunkRead {
 		to := min(br.end, chunkStart+chunkLen-1) - chunkStart
 		reads = append(reads, chunkRead{hash: hashes[idx], offset: from, length: to - from + 1, chunkLen: chunkLen})
 	}
-	return reads
+	return reads, nil
 }
 
 // openChunkRead opens a whole chunk when the read covers it, otherwise a sub-range.
