@@ -3,10 +3,18 @@ import type { Organization } from '#/data/auth/organization/types.js'
 import { keysetAfter, keysetOrder, type PageCursor } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { member, organization } from '#/db/schemas/auth.js'
-import { iamHouseholds } from '#/db/schemas/iam.js'
-import { eq, inArray, sum } from 'drizzle-orm'
+import {
+  iamHouseholds,
+  iamObjectClaims,
+  iamUploadReservations,
+} from '#/db/schemas/iam.js'
+import { eq, isNull, ne, or, sql, sum } from 'drizzle-orm'
 
-import type { Household, HouseholdMembership } from './types.js'
+import type {
+  Household,
+  HouseholdMembership,
+  HouseholdUsageDrift,
+} from './types.js'
 
 /** A user's one household, read from membership rather than the session, so it is always current. */
 export async function getHouseholdByUserId(
@@ -104,4 +112,61 @@ export async function getAllHouseholds(
     .from(iamHouseholds)
     .innerJoin(organization, eq(organization.id, iamHouseholds.householdId))
     .orderBy(...keysetOrder(organization.createdAt, organization.id))
+}
+
+/**
+ * Households whose used bytes differ from the sum of their active claims, or whose reserved
+ * bytes differ from the sum of their pending reservations. One statement reads one snapshot,
+ * and every counter change commits with its claim or reservation, so an upload in flight
+ * never shows as drift.
+ */
+export async function getHouseholdUsageDrift(
+  db: DbOrTx,
+): Promise<HouseholdUsageDrift[]> {
+  const claims = db
+    .select({
+      householdId: iamObjectClaims.householdId,
+      bytes: sum(iamObjectClaims.bytes).as('claimed_bytes'),
+    })
+    .from(iamObjectClaims)
+    .where(isNull(iamObjectClaims.releasedAt))
+    .groupBy(iamObjectClaims.householdId)
+    .as('claims')
+  const reservations = db
+    .select({
+      householdId: iamUploadReservations.householdId,
+      bytes: sum(iamUploadReservations.bytes).as('pending_bytes'),
+    })
+    .from(iamUploadReservations)
+    .where(eq(iamUploadReservations.status, 'pending'))
+    .groupBy(iamUploadReservations.householdId)
+    .as('reservations')
+  const claimedBytes = sql<string>`coalesce(${claims.bytes}, 0)`
+  const pendingBytes = sql<string>`coalesce(${reservations.bytes}, 0)`
+  const rows = await db
+    .select({
+      householdId: iamHouseholds.householdId,
+      usedBytes: iamHouseholds.usedBytes,
+      claimedBytes,
+      reservedBytes: iamHouseholds.reservedBytes,
+      pendingBytes,
+    })
+    .from(iamHouseholds)
+    .leftJoin(claims, eq(claims.householdId, iamHouseholds.householdId))
+    .leftJoin(
+      reservations,
+      eq(reservations.householdId, iamHouseholds.householdId),
+    )
+    .where(
+      or(
+        ne(iamHouseholds.usedBytes, claimedBytes),
+        ne(iamHouseholds.reservedBytes, pendingBytes),
+      ),
+    )
+    .orderBy(iamHouseholds.householdId)
+  return rows.map((r) => ({
+    ...r,
+    claimedBytes: BigInt(r.claimedBytes),
+    pendingBytes: BigInt(r.pendingBytes),
+  }))
 }
