@@ -35,7 +35,8 @@ private final class ProgressLog: @unchecked Sendable {
         let file = try tempFile(named: "movie.mp4", bytes: bytes)
         let log = ProgressLog()
 
-        let result = try await client.upload(fileURL: file, namespace: .cinema, progress: { log.append($0) })
+        let prepared = try await client.prepareUpload(fileURL: file, progress: { log.append($0) })
+        let result = try await client.upload(prepared, namespace: .cinema, progress: { log.append($0) })
         #expect(result.object.filename == "movie.mp4")
         #expect(result.object.mimeType == "video/mp4")
         #expect(result.object.chunkHashes.count == 3)
@@ -50,10 +51,11 @@ private final class ProgressLog: @unchecked Sendable {
 
     @Test func reuploadSendsNoChunksAndCreatesNewObject() async throws {
         let file = try tempFile(named: "a.jpg", bytes: ChunkVectors.patternBytes(count: 5 * mib))
-        let first = try await client.upload(fileURL: file, namespace: .photos)
+        let prepared = try await client.prepareUpload(fileURL: file)
+        let first = try await client.upload(prepared, namespace: .photos)
 
         let log = ProgressLog()
-        let second = try await client.upload(fileURL: file, namespace: .photos, progress: { log.append($0) })
+        let second = try await client.upload(prepared, namespace: .photos, progress: { log.append($0) })
         let uploading = log.all.filter { $0.phase == .uploading }
 
         // Every chunk PUT reports one event, so a single event already at 100 percent means none were sent.
@@ -66,7 +68,7 @@ private final class ProgressLog: @unchecked Sendable {
         var ids: [String] = []
         for n in 1...3 {
             let file = try tempFile(named: "save\(n).sav", bytes: ChunkVectors.patternBytes(count: 100 + n))
-            ids.append(try await client.upload(fileURL: file, namespace: .games).object.id)
+            ids.append(try await client.upload(try await client.prepareUpload(fileURL: file), namespace: .games).object.id)
         }
 
         let updated = try await client.update(objectID: ids[0], filename: "renamed.sav")

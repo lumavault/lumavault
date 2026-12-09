@@ -20,7 +20,7 @@ async function uploadObject(bytes: Uint8Array, mimeType = 'image/jpeg') {
     maxSizeBytes: BigInt(bytes.length),
   })
   const client = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  return client.upload(bytes, {
+  return client.upload(await client.prepareUpload(bytes), {
     namespace: Namespace.PHOTOS,
     filename: 'a.jpg',
     mimeType,

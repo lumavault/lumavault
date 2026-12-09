@@ -276,7 +276,7 @@ async function store(task: DownloadTask, bytes = mp4Bytes()): Promise<string> {
     sizeBytes: BigInt(bytes.byteLength),
   })
   const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  const uploaded = await sdk.upload(bytes, {
+  const uploaded = await sdk.upload(await sdk.prepareUpload(bytes), {
     namespace: Namespace.CINEMA,
     filename: 'download.mp4',
     mimeType: 'video/mp4',

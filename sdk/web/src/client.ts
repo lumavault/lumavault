@@ -26,13 +26,15 @@ import type {
   ListOptions,
   ListPage,
   LumaVaultClientOptions,
+  PreparedUpload,
+  PrepareUploadOptions,
   RunGarbageCollectionOptions,
   UpdateFields,
   UploadInput,
   UploadOptions,
   UploadResult,
 } from './types.js'
-import { upload } from './upload.js'
+import { prepareUpload, upload } from './upload.js'
 import { chunkUrl, streamUrl, type StreamUrlOptions } from './urls.js'
 
 // Maps update() keys to the proto field paths the gateway's FieldMask expects.
@@ -60,15 +62,26 @@ export class LumaVaultClient {
     )
   }
 
-  /** Chunks, hashes, sends only missing chunks, and commits. Empty inputs are rejected. */
-  async upload(
+  /**
+   * Chunks and hashes input locally, with no network calls, so the app's API can mint an upload
+   * ticket bound to its manifest hash. Empty inputs are rejected.
+   */
+  prepareUpload(
     input: UploadInput,
+    options?: PrepareUploadOptions,
+  ): Promise<PreparedUpload> {
+    return prepareUpload(input, options)
+  }
+
+  /** Sends only the chunks the gateway is missing, then commits exactly the prepared manifest. */
+  async upload(
+    prepared: PreparedUpload,
     options: UploadOptions,
   ): Promise<UploadResult> {
     const object = await upload(
       this.#rpc,
       this.#baseUrl,
-      input,
+      prepared,
       options,
       this.#headers(options.ticket),
     )

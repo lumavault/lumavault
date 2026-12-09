@@ -31,6 +31,7 @@ vi.mock('@lumavault/sdk', async (importOriginal) => {
   return {
     ...actual,
     LumaVaultClient: class {
+      prepareUpload = async (input: Blob | Uint8Array) => ({ input })
       upload = uploadMock
     },
   }
@@ -122,7 +123,7 @@ async function openSubtitlesDialog(filename: string) {
 beforeEach(() => {
   uploadMock.mockReset()
   uploadMock.mockImplementation(
-    async (_bytes: Uint8Array, _opts: UploadOptions) => ({
+    async (_prepared: { input: Uint8Array }, _opts: UploadOptions) => ({
       id: 'obj-sub-1',
     }),
   )
@@ -157,7 +158,7 @@ describe('SubtitlesDialog', () => {
       sizeBytes: BigInt(new TextEncoder().encode(vttBody).byteLength),
     })
     expect(uploadMock).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
+      { input: expect.any(Uint8Array) },
       expect.objectContaining({
         namespace: Namespace.CINEMA,
         ticket: 'ticket-1',
@@ -199,11 +200,11 @@ describe('SubtitlesDialog', () => {
     expect(calls.prepare[0]?.sizeBytes).toBe(BigInt(expectedBytes.byteLength))
     expect(expectedBytes.byteLength).toBeGreaterThan(file.size)
 
-    const [uploadedBytes, uploadOpts] = uploadMock.mock.calls[0] as [
-      Uint8Array,
+    const [uploaded, uploadOpts] = uploadMock.mock.calls[0] as [
+      { input: Uint8Array },
       UploadOptions,
     ]
-    expect(new TextDecoder().decode(uploadedBytes)).toBe(expectedVtt)
+    expect(new TextDecoder().decode(uploaded.input)).toBe(expectedVtt)
     expect(uploadOpts).toMatchObject({
       filename: 'Dune.2021.es.vtt',
       mimeType: 'text/vtt',

@@ -42,7 +42,7 @@ export interface UploadQueueState {
 export interface UploadDeps {
   iam: Client<typeof IamService>
   cinema: Client<typeof CinemaService>
-  storage: Pick<LumaVaultClient, 'upload'>
+  storage: Pick<LumaVaultClient, 'prepareUpload' | 'upload'>
   onAdded: () => void
 }
 
@@ -151,7 +151,13 @@ class UploadQueue {
     this.#controller = controller
     const { signal } = controller
     let reservationId = ''
+    const onProgress = (progress: UploadProgress) =>
+      this.#progress(id, progress)
     try {
+      const upload = await deps.storage.prepareUpload(file, {
+        signal,
+        onProgress,
+      })
       const prepared = await deps.iam.prepareUpload(
         {
           app: App.CINEMA,
@@ -161,11 +167,11 @@ class UploadQueue {
         { signal },
       )
       reservationId = prepared.reservationId
-      const object = await deps.storage.upload(file, {
+      const object = await deps.storage.upload(upload, {
         namespace: Namespace.CINEMA,
         ticket: prepared.uploadTicket,
         signal,
-        onProgress: (progress) => this.#progress(id, progress),
+        onProgress,
       })
       this.#patchCurrent(id, { phase: 'finishing' })
       // No signal here: once finishing starts the server owns the outcome, so the stop button is disabled.

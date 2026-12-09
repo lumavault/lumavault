@@ -154,15 +154,13 @@ async function uploadToGateway(bytes: Uint8Array, filename: string) {
     sizeBytes: BigInt(bytes.byteLength),
     sharedLibrary: true,
   })
-  const uploaded = await new LumaVaultClient({ baseUrl: gw.baseUrl }).upload(
-    bytes,
-    {
-      namespace: Namespace.CINEMA,
-      filename,
-      mimeType: 'video/mp4',
-      ticket: uploadTicket,
-    },
-  )
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const uploaded = await sdk.upload(await sdk.prepareUpload(bytes), {
+    namespace: Namespace.CINEMA,
+    filename,
+    mimeType: 'video/mp4',
+    ticket: uploadTicket,
+  })
   await database.db.insert(iamObjectClaims).values({
     objectId: uploaded.id,
     app: 'cinema',

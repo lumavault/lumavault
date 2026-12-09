@@ -32,6 +32,7 @@ vi.mock('@lumavault/sdk', async (importOriginal) => {
   return {
     ...actual,
     LumaVaultClient: class {
+      prepareUpload = async (input: Blob | Uint8Array) => ({ input })
       upload = uploadMock
     },
   }
@@ -383,7 +384,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
   it('uploads with a shared library ticket, shows progress, and adds the file', async () => {
     let finishUpload: (value: { id: string }) => void = () => undefined
     uploadMock.mockImplementation(
-      (_file: File, options: UploadOptions) =>
+      (_prepared: { input: File }, options: UploadOptions) =>
         new Promise((resolve) => {
           options.onProgress?.({
             phase: 'uploading',
@@ -446,7 +447,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
 
   it('queues files one at a time and lets the current upload be stopped after confirming', async () => {
     uploadMock.mockImplementation(
-      (_file: File, options: UploadOptions) =>
+      (_prepared: { input: File }, options: UploadOptions) =>
         new Promise((_resolve, reject) => {
           options.signal?.addEventListener('abort', () =>
             reject(new DOMException('aborted', 'AbortError')),

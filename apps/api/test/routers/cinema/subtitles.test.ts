@@ -721,7 +721,7 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
       sizeBytes: BigInt(videoData.byteLength),
       sharedLibrary: true,
     })
-    const videoObj = await sdk.upload(videoData, {
+    const videoObj = await sdk.upload(await sdk.prepareUpload(videoData), {
       namespace: Namespace.CINEMA,
       ticket: videoPrep.uploadTicket,
       filename: 'Arrival.mp4',
@@ -747,7 +747,7 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
       sizeBytes: BigInt(vttData.byteLength),
       sharedLibrary: true,
     })
-    const subObj = await sdk.upload(vttData, {
+    const subObj = await sdk.upload(await sdk.prepareUpload(vttData), {
       namespace: Namespace.CINEMA,
       ticket: subPrep.uploadTicket,
       filename: 'Arrival.en.vtt',

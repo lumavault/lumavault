@@ -1,3 +1,4 @@
+import type { ChunkPlan } from './chunking/plan.js'
 import type { UploadInput } from './chunking/source.js'
 import type {
   Namespace,
@@ -17,12 +18,27 @@ export interface LumaVaultClientOptions {
 }
 
 export interface UploadProgress {
-  /** Hashing runs over the whole file first, then missing chunks are uploaded. */
+  /** prepareUpload reports hashing; upload reports uploading. */
   phase: 'hashing' | 'uploading'
   loaded: number
   total: number
   /** loaded / total as a number from 0 to 100. */
   percentage: number
+}
+
+export interface PrepareUploadOptions {
+  onProgress?: (progress: UploadProgress) => void
+  signal?: AbortSignal
+}
+
+/**
+ * A file's chunk plan and manifest hash, computed with no network calls. Ask the app's API for
+ * an upload ticket bound to manifestHash, then pass this to upload unchanged.
+ */
+export interface PreparedUpload extends Readonly<ChunkPlan> {
+  readonly input: UploadInput
+  /** Lowercase hex SHA-256 of the manifest that upload will commit. */
+  readonly manifestHash: string
 }
 
 export interface UploadOptions {

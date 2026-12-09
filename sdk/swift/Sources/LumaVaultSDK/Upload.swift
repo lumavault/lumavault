@@ -2,12 +2,28 @@ import Connect
 import Foundation
 import UniformTypeIdentifiers
 
-/// Uploads a file in one call: plan locally, ask which chunks are missing, upload only those,
-/// then commit. CommitObject is never retried here; a lost response would create a duplicate.
-func uploadFile(
+/// Chunks and hashes the file with no network calls. The SDK commits no thumbnail, so the
+/// manifest hash covers an empty one.
+func prepareFileUpload(
+    fileURL: URL,
+    progress: (@Sendable (UploadProgress) -> Void)?
+) throws -> PreparedUpload {
+    let plan = try planChunks(fileURL: fileURL) { loaded, total in
+        progress?(UploadProgress(phase: .hashing, loaded: loaded, total: total))
+    }
+    let hash = manifestHash(
+        sizeBytes: plan.sizeBytes, chunkSizeBytes: plan.chunkSizeBytes,
+        thumbnailChunkHash: "", chunkHashes: plan.chunkHashes
+    )
+    return PreparedUpload(fileURL: fileURL, manifestHash: hash, plan: plan)
+}
+
+/// Asks which chunks are missing, uploads only those, then commits exactly the prepared
+/// manifest. CommitObject is never retried here; a lost response would create a duplicate.
+func uploadPrepared(
     rpc: Lumavault_V1_StorageServiceClient,
     dataPlane: DataPlane,
-    fileURL: URL,
+    prepared: PreparedUpload,
     namespace: Namespace,
     filename: String?,
     mimeType: String?,
@@ -16,10 +32,8 @@ func uploadFile(
     progress: (@Sendable (UploadProgress) -> Void)?
 ) async throws -> ObjectMetadata {
     let headers = TicketAuth.rpcHeaders(ticket: ticket)
-    let plan = try planChunks(fileURL: fileURL) { loaded, total in
-        progress?(UploadProgress(phase: .hashing, loaded: loaded, total: total))
-    }
-    try Task.checkCancellation()
+    let plan = prepared.plan
+    let fileURL = prepared.fileURL
 
     var hasRequest = Lumavault_V1_HasChunksRequest()
     hasRequest.chunkHashes = plan.chunkHashes

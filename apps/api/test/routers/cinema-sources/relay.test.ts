@@ -223,15 +223,13 @@ async function finish(task: DownloadTask): Promise<string> {
     leaseToken: task.leaseToken,
     sizeBytes: 64n,
   })
-  const uploaded = await new LumaVaultClient({ baseUrl: gw.baseUrl }).upload(
-    mp4Bytes(),
-    {
-      namespace: Namespace.CINEMA,
-      filename: 'download.mp4',
-      mimeType: 'video/mp4',
-      ticket: uploadTicket,
-    },
-  )
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const uploaded = await sdk.upload(await sdk.prepareUpload(mp4Bytes()), {
+    namespace: Namespace.CINEMA,
+    filename: 'download.mp4',
+    mimeType: 'video/mp4',
+    ticket: uploadTicket,
+  })
   const { mediaFileId } = await client.finishDownloadJob({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
@@ -259,15 +257,13 @@ async function attachSubtitle(mediaFileId: string): Promise<void> {
     sizeBytes: BigInt(vtt.byteLength),
     sharedLibrary: true,
   })
-  const uploaded = await new LumaVaultClient({ baseUrl: gw.baseUrl }).upload(
-    vtt,
-    {
-      namespace: Namespace.CINEMA,
-      filename: 'download.ja.vtt',
-      mimeType: 'text/vtt',
-      ticket: prepared.uploadTicket,
-    },
-  )
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const uploaded = await sdk.upload(await sdk.prepareUpload(vtt), {
+    namespace: Namespace.CINEMA,
+    filename: 'download.ja.vtt',
+    mimeType: 'text/vtt',
+    ticket: prepared.uploadTicket,
+  })
   await cinemaClient(admin.headers).addSubtitleTrack({
     mediaFileId,
     reservationId: prepared.reservationId,
