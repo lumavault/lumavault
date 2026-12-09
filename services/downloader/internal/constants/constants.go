@@ -305,3 +305,11 @@ const (
 	RetryBackoffMin = 30 * time.Second
 	RetryBackoffMax = 10 * time.Minute
 )
+
+// FinishRetryDelays are the waits between FinishDownloadJob tries when it fails in a way that may
+// pass within seconds, so a lost reply or a TMDB or Postgres blip does not fail a finished download.
+var FinishRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+// FinishShutdownBudget is how long finishing keeps trying after shutdown starts before the job
+// is released, so a short blip still saves the download without stalling the stop.
+const FinishShutdownBudget = 10 * time.Second

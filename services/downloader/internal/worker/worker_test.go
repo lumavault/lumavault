@@ -428,6 +428,8 @@ type options struct {
 	relay        Relay
 	gateway      *fakegateway.Gateway
 	retryBackoff time.Duration
+	// finishRetryDelays defaults to none, so a refused finish fails the attempt at once.
+	finishRetryDelays []time.Duration
 }
 
 // fakeTunnel is up until set down.
@@ -475,11 +477,15 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(
 		connecthttp.NewTransport(gw.Server.Client(), gw.Server.URL)))
 	dir := opt.dir
+	if opt.finishRetryDelays == nil {
+		opt.finishRetryDelays = []time.Duration{}
+	}
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.subtitles, opt.tunnel, Config{
 		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
 		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
-		Relay: opt.relay,
+		FinishRetryDelays: opt.finishRetryDelays,
+		Relay:             opt.relay,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -984,6 +990,24 @@ func TestFinishErrorPauseEnds(t *testing.T) {
 
 	if _, ok := api.finished["job-2"]; !ok {
 		t.Error("job-2 was not claimed after the pause")
+	}
+}
+
+func TestFinishRetriesPassingFailure(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "good"))
+	api.refuseFinish = 2
+	h := start(t, api, localFetcher{path}, 1, options{finishRetryDelays: []time.Duration{0, 0}})
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	if _, ok := api.finished["job-1"]; !ok {
+		t.Error("job-1 did not finish after the refusals passed")
+	}
+	if got := api.failKinds["job-1"]; len(got) != 0 {
+		t.Errorf("kinds = %v, want no failure", got)
 	}
 }
 
