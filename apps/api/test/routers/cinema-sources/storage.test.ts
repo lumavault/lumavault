@@ -49,6 +49,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { ROOMY_DISK } from '#test/support/gateway.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -110,8 +111,8 @@ class FakeGateway implements StorageGateway {
   async runGarbageCollection() {
     return 0
   }
-  async getDiskUsage(): Promise<never> {
-    throw new Error('not used')
+  async getDiskUsage() {
+    return ROOMY_DISK
   }
 }
 
@@ -485,9 +486,9 @@ describe('evictions', () => {
       },
     ])
 
-    const { evictions } = await sourcesClient(
-      superAdmin.headers,
-    ).listEvictions({})
+    const { evictions } = await sourcesClient(superAdmin.headers).listEvictions(
+      {},
+    )
     expect(evictions[0]).toMatchObject({
       displayTitle: 'Scored',
       keepScore: 0.25,

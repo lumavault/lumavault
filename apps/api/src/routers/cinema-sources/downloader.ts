@@ -21,6 +21,7 @@ import {
   getDownloadJobById,
   getLeasedDownloadJobForUpdate,
 } from '#/data/cinema/download-job/get-download-job-by-id.js'
+import { getDownloadJobEstimateBytes } from '#/data/cinema/download-job/get-download-job-in-flight-bytes.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
@@ -71,6 +72,7 @@ import {
 } from '#/services/cinema-library/index.js'
 import {
   APP_NAMESPACE,
+  checkDownloadUploadFits,
   claimServerObject,
   deleteUnclaimedObject,
 } from '#/services/quotas/index.js'
@@ -654,6 +656,10 @@ export const module: ApiModule = {
         if (!row) {
           throw staleLeaseError()
         }
+        await checkDownloadUploadFits(ctx, {
+          sizeBytes,
+          estimateBytes: getDownloadJobEstimateBytes(row),
+        })
         const { ticket } = signUploadTicket(ctx.config.ticketSecret, {
           namespace: APP_NAMESPACE.cinema,
           maxSizeBytes: sizeBytes,

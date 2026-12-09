@@ -15,3 +15,6 @@ export const RESERVATION_TTL_MS = 24 * 60 * 60 * 1000
 
 // The sweeper expires at most this many reservations per transaction.
 export const SWEEP_BATCH_SIZE = 500
+
+// Upload checks reuse a Gateway disk report for this long.
+export const DISK_REPORT_CACHE_MS = 5_000

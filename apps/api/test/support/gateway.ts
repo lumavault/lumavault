@@ -5,11 +5,30 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import type { DiskUsage, StorageGateway } from '#/lib/storage-gateway.js'
 
 import { TEST_ENV } from './context.js'
 
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const READY_TIMEOUT_MS = 30_000
+
+/** A disk so large no upload in a test runs out of it. */
+export const ROOMY_DISK: DiskUsage = {
+  totalBytes: 10n ** 18n,
+  freeBytes: 10n ** 18n,
+  lumavaultBytes: 0n,
+  reserveBytes: 0n,
+  measuredAt: new Date(0),
+}
+
+/** A Gateway that only reports a roomy disk, for tests that reserve uploads but store nothing. */
+export function createRoomyDiskGateway(): StorageGateway {
+  return {
+    async getDiskUsage() {
+      return ROOMY_DISK
+    },
+  } as unknown as StorageGateway
+}
 
 export interface TestGateway {
   baseUrl: string

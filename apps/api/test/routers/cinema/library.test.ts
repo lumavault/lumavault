@@ -58,7 +58,11 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
+import {
+  ROOMY_DISK,
+  startTestGateway,
+  type TestGateway,
+} from '#test/support/gateway.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -146,8 +150,8 @@ class FakeGateway implements StorageGateway {
   async runGarbageCollection(): Promise<number> {
     return 0
   }
-  async getDiskUsage(): Promise<never> {
-    throw new Error('not used')
+  async getDiskUsage() {
+    return ROOMY_DISK
   }
 }
 

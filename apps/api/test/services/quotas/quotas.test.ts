@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { verifyTicket } from '#/auth/tickets.js'
+import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
 import { organization, user } from '#/db/schemas/auth.js'
 import {
   iamHouseholds,
+  iamInstanceSettings,
   iamObjectClaims,
   iamUploadReservations,
 } from '#/db/schemas/iam.js'
 import type {
+  DiskUsage,
   StorageGateway,
   StoredObject,
   UploadObjectInput,
@@ -18,6 +21,7 @@ import {
   cancelReservation,
   expireReservations,
   finishUpload,
+  getInstanceStorage,
   releaseObject,
   reserveUpload,
   signObjectReadTicket,
@@ -28,6 +32,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { ROOMY_DISK } from '#test/support/gateway.js'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -35,6 +40,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 class FakeGateway implements StorageGateway {
   objects = new Map<string, StoredObject>()
   deleted: string[] = []
+  /** Null when the Gateway cannot be reached. */
+  disk: DiskUsage | null = ROOMY_DISK
 
   commit(app: 'photos' | 'cinema' | 'arcade', sizeBytes: bigint): string {
     const id = randomUUID()
@@ -84,8 +91,11 @@ class FakeGateway implements StorageGateway {
   async runGarbageCollection() {
     return 0
   }
-  async getDiskUsage(): Promise<never> {
-    throw new Error('not used')
+  async getDiskUsage(): Promise<DiskUsage> {
+    if (!this.disk) {
+      throw new ConnectError('connection refused', Code.Unavailable)
+    }
+    return this.disk
   }
 }
 
@@ -138,19 +148,72 @@ beforeAll(async () => {
     .values({ id: userId, name: 'Ada', email: 'ada@example.com' })
 })
 
-beforeEach(async () => {
-  householdId = randomUUID()
+async function createHousehold(): Promise<string> {
+  const id = randomUUID()
   await database.db.insert(organization).values({
-    id: householdId,
+    id,
     name: 'Home',
-    slug: householdId,
+    slug: id,
     createdAt: new Date(),
   })
   await database.db.insert(iamHouseholds).values({
-    householdId,
+    householdId: id,
     storageCapBytes: 1000n,
     enabledApps: ['photos', 'cinema'],
   })
+  return id
+}
+
+/**
+ * Swaps in a Gateway with this disk report, sharing the committed objects. A new Gateway
+ * also skips the disk report cache, which is kept per Gateway.
+ */
+function useDisk(disk: DiskUsage | null) {
+  const next = new FakeGateway()
+  next.objects = gateway.objects
+  next.disk = disk
+  gateway = next
+  ctx = { ...ctx, gateway }
+}
+
+/** Sets the instance limit to the current pool usage plus roomBytes, or clears it. */
+async function setInstanceRoom(roomBytes: bigint | null) {
+  const limit =
+    roomBytes === null
+      ? null
+      : (await getInstanceStorage(ctx)).poolUsedBytes + roomBytes
+  await createInstanceSettingsIfMissing(database.db)
+  await database.db
+    .update(iamInstanceSettings)
+    .set({ storageLimitBytes: limit })
+}
+
+/** Bytes promised to uploads that are not on disk yet. */
+async function inFlightBytes(): Promise<bigint> {
+  const storage = await getInstanceStorage(ctx)
+  let total = 0n
+  for (const h of storage.households) {
+    total += h.reservedBytes
+  }
+  for (const l of storage.sharedLibraries) {
+    total += l.handUploadsInFlightBytes + l.downloadsInFlightBytes
+  }
+  return total
+}
+
+async function messageOf(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise
+    return 'ok'
+  } catch (err) {
+    return ConnectError.from(err).rawMessage
+  }
+}
+
+beforeEach(async () => {
+  householdId = await createHousehold()
+  useDisk(ROOMY_DISK)
+  await setInstanceRoom(null)
 })
 
 afterAll(async () => {
@@ -206,6 +269,98 @@ describe('reserve', () => {
         }),
       ),
     ).toBe(Code.InvalidArgument)
+  })
+})
+
+describe('instance limit and disk', () => {
+  it('refuses an upload by its cap, the instance limit, and the disk, and accepts one that fits all three', async () => {
+    await setInstanceRoom(300n)
+    useDisk({
+      ...ROOMY_DISK,
+      freeBytes: 50n + (await inFlightBytes()) + 200n,
+      reserveBytes: 50n,
+    })
+    expect(await messageOf(reserve(1001n))).toBe('household storage is full')
+    expect(await messageOf(reserve(301n))).toBe('instance storage is full')
+    expect(await messageOf(reserve(201n))).toBe('not enough free disk space')
+    expect(await codeOf(reserve(201n))).toBe(Code.ResourceExhausted)
+    expect(await codeOf(reserve(200n))).toBe('ok')
+    expect(await usage()).toEqual({ used: 0n, reserved: 200n })
+  })
+
+  it('checks shared uploads against the instance limit too', async () => {
+    await setInstanceRoom(100n)
+    const shared = (sizeBytes: bigint) =>
+      reserveUpload(ctx, {
+        userId,
+        app: 'arcade',
+        sizeBytes,
+        billing: { kind: 'shared' },
+      })
+    expect(await messageOf(shared(101n))).toBe('instance storage is full')
+    expect(await codeOf(shared(100n))).toBe('ok')
+  })
+
+  it('refuses with Unavailable when the Gateway cannot report its disk', async () => {
+    useDisk(null)
+    expect(await codeOf(reserve(1n))).toBe(Code.Unavailable)
+    expect(await usage()).toEqual({ used: 0n, reserved: 0n })
+  })
+
+  it('lets only the parallel reservation that fits succeed across households', async () => {
+    const other = await createHousehold()
+    await setInstanceRoom(150n)
+    const results = await Promise.all(
+      [householdId, other].map((id) =>
+        codeOf(
+          reserveUpload(ctx, {
+            userId,
+            app: 'photos',
+            sizeBytes: 100n,
+            billing: { kind: 'household', householdId: id },
+          }),
+        ),
+      ),
+    )
+    expect(results.filter((r) => r === 'ok')).toHaveLength(1)
+    expect(results.filter((r) => r === Code.ResourceExhausted)).toHaveLength(1)
+  })
+
+  it('removes a late shared upload when the pool filled up meanwhile', async () => {
+    const r = await reserveUpload(ctx, {
+      userId,
+      app: 'cinema',
+      sizeBytes: 100n,
+      billing: { kind: 'shared' },
+    })
+    await expireReservations(ctx, new Date(r.expiresAt.getTime() + 1))
+    await setInstanceRoom(99n)
+    const objectId = gateway.commit('cinema', 100n)
+    expect(
+      await messageOf(
+        finishUpload(ctx, { userId, reservationId: r.reservationId, objectId }),
+      ),
+    ).toBe('instance storage is full; the upload was removed')
+    expect(gateway.objects.has(objectId)).toBe(false)
+  })
+
+  it('charges a late shared upload that still fits', async () => {
+    const r = await reserveUpload(ctx, {
+      userId,
+      app: 'cinema',
+      sizeBytes: 100n,
+      billing: { kind: 'shared' },
+    })
+    await expireReservations(ctx, new Date(r.expiresAt.getTime() + 1))
+    await setInstanceRoom(100n)
+    const objectId = gateway.commit('cinema', 100n)
+    expect(
+      await finishUpload(ctx, {
+        userId,
+        reservationId: r.reservationId,
+        objectId,
+      }),
+    ).toEqual({ objectId, householdId: null, bytes: 100n })
   })
 })
 

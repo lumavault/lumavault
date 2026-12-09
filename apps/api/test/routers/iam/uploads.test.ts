@@ -18,6 +18,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { createRoomyDiskGateway } from '#test/support/gateway.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -52,7 +53,7 @@ async function reserved(): Promise<bigint> {
 beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
-  ctx = createTestContext(database)
+  ctx = createTestContext(database, { gateway: createRoomyDiskGateway() })
   app = createApp(ctx, await loadModules())
 
   admin = await signUp(ctx, 'admin@example.com')
