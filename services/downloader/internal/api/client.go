@@ -1,5 +1,5 @@
 // Package api builds the clients for the RPCs the downloader calls on apps/api. Every call is
-// signed with a Super-Admin's API key.
+// signed with a downloader API key, which the API accepts only on these RPCs.
 package api
 
 import (

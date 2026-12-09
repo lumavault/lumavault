@@ -19,7 +19,7 @@ import (
 type config struct {
 	apiURL     string
 	gatewayURL string
-	// apiKey is an API key owned by a Super-Admin.
+	// apiKey is a downloader API key, which reaches only the RPCs the downloader calls.
 	apiKey      string
 	dir         string
 	jobs        int
@@ -97,7 +97,7 @@ func parseConfig(args []string) (config, error) {
 
 	switch {
 	case cfg.apiKey == "":
-		return cfg, fmt.Errorf("%s is required: create an API key in the Portal's Super-Admin area", envAPIKey)
+		return cfg, fmt.Errorf("%s is required: create a Downloader API key in the Portal's Super-Admin area", envAPIKey)
 	case len(cfg.relaySecret) < constants.RelayMinSecretBytes:
 		return cfg, fmt.Errorf("%s is required, at least %d bytes, and must match the API's", envRelaySecret, constants.RelayMinSecretBytes)
 	case !isHTTPURL(cfg.apiURL):

@@ -49,7 +49,7 @@ docker compose -f docker-compose.downloader.yml exec vpn wget -qO- http://127.0.
 
 5. Give the downloader a real API key. Until then it logs failed claims and downloads nothing.
    1. Open the Portal. On a fresh database, finish first-run setup to create the Super-Admin.
-   2. As the Super-Admin, create an API key at `/admin/api-keys`.
+   2. As the Super-Admin, create an API key of the Downloader kind at `/admin/api-keys`. It can reach only what the downloader needs.
    3. Put it in `.env` as `LUMAVAULT_DOWNLOADER_API_KEY`, then stop `make dev` with Ctrl-C and start it again.
 
 Never commit `.env`.
