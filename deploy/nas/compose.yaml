@@ -93,12 +93,10 @@ services:
       # and the site is public from its first start, so this limits that to the owner.
       LUMAVAULT_ADMIN_EMAIL: ${LUMAVAULT_ADMIN_EMAIL:?set LUMAVAULT_ADMIN_EMAIL in .env to your email}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
-      # Caddy passes Cloudflare's visitor address in X-Forwarded-For.
-      LUMAVAULT_TRUST_PROXY: 'true'
-      # Read once LUM-335 lands: listen on the stack network, and trust forwarded addresses only
-      # from the web container.
-      LUMAVAULT_LISTEN_HOST: 0.0.0.0
-      LUMAVAULT_TRUSTED_PROXY: 172.31.250.10
+      # Listens on the stack network, which publishes no ports, so only stack containers reach it.
+      HOST: 0.0.0.0
+      # Caddy passes Cloudflare's visitor address in X-Forwarded-For; trust it from web alone.
+      LUMAVAULT_TRUSTED_PROXIES: 172.31.250.10
     depends_on:
       # Only speeds up the first start; after a reboot the API's own Postgres retry takes over.
       postgres:
@@ -154,9 +152,10 @@ services:
     # cloudflared drains connections for up to 30 seconds on shutdown.
     stop_grace_period: 45s
 
-  # Each night dumps Postgres and snapshots the dump with the Gateway's media using restic, 03:00
-  # in TZ by default, or idles while RESTIC_REPOSITORY is empty. See docs/BACKUPS.md. Runs as
-  # root: busybox crontab must be setuid, and a restore hands the media back to the Gateway's user.
+  # Each night dumps Postgres, snapshots the dump with the Gateway's media using restic, and
+  # removes old snapshots, 03:00 in TZ by default, or idles while RESTIC_REPOSITORY is empty.
+  # See docs/BACKUPS.md. Runs as root: busybox crontab must be setuid, and a restore hands the
+  # media back to the Gateway's user.
   backup:
     image: ghcr.io/lumavault/api:${LUMAVAULT_IMAGE_TAG:?set LUMAVAULT_IMAGE_TAG in .env to the git SHA to run}
     restart: unless-stopped
@@ -180,8 +179,7 @@ services:
       - ${LUMAVAULT_GATEWAY_DIR:?set LUMAVAULT_GATEWAY_DIR in .env to the media folder}:/data
       # restic's cache only speeds up snapshots, so it lives in a Docker volume.
       - backup-cache:/cache
-    # No healthcheck: it serves nothing to probe, and if crond dies the container exits and
-    # restarts. A failed nightly backup is LUM-342's alert.
+    # No healthcheck: it serves nothing to probe, and if crond dies the container exits and restarts.
     stop_grace_period: 15s
 
 networks:
