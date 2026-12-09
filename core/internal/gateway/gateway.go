@@ -5,7 +5,10 @@ package gateway
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -33,6 +36,15 @@ type gateway struct {
 	// disk is nil when the server was built without WithDiskUsage.
 	disk         *DiskMeter
 	reserveBytes uint64
+	// readyDir is empty when the server was built without WithReadinessProbe.
+	readyDir string
+}
+
+// WithReadinessProbe enables GET /readyz, which answers ok only while dir accepts a write.
+func WithReadinessProbe(dir string) Option {
+	return func(g *gateway) {
+		g.readyDir = dir
+	}
 }
 
 // WithOnDemandGC enables the RunGarbageCollection RPC. When run is nil, the handler
@@ -57,7 +69,8 @@ func WithOnDemandGC(defaultGrace time.Duration, run GCFunc) Option {
 var _ lumavaultv1connect.StorageServiceHandler = (*gateway)(nil)
 
 // NewHandler returns the full Gateway HTTP handler: Connect, gRPC, and gRPC-Web routes for
-// StorageService, the chunk and stream data plane routes, GET /healthz, and CORS.
+// StorageService, the chunk and stream data plane routes, GET /healthz, GET /readyz when
+// WithReadinessProbe is set, and CORS.
 func NewHandler(meta metadata.MetadataStore, chunks chunkstore.ChunkStore, opts ...Option) http.Handler {
 	gw := &gateway{meta: meta, chunks: chunks}
 	for _, opt := range opts {
@@ -75,10 +88,51 @@ func NewHandler(meta metadata.MetadataStore, chunks chunkstore.ChunkStore, opts 
 	mux.HandleFunc(routeGetChunk, gw.getChunk)
 	mux.HandleFunc(routeStream, gw.stream)
 	mux.HandleFunc(routeHealthz, healthz)
+	if gw.readyDir != "" {
+		mux.HandleFunc(routeReadyz, gw.readyz)
+	}
 
 	return withCORS(mux)
 }
 
 func healthz(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": healthStatusOK})
+}
+
+// readyz answers ok when a small file can be written, synced, and removed in the data folder,
+// so a container healthcheck catches an unmounted, read-only, or full disk. The reason for a
+// failure goes only to the log.
+func (g *gateway) readyz(w http.ResponseWriter, r *http.Request) {
+	done := make(chan error, 1)
+	// File calls cannot be cancelled, so a hung disk leaves this goroutine behind instead of
+	// the request.
+	go func() { done <- probeDir(g.readyDir) }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(readyProbeTimeout):
+		err = errors.New("data folder write timed out")
+	case <-r.Context().Done():
+		err = r.Context().Err()
+	}
+	if err != nil {
+		slog.WarnContext(r.Context(), "gateway: not ready", "dir", g.readyDir, "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": healthStatusUnavailable})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": healthStatusOK})
+}
+
+// probeDir writes, syncs, and removes a uniquely named file in dir, so concurrent probes never
+// touch the same file.
+func probeDir(dir string) error {
+	f, err := os.CreateTemp(dir, readyProbePattern)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write([]byte(healthStatusOK))
+	if werr == nil {
+		werr = f.Sync()
+	}
+	return errors.Join(werr, f.Close(), os.Remove(f.Name()))
 }

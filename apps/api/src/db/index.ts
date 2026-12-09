@@ -1,5 +1,6 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { listSourceFiles } from '#/server/source-files.js'
+import { sql } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 
@@ -40,6 +41,25 @@ function logIdleClientError(err: Error): void {
   console.error(
     `postgres idle connection lost: ${err.message}${code ? ` (${code})` : ''}`,
   )
+}
+
+/** Resolves when Postgres answers a trivial query within timeoutMs, and rejects otherwise. */
+export async function pingDatabase(
+  db: Pick<Db, 'execute'>,
+  timeoutMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`postgres did not answer within ${timeoutMs}ms`)),
+      timeoutMs,
+    )
+  })
+  try {
+    await Promise.race([db.execute(sql`select 1`), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export interface WaitForDatabaseOptions {

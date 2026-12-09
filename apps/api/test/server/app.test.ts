@@ -7,7 +7,7 @@ import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { createAuth } from '#/auth/auth.js'
 import { loadConfig, type Config } from '#/config.js'
 import { RPC_READ_MAX_BYTES } from '#/constants.js'
-import { createDatabase } from '#/db/index.js'
+import { createDatabase, type Db } from '#/db/index.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
 import { createAddonClient } from '#/lib/addons/index.js'
@@ -22,7 +22,8 @@ import {
 } from '#/server/modules.js'
 import { requestKey } from '#/server/request.js'
 import { createWorkerRegistry } from '#/services/workers/index.js'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '#test/support/db.js'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const ALLOWED = 'http://localhost:3000'
 const OTHER = 'https://evil.example'
@@ -40,10 +41,11 @@ const testEnv = {
   LUMAVAULT_PORTAL_URL: 'http://localhost:3000',
 }
 
-function testContext(): ModuleContext {
+function testContext(
+  // The default pool points at a closed port, so any query is refused at once.
+  db: Db = createDatabase(loadConfig(testEnv).databaseUrl).db,
+): ModuleContext {
   const config: Config = loadConfig(testEnv)
-  // The pool never connects; these tests make no database calls.
-  const { db } = createDatabase(config.databaseUrl)
   const auth = createAuth({
     db,
     tables: {},
@@ -106,6 +108,28 @@ describe('createApp', () => {
     const res = await app.request('/healthz')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ status: 'ok' })
+  })
+
+  it('reports not ready while Postgres is unreachable', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const res = await app.request('/readyz')
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ status: 'unavailable' })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('not ready'))
+    warn.mockRestore()
+  })
+
+  it('reports ready when Postgres answers', async () => {
+    const database = await createTestDatabase()
+    try {
+      const res = await createApp(testContext(database.db), []).request(
+        '/readyz',
+      )
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ status: 'ok' })
+    } finally {
+      await database.drop()
+    }
   })
 
   it('answers a POST RPC and passes the request to the handler', async () => {

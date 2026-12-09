@@ -63,6 +63,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
 	opts = append(opts, gateway.WithDiskUsage(disk, cfg.freeSpaceReserve))
+	opts = append(opts, gateway.WithReadinessProbe(cfg.dataDir))
 
 	ln, err := net.Listen("tcp", cfg.addr)
 	if err != nil {

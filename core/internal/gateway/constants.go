@@ -12,6 +12,12 @@ const (
 	// statBlockBytes is the unit of Stat_t.Blocks on Linux and macOS, as du counts it.
 	statBlockBytes = 512
 
+	// readyProbeTimeout bounds one readiness write, below the 3 second container healthcheck.
+	readyProbeTimeout = 2 * time.Second
+
+	// readyProbePattern names the readiness file; CreateTemp swaps the star for a random suffix.
+	readyProbePattern = ".readyz-*"
+
 	contentTypeJSON        = "application/json"
 	contentTypeOctetStream = "application/octet-stream"
 
@@ -33,9 +39,16 @@ const (
 	routeGetChunk = "GET /v1/chunks/{sha256}"
 	routeStream   = "GET /v1/stream/{object_id}"
 	routeHealthz  = "GET /healthz"
+	routeReadyz   = "GET /readyz"
 
 	paramSHA256   = "sha256"
 	paramObjectID = "object_id"
+)
+
+// Bodies of the health and readiness answers.
+const (
+	healthStatusOK          = "ok"
+	healthStatusUnavailable = "unavailable"
 )
 
 // The stream route answers as a browser download only when the query has download=1.

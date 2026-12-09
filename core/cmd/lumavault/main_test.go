@@ -94,6 +94,11 @@ func TestRunLifecycle(t *testing.T) {
 		t.Fatalf("healthz: %v %v", res, err)
 	}
 	res.Body.Close()
+	res, err = http.Get(base + "/readyz")
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("readyz: %v %v", res, err)
+	}
+	res.Body.Close()
 
 	// Plaintext HTTP/2 (h2c) client speaking binary gRPC.
 	h2c := new(http.Protocols)
