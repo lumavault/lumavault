@@ -39,6 +39,7 @@ import {
   reserveUpload,
   storeServerObject,
 } from '#/services/quotas/index.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   signUp,
@@ -399,6 +400,30 @@ describe('the cap', () => {
         }),
       ),
     ).toBe('ok')
+  })
+
+  it('audits the cap change, and not a refused one', async () => {
+    const client = sourcesClient(superAdmin.headers)
+    await client.setLibraryStorageCap({ capBytes: 7000n })
+    const rows = await auditDuring(
+      ctx.db,
+      'instance.library_cap_set',
+      async () => {
+        await client.setLibraryStorageCap({})
+        expect(
+          await codeOf(client.setLibraryStorageCap({ capBytes: 2n ** 63n })),
+        ).toBe(Code.InvalidArgument)
+      },
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: superAdmin.id,
+        targetType: 'app',
+        targetId: 'cinema',
+        before: { capBytes: '7000' },
+        after: { capBytes: null },
+      }),
+    ])
   })
 
   it('rejects a cap too large for Postgres', async () => {

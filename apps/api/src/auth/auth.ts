@@ -6,6 +6,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError } from 'better-auth/api'
 import { admin, bearer, magicLink, organization } from 'better-auth/plugins'
 
+import { createAuthAudit } from './audit.js'
 import {
   DEFAULT_USER_ROLE,
   HOUSEHOLD_OWNER_ROLE,
@@ -52,6 +53,7 @@ export interface AuthDeps {
 
 /** Builds the Better Auth instance. Client access to household endpoints is locked in org-lockdown.ts. */
 export function createAuth(deps: AuthDeps) {
+  const audit = createAuthAudit(deps.db)
   return betterAuth({
     secret: deps.secret,
     baseURL: deps.baseURL,
@@ -63,7 +65,11 @@ export function createAuth(deps: AuthDeps) {
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: ({ user, url, token }) =>
         deps.sendResetPassword({ email: user.email, url, token }),
+      onPasswordReset: ({ user }, request) =>
+        audit.passwordReset(user, request),
     },
+    // Sign-ins, failed sign-ins, and link requests go to the audit trail.
+    hooks: { after: audit.after },
     // No cookie cache: every request reads the session row, so bans and revocations apply at once.
     session: { cookieCache: { enabled: false } },
     // Better Auth only limits when NODE_ENV is production, which no deploy sets, so force it on.
@@ -89,6 +95,9 @@ export function createAuth(deps: AuthDeps) {
             await joinFromMemberInvite(deps.db, newUser.id, newUser.email)
           },
         },
+      },
+      session: {
+        create: { after: (session, ctx) => audit.sessionCreated(session, ctx) },
       },
     },
     plugins: [

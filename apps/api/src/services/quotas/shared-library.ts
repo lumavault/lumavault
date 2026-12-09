@@ -29,8 +29,19 @@ export async function getCinemaLibraryStorage(
 export async function setCinemaLibraryCap(
   ctx: Deps,
   capBytes: bigint | null,
+  actor: AuditActor,
 ): Promise<LibraryStorage> {
-  await setSharedLibraryCapBytes(ctx.db, 'cinema', capBytes)
+  await ctx.db.transaction(async (tx) => {
+    const before = await getSharedLibraryCapBytes(tx, 'cinema')
+    await setSharedLibraryCapBytes(tx, 'cinema', capBytes)
+    await recordAudit(tx, actor, {
+      action: 'instance.library_cap_set',
+      targetType: 'app',
+      targetId: 'cinema',
+      before: { capBytes: before },
+      after: { capBytes },
+    })
+  })
   return measureSharedLibrary(ctx, ctx.db, 'cinema', capBytes)
 }
 

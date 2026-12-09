@@ -225,7 +225,7 @@ describe('evictColdFiles', () => {
     }
 
     // 11 files of 950 bytes: 10450 of 10000 is over 90%. Under 80% means 3 must go.
-    await setCinemaLibraryCap(ctx, 10_000n)
+    await setCinemaLibraryCap(ctx, 10_000n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
 
     expect(summary).toEqual({
@@ -302,7 +302,7 @@ describe('evictColdFiles', () => {
     await addRequest(theirs.fileId, otherViewerId)
 
     // 4 files of 950 bytes: 3800 of 4000 is over 90%. Under 80% means 1 must go.
-    await setCinemaLibraryCap(ctx, 4_000n)
+    await setCinemaLibraryCap(ctx, 4_000n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
     expect(summary.evicted).toBe(1)
 
@@ -316,7 +316,7 @@ describe('evictColdFiles', () => {
     for (let i = 0; i < 9; i++) {
       await addMovie(`Movie ${i}`, 60)
     }
-    await setCinemaLibraryCap(ctx, 9_500n)
+    await setCinemaLibraryCap(ctx, 9_500n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
     expect(summary.usedBytesBefore).toBe(8_550n)
     expect(summary.evicted).toBe(0)
@@ -327,7 +327,7 @@ describe('evictColdFiles', () => {
     const first = await addMovie('First Cold', 90)
     const second = await addMovie('Second Cold', 60)
     // 1900 of 2000 is over 90%; evicting one file brings it under 80%.
-    await setCinemaLibraryCap(ctx, 2_000n)
+    await setCinemaLibraryCap(ctx, 2_000n, SYSTEM_ACTOR)
     const actor = {
       actorUserId: viewerId,
       actorEmail: 'admin@example.com',
@@ -348,7 +348,7 @@ describe('evictColdFiles', () => {
       }),
     ])
 
-    await setCinemaLibraryCap(ctx, 1_000n)
+    await setCinemaLibraryCap(ctx, 1_000n, SYSTEM_ACTOR)
     const scheduled = await auditDuring(ctx.db, 'cinema.media_file_evict', () =>
       evictColdFiles(ctx, { now: () => NOW }),
     )
@@ -400,7 +400,7 @@ describe('evictColdFiles', () => {
     await addPilot(60)
 
     // Far over the cap, so only the hard blocks keep anything.
-    await setCinemaLibraryCap(ctx, 1_000n)
+    await setCinemaLibraryCap(ctx, 1_000n, SYSTEM_ACTOR)
     const errors: unknown[] = []
     const summary = await evictColdFiles(ctx, {
       now: () => NOW,
@@ -450,7 +450,7 @@ describe('evictColdFiles', () => {
       now: NOW,
     })
 
-    await setCinemaLibraryCap(ctx, 100n)
+    await setCinemaLibraryCap(ctx, 100n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
     expect(summary.evicted).toBe(1)
 
