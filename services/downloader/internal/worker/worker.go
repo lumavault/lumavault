@@ -107,6 +107,10 @@ type Config struct {
 	// RaceWindow and PlayNowStallTimeout default to the constants when unset.
 	RaceWindow          time.Duration
 	PlayNowStallTimeout time.Duration
+	// RetryBackoff and RetryBackoffMax bound the claim pause after a retryable failure, and
+	// default to the constants when unset.
+	RetryBackoff    time.Duration
+	RetryBackoffMax time.Duration
 	// Relay serves Play now and Wait for quality jobs, nil when the worker serves none.
 	Relay Relay
 }
@@ -137,6 +141,7 @@ type Worker struct {
 	runningMu sync.Mutex
 	running   map[string]*activeJob
 	slotFreed chan struct{}
+	backoff   *backoff
 }
 
 // New returns a Worker.
@@ -150,11 +155,18 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 	if cfg.PlayNowStallTimeout <= 0 {
 		cfg.PlayNowStallTimeout = constants.PlayNowStallTimeout
 	}
+	if cfg.RetryBackoff <= 0 {
+		cfg.RetryBackoff = constants.RetryBackoffMin
+	}
+	if cfg.RetryBackoffMax <= 0 {
+		cfg.RetryBackoffMax = constants.RetryBackoffMax
+	}
 	return &Worker{
 		api: api, uploader: uploader, fetcher: fetcher, converter: converter, subtitles: subtitles, tunnel: tunnel,
 		disk: tempdisk.New(cfg.DiskCapBytes), cfg: cfg, log: log,
 		running:   map[string]*activeJob{},
 		slotFreed: make(chan struct{}, 1),
+		backoff:   &backoff{min: cfg.RetryBackoff, max: cfg.RetryBackoffMax},
 	}
 }
 
@@ -311,10 +323,14 @@ func (w *Worker) preemptOne(ctx context.Context) {
 }
 
 // claim asks the API for a job, but only while the tunnel is up: the API stays reachable when
-// the tunnel drops, and a claimed job could then only fail.
+// the tunnel drops, and a claimed job could then only fail. It also claims nothing while paused
+// after a retryable failure.
 func (w *Worker) claim(ctx context.Context, asapOnly bool) (*cinemav1.DownloadTask, error) {
 	if err := w.tunnel.Check(ctx); err != nil {
 		return nil, fmt.Errorf("not claiming: %w", err)
+	}
+	if w.backoff.paused() {
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
@@ -359,6 +375,7 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 		if err == nil {
 			// The finished job's lease is gone, so stop renewing it before attaching subtitles.
 			stop(nil)
+			w.backoff.succeeded()
 			w.attachSubtitles(ctx, done, log)
 			log.Info("job finished", "subtitles", len(done.subtitles))
 			return
@@ -381,13 +398,24 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 			log.Info("job gave up waiting for storage")
 			return
 		}
-		log.Warn("candidate failed", "err", err)
+		vpnDown := w.tunnel.Check(ctx) != nil
+		kind := classify(err, vpnDown)
+		log.Warn("candidate failed", "err", err, "kind", kind.wire(), "vpn_down", vpnDown)
 		if w.cfg.Relay != nil {
 			w.cfg.Relay.Drop(jobID)
 		}
-		next, ferr := w.fail(ctx, jobID, lease.token(), lease.currentStep(), err)
+		next, ferr := w.fail(ctx, jobID, lease.token(), lease.currentStep(), kind, err)
 		if ferr != nil {
 			log.Warn("could not report the failure; the lease will expire", "err", ferr)
+			return
+		}
+		if kind == failRetry {
+			// A VPN drop already pauses claims until the tunnel is back.
+			if !vpnDown {
+				log.Info("job requeued; pausing claims", "for", w.backoff.failed())
+			} else {
+				log.Info("job requeued until the VPN is back")
+			}
 			return
 		}
 		if next == nil {
@@ -402,11 +430,11 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 // attempt fetches one candidate into a fresh temp folder, then stores it.
 func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease, ready <-chan struct{}, log *slog.Logger) (*stored, error) {
 	if err := os.RemoveAll(dir); err != nil {
-		return nil, err
+		return nil, retryable(err)
 	}
 	srcDir := filepath.Join(dir, constants.SourceDirName)
 	if err := os.MkdirAll(srcDir, constants.JobDirPerm); err != nil {
-		return nil, err
+		return nil, retryable(err)
 	}
 	space := w.disk.Space()
 	defer space.Close()
@@ -524,7 +552,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		log.Warn("some subtitles could not be extracted", "kept", len(subs), "err", err)
 	}
 	if err := os.RemoveAll(srcDir); err != nil {
-		return nil, err
+		return nil, retryable(err)
 	}
 	hls, err := w.converter.HLS(ctx, path, filepath.Join(dir, constants.HLSDirName))
 	if err != nil {
@@ -567,7 +595,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	finish.LeaseToken = lease.token()
 	res, err := w.api.FinishDownloadJob(rpcCtx, finish)
 	if err != nil {
-		return nil, err
+		return nil, retryable(err)
 	}
 	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
 }
@@ -580,16 +608,16 @@ func (w *Worker) upload(ctx context.Context, jobID, path string, lease *lease, l
 	// Hash once before asking for a ticket, since the ticket is bound to this manifest.
 	plan, err := upload.PlanFile(path)
 	if err != nil {
-		return "", err
+		return "", retryable(err)
 	}
 	for {
 		objectID, err := w.uploadOnce(ctx, jobID, path, plan, lease)
 		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
-			return objectID, err
+			return objectID, retryable(err)
 		}
 		retryAt, gaveUp, werr := w.waitForStorage(ctx, jobID, lease.token(), err)
 		if werr != nil {
-			return "", fmt.Errorf("%w; could not report the wait for storage: %w", err, werr)
+			return "", retryable(fmt.Errorf("%w; could not report the wait for storage: %w", err, werr))
 		}
 		if gaveUp {
 			return "", errStorageWaitOver
@@ -656,11 +684,11 @@ func (w *Worker) attachSubtitles(ctx context.Context, done *stored, log *slog.Lo
 	}
 }
 
-func (w *Worker) fail(ctx context.Context, jobID, token string, step cinemav1.DownloadStep, cause error) (*cinemav1.DownloadTask, error) {
+func (w *Worker) fail(ctx context.Context, jobID, token string, step cinemav1.DownloadStep, kind failureKind, cause error) (*cinemav1.DownloadTask, error) {
 	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.FailDownloadJob(ctx, &cinemav1.FailDownloadJobRequest{
-		JobId: jobID, LeaseToken: token, Error: cause.Error(), Step: step,
+		JobId: jobID, LeaseToken: token, Error: cause.Error(), Step: step, Kind: kind.wire(),
 	})
 	return res.GetNext(), err
 }

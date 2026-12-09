@@ -298,3 +298,10 @@ const (
 	UpgradeDurationTolerancePercent = 2
 	UpgradeDurationToleranceMax     = 2 * time.Minute
 )
+
+// Claim pause after a job is requeued for a Gateway, API, or host error, doubling with each
+// such failure up to the max, so a long outage does not re-download the same job in a loop.
+const (
+	RetryBackoffMin = 30 * time.Second
+	RetryBackoffMax = 10 * time.Minute
+)
