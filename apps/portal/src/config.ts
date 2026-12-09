@@ -52,7 +52,8 @@ function firstNonEmpty(
   return fallback
 }
 
-// Reads runtime-injected URLs first so one built dist bundle can serve any branch port.
+// Runtime config from public/config.js, or injected inline by the e2e harness, wins over
+// build-time values so one build serves any domain or branch port.
 export function resolvePortalConfig(
   runtime: RuntimePortalConfig | undefined,
   env: PortalEnv,
