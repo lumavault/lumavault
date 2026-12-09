@@ -22,7 +22,7 @@ final class TestGateway {
         return out
     }
 
-    /// Pass env to turn on storage ticket checks.
+    /// Pass the ticket env to turn on storage ticket checks; without it the Gateway runs with -insecure-no-auth.
     init(env: [String: String] = [:]) async throws {
         dir = FileManager.default.temporaryDirectory.appending(component: "lumavault-gw-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -35,7 +35,7 @@ final class TestGateway {
         // No free-space reserve, so the tests pass on any disk.
         process.arguments = [
             "-addr", "127.0.0.1:0", "-data-dir", dir.appending(component: "data").path, "-free-space-reserve", "0",
-        ]
+        ] + (env["LUMAVAULT_TICKET_SECRET"] == nil ? ["-insecure-no-auth"] : [])
         process.standardOutput = try FileHandle(forWritingTo: log)
         process.environment = ProcessInfo.processInfo.environment.merging(env) { _, new in new }
         try process.run()

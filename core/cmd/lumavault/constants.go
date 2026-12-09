@@ -20,6 +20,8 @@ const (
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
 	envTicketSecret = "LUMAVAULT_TICKET_SECRET"
 	envServiceKey   = "LUMAVAULT_SERVICE_KEY"
+	// The no-auth switch is a flag, not an env var, so a copied dev env file can never turn checks off.
+	flagInsecureNoAuth = "insecure-no-auth"
 
 	chunkStoreSubdir = "chunkstore"
 	metadataSubdir   = "metadata"

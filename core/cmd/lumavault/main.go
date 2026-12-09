@@ -52,14 +52,14 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	gc := newGCCoordinator(chunks, meta, disk)
 
 	var opts []gateway.Option
-	if cfg.ticketSecret != "" {
+	if cfg.insecureNoAuth {
+		log.Warn("storage ticket checks are off because -" + flagInsecureNoAuth + " is set; use it only for local development and tests")
+	} else {
 		verifier, err := ticket.NewVerifier([]byte(cfg.ticketSecret))
 		if err != nil {
 			return err
 		}
 		opts = append(opts, gateway.WithTicketAuth(verifier, cfg.serviceKey))
-	} else {
-		log.Warn("storage ticket checks are off; set " + envTicketSecret + " and " + envServiceKey + " to turn them on")
 	}
 	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
 	opts = append(opts, gateway.WithDiskUsage(disk, cfg.freeSpaceReserve))
