@@ -27,6 +27,7 @@ import { cors } from 'hono/cors'
 
 import type { ApiModule, ModuleContext } from './modules.js'
 import { clientIp, clientIpKey, requestKey } from './request.js'
+import { hideUnexpectedErrors } from './rpc-errors.js'
 
 /** Builds the HTTP app: health and readiness checks, module routes, Better Auth, and Connect RPCs. */
 export function createApp(ctx: ModuleContext, modules: ApiModule[]): Hono {
@@ -96,6 +97,7 @@ function rpcHandlers(
 ): Map<string, UniversalHandler> {
   const router: ConnectRouter = createConnectRouter({
     readMaxBytes: RPC_READ_MAX_BYTES,
+    interceptors: [hideUnexpectedErrors],
   })
   for (const m of modules) {
     m.rpc?.(router, ctx)

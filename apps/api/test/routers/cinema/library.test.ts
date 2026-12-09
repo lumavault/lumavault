@@ -1557,6 +1557,41 @@ describe('UpdateMediaFileAudio', () => {
     )
   })
 
+  it('logs a failed upload claim while rejecting a mismatched audio update', async () => {
+    const client = cinemaClient(app, superAdmin.headers)
+    const existing = await client.addMediaFile(
+      await prepareSharedCinemaUpload(superAdmin, validMp4, {
+        filename: 'existing-claim-log.mp4',
+        sizeBytes: 1_000n,
+      }),
+    )
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const code = await codeOf(
+      client.updateMediaFileAudio({
+        mediaFileId: existing.file!.id,
+        reservationId: randomUUID(),
+        objectId: '',
+        audioTracks: [
+          {
+            streamIndex: 1,
+            language: 'en',
+            channels: 2,
+            reservationId: randomUUID(),
+            objectId: 'no-such-object',
+          },
+        ],
+      }),
+    )
+
+    expect(code).toBe(Code.InvalidArgument)
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('claiming uploads failed'),
+      expect.anything(),
+    )
+    log.mockRestore()
+  })
+
   it('rejects partial swap arguments, bad containers, invalid audio tracks, and missing files while cleaning up new objects', async () => {
     const client = cinemaClient(app, superAdmin.headers)
     const existing = await client.addMediaFile(
