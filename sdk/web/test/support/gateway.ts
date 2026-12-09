@@ -14,8 +14,8 @@ export interface TestGateway {
 }
 
 /**
- * Builds core/cmd/lumavault and runs it on a random port with a throwaway data dir. Pass env to
- * turn on storage ticket checks.
+ * Builds core/cmd/lumavault and runs it on a random port with a throwaway data dir. Pass the
+ * ticket env to turn on storage ticket checks; without it the Gateway runs with -insecure-no-auth.
  */
 export async function startGateway(
   env: Record<string, string> = {},
@@ -37,6 +37,7 @@ export async function startGateway(
       join(dir, 'data'),
       '-free-space-reserve',
       '0',
+      ...(env.LUMAVAULT_TICKET_SECRET ? [] : ['-insecure-no-auth']),
     ],
     {
       env: { ...process.env, ...env },

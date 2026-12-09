@@ -86,7 +86,7 @@ func chunkFile(dataDir, hash string) string {
 
 func TestRunLifecycle(t *testing.T) {
 	dataDir := t.TempDir()
-	base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
+	base := startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
 	ctx := context.Background()
 
 	res, err := http.Get(base + "/healthz")
@@ -195,7 +195,7 @@ func TestRunGarbageCollectsUnreferencedChunks(t *testing.T) {
 		}
 	}
 
-	startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "20ms", "-gc-grace-period", "24h")
+	startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "20ms", "-gc-grace-period", "24h")
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -216,7 +216,7 @@ func TestRunEnvFallback(t *testing.T) {
 	t.Setenv(envAddr, "127.0.0.1:0")
 	t.Setenv(envDataDir, t.TempDir())
 	t.Setenv(envGCInterval, "0")
-	base := startServer(t)
+	base := startServer(t, "-insecure-no-auth")
 	res, err := http.Get(base + "/healthz")
 	if err != nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("healthz: %v %v", res, err)
@@ -225,6 +225,9 @@ func TestRunEnvFallback(t *testing.T) {
 }
 
 func TestRunConfigErrors(t *testing.T) {
+	// Valid secrets, so each case fails on its own setting and not on missing auth.
+	t.Setenv(envTicketSecret, strings.Repeat("s", 32))
+	t.Setenv(envServiceKey, "key")
 	dataDir := t.TempDir()
 	cases := map[string][]string{
 		"unknown flag":          {"-bogus"},
@@ -274,7 +277,7 @@ func TestOnDemandGC(t *testing.T) {
 		if _, err := cs.PutChunk(ctx, sha(orphan), bytes.NewReader(orphan)); err != nil {
 			t.Fatal(err)
 		}
-		base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
+		base := startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
 		client := lumavaultv1connect.NewStorageServiceClient(
 			connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
 
@@ -294,6 +297,8 @@ func TestOnDemandGC(t *testing.T) {
 }
 
 func TestFreeSpaceReserve(t *testing.T) {
+	t.Setenv(envTicketSecret, strings.Repeat("s", 32))
+	t.Setenv(envServiceKey, "key")
 	cfg, err := parseConfig([]string{"-data-dir", t.TempDir()})
 	if err != nil || cfg.freeSpaceReserve != 500e9 {
 		t.Fatalf("default reserve = %d, %v; want 500e9", cfg.freeSpaceReserve, err)
@@ -312,7 +317,7 @@ func TestFreeSpaceReserve(t *testing.T) {
 // The server walks the data directory at startup, so GetDiskUsage answers soon after listening.
 func TestRunReportsDiskUsage(t *testing.T) {
 	dataDir := t.TempDir()
-	base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "1GB")
+	base := startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "1GB")
 	client := lumavaultv1connect.NewStorageServiceClient(
 		connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
 
@@ -334,36 +339,88 @@ func TestRunReportsDiskUsage(t *testing.T) {
 
 func TestTicketConfig(t *testing.T) {
 	longSecret := strings.Repeat("s", 32)
-	bad := map[string][2]string{
-		"short secret":       {"too-short", "key"},
-		"secret without key": {longSecret, ""},
-		"key without secret": {"", "key"},
+	bad := map[string]struct {
+		secret, key string
+		args        []string
+	}{
+		"no secrets":                {"", "", nil},
+		"short secret":              {"too-short", "key", nil},
+		"secret without key":        {longSecret, "", nil},
+		"key without secret":        {"", "key", nil},
+		"opt-in with secrets":       {longSecret, "key", []string{"-insecure-no-auth", "-addr", "127.0.0.1:0"}},
+		"opt-in with key only":      {"", "key", []string{"-insecure-no-auth", "-addr", "127.0.0.1:0"}},
+		"opt-in on every interface": {"", "", []string{"-insecure-no-auth", "-addr", ":8080"}},
+		"opt-in on a LAN address":   {"", "", []string{"-insecure-no-auth", "-addr", "192.168.1.10:8080"}},
 	}
-	for name, env := range bad {
+	for name, c := range bad {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(envTicketSecret, env[0])
-			t.Setenv(envServiceKey, env[1])
-			if _, err := parseConfig([]string{"-data-dir", t.TempDir()}); err == nil {
-				t.Fatalf("parseConfig accepted secret %q and key %q", env[0], env[1])
+			t.Setenv(envTicketSecret, c.secret)
+			t.Setenv(envServiceKey, c.key)
+			args := append([]string{"-data-dir", t.TempDir()}, c.args...)
+			if err := run(context.Background(), args, io.Discard); err == nil {
+				t.Fatalf("run accepted secret %q, key %q, args %q", c.secret, c.key, c.args)
 			}
 		})
 	}
 
-	t.Run("checks on", func(t *testing.T) {
-		t.Setenv(envTicketSecret, longSecret)
-		t.Setenv(envServiceKey, "key")
-		t.Setenv(envAddr, "127.0.0.1:0")
-		t.Setenv(envDataDir, t.TempDir())
-		t.Setenv(envGCInterval, "0")
-		base := startServer(t)
+	t.Run("missing secrets message", func(t *testing.T) {
+		t.Setenv(envTicketSecret, "")
+		t.Setenv(envServiceKey, "")
+		err := run(context.Background(), []string{"-data-dir", t.TempDir()}, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), envTicketSecret) || !strings.Contains(err.Error(), "-insecure-no-auth") {
+			t.Fatalf("error %v should name %s and -insecure-no-auth", err, envTicketSecret)
+		}
+	})
+
+	// putStatus uploads one chunk without a ticket and returns the status code.
+	putStatus := func(t *testing.T, base string) int {
+		t.Helper()
 		req, _ := http.NewRequest(http.MethodPut, base+"/v1/chunks/"+sha([]byte("x")), strings.NewReader("x"))
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if res.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("PUT without a ticket: status %d, want 401", res.StatusCode)
+		return res.StatusCode
+	}
+
+	t.Run("checks on", func(t *testing.T) {
+		t.Setenv(envTicketSecret, longSecret)
+		t.Setenv(envServiceKey, "key")
+		base := startServer(t, "-addr", "127.0.0.1:0", "-data-dir", t.TempDir(), "-gc-interval", "0", "-free-space-reserve", "0")
+		if got := putStatus(t, base); got != http.StatusUnauthorized {
+			t.Fatalf("PUT without a ticket: status %d, want 401", got)
 		}
 	})
+
+	for _, addr := range []string{"127.0.0.1:0", "localhost:0"} {
+		t.Run("opt-in on "+addr, func(t *testing.T) {
+			t.Setenv(envTicketSecret, "")
+			t.Setenv(envServiceKey, "")
+			base := startServer(t, "-insecure-no-auth", "-addr", addr, "-data-dir", t.TempDir(), "-gc-interval", "0", "-free-space-reserve", "0")
+			if got := putStatus(t, base); got != http.StatusCreated {
+				t.Fatalf("PUT without a ticket: status %d, want 201", got)
+			}
+		})
+	}
+}
+
+func TestIsLoopback(t *testing.T) {
+	cases := map[string]bool{
+		"127.0.0.1:8080":    true,
+		"127.0.0.2:8080":    true,
+		"localhost:8080":    true,
+		"[::1]:8080":        true,
+		":8080":             false,
+		"0.0.0.0:8080":      false,
+		"[::]:8080":         false,
+		"192.168.1.10:8080": false,
+		"nas.local:8080":    false,
+		"127.0.0.1":         false,
+	}
+	for addr, want := range cases {
+		if got := isLoopback(addr); got != want {
+			t.Errorf("isLoopback(%q) = %v, want %v", addr, got, want)
+		}
+	}
 }

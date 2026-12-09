@@ -92,8 +92,9 @@ ci:
 	$(MAKE) build
 	$(MAKE) check-api-dist
 
+# A bare local Gateway with storage ticket checks off. Use make dev for the full stack with auth.
 run: $(PROTO_STAMP)
-	go run ./core/cmd/lumavault
+	go run ./core/cmd/lumavault -insecure-no-auth -addr 127.0.0.1:8080
 
 # The Gateway, the API, and the Portal. Start Postgres and Mailpit first with docker compose up -d.
 dev:

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"time"
 
@@ -21,9 +22,10 @@ type config struct {
 	// freeSpaceReserve is the free space in bytes the Gateway holds back from uploads.
 	freeSpaceReserve  uint64
 	diskUsageInterval time.Duration
-	// ticketSecret turns on storage ticket checks when set. serviceKey must be set with it.
-	ticketSecret string
-	serviceKey   string
+	// ticketSecret and serviceKey are required unless insecureNoAuth turns storage ticket checks off.
+	ticketSecret   string
+	serviceKey     string
+	insecureNoAuth bool
 }
 
 func parseConfig(args []string) (config, error) {
@@ -59,6 +61,7 @@ func parseConfig(args []string) (config, error) {
 		cfg.freeSpaceReserve = n
 		return err
 	})
+	fs.BoolVar(&cfg.insecureNoAuth, flagInsecureNoAuth, false, "run with storage ticket checks off, on a loopback address only, for local development and tests")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -69,13 +72,11 @@ func parseConfig(args []string) (config, error) {
 	cfg.ticketSecret = os.Getenv(envTicketSecret)
 	cfg.serviceKey = os.Getenv(envServiceKey)
 
+	if err := checkAuthConfig(cfg); err != nil {
+		return cfg, err
+	}
+
 	switch {
-	case cfg.ticketSecret != "" && len(cfg.ticketSecret) < ticket.MinSecretBytes:
-		return cfg, fmt.Errorf("%s must be at least %d bytes", envTicketSecret, ticket.MinSecretBytes)
-	case cfg.ticketSecret != "" && cfg.serviceKey == "":
-		return cfg, fmt.Errorf("%s is required when %s is set", envServiceKey, envTicketSecret)
-	case cfg.ticketSecret == "" && cfg.serviceKey != "":
-		return cfg, fmt.Errorf("%s is set but %s is not, so it would never be checked", envServiceKey, envTicketSecret)
 	case cfg.addr == "":
 		return cfg, errors.New("-addr must not be empty")
 	case cfg.dataDir == "":
@@ -88,6 +89,43 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-disk-usage-interval must be positive")
 	}
 	return cfg, nil
+}
+
+// checkAuthConfig refuses any setup where storage ticket checks would be off by accident.
+func checkAuthConfig(cfg config) error {
+	if cfg.insecureNoAuth {
+		if cfg.ticketSecret != "" || cfg.serviceKey != "" {
+			return fmt.Errorf("-%s cannot be combined with %s or %s", flagInsecureNoAuth, envTicketSecret, envServiceKey)
+		}
+		if !isLoopback(cfg.addr) {
+			return fmt.Errorf("-%s needs a loopback -addr such as 127.0.0.1:8080, got %q", flagInsecureNoAuth, cfg.addr)
+		}
+		return nil
+	}
+	switch {
+	case cfg.ticketSecret == "" && cfg.serviceKey == "":
+		return fmt.Errorf("%s and %s must be set (pass -%s to run without storage ticket checks, for local development and tests only)", envTicketSecret, envServiceKey, flagInsecureNoAuth)
+	case cfg.ticketSecret == "":
+		return fmt.Errorf("%s is required when %s is set", envTicketSecret, envServiceKey)
+	case cfg.serviceKey == "":
+		return fmt.Errorf("%s is required when %s is set", envServiceKey, envTicketSecret)
+	case len(cfg.ticketSecret) < ticket.MinSecretBytes:
+		return fmt.Errorf("%s must be at least %d bytes", envTicketSecret, ticket.MinSecretBytes)
+	}
+	return nil
+}
+
+// isLoopback reports whether addr only listens on this machine. An empty host listens everywhere.
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func stringFromEnv(key, fallback string) string {
