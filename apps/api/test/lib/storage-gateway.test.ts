@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { Code, ConnectError, LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { signReadTicket, signUploadTicket } from '#/auth/tickets.js'
 import {
@@ -262,4 +264,45 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       devGw.stop()
     }
   }, 120_000)
+})
+
+describe('StorageGateway against a stalled Gateway', () => {
+  let server: Server
+  let stalled: StorageGateway
+
+  beforeAll(async () => {
+    // Accepts every request and never answers, like a Gateway stuck on a dead disk.
+    server = createServer(() => {})
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    stalled = createStorageGateway({
+      baseUrl: `http://127.0.0.1:${port}`,
+      serviceKey: TEST_ENV.LUMAVAULT_SERVICE_KEY,
+      timeouts: { metadataMs: 100, dataMs: 200, runGarbageCollectionMs: 300 },
+    })
+  })
+
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  it.each([
+    ['a metadata call', () => stalled.getDiskUsage(), 100],
+    ['a data read', () => stalled.readHead('obj', 512), 200],
+    ['a garbage collection pass', () => stalled.runGarbageCollection(), 300],
+  ])(
+    'fails %s with deadline_exceeded once its timeout passes',
+    async (_, call, ms) => {
+      const started = Date.now()
+      const err = await call().then(
+        () => undefined,
+        (e: unknown) => e,
+      )
+      const elapsed = Date.now() - started
+      expect(ConnectError.from(err).code).toBe(Code.DeadlineExceeded)
+      expect(elapsed).toBeGreaterThanOrEqual(ms - 10)
+      expect(elapsed).toBeLessThan(ms + 1_000)
+    },
+  )
 })

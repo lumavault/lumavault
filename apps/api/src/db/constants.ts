@@ -35,3 +35,14 @@ export const DB_BOOT_WAIT_MS = 60_000
 // First and largest pause between boot connection attempts; the pause doubles up to the cap.
 export const DB_BOOT_RETRY_INITIAL_MS = 1_000
 export const DB_BOOT_RETRY_MAX_MS = 5_000
+
+// A query waits this long for a free pool connection, or for a new one to open, before failing.
+export const DB_CONNECTION_WAIT_MS = 5_000
+
+// Postgres cancels any statement that runs longer than this, so a stalled disk fails requests
+// instead of hanging them. Migrations lift it on their own connection.
+export const DB_STATEMENT_TIMEOUT_MS = 30_000
+
+// Postgres ends a session that sits inside an open transaction sending nothing for this long,
+// so a stuck caller cannot hold row locks forever.
+export const DB_IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000

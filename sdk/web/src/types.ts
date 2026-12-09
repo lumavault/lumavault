@@ -64,6 +64,12 @@ export interface DownloadOptions {
   ticket?: string
 }
 
+/** Options for a call that takes nothing else. */
+export interface RequestOptions {
+  /** Aborts the call, for example AbortSignal.timeout(ms) to bound how long it may take. */
+  signal?: AbortSignal
+}
+
 export interface UpdateFields {
   filename?: string
   mimeType?: string
@@ -76,6 +82,7 @@ export interface ListOptions {
   cursor?: string
   /** Page size. The gateway applies its own default and maximum. */
   limit?: number
+  signal?: AbortSignal
 }
 
 export interface ListPage {
@@ -103,4 +110,5 @@ export interface RunGarbageCollectionOptions {
    * deleted. Omit to use the gateway's configured grace period; pass 0 to delete immediately.
    */
   gracePeriodMs?: number
+  signal?: AbortSignal
 }

@@ -8,7 +8,10 @@ import {
   DB_BOOT_RETRY_INITIAL_MS,
   DB_BOOT_RETRY_MAX_MS,
   DB_BOOT_WAIT_MS,
+  DB_CONNECTION_WAIT_MS,
+  DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
   DB_SCHEMAS,
+  DB_STATEMENT_TIMEOUT_MS,
   SCHEMAS_DIR_NAME,
   type DbSchema,
 } from './constants.js'
@@ -27,9 +30,29 @@ export interface Database {
   close(): Promise<void>
 }
 
-/** Opens a connection pool. Call close on shutdown. */
-export function createDatabase(url: string): Database {
-  const pool = new pg.Pool({ connectionString: url })
+/** Limits on how long a query may wait. Each defaults to its constant in db/constants.ts. */
+export interface DatabaseTimeouts {
+  connectionWaitMs?: number
+  statementTimeoutMs?: number
+  idleInTransactionTimeoutMs?: number
+}
+
+/**
+ * Opens a connection pool whose queries give up instead of hanging when Postgres or its disk
+ * stalls. Call close on shutdown.
+ */
+export function createDatabase(
+  url: string,
+  timeouts: DatabaseTimeouts = {},
+): Database {
+  const pool = new pg.Pool({
+    connectionString: url,
+    connectionTimeoutMillis: timeouts.connectionWaitMs ?? DB_CONNECTION_WAIT_MS,
+    // Sent at connect time, so these are each session's defaults and reset returns to them.
+    statement_timeout: timeouts.statementTimeoutMs ?? DB_STATEMENT_TIMEOUT_MS,
+    idle_in_transaction_session_timeout:
+      timeouts.idleInTransactionTimeoutMs ?? DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+  })
   // Without a listener, an idle client dropped by a Postgres restart crashes the process.
   // The pool discards that client and opens a fresh one on the next query.
   pool.on('error', logIdleClientError)
