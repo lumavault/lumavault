@@ -92,13 +92,17 @@ ci:
 	$(MAKE) build
 	$(MAKE) check-api-dist
 
+# The Gateway has no default free-space reserve, so local runs hold back a small one unless the
+# environment or .env sets another.
+DEV_FREE_SPACE_RESERVE := LUMAVAULT_FREE_SPACE_RESERVE="$${LUMAVAULT_FREE_SPACE_RESERVE:-1GB}"
+
 # A bare local Gateway with storage ticket checks off. Use make dev for the full stack with auth.
 run: $(PROTO_STAMP)
-	go run ./core/cmd/lumavault -insecure-no-auth -addr 127.0.0.1:8080
+	$(DEV_FREE_SPACE_RESERVE) go run ./core/cmd/lumavault -insecure-no-auth -addr 127.0.0.1:8080
 
 # The Gateway, the API, and the Portal. Start Postgres and Mailpit first with docker compose up -d.
 dev:
-	./scripts/dev.sh
+	$(DEV_FREE_SPACE_RESERVE) ./scripts/dev.sh
 
 # Build for LUMAVAULT_DOMAIN and serve it through a Cloudflare Tunnel. See docs/CUSTOM_DOMAIN.md.
 prod:

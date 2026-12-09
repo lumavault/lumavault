@@ -50,6 +50,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 
 	disk := gateway.NewDiskMeter(cfg.dataDir)
 	gc := newGCCoordinator(chunks, meta, disk)
+	warnIfBelowReserve(log, disk, cfg.freeSpaceReserve)
 
 	var opts []gateway.Option
 	if cfg.insecureNoAuth {
@@ -91,7 +92,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(ln) }()
-	log.Info("listening", "addr", ln.Addr().String(), "data_dir", cfg.dataDir)
+	log.Info("listening", "addr", ln.Addr().String(), "data_dir", cfg.dataDir, "free_space_reserve_bytes", cfg.freeSpaceReserve)
 
 	select {
 	case err := <-serveErr:
@@ -109,4 +110,18 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// warnIfBelowReserve says at startup why uploads will be refused, instead of leaving only
+// per-request errors. The Gateway still starts so reads and deletes can free space.
+func warnIfBelowReserve(log *slog.Logger, disk *gateway.DiskMeter, reserve uint64) {
+	free, err := disk.FreeBytes()
+	if err != nil {
+		log.Warn("could not read free disk space", "err", err)
+		return
+	}
+	if free < reserve {
+		log.Warn("free disk space is below the free-space reserve, so uploads are refused until space is freed or the reserve is lowered",
+			"free_bytes", free, "free_space_reserve_bytes", reserve)
+	}
 }

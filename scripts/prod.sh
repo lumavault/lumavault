@@ -99,6 +99,10 @@ fi
 : "${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env (openssl rand -hex 32)}"
 : "${LUMAVAULT_RELAY_SECRET:?set LUMAVAULT_RELAY_SECRET in .env (openssl rand -hex 32)}"
 export LUMAVAULT_TICKET_SECRET LUMAVAULT_SERVICE_KEY BETTER_AUTH_SECRET LUMAVAULT_RELAY_SECRET
+# The Gateway refuses uploads once free disk space drops below this reserve. It has no default
+# because it must fit this disk and leave room for the downloader's remux scratch.
+: "${LUMAVAULT_FREE_SPACE_RESERVE:?set LUMAVAULT_FREE_SPACE_RESERVE in .env, such as 50GB}"
+export LUMAVAULT_FREE_SPACE_RESERVE
 
 for tool in caddy cloudflared; do
   if ! command -v "$tool" >/dev/null; then

@@ -13,7 +13,7 @@ import (
 )
 
 // config holds the server settings. Each flag falls back to its environment variable,
-// then to the built-in default.
+// then to the built-in default. The free-space reserve has no default.
 type config struct {
 	addr          string
 	dataDir       string
@@ -43,11 +43,14 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	reserve, err := bytesize.Parse(stringFromEnv(envFreeSpaceReserve, defaultFreeSpaceReserve))
-	if err != nil {
-		return cfg, fmt.Errorf("%s: %w", envFreeSpaceReserve, err)
+	// An empty value counts as unset, so a compose file passing an unset .env variable gets the clear error.
+	reserveSet := os.Getenv(envFreeSpaceReserve) != ""
+	if reserveSet {
+		cfg.freeSpaceReserve, err = bytesize.Parse(os.Getenv(envFreeSpaceReserve))
+		if err != nil {
+			return cfg, fmt.Errorf("%s: %w", envFreeSpaceReserve, err)
+		}
 	}
-	cfg.freeSpaceReserve = reserve
 
 	fs := flag.NewFlagSet("lumavault", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -56,9 +59,10 @@ func parseConfig(args []string) (config, error) {
 	fs.DurationVar(&cfg.gcInterval, "gc-interval", gcInterval, "time between chunk GC sweeps, 0 disables GC (env "+envGCInterval+")")
 	fs.DurationVar(&cfg.gcGracePeriod, "gc-grace-period", gcGrace, "minimum age before an unreferenced chunk can be deleted (env "+envGCGracePeriod+")")
 	fs.DurationVar(&cfg.diskUsageInterval, "disk-usage-interval", diskInterval, "time between walks that measure the data directory's disk usage (env "+envDiskUsageInterval+")")
-	fs.Func("free-space-reserve", "free disk space held back from uploads, such as 500GB or 200GiB (env "+envFreeSpaceReserve+", default "+defaultFreeSpaceReserve+")", func(v string) error {
+	fs.Func(flagFreeSpaceReserve, "required: free disk space held back from uploads, such as 50GB, 200GiB, or 0 (env "+envFreeSpaceReserve+")", func(v string) error {
 		n, err := bytesize.Parse(v)
 		cfg.freeSpaceReserve = n
+		reserveSet = true
 		return err
 	})
 	fs.BoolVar(&cfg.insecureNoAuth, flagInsecureNoAuth, false, "run with storage ticket checks off, on a loopback address only, for local development and tests")
@@ -74,6 +78,9 @@ func parseConfig(args []string) (config, error) {
 
 	if err := checkAuthConfig(cfg); err != nil {
 		return cfg, err
+	}
+	if !reserveSet {
+		return cfg, fmt.Errorf("%s must be set to the free disk space held back from uploads, such as 50GB or 0 (or pass -%s)", envFreeSpaceReserve, flagFreeSpaceReserve)
 	}
 
 	switch {
