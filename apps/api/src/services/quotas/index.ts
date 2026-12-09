@@ -37,7 +37,11 @@ export {
 } from './shared-library.js'
 export { claimServerObject, storeServerObject } from './store.js'
 export { expireReservations } from './sweep.js'
-export { APP_NAMESPACE, SHARED_LIBRARY_APPS } from './constants.js'
+export {
+  APP_NAMESPACE,
+  CLAIMABLE_UPLOAD_APPS,
+  SHARED_LIBRARY_APPS,
+} from './constants.js'
 export type {
   Billing,
   FinishedUpload,

@@ -145,8 +145,9 @@ service IamService {
 
   // Uploads.
 
-  // Reserves bytes against the caller's household quota and returns a signed upload ticket
-  // for the Storage Gateway. The app's own finish call claims the object and refunds the rest.
+  // Reserves bytes against the caller's household quota and returns an upload ticket for the
+  // Storage Gateway, bound to one manifest. The app's own finish call claims the object and
+  // refunds the rest. Uploads that no app has a finish call for are refused with unimplemented.
   rpc PrepareUpload(PrepareUploadRequest) returns (PrepareUploadResponse);
 
   // Releases a reservation that will not be finished.
@@ -649,6 +650,9 @@ message PrepareUploadRequest {
   // Upload to the instance-wide Cinema or Arcade library instead of the caller's household.
   // Super-Admin only, and billed to no household.
   bool shared_library = 3;
+  // Lowercase hex SHA-256 of the one manifest the ticket may commit, as the SDK prepare step
+  // returns it. Required.
+  string manifest_hash = 4;
 }
 
 message PrepareUploadResponse {

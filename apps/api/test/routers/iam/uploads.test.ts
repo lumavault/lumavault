@@ -7,6 +7,7 @@ import { user } from '#/db/schemas/auth.js'
 import { iamHouseholds, iamUploadReservations } from '#/db/schemas/iam.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { reserveUpload } from '#/services/quotas/index.js'
 import { createSweeper } from '#/workers/iam-sweeper.js'
 import {
   createTestContext,
@@ -19,7 +20,7 @@ import {
   type TestDatabase,
 } from '#test/support/db.js'
 import { createRoomyDiskGateway } from '#test/support/gateway.js'
-import { iamClient } from '#test/support/rpc.js'
+import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -48,6 +49,16 @@ async function reserved(): Promise<bigint> {
     .from(iamHouseholds)
     .where(eq(iamHouseholds.householdId, householdId))
   return h!.reservedBytes
+}
+
+// PrepareUpload refuses household uploads until an app can claim them, so reserve directly.
+async function reserveForHousehold(userId: string, sizeBytes: bigint) {
+  return reserveUpload(ctx, {
+    userId,
+    app: 'photos',
+    sizeBytes,
+    billing: { kind: 'household', householdId },
+  })
 }
 
 beforeAll(async () => {
@@ -79,26 +90,55 @@ afterAll(async () => {
 })
 
 describe('PrepareUpload', () => {
-  it('reserves against the active household and returns a matching upload ticket', async () => {
+  it('lets the Super-Admin upload to the shared Cinema library with a bound ticket, billing no one', async () => {
     const before = await reserved()
-    const res = await iamClient(app, admin.headers).prepareUpload({
-      app: App.PHOTOS,
-      sizeBytes: 100n,
+    const res = await iamClient(app, owner.headers).prepareUpload({
+      app: App.CINEMA,
+      sizeBytes: 10n ** 12n,
+      sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
-    expect(await reserved()).toBe(before + 100n)
     expect(
       verifyTicket(ctx.config.ticketSecret, res.uploadTicket),
-    ).toMatchObject({ kind: 'up', namespace: 1, maxSizeBytes: 100n })
+    ).toMatchObject({
+      kind: 'up',
+      namespace: 2,
+      maxSizeBytes: 10n ** 12n,
+      manifestHash: TEST_MANIFEST_HASH,
+    })
     expect(res.reservationId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(await reserved()).toBe(before)
   })
 
-  it('works for Members, billed to the household', async () => {
+  it('refuses household uploads in every app, without reserving', async () => {
     const before = await reserved()
-    await iamClient(app, member.headers).prepareUpload({
-      app: App.PHOTOS,
-      sizeBytes: 10n,
-    })
-    expect(await reserved()).toBe(before + 10n)
+    for (const target of [App.PHOTOS, App.CINEMA, App.ARCADE]) {
+      for (const caller of [admin, member]) {
+        expect(
+          await codeOf(
+            iamClient(app, caller.headers).prepareUpload({
+              app: target,
+              sizeBytes: 10n,
+              manifestHash: TEST_MANIFEST_HASH,
+            }),
+          ),
+        ).toBe(Code.Unimplemented)
+      }
+    }
+    expect(await reserved()).toBe(before)
+  })
+
+  it('refuses shared Arcade uploads', async () => {
+    expect(
+      await codeOf(
+        iamClient(app, owner.headers).prepareUpload({
+          app: App.ARCADE,
+          sizeBytes: 10n,
+          sharedLibrary: true,
+          manifestHash: TEST_MANIFEST_HASH,
+        }),
+      ),
+    ).toBe(Code.Unimplemented)
   })
 
   it('does not let a Member upload to the shared library', async () => {
@@ -108,48 +148,53 @@ describe('PrepareUpload', () => {
           app: App.CINEMA,
           sizeBytes: 1n,
           sharedLibrary: true,
+          manifestHash: TEST_MANIFEST_HASH,
         }),
       ),
     ).toBe(Code.PermissionDenied)
   })
 
-  it('needs a household', async () => {
+  it('needs a household or a sign-in', async () => {
     expect(
       await codeOf(
         iamClient(app, outsider.headers).prepareUpload({
           app: App.PHOTOS,
           sizeBytes: 1n,
+          manifestHash: TEST_MANIFEST_HASH,
         }),
       ),
     ).toBe(Code.FailedPrecondition)
     expect(
       await codeOf(
-        iamClient(app).prepareUpload({ app: App.PHOTOS, sizeBytes: 1n }),
+        iamClient(app).prepareUpload({
+          app: App.CINEMA,
+          sizeBytes: 1n,
+          sharedLibrary: true,
+          manifestHash: TEST_MANIFEST_HASH,
+        }),
       ),
     ).toBe(Code.Unauthenticated)
   })
 
-  it('lets the Super-Admin upload to the shared library without billing anyone', async () => {
-    const before = await reserved()
-    const res = await iamClient(app, owner.headers).prepareUpload({
+  it('rejects a missing app, size, or manifest hash', async () => {
+    const asOwner = iamClient(app, owner.headers)
+    const valid = {
       app: App.CINEMA,
-      sizeBytes: 10n ** 12n,
+      sizeBytes: 1n,
       sharedLibrary: true,
-    })
-    expect(
-      verifyTicket(ctx.config.ticketSecret, res.uploadTicket),
-    ).toMatchObject({ namespace: 2 })
-    expect(await reserved()).toBe(before)
-  })
-
-  it('rejects a missing app or size', async () => {
-    const asAdmin = iamClient(app, admin.headers)
-    expect(await codeOf(asAdmin.prepareUpload({ sizeBytes: 1n }))).toBe(
-      Code.InvalidArgument,
-    )
-    expect(
-      await codeOf(asAdmin.prepareUpload({ app: App.PHOTOS, sizeBytes: 0n })),
-    ).toBe(Code.InvalidArgument)
+      manifestHash: TEST_MANIFEST_HASH,
+    }
+    for (const req of [
+      { ...valid, app: App.UNSPECIFIED },
+      { ...valid, sizeBytes: 0n },
+      { ...valid, manifestHash: '' },
+      { ...valid, manifestHash: 'A'.repeat(64) },
+      { ...valid, manifestHash: 'a'.repeat(63) },
+    ]) {
+      expect(await codeOf(asOwner.prepareUpload(req))).toBe(
+        Code.InvalidArgument,
+      )
+    }
   })
 })
 
@@ -157,19 +202,14 @@ describe('CancelUpload', () => {
   it('gives the bytes back, once', async () => {
     const asAdmin = iamClient(app, admin.headers)
     const before = await reserved()
-    const { reservationId } = await asAdmin.prepareUpload({
-      app: App.PHOTOS,
-      sizeBytes: 50n,
-    })
+    const { reservationId } = await reserveForHousehold(admin.id, 50n)
     await asAdmin.cancelUpload({ reservationId })
     await asAdmin.cancelUpload({ reservationId })
     expect(await reserved()).toBe(before)
   })
 
   it("refuses someone else's reservation", async () => {
-    const { reservationId } = await iamClient(app, admin.headers).prepareUpload(
-      { app: App.PHOTOS, sizeBytes: 5n },
-    )
+    const { reservationId } = await reserveForHousehold(admin.id, 5n)
     expect(
       await codeOf(
         iamClient(app, member.headers).cancelUpload({ reservationId }),
@@ -180,9 +220,7 @@ describe('CancelUpload', () => {
 
 describe('reservation sweeper', () => {
   it('refunds an expired reservation exactly once, then stops cleanly', async () => {
-    const { reservationId } = await iamClient(app, admin.headers).prepareUpload(
-      { app: App.PHOTOS, sizeBytes: 77n },
-    )
+    const { reservationId } = await reserveForHousehold(admin.id, 77n)
     const before = await reserved()
     await database.db
       .update(iamUploadReservations)

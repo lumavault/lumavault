@@ -181,6 +181,7 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
           app: App.CINEMA,
           sizeBytes: BigInt(preparedFile.bytes.byteLength),
           sharedLibrary: true,
+          manifestHash: preparedUpload.manifestHash,
         })
         reservationId = reservation.reservationId
         const object = await clients.storage.upload(preparedUpload, {

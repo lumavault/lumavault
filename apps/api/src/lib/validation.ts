@@ -44,6 +44,14 @@ export function requiredObjectIdSchema(field = 'object_id') {
     )
 }
 
+/** Schema for a required lowercase hex SHA-256 field. */
+export function requiredSha256Schema(field: string) {
+  return z
+    .string()
+    .min(1, `${field} is required`)
+    .regex(/^[0-9a-f]{64}$/, `${field} must be a lowercase hex SHA-256`)
+}
+
 /** Schema for a positive signed 32-bit Postgres integer field. */
 export function positiveIntSchema(field: string) {
   return z

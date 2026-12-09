@@ -163,6 +163,7 @@ class UploadQueue {
           app: App.CINEMA,
           sizeBytes: BigInt(file.size),
           sharedLibrary: true,
+          manifestHash: upload.manifestHash,
         },
         { signal },
       )

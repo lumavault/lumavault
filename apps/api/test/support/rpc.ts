@@ -25,3 +25,6 @@ export function iamClient(
     }),
   )
 }
+
+// A well-formed manifest hash for PrepareUpload calls whose upload never reaches a real Gateway.
+export const TEST_MANIFEST_HASH = 'a'.repeat(64)

@@ -50,7 +50,7 @@ import {
   type TestDatabase,
 } from '#test/support/db.js'
 import { ROOMY_DISK } from '#test/support/gateway.js'
-import { iamClient } from '#test/support/rpc.js'
+import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -187,6 +187,7 @@ function prepareSharedUpload(sizeBytes: bigint) {
     app: App.CINEMA,
     sizeBytes,
     sharedLibrary: true,
+    manifestHash: TEST_MANIFEST_HASH,
   })
 }
 
@@ -390,10 +391,11 @@ describe('the cap', () => {
     expect(await codeOf(prepareSharedUpload(1n))).toBe(Code.ResourceExhausted)
     expect(
       await codeOf(
-        iamClient(app, superAdmin.headers).prepareUpload({
-          app: App.ARCADE,
+        reserveUpload(ctx, {
+          userId: superAdmin.id,
+          app: 'arcade',
           sizeBytes: 10n ** 12n,
-          sharedLibrary: true,
+          billing: { kind: 'shared' },
         }),
       ),
     ).toBe('ok')
