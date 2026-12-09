@@ -35,7 +35,8 @@ func toConnectError(ctx context.Context, err error) error {
 		code = connect.CodeNotFound
 	case errors.Is(err, errBelowReserve):
 		code = connect.CodeResourceExhausted
-	case errors.Is(err, chunkstore.ErrChunkNotFound):
+	case errors.Is(err, chunkstore.ErrChunkNotFound),
+		errors.Is(err, chunkstore.ErrSweepRefused):
 		code = connect.CodeFailedPrecondition
 	case errors.Is(err, context.Canceled):
 		code = connect.CodeCanceled

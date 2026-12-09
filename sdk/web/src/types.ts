@@ -111,5 +111,11 @@ export interface RunGarbageCollectionOptions {
    * below one hour.
    */
   gracePeriodMs?: number
+  /**
+   * Lifts the gateway's safety checks, which refuse with failed_precondition a sweep that
+   * would delete chunks while no object references any chunk, or more than half of all chunks
+   * once past 100. Set it only after deleting almost everything on purpose.
+   */
+  allowLargeSweep?: boolean
   signal?: AbortSignal
 }

@@ -275,38 +275,48 @@ func TestRunConfigErrors(t *testing.T) {
 }
 
 func TestOnDemandGC(t *testing.T) {
-	t.Run("removes unreferenced chunks", func(t *testing.T) {
-		dataDir := t.TempDir()
-		ctx := context.Background()
-		cs, err := chunkstore.NewLocalChunkStore(filepath.Join(dataDir, chunkStoreSubdir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		orphan := []byte("dev gc orphan")
-		if _, err := cs.PutChunk(ctx, sha(orphan), bytes.NewReader(orphan)); err != nil {
-			t.Fatal(err)
-		}
-		old := time.Now().Add(-2 * constants.MinGCGracePeriod)
-		if err := os.Chtimes(chunkFile(dataDir, sha(orphan)), old, old); err != nil {
-			t.Fatal(err)
-		}
-		base := startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
-		client := lumavaultv1connect.NewStorageServiceClient(
-			connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
+	dataDir := t.TempDir()
+	ctx := context.Background()
+	cs, err := chunkstore.NewLocalChunkStore(filepath.Join(dataDir, chunkStoreSubdir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := []byte("dev gc orphan")
+	if _, err := cs.PutChunk(ctx, sha(orphan), bytes.NewReader(orphan)); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * constants.MinGCGracePeriod)
+	if err := os.Chtimes(chunkFile(dataDir, sha(orphan)), old, old); err != nil {
+		t.Fatal(err)
+	}
+	base := startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
+	client := lumavaultv1connect.NewStorageServiceClient(
+		connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
 
-		res, err := client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
-			GracePeriod: durationpb.New(constants.MinGCGracePeriod),
-		})
-		if err != nil {
-			t.Fatalf("RunGarbageCollection: %v", err)
-		}
-		if res.GetDeletedCount() != 1 {
-			t.Fatalf("deleted_count = %d, want 1", res.GetDeletedCount())
-		}
-		if _, err := os.Stat(chunkFile(dataDir, sha(orphan))); !os.IsNotExist(err) {
-			t.Fatalf("expected orphan chunk to be removed, stat err = %v", err)
-		}
+	// No object references the chunk, as after a wrong mount, so the sweep is refused.
+	_, err = client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
+		GracePeriod: durationpb.New(constants.MinGCGracePeriod),
 	})
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("RunGarbageCollection with no objects: %v, want failed_precondition", err)
+	}
+	if _, err := os.Stat(chunkFile(dataDir, sha(orphan))); err != nil {
+		t.Fatalf("refused sweep removed the chunk: %v", err)
+	}
+
+	res, err := client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
+		GracePeriod:     durationpb.New(constants.MinGCGracePeriod),
+		AllowLargeSweep: true,
+	})
+	if err != nil {
+		t.Fatalf("RunGarbageCollection with allow_large_sweep: %v", err)
+	}
+	if res.GetDeletedCount() != 1 {
+		t.Fatalf("deleted_count = %d, want 1", res.GetDeletedCount())
+	}
+	if _, err := os.Stat(chunkFile(dataDir, sha(orphan))); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan chunk to be removed, stat err = %v", err)
+	}
 }
 
 func TestFreeSpaceReserve(t *testing.T) {

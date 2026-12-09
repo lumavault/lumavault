@@ -255,6 +255,9 @@ describe('LumaVaultClient against a real gateway', () => {
           gracePeriodMs: 60 * 60 * 1000,
         }),
       ).toBe(0)
+      expect(
+        await serviceClient.runGarbageCollection({ allowLargeSweep: true }),
+      ).toBe(0)
       await expect(
         serviceClient.runGarbageCollection({ gracePeriodMs: 0 }),
       ).rejects.toMatchObject({ code: Code.InvalidArgument })

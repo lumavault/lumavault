@@ -148,6 +148,10 @@ message RunGarbageCollectionRequest {
   // When unset, the Gateway uses its configured GC grace period. Values below 1h are
   // rejected with INVALID_ARGUMENT so GC never races a commit or an upload in progress.
   google.protobuf.Duration grace_period = 1;
+  // Lifts the safety checks that refuse a sweep with FAILED_PRECONDITION: one that would delete
+  // chunks while no object references any chunk (an empty or missing metadata folder), or more
+  // than half of all chunks once past 100. Set it only after deleting almost everything on purpose.
+  bool allow_large_sweep = 2;
 }
 
 message RunGarbageCollectionResponse {
