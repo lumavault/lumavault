@@ -6,8 +6,12 @@
 !pnpm-workspace.yaml
 !core/
 !deploy/docker/healthcheck/
+!deploy/docker/web/
 !sdk/web/
 !apps/api/
+!packages/ui/
+!apps/portal/
+!apps/cinema/web/
 !scripts/db-backup.sh
 
 **/node_modules/
@@ -15,3 +19,7 @@
 **/.env*
 sdk/web/test/
 apps/api/test/
+packages/ui/test/
+apps/portal/test/
+apps/portal/e2e/
+apps/cinema/web/test/
