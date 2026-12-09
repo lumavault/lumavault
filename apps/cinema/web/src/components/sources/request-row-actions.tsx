@@ -4,7 +4,11 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
-import { isActiveStep, stepLabel } from '#/components/sources/my-requests'
+import {
+  isActiveStep,
+  isUnavailableStep,
+  stepLabel,
+} from '#/components/sources/my-requests'
 import { ReadyLink } from '#/components/sources/ready-link'
 import { useRequestTitle } from '#/components/sources/use-request-status'
 import { CheckIcon, RotateCcwIcon, XIcon } from 'lucide-react'
@@ -83,7 +87,7 @@ export function RowActions({
       {request.step === ViewerStep.READY ? (
         <ReadyLink request={request} label={label} className={actionClass} />
       ) : null}
-      {request.step === ViewerStep.UNAVAILABLE && target ? (
+      {isUnavailableStep(request.step) && target ? (
         <Button
           variant="secondary"
           disabled={busy || isPending}

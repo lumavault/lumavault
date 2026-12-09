@@ -1114,6 +1114,11 @@ describe('viewer steps on GetRequestStatuses', () => {
     await setJob({ candidates: [WHEN_READY_PICK] })
     expect((await movie(alice)).step).toBe(ViewerStep.WAITING_IN_LINE)
 
+    // Held in the queue until there is room to start.
+    await setJob({ waitReason: 'low_storage', waitingSince: new Date() })
+    expect((await movie(alice)).step).toBe(ViewerStep.LOW_STORAGE)
+    await setJob({ waitReason: null, waitingSince: null })
+
     await setJob({
       status: 'downloading',
       downloaderStep: 'downloading',
@@ -1136,6 +1141,10 @@ describe('viewer steps on GetRequestStatuses', () => {
       step: ViewerStep.LOW_STORAGE,
       percent: undefined,
     })
+
+    // Ended for lack of space, apart from other ends.
+    await setJob({ status: 'unavailable' })
+    expect((await movie(alice)).step).toBe(ViewerStep.NO_SPACE)
 
     await setJob({ status: 'cancelled' })
     expect((await movie(alice)).step).toBe(ViewerStep.UNAVAILABLE)

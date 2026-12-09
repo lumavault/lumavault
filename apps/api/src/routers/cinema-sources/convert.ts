@@ -65,7 +65,6 @@ import type {
   StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import type { EvictionFactorKindValue } from '#/db/schemas/cinema/storage.js'
-import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -80,6 +79,7 @@ import {
   parseInput,
   positiveIntSchema,
 } from '#/lib/validation.js'
+import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   matchTargetFromWire,
   type CatalogMatchTarget,
@@ -332,12 +332,17 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
 
 /**
  * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
- * Waiting in line. A downloading job shows the downloader's step, or Trying another copy after a
- * failed copy until the next one moves bytes, or Low storage while its file waits for space.
+ * Waiting in line, or Low storage while it waits for room to start. A downloading job shows
+ * the downloader's step, or Trying another copy after a failed copy until the next one moves
+ * bytes, or Low storage while its file waits for space. A job that ended for lack of space is
+ * No space rather than Unavailable.
  */
 export function viewerStepFor(job: DownloadJobRow): ViewerStep {
   switch (job.status) {
     case 'queued':
+      if (job.waitReason === 'low_storage') {
+        return ViewerStep.LOW_STORAGE
+      }
       return job.candidates
         ? ViewerStep.WAITING_IN_LINE
         : ViewerStep.FINDING_A_COPY
@@ -356,6 +361,9 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
     case 'ready':
       return ViewerStep.READY
     case 'unavailable':
+      return job.waitReason === 'low_storage'
+        ? ViewerStep.NO_SPACE
+        : ViewerStep.UNAVAILABLE
     case 'cancelled':
       return ViewerStep.UNAVAILABLE
   }

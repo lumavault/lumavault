@@ -2,6 +2,8 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { getHouseholdForUpdate } from '#/data/iam/household/get-household.js'
 import { addReservedBytes } from '#/data/iam/household/update-household.js'
 import { createUploadReservation } from '#/data/iam/upload-reservation/create-upload-reservation.js'
+import type { DbOrTx } from '#/db/index.js'
+import type { DiskUsage } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { RESERVATION_TTL_MS, SHARED_LIBRARY_APPS } from './constants.js'
@@ -103,14 +105,29 @@ export async function checkDownloadUploadFits(
   const extraBytes = over > 0n ? over : 0n
   const disk = await readCachedDisk(ctx.gateway)
   await ctx.db.transaction(async (tx) => {
-    const settings = await lockInstanceSettings(tx)
-    const refusal =
-      (await getCinemaLibraryRefusal(ctx, tx, extraBytes)) ??
-      (await getInstanceRefusal(ctx, tx, settings, extraBytes, disk))
+    const refusal = await getDownloadRefusal(ctx, tx, extraBytes, disk)
     if (refusal) {
       throw full(refusal)
     }
   })
+}
+
+/**
+ * Why a Cinema download holding extraBytes more is refused, or null when it fits the shared
+ * Cinema library cap, the instance limit, and the free disk. Locks the instance settings row
+ * until tx ends, so downloads and uploads check one at a time.
+ */
+export async function getDownloadRefusal(
+  ctx: Deps,
+  tx: DbOrTx,
+  extraBytes: bigint,
+  disk: DiskUsage,
+): Promise<string | null> {
+  const settings = await lockInstanceSettings(tx)
+  return (
+    (await getCinemaLibraryRefusal(ctx, tx, extraBytes)) ??
+    (await getInstanceRefusal(ctx, tx, settings, extraBytes, disk))
+  )
 }
 
 function full(message: string): ConnectError {

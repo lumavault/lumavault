@@ -24,6 +24,7 @@ import {
   RequestPriority,
   StoredQualitySchema,
   VideoCodec,
+  ViewerStep,
   type DownloadTask,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
@@ -52,6 +53,7 @@ import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import {
   cinemaDownloadJobs,
+  cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
@@ -64,7 +66,11 @@ import {
 } from '#/routers/cinema-sources/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
-import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  appDataHooks,
+  loadModules,
+  type ModuleContext,
+} from '#/server/modules.js'
 import {
   getCinemaLibraryStorage,
   getPoolUsedBytes,
@@ -85,6 +91,7 @@ import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -339,15 +346,18 @@ beforeAll(async () => {
       }
     },
   }
+  const modules = await loadModules()
   ctx = createTestContext(database, {
     env: { LUMAVAULT_GATEWAY_URL: gw.baseUrl },
+    // Downloads in flight count toward the pool, as in production.
+    apps: appDataHooks(modules),
     gateway: createStorageGateway({
       baseUrl: gw.baseUrl,
       serviceKey: TEST_ENV.LUMAVAULT_SERVICE_KEY,
     }),
     tmdb,
   })
-  app = createApp(ctx, await loadModules())
+  app = createApp(ctx, modules)
 
   admin = await signUp(ctx, 'downloader@example.com')
   await ctx.db
@@ -1904,5 +1914,166 @@ describe('storage checks on the upload ticket', () => {
       await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: null })
       await client.cancelDownloadJob({ jobId })
     }
+  })
+})
+
+describe('room check when claiming', () => {
+  const HOUR = 60 * 60 * 1000
+
+  // A job a viewer asked for, whose one candidate advertises sizeBytes.
+  async function requestedJob(
+    sizeBytes: number,
+    options: { tmdbMovieId: number; mode?: 'when_ready' | 'asap' },
+  ): Promise<string> {
+    const jobId = await queueJob({
+      ...options,
+      candidates: [{ ...candidate(0), sizeBytes }],
+    })
+    await ctx.db.insert(cinemaRequests).values({
+      userId: viewer.id,
+      jobId,
+      priority: 'high',
+      mode: options.mode ?? 'when_ready',
+    })
+    return jobId
+  }
+
+  // Leaves room for extraBytes more in the pool.
+  async function leaveRoom(extraBytes: bigint): Promise<void> {
+    await createInstanceSettingsIfMissing(ctx.db)
+    await ctx.db.update(iamInstanceSettings).set({
+      storageLimitBytes: (await getPoolUsedBytes(ctx, ctx.db)) + extraBytes,
+    })
+  }
+
+  async function passNotBefore(jobId: string): Promise<void> {
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ notBefore: new Date(Date.now() - 1_000) })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+  }
+
+  async function claimedJobId(): Promise<string | undefined> {
+    const res = await sourcesClient(admin.headers).claimDownloadJob({})
+    return res.task?.jobId
+  }
+
+  afterEach(async () => {
+    await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: null })
+  })
+
+  it('holds a job that does not fit, keeps its place, and claims it once room appears', async () => {
+    await leaveRoom(5_000n)
+    const big = await requestedJob(10_000, { tmdbMovieId: MOVIE_TMDB_ID })
+    const small = await requestedJob(1_000, {
+      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
+    })
+
+    const before = Date.now()
+    expect(await claimedJobId()).toBe(small)
+    const held = await jobRow(big)
+    expect(held).toMatchObject({ status: 'queued', waitReason: 'low_storage' })
+    expect(held.notBefore!.getTime() - before).toBeGreaterThanOrEqual(
+      STORAGE_WAIT_RETRY_MS,
+    )
+    expect((await jobEvents(big)).map((e) => e.kind)).toEqual(['storage_wait'])
+
+    // Skipped until its not-before time, even once there is room.
+    await leaveRoom(20_000n)
+    expect(await claimedJobId()).toBeUndefined()
+
+    // A newer job of the same priority does not jump ahead of it.
+    const newer = await requestedJob(1_000, {
+      tmdbMovieId: THIRD_MOVIE_TMDB_ID,
+    })
+    await passNotBefore(big)
+    expect(await claimedJobId()).toBe(big)
+    expect(await jobRow(big)).toMatchObject({
+      status: 'downloading',
+      waitReason: null,
+      waitingSince: null,
+      notBefore: null,
+    })
+    expect(await claimedJobId()).toBe(newer)
+  })
+
+  it('counts a claimed job as in use, so the next one must fit beside it', async () => {
+    await leaveRoom(15_000n)
+    const first = await requestedJob(10_000, { tmdbMovieId: MOVIE_TMDB_ID })
+    const second = await requestedJob(10_000, {
+      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
+    })
+    expect(await claimedJobId()).toBe(first)
+    expect(await claimedJobId()).toBeUndefined()
+    expect((await jobRow(second)).waitReason).toBe('low_storage')
+  })
+
+  it('does not claim an upgrade while storage is low', async () => {
+    await leaveRoom(5_000n)
+    const requested = await requestedJob(10_000, { tmdbMovieId: MOVIE_TMDB_ID })
+    const upgrade = await queueJob({
+      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
+      candidates: [{ ...candidate(0), sizeBytes: 1_000 }],
+    })
+
+    // The upgrade fits, but the requested job just found storage low.
+    expect(await claimedJobId()).toBeUndefined()
+    expect((await jobRow(upgrade)).status).toBe('queued')
+
+    await leaveRoom(20_000n)
+    await passNotBefore(requested)
+    expect(await claimedJobId()).toBe(requested)
+    expect(await claimedJobId()).toBe(upgrade)
+  })
+
+  it('ends a queued job that has waited 24 hours for room', async () => {
+    await leaveRoom(5_000n)
+    const jobId = await requestedJob(10_000, { tmdbMovieId: MOVIE_TMDB_ID })
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({
+        waitReason: 'low_storage',
+        waitingSince: new Date(Date.now() - STORAGE_WAIT_LIMIT_MS - HOUR),
+      })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+
+    expect(await claimedJobId()).toBeUndefined()
+    const job = await jobRow(jobId)
+    expect(job).toMatchObject({
+      status: 'unavailable',
+      attempts: 0,
+      waitReason: 'low_storage',
+    })
+    expect(job.error).toContain('storage stayed full for 24 hours')
+    expect((await eventKinds(jobId)).at(-1)).toBe('unavailable')
+  })
+
+  it('refuses a Play now job that cannot fit, and its viewer sees there is no space', async () => {
+    const account = await makeCinemaViewer('no-space@example.com')
+    await leaveRoom(5_000n)
+    const jobId = await queueJob({
+      tmdbMovieId: MOVIE_TMDB_ID,
+      mode: 'asap',
+      candidates: [{ ...candidate(0), sizeBytes: 10_000 }],
+    })
+    await ctx.db.insert(cinemaRequests).values({
+      userId: account.id,
+      jobId,
+      priority: 'high',
+      mode: 'asap',
+    })
+
+    expect(await claimedJobId()).toBeUndefined()
+    const job = await jobRow(jobId)
+    expect(job).toMatchObject({ status: 'unavailable', attempts: 0 })
+    expect(job.error).toContain('storage is low')
+    expect((await eventKinds(jobId)).at(-1)).toBe('unavailable')
+
+    const { requests } = await sourcesClient(account.headers).listMyRequests({})
+    expect(requests.map((r) => r.step)).toEqual([ViewerStep.NO_SPACE])
+    const wire = JSON.stringify(requests, (_key, value: unknown) =>
+      typeof value === 'bigint' ? value.toString() : value,
+    )
+    expect(wire).not.toMatch(/Test Source|Stream|torrent/i)
   })
 })

@@ -26,6 +26,7 @@ const STEP_LABEL: Record<ViewerStep, string> = {
   [ViewerStep.UNAVAILABLE]: 'Unavailable',
   [ViewerStep.TRYING_ANOTHER_COPY]: 'Trying another copy',
   [ViewerStep.LOW_STORAGE]: 'Waiting for space',
+  [ViewerStep.NO_SPACE]: 'Not enough space',
 }
 
 export function stepLabel(step: ViewerStep): string {
@@ -52,6 +53,7 @@ const STAGE_INDEX: Record<ViewerStep, number> = {
   [ViewerStep.LOW_STORAGE]: 3,
   [ViewerStep.READY]: 4,
   [ViewerStep.UNAVAILABLE]: -1,
+  [ViewerStep.NO_SPACE]: -1,
 }
 
 // Ordered stages for the loading checklist, with done/current/upcoming state for each.
@@ -124,12 +126,18 @@ export function overallProgress(step: ViewerStep, percent?: number): number {
     case ViewerStep.READY:
       return 100
     case ViewerStep.UNAVAILABLE:
+    case ViewerStep.NO_SPACE:
       return 0
   }
 }
 
 export function isActiveStep(step: ViewerStep): boolean {
-  return step !== ViewerStep.READY && step !== ViewerStep.UNAVAILABLE
+  return step !== ViewerStep.READY && !isUnavailableStep(step)
+}
+
+// Steps of a request that ended without a copy.
+export function isUnavailableStep(step: ViewerStep): boolean {
+  return step === ViewerStep.UNAVAILABLE || step === ViewerStep.NO_SPACE
 }
 
 export interface RequestedSeason {
@@ -147,8 +155,7 @@ export interface SeriesRequestGroup {
 }
 
 export type RequestGroup =
-  | { kind: 'movie'; request: MyRequest }
-  | SeriesRequestGroup
+  { kind: 'movie'; request: MyRequest } | SeriesRequestGroup
 
 function episodeOf(request: MyRequest) {
   return request.target?.target.case === 'episode'
@@ -229,9 +236,7 @@ export function seriesStatusSummary(episodes: MyRequest[]): string {
   }
   const active = episodes.filter((ep) => isActiveStep(ep.step)).length
   const ready = episodes.filter((ep) => ep.step === ViewerStep.READY).length
-  const unavailable = episodes.filter(
-    (ep) => ep.step === ViewerStep.UNAVAILABLE,
-  ).length
+  const unavailable = episodes.filter((ep) => isUnavailableStep(ep.step)).length
   if (ready === episodes.length) {
     return 'All ready'
   }

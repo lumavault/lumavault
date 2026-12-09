@@ -406,6 +406,9 @@ enum ViewerStep {
   VIEWER_STEP_TRYING_ANOTHER_COPY = 9;
   // Storage is too full to save the copy, so the job waits for space.
   VIEWER_STEP_LOW_STORAGE = 10;
+  // Storage stayed too full, so the request ended without a copy. A Play now request ends here
+  // at once when its copy cannot fit; other requests after waiting 24 hours.
+  VIEWER_STEP_NO_SPACE = 11;
 }
 
 message TitleRequestStatus {
