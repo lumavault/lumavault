@@ -28,3 +28,10 @@ export const MAX_PG_INT = 2_147_483_647
 
 // Largest signed 64-bit integer a Postgres bigint column holds.
 export const MAX_PG_BIGINT = 2n ** 63n - 1n
+
+// Boot waits this long for Postgres to accept connections before the process gives up and exits.
+export const DB_BOOT_WAIT_MS = 60_000
+
+// First and largest pause between boot connection attempts; the pause doubles up to the cap.
+export const DB_BOOT_RETRY_INITIAL_MS = 1_000
+export const DB_BOOT_RETRY_MAX_MS = 5_000
