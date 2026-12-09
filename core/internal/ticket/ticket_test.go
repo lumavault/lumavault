@@ -81,7 +81,7 @@ func TestVectors(t *testing.T) {
 // Sign must reproduce the independent generator's tokens byte for byte.
 func TestSignMatchesVectors(t *testing.T) {
 	vf, _ := loadVectors(t)
-	for _, tc := range vf.Valid[:3] {
+	for _, tc := range append(vf.Valid[:3:3], vf.Valid[len(vf.Valid)-1]) {
 		got, err := Sign([]byte(vf.Secret), tc.Claims)
 		if err != nil {
 			t.Fatal(err)
@@ -131,6 +131,34 @@ func TestServiceKeyMatches(t *testing.T) {
 	for _, tc := range cases {
 		if got := ServiceKeyMatches(tc.configured, tc.presented); got != tc.want {
 			t.Errorf("ServiceKeyMatches(%q, %q) = %v, want %v", tc.configured, tc.presented, got, tc.want)
+		}
+	}
+}
+
+func TestManifestHashVectors(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sdk", "testdata", "manifest-vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vf struct {
+		Vectors []struct {
+			Name               string   `json:"name"`
+			SizeBytes          uint64   `json:"sizeBytes"`
+			ChunkSizeBytes     uint32   `json:"chunkSizeBytes"`
+			ThumbnailChunkHash string   `json:"thumbnailChunkHash"`
+			ChunkHashes        []string `json:"chunkHashes"`
+			ManifestHash       string   `json:"manifestHash"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(data, &vf); err != nil {
+		t.Fatal(err)
+	}
+	if len(vf.Vectors) == 0 {
+		t.Fatal("no manifest vectors")
+	}
+	for _, tc := range vf.Vectors {
+		if got := ManifestHash(tc.SizeBytes, tc.ChunkSizeBytes, tc.ThumbnailChunkHash, tc.ChunkHashes); got != tc.ManifestHash {
+			t.Errorf("%s: ManifestHash = %s, want %s", tc.Name, got, tc.ManifestHash)
 		}
 	}
 }
