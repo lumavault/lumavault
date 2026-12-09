@@ -173,7 +173,9 @@ describe('Super-Admin workers route (/admin/workers)', () => {
     // A forced run is one-off, so the grace override clears afterwards.
     await waitFor(() => {
       expect(
-        screen.getByRole('checkbox', { name: 'Ignore 24-hour grace period' }),
+        screen.getByRole('checkbox', {
+          name: 'Use 1-hour minimum grace period',
+        }),
       ).not.toBeChecked()
     })
     expect(screen.getAllByRole('button', { name: 'Run now' })).toHaveLength(2)
