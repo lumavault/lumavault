@@ -146,6 +146,8 @@ function buildSyntheticFmp4(
 }
 
 async function uploadToGateway(bytes: Uint8Array, filename: string) {
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const upload = await sdk.prepareUpload(bytes)
   const { uploadTicket } = await iamClient(
     app,
     superAdmin.headers,
@@ -153,9 +155,9 @@ async function uploadToGateway(bytes: Uint8Array, filename: string) {
     app: 2, // App.CINEMA
     sizeBytes: BigInt(bytes.byteLength),
     sharedLibrary: true,
+    manifestHash: upload.manifestHash,
   })
-  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  const uploaded = await sdk.upload(await sdk.prepareUpload(bytes), {
+  const uploaded = await sdk.upload(upload, {
     namespace: Namespace.CINEMA,
     filename,
     mimeType: 'video/mp4',

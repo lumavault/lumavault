@@ -25,14 +25,20 @@ import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { uploadMock } = vi.hoisted(() => ({ uploadMock: vi.fn() }))
+const { uploadMock, MANIFEST_HASH } = vi.hoisted(() => ({
+  uploadMock: vi.fn(),
+  MANIFEST_HASH: 'c'.repeat(64),
+}))
 
 vi.mock('@lumavault/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@lumavault/sdk')>()
   return {
     ...actual,
     LumaVaultClient: class {
-      prepareUpload = async (input: Blob | Uint8Array) => ({ input })
+      prepareUpload = async (input: Blob | Uint8Array) => ({
+        input,
+        manifestHash: MANIFEST_HASH,
+      })
       upload = uploadMock
     },
   }
@@ -407,6 +413,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
       app: App.CINEMA,
       sizeBytes: 11n,
       sharedLibrary: true,
+      manifestHash: MANIFEST_HASH,
     })
     expect(uploadMock.mock.calls[0]?.[1]).toMatchObject({
       namespace: Namespace.CINEMA,

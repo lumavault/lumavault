@@ -44,6 +44,7 @@ import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import {
   APP_NAMESPACE,
+  reserveUpload,
   signObjectReadTicket,
   storeServerObject,
 } from '#/services/quotas/index.js'
@@ -63,7 +64,7 @@ import {
   startTestGateway,
   type TestGateway,
 } from '#test/support/gateway.js'
-import { iamClient } from '#test/support/rpc.js'
+import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -322,6 +323,7 @@ async function prepareSharedCinemaUpload(
     app: App.CINEMA,
     sizeBytes: reserveSize,
     sharedLibrary: true,
+    manifestHash: TEST_MANIFEST_HASH,
   })
   const objectId = gateway.commit({
     app: 'cinema',
@@ -562,13 +564,13 @@ describe('AddMediaFile', () => {
     )
 
     // Household-billed Cinema reservation is refused without modifying household bytes.
-    const householdRes = await iamClient(app, superAdmin.headers).prepareUpload(
-      {
-        app: App.CINEMA,
-        sizeBytes: 100n,
-        sharedLibrary: false,
-      },
-    )
+    // PrepareUpload refuses both, so reserve directly to prove the finish refuses them too.
+    const householdRes = await reserveUpload(ctx, {
+      userId: superAdmin.id,
+      app: 'cinema',
+      sizeBytes: 100n,
+      billing: { kind: 'household', householdId },
+    })
     const householdObj = gateway.commit({
       app: 'cinema',
       filename: 'hh.mp4',
@@ -590,10 +592,11 @@ describe('AddMediaFile', () => {
     expect(hh?.usedBytes).toBe(0n)
 
     // Shared-library Arcade reservation is refused by CinemaService.
-    const arcadeRes = await iamClient(app, superAdmin.headers).prepareUpload({
-      app: App.ARCADE,
+    const arcadeRes = await reserveUpload(ctx, {
+      userId: superAdmin.id,
+      app: 'arcade',
       sizeBytes: 100n,
-      sharedLibrary: true,
+      billing: { kind: 'shared' },
     })
     const arcadeObj = gateway.commit({
       app: 'arcade',
@@ -615,6 +618,7 @@ describe('AddMediaFile', () => {
       app: App.CINEMA,
       sizeBytes: 100n,
       sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
     expect(
       await codeOf(
@@ -632,6 +636,7 @@ describe('AddMediaFile', () => {
       app: App.CINEMA,
       sizeBytes: 100n,
       sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
     expect(
       await codeOf(
@@ -970,6 +975,7 @@ describe('AddMediaFile', () => {
       app: App.CINEMA,
       sizeBytes: 3_000n,
       sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
     expect(
       await codeOf(
@@ -1693,6 +1699,7 @@ describe('UpdateMediaFileAudio', () => {
       app: App.CINEMA,
       sizeBytes: 1_000n,
       sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
     expect(
       await codeOf(
@@ -2298,6 +2305,8 @@ describe('DeleteMediaFile against a running Gateway', () => {
 
   it('deletes the object from the Storage Gateway and stays idempotent on repeat calls', async () => {
     const mp4 = ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512)
+    const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+    const upload = await sdk.prepareUpload(mp4)
     const { reservationId, uploadTicket } = await iamClient(
       gwApp,
       gwAdmin.headers,
@@ -2305,10 +2314,10 @@ describe('DeleteMediaFile against a running Gateway', () => {
       app: App.CINEMA,
       sizeBytes: BigInt(mp4.byteLength),
       sharedLibrary: true,
+      manifestHash: upload.manifestHash,
     })
 
-    const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-    const uploaded = await sdk.upload(await sdk.prepareUpload(mp4), {
+    const uploaded = await sdk.upload(upload, {
       namespace: Namespace.CINEMA,
       filename: 'gateway-delete.mp4',
       mimeType: 'video/mp4',

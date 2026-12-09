@@ -68,6 +68,7 @@ async function uploadSharedMp4(
       app: App.CINEMA,
       sizeBytes: BigInt(file.size),
       sharedLibrary: true,
+      manifestHash: upload.manifestHash,
     },
     { signal },
   )
@@ -165,7 +166,12 @@ export function createLibrary(deps: LibraryDeps): Library {
         onProgress: reportProgress,
       })
       const prepared = await deps.iam.prepareUpload(
-        { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
+        {
+          app: App.CINEMA,
+          sizeBytes: BigInt(file.size),
+          sharedLibrary: true,
+          manifestHash: upload.manifestHash,
+        },
         { signal },
       )
       const reservationsToCancel = [prepared.reservationId]
@@ -246,7 +252,12 @@ export function createLibrary(deps: LibraryDeps): Library {
       }
       const upload = await deps.storage.prepareUpload(file, { signal })
       const prepared = await deps.iam.prepareUpload(
-        { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
+        {
+          app: App.CINEMA,
+          sizeBytes: BigInt(file.size),
+          sharedLibrary: true,
+          manifestHash: upload.manifestHash,
+        },
         { signal },
       )
       try {

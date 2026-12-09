@@ -24,14 +24,20 @@ import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { uploadMock } = vi.hoisted(() => ({ uploadMock: vi.fn() }))
+const { uploadMock, MANIFEST_HASH } = vi.hoisted(() => ({
+  uploadMock: vi.fn(),
+  MANIFEST_HASH: 'c'.repeat(64),
+}))
 
 vi.mock('@lumavault/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@lumavault/sdk')>()
   return {
     ...actual,
     LumaVaultClient: class {
-      prepareUpload = async (input: Blob | Uint8Array) => ({ input })
+      prepareUpload = async (input: Blob | Uint8Array) => ({
+        input,
+        manifestHash: MANIFEST_HASH,
+      })
       upload = uploadMock
     },
   }
@@ -156,9 +162,10 @@ describe('SubtitlesDialog', () => {
       app: App.CINEMA,
       sharedLibrary: true,
       sizeBytes: BigInt(new TextEncoder().encode(vttBody).byteLength),
+      manifestHash: MANIFEST_HASH,
     })
     expect(uploadMock).toHaveBeenCalledWith(
-      { input: expect.any(Uint8Array) },
+      { input: expect.any(Uint8Array), manifestHash: MANIFEST_HASH },
       expect.objectContaining({
         namespace: Namespace.CINEMA,
         ticket: 'ticket-1',

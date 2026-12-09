@@ -249,6 +249,8 @@ async function attachSubtitle(mediaFileId: string): Promise<void> {
   const vtt = new TextEncoder().encode(
     'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n',
   )
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const upload = await sdk.prepareUpload(vtt)
   const prepared = await createClient(
     IamService,
     transport(admin.headers),
@@ -256,9 +258,9 @@ async function attachSubtitle(mediaFileId: string): Promise<void> {
     app: App.CINEMA,
     sizeBytes: BigInt(vtt.byteLength),
     sharedLibrary: true,
+    manifestHash: upload.manifestHash,
   })
-  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  const uploaded = await sdk.upload(await sdk.prepareUpload(vtt), {
+  const uploaded = await sdk.upload(upload, {
     namespace: Namespace.CINEMA,
     filename: 'download.ja.vtt',
     mimeType: 'text/vtt',

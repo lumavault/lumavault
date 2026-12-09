@@ -33,7 +33,7 @@ import { SUBTITLE_MAX_BYTES } from '#/routers/cinema/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
-import { APP_NAMESPACE } from '#/services/quotas/index.js'
+import { APP_NAMESPACE, reserveUpload } from '#/services/quotas/index.js'
 import {
   createTestContext,
   signUp,
@@ -50,7 +50,7 @@ import {
   startTestGateway,
   type TestGateway,
 } from '#test/support/gateway.js'
-import { iamClient } from '#test/support/rpc.js'
+import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -237,6 +237,7 @@ async function addMp4(filename = 'Arrival.2016.mp4') {
     app: App.CINEMA,
     sizeBytes: BigInt(data.byteLength),
     sharedLibrary: true,
+    manifestHash: TEST_MANIFEST_HASH,
   })
   const objectId = gateway.commit({ filename, mimeType: 'video/mp4', data })
   const res = await cinemaClient(app, superAdmin.headers).addMediaFile({
@@ -264,6 +265,7 @@ async function uploadSubtitle(options: {
     app: App.CINEMA,
     sizeBytes,
     sharedLibrary: true,
+    manifestHash: TEST_MANIFEST_HASH,
   })
   const objectId = gateway.commit({
     filename: 'track.vtt',
@@ -369,6 +371,7 @@ describe('subtitle permissions', () => {
       app: App.CINEMA,
       sizeBytes: BigInt(data.byteLength),
       sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
     const objId = gateway.commit({ data, mimeType: 'text/vtt' })
     expect(
@@ -394,10 +397,12 @@ describe('subtitle permissions', () => {
       storageCapBytes: 1024n * 1024n,
     })
 
-    const hhRes = await iamClient(app, superAdmin.headers).prepareUpload({
-      app: App.CINEMA,
+    // PrepareUpload refuses household uploads, so reserve directly to prove the finish does too.
+    const hhRes = await reserveUpload(ctx, {
+      userId: superAdmin.id,
+      app: 'cinema',
       sizeBytes: BigInt(data.byteLength),
-      sharedLibrary: false,
+      billing: { kind: 'household', householdId: household.id },
     })
     expect(
       await codeOf(
@@ -716,12 +721,14 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
 
     // Upload an MP4 and match it to a movie.
     const videoData = mp4Bytes()
+    const videoUpload = await sdk.prepareUpload(videoData)
     const videoPrep = await adminIam.prepareUpload({
       app: App.CINEMA,
       sizeBytes: BigInt(videoData.byteLength),
       sharedLibrary: true,
+      manifestHash: videoUpload.manifestHash,
     })
-    const videoObj = await sdk.upload(await sdk.prepareUpload(videoData), {
+    const videoObj = await sdk.upload(videoUpload, {
       namespace: Namespace.CINEMA,
       ticket: videoPrep.uploadTicket,
       filename: 'Arrival.mp4',
@@ -742,12 +749,14 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
 
     // Upload a WebVTT subtitle track to the media file.
     const vttData = encoder.encode(SAMPLE_VTT)
+    const subUpload = await sdk.prepareUpload(vttData)
     const subPrep = await adminIam.prepareUpload({
       app: App.CINEMA,
       sizeBytes: BigInt(vttData.byteLength),
       sharedLibrary: true,
+      manifestHash: subUpload.manifestHash,
     })
-    const subObj = await sdk.upload(await sdk.prepareUpload(vttData), {
+    const subObj = await sdk.upload(subUpload, {
       namespace: Namespace.CINEMA,
       ticket: subPrep.uploadTicket,
       filename: 'Arrival.en.vtt',

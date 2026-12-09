@@ -13,7 +13,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { iamClient } from '#test/support/rpc.js'
+import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -259,6 +259,8 @@ describe('the setup response', () => {
     const res = await iamClient(server.app, headers).prepareUpload({
       app: App.CINEMA,
       sizeBytes: 100n,
+      sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
     expect(res.uploadTicket).toBeTruthy()
   })

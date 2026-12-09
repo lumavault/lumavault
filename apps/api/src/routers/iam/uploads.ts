@@ -7,9 +7,11 @@ import {
   requireSignedIn,
   requireSuperAdmin,
 } from '#/guards.js'
+import { parseInput, requiredSha256Schema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 import {
   APP_NAMESPACE,
+  CLAIMABLE_UPLOAD_APPS,
   cancelReservation,
   reserveUpload,
   type Billing,
@@ -28,6 +30,10 @@ export const module: ApiModule = {
           Code.InvalidArgument,
         )
       }
+      const manifestHash = parseInput(
+        requiredSha256Schema('manifest_hash'),
+        req.manifestHash,
+      )
 
       let userId: string
       let billing: Billing
@@ -39,6 +45,12 @@ export const module: ApiModule = {
         userId = viewer.userId
         billing = { kind: 'household', householdId: household.householdId }
       }
+      if (!CLAIMABLE_UPLOAD_APPS[billing.kind].includes(app)) {
+        throw new ConnectError(
+          'uploads for this app and library are not supported yet',
+          Code.Unimplemented,
+        )
+      }
 
       const reservation = await reserveUpload(ctx, {
         userId,
@@ -49,6 +61,7 @@ export const module: ApiModule = {
       const { ticket, expiresAt } = signUploadTicket(ctx.config.ticketSecret, {
         namespace: APP_NAMESPACE[app],
         maxSizeBytes: req.sizeBytes,
+        manifestHash,
       })
       return {
         reservationId: reservation.reservationId,
