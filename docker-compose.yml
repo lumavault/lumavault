@@ -27,9 +27,8 @@ services:
       - '127.0.0.1:1025:1025'
       - '127.0.0.1:8025:8025'
 
-  # Each night dumps Postgres and snapshots the dump with the Gateway's media using restic, and
-  # copies the dump to Neon, 03:00 in TZ by default. Each target is off until its settings are in
-  # .env, and with neither the service idles. See docs/BACKUPS.md.
+  # Each night dumps Postgres and snapshots the dump with the Gateway's media using restic, 03:00
+  # in TZ by default. Idles until RESTIC_REPOSITORY is set in .env. See docs/BACKUPS.md.
   backup:
     build:
       dockerfile_inline: |
@@ -43,7 +42,6 @@ services:
       PGUSER: ${POSTGRES_USER:-lumavault}
       PGPASSWORD: ${POSTGRES_PASSWORD:-lumavault}
       PGDATABASE: ${POSTGRES_DB:-lumavault}
-      LUMAVAULT_BACKUP_DATABASE_URL: ${LUMAVAULT_BACKUP_DATABASE_URL:-}
       LUMAVAULT_BACKUP_SCHEDULE: ${LUMAVAULT_BACKUP_SCHEDULE:-0 3 * * *}
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
       RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
