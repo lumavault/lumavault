@@ -5,6 +5,7 @@ import type { DbOrTx } from '#/db/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { APP_NAMESPACE } from './constants.js'
+import { getLateCommitError } from './finish.js'
 import type {
   ServerObjectClaim,
   StoredServerObject,
@@ -43,6 +44,11 @@ export async function storeServerObject(
     filename,
     mimeType,
   })
+  const late = getLateCommitError(stored)
+  if (late) {
+    await ctx.gateway.delete(stored.id)
+    throw late
+  }
 
   try {
     await claimServerObject(ctx.db, {

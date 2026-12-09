@@ -17,8 +17,8 @@ export async function getObjectClaim(
   return claim ?? null
 }
 
-/** Which of the given objects have a claim, released or not. */
-export async function getClaimedObjectIds(
+/** Which of the given objects have a claim that has not been released. */
+export async function getActivelyClaimedObjectIds(
   db: DbOrTx,
   objectIds: string[],
 ): Promise<Set<string>> {
@@ -28,7 +28,12 @@ export async function getClaimedObjectIds(
   const rows = await db
     .select({ objectId: iamObjectClaims.objectId })
     .from(iamObjectClaims)
-    .where(inArray(iamObjectClaims.objectId, objectIds))
+    .where(
+      and(
+        inArray(iamObjectClaims.objectId, objectIds),
+        isNull(iamObjectClaims.releasedAt),
+      ),
+    )
   return new Set(rows.map((r) => r.objectId))
 }
 

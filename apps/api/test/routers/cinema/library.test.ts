@@ -102,6 +102,7 @@ class FakeGateway implements StorageGateway {
         sha256Digest: '0'.repeat(64),
         mimeType: options.mimeType ?? '',
         filename: options.filename ?? '',
+        createdAt: new Date(),
       },
       data: options.data,
     })
@@ -132,6 +133,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt: new Date(),
     }
     this.objects.set(id, { stored, data: input.bytes })
     return stored

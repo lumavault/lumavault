@@ -43,7 +43,11 @@ class FakeGateway implements StorageGateway {
   /** Null when the Gateway cannot be reached. */
   disk: DiskUsage | null = ROOMY_DISK
 
-  commit(app: 'photos' | 'cinema' | 'arcade', sizeBytes: bigint): string {
+  commit(
+    app: 'photos' | 'cinema' | 'arcade',
+    sizeBytes: bigint,
+    createdAt: Date | null = new Date(),
+  ): string {
     const id = randomUUID()
     this.objects.set(id, {
       id,
@@ -52,6 +56,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: '',
       filename: '',
+      createdAt,
     })
     return id
   }
@@ -73,6 +78,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt: new Date(),
     }
     this.objects.set(id, stored)
     return stored
@@ -128,6 +134,8 @@ async function setCap(storageCapBytes: bigint) {
     .set({ storageCapBytes })
     .where(eq(iamHouseholds.householdId, householdId))
 }
+
+const HOUR_MS = 60 * 60 * 1000
 
 const reserve = (sizeBytes: bigint, app: 'photos' | 'cinema' = 'photos') =>
   reserveUpload(ctx, {
@@ -493,6 +501,60 @@ describe('finish', () => {
     ).toBe(Code.ResourceExhausted)
     expect(gateway.objects.has(objectId)).toBe(false)
     expect(await usage()).toEqual({ used: 0n, reserved: 0n })
+  })
+
+  it('refuses and deletes an object committed 37 hours ago, giving back its reservation', async () => {
+    const r = await reserve(100n)
+    const objectId = gateway.commit(
+      'photos',
+      80n,
+      new Date(Date.now() - 37 * HOUR_MS),
+    )
+    const finish = () =>
+      finishUpload(ctx, { userId, reservationId: r.reservationId, objectId })
+    expect(await codeOf(finish())).toBe(Code.FailedPrecondition)
+    expect(gateway.objects.has(objectId)).toBe(false)
+    expect(await usage()).toEqual({ used: 0n, reserved: 0n })
+
+    const fresh = gateway.commit('photos', 80n)
+    expect(
+      await messageOf(
+        finishUpload(ctx, {
+          userId,
+          reservationId: r.reservationId,
+          objectId: fresh,
+        }),
+      ),
+    ).toBe('reservation was cancelled')
+  })
+
+  it('refuses an object with no commit time', async () => {
+    const r = await reserve(100n)
+    const objectId = gateway.commit('photos', 80n, null)
+    expect(
+      await messageOf(
+        finishUpload(ctx, { userId, reservationId: r.reservationId, objectId }),
+      ),
+    ).toBe('object has no commit time on the Storage Gateway; upload it again')
+    expect(gateway.objects.has(objectId)).toBe(false)
+  })
+
+  it('still answers a retry of a finish that claimed the object before the deadline', async () => {
+    const r = await reserve(100n)
+    const objectId = gateway.commit(
+      'photos',
+      80n,
+      new Date(Date.now() - 35 * HOUR_MS),
+    )
+    const finish = () =>
+      finishUpload(ctx, { userId, reservationId: r.reservationId, objectId })
+    const first = await finish()
+    gateway.objects.get(objectId)!.createdAt = new Date(
+      Date.now() - 37 * HOUR_MS,
+    )
+    expect(await finish()).toEqual(first)
+    expect(gateway.objects.has(objectId)).toBe(true)
+    expect(await usage()).toEqual({ used: 80n, reserved: 0n })
   })
 })
 

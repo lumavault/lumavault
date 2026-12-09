@@ -113,6 +113,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: createHash('sha256').update(input.bytes).digest('hex'),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt: new Date(),
     }
     this.objects.set(id, stored)
     this.blobs.set(id, new Uint8Array(input.bytes))

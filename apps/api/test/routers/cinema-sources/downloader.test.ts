@@ -77,7 +77,15 @@ import {
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 const MOVIE_TMDB_ID = 603
 const OTHER_MOVIE_TMDB_ID = 604
@@ -483,6 +491,38 @@ describe('a fake downloader working a job', () => {
       status: 'ready',
       mediaFileId: null,
     })
+  })
+
+  it('refuses and removes an object committed 37 hours ago', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const stat = ctx.gateway.stat.bind(ctx.gateway)
+    const spy = vi.spyOn(ctx.gateway, 'stat').mockImplementation(async (id) => {
+      const stored = await stat(id)
+      return (
+        stored && {
+          ...stored,
+          createdAt: new Date(Date.now() - 37 * 60 * 60 * 1000),
+        }
+      )
+    })
+    try {
+      expect(
+        await codeOf(
+          sourcesClient(admin.headers).finishDownloadJob({
+            jobId,
+            leaseToken: task.leaseToken,
+            objectId,
+            quality: storedQuality(),
+          }),
+        ),
+      ).toBe(Code.FailedPrecondition)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
   it('refuses a file that is not MP4 or MOV and removes it', async () => {
