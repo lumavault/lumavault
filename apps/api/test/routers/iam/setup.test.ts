@@ -1,6 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { App, Role } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { getAuditEvents } from '#/data/iam/audit-event/get-audit-event.js'
 import { user } from '#/db/schemas/auth.js'
 import { iamHouseholds } from '#/db/schemas/iam.js'
 import { IAM_APPS, SETUP_STORAGE_CAP_BYTES } from '#/iam/constants.js'
@@ -174,6 +175,12 @@ describe('first-run setup', () => {
     const users = await server.database.db.select().from(user)
     expect(users).toHaveLength(1)
     expect(users[0]?.role).toBe(SUPER_ADMIN_ROLE)
+    // Only the call that won is audited.
+    const audited = await getAuditEvents(server.ctx.db, {
+      action: 'setup.complete',
+    })
+    expect(audited).toHaveLength(1)
+    expect(audited[0]?.actorUserId).toBe(users[0]?.id)
   })
 
   it('stays closed afterwards', async () => {
@@ -232,6 +239,26 @@ describe('the setup response', () => {
       reservedBytes: 0n,
       remainingBytes: SETUP_STORAGE_CAP_BYTES,
     })
+  })
+
+  it('audits setup as done by the new admin', async () => {
+    const viewer = await iamClient(server.app, headers).getViewer({})
+    expect(
+      await getAuditEvents(server.ctx.db, { action: 'setup.complete' }),
+    ).toEqual([
+      expect.objectContaining({
+        actorUserId: viewer.user!.id,
+        actorEmail: 'root@example.com',
+        householdId: viewer.household!.id,
+        targetType: 'instance',
+        after: {
+          name: 'Root',
+          email: 'root@example.com',
+          householdName: 'Home',
+          storageLimitBytes: setup.storageLimitBytes.toString(),
+        },
+      }),
+    ])
   })
 
   it('stores the instance limit for the storage RPC', async () => {

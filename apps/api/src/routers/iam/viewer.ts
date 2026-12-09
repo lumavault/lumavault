@@ -10,6 +10,7 @@ import {
 import { requireSession, requireSignedIn } from '#/guards.js'
 import type { ApiModule } from '#/server/modules.js'
 import { requestKey } from '#/server/request.js'
+import { auditActor, recordAuditAfter } from '#/services/audit/index.js'
 import { APIError } from 'better-auth/api'
 
 import {
@@ -53,7 +54,7 @@ export const module: ApiModule = {
     })
 
     router.rpc(IamService.method.setPassword, async (req, call) => {
-      await requireSession(call, ctx)
+      const viewer = await requireSession(call, ctx)
       const headers = call.values.get(requestKey)?.headers ?? call.requestHeader
       try {
         await ctx.auth.api.setPassword({
@@ -75,6 +76,12 @@ export const module: ApiModule = {
         }
         throw err
       }
+      // Better Auth commits the password on its own connection, so the row is written after.
+      await recordAuditAfter(ctx.db, auditActor(call.values, viewer), {
+        action: 'user.password_set',
+        targetType: 'user',
+        targetId: viewer.userId,
+      })
       return {}
     })
   },

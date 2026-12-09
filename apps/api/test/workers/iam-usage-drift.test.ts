@@ -6,6 +6,7 @@ import {
   iamUploadReservations,
 } from '#/db/schemas/iam.js'
 import { loadModules, workerDefinitions } from '#/server/modules.js'
+import { SYSTEM_ACTOR } from '#/services/audit/index.js'
 import {
   IAM_USAGE_DRIFT_WORKER_ID,
   reportUsageDrift,
@@ -185,7 +186,8 @@ describe('reportUsageDrift', () => {
       (w) => w.id === IAM_USAGE_DRIFT_WORKER_ID,
     )
     expect(worker?.schedule).toBe('Every 1 hour')
-    const run = () => worker!.run(ctx, { ignoreGracePeriod: false })
+    const run = () =>
+      worker!.run(ctx, { ignoreGracePeriod: false, actor: SYSTEM_ACTOR })
 
     expect(await run()).toBe('No drift found')
 

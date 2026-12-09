@@ -15,6 +15,7 @@ import { createAddonClient } from '#/lib/addons/index.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   signUp,
@@ -250,5 +251,66 @@ describe('source management', () => {
     for (const call of calls) {
       expect(await codeOf(call())).toBe(Code.PermissionDenied)
     }
+  })
+})
+
+describe('audit trail', () => {
+  it('audits adding, disabling, and removing a source, and not refusals', async () => {
+    const client = sourcesClient(superAdmin.headers)
+    const manifestUrl = `${addonOrigin}/audit/manifest.json`
+    let sourceId = ''
+
+    const added = await auditDuring(ctx.db, 'cinema.source_add', async () => {
+      sourceId = (await client.addSource({ manifestUrl })).source!.id
+      expect(await codeOf(client.addSource({ manifestUrl }))).toBe(
+        Code.AlreadyExists,
+      )
+    })
+    expect(added).toEqual([
+      expect.objectContaining({
+        actorUserId: superAdmin.id,
+        targetType: 'source',
+        targetId: sourceId,
+        after: { manifestUrl, name: 'Fake Add-on' },
+      }),
+    ])
+
+    const toggled = await auditDuring(
+      ctx.db,
+      'cinema.source_enable',
+      async () => {
+        await client.setSourceEnabled({ sourceId, enabled: false })
+        expect(
+          await codeOf(
+            client.setSourceEnabled({
+              sourceId: '00000000-0000-4000-8000-000000000000',
+              enabled: true,
+            }),
+          ),
+        ).toBe(Code.NotFound)
+      },
+    )
+    expect(toggled).toEqual([
+      expect.objectContaining({
+        targetId: sourceId,
+        after: { enabled: false },
+      }),
+    ])
+
+    const removed = await auditDuring(
+      ctx.db,
+      'cinema.source_remove',
+      async () => {
+        await client.removeSource({ sourceId })
+        // Already gone, so nothing is removed or audited.
+        await client.removeSource({ sourceId })
+      },
+    )
+    expect(removed).toEqual([
+      expect.objectContaining({
+        targetId: sourceId,
+        before: { manifestUrl, name: 'Fake Add-on' },
+      }),
+    ])
   })
 })

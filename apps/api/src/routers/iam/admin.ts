@@ -29,6 +29,7 @@ import { hashSecret, newSecret } from '#/lib/secrets.js'
 import { emailSchema, uuidSchema } from '#/lib/validation.js'
 import { HOUSEHOLD_INVITE_PATH } from '#/routes.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { auditActor, recordAudit } from '#/services/audit/index.js'
 import {
   getHouseholdSummaries,
   getHouseholdView,
@@ -116,6 +117,15 @@ function allowancePatch(
   return patch
 }
 
+/** The allowance fields of a household, as audit rows record them. */
+function allowanceOf(h: Household) {
+  return {
+    storageCapBytes: h.storageCapBytes,
+    enabledApps: h.enabledApps,
+    memberLimit: h.memberLimit,
+  }
+}
+
 /** The household as sent on the wire. NotFound when its organization is gone. */
 async function householdWire(db: DbOrTx, household: Household) {
   const view = await getHouseholdView(db, household)
@@ -156,7 +166,7 @@ export const module: ApiModule = {
       // One open invite per email, so sending again replaces a link that went astray.
       const invite = await ctx.db.transaction(async (tx) => {
         await revokeUnusedHouseholdInvitesByEmail(tx, email, now)
-        return createHouseholdInvite(tx, {
+        const created = await createHouseholdInvite(tx, {
           ...allowance,
           tokenHash: hashSecret(token),
           email,
@@ -164,6 +174,18 @@ export const module: ApiModule = {
           createdBy: viewer.userId,
           expiresAt: new Date(now.getTime() + HOUSEHOLD_INVITE_TTL_MS),
         })
+        await recordAudit(tx, auditActor(call.values, viewer), {
+          action: 'household.invite_create',
+          targetType: 'household_invite',
+          targetId: created.id,
+          after: {
+            email,
+            ...allowance,
+            note: created.note,
+            expiresAt: created.expiresAt,
+          },
+        })
+        return created
       })
 
       const inviteUrl = `${ctx.config.portalUrl.replace(/\/+$/, '')}${HOUSEHOLD_INVITE_PATH}${token}`
@@ -189,7 +211,7 @@ export const module: ApiModule = {
     })
 
     router.rpc(IamService.method.revokeHouseholdInvite, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
+      const viewer = await requireSuperAdmin(call, ctx)
       if (!uuidSchema.safeParse(req.inviteId).success) {
         throw new ConnectError(
           'invite_id is not a valid ID',
@@ -209,6 +231,12 @@ export const module: ApiModule = {
         }
         if (!invite.revokedAt) {
           await revokeHouseholdInvite(tx, invite.id, new Date())
+          await recordAudit(tx, auditActor(call.values, viewer), {
+            action: 'household.invite_revoke',
+            targetType: 'household_invite',
+            targetId: invite.id,
+            before: { email: invite.email },
+          })
         }
       })
       return {}
@@ -228,7 +256,7 @@ export const module: ApiModule = {
     router.rpc(
       IamService.method.updateHouseholdAllowance,
       async (req, call) => {
-        await requireSuperAdmin(call, ctx)
+        const viewer = await requireSuperAdmin(call, ctx)
         const householdId = required(req.householdId, 'household_id')
         const patch = allowancePatch(req.allowance, req.updateMask?.paths ?? [])
         // The household row lock is the one reservations take, so usage cannot grow meanwhile.
@@ -244,7 +272,19 @@ export const module: ApiModule = {
               'household',
             )
           }
-          return updateHouseholdAllowance(tx, householdId, patch)
+          const updated = await updateHouseholdAllowance(tx, householdId, patch)
+          if (!updated) {
+            return null
+          }
+          await recordAudit(tx, auditActor(call.values, viewer), {
+            action: 'household.allowance_update',
+            householdId,
+            targetType: 'household',
+            targetId: householdId,
+            before: allowanceOf(current),
+            after: allowanceOf(updated),
+          })
+          return updated
         })
         if (!household) {
           throw new ConnectError('household not found', Code.NotFound)
@@ -270,10 +310,11 @@ export const module: ApiModule = {
     })
 
     router.rpc(IamService.method.runWorker, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
+      const viewer = await requireSuperAdmin(call, ctx)
       const workerId = required(req.workerId, 'worker_id')
       const { worker, run } = await ctx.workers.run(ctx, workerId, {
         ignoreGracePeriod: req.ignoreGracePeriod,
+        actor: auditActor(call.values, viewer),
       })
       return {
         worker: workerToWire(worker),

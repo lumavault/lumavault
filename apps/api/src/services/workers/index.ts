@@ -1,8 +1,15 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import type { ModuleContext } from '#/server/modules.js'
+import {
+  recordAuditAfter,
+  SYSTEM_ACTOR,
+  type AuditActor,
+} from '#/services/audit/index.js'
 
 export interface WorkerRunOptions {
   ignoreGracePeriod: boolean
+  /** Who started the run, recorded in the audit trail and on anything the run removes. */
+  actor: AuditActor
 }
 
 export interface WorkerRunRecord {
@@ -104,6 +111,7 @@ export function createWorkerRegistry(
         throw new ConnectError(`unknown worker ${workerId}`, Code.NotFound)
       }
       const ignoreGracePeriod = Boolean(options?.ignoreGracePeriod)
+      const actor = options?.actor ?? SYSTEM_ACTOR
       if (ignoreGracePeriod && !entry.def.supportsIgnoreGracePeriod) {
         throw new ConnectError(
           `worker ${workerId} does not support ignore_grace_period`,
@@ -119,8 +127,21 @@ export function createWorkerRegistry(
 
       const startedAt = now()
       entry.running = true
+      // A run that started is audited whether it succeeded or not, since it may have deleted
+      // things before failing. It deletes outside any one transaction, so the row comes after.
+      const audit = (run: WorkerRunRecord) =>
+        recordAuditAfter(ctx.db, actor, {
+          action: 'worker.run',
+          targetType: 'worker',
+          targetId: workerId,
+          after: {
+            ignoreGracePeriod,
+            status: run.status,
+            summary: run.summary,
+          },
+        })
       try {
-        const summary = await entry.def.run(ctx, { ignoreGracePeriod })
+        const summary = await entry.def.run(ctx, { ignoreGracePeriod, actor })
         const finishedAt = now()
         const run: WorkerRunRecord = {
           status: 'succeeded',
@@ -131,6 +152,7 @@ export function createWorkerRegistry(
         }
         entry.lastRun = run
         entry.running = false
+        await audit(run)
         return { worker: toSnapshot(entry), run: { ...run } }
       } catch (err) {
         const finishedAt = now()
@@ -142,6 +164,7 @@ export function createWorkerRegistry(
           durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
         }
         entry.running = false
+        await audit(entry.lastRun)
         if (err instanceof ConnectError) {
           throw err
         }

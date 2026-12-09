@@ -16,6 +16,7 @@ import type { IamApp } from '#/iam/constants.js'
 import type { DiskUsage, StorageGateway } from '#/lib/storage-gateway.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   signUp,
@@ -319,13 +320,38 @@ describe('SetInstanceStorageLimit', () => {
     )
   })
 
-  it('refuses a limit below pool usage', async () => {
+  it('refuses a limit below pool usage, and audits nothing', async () => {
     await setLimit(null)
     disk = roomyDisk
-    expect(await codeOf(setLimitRpc(POOL_USED - 1n))).toBe(
-      Code.FailedPrecondition,
+    const rows = await auditDuring(
+      ctx.db,
+      'instance.storage_limit_set',
+      async () => {
+        expect(await codeOf(setLimitRpc(POOL_USED - 1n))).toBe(
+          Code.FailedPrecondition,
+        )
+      },
     )
+    expect(rows).toEqual([])
     expect((await storage()).limitBytes).toBeUndefined()
+  })
+
+  it('audits who changed the limit, from what, to what', async () => {
+    await setLimit(null)
+    disk = roomyDisk
+    const rows = await auditDuring(ctx.db, 'instance.storage_limit_set', () =>
+      setLimitRpc(POOL_USED),
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        actorEmail: 'root@example.com',
+        householdId: null,
+        targetType: 'instance',
+        before: { limitBytes: null },
+        after: { limitBytes: POOL_USED.toString() },
+      }),
+    ])
   })
 
   it('refuses a limit above the disk ceiling', async () => {
@@ -400,6 +426,35 @@ describe('SetSharedLibraryCap', () => {
   it('accepts a cap at exactly what the library holds', async () => {
     const res = await setCap(App.CINEMA, CINEMA_HELD)
     expect(capOf(res, App.CINEMA)).toBe(CINEMA_HELD)
+  })
+
+  it('audits the cap change with the app and old cap', async () => {
+    await setSharedLibraryCapBytes(ctx.db, 'arcade', 7000n)
+    const rows = await auditDuring(ctx.db, 'instance.library_cap_set', () =>
+      setCap(App.ARCADE, 6000n),
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetType: 'app',
+        targetId: 'arcade',
+        before: { capBytes: '7000' },
+        after: { capBytes: '6000' },
+      }),
+    ])
+  })
+
+  it('audits nothing when the cap is refused', async () => {
+    const rows = await auditDuring(
+      ctx.db,
+      'instance.library_cap_set',
+      async () => {
+        expect(await codeOf(setCap(App.CINEMA, CINEMA_HELD - 1n))).toBe(
+          Code.FailedPrecondition,
+        )
+      },
+    )
+    expect(rows).toEqual([])
   })
 
   it('sets and clears the Arcade cap', async () => {

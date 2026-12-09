@@ -9,6 +9,7 @@ import { iamApiKeys } from '#/db/schemas/iam.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { newApiKeyRow } from '#test/support/api-keys.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   signUp,
@@ -199,5 +200,43 @@ describe('RevokeApiKey', () => {
         iamClient(app, superAdmin.headers).revokeApiKey({ apiKeyId: 'nope' }),
       ),
     ).toBe(Code.InvalidArgument)
+  })
+})
+
+describe('audit trail', () => {
+  it('audits creating and revoking a key, without its secret', async () => {
+    const client = iamClient(app, superAdmin.headers)
+    const created = await auditDuring(ctx.db, 'api_key.create', () =>
+      client.createApiKey({ name: 'audited' }),
+    )
+    expect(created).toEqual([
+      expect.objectContaining({
+        actorUserId: superAdmin.id,
+        actorEmail: 'root@example.com',
+        targetType: 'api_key',
+        after: expect.objectContaining({
+          name: 'audited',
+          ownerId: superAdmin.id,
+        }),
+      }),
+    ])
+    const keyId = created[0]!.targetId!
+    expect(JSON.stringify(created[0])).not.toMatch(/keyHash|key_hash/)
+
+    const revoked = await auditDuring(ctx.db, 'api_key.revoke', async () => {
+      await iamClient(app, otherAdmin.headers).revokeApiKey({
+        apiKeyId: keyId,
+      })
+      expect(await codeOf(client.revokeApiKey({ apiKeyId: keyId }))).toBe(
+        Code.NotFound,
+      )
+    })
+    expect(revoked).toEqual([
+      expect.objectContaining({
+        actorUserId: otherAdmin.id,
+        targetId: keyId,
+        before: expect.objectContaining({ name: 'audited' }),
+      }),
+    ])
   })
 })
