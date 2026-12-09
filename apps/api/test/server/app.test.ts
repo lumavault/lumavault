@@ -83,6 +83,9 @@ const setupModule: ApiModule = {
       needsSetup: ctx.values.get(requestKey)?.headers.get('x-test') === 'yes',
     }))
     router.rpc(IamService.method.completeSetup, () => ({}))
+    router.rpc(IamService.method.setPassword, () => {
+      throw new Error('select * from secrets')
+    })
   },
 }
 
@@ -155,6 +158,19 @@ describe('createApp', () => {
     )
     await getClient.getSetupStatus({})
     expect(seen).toEqual(['GET'])
+  })
+
+  it('hides an unexpected error from the client and logs it', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const err = ConnectError.from(
+      await client(false)
+        .setPassword({})
+        .catch((e: unknown) => e),
+    )
+    expect(err.code).toBe(Code.Internal)
+    expect(err.rawMessage).toBe('internal error')
+    expect(log).toHaveBeenCalledOnce()
+    log.mockRestore()
   })
 
   it('rejects messages over 1 MiB', async () => {

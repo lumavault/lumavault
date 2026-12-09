@@ -5,6 +5,8 @@ const FOREIGN_KEY_VIOLATION = '23503'
 const UNIQUE_VIOLATION = '23505'
 const DUPLICATE_TABLE = '42P07'
 const DUPLICATE_OBJECT = '42710'
+// Raised when statement_timeout fires or a query is cancelled.
+const QUERY_CANCELED = '57014'
 
 // Codes that mean Postgres is starting, stopping, or unreachable, so a later attempt may work.
 const POSTGRES_NOT_READY_CODES = new Set([
@@ -47,6 +49,11 @@ export function isPostgresNotReady(err: unknown): boolean {
     err instanceof Error &&
     err.message.startsWith(CONNECTION_TERMINATED_MESSAGE)
   )
+}
+
+/** True when Postgres cancelled the query, usually because it ran past statement_timeout. */
+export function isQueryCanceled(err: unknown): boolean {
+  return pgErrorCode(err) === QUERY_CANCELED
 }
 
 export function isUniqueViolation(err: unknown): boolean {

@@ -55,7 +55,9 @@ function tv(ip = `203.0.113.${nextIp++}`) {
 beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
-  ctx = createTestContext(database, { env: { LUMAVAULT_TRUST_PROXY: 'true' } })
+  ctx = createTestContext(database, {
+    env: { LUMAVAULT_TRUSTED_PROXIES: '127.0.0.1' },
+  })
   app = createApp(ctx, await loadModules())
 
   approver = await signUp(ctx, 'approver@example.com')

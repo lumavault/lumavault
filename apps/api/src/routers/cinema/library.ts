@@ -641,8 +641,12 @@ export const module: ApiModule = {
             releasable,
             mediaFileId,
           )
-        } catch {
-          // Surface the reservation/object pairing error after releasing claimed uploads.
+        } catch (err) {
+          // The pairing error below is what the caller needs; the claim failure only goes to the log.
+          console.error(
+            'claiming uploads failed while rejecting a mismatched media file audio update',
+            err,
+          )
         }
         if (releasable.size > 0) {
           await releaseObjectsBestEffort(ctx, [...releasable])
