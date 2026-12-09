@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 # The API on Node, started by tini so stop signals reach node. It also carries the migrations,
-# scripts/db-backup.sh and a Postgres 16 client, so the migrate and db-backup services run from
+# scripts/backup.sh, a Postgres 16 client and restic, so the migrate and backup services run from
 # this image too:
 #   node --conditions=@lumavault/dist dist/db/migrate.js
-#   db-backup.sh backup
+#   backup.sh serve
 # The build context is the repo root, and sdk/web/src/gen must exist first: run make proto.
 # Everything JavaScript builds on the build machine's own architecture; pnpm deploy then picks
 # the target architecture's native packages, so only the final stage runs per architecture.
@@ -33,7 +33,8 @@ COPY --from=build /out/package.json ./
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/dist ./dist
 COPY --from=build /out/migrations ./migrations
-COPY scripts/db-backup.sh /usr/local/bin/db-backup.sh
+COPY --from=restic/restic:0.18.1 /usr/bin/restic /usr/local/bin/restic
+COPY scripts/backup.sh /usr/local/bin/backup.sh
 USER 10001:10001
 EXPOSE 4000
 ENTRYPOINT ["/sbin/tini", "--"]
