@@ -169,7 +169,11 @@ describe('deleteUnclaimedObjects', () => {
     )
     expect(worker?.schedule).toBe('Every 1 hour (48h grace period)')
     expect(
-      await worker!.run(ctx, { ignoreGracePeriod: false, actor: SYSTEM_ACTOR }),
+      await worker!.run(ctx, {
+        ignoreGracePeriod: false,
+        actor: SYSTEM_ACTOR,
+        trigger: 'manual',
+      }),
     ).toBe('Deleted 1 unclaimed object')
     expect(deleted).toEqual(['orphan'])
   })

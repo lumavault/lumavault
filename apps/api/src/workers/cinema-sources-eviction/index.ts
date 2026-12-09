@@ -45,6 +45,8 @@ export interface EvictionWorkerOptions extends Omit<
   'shouldStop' | 'actor'
 > {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
 }
 
 /** Creates a periodic worker that keeps the shared Cinema library under its cap. */
@@ -84,7 +86,7 @@ export function createEvictionWorker(
     if (stopped) {
       return
     }
-    void runOnce()
+    void (options.scheduledRun ?? runOnce)()
       .catch(onError)
       .finally(() => {
         if (stopped) {
@@ -156,7 +158,10 @@ let worker: EvictionWorker | undefined
 export const module: ApiModule = {
   name: 'cinema-sources-eviction',
   start(ctx) {
-    worker = createEvictionWorker(ctx)
+    worker = createEvictionWorker(ctx, {
+      scheduledRun: () =>
+        ctx.workers.runScheduled(ctx, CINEMA_SOURCES_EVICTION_WORKER_ID),
+    })
     worker.start()
   },
   async stop() {

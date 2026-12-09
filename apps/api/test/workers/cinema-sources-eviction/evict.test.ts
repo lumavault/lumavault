@@ -374,7 +374,11 @@ describe('evictColdFiles', () => {
     )
     expect(worker?.schedule).toBe('Every 5 minutes')
     expect(
-      await worker!.run(ctx, { ignoreGracePeriod: false, actor: SYSTEM_ACTOR }),
+      await worker!.run(ctx, {
+        ignoreGracePeriod: false,
+        actor: SYSTEM_ACTOR,
+        trigger: 'manual',
+      }),
     ).toBe('No cap set')
     expect(deletedObjects).toEqual([])
     expect(await ctx.db.select().from(cinemaEvictions)).toEqual([])

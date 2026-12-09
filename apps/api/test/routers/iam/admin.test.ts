@@ -3,6 +3,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   App,
   WorkerRunStatus,
+  WorkerRunTrigger,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import {
   HOUSEHOLD_MEMBER_ROLE,
@@ -45,7 +46,7 @@ import {
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 let database: TestDatabase
 let ctx: ModuleContext
@@ -527,12 +528,49 @@ describe('workers', () => {
     const art = await admin.runWorker({ workerId: CINEMA_ART_WORKER_ID })
     expect(art.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
 
-    // Subsequent ListWorkers reflects the in-memory lastRun for each worker.
+    // Subsequent ListWorkers reflects the saved lastRun for each worker.
     const after = await admin.listWorkers({})
     const gcAfter = after.workers.find((w) => w.id === STORAGE_GC_WORKER_ID)
     expect(gcAfter?.lastRun?.summary).toBe(
       'Deleted 4 unreferenced files (minimum grace period)',
     )
+    expect(gcAfter?.lastRun?.trigger).toBe(WorkerRunTrigger.MANUAL)
+  })
+
+  it('shows a failing scheduled run with its error and failure count', async () => {
+    const registry = createWorkerRegistry([
+      {
+        id: 'nightly',
+        name: 'Nightly',
+        description: 'Fails every night.',
+        schedule: 'Every night',
+        async run() {
+          throw new Error('disk quota exceeded')
+        },
+      },
+    ])
+    const failCtx = createTestContext(database, { email, workers: registry })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await registry.runScheduled(failCtx, 'nightly')
+      await registry.runScheduled(failCtx, 'nightly')
+    } finally {
+      errors.mockRestore()
+    }
+
+    const admin = iamClient(
+      createApp(failCtx, await loadModules()),
+      adminHeaders,
+    )
+    const { workers } = await admin.listWorkers({})
+    const nightly = workers.find((w) => w.id === 'nightly')
+    expect(nightly?.consecutiveFailures).toBe(2)
+    expect(nightly?.lastSuccessAt).toBeUndefined()
+    expect(nightly?.lastRun).toMatchObject({
+      status: WorkerRunStatus.FAILED,
+      trigger: WorkerRunTrigger.SCHEDULED,
+      summary: 'disk quota exceeded',
+    })
   })
 })
 

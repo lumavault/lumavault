@@ -22,6 +22,8 @@ export interface UnclaimedSweeper {
 export function createUnclaimedSweeper(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
   intervalMs: number = UNCLAIMED_SWEEP_INTERVAL_MS,
+  // What each timer tick runs instead of runOnce, so the registry can save scheduled runs.
+  scheduledRun?: () => Promise<unknown>,
 ): UnclaimedSweeper {
   let timer: NodeJS.Timeout | undefined
   let running: Promise<unknown> = Promise.resolve()
@@ -34,7 +36,7 @@ export function createUnclaimedSweeper(
   }
   return {
     start() {
-      const tick = () => void runOnce().catch(logError)
+      const tick = () => void (scheduledRun ?? runOnce)().catch(logError)
       tick()
       timer = setInterval(tick, intervalMs)
       timer.unref()
@@ -64,7 +66,9 @@ let sweeper: UnclaimedSweeper | undefined
 export const module: ApiModule = {
   name: 'storage-unclaimed',
   start(ctx) {
-    sweeper = createUnclaimedSweeper(ctx)
+    sweeper = createUnclaimedSweeper(ctx, UNCLAIMED_SWEEP_INTERVAL_MS, () =>
+      ctx.workers.runScheduled(ctx, STORAGE_UNCLAIMED_WORKER_ID),
+    )
     sweeper.start()
   },
   async stop() {

@@ -9,6 +9,7 @@ import {
   RunWorkerResponseSchema,
   WorkerRunSchema,
   WorkerRunStatus,
+  WorkerRunTrigger,
   WorkerSchema,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
@@ -158,5 +159,66 @@ describe('Super-Admin workers route (/admin/workers)', () => {
       { workerId: 'iam-reservation-sweeper', ignoreGracePeriod: false },
       { workerId: 'storage-gc', ignoreGracePeriod: true },
     ])
+  })
+
+  it('shows a failing scheduled worker with its error and failure count', async () => {
+    const failedAt = new Date('2026-12-08T03:00:00Z')
+    // The API rebuilds this from saved run history, so it reads the same after a restart.
+    const workers = [
+      create(WorkerSchema, {
+        id: 'cinema-sources-eviction',
+        name: 'Cinema library eviction',
+        description: 'Keeps the shared library under its cap.',
+        schedule: 'Every 5 minutes',
+        consecutiveFailures: 3,
+        lastSuccessAt: timestampFromDate(new Date('2026-12-07T03:00:00Z')),
+        lastRun: create(WorkerRunSchema, {
+          status: WorkerRunStatus.FAILED,
+          trigger: WorkerRunTrigger.SCHEDULED,
+          summary: 'gateway unreachable',
+          startedAt: timestampFromDate(failedAt),
+          finishedAt: timestampFromDate(failedAt),
+          durationMs: 12n,
+        }),
+      }),
+      create(WorkerSchema, {
+        id: 'iam-usage-drift',
+        name: 'Household usage drift check',
+        description: 'Logs drifted households.',
+        schedule: 'Every 1 hour',
+        consecutiveFailures: 1,
+        lastRun: create(WorkerRunSchema, {
+          status: WorkerRunStatus.FAILED,
+          trigger: WorkerRunTrigger.MANUAL,
+          summary: 'statement timeout',
+          startedAt: timestampFromDate(failedAt),
+          finishedAt: timestampFromDate(failedAt),
+          durationMs: 5n,
+        }),
+      }),
+    ]
+
+    renderPortal({
+      initialPath: '/admin/workers',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listWorkers: () => create(ListWorkersResponseSchema, { workers }),
+      },
+    })
+
+    expect(
+      await screen.findByText('Failed 3 times in a row'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('gateway unreachable')).toBeInTheDocument()
+    expect(screen.getByText(/^Scheduled run finished/)).toBeInTheDocument()
+    expect(screen.getByText(/^Last success/)).toBeInTheDocument()
+
+    // A single failure keeps the plain badge.
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('statement timeout')).toBeInTheDocument()
+    expect(screen.getByText(/^Manual run finished/)).toBeInTheDocument()
+    expect(
+      screen.getByText('No successful run in the kept history'),
+    ).toBeInTheDocument()
   })
 })

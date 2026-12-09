@@ -54,6 +54,8 @@ export interface CinemaArtWorkerOptions extends Omit<
   'shouldStop'
 > {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
 }
 
 /** Creates a periodic Cinema art worker that copies TMDB art into LumaVault and stops cleanly. */
@@ -105,7 +107,7 @@ export function createCinemaArtWorker(
     if (stopped) {
       return
     }
-    void runOnce().finally(() => {
+    void (options.scheduledRun ?? runOnce)().finally(() => {
       if (stopped) {
         return
       }
@@ -162,7 +164,9 @@ function formatArtSummary(summary: ArtSweepSummary): string {
 export const module: ApiModule = {
   name: 'cinema-art',
   start(ctx) {
-    worker = createCinemaArtWorker(ctx)
+    worker = createCinemaArtWorker(ctx, {
+      scheduledRun: () => ctx.workers.runScheduled(ctx, CINEMA_ART_WORKER_ID),
+    })
     worker.start()
   },
   async stop() {

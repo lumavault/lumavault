@@ -7,6 +7,7 @@ import {
   App,
   Role,
   WorkerRunStatus,
+  WorkerRunTrigger,
   type ApiKeySchema,
   type CreateApiKeyRequest,
   type HouseholdInviteSchema,
@@ -246,6 +247,10 @@ export function workerRunToWire(
       run.status === 'succeeded'
         ? WorkerRunStatus.SUCCEEDED
         : WorkerRunStatus.FAILED,
+    trigger:
+      run.trigger === 'scheduled'
+        ? WorkerRunTrigger.SCHEDULED
+        : WorkerRunTrigger.MANUAL,
     summary: run.summary,
     startedAt: timestampFromDate(run.startedAt),
     finishedAt: timestampFromDate(run.finishedAt),
@@ -264,6 +269,10 @@ export function workerToWire(
     supportsIgnoreGracePeriod: worker.supportsIgnoreGracePeriod,
     running: worker.running,
     lastRun: worker.lastRun ? workerRunToWire(worker.lastRun) : undefined,
+    consecutiveFailures: worker.consecutiveFailures,
+    lastSuccessAt: worker.lastSuccessAt
+      ? timestampFromDate(worker.lastSuccessAt)
+      : undefined,
   }
 }
 

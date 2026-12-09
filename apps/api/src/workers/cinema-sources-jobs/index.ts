@@ -34,6 +34,8 @@ export interface CandidateWorkerOptions extends Omit<
   'shouldStop'
 > {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
 }
 
 const EMPTY_SUMMARY: CandidateSweepSummary = {
@@ -85,7 +87,7 @@ export function createCandidateWorker(
     if (stopped) {
       return
     }
-    void runOnce().finally(() => {
+    void (options.scheduledRun ?? runOnce)().finally(() => {
       if (stopped) {
         return
       }
@@ -138,7 +140,10 @@ function formatCandidateSummary(summary: CandidateSweepSummary): string {
 export const module: ApiModule = {
   name: 'cinema-sources-jobs',
   start(ctx) {
-    worker = createCandidateWorker(ctx)
+    worker = createCandidateWorker(ctx, {
+      scheduledRun: () =>
+        ctx.workers.runScheduled(ctx, CINEMA_SOURCES_JOBS_WORKER_ID),
+    })
     worker.start()
   },
   async stop() {
