@@ -15,9 +15,14 @@ import {
   gt,
   inArray,
   isNotNull,
+  isNull,
+  lte,
   ne,
+  not,
+  or,
   sql,
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import { isActiveJob, whenReadyLast } from './get-download-job.js'
 import type { RelayModeValue } from './modes.js'
@@ -45,9 +50,10 @@ export async function raiseDownloadJobPriority(
  * Makes an active When ready job a Play now or Wait for quality job, returning it, or null when
  * it already runs in a relay mode or is no longer active. The first relay mode a job gets is
  * kept: later viewers join it rather than switch it. A queued job has downloaded nothing yet,
- * so its candidates are cleared to be chosen again under the new mode's rules. A downloading
- * job keeps its candidate, recorded as the race winner so a later failure moves on to the next
- * candidate rather than ending the job.
+ * so its candidates are cleared to be chosen again under the new mode's rules, and any wait
+ * for space ends so the next claim checks it at once. A downloading job keeps its candidate,
+ * recorded as the race winner so a later failure moves on to the next candidate rather than
+ * ending the job.
  */
 export async function raiseDownloadJobToRelayMode(
   db: DbOrTx,
@@ -65,6 +71,9 @@ export async function raiseDownloadJobToRelayMode(
       attempts: 0,
       error: null,
       raceWinner: null,
+      waitReason: null,
+      waitingSince: null,
+      notBefore: null,
     })
     .where(isWhenReady('queued'))
     .returning()
@@ -80,56 +89,120 @@ export async function raiseDownloadJobToRelayMode(
 }
 
 /**
- * Claims the next queued job that has candidates: Play now and Wait for quality jobs first, in
- * one tier, then the highest priority, then the oldest. Jobs with no requests, which are
- * upgrades, wait behind every job a viewer asked for. Marks it downloading under a new lease
- * token. Returns null when none is waiting. Concurrent claims skip each other's rows, so two
- * downloaders never get the same job.
+ * Locks the next queued job that has candidates, in claim order: Play now and Wait for quality
+ * jobs first, in one tier, then the highest priority, then the oldest. Jobs with no requests,
+ * which are upgrades, wait behind every job a viewer asked for, and are skipped while storage
+ * is low, meaning some active job waits for space with its retry time still ahead. A job held
+ * for space is skipped until its not-before time, then keeps its place. Concurrent claims skip
+ * each other's rows, so two downloaders never get the same job. Call inside a transaction.
  */
-export async function claimNextDownloadJob(
-  db: DbOrTx,
-  leaseExpiresAt: Date,
-  options: { relayOnly?: boolean } = {},
+export async function lockNextQueuedDownloadJob(
+  tx: DbOrTx,
+  options: { now: Date; relayOnly?: boolean },
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
-  // Pick and lock first, then update by id: an IN subquery can be re-run per row and claim many jobs.
-  return db.transaction(async (tx) => {
-    const [next] = await tx
-      .select({ id: t.id })
-      .from(t)
+  const waiting = alias(cinemaDownloadJobs, 'waiting')
+  const hasRequests = exists(
+    tx
+      .select({ one: sql`1` })
+      .from(cinemaRequests)
+      .where(eq(cinemaRequests.jobId, t.id)),
+  )
+  const storageIsLow = exists(
+    tx
+      .select({ one: sql`1` })
+      .from(waiting)
       .where(
         and(
-          eq(t.status, 'queued'),
-          isNotNull(t.candidates),
-          options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
+          inArray(waiting.status, ['queued', 'downloading']),
+          eq(waiting.waitReason, 'low_storage'),
+          gt(waiting.notBefore, options.now),
         ),
-      )
-      .orderBy(
-        desc(
-          exists(
-            tx
-              .select({ one: sql`1` })
-              .from(cinemaRequests)
-              .where(eq(cinemaRequests.jobId, t.id)),
-          ),
-        ),
-        whenReadyLast(),
-        asc(t.priority),
-        asc(t.createdAt),
-        asc(t.id),
-      )
-      .limit(1)
-      .for('update', { skipLocked: true })
-    if (!next) {
-      return null
-    }
-    const [row] = await tx
-      .update(t)
-      .set({ status: 'downloading', leaseToken: randomUUID(), leaseExpiresAt })
-      .where(and(eq(t.id, next.id), eq(t.status, 'queued')))
-      .returning()
-    return row ?? null
-  })
+      ),
+  )
+  const [next] = await tx
+    .select()
+    .from(t)
+    .where(
+      and(
+        eq(t.status, 'queued'),
+        isNotNull(t.candidates),
+        or(isNull(t.notBefore), lte(t.notBefore, options.now)),
+        or(hasRequests, not(storageIsLow)),
+        options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
+      ),
+    )
+    .orderBy(
+      desc(hasRequests),
+      whenReadyLast(),
+      asc(t.priority),
+      asc(t.createdAt),
+      asc(t.id),
+    )
+    .limit(1)
+    .for('update', { skipLocked: true })
+  return next ?? null
+}
+
+/**
+ * Marks a queued job downloading under a new lease token, ending any wait for space. Lock it
+ * first with lockNextQueuedDownloadJob: an IN subquery can be re-run per row and claim many
+ * jobs. Returns null when the job is no longer queued.
+ */
+export async function claimQueuedDownloadJob(
+  db: DbOrTx,
+  jobId: string,
+  leaseExpiresAt: Date,
+): Promise<DownloadJobRow | null> {
+  const t = cinemaDownloadJobs
+  const [row] = await db
+    .update(t)
+    .set({
+      status: 'downloading',
+      leaseToken: randomUUID(),
+      leaseExpiresAt,
+      waitReason: null,
+      waitingSince: null,
+      notBefore: null,
+    })
+    .where(and(eq(t.id, jobId), eq(t.status, 'queued')))
+    .returning()
+  return row ?? null
+}
+
+/** Keeps a queued job that does not fit in the queue, skipped by claims until notBefore. */
+export async function holdQueuedDownloadJobForStorage(
+  db: DbOrTx,
+  jobId: string,
+  wait: { waitingSince: Date; notBefore: Date },
+): Promise<void> {
+  const t = cinemaDownloadJobs
+  await db
+    .update(t)
+    .set({ waitReason: 'low_storage', ...wait })
+    .where(and(eq(t.id, jobId), eq(t.status, 'queued')))
+}
+
+/**
+ * Ends a queued job that storage has no room for as unavailable. Its attempts stay as they
+ * are, since no copy was at fault.
+ */
+export async function endQueuedDownloadJobForStorage(
+  db: DbOrTx,
+  jobId: string,
+  end: { error: string; waitingSince: Date },
+): Promise<void> {
+  const t = cinemaDownloadJobs
+  await db
+    .update(t)
+    .set({
+      status: 'unavailable',
+      error: end.error,
+      waitReason: 'low_storage',
+      waitingSince: end.waitingSince,
+      notBefore: null,
+    })
+    .where(and(eq(t.id, jobId), eq(t.status, 'queued')))
 }
 
 /**

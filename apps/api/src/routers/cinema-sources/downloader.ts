@@ -30,8 +30,11 @@ import type {
   DownloadStepValue,
 } from '#/data/cinema/download-job/types.js'
 import {
-  claimNextDownloadJob,
+  claimQueuedDownloadJob,
   clearQueuedSiblingCandidates,
+  endQueuedDownloadJobForStorage,
+  holdQueuedDownloadJobForStorage,
+  lockNextQueuedDownloadJob,
   releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
@@ -75,7 +78,9 @@ import {
   checkDownloadUploadFits,
   claimServerObject,
   deleteUnclaimedObject,
+  getDownloadRefusal,
   getLateCommitError,
+  readCachedDisk,
 } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
@@ -524,6 +529,48 @@ async function startServing(
   })
 }
 
+/**
+ * Deals with a queued job whose expected size does not fit. A Play now job ends at once, since
+ * its viewer is waiting to watch. Any other job stays queued and is checked again after the
+ * retry wait, keeping its place, until it has waited 24 hours and ends unavailable.
+ */
+async function waitOrEndForStorage(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  refusal: string,
+  now: Date,
+): Promise<void> {
+  const waitingSince = job.waitingSince ?? now
+  const gaveUp =
+    job.mode === 'asap'
+      ? `storage is low: ${refusal}`
+      : now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS
+        ? `storage stayed full for 24 hours: ${refusal}`
+        : null
+  if (gaveUp) {
+    await endQueuedDownloadJobForStorage(tx, job.id, {
+      error: gaveUp,
+      waitingSince,
+    })
+    await createDownloadJobEvents(tx, [
+      { jobId: job.id, kind: 'unavailable', details: { error: gaveUp } },
+    ])
+    return
+  }
+  const retryAt = new Date(now.getTime() + STORAGE_WAIT_RETRY_MS)
+  await holdQueuedDownloadJobForStorage(tx, job.id, {
+    waitingSince,
+    notBefore: retryAt,
+  })
+  await createDownloadJobEvents(tx, [
+    {
+      jobId: job.id,
+      kind: 'storage_wait',
+      details: { error: refusal, retryAt: timestampFromDate(retryAt) },
+    },
+  ])
+}
+
 export const module: ApiModule = {
   name: 'cinema-sources-downloader',
   rpc(router, ctx) {
@@ -531,16 +578,38 @@ export const module: ApiModule = {
       CinemaSourcesService.method.claimDownloadJob,
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
-        // A claimed job with no candidate left cannot run, so it ends unavailable and the
-        // next one is tried. Each pass takes a job off the queue, so this always ends.
+        const now = new Date()
+        // Read before taking the lock, so a slow Gateway never holds up uploads.
+        const disk = await readCachedDisk(ctx.gateway)
+        // A job whose expected size does not fit waits or ends, and a claimed job with no
+        // candidate left cannot run, so it ends unavailable; either way the next one is tried.
+        // Each pass takes a job off the claimable queue, so this always ends.
         for (;;) {
           const claimed = await ctx.db.transaction(async (tx) => {
-            const row = await claimNextDownloadJob(tx, leaseExpiry(), {
+            const next = await lockNextQueuedDownloadJob(tx, {
+              now,
               relayOnly: req.asapOnly,
             })
-            if (!row) {
+            if (!next) {
               return null
             }
+            // Checked before the claim, so the job's own estimate is not yet in flight. Once
+            // claimed, the estimate counts as in flight and holds its room.
+            const refusal = await getDownloadRefusal(
+              ctx,
+              tx,
+              getDownloadJobEstimateBytes(next),
+              disk,
+            )
+            if (refusal) {
+              await waitOrEndForStorage(tx, next, refusal, now)
+              return { task: undefined }
+            }
+            const row = (await claimQueuedDownloadJob(
+              tx,
+              next.id,
+              leaseExpiry(),
+            ))!
             const jobId = row.id
             const events: NewDownloadJobEvent[] = [
               { jobId, kind: 'claimed', details: {} },

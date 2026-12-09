@@ -4,7 +4,10 @@ import type {
   DownloadJobRow,
   DownloadTarget,
 } from '#/data/cinema/download-job/types.js'
-import { claimNextDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
+import {
+  claimQueuedDownloadJob,
+  lockNextQueuedDownloadJob,
+} from '#/data/cinema/download-job/update-download-job.js'
 import { updateQualitySettings } from '#/data/cinema/quality-settings/update-quality-settings.js'
 import {
   recordReleaseFailure,
@@ -171,6 +174,13 @@ async function eventsOf(jobId: string) {
     kind: e.event.kind,
     details: e.event.details,
   }))
+}
+
+async function claimNext(leaseExpiresAt: Date): Promise<DownloadJobRow | null> {
+  return database.db.transaction(async (tx) => {
+    const next = await lockNextQueuedDownloadJob(tx, { now: leaseExpiresAt })
+    return next && claimQueuedDownloadJob(tx, next.id, leaseExpiresAt)
+  })
 }
 
 async function readJob(id: string): Promise<DownloadJobRow> {
@@ -545,14 +555,8 @@ describe('chooseCandidatesForQueuedJobs', () => {
       .where(eq(cinemaDownloadJobs.id, other.id))
 
     const now = new Date('2030-01-01T00:00:00Z')
-    const expired = await claimNextDownloadJob(
-      database.db,
-      new Date(now.getTime() - 1_000),
-    )
-    const live = await claimNextDownloadJob(
-      database.db,
-      new Date(now.getTime() + 60_000),
-    )
+    const expired = await claimNext(new Date(now.getTime() - 1_000))
+    const live = await claimNext(new Date(now.getTime() + 60_000))
     expect(expired!.id).toBe(job.id)
     expect(live!.id).toBe(other.id)
     await database.db
@@ -584,7 +588,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
       (await eventsOf(other.id)).filter((e) => e.kind === 'requeued'),
     ).toEqual([])
 
-    const reclaimed = await claimNextDownloadJob(database.db, now)
+    const reclaimed = await claimNext(now)
     expect(reclaimed!.id).toBe(job.id)
     expect(reclaimed!.leaseToken).not.toBe(expired!.leaseToken)
   })
