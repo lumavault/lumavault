@@ -8,6 +8,7 @@ import {
   HOUSEHOLD_MEMBER_ROLE,
   HOUSEHOLD_OWNER_ROLE,
 } from '#/auth/constants.js'
+import { STORAGE_GC_MIN_GRACE_MS } from '#/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
@@ -476,7 +477,7 @@ describe('workers', () => {
         ...ctx.gateway,
         async runGarbageCollection(options) {
           gcCalls.push(options)
-          return options?.gracePeriodMs === 0 ? 4 : 0
+          return options?.gracePeriodMs === STORAGE_GC_MIN_GRACE_MS ? 4 : 0
         },
       },
     })
@@ -506,10 +507,10 @@ describe('workers', () => {
       workerId: STORAGE_GC_WORKER_ID,
       ignoreGracePeriod: true,
     })
-    expect(gcCalls[1]).toEqual({ gracePeriodMs: 0 })
+    expect(gcCalls[1]).toEqual({ gracePeriodMs: STORAGE_GC_MIN_GRACE_MS })
     expect(forcedGc.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
     expect(forcedGc.run?.summary).toBe(
-      'Deleted 4 unreferenced files (grace period ignored)',
+      'Deleted 4 unreferenced files (minimum grace period)',
     )
 
     const sweep = await admin.runWorker({
@@ -529,7 +530,7 @@ describe('workers', () => {
     const after = await admin.listWorkers({})
     const gcAfter = after.workers.find((w) => w.id === STORAGE_GC_WORKER_ID)
     expect(gcAfter?.lastRun?.summary).toBe(
-      'Deleted 4 unreferenced files (grace period ignored)',
+      'Deleted 4 unreferenced files (minimum grace period)',
     )
   })
 })

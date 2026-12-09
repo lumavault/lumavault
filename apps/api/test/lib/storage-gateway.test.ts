@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { Code, ConnectError, LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { signReadTicket, signUploadTicket } from '#/auth/tickets.js'
+import { STORAGE_GC_MIN_GRACE_MS } from '#/constants.js'
 import {
   createStorageGateway,
   type StorageGateway,
@@ -238,7 +239,7 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     expect(ConnectError.from(uploadErr).code).toBe(Code.Unauthenticated)
   })
 
-  it('runs garbage collection with and without the grace period', async () => {
+  it('runs garbage collection and rejects a grace below the minimum', async () => {
     // A fresh Gateway so chunks left by other tests do not change the count.
     const devGw = await startTestGateway()
     try {
@@ -255,9 +256,14 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       await devStorage.delete(uploaded.id)
 
       expect(await devStorage.runGarbageCollection()).toBe(0)
-      expect(await devStorage.runGarbageCollection({ gracePeriodMs: 0 })).toBe(
-        1,
-      )
+      expect(
+        await devStorage.runGarbageCollection({
+          gracePeriodMs: STORAGE_GC_MIN_GRACE_MS,
+        }),
+      ).toBe(0)
+      await expect(
+        devStorage.runGarbageCollection({ gracePeriodMs: 0 }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument })
     } finally {
       devGw.stop()
     }

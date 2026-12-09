@@ -100,7 +100,8 @@ export interface DiskUsage {
 export interface RunGarbageCollectionOptions {
   /**
    * Minimum chunk age in milliseconds before an unreferenced chunk or stale temp file is
-   * deleted. Omit to use the gateway's configured grace period; pass 0 to delete immediately.
+   * deleted. Omit to use the gateway's configured grace period. The gateway rejects values
+   * below one hour.
    */
   gracePeriodMs?: number
 }

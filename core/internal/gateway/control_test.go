@@ -3,12 +3,14 @@ package gateway
 import (
 	"context"
 	"os"
-	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
+	"github.com/lumavault/lumavault/core/internal/constants"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
@@ -164,17 +166,19 @@ func TestRunGarbageCollectionGracePeriodAndOverride(t *testing.T) {
 	keptHash := sha(kept)
 	h.putChunk(orphan)
 	h.upload(kept, 64)
+	// Both chunks are older than the floor but younger than the default grace.
+	h.backdate(orphanHash, 2*time.Hour)
+	h.backdate(keptHash, 2*time.Hour)
 
-	orphanPath := filepath.Join(h.chunkRoot, "chunks", orphanHash[:2], orphanHash[2:4], orphanHash)
-	keptPath := filepath.Join(h.chunkRoot, "chunks", keptHash[:2], keptHash[2:4], keptHash)
+	// A grace below the floor is rejected before touching disk.
+	for _, grace := range []time.Duration{-time.Second, 0, constants.MinGCGracePeriod - time.Second} {
+		_, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
+			GracePeriod: durationpb.New(grace),
+		})
+		wantCode(t, err, connect.CodeInvalidArgument)
+	}
 
-	// Negative grace period is rejected before touching disk.
-	_, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
-		GracePeriod: durationpb.New(-time.Second),
-	})
-	wantCode(t, err, connect.CodeInvalidArgument)
-
-	// Default 24h grace period keeps the freshly uploaded orphan chunk.
+	// Default 24h grace period keeps the orphan chunk.
 	res, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{})
 	if err != nil {
 		t.Fatalf("RunGarbageCollection default grace: %v", err)
@@ -182,24 +186,72 @@ func TestRunGarbageCollectionGracePeriodAndOverride(t *testing.T) {
 	if res.GetDeletedCount() != 0 {
 		t.Fatalf("deleted_count = %d, want 0 within grace period", res.GetDeletedCount())
 	}
-	if _, err := os.Stat(orphanPath); err != nil {
+	if _, err := os.Stat(h.chunkPath(orphanHash)); err != nil {
 		t.Fatalf("orphan chunk removed inside grace period: %v", err)
 	}
 
-	// Explicit 0s grace period removes the unreferenced chunk immediately while keeping referenced chunks.
+	// The minimum grace removes the older unreferenced chunk while keeping referenced chunks.
 	res, err = h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
-		GracePeriod: durationpb.New(0),
+		GracePeriod: durationpb.New(constants.MinGCGracePeriod),
 	})
 	if err != nil {
-		t.Fatalf("RunGarbageCollection zero grace: %v", err)
+		t.Fatalf("RunGarbageCollection minimum grace: %v", err)
 	}
 	if res.GetDeletedCount() != 1 {
 		t.Fatalf("deleted_count = %d, want 1", res.GetDeletedCount())
 	}
-	if _, err := os.Stat(orphanPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(h.chunkPath(orphanHash)); !os.IsNotExist(err) {
 		t.Fatalf("expected orphan chunk to be removed, stat err = %v", err)
 	}
-	if _, err := os.Stat(keptPath); err != nil {
+	if _, err := os.Stat(h.chunkPath(keptHash)); err != nil {
 		t.Fatalf("referenced chunk removed by GC: %v", err)
+	}
+}
+
+// A GC sweep that lands between a commit's chunk check and its metadata write must not
+// remove the chunks, even when their last lease is older than the shortest allowed grace.
+func TestCommitKeepsChunksFromConcurrentGC(t *testing.T) {
+	h := newHarnessWith(t, []Option{WithOnDemandGC(24*time.Hour, nil)})
+	ctx := context.Background()
+	data := pattern(2500)
+	parts, hashes := split(data, 1000)
+	for _, p := range parts {
+		h.putChunk(p)
+	}
+	thumb := []byte("thumbnail")
+	h.putChunk(thumb)
+	for _, hash := range append(slices.Clone(hashes), sha(thumb)) {
+		h.backdate(hash, 2*constants.MinGCGracePeriod)
+	}
+
+	var swept atomic.Int64
+	h.chunks.afterStat = func() {
+		res, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
+			GracePeriod: durationpb.New(constants.MinGCGracePeriod),
+		})
+		if err != nil {
+			t.Errorf("RunGarbageCollection mid-commit: %v", err)
+			return
+		}
+		swept.Add(int64(res.GetDeletedCount()))
+	}
+
+	req := commitReq(data, 1000, hashes)
+	req.ThumbnailChunkHash = sha(thumb)
+	res, err := h.client.CommitObject(ctx, req)
+	if err != nil {
+		t.Fatalf("CommitObject: %v", err)
+	}
+	h.chunks.afterStat = nil
+	if n := swept.Load(); n != 0 {
+		t.Fatalf("mid-commit GC deleted %d files, want 0", n)
+	}
+	for _, hash := range res.GetObject().GetChunkHashes() {
+		if _, err := os.Stat(h.chunkPath(hash)); err != nil {
+			t.Fatalf("committed chunk %s missing: %v", hash, err)
+		}
+	}
+	if _, err := os.Stat(h.chunkPath(sha(thumb))); err != nil {
+		t.Fatalf("committed thumbnail missing: %v", err)
 	}
 }

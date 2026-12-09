@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -28,6 +29,9 @@ import (
 type countingChunks struct {
 	chunkstore.ChunkStore
 	gets, ranges, stats atomic.Int64
+	// afterStat, when set, runs after each StatChunks, between a commit's chunk check and its
+	// metadata write.
+	afterStat func()
 }
 
 func (c *countingChunks) GetChunk(ctx context.Context, hash string) (io.ReadCloser, int64, error) {
@@ -42,7 +46,11 @@ func (c *countingChunks) ReadChunkRange(ctx context.Context, hash string, off, n
 
 func (c *countingChunks) StatChunks(ctx context.Context, hashes []string) (map[string]int64, error) {
 	c.stats.Add(1)
-	return c.ChunkStore.StatChunks(ctx, hashes)
+	sizes, err := c.ChunkStore.StatChunks(ctx, hashes)
+	if c.afterStat != nil {
+		c.afterStat()
+	}
+	return sizes, err
 }
 
 func (c *countingChunks) reset() {
@@ -284,6 +292,20 @@ func TestGRPCWebProtocol(t *testing.T) {
 }
 
 // tmpFiles lists staging files left in the chunk store's tmp directory.
+// chunkPath is where the local chunk store keeps hash on disk.
+func (h *harness) chunkPath(hash string) string {
+	return filepath.Join(h.chunkRoot, "chunks", hash[:2], hash[2:4], hash)
+}
+
+// backdate sets a chunk's mtime age into the past, as if its GC lease were last renewed then.
+func (h *harness) backdate(hash string, age time.Duration) {
+	h.t.Helper()
+	old := time.Now().Add(-age)
+	if err := os.Chtimes(h.chunkPath(hash), old, old); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 func (h *harness) tmpFiles() []os.DirEntry {
 	h.t.Helper()
 	entries, err := os.ReadDir(filepath.Join(h.chunkRoot, "tmp"))

@@ -99,11 +99,11 @@ export function WorkerCard({
             />
             <div className="grid gap-1">
               <Label htmlFor={checkboxId} className="cursor-pointer text-sm">
-                Ignore 24-hour grace period
+                Use 1-hour minimum grace period
               </Label>
               <p className="text-xs text-muted-foreground">
-                Deletes all unreferenced chunks immediately. Only use when no
-                uploads are in progress.
+                Deletes unreferenced chunks older than 1 hour instead of 24
+                hours. Uploads in progress stay safe.
               </p>
             </div>
           </div>
@@ -118,7 +118,7 @@ export function WorkerCard({
           icon={<PlayIcon data-icon="inline-start" />}
           onClick={handleRunClick}
         >
-          {ignoreGrace ? 'Run (ignore grace)' : 'Run now'}
+          {ignoreGrace ? 'Run (1h grace)' : 'Run now'}
         </LoadingButton>
       </CardFooter>
     </Card>
