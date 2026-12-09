@@ -27,8 +27,9 @@ services:
       - '127.0.0.1:1025:1025'
       - '127.0.0.1:8025:8025'
 
-  # Each night dumps Postgres and snapshots the dump with the Gateway's media using restic, 03:00
-  # in TZ by default. Idles until RESTIC_REPOSITORY is set in .env. See docs/BACKUPS.md.
+  # Each night dumps Postgres, snapshots the dump with the Gateway's media using restic, and
+  # removes old snapshots, 03:00 in TZ by default. Idles until RESTIC_REPOSITORY is set in .env.
+  # See docs/BACKUPS.md.
   backup:
     build:
       dockerfile_inline: |

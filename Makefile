@@ -19,7 +19,7 @@ SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
 .PHONY: proto build test lint ci check-api-dist run dev prod prod-build prod-tunnel flows flows-ui clean \
-	backup backup-init restore \
+	backup backup-init backup-check restore \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
 proto:
@@ -126,6 +126,11 @@ backup-init:
 
 restore:
 	docker compose run --rm backup restore $(SNAPSHOT)
+
+# Back up a seeded throwaway Postgres and data folder, restore them, and check nothing changed.
+# CI runs this too. It never touches the dev database, data folder, or repository.
+backup-check:
+	./scripts/backup-check.sh
 
 # Run LumaVault E2E flows locally. Install browser binaries once with:
 # pnpm --filter @lumavault/lumaflow exec playwright install chromium
