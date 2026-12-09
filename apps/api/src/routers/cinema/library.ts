@@ -44,6 +44,7 @@ import {
   uuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { auditActor } from '#/services/audit/index.js'
 import { removeMediaFile } from '#/services/cinema-library/index.js'
 import { finishUpload, type FinishedUpload } from '#/services/quotas/index.js'
 
@@ -880,10 +881,10 @@ export const module: ApiModule = {
     })
 
     router.rpc(CinemaService.method.deleteMediaFile, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
+      const viewer = await requireSuperAdmin(call, ctx)
       const mediaFileId = parseInput(mediaFileIdSchema, req.mediaFileId)
 
-      await removeMediaFile(ctx, mediaFileId)
+      await removeMediaFile(ctx, mediaFileId, auditActor(call.values, viewer))
       return {}
     })
   },

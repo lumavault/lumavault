@@ -27,11 +27,13 @@ import {
   workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { SYSTEM_ACTOR } from '#/services/audit/index.js'
 import { setCinemaLibraryCap } from '#/services/quotas/index.js'
 import {
   CINEMA_SOURCES_EVICTION_WORKER_ID,
   evictColdFiles,
 } from '#/workers/cinema-sources-eviction/index.js'
+import { auditDuring } from '#test/support/audit.js'
 import { createTestContext } from '#test/support/context.js'
 import {
   createTestDatabase,
@@ -321,6 +323,44 @@ describe('evictColdFiles', () => {
     expect(deletedObjects).toEqual([])
   })
 
+  it('audits each eviction with who started the pass, or the server', async () => {
+    const first = await addMovie('First Cold', 90)
+    const second = await addMovie('Second Cold', 60)
+    // 1900 of 2000 is over 90%; evicting one file brings it under 80%.
+    await setCinemaLibraryCap(ctx, 2_000n)
+    const actor = {
+      actorUserId: viewerId,
+      actorEmail: 'admin@example.com',
+      ip: '10.0.0.2',
+      userAgent: 'test',
+    }
+    const manual = await auditDuring(ctx.db, 'cinema.media_file_evict', () =>
+      evictColdFiles(ctx, { now: () => NOW, actor }),
+    )
+    const [eviction] = await ctx.db.select().from(cinemaEvictions)
+    expect(manual).toEqual([
+      expect.objectContaining({
+        ...actor,
+        targetType: 'media_file',
+        targetId: first.fileId,
+        before: { displayTitle: 'First Cold', sizeBytes: '950' },
+        after: { evictionId: eviction!.id },
+      }),
+    ])
+
+    await setCinemaLibraryCap(ctx, 1_000n)
+    const scheduled = await auditDuring(ctx.db, 'cinema.media_file_evict', () =>
+      evictColdFiles(ctx, { now: () => NOW }),
+    )
+    expect(scheduled).toEqual([
+      expect.objectContaining({
+        actorUserId: null,
+        actorEmail: null,
+        targetId: second.fileId,
+      }),
+    ])
+  })
+
   it('does nothing with no cap set, and says so on the Workers page', async () => {
     for (let i = 0; i < 3; i++) {
       await addMovie(`Movie ${i}`, 60)
@@ -333,9 +373,9 @@ describe('evictColdFiles', () => {
       (w) => w.id === CINEMA_SOURCES_EVICTION_WORKER_ID,
     )
     expect(worker?.schedule).toBe('Every 5 minutes')
-    expect(await worker!.run(ctx, { ignoreGracePeriod: false })).toBe(
-      'No cap set',
-    )
+    expect(
+      await worker!.run(ctx, { ignoreGracePeriod: false, actor: SYSTEM_ACTOR }),
+    ).toBe('No cap set')
     expect(deletedObjects).toEqual([])
     expect(await ctx.db.select().from(cinemaEvictions)).toEqual([])
   })

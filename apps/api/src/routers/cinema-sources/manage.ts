@@ -15,6 +15,7 @@ import {
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
+import { auditActor, recordAudit } from '#/services/audit/index.js'
 
 import { sourceExistsError, sourceToWire, withAddonErrors } from './convert.js'
 
@@ -25,7 +26,7 @@ export const module: ApiModule = {
   name: 'cinema-sources-manage',
   rpc(router, ctx) {
     router.rpc(CinemaSourcesService.method.addSource, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
+      const viewer = await requireSuperAdmin(call, ctx)
       const manifestUrl = parseInput(manifestUrlSchema, req.manifestUrl)
 
       if (await getSourceByManifestUrl(ctx.db, manifestUrl)) {
@@ -36,9 +37,18 @@ export const module: ApiModule = {
       )
 
       try {
-        const row = await createSource(ctx.db, {
-          manifestUrl,
-          name: manifest.name,
+        const row = await ctx.db.transaction(async (tx) => {
+          const created = await createSource(tx, {
+            manifestUrl,
+            name: manifest.name,
+          })
+          await recordAudit(tx, auditActor(call.values, viewer), {
+            action: 'cinema.source_add',
+            targetType: 'source',
+            targetId: created.id,
+            after: { manifestUrl, name: created.name },
+          })
+          return created
         })
         return { source: sourceToWire(row) }
       } catch (err) {
@@ -58,20 +68,39 @@ export const module: ApiModule = {
     router.rpc(
       CinemaSourcesService.method.setSourceEnabled,
       async (req, call) => {
-        await requireSuperAdmin(call, ctx)
+        const viewer = await requireSuperAdmin(call, ctx)
         const sourceId = parseInput(sourceIdSchema, req.sourceId)
-        const row = await setSourceEnabled(ctx.db, sourceId, req.enabled)
-        if (!row) {
-          throw new ConnectError('no such source', Code.NotFound)
-        }
+        const row = await ctx.db.transaction(async (tx) => {
+          const updated = await setSourceEnabled(tx, sourceId, req.enabled)
+          if (!updated) {
+            throw new ConnectError('no such source', Code.NotFound)
+          }
+          await recordAudit(tx, auditActor(call.values, viewer), {
+            action: 'cinema.source_enable',
+            targetType: 'source',
+            targetId: sourceId,
+            after: { enabled: updated.enabled },
+          })
+          return updated
+        })
         return { source: sourceToWire(row) }
       },
     )
 
     router.rpc(CinemaSourcesService.method.removeSource, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
+      const viewer = await requireSuperAdmin(call, ctx)
       const sourceId = parseInput(sourceIdSchema, req.sourceId)
-      await deleteSource(ctx.db, sourceId)
+      await ctx.db.transaction(async (tx) => {
+        const deleted = await deleteSource(tx, sourceId)
+        if (deleted) {
+          await recordAudit(tx, auditActor(call.values, viewer), {
+            action: 'cinema.source_remove',
+            targetType: 'source',
+            targetId: sourceId,
+            before: { manifestUrl: deleted.manifestUrl, name: deleted.name },
+          })
+        }
+      })
       return {}
     })
   },

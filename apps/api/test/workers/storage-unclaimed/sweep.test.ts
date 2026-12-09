@@ -2,6 +2,7 @@ import { iamObjectClaims } from '#/db/schemas/iam.js'
 import type { IamApp } from '#/iam/constants.js'
 import type { ListedObject, StorageGateway } from '#/lib/storage-gateway.js'
 import { loadModules, workerDefinitions } from '#/server/modules.js'
+import { SYSTEM_ACTOR } from '#/services/audit/index.js'
 import { APP_NAMESPACE, releaseObject } from '#/services/quotas/index.js'
 import {
   deleteUnclaimedObjects,
@@ -167,9 +168,9 @@ describe('deleteUnclaimedObjects', () => {
       (w) => w.id === STORAGE_UNCLAIMED_WORKER_ID,
     )
     expect(worker?.schedule).toBe('Every 1 hour (48h grace period)')
-    expect(await worker!.run(ctx, { ignoreGracePeriod: false })).toBe(
-      'Deleted 1 unclaimed object',
-    )
+    expect(
+      await worker!.run(ctx, { ignoreGracePeriod: false, actor: SYSTEM_ACTOR }),
+    ).toBe('Deleted 1 unclaimed object')
     expect(deleted).toEqual(['orphan'])
   })
 })

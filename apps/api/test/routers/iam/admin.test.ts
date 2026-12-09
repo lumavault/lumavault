@@ -28,6 +28,7 @@ import { CINEMA_ART_WORKER_ID } from '#/workers/cinema-art/index.js'
 import { CINEMA_MATCHER_WORKER_ID } from '#/workers/cinema-matcher/index.js'
 import { IAM_RESERVATION_SWEEPER_WORKER_ID } from '#/workers/iam-sweeper.js'
 import { STORAGE_GC_WORKER_ID } from '#/workers/storage-gc.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   recordingEmail,
@@ -531,5 +532,165 @@ describe('workers', () => {
     expect(gcAfter?.lastRun?.summary).toBe(
       'Deleted 4 unreferenced files (grace period ignored)',
     )
+  })
+})
+
+describe('audit trail', () => {
+  it('audits creating and revoking a household invite, once', async () => {
+    const client = iamClient(app, adminHeaders)
+    let inviteId = ''
+    const created = await auditDuring(
+      ctx.db,
+      'household.invite_create',
+      async () => {
+        const res = await client.createHouseholdInvite({
+          email: 'audited@example.com',
+          allowance,
+          note: 'for audit',
+        })
+        inviteId = res.invite!.id
+      },
+    )
+    expect(created).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        actorEmail: 'root@example.com',
+        targetType: 'household_invite',
+        targetId: inviteId,
+        after: expect.objectContaining({
+          email: 'audited@example.com',
+          storageCapBytes: allowance.storageCapBytes.toString(),
+          enabledApps: ['photos', 'cinema'],
+          memberLimit: 6,
+          note: 'for audit',
+        }),
+      }),
+    ])
+
+    const revoked = await auditDuring(
+      ctx.db,
+      'household.invite_revoke',
+      async () => {
+        await client.revokeHouseholdInvite({ inviteId })
+        // Revoking again changes nothing, so it writes no second row.
+        await client.revokeHouseholdInvite({ inviteId })
+        await codeOf(client.revokeHouseholdInvite({ inviteId: randomUUID() }))
+      },
+    )
+    expect(revoked).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetId: inviteId,
+        before: { email: 'audited@example.com' },
+      }),
+    ])
+  })
+
+  it('audits an allowance change with the old and new allowance', async () => {
+    const audited = await makeHousehold('Audited', 'audit-owner@example.com')
+    const client = iamClient(app, adminHeaders)
+    const rows = await auditDuring(
+      ctx.db,
+      'household.allowance_update',
+      async () => {
+        expect(
+          await codeOf(
+            client.updateHouseholdAllowance({
+              householdId: audited.id,
+              allowance: { memberLimit: 0 },
+              updateMask: { paths: ['member_limit'] },
+            }),
+          ),
+        ).toBe(Code.InvalidArgument)
+        await client.updateHouseholdAllowance({
+          householdId: audited.id,
+          allowance: { memberLimit: 2 },
+          updateMask: { paths: ['member_limit'] },
+        })
+      },
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        householdId: audited.id,
+        targetType: 'household',
+        targetId: audited.id,
+        before: {
+          storageCapBytes: allowance.storageCapBytes.toString(),
+          enabledApps: ['photos'],
+          memberLimit: 4,
+        },
+        after: {
+          storageCapBytes: allowance.storageCapBytes.toString(),
+          enabledApps: ['photos'],
+          memberLimit: 2,
+        },
+      }),
+    ])
+  })
+
+  it('audits each worker run that started, with its flag and result', async () => {
+    const runCtx = createTestContext(database, {
+      email,
+      workers: createWorkerRegistry([
+        {
+          id: 'freer',
+          name: 'Freer',
+          description: 'Frees things',
+          schedule: 'Never',
+          supportsIgnoreGracePeriod: true,
+          run: async () => 'Freed 3 files',
+        },
+        {
+          id: 'broken',
+          name: 'Broken',
+          description: 'Fails',
+          schedule: 'Never',
+          run: async () => {
+            throw new Error('disk on fire')
+          },
+        },
+      ]),
+    })
+    const admin = iamClient(
+      createApp(runCtx, await loadModules()),
+      adminHeaders,
+    )
+    const rows = await auditDuring(ctx.db, 'worker.run', async () => {
+      await admin.runWorker({ workerId: 'freer', ignoreGracePeriod: true })
+      expect(await codeOf(admin.runWorker({ workerId: 'broken' }))).toBe(
+        Code.Internal,
+      )
+      // Refused before starting, so not audited.
+      expect(await codeOf(admin.runWorker({ workerId: 'missing' }))).toBe(
+        Code.NotFound,
+      )
+      expect(
+        await codeOf(
+          admin.runWorker({ workerId: 'broken', ignoreGracePeriod: true }),
+        ),
+      ).toBe(Code.InvalidArgument)
+    })
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetType: 'worker',
+        targetId: 'freer',
+        after: {
+          ignoreGracePeriod: true,
+          status: 'succeeded',
+          summary: 'Freed 3 files',
+        },
+      }),
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetId: 'broken',
+        after: {
+          ignoreGracePeriod: false,
+          status: 'failed',
+          summary: 'disk on fire',
+        },
+      }),
+    ])
   })
 })

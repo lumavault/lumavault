@@ -7,6 +7,7 @@ import { getSharedLibraryReservedBytes } from '#/data/iam/upload-reservation/get
 import type { DbOrTx } from '#/db/index.js'
 import type { IamApp } from '#/iam/constants.js'
 import type { ModuleContext } from '#/server/modules.js'
+import { recordAudit, type AuditActor } from '#/services/audit/index.js'
 
 import { refuseCapBelowHeld } from './limits.js'
 import type { LibraryStorage } from './types.js'
@@ -42,6 +43,7 @@ export async function setSharedLibraryCap(
   ctx: Deps,
   app: IamApp,
   capBytes: bigint | null,
+  actor: AuditActor,
 ): Promise<LibraryStorage> {
   return ctx.db.transaction(async (tx) => {
     await createInstanceSettingsIfMissing(tx)
@@ -50,7 +52,15 @@ export async function setSharedLibraryCap(
     if (capBytes !== null) {
       refuseCapBelowHeld(capBytes, storage.usedBytes, 'library')
     }
+    const before = await getSharedLibraryCapBytes(tx, app)
     await setSharedLibraryCapBytes(tx, app, capBytes)
+    await recordAudit(tx, actor, {
+      action: 'instance.library_cap_set',
+      targetType: 'app',
+      targetId: app,
+      before: { capBytes: before },
+      after: { capBytes },
+    })
     return storage
   })
 }
