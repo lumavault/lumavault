@@ -108,6 +108,25 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     expect((await admin.get(obj.id)).thumbnailChunkHash).toBe(thumb)
   })
 
+  it('lists a namespace page by page with commit times', async () => {
+    const before = Date.now() - 60_000
+    const ids = new Set<string>()
+    for (let i = 0; i < 3; i++) {
+      ids.add((await uploadObject(new Uint8Array([90, i]))).id)
+    }
+    const seen = new Map<string, Date | null>()
+    let cursor: string | undefined
+    do {
+      const page = await storage.listObjects(Namespace.PHOTOS, cursor)
+      for (const o of page.objects) seen.set(o.id, o.createdAt)
+      cursor = page.cursor
+    } while (cursor)
+    for (const id of ids) {
+      expect(seen.get(id)!.getTime()).toBeGreaterThan(before)
+    }
+    expect((await storage.listObjects(Namespace.GAMES)).objects).toEqual([])
+  })
+
   it('deletes an object, and deleting it again succeeds', async () => {
     const obj = await uploadObject(new Uint8Array(10).fill(2))
     await storage.delete(obj.id)

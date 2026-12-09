@@ -73,6 +73,9 @@ class FakeGateway implements StorageGateway {
     this.objects.delete(objectId)
   }
   async setThumbnail(): Promise<void> {}
+  async listObjects(): Promise<never> {
+    throw new Error('not used')
+  }
   async runGarbageCollection(): Promise<number> {
     return 0
   }
