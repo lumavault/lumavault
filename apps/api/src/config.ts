@@ -1,6 +1,7 @@
+import { BlockList, isIP } from 'node:net'
 import { z } from 'zod'
 
-import { DEFAULT_PORT, MIN_SECRET_BYTES } from './constants.js'
+import { DEFAULT_HOST, DEFAULT_PORT, MIN_SECRET_BYTES } from './constants.js'
 import { DEFAULT_MAIL_FROM } from './email/constants.js'
 
 const secret = (isTest: boolean) =>
@@ -27,6 +28,48 @@ const optional = z
   .optional()
   .transform((s) => (s?.trim() ? s.trim() : undefined))
 
+// Adds one IP or CIDR subnet to the list, or returns false if it is neither.
+function addProxy(list: BlockList, entry: string): boolean {
+  const [ip = '', prefix, extra] = entry.split('/')
+  const family = isIP(ip)
+  if (family === 0 || extra !== undefined) {
+    return false
+  }
+  const type = family === 4 ? 'ipv4' : 'ipv6'
+  if (prefix === undefined) {
+    list.addAddress(ip, type)
+    return true
+  }
+  const bits = Number(prefix)
+  if (!/^\d+$/.test(prefix) || bits > (family === 4 ? 32 : 128)) {
+    return false
+  }
+  list.addSubnet(ip, bits, type)
+  return true
+}
+
+// A comma list of IPs and CIDR subnets, such as 172.30.0.10 or 172.30.0.0/24. Outside
+// development it is required, so a deploy behind a proxy never silently loses client addresses.
+const trustedProxies = (isDevelopment: boolean) =>
+  (isDevelopment
+    ? optional
+    : z
+        .string({ error: 'required outside development' })
+        .trim()
+        .min(1, { error: 'required outside development' })
+  ).transform((s, ctx) => {
+    const list = new BlockList()
+    for (const entry of (s ?? '').split(',').map((e) => e.trim())) {
+      if (entry && !addProxy(list, entry)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `not an IP address or CIDR subnet: ${entry}`,
+        })
+      }
+    }
+    return list
+  })
+
 // Only development may run without a mail server, where the mailer prints sign-in links instead.
 const smtpUrl = (isDevelopment: boolean) =>
   isDevelopment
@@ -38,6 +81,7 @@ const smtpUrl = (isDevelopment: boolean) =>
 
 function schema(isTest: boolean, isDevelopment: boolean) {
   return z.object({
+    HOST: z.string().trim().min(1).default(DEFAULT_HOST),
     PORT: z.coerce.number().int().min(0).max(65535).default(DEFAULT_PORT),
     DATABASE_URL: z.url(),
     LUMAVAULT_GATEWAY_URL: z.url(),
@@ -54,7 +98,7 @@ function schema(isTest: boolean, isDevelopment: boolean) {
     LUMAVAULT_COOKIE_DOMAIN: optional,
     SMTP_URL: smtpUrl(isDevelopment),
     LUMAVAULT_MAIL_FROM: optional,
-    LUMAVAULT_TRUST_PROXY: z.enum(['true', 'false']).default('false'),
+    LUMAVAULT_TRUSTED_PROXIES: trustedProxies(isDevelopment),
     TMDB_API_KEY: optional,
   })
 }
@@ -62,6 +106,8 @@ function schema(isTest: boolean, isDevelopment: boolean) {
 export interface Config {
   /** True when NODE_ENV is development or test. Anything else, including unset, counts as prod. */
   development: boolean
+  /** Address the server listens on. Loopback by default, so other machines cannot reach it. */
+  host: string
   port: number
   databaseUrl: string
   /** Public Gateway address. Signed stream and download links for browsers point here. */
@@ -88,8 +134,11 @@ export interface Config {
   smtpUrl?: string
   /** Sender for every email, for example "LumaVault <no-reply@example.com>". */
   mailFrom: string
-  /** Read the client address from the last X-Forwarded-For entry, which a reverse proxy adds. */
-  trustProxy: boolean
+  /**
+   * Proxies whose X-Forwarded-For entries are believed, by IP or subnet. Empty trusts nobody, so
+   * the client address is the socket peer.
+   */
+  trustProxy: BlockList
   /** Optional TMDB API key or read access token for Cinema catalog lookups. */
   tmdbApiKey?: string
 }
@@ -108,6 +157,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const e = parsed.data
   return {
     development: isDevelopment,
+    host: e.HOST,
     port: e.PORT,
     databaseUrl: e.DATABASE_URL,
     gatewayUrl: e.LUMAVAULT_GATEWAY_URL,
@@ -125,7 +175,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     cookieDomain: e.LUMAVAULT_COOKIE_DOMAIN,
     smtpUrl: e.SMTP_URL,
     mailFrom: e.LUMAVAULT_MAIL_FROM ?? DEFAULT_MAIL_FROM,
-    trustProxy: e.LUMAVAULT_TRUST_PROXY === 'true',
+    trustProxy: e.LUMAVAULT_TRUSTED_PROXIES,
     tmdbApiKey: e.TMDB_API_KEY,
   }
 }

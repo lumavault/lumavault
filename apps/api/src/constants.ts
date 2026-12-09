@@ -1,5 +1,8 @@
 export const DEFAULT_PORT = 4000
 
+// Loopback, so only this machine reaches the API unless HOST says otherwise.
+export const DEFAULT_HOST = '127.0.0.1'
+
 // Connect messages larger than this are rejected before they reach a handler.
 export const RPC_READ_MAX_BYTES = 1 << 20
 
