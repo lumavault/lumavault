@@ -57,15 +57,13 @@ export function formatUsageDriftSummary(report: UsageDriftReport): string {
   return `${households} drifted (${counters})`
 }
 
-const logError = (err: unknown) =>
-  console.error('household usage drift check failed', err)
-
 let timer: NodeJS.Timeout | undefined
 
 export const module: ApiModule = {
   name: 'iam-usage-drift',
   start(ctx) {
-    const tick = () => void reportUsageDrift(ctx).catch(logError)
+    const tick = () =>
+      void ctx.workers.runScheduled(ctx, IAM_USAGE_DRIFT_WORKER_ID)
     tick()
     timer = setInterval(tick, USAGE_DRIFT_INTERVAL_MS)
     timer.unref()

@@ -332,13 +332,22 @@ enum WorkerRunStatus {
   WORKER_RUN_STATUS_FAILED = 2;
 }
 
+enum WorkerRunTrigger {
+  WORKER_RUN_TRIGGER_UNSPECIFIED = 0;
+  // The worker's own timer started the run.
+  WORKER_RUN_TRIGGER_SCHEDULED = 1;
+  // A Super-Admin started the run with RunWorker.
+  WORKER_RUN_TRIGGER_MANUAL = 2;
+}
+
 message WorkerRun {
   WorkerRunStatus status = 1;
-  // Short plain-text summary of what the run changed or why it failed.
+  // Short plain-text summary of what the run changed, or its error message when it failed.
   string summary = 2;
   google.protobuf.Timestamp started_at = 3;
   google.protobuf.Timestamp finished_at = 4;
   uint64 duration_ms = 5;
+  WorkerRunTrigger trigger = 6;
 }
 
 message Worker {
@@ -350,10 +359,14 @@ message Worker {
   string schedule = 4;
   // True when the worker accepts ignore_grace_period on RunWorker.
   bool supports_ignore_grace_period = 5;
-  // True while a manual run is currently executing through the registry.
+  // True while a run, scheduled or manual, is executing in this API process.
   bool running = 6;
-  // Latest completed run recorded in memory since the API started, or unset if none yet.
+  // Latest finished run in the kept history, or unset if none.
   WorkerRun last_run = 7;
+  // Failed runs since the last successful one, within the kept history.
+  uint32 consecutive_failures = 8;
+  // Start of the latest successful run in the kept history, or unset if none.
+  google.protobuf.Timestamp last_success_at = 9;
 }
 
 message ListWorkersRequest {}

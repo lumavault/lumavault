@@ -36,6 +36,13 @@
       "when": 1796803443332,
       "tag": "0004_audit_events",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796805745574,
+      "tag": "0005_worker_runs",
+      "breakpoints": true
     }
   ]
 }

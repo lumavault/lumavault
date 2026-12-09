@@ -56,6 +56,8 @@ export interface CinemaMatcher {
 
 export interface CinemaMatcherOptions {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
   batchSize?: number
   uncertainRetryMs?: number
   now?: () => number

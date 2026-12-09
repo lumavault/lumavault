@@ -25,8 +25,8 @@ import { organization, user } from './auth.js'
 import { iamSchema } from './namespaces.js'
 
 // Every table in the iam Postgres schema: household allowances and storage accounting,
-// invites, upload reservations and claims, Apple TV pairing, Super-Admin API keys, and the
-// audit trail.
+// invites, upload reservations and claims, Apple TV pairing, Super-Admin API keys, the
+// audit trail, and background worker run history.
 
 // Enums
 
@@ -63,6 +63,16 @@ export const auditAction = iamSchema.enum('audit_action', [
   'cinema.source_add',
   'cinema.source_enable',
   'cinema.source_remove',
+])
+
+export const workerRunTrigger = iamSchema.enum('worker_run_trigger', [
+  'scheduled',
+  'manual',
+])
+
+export const workerRunStatus = iamSchema.enum('worker_run_status', [
+  'succeeded',
+  'failed',
 ])
 
 export const pairingStatus = iamSchema.enum('pairing_status', [
@@ -394,4 +404,27 @@ export const iamAuditEvents = iamSchema.table(
     index('audit_events_created_at_idx').on(t.createdAt, t.id),
     index('audit_events_actor_idx').on(t.actorUserId, t.createdAt),
   ],
+)
+
+// Worker runs
+
+// One row per finished background worker run, scheduled or manual, kept for a bounded time.
+// The worker id names a registered worker; it is not a foreign key because workers live in code.
+export const iamWorkerRuns = iamSchema.table(
+  'worker_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workerId: text('worker_id').notNull(),
+    trigger: workerRunTrigger('trigger').notNull(),
+    status: workerRunStatus('status').notNull(),
+    // What the run changed, or the error message when it failed.
+    summary: text('summary').notNull(),
+    // The Super-Admin who started a manual run. Null for scheduled runs.
+    actorUserId: text('actor_user_id').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('worker_runs_worker_started_idx').on(t.workerId, t.startedAt)],
 )

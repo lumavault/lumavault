@@ -187,7 +187,11 @@ describe('reportUsageDrift', () => {
     )
     expect(worker?.schedule).toBe('Every 1 hour')
     const run = () =>
-      worker!.run(ctx, { ignoreGracePeriod: false, actor: SYSTEM_ACTOR })
+      worker!.run(ctx, {
+        ignoreGracePeriod: false,
+        actor: SYSTEM_ACTOR,
+        trigger: 'manual',
+      })
 
     expect(await run()).toBe('No drift found')
 

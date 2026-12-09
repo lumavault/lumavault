@@ -104,7 +104,7 @@ export function createCinemaMatcher(
     if (stopped) {
       return
     }
-    void runOnce().finally(() => {
+    void (options.scheduledRun ?? runOnce)().finally(() => {
       if (stopped) {
         return
       }

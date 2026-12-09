@@ -18,6 +18,8 @@ export function createSweeper(
   intervalMs: number = SWEEP_INTERVAL_MS,
   onError: (err: unknown) => void = (err) =>
     console.error('reservation sweep failed', err),
+  // What each timer tick runs instead of runOnce, so the registry can save scheduled runs.
+  scheduledRun?: () => Promise<unknown>,
 ): Sweeper {
   let timer: NodeJS.Timeout | undefined
   let running: Promise<void> = Promise.resolve()
@@ -30,7 +32,7 @@ export function createSweeper(
     return sweep
   }
   const tick = () => {
-    void runOnce().catch(onError)
+    void (scheduledRun ?? runOnce)().catch(onError)
   }
   return {
     start() {
@@ -60,7 +62,9 @@ function formatExpiredSummary(expired: number): string {
 export const module: ApiModule = {
   name: 'iam-sweeper',
   start(ctx) {
-    sweeper = createSweeper(ctx)
+    sweeper = createSweeper(ctx, SWEEP_INTERVAL_MS, undefined, () =>
+      ctx.workers.runScheduled(ctx, IAM_RESERVATION_SWEEPER_WORKER_ID),
+    )
     sweeper.start()
   },
   async stop() {

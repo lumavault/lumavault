@@ -34,6 +34,8 @@ export interface UpgradeWorkerOptions extends Omit<
   'shouldStop'
 > {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
 }
 
 /** Creates a periodic worker that upgrades low stored copies and frees replaced ones. */
@@ -72,7 +74,7 @@ export function createUpgradeWorker(
     if (stopped) {
       return
     }
-    void runOnce()
+    void (options.scheduledRun ?? runOnce)()
       .catch(onError)
       .finally(() => {
         if (stopped) {
@@ -135,7 +137,10 @@ let worker: UpgradeWorker | undefined
 export const module: ApiModule = {
   name: 'cinema-sources-upgrade',
   start(ctx) {
-    worker = createUpgradeWorker(ctx)
+    worker = createUpgradeWorker(ctx, {
+      scheduledRun: () =>
+        ctx.workers.runScheduled(ctx, CINEMA_SOURCES_UPGRADE_WORKER_ID),
+    })
     worker.start()
   },
   async stop() {

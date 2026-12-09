@@ -21,7 +21,9 @@ export const module: ApiModule = {
       name: 'Storage chunk GC',
       description:
         'Deletes unreferenced chunk files and stale upload temp files from Gateway physical storage.',
-      schedule: 'Every 1 hour (24h grace period)',
+      // The Gateway runs the hourly sweep itself, so only manual runs reach the run history.
+      schedule:
+        'Every 1 hour by the Gateway (24h grace period); only manual runs show here',
       // The Gateway refuses anything shorter, so a forced run uses its 1h minimum grace.
       supportsIgnoreGracePeriod: true,
       async run(ctx, { ignoreGracePeriod }) {

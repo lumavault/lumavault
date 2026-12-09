@@ -306,7 +306,7 @@ export const module: ApiModule = {
 
     router.rpc(IamService.method.listWorkers, async (_req, call) => {
       await requireSuperAdmin(call, ctx)
-      return { workers: ctx.workers.list().map(workerToWire) }
+      return { workers: (await ctx.workers.list(ctx)).map(workerToWire) }
     })
 
     router.rpc(IamService.method.runWorker, async (req, call) => {
