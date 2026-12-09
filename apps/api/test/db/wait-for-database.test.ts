@@ -1,5 +1,9 @@
 import { isPostgresNotReady } from '#/db/errors.js'
-import { createDatabase, waitForDatabase } from '#/db/index.js'
+import {
+  createDatabase,
+  pingDatabase,
+  waitForDatabase,
+} from '#/db/index.js'
 import { createTestDatabase } from '#test/support/db.js'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -74,6 +78,35 @@ describe('waitForDatabase', () => {
       waitForDatabase({ query } as never, FAST),
     ).rejects.toMatchObject({ code: '28P01' })
     expect(query).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('pingDatabase', () => {
+  it('resolves when Postgres answers', async () => {
+    const db = await createTestDatabase()
+    try {
+      await expect(pingDatabase(db.db, 1_000)).resolves.toBeUndefined()
+    } finally {
+      await db.drop()
+    }
+  })
+
+  it('rejects when Postgres is unreachable', async () => {
+    const database = createDatabase(UNREACHABLE_URL)
+    try {
+      await expect(pingDatabase(database.db, 1_000)).rejects.toMatchObject({
+        cause: { code: 'ECONNREFUSED' },
+      })
+    } finally {
+      await database.close()
+    }
+  })
+
+  it('rejects when Postgres does not answer in time', async () => {
+    const execute = vi.fn(() => new Promise(() => {}))
+    await expect(pingDatabase({ execute } as never, 20)).rejects.toThrow(
+      'postgres did not answer within 20ms',
+    )
   })
 })
 
