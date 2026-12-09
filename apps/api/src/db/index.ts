@@ -3,7 +3,15 @@ import { listSourceFiles } from '#/server/source-files.js'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 
-import { DB_SCHEMAS, SCHEMAS_DIR_NAME, type DbSchema } from './constants.js'
+import {
+  DB_BOOT_RETRY_INITIAL_MS,
+  DB_BOOT_RETRY_MAX_MS,
+  DB_BOOT_WAIT_MS,
+  DB_SCHEMAS,
+  SCHEMAS_DIR_NAME,
+  type DbSchema,
+} from './constants.js'
+import { isPostgresNotReady, pgErrorCode } from './errors.js'
 
 export { DB_SCHEMAS, type DbSchema } from './constants.js'
 
@@ -21,7 +29,55 @@ export interface Database {
 /** Opens a connection pool. Call close on shutdown. */
 export function createDatabase(url: string): Database {
   const pool = new pg.Pool({ connectionString: url })
+  // Without a listener, an idle client dropped by a Postgres restart crashes the process.
+  // The pool discards that client and opens a fresh one on the next query.
+  pool.on('error', logIdleClientError)
   return { db: drizzle(pool), pool, close: () => pool.end() }
+}
+
+function logIdleClientError(err: Error): void {
+  const code = pgErrorCode(err)
+  console.error(
+    `postgres idle connection lost: ${err.message}${code ? ` (${code})` : ''}`,
+  )
+}
+
+export interface WaitForDatabaseOptions {
+  timeoutMs?: number
+  initialDelayMs?: number
+  maxDelayMs?: number
+}
+
+/**
+ * Resolves once Postgres answers a query, retrying while it is still starting or unreachable.
+ * Throws the last error when the wait runs out, and any other error at once, such as a wrong
+ * password or a missing database.
+ */
+export async function waitForDatabase(
+  pool: Pick<pg.Pool, 'query'>,
+  options: WaitForDatabaseOptions = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? DB_BOOT_WAIT_MS
+  const maxDelayMs = options.maxDelayMs ?? DB_BOOT_RETRY_MAX_MS
+  let delayMs = options.initialDelayMs ?? DB_BOOT_RETRY_INITIAL_MS
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    try {
+      await pool.query('select 1')
+      return
+    } catch (err) {
+      const remainingMs = deadline - Date.now()
+      if (!isPostgresNotReady(err) || remainingMs <= 0) {
+        throw err
+      }
+      const waitMs = Math.min(delayMs, remainingMs)
+      console.warn(
+        `postgres not ready (${pgErrorCode(err) ?? (err as Error).message}), retrying in ${waitMs}ms`,
+      )
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      delayMs = Math.min(delayMs * 2, maxDelayMs)
+    }
+  }
 }
 
 /** Parses one Postgres schema name from DB_SCHEMA. Throws when empty or unknown. */

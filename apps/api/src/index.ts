@@ -1,7 +1,7 @@
 // Server entry: reads config, loads modules, serves on PORT, and shuts down cleanly.
 import { serve } from '@hono/node-server'
 import { createAuth } from '#/auth/auth.js'
-import { createDatabase } from '#/db/index.js'
+import { createDatabase, waitForDatabase } from '#/db/index.js'
 import { migrateAll } from '#/db/migrate.js'
 import * as authTables from '#/db/schemas/auth.js'
 import { createEmailService } from '#/email/emails.js'
@@ -10,6 +10,7 @@ import { createAddonClient } from '#/lib/addons/index.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
 import { createApp } from '#/server/app.js'
+import { installCrashHandlers } from '#/server/crash.js'
 import {
   appDataHooks,
   loadModules,
@@ -23,9 +24,12 @@ import { createWorkerRegistry } from '#/services/workers/index.js'
 import { loadConfig } from './config.js'
 import { SHUTDOWN_TIMEOUT_MS } from './constants.js'
 
+installCrashHandlers()
+
 const config = loadConfig(process.env)
 const database = createDatabase(config.databaseUrl)
 try {
+  await waitForDatabase(database.pool)
   await migrateAll(database.pool)
 } catch (err) {
   await database.close()
