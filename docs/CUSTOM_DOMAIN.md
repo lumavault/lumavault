@@ -42,7 +42,11 @@ LUMAVAULT_TICKET_SECRET=...
 LUMAVAULT_SERVICE_KEY=...
 BETTER_AUTH_SECRET=...
 LUMAVAULT_RELAY_SECRET=...
+SMTP_URL=smtps://user:password@smtp.example.com:465
 ```
+
+`SMTP_URL` is the mail server that sends invites, sign-in links and password resets, for example
+your email provider's SMTP relay. The API refuses to start without it outside development.
 
 Everything else is derived from the domain: the public URLs of each app, the sign-in cookie
 shared across subdomains, and trusting the forwarded visitor address. Any of them can still be
@@ -54,8 +58,6 @@ the Super-Admin, and this setting limits that to your address.
 
 Optional settings:
 
-- `SMTP_URL` sends sign-in emails through a real mail server. Without it, they go to Mailpit,
-  which you can read at http://localhost:8025 on this machine.
 - `TMDB_API_KEY` turns on Cinema catalog lookups.
 
 `make prod` also starts the Cinema downloader behind the VPN, so it needs the VPN settings from

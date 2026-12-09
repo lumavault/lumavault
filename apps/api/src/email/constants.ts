@@ -10,3 +10,6 @@ export const EMAIL_COLORS = {
   button: '#1c1c1a',
   buttonText: '#ffffff',
 } as const
+
+// Caps each SMTP connect, greeting and idle wait, so a hung mail server fails sign-in fast.
+export const SMTP_TIMEOUT_MS = 10_000

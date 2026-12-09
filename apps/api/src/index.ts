@@ -36,7 +36,11 @@ try {
   throw err
 }
 
-const mailer = createMailer({ smtpUrl: config.smtpUrl, from: config.mailFrom })
+const mailer = createMailer({
+  smtpUrl: config.smtpUrl,
+  from: config.mailFrom,
+  development: config.development,
+})
 const email = createEmailService(mailer)
 
 const auth = createAuth({

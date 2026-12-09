@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds LumaVault for a public domain and serves it through a Cloudflare Tunnel and Caddy.
 # Each service gets a subdomain of LUMAVAULT_DOMAIN (see deploy/caddy/Caddyfile and
-# docs/CUSTOM_DOMAIN.md). Postgres and Mailpit must already be running (docker compose up -d).
-# Set LUMAVAULT_DOMAIN and the three secrets in .env at the repo root.
+# docs/CUSTOM_DOMAIN.md). Postgres must already be running (docker compose up -d).
+# Set LUMAVAULT_DOMAIN, SMTP_URL and the secrets in .env at the repo root; the API refuses to
+# start without SMTP_URL, so sign-in emails reach real inboxes.
 #   prod.sh tunnel   creates the tunnel and its DNS records, once
 #   prod.sh build    builds without starting anything
 #   prod.sh          builds and serves
@@ -56,12 +57,9 @@ fi
 : "${LUMAVAULT_COOKIE_DOMAIN:=${LUMAVAULT_DOMAIN}}"
 # Caddy passes Cloudflare's visitor address in X-Forwarded-For.
 : "${LUMAVAULT_TRUST_PROXY:=true}"
-# Mailpit by default, so sign-in emails land at http://localhost:8025 on this machine.
-: "${SMTP_URL:=smtp://localhost:1025}"
 
 export LUMAVAULT_DOMAIN GATEWAY_PORT PORT CADDY_PORT RELAY_PORT DATABASE_URL LUMAVAULT_PORTAL_URL LUMAVAULT_API_URL \
-  LUMAVAULT_GATEWAY_URL LUMAVAULT_RELAY_URL LUMAVAULT_GATEWAY_INTERNAL_URL LUMAVAULT_WEB_ORIGINS LUMAVAULT_COOKIE_DOMAIN LUMAVAULT_TRUST_PROXY \
-  SMTP_URL
+  LUMAVAULT_GATEWAY_URL LUMAVAULT_RELAY_URL LUMAVAULT_GATEWAY_INTERNAL_URL LUMAVAULT_WEB_ORIGINS LUMAVAULT_COOKIE_DOMAIN LUMAVAULT_TRUST_PROXY
 
 if [[ "${1:-}" != "build" ]]; then
   require_downloader_env
@@ -121,6 +119,5 @@ echo "Cinema   ${LUMAVAULT_CINEMA_URL}"
 echo "API      ${LUMAVAULT_API_URL}"
 echo "Storage  ${LUMAVAULT_GATEWAY_URL}"
 echo "Relay    ${LUMAVAULT_RELAY_URL} (downloader through the VPN, logs prefixed [downloader])"
-echo "Mailpit  http://localhost:8025"
 
 wait_for_services
