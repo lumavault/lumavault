@@ -1,4 +1,4 @@
-// Server entry: reads config, loads modules, serves on PORT, and shuts down cleanly.
+// Server entry: reads config, loads modules, serves on HOST and PORT, and shuts down cleanly.
 import { serve } from '@hono/node-server'
 import { createAuth } from '#/auth/auth.js'
 import { createDatabase, waitForDatabase } from '#/db/index.js'
@@ -19,6 +19,7 @@ import {
   workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { withClientIp } from '#/server/request.js'
 import { createWorkerRegistry } from '#/services/workers/index.js'
 
 import { loadConfig } from './config.js'
@@ -76,11 +77,18 @@ const ctx: ModuleContext = {
 const app = createApp(ctx, modules)
 await startModules(modules, ctx)
 
-const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
-  console.info(
-    `api listening on port ${info.port} with ${modules.length} modules`,
-  )
-})
+const server = serve(
+  {
+    fetch: withClientIp(app.fetch, config.trustProxy),
+    hostname: config.host,
+    port: config.port,
+  },
+  (info) => {
+    console.info(
+      `api listening on ${info.address} port ${info.port} with ${modules.length} modules`,
+    )
+  },
+)
 
 let shuttingDown = false
 async function shutdown(signal: string): Promise<void> {
