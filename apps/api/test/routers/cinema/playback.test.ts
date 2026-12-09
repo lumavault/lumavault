@@ -196,15 +196,13 @@ async function uploadMatchedFile(options: {
     sizeBytes: BigInt(options.bytes.byteLength),
     sharedLibrary: true,
   })
-  const uploaded = await new LumaVaultClient({ baseUrl: gw.baseUrl }).upload(
-    options.bytes,
-    {
-      namespace: Namespace.CINEMA,
-      filename: options.filename,
-      mimeType: options.mimeType,
-      ticket: uploadTicket,
-    },
-  )
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const uploaded = await sdk.upload(await sdk.prepareUpload(options.bytes), {
+    namespace: Namespace.CINEMA,
+    filename: options.filename,
+    mimeType: options.mimeType,
+    ticket: uploadTicket,
+  })
   const { file } = await cinemaClient(superAdmin.headers).addMediaFile({
     reservationId,
     objectId: uploaded.id,

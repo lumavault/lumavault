@@ -6,8 +6,24 @@ public typealias ObjectMetadata = Lumavault_V1_ObjectMetadata
 /// Which app an object belongs to.
 public typealias Namespace = Lumavault_V1_Namespace
 
+/// A file's chunk plan and manifest hash, computed with no network calls. Ask the app's API for
+/// an upload ticket bound to manifestHash, then pass this to upload unchanged.
+public struct PreparedUpload: Sendable, Equatable {
+    public let fileURL: URL
+    /// Lowercase hex SHA-256 of the manifest that upload will commit.
+    public let manifestHash: String
+    let plan: ChunkPlan
+
+    public var sizeBytes: UInt64 { plan.sizeBytes }
+    public var chunkSizeBytes: Int { plan.chunkSizeBytes }
+    /// Lowercase hex SHA-256 of the whole file.
+    public var sha256Digest: String { plan.sha256Digest }
+    /// Lowercase hex SHA-256 of each chunk, in order.
+    public var chunkHashes: [String] { plan.chunkHashes }
+}
+
 public struct UploadProgress: Sendable, Equatable {
-    /// Hashing runs over the whole file first, then missing chunks are uploaded.
+    /// prepareUpload reports hashing; upload reports uploading.
     public enum Phase: Sendable, Equatable {
         case hashing
         case uploading

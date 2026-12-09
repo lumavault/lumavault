@@ -2308,7 +2308,7 @@ describe('DeleteMediaFile against a running Gateway', () => {
     })
 
     const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-    const uploaded = await sdk.upload(mp4, {
+    const uploaded = await sdk.upload(await sdk.prepareUpload(mp4), {
       namespace: Namespace.CINEMA,
       filename: 'gateway-delete.mp4',
       mimeType: 'video/mp4',

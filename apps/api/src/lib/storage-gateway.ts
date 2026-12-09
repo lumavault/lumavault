@@ -127,7 +127,8 @@ export function createStorageGateway(options: {
       if (!mimeType) {
         throw new ConnectError('mimeType is required', Code.InvalidArgument)
       }
-      const object = await client.upload(input.bytes, {
+      const prepared = await client.prepareUpload(input.bytes)
+      const object = await client.upload(prepared, {
         namespace: input.namespace as Namespace,
         filename,
         mimeType,

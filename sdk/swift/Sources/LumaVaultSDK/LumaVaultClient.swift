@@ -23,10 +23,21 @@ public final class LumaVaultClient: Sendable {
         self.dataPlane = DataPlane(baseURL: baseURL, session: URLSession(configuration: sessionConfiguration))
     }
 
-    /// Chunks, hashes, sends only missing chunks, and commits. Empty files are rejected.
+    /// Chunks and hashes the file locally, with no network calls, so the app's API can mint an
+    /// upload ticket bound to its manifest hash. Empty files are rejected.
+    public func prepareUpload(
+        fileURL: URL,
+        progress: (@Sendable (UploadProgress) -> Void)? = nil
+    ) async throws -> PreparedUpload {
+        let prepared = try prepareFileUpload(fileURL: fileURL, progress: progress)
+        try Task.checkCancellation()
+        return prepared
+    }
+
+    /// Sends only the chunks the gateway is missing, then commits exactly the prepared manifest.
     /// The filename defaults to the file's name and the MIME type to one guessed from its extension.
     public func upload(
-        fileURL: URL,
+        _ prepared: PreparedUpload,
         namespace: Namespace,
         filename: String? = nil,
         mimeType: String? = nil,
@@ -34,8 +45,8 @@ public final class LumaVaultClient: Sendable {
         ticket: String? = nil,
         progress: (@Sendable (UploadProgress) -> Void)? = nil
     ) async throws -> UploadResult {
-        let object = try await uploadFile(
-            rpc: rpc, dataPlane: dataPlane, fileURL: fileURL, namespace: namespace,
+        let object = try await uploadPrepared(
+            rpc: rpc, dataPlane: dataPlane, prepared: prepared, namespace: namespace,
             filename: filename, mimeType: mimeType, concurrency: concurrency ?? defaultUploadConcurrency,
             ticket: ticket, progress: progress
         )

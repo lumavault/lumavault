@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import type { Client } from '@connectrpc/connect'
 import { Code, ConnectError } from '@connectrpc/connect'
 
+import { manifestHash } from './chunking/manifest.js'
 import { planChunks, type ChunkPlan } from './chunking/plan.js'
 import { forEachConcurrent } from './concurrency.js'
 import { DEFAULT_UPLOAD_CONCURRENCY } from './constants.js'
@@ -11,19 +12,46 @@ import {
   type ObjectMetadata,
   type StorageService,
 } from './gen/lumavault/v1/storage_pb.js'
-import type { UploadInput, UploadOptions, UploadProgress } from './types.js'
+import type {
+  PreparedUpload,
+  PrepareUploadOptions,
+  UploadInput,
+  UploadOptions,
+  UploadProgress,
+} from './types.js'
 
 /**
- * Uploads input in one call: plan locally, ask which chunks are missing, upload only those,
- * then commit. CommitObject is never retried here; a lost response would create a duplicate.
+ * Chunks and hashes input with no network calls. The SDK commits no thumbnail, so the
+ * manifest hash covers an empty one.
+ */
+export async function prepareUpload(
+  input: UploadInput,
+  options: PrepareUploadOptions = {},
+): Promise<PreparedUpload> {
+  const report = progressReporter(options.onProgress)
+  const plan = await planChunks(input, (loaded, total) =>
+    report('hashing', loaded, total),
+  )
+  options.signal?.throwIfAborted()
+  return {
+    ...plan,
+    input,
+    manifestHash: await manifestHash({ ...plan, thumbnailChunkHash: '' }),
+  }
+}
+
+/**
+ * Asks which chunks are missing, uploads only those, then commits exactly the prepared
+ * manifest. CommitObject is never retried here; a lost response would create a duplicate.
  */
 export async function upload(
   rpc: Client<typeof StorageService>,
   baseUrl: string,
-  input: UploadInput,
+  prepared: PreparedUpload,
   options: UploadOptions,
   headers: Record<string, string>,
 ): Promise<ObjectMetadata> {
+  const { input } = prepared
   const filename =
     options.filename ??
     (typeof File !== 'undefined' && input instanceof File
@@ -38,11 +66,7 @@ export async function upload(
   const mimeType = options.mimeType ?? (input instanceof Blob ? input.type : '')
   const report = progressReporter(options.onProgress)
   const signal = options.signal
-
-  const plan = await planChunks(input, (loaded, total) =>
-    report('hashing', loaded, total),
-  )
-  signal?.throwIfAborted()
+  const plan = prepared
 
   const { missingChunkHashes } = await rpc.hasChunks(
     { chunkHashes: plan.chunkHashes },

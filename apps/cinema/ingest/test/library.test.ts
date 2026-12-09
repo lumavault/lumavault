@@ -148,8 +148,17 @@ function fakeDeps(
       },
     },
     storage: {
-      async upload(
+      async prepareUpload(
         blob: Blob,
+        options: {
+          onProgress?: (p: { phase: string; percentage: number }) => void
+        } = {},
+      ) {
+        options.onProgress?.({ phase: 'hashing', percentage: 100 })
+        return { input: blob }
+      },
+      async upload(
+        { input: blob }: { input: Blob },
         options: {
           ticket?: string
           filename?: string
@@ -161,7 +170,6 @@ function fakeDeps(
         calls.push(
           `upload ${blob.size} ${options.ticket} ${options.filename} mime=${options.mimeType}`,
         )
-        options.onProgress?.({ phase: 'hashing', percentage: 100 })
         options.onProgress?.({ phase: 'uploading', percentage: 50 })
         if (
           overrides.uploadError &&
