@@ -20,17 +20,27 @@ import {
 } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
 let ctx: ModuleContext
 let app: Hono
+// Sign-up is rate limited per address, so each test gets its own.
+let clientIp = ''
+let testCount = 0
+beforeEach(() => {
+  clientIp = `198.51.100.${++testCount}`
+})
 let owner: TestUser
 
 function signUpRequest(address: string) {
   return app.request('/api/auth/sign-up/email', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: TEST_WEB_ORIGIN },
+    headers: {
+      'content-type': 'application/json',
+      origin: TEST_WEB_ORIGIN,
+      'x-forwarded-for': clientIp,
+    },
     body: JSON.stringify({
       name: 'New',
       email: address,
