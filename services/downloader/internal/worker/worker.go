@@ -44,11 +44,11 @@ type Uploader interface {
 	Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error)
 }
 
-// Converter writes a source file to dst as the standard MP4, and its text subtitles, with
-// loose subtitle files under its folder, to WebVTT in dir. Subtitles returns the tracks it
-// wrote even when some failed. Quality probes the converted file.
+// Converter writes a source file to dst as the standard MP4 with the audio track in language
+// first, and its text subtitles, with loose subtitle files under its folder, to WebVTT in dir.
+// Subtitles returns the tracks it wrote even when some failed. Quality probes the converted file.
 type Converter interface {
-	Convert(ctx context.Context, src, dst string) error
+	Convert(ctx context.Context, src, dst, language string) error
 	Quality(ctx context.Context, path string) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
 }
@@ -74,9 +74,10 @@ type Relay interface {
 	// disk so the race can end early.
 	CandidateReady(jobID, key string) bool
 	// WaitServable returns once the job serves a file whose start is on disk and has been
-	// probed, reporting whether it is served directly or as HLS. With stayAhead it also waits
-	// until the download stays far enough ahead to play to the end without stalling.
-	WaitServable(ctx context.Context, jobID string, stayAhead bool) (relay.Format, error)
+	// probed, reporting whether it is served directly or as HLS. The audio track in language
+	// plays when the file has one. With stayAhead it also waits until the download stays far
+	// enough ahead to play to the end without stalling.
+	WaitServable(ctx context.Context, jobID, language string, stayAhead bool) (relay.Format, error)
 	Stalled(jobID string) bool
 	// Drop deletes the job's file at once, after a failed candidate.
 	Drop(jobID string)
@@ -501,7 +502,7 @@ type stored struct {
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 	path := filepath.Join(dir, convertedName(src))
-	if err := w.converter.Convert(ctx, src, path); err != nil {
+	if err := w.converter.Convert(ctx, src, path, task.GetOriginalLanguage()); err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
 	probed, err := w.converter.Quality(ctx, path)
@@ -666,7 +667,7 @@ func (w *Worker) announceServing(ctx context.Context, failAttempt context.Cancel
 	forQuality := task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY
 	ch := make(chan struct{})
 	ctx, stop = context.WithCancel(ctx)
-	go w.startServing(ctx, failAttempt, task.GetJobId(), forQuality, l, ch)
+	go w.startServing(ctx, failAttempt, task.GetJobId(), task.GetOriginalLanguage(), forQuality, l, ch)
 	return ch, stop
 }
 
@@ -674,12 +675,12 @@ func (w *Worker) announceServing(ctx context.Context, failAttempt context.Cancel
 // retrying on the progress timer until the call gets through or ctx ends. A Wait for quality
 // job waits for the download to stay ahead, and leaves a file the relay cannot serve to be
 // stored instead of failing the attempt.
-func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, jobID string, forQuality bool, l *lease, ready chan<- struct{}) {
+func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, jobID, language string, forQuality bool, l *lease, ready chan<- struct{}) {
 	var once sync.Once
 	markReady := func() { once.Do(func() { close(ready) }) }
 	defer markReady()
 
-	format, err := w.cfg.Relay.WaitServable(ctx, jobID, forQuality)
+	format, err := w.cfg.Relay.WaitServable(ctx, jobID, language, forQuality)
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:

@@ -108,7 +108,7 @@ func TestWaitServableForQualityStartsOnceAhead(t *testing.T) {
 	film := makeTestVideo(t, "film.mp4", 40, "libx264", "yuv420p", "aac", nil)
 	m := &pacedMedia{fakeMedia: newFakeMedia(t, film, int64(len(film))), clock: clock, size: 100 << 20, speed: 1 << 20}
 	serve(r, m)
-	format, err := r.WaitServable(context.Background(), testJob, true)
+	format, err := r.WaitServable(context.Background(), testJob, "", true)
 	if err != nil || format != FormatFile {
 		t.Fatalf("format = %v, err = %v; want FormatFile", format, err)
 	}

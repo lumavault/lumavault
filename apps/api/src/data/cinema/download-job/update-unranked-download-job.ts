@@ -15,18 +15,20 @@ function isUnranked(jobId: string) {
 }
 
 /**
- * Stores a queued job's ranked candidates, making it claimable. Null if the job moved on, or
- * was raised to a faster mode than the one the candidates were ranked for.
+ * Stores a queued job's ranked candidates and the title's original language, making it
+ * claimable. Null if the job moved on, or was raised to a faster mode than the one the
+ * candidates were ranked for.
  */
 export async function setDownloadJobCandidates(
   db: DbOrTx,
   jobId: string,
   rankedFor: RequestModeValue,
   candidates: StoredCandidate[],
+  originalLanguage: string | null,
 ): Promise<DownloadJobRow | null> {
   const [row] = await db
     .update(cinemaDownloadJobs)
-    .set({ candidates })
+    .set({ candidates, originalLanguage })
     .where(and(isUnranked(jobId), eq(cinemaDownloadJobs.mode, rankedFor)))
     .returning()
   return row ?? null
