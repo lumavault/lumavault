@@ -85,6 +85,11 @@ import {
   getLateCommitError,
   readCachedDisk,
 } from '#/services/quotas/index.js'
+import {
+  failDownloadAttempt,
+  isTorrentCandidate,
+  releaseHistoryTarget,
+} from '#/services/cinema-sources/index.js'
 import { downloaderContact } from '#/services/status/index.js'
 import { z } from 'zod'
 
@@ -270,32 +275,6 @@ function replacesStoredCopy(
 const VIDEO_FILE_RE = /\.(?:mkv|mp4|m4v|avi|webm|m2?ts|mov|wmv)$/i
 const SAMPLE_FILE_RE = /(?:^|[/._\s-])sample(?:[/._\s-]|$)/i
 
-function releaseHistoryTarget(
-  job: DownloadJobRow,
-  packScope: AddonPackScope | null,
-): ReleaseHistoryTarget {
-  if (job.tmdbMovieId !== null) {
-    return { kind: 'movie', tmdbMovieId: job.tmdbMovieId }
-  }
-  return {
-    kind: 'series',
-    tmdbSeriesId: job.tmdbSeriesId!,
-    // Multi-season packs apply to every season of the show.
-    seasonNumber: packScope === 'series' ? null : job.seasonNumber,
-  }
-}
-
-function isTorrentCandidate(
-  candidate: StoredCandidate | undefined,
-): candidate is StoredCandidate & { infoHash: string } {
-  return (
-    candidate !== undefined &&
-    candidate.transport === 'bittorrent' &&
-    typeof candidate.infoHash === 'string' &&
-    INFO_HASH_RE.test(candidate.infoHash)
-  )
-}
-
 // Counts stalls and confirms multi-file pack membership from the winning attempt's events.
 function inspectWinningAttemptEvents(
   events: DownloadJobEventItem[],
@@ -371,43 +350,6 @@ async function recordFinishedRelease(
     bingeGroup: candidate.bingeGroup ?? null,
     servingFormat: job.servingFormat,
   })
-}
-
-async function recordFailedReleases(
-  tx: DbOrTx,
-  job: DownloadJobRow,
-  raceLost: boolean,
-): Promise<{ seasonHashes: string[]; seriesHashes: string[] }> {
-  const failedCandidates: StoredCandidate[] = raceLost
-    ? raceCandidates(job, RACE_CANDIDATE_COUNT).map((r) => r.candidate)
-    : job.candidates?.[job.attempts]
-      ? [job.candidates[job.attempts]!]
-      : []
-
-  const seasonHashes: string[] = []
-  const seriesHashes: string[] = []
-  for (const candidate of failedCandidates) {
-    if (!isTorrentCandidate(candidate)) {
-      continue
-    }
-    const packScope = candidate.packScope ?? null
-    await recordReleaseFailure(tx, {
-      target: releaseHistoryTarget(job, packScope),
-      infoHash: candidate.infoHash,
-      sourceId: candidate.sourceId,
-      trackers: candidate.trackers,
-      packScope,
-      releaseType: candidate.releaseType ?? null,
-      releaseGroup: candidate.releaseGroup ?? null,
-      bingeGroup: candidate.bingeGroup ?? null,
-    })
-    if (packScope === 'series') {
-      seriesHashes.push(candidate.infoHash)
-    } else {
-      seasonHashes.push(candidate.infoHash)
-    }
-  }
-  return { seasonHashes, seriesHashes }
 }
 
 /**
@@ -857,84 +799,34 @@ export const module: ApiModule = {
           if (!job) {
             throw staleLeaseError()
           }
-          const failed: NewDownloadJobEvent = {
-            jobId: job.id,
-            kind: 'attempt_failed',
-            details: {
-              candidateIndex: job.attempts,
-              step: req.step,
-              error,
-              kind,
-            },
-          }
           // Not the release's fault and may pass later, so the same candidate goes back to the
           // queue with its attempts and release history untouched.
           if (kind === DownloadFailureKind.RETRYABLE) {
             if (!(await releaseLeasedDownloadJob(tx, lease))) {
               throw staleLeaseError()
             }
-            await createDownloadJobEvents(tx, [failed])
-            return null
-          }
-          // A race that failed before any winner means none of its candidates moved bytes.
-          const raceLost = isRelayMode(job.mode) && job.raceWinner === null
-          const failedHashes =
-            kind === DownloadFailureKind.SKIPPED
-              ? { seasonHashes: [], seriesHashes: [] }
-              : await recordFailedReleases(tx, job, raceLost)
-          if (job.tmdbSeriesId !== null && job.seasonNumber !== null) {
-            if (failedHashes.seriesHashes.length > 0) {
-              await clearQueuedSiblingCandidates(tx, {
-                tmdbSeriesId: job.tmdbSeriesId,
-                seasonNumber: null,
-                failedInfoHashes: failedHashes.seriesHashes,
-                excludeJobId: job.id,
-              })
-            }
-            if (failedHashes.seasonHashes.length > 0) {
-              await clearQueuedSiblingCandidates(tx, {
-                tmdbSeriesId: job.tmdbSeriesId,
-                seasonNumber: job.seasonNumber,
-                failedInfoHashes: failedHashes.seasonHashes,
-                excludeJobId: job.id,
-              })
-            }
-          }
-          const attempts = job.attempts + 1
-          const candidate = job.candidates?.[attempts]
-          if (raceLost || attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
-            await updateLeasedDownloadJob(tx, lease, {
-              status: 'unavailable',
-              attempts,
-              error,
-            })
             await createDownloadJobEvents(tx, [
-              failed,
-              { jobId: job.id, kind: 'unavailable', details: { error } },
+              {
+                jobId: job.id,
+                kind: 'attempt_failed',
+                details: {
+                  candidateIndex: job.attempts,
+                  step: req.step,
+                  error,
+                  kind,
+                },
+              },
             ])
             return null
           }
-          const row = await updateLeasedDownloadJob(tx, lease, {
-            attempts,
-            error,
-            downloadedBytes: 0n,
-            totalBytes: null,
-            // The next candidate's file is not on disk yet, so viewers see Preparing again.
-            servingFormat: null,
-            servingStartedAt: null,
-            stalledAt: null,
-            downloaderStep: null,
-            leaseExpiresAt: leaseExpiry(),
+          const outcome = await failDownloadAttempt(tx, job, {
+            details: { step: req.step, error, kind },
+            recordRelease: kind !== DownloadFailureKind.SKIPPED,
+            advance: { leaseExpiresAt: leaseExpiry() },
           })
-          await createDownloadJobEvents(tx, [
-            failed,
-            {
-              jobId: job.id,
-              kind: 'attempt_started',
-              details: { candidateIndex: attempts },
-            },
-          ])
-          return downloadTaskToWire(row!, candidate)
+          return outcome.kind === 'next'
+            ? downloadTaskToWire(outcome.row, outcome.candidate)
+            : null
         })
         return next ? { next } : {}
       },

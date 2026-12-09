@@ -1,5 +1,8 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { RankedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  DownloadFailureKind,
+  type RankedEventSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { getUnrankedDownloadJobs } from '#/data/cinema/download-job/get-unranked-download-job.js'
@@ -83,14 +86,24 @@ export async function chooseCandidatesForQueuedJobs(
     const requeued = await requeueExpiredDownloadJobs(tx, now())
     await createDownloadJobEvents(
       tx,
-      requeued.map((job) => ({ jobId: job.id, kind: 'requeued', details: {} })),
+      requeued.map((job) => ({
+        jobId: job.id,
+        kind: 'requeued',
+        details: {
+          leaseExpiries: job.leaseExpiries,
+          maxLeaseExpiries: MAX_LEASE_EXPIRIES,
+        },
+      })),
     )
     // A candidate whose lease keeps expiring likely crashes the downloader, so fail it rather
     // than hand it out forever.
     for (const job of requeued) {
       if (job.leaseExpiries >= MAX_LEASE_EXPIRIES) {
         await failDownloadAttempt(tx, job, {
-          details: { error: LEASE_EXPIRED_ERROR },
+          details: {
+            error: LEASE_EXPIRED_ERROR,
+            kind: DownloadFailureKind.RELEASE,
+          },
           recordRelease: true,
         })
       }

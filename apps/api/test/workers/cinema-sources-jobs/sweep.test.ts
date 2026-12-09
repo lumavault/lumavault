@@ -32,7 +32,10 @@ import {
   type TmdbMovieDetails,
   type TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
-import { LEASE_EXPIRED_ERROR } from '#/routers/cinema-sources/constants.js'
+import {
+  LEASE_EXPIRED_ERROR,
+  MAX_LEASE_EXPIRIES,
+} from '#/routers/cinema-sources/constants.js'
 import {
   loadModules,
   workerDefinitions,
@@ -587,7 +590,12 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const requeuedEvents = (await eventsOf(job.id)).filter(
       (e) => e.kind === 'requeued',
     )
-    expect(requeuedEvents).toEqual([{ kind: 'requeued', details: {} }])
+    expect(requeuedEvents).toEqual([
+      {
+        kind: 'requeued',
+        details: { leaseExpiries: 1, maxLeaseExpiries: MAX_LEASE_EXPIRIES },
+      },
+    ])
     expect(
       (await eventsOf(other.id)).filter((e) => e.kind === 'requeued'),
     ).toEqual([])
@@ -674,7 +682,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
         ['requeued', 'attempt_failed', 'attempt_started'].includes(e.kind),
       )
       expect(events).toMatchObject([
-        { kind: 'requeued' },
+        { kind: 'requeued', details: { leaseExpiries: 3 } },
         {
           kind: 'attempt_failed',
           details: { error: LEASE_EXPIRED_ERROR },
