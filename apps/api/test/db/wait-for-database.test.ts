@@ -1,5 +1,6 @@
 import { isPostgresNotReady } from '#/db/errors.js'
 import { createDatabase, waitForDatabase } from '#/db/index.js'
+import { withMigrationLock } from '#/db/migrate.js'
 import { createTestDatabase } from '#test/support/db.js'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -78,6 +79,59 @@ describe('waitForDatabase', () => {
 })
 
 describe('createDatabase', () => {
+  it('cancels a statement that runs past its limit', async () => {
+    const db = await createTestDatabase()
+    const slow = createDatabase(db.url, { statementTimeoutMs: 100 })
+    try {
+      const started = Date.now()
+      await expect(slow.pool.query('select pg_sleep(5)')).rejects.toMatchObject(
+        { code: '57014' },
+      )
+      expect(Date.now() - started).toBeLessThan(2_000)
+      const res = await slow.pool.query<{ ok: number }>('select 1 as ok')
+      expect(res.rows[0]).toEqual({ ok: 1 })
+    } finally {
+      await slow.close()
+      await db.drop()
+    }
+  })
+
+  it('gives every session a statement and idle transaction limit', async () => {
+    const db = await createTestDatabase()
+    try {
+      const res = await db.pool.query<{ statement: string; idle: string }>(
+        "select current_setting('statement_timeout') as statement, current_setting('idle_in_transaction_session_timeout') as idle",
+      )
+      expect(res.rows[0]).toEqual({ statement: '30s', idle: '1min' })
+    } finally {
+      await db.drop()
+    }
+  })
+
+  it('lifts the statement limit for migrations and restores it afterwards', async () => {
+    const db = await createTestDatabase()
+    try {
+      const during = await withMigrationLock(db.pool, async (client) => {
+        const res = await client.query<{ t: string }>(
+          "select current_setting('statement_timeout') as t",
+        )
+        return res.rows[0]?.t
+      })
+      expect(during).toBe('0')
+      const client = await db.pool.connect()
+      try {
+        const res = await client.query<{ t: string }>(
+          "select current_setting('statement_timeout') as t",
+        )
+        expect(res.rows[0]?.t).toBe('30s')
+      } finally {
+        client.release()
+      }
+    } finally {
+      await db.drop()
+    }
+  })
+
   it('logs a dropped idle connection instead of crashing', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const database = createDatabase(UNREACHABLE_URL)

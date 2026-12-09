@@ -9,6 +9,7 @@ export type {
   LumaVaultClientOptions,
   PreparedUpload,
   PrepareUploadOptions,
+  RequestOptions,
   RunGarbageCollectionOptions,
   UpdateFields,
   UploadInput,

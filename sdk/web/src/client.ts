@@ -28,6 +28,7 @@ import type {
   LumaVaultClientOptions,
   PreparedUpload,
   PrepareUploadOptions,
+  RequestOptions,
   RunGarbageCollectionOptions,
   UpdateFields,
   UploadInput,
@@ -158,7 +159,11 @@ export class LumaVaultClient {
   }
 
   /** Changes only the fields passed; the gateway's FieldMask is built from their keys. */
-  async update(id: string, fields: UpdateFields): Promise<ObjectMetadata> {
+  async update(
+    id: string,
+    fields: UpdateFields,
+    options: RequestOptions = {},
+  ): Promise<ObjectMetadata> {
     const keys = (Object.keys(fields) as (keyof UpdateFields)[]).filter(
       (k) => fields[k] !== undefined,
     )
@@ -169,7 +174,7 @@ export class LumaVaultClient {
           paths: keys.map((k) => UPDATE_MASK_PATHS[k]),
         }),
       },
-      { headers: this.#headers() },
+      { signal: options.signal, headers: this.#headers() },
     )
     if (!object) {
       throw new ConnectError(
@@ -180,8 +185,11 @@ export class LumaVaultClient {
     return object
   }
 
-  async delete(id: string): Promise<void> {
-    await this.#rpc.deleteObject({ objectId: id }, { headers: this.#headers() })
+  async delete(id: string, options: RequestOptions = {}): Promise<void> {
+    await this.#rpc.deleteObject(
+      { objectId: id },
+      { signal: options.signal, headers: this.#headers() },
+    )
   }
 
   /**
@@ -197,7 +205,7 @@ export class LumaVaultClient {
         : undefined
     const { deletedCount } = await this.#rpc.runGarbageCollection(
       gracePeriod ? { gracePeriod } : {},
-      { headers: this.#headers() },
+      { signal: options.signal, headers: this.#headers() },
     )
     return Number(deletedCount)
   }
@@ -206,8 +214,11 @@ export class LumaVaultClient {
    * The Gateway's disk size, free space, and reserve, plus LumaVault's bytes from its last
    * background walk. Needs the service key.
    */
-  async getDiskUsage(): Promise<DiskUsage> {
-    const res = await this.#rpc.getDiskUsage({}, { headers: this.#headers() })
+  async getDiskUsage(options: RequestOptions = {}): Promise<DiskUsage> {
+    const res = await this.#rpc.getDiskUsage(
+      {},
+      { signal: options.signal, headers: this.#headers() },
+    )
     return {
       totalBytes: res.totalBytes,
       freeBytes: res.freeBytes,
@@ -254,7 +265,7 @@ export class LumaVaultClient {
         pageToken: options.cursor ?? '',
         pageSize: options.limit ?? 0,
       },
-      { headers: this.#headers() },
+      { signal: options.signal, headers: this.#headers() },
     )
     const hasMore = res.nextPageToken !== ''
     return {

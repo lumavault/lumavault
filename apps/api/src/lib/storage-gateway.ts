@@ -9,7 +9,22 @@ import {
   type RunGarbageCollectionOptions,
 } from '@lumavault/sdk'
 
+import {
+  GATEWAY_DATA_TIMEOUT_MS,
+  GATEWAY_GC_TIMEOUT_MS,
+  GATEWAY_METADATA_TIMEOUT_MS,
+} from './constants.js'
+
 export type { DiskUsage }
+
+/** Total time allowed per Gateway call kind. Each defaults to its constant in lib/constants.ts. */
+export interface GatewayTimeouts {
+  /** stat, listObjects, delete, setThumbnail, and getDiskUsage. */
+  metadataMs: number
+  /** readHead and upload. */
+  dataMs: number
+  runGarbageCollectionMs: number
+}
 
 /** What the API needs to know about a stored object to bill it and check its type. */
 export interface StoredObject {
@@ -78,18 +93,37 @@ export interface StorageGateway {
   runGarbageCollection(options?: RunGarbageCollectionOptions): Promise<number>
 }
 
+/**
+ * Every call fails with deadline_exceeded once its kind's timeout passes, so a stalled Gateway
+ * or disk slows the API down instead of hanging it.
+ */
 export function createStorageGateway(options: {
   baseUrl: string
   serviceKey: string
+  timeouts?: Partial<GatewayTimeouts>
 }): StorageGateway {
   const client = new LumaVaultClient({
     baseUrl: options.baseUrl,
     serviceKey: options.serviceKey,
   })
+  const metadata = timeLimit(
+    'metadata',
+    options.timeouts?.metadataMs ?? GATEWAY_METADATA_TIMEOUT_MS,
+  )
+  const data = timeLimit(
+    'data',
+    options.timeouts?.dataMs ?? GATEWAY_DATA_TIMEOUT_MS,
+  )
+  const gc = timeLimit(
+    'garbage collection',
+    options.timeouts?.runGarbageCollectionMs ?? GATEWAY_GC_TIMEOUT_MS,
+  )
   return {
     async stat(objectId) {
       try {
-        return toStored(await client.get(objectId))
+        return toStored(
+          await metadata((signal) => client.get(objectId, { signal })),
+        )
       } catch (err) {
         if (ConnectError.from(err).code === Code.NotFound) {
           return null
@@ -99,7 +133,9 @@ export function createStorageGateway(options: {
     },
     async readHead(objectId, maxBytes) {
       try {
-        return await client.readRange(objectId, 0, maxBytes)
+        return await data((signal) =>
+          client.readRange(objectId, 0, maxBytes, { signal }),
+        )
       } catch (err) {
         switch (ConnectError.from(err).code) {
           case Code.NotFound:
@@ -128,19 +164,25 @@ export function createStorageGateway(options: {
         throw new ConnectError('mimeType is required', Code.InvalidArgument)
       }
       const prepared = await client.prepareUpload(input.bytes)
-      const object = await client.upload(prepared, {
-        namespace: input.namespace as Namespace,
-        filename,
-        mimeType,
-      })
+      const object = await data((signal) =>
+        client.upload(prepared, {
+          namespace: input.namespace as Namespace,
+          filename,
+          mimeType,
+          signal,
+        }),
+      )
       return toStored(object)
     },
     async listObjects(namespace, listOptions = {}) {
-      const page = await client.list({
-        namespace: namespace as Namespace,
-        cursor: listOptions.cursor,
-        limit: listOptions.limit,
-      })
+      const page = await metadata((signal) =>
+        client.list({
+          namespace: namespace as Namespace,
+          cursor: listOptions.cursor,
+          limit: listOptions.limit,
+          signal,
+        }),
+      )
       return {
         objects: page.objects.map((o) => ({
           id: o.id,
@@ -151,7 +193,7 @@ export function createStorageGateway(options: {
     },
     async delete(objectId) {
       try {
-        await client.delete(objectId)
+        await metadata((signal) => client.delete(objectId, { signal }))
       } catch (err) {
         if (ConnectError.from(err).code !== Code.NotFound) {
           throw err
@@ -159,14 +201,43 @@ export function createStorageGateway(options: {
       }
     },
     async setThumbnail(objectId, chunkSha256) {
-      await client.update(objectId, { thumbnailChunkHash: chunkSha256 })
+      await metadata((signal) =>
+        client.update(
+          objectId,
+          { thumbnailChunkHash: chunkSha256 },
+          { signal },
+        ),
+      )
     },
     async getDiskUsage() {
-      return client.getDiskUsage()
+      return metadata((signal) => client.getDiskUsage({ signal }))
     },
     async runGarbageCollection(gcOptions) {
-      return client.runGarbageCollection(gcOptions)
+      return gc((signal) =>
+        client.runGarbageCollection({ ...gcOptions, signal }),
+      )
     },
+  }
+}
+
+/** Runs a call with an abort signal that fires after ms, and reports the abort as a timeout. */
+function timeLimit(kind: string, ms: number) {
+  return async <T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const signal = AbortSignal.timeout(ms)
+    try {
+      return await call(signal)
+    } catch (err) {
+      if (signal.aborted) {
+        throw new ConnectError(
+          `storage gateway ${kind} call timed out after ${ms}ms`,
+          Code.DeadlineExceeded,
+          undefined,
+          undefined,
+          err,
+        )
+      }
+      throw err
+    }
   }
 }
 

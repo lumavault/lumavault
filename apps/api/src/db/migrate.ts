@@ -49,19 +49,22 @@ export async function withMigrationLock<T>(
   let locked = false
   let releaseErr: Error | undefined
   try {
+    // Waiting for another process's migrations and slow DDL may outlast the pool's limit.
+    await client.query('set statement_timeout = 0')
     await client.query('select pg_advisory_lock($1)', [MIGRATIONS_LOCK_KEY])
     locked = true
     return await fn(client)
   } finally {
-    if (locked) {
-      try {
+    try {
+      if (locked) {
         await client.query('select pg_advisory_unlock($1)', [
           MIGRATIONS_LOCK_KEY,
         ])
-      } catch (err) {
-        // Destroy the client rather than returning a connection that may still hold the lock.
-        releaseErr = err instanceof Error ? err : new Error(String(err))
       }
+      await client.query('reset statement_timeout')
+    } catch (err) {
+      // Destroy the client rather than return one that may hold the lock or lack a statement limit.
+      releaseErr = err instanceof Error ? err : new Error(String(err))
     }
     client.release(releaseErr)
   }
