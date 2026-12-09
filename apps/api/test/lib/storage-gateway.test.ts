@@ -60,6 +60,7 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       sha256Digest: sha(bytes),
       mimeType: 'image/jpeg',
       filename: 'a.jpg',
+      createdAt: expect.any(Date),
     })
   })
 
@@ -108,7 +109,7 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     expect((await admin.get(obj.id)).thumbnailChunkHash).toBe(thumb)
   })
 
-  it('lists a namespace page by page with commit times', async () => {
+  it('lists a namespace in pages of the asked size with commit times', async () => {
     const before = Date.now() - 60_000
     const ids = new Set<string>()
     for (let i = 0; i < 3; i++) {
@@ -117,7 +118,11 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     const seen = new Map<string, Date | null>()
     let cursor: string | undefined
     do {
-      const page = await storage.listObjects(Namespace.PHOTOS, cursor)
+      const page = await storage.listObjects(Namespace.PHOTOS, {
+        cursor,
+        limit: 1,
+      })
+      expect(page.objects.length).toBeLessThanOrEqual(1)
       for (const o of page.objects) seen.set(o.id, o.createdAt)
       cursor = page.cursor
     } while (cursor)
@@ -149,6 +154,7 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       sha256Digest: sha(bytes),
       mimeType: 'image/jpeg',
       filename: 'poster.jpg',
+      createdAt: expect.any(Date),
     })
     expect(await storage.stat(uploaded.id)).toEqual(uploaded)
 

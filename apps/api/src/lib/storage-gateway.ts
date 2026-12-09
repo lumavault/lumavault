@@ -22,6 +22,8 @@ export interface StoredObject {
   mimeType: string
   /** Empty when the uploader gave none. */
   filename: string
+  /** When the Gateway committed the object. Null when it sent no commit time. */
+  createdAt: Date | null
 }
 
 /** One object from a namespace listing. */
@@ -61,8 +63,11 @@ export interface StorageGateway {
   readHead(objectId: string, maxBytes: number): Promise<Uint8Array | null>
   /** Uploads a byte buffer as a new object with the service key. */
   upload(input: UploadObjectInput): Promise<StoredObject>
-  /** One page of the objects in a namespace. */
-  listObjects(namespace: number, cursor?: string): Promise<ObjectPage>
+  /** One page of a namespace, newest first, of up to limit objects or the Gateway's default. */
+  listObjects(
+    namespace: number,
+    options?: { cursor?: string; limit?: number },
+  ): Promise<ObjectPage>
   /** Deletes an object's manifest. Deleting an object that is already gone succeeds. */
   delete(objectId: string): Promise<void>
   /** Points an object at a thumbnail chunk that is already uploaded. */
@@ -129,15 +134,16 @@ export function createStorageGateway(options: {
       })
       return toStored(object)
     },
-    async listObjects(namespace, cursor) {
+    async listObjects(namespace, listOptions = {}) {
       const page = await client.list({
         namespace: namespace as Namespace,
-        cursor,
+        cursor: listOptions.cursor,
+        limit: listOptions.limit,
       })
       return {
         objects: page.objects.map((o) => ({
           id: o.id,
-          createdAt: o.createdAt ? timestampDate(o.createdAt) : null,
+          createdAt: commitTime(o),
         })),
         cursor: page.cursor,
       }
@@ -171,5 +177,10 @@ function toStored(o: ObjectMetadata): StoredObject {
     sha256Digest: o.sha256Digest,
     mimeType: o.mimeType,
     filename: o.filename,
+    createdAt: commitTime(o),
   }
+}
+
+function commitTime(o: ObjectMetadata): Date | null {
+  return o.createdAt ? timestampDate(o.createdAt) : null
 }

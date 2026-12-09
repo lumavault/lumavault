@@ -64,6 +64,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt: new Date(),
     }
     this.objects.set(id, stored)
     return stored
@@ -262,6 +263,7 @@ describe('cinema-matcher worker', () => {
       sha256Digest: '0'.repeat(64),
       mimeType: 'video/mp4',
       filename,
+      createdAt: new Date(),
     })
     await database.db.insert(iamObjectClaims).values({
       objectId,

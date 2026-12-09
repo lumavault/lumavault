@@ -75,6 +75,7 @@ import {
   checkDownloadUploadFits,
   claimServerObject,
   deleteUnclaimedObject,
+  getLateCommitError,
 } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
@@ -189,6 +190,10 @@ async function inspectObject(
       "object is in another app's namespace",
       Code.InvalidArgument,
     )
+  }
+  const late = getLateCommitError(stored)
+  if (late) {
+    throw late
   }
   const detected = detectMediaContainer(head)
   if (!detected.ok) {

@@ -10,8 +10,14 @@ export const APP_NAMESPACE: Record<IamApp, number> = {
 // Only these apps have an instance-wide shared library curated by the Super-Admin.
 export const SHARED_LIBRARY_APPS: readonly IamApp[] = ['cinema', 'arcade']
 
+const HOUR_MS = 60 * 60 * 1000
+
 // A reservation lives as long as its upload ticket.
-export const RESERVATION_TTL_MS = 24 * 60 * 60 * 1000
+export const RESERVATION_TTL_MS = 24 * HOUR_MS
+
+// No finish claims an object committed longer ago than this. It stays well under the 48 hours
+// after which the storage-unclaimed worker deletes unclaimed objects, so a finish never races it.
+export const FINISH_DEADLINE_MS = 36 * HOUR_MS
 
 // The sweeper expires at most this many reservations per transaction.
 export const SWEEP_BATCH_SIZE = 500
