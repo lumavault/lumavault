@@ -12,7 +12,7 @@
 !packages/ui/
 !apps/portal/
 !apps/cinema/web/
-!scripts/db-backup.sh
+!scripts/backup.sh
 
 **/node_modules/
 **/dist/
