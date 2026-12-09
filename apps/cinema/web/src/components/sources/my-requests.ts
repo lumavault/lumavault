@@ -25,6 +25,7 @@ const STEP_LABEL: Record<ViewerStep, string> = {
   [ViewerStep.READY]: 'Ready',
   [ViewerStep.UNAVAILABLE]: 'Unavailable',
   [ViewerStep.TRYING_ANOTHER_COPY]: 'Trying another copy',
+  [ViewerStep.LOW_STORAGE]: 'Waiting for space',
 }
 
 export function stepLabel(step: ViewerStep): string {
@@ -48,6 +49,7 @@ const STAGE_INDEX: Record<ViewerStep, number> = {
   [ViewerStep.DOWNLOADING]: 2,
   [ViewerStep.GETTING_READY_TO_PLAY]: 3,
   [ViewerStep.FINISHING_UP]: 3,
+  [ViewerStep.LOW_STORAGE]: 3,
   [ViewerStep.READY]: 4,
   [ViewerStep.UNAVAILABLE]: -1,
 }
@@ -80,8 +82,8 @@ export function loadingSteps(step: ViewerStep): LoadingStepItem[] {
     {
       id: 'ready',
       label:
-        step === ViewerStep.FINISHING_UP
-          ? STEP_LABEL[ViewerStep.FINISHING_UP]
+        step === ViewerStep.FINISHING_UP || step === ViewerStep.LOW_STORAGE
+          ? STEP_LABEL[step]
           : STEP_LABEL[ViewerStep.GETTING_READY_TO_PLAY],
     },
   ]
@@ -117,6 +119,7 @@ export function overallProgress(step: ViewerStep, percent?: number): number {
     case ViewerStep.GETTING_READY_TO_PLAY:
       return 90
     case ViewerStep.FINISHING_UP:
+    case ViewerStep.LOW_STORAGE:
       return 95
     case ViewerStep.READY:
       return 100

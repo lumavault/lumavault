@@ -58,6 +58,13 @@ export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
   'saving',
 ])
 
+// Why a job is waiting instead of being worked on. Low storage means its file was refused for
+// space, or will not fit yet.
+export const cinemaDownloadWaitReason = cinemaSchema.enum(
+  'download_wait_reason',
+  ['low_storage'],
+)
+
 // What a download job event records. Requested and joined name the viewer, cancelled names
 // who cancelled, and first frame and buffering come from a viewer's player.
 export const cinemaDownloadJobEventKind = cinemaSchema.enum(
@@ -82,6 +89,7 @@ export const cinemaDownloadJobEventKind = cinemaSchema.enum(
     'cancelled',
     'first_frame',
     'buffering',
+    'storage_wait',
   ],
 )
 
@@ -147,6 +155,11 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     servingStartedAt: timestamp('serving_started_at', { withTimezone: true }),
     // When the relay last reported a stall, cleared by a progress report without one.
     stalledAt: timestamp('stalled_at', { withTimezone: true }),
+    // Set together while the job waits; waiting since starts the clock that ends it unavailable.
+    waitReason: cinemaDownloadWaitReason('wait_reason'),
+    waitingSince: timestamp('waiting_since', { withTimezone: true }),
+    // The job is not worked on again before this time.
+    notBefore: timestamp('not_before', { withTimezone: true }),
     // Replaced on every claim, so a downloader that lost its lease cannot act on the job.
     leaseToken: uuid('lease_token'),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
@@ -191,6 +204,10 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     check(
       'download_jobs_serving_set_together',
       sql`(${t.servingFormat} is null) = (${t.servingStartedAt} is null)`,
+    ),
+    check(
+      'download_jobs_wait_set_together',
+      sql`(${t.waitReason} is null) = (${t.waitingSince} is null)`,
     ),
     check(
       'download_jobs_downloaded_bytes_nonnegative',

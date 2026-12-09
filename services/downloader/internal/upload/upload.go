@@ -22,6 +22,10 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
+// ErrNoSpace marks an upload the Gateway refused because its disk is too full: HTTP 507 for a
+// chunk, or resource_exhausted from CommitObject. The same file can be sent again later.
+var ErrNoSpace = errors.New("gateway is out of space")
+
 // Uploader sends files to one Gateway.
 type Uploader struct {
 	storage    lumavaultv1connect.StorageServiceClient
@@ -61,6 +65,9 @@ func (u *Uploader) Upload(ctx context.Context, path, ticket string) (string, err
 		ChunkHashes:    plan.ChunkHashes,
 		SkipDedup:      true,
 	})
+	if connect.CodeOf(err) == connect.CodeResourceExhausted {
+		return "", fmt.Errorf("commit object: %w: %w", ErrNoSpace, err)
+	}
 	if err != nil {
 		return "", fmt.Errorf("commit object: %w", err)
 	}
@@ -143,7 +150,11 @@ func (u *Uploader) putChunk(ctx context.Context, ticket, hash string, body *io.S
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, constants.MaxErrorBodyBytes))
-		return fmt.Errorf("put chunk %s: gateway returned %s: %s", hash, res.Status, strings.TrimSpace(string(msg)))
+		err := fmt.Errorf("gateway returned %s: %s", res.Status, strings.TrimSpace(string(msg)))
+		if res.StatusCode == http.StatusInsufficientStorage {
+			err = fmt.Errorf("%w: %w", ErrNoSpace, err)
+		}
+		return fmt.Errorf("put chunk %s: %w", hash, err)
 	}
 	var stored struct {
 		SizeBytes int64 `json:"size_bytes"`

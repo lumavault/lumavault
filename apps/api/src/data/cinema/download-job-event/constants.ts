@@ -16,6 +16,7 @@ import {
   StallEndedEventSchema,
   StallStartedEventSchema,
   StepChangedEventSchema,
+  StorageWaitEventSchema,
   UnavailableEventSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 
@@ -40,4 +41,5 @@ export const DOWNLOAD_JOB_EVENT_SCHEMAS = {
   cancelled: CancelledEventSchema,
   first_frame: FirstFrameEventSchema,
   buffering: BufferingEventSchema,
+  storage_wait: StorageWaitEventSchema,
 } as const

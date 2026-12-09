@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -161,5 +162,35 @@ func TestUploadFailsWithWrongTicket(t *testing.T) {
 
 	if _, err := newUploader(g).Upload(context.Background(), patternFile(t, 1000), "wrong"); err == nil {
 		t.Fatal("upload succeeded with a wrong ticket")
+	}
+}
+
+func TestUploadRefusedForSpaceIsErrNoSpace(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+	g.SetFull(true)
+
+	path := patternFile(t, 1000)
+	if _, err := newUploader(g).Upload(context.Background(), path, testTicket); !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("chunk refused with 507: err = %v, want ErrNoSpace", err)
+	}
+
+	// With every chunk already stored, the refusal comes from CommitObject instead.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Seed(data)
+	if _, err := newUploader(g).Upload(context.Background(), path, testTicket); !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("commit refused with resource_exhausted: err = %v, want ErrNoSpace", err)
+	}
+}
+
+func TestUploadOtherFailureIsNotErrNoSpace(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+
+	if _, err := newUploader(g).Upload(context.Background(), patternFile(t, 1000), "wrong"); err == nil || errors.Is(err, ErrNoSpace) {
+		t.Fatalf("err = %v, want a failure that is not ErrNoSpace", err)
 	}
 }

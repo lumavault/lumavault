@@ -85,6 +85,8 @@ import {
   MAX_DOWNLOAD_ERROR_LENGTH,
   RACE_CANDIDATE_COUNT,
   REPLACED_COPY_RELEASE_DELAY_MS,
+  STORAGE_WAIT_LIMIT_MS,
+  STORAGE_WAIT_RETRY_MS,
 } from './constants.js'
 import {
   downloadStepFromWire,
@@ -118,6 +120,11 @@ function leaseFrom(req: {
     jobId: req.jobId,
     leaseToken: req.leaseToken,
   })
+}
+
+/** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
+function downloaderError(raw: string, fallback: string): string {
+  return raw.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) || fallback
 }
 
 function leaseExpiry(): Date {
@@ -711,9 +718,7 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
-        const error =
-          req.error.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) ||
-          'download failed'
+        const error = downloaderError(req.error, 'download failed')
 
         const next = await ctx.db.transaction(async (tx) => {
           const job = await getLeasedDownloadJobForUpdate(tx, lease)
@@ -787,6 +792,58 @@ export const module: ApiModule = {
           return downloadTaskToWire(row!, candidate)
         })
         return next ? { next } : {}
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.waitForStorage,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const error = downloaderError(req.error, 'storage is full')
+        const now = new Date()
+        return ctx.db.transaction(async (tx) => {
+          const job = await getLeasedDownloadJobForUpdate(tx, lease)
+          if (!job) {
+            throw staleLeaseError()
+          }
+          const waitingSince = job.waitingSince ?? now
+          if (now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS) {
+            // Not the copy's fault, so its attempts and release history stay as they are.
+            const gaveUp = downloaderError(
+              `storage stayed full for 24 hours: ${error}`,
+              error,
+            )
+            await updateLeasedDownloadJob(tx, lease, {
+              status: 'unavailable',
+              error: gaveUp,
+              notBefore: null,
+            })
+            await createDownloadJobEvents(tx, [
+              {
+                jobId: job.id,
+                kind: 'unavailable',
+                details: { error: gaveUp },
+              },
+            ])
+            return { gaveUp: true }
+          }
+          const retryAt = new Date(now.getTime() + STORAGE_WAIT_RETRY_MS)
+          await updateLeasedDownloadJob(tx, lease, {
+            waitReason: 'low_storage',
+            waitingSince,
+            notBefore: retryAt,
+            leaseExpiresAt: leaseExpiry(),
+          })
+          await createDownloadJobEvents(tx, [
+            {
+              jobId: job.id,
+              kind: 'storage_wait',
+              details: { error, retryAt: timestampFromDate(retryAt) },
+            },
+          ])
+          return { retryAt: timestampFromDate(retryAt) }
+        })
       },
     )
 

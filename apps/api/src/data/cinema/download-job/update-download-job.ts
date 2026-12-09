@@ -134,8 +134,8 @@ export async function claimNextDownloadJob(
 
 /**
  * Puts a leased downloading job back in the queue, keeping its candidates and attempts, so a
- * preempted When ready job can be claimed again once a slot opens. Returns null when the lease
- * is no longer active.
+ * preempted When ready job can be claimed again once a slot opens. Any storage wait ends, since
+ * the downloader drops its file. Returns null when the lease is no longer active.
  */
 export async function releaseLeasedDownloadJob(
   db: DbOrTx,
@@ -154,6 +154,9 @@ export async function releaseLeasedDownloadJob(
       servingStartedAt: null,
       stalledAt: null,
       downloaderStep: null,
+      waitReason: null,
+      waitingSince: null,
+      notBefore: null,
     })
     .where(
       and(

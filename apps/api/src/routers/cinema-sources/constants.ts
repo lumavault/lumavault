@@ -2,6 +2,12 @@
 // so a crashed downloader's job goes back to the queue a couple of minutes later.
 export const DOWNLOAD_LEASE_MS = 2 * 60 * 1000
 
+// A downloader whose finished file was refused for space tries the upload again this often.
+export const STORAGE_WAIT_RETRY_MS = 10 * 60 * 1000
+
+// A job waiting for space this long ends unavailable, and the downloader deletes its file.
+export const STORAGE_WAIT_LIMIT_MS = 24 * 60 * 60 * 1000
+
 // Candidates a job tries before it is marked unavailable.
 export const MAX_DOWNLOAD_ATTEMPTS = 3
 

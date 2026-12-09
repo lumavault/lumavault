@@ -72,5 +72,8 @@ export type LeasedDownloadJobChanges = Partial<
     | 'servingStartedAt'
     | 'stalledAt'
     | 'downloaderStep'
+    | 'waitReason'
+    | 'waitingSince'
+    | 'notBefore'
   >
 >

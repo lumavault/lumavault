@@ -333,7 +333,7 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
 /**
  * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
  * Waiting in line. A downloading job shows the downloader's step, or Trying another copy after a
- * failed copy until the next one moves bytes.
+ * failed copy until the next one moves bytes, or Low storage while its file waits for space.
  */
 export function viewerStepFor(job: DownloadJobRow): ViewerStep {
   switch (job.status) {
@@ -342,6 +342,9 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.WAITING_IN_LINE
         : ViewerStep.FINDING_A_COPY
     case 'downloading': {
+      if (job.waitReason === 'low_storage') {
+        return ViewerStep.LOW_STORAGE
+      }
       const step = job.downloaderStep
       if (job.attempts > 0 && (step === null || step === 'connecting')) {
         return ViewerStep.TRYING_ANOTHER_COPY
@@ -557,6 +560,7 @@ const EVENT_CASES: Record<DownloadJobEventKindValue, EventCase> = {
   cancelled: 'cancelled',
   first_frame: 'firstFrame',
   buffering: 'buffering',
+  storage_wait: 'storageWait',
 }
 
 /** A stored event as a DownloadJobEvent message, for Super-Admins only. */

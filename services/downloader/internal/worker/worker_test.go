@@ -77,6 +77,13 @@ type fakeAPI struct {
 	failSteps map[string][]cinemav1.DownloadStep
 	// onPrepare runs, outside mu, before PrepareDownloadUpload answers.
 	onPrepare func(jobID string)
+	// refusePrepare is how many PrepareDownloadUpload calls to refuse for space.
+	refusePrepare int
+	// waits holds the error each WaitForStorage call carried, per job. The call at giveUpAfter
+	// gives up when it is set; onWait runs, outside mu, before each call answers.
+	waits       map[string][]string
+	giveUpAfter int
+	onWait      func(jobID string)
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -98,6 +105,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		racers:        map[string][]*cinemav1.RacerStats{},
 		choices:       map[string][]*cinemav1.TorrentFileChoice{},
 		failSteps:     map[string][]cinemav1.DownloadStep{},
+		waits:         map[string][]string{},
 	}
 }
 
@@ -192,7 +200,37 @@ func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.Prepa
 	if a.onPrepare != nil {
 		a.onPrepare(req.GetJobId())
 	}
+	a.mu.Lock()
+	refuse := a.refusePrepare > 0
+	if refuse {
+		a.refusePrepare--
+	}
+	a.mu.Unlock()
+	if refuse {
+		return nil, connect.NewError(connect.CodeResourceExhausted, "cinema library is full")
+	}
 	return &cinemav1.PrepareDownloadUploadResponse{UploadTicket: uploadTicket}, nil
+}
+
+// WaitForStorage asks the worker to try again shortly, or gives up at giveUpAfter.
+func (a *fakeAPI) WaitForStorage(ctx context.Context, req *cinemav1.WaitForStorageRequest) (*cinemav1.WaitForStorageResponse, error) {
+	if err := a.authed(ctx); err != nil {
+		return nil, err
+	}
+	id := req.GetJobId()
+	a.mu.Lock()
+	a.waits[id] = append(a.waits[id], req.GetError())
+	giveUp := a.giveUpAfter > 0 && len(a.waits[id]) >= a.giveUpAfter
+	onWait := a.onWait
+	a.mu.Unlock()
+	if onWait != nil {
+		onWait(id)
+	}
+	if giveUp {
+		a.done <- id
+		return &cinemav1.WaitForStorageResponse{GaveUp: true}, nil
+	}
+	return &cinemav1.WaitForStorageResponse{RetryAt: timestamppb.New(time.Now().Add(20 * time.Millisecond))}, nil
 }
 
 func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDownloadJobRequest) (*cinemav1.FinishDownloadJobResponse, error) {
@@ -349,6 +387,7 @@ type options struct {
 	raceWindow   time.Duration
 	playNowStall time.Duration
 	relay        Relay
+	gateway      *fakegateway.Gateway
 }
 
 // fakeTunnel is up until set down.
@@ -386,7 +425,10 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	connecthttp.Mount(mux, server)
 	apiSrv := httptest.NewServer(http.StripPrefix(constants.RPCPrefix, mux))
 	t.Cleanup(apiSrv.Close)
-	gw := fakegateway.New(uploadTicket)
+	gw := opt.gateway
+	if gw == nil {
+		gw = fakegateway.New(uploadTicket)
+	}
 	t.Cleanup(gw.Server.Close)
 
 	client := api.New(apiSrv.Client(), apiSrv.URL, apiKey)

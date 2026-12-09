@@ -155,6 +155,12 @@ service CinemaSourcesService {
   // when the job has used its attempts and is now unavailable.
   rpc FailDownloadJob(FailDownloadJobRequest) returns (FailDownloadJobResponse);
 
+  // Records that the job's finished file was refused for space, by PrepareDownloadUpload or
+  // the Gateway, without counting a failed attempt. The downloader keeps the lease and the file
+  // and tries the upload again at the returned time. Once the job has waited 24 hours it ends
+  // unavailable and the reply says to give up.
+  rpc WaitForStorage(WaitForStorageRequest) returns (WaitForStorageResponse);
+
   // Puts a leased job back in the queue without counting a failed attempt, used when the
   // downloader preempts a When ready job to make room for a Play now job.
   rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
@@ -398,6 +404,8 @@ enum ViewerStep {
   VIEWER_STEP_UNAVAILABLE = 8;
   // An earlier copy failed and the next one has not started downloading yet.
   VIEWER_STEP_TRYING_ANOTHER_COPY = 9;
+  // Storage is too full to save the copy, so the job waits for space.
+  VIEWER_STEP_LOW_STORAGE = 10;
 }
 
 message TitleRequestStatus {
@@ -646,6 +654,7 @@ message DownloadJobEvent {
     CancelledEvent cancelled = 21;
     FirstFrameEvent first_frame = 22;
     BufferingEvent buffering = 23;
+    StorageWaitEvent storage_wait = 24;
   }
 }
 
@@ -723,6 +732,12 @@ message FinishedEvent {
 // The job ran out of candidates or attempts.
 message UnavailableEvent {
   string error = 1;
+}
+
+// The finished file was refused for space and the downloader waits to try the upload again.
+message StorageWaitEvent {
+  string error = 1;
+  google.protobuf.Timestamp retry_at = 2;
 }
 
 // The job was stopped. The event's user is who stopped it.
@@ -1027,6 +1042,21 @@ message FailDownloadJobRequest {
 message FailDownloadJobResponse {
   // Next candidate under the same lease, unset when the job is now unavailable.
   DownloadTask next = 1;
+}
+
+message WaitForStorageRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  // The refusal the downloader got.
+  string error = 3;
+}
+
+message WaitForStorageResponse {
+  // When to try the upload again. Unset when gave_up is true.
+  google.protobuf.Timestamp retry_at = 1;
+  // True when the job waited too long and is now unavailable; the downloader stops and deletes
+  // the file.
+  bool gave_up = 2;
 }
 
 message ReleaseDownloadJobRequest {
