@@ -23,7 +23,23 @@ and the Gateway's chunk cleanup then frees their space. The one gap is an object
 few minutes between the dump and the end of the snapshot: its row comes back but the object
 does not.
 
-Each snapshot is kept. Removing old ones is a separate step that is not automated yet.
+## How long snapshots are kept
+
+After each backup saves its snapshot, restic removes the snapshots LumaVault no longer needs and
+frees the space only they used in the bucket. It keeps:
+
+- the last snapshot of each of the past 7 days,
+- the last snapshot of each of the past 4 weeks,
+- the last snapshot of each of the past 12 months.
+
+So there are about 23 snapshots once the backups have run for a year, and you can go back up to
+a year. While a period is not yet full, restic also keeps the oldest snapshot. A backup you run by
+hand counts like the nightly one: the later of the two is the one kept for that day. To change
+the counts, edit the numbers at the top of `scripts/backup.sh`.
+
+Old snapshots are removed only after a new one is saved, so a failing backup never deletes
+history. If removing them fails, the backup still reports a failure in its logs, even though the
+new snapshot is saved, so a bucket that keeps growing does not go unnoticed.
 
 ## Turn on backups
 
@@ -92,6 +108,21 @@ To list the snapshots in the repository:
 
 ```bash
 docker compose run --rm --entrypoint restic backup snapshots
+```
+
+## How restore is tested
+
+CI runs `make backup-check` on every pull request and every push to `main`. It starts a throwaway
+Postgres with the API's real migrations and a few rows, plus a small fake data folder, backs them
+up twice into a restic repository in a temp folder, restores the latest snapshot into an empty
+Postgres and an empty data folder, and fails unless every table, sequence position, and file
+matches what was backed up.
+
+You can run the same check locally with Docker after `pnpm install`. It uses its own compose
+project and temp folders, so it never touches your database, data folder, or bucket:
+
+```bash
+make backup-check
 ```
 
 ## Restore Postgres and media from a snapshot

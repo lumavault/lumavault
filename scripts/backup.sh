@@ -6,7 +6,8 @@
 # See docs/BACKUPS.md.
 #
 #   backup.sh serve               runs a backup on LUMAVAULT_BACKUP_SCHEDULE, or idles without a repository
-#   backup.sh backup              dumps Postgres and snapshots the dump and the media together once
+#   backup.sh backup              dumps Postgres, snapshots the dump and the media together, then
+#                                 removes snapshots older than the retention policy
 #   backup.sh init                creates the restic repository at RESTIC_REPOSITORY
 #   backup.sh restore [snapshot]  fills an empty Postgres and an empty data folder from one snapshot
 set -eu
@@ -22,6 +23,11 @@ script=/tmp/lumavault.sql
 # restic finds the previous snapshot by host name, and a container's host name changes on every
 # start. A fixed name lets restic skip unchanged files instead of reading every chunk again.
 restic_host=lumavault
+# Snapshots kept after each backup: the last one of each day for a week, of each week for a
+# month, and of each month for a year. See docs/BACKUPS.md.
+keep_daily=7
+keep_weekly=4
+keep_monthly=12
 
 log() {
   echo "[backup] $(date '+%Y-%m-%d %H:%M:%S %Z') $*"
@@ -82,6 +88,16 @@ snapshot() {
   esac
 }
 
+# Forgets snapshots outside the retention policy and deletes the data only they used. Runs only
+# after a new snapshot is saved, so a failing backup never removes old ones.
+prune() {
+  log "removing old snapshots"
+  restic forget --host "$restic_host" --tag lumavault --keep-daily "$keep_daily" \
+    --keep-weekly "$keep_weekly" --keep-monthly "$keep_monthly" --prune ||
+    fail "removing old snapshots FAILED, the new snapshot is saved"
+  log "old snapshots removed"
+}
+
 backup() {
   require_repository
   # A fresh local Postgres waiting for a restore must never become the latest snapshot.
@@ -92,6 +108,7 @@ backup() {
   dump_local
   snapshot
   rm -f "$dump"
+  prune
   log "backup finished"
 }
 
