@@ -33,7 +33,9 @@ type LocalChunkStore struct {
 var _ ChunkStore = (*LocalChunkStore)(nil)
 
 // NewLocalChunkStore initializes a LocalChunkStore rooted at rootDir, creating the
-// sharded chunks directory and temporary upload staging directory if they do not exist.
+// sharded chunks directory and a fresh temporary upload staging directory. Staging files
+// left by an upload cut off mid-write are removed; none can be in flight yet, because the
+// store is opened before the Gateway accepts requests.
 func NewLocalChunkStore(rootDir string) (*LocalChunkStore, error) {
 	if rootDir == "" {
 		return nil, errors.New("chunkstore: rootDir must not be empty")
@@ -43,6 +45,9 @@ func NewLocalChunkStore(rootDir string) (*LocalChunkStore, error) {
 
 	if err := fsutil.MkdirAll(chunksDir, 0o755, fsutil.SyncDir); err != nil {
 		return nil, fmt.Errorf("chunkstore: create chunks dir: %w", err)
+	}
+	if err := os.RemoveAll(tmpDir); err != nil {
+		return nil, fmt.Errorf("chunkstore: clean tmp dir: %w", err)
 	}
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return nil, fmt.Errorf("chunkstore: create tmp dir: %w", err)

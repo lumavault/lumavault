@@ -411,6 +411,25 @@ func TestStartupLogsReserve(t *testing.T) {
 	}
 }
 
+func TestStartupQuarantinesDamagedManifest(t *testing.T) {
+	dataDir := t.TempDir()
+	writeTruncatedManifest(t, dataDir, sha([]byte("first chunk")))
+	args := []string{"-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0"}
+
+	out := startupLog(t, args...)
+	for _, want := range []string{"damaged manifest moved to quarantine", "11111111-1111-4111-8111-111111111111.pb", "chunk GC is paused"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("startup log lacks %q:\n%s", want, out)
+		}
+	}
+
+	// A later startup no longer moves anything but still says GC is paused.
+	out = startupLog(t, args...)
+	if strings.Contains(out, "moved to quarantine") || !strings.Contains(out, "chunk GC is paused") {
+		t.Fatalf("second startup log:\n%s", out)
+	}
+}
+
 func TestTicketConfig(t *testing.T) {
 	longSecret := strings.Repeat("s", 32)
 	bad := map[string]struct {

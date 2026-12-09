@@ -690,8 +690,12 @@ func TestLocalMetadataStore_DiskErrorsContextAndCleanup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rootDir, "objects", "wrong-filename.pb"), badObjBytes, 0o644); err != nil {
 		t.Fatalf("WriteFile wrong-filename.pb: %v", err)
 	}
-	if _, err := NewLocalMetadataStore(rootDir); err == nil {
-		t.Fatalf("expected NewLocalMetadataStore to fail when filename does not match embedded object ID")
+	reopened, err := NewLocalMetadataStore(rootDir)
+	if err != nil {
+		t.Fatalf("NewLocalMetadataStore with mismatched manifest: %v", err)
+	}
+	if got := reopened.DamagedAtLoad(); len(got) != 1 || filepath.Base(got[0].File) != "wrong-filename.pb" {
+		t.Fatalf("expected the mismatched manifest to be quarantined, got %v", got)
 	}
 }
 

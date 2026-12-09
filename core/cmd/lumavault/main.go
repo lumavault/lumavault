@@ -48,6 +48,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 
+	warnDamagedManifests(log, meta)
+
 	disk := gateway.NewDiskMeter(cfg.dataDir)
 	gc := newGCCoordinator(chunks, meta, disk)
 	warnIfBelowReserve(log, disk, cfg.freeSpaceReserve)
@@ -124,5 +126,23 @@ func warnIfBelowReserve(log *slog.Logger, disk *gateway.DiskMeter, reserve uint6
 	if free < reserve {
 		log.Warn("free disk space is below the free-space reserve, so uploads are refused until space is freed or the reserve is lowered",
 			"free_bytes", free, "free_space_reserve_bytes", reserve)
+	}
+}
+
+// warnDamagedManifests names each manifest set aside at startup, and says GC is paused while
+// any file, new or from an earlier run, is still in quarantine.
+func warnDamagedManifests(log *slog.Logger, meta *metadata.LocalMetadataStore) {
+	for _, d := range meta.DamagedAtLoad() {
+		log.Warn("damaged manifest moved to quarantine; its object reads as not found until the file is repaired",
+			"file", d.File, "moved_to", d.MovedTo, "reason", d.Reason)
+	}
+	names, err := meta.QuarantinedManifests()
+	if err != nil {
+		log.Warn("could not list quarantined manifests", "err", err)
+		return
+	}
+	if len(names) > 0 {
+		log.Warn("chunk GC is paused while damaged manifests are in quarantine; repair each and move it back to the objects folder, or delete it",
+			"quarantine_dir", meta.QuarantineDir(), "files", names)
 	}
 }
