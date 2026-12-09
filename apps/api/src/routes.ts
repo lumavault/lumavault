@@ -2,6 +2,7 @@
 
 // Served by this API.
 export const HEALTH_PATH = '/healthz'
+export const READY_PATH = '/readyz'
 export const RPC_PREFIX = '/api/rpc'
 
 // Cinema catalog posters and backdrops, proxied from TMDB so clients never load TMDB links.

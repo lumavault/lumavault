@@ -82,9 +82,9 @@ func (m *DiskMeter) lastWalk() *diskWalk {
 	return m.last.Load()
 }
 
-// freeBytes returns free space, reusing a reading younger than freeSpaceCacheTTL so busy
+// FreeBytes returns free space, reusing a reading younger than freeSpaceCacheTTL so busy
 // uploads do not call statfs on every request.
-func (m *DiskMeter) freeBytes() (uint64, error) {
+func (m *DiskMeter) FreeBytes() (uint64, error) {
 	if r := m.free.Load(); r != nil && time.Since(r.at) < freeSpaceCacheTTL {
 		return r.bytes, nil
 	}
@@ -187,7 +187,7 @@ func (g *gateway) checkReserve() error {
 	if g.disk == nil {
 		return nil
 	}
-	free, err := g.disk.freeBytes()
+	free, err := g.disk.FreeBytes()
 	if err != nil {
 		return err
 	}

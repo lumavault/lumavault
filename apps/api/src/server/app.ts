@@ -12,16 +12,23 @@ import {
   CORS_ALLOW_HEADERS,
   CORS_ALLOW_METHODS,
   CORS_EXPOSE_HEADERS,
+  READY_DB_TIMEOUT_MS,
   RPC_READ_MAX_BYTES,
 } from '#/constants.js'
-import { AUTH_BASE_PATH, HEALTH_PATH, RPC_PREFIX } from '#/routes.js'
+import { pingDatabase } from '#/db/index.js'
+import {
+  AUTH_BASE_PATH,
+  HEALTH_PATH,
+  READY_PATH,
+  RPC_PREFIX,
+} from '#/routes.js'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 
 import type { ApiModule, ModuleContext } from './modules.js'
 import { clientIp, clientIpKey, requestKey } from './request.js'
 
-/** Builds the HTTP app: health check, module routes, Better Auth, and Connect RPCs. */
+/** Builds the HTTP app: health and readiness checks, module routes, Better Auth, and Connect RPCs. */
 export function createApp(ctx: ModuleContext, modules: ApiModule[]): Hono {
   const allowed = new Set(ctx.config.webOrigins)
   const app = new Hono()
@@ -48,6 +55,16 @@ export function createApp(ctx: ModuleContext, modules: ApiModule[]): Hono {
   )
 
   app.get(HEALTH_PATH, (c) => c.json({ status: 'ok' }))
+  // The failure reason goes only to the log, since this path is public.
+  app.get(READY_PATH, async (c) => {
+    try {
+      await pingDatabase(ctx.db, READY_DB_TIMEOUT_MS)
+    } catch (err) {
+      console.warn(`not ready: ${(err as Error).message}`)
+      return c.json({ status: 'unavailable' }, 503)
+    }
+    return c.json({ status: 'ok' })
+  })
 
   for (const m of modules) {
     m.http?.(app, ctx)

@@ -9,6 +9,9 @@ export const MIN_SECRET_BYTES = 32
 // How long shutdown waits for open requests before closing the database anyway.
 export const SHUTDOWN_TIMEOUT_MS = 10_000
 
+// The readiness check gives Postgres this long to answer, below the 3 second container healthcheck.
+export const READY_DB_TIMEOUT_MS = 2_000
+
 // Folders under src whose files may export a module to load at startup.
 export const MODULE_DIRS = ['auth', 'routers', 'workers'] as const
 
