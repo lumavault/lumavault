@@ -732,3 +732,55 @@ func TestPutChunkAndDeleteChunkFailWhenFolderSyncFails(t *testing.T) {
 		t.Fatalf("DeleteChunk with failing sync: got %v, want %v", err, syncErr)
 	}
 }
+
+// A chunk upload stalled just short of the minimum grace keeps its temp file through a GC
+// run at that grace and still publishes once the rest of the bytes arrive.
+func TestGarbageCollectMinimumGraceKeepsStalledUpload(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	payload := bytes.Repeat([]byte("stalled-upload-"), 4096)
+	hash := sha256Hex(payload)
+
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.PutChunk(ctx, hash, pr)
+		done <- err
+	}()
+	half := len(payload) / 2
+	if _, err := pw.Write(payload[:half]); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := os.ReadDir(store.tmpDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("want one temp file mid-upload, got %v (err %v)", entries, err)
+	}
+	tmpPath := filepath.Join(store.tmpDir, entries[0].Name())
+	stalled := time.Now().Add(-(constants.MinGCGracePeriod - time.Minute))
+	if err := os.Chtimes(tmpPath, stalled, stalled); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, constants.MinGCGracePeriod)
+	if err != nil {
+		t.Fatalf("GarbageCollect failed: %v", err)
+	}
+	if deleted != 0 {
+		t.Fatalf("GarbageCollect deleted %d files, want 0", deleted)
+	}
+	if _, err := os.Stat(tmpPath); err != nil {
+		t.Fatalf("temp file of in-progress upload removed: %v", err)
+	}
+
+	if _, err := pw.Write(payload[half:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("PutChunk after GC: %v", err)
+	}
+	if _, err := os.Stat(store.chunkPath(hash)); err != nil {
+		t.Fatalf("chunk not published: %v", err)
+	}
+}

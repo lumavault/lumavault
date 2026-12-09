@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lumavault/lumavault/core/internal/bytesize"
+	"github.com/lumavault/lumavault/core/internal/constants"
 	"github.com/lumavault/lumavault/core/internal/ticket"
 )
 
@@ -90,8 +91,8 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-data-dir must not be empty")
 	case cfg.gcInterval < 0:
 		return cfg, errors.New("-gc-interval must not be negative")
-	case cfg.gcGracePeriod < 0:
-		return cfg, errors.New("-gc-grace-period must not be negative")
+	case cfg.gcGracePeriod < constants.MinGCGracePeriod:
+		return cfg, fmt.Errorf("-gc-grace-period must be at least %s", constants.MinGCGracePeriod)
 	case cfg.diskUsageInterval <= 0:
 		return cfg, errors.New("-disk-usage-interval must be positive")
 	}

@@ -20,6 +20,7 @@ import (
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
 	"github.com/lumavault/lumavault/core/gen/go/lumavault/v1/lumavaultv1connect"
 	"github.com/lumavault/lumavault/core/internal/chunkstore"
+	"github.com/lumavault/lumavault/core/internal/constants"
 	"github.com/lumavault/lumavault/core/internal/metadata"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
@@ -240,6 +241,7 @@ func TestRunConfigErrors(t *testing.T) {
 		"unknown flag":          {"-bogus"},
 		"negative gc interval":  {"-gc-interval", "-1s"},
 		"negative grace period": {"-gc-grace-period", "-1s"},
+		"grace below minimum":   {"-gc-grace-period", "59m"},
 		"bad duration":          {"-gc-interval", "soon"},
 		"zero disk interval":    {"-disk-usage-interval", "0"},
 		"bad reserve":           {"-free-space-reserve", "lots"},
@@ -284,12 +286,16 @@ func TestOnDemandGC(t *testing.T) {
 		if _, err := cs.PutChunk(ctx, sha(orphan), bytes.NewReader(orphan)); err != nil {
 			t.Fatal(err)
 		}
+		old := time.Now().Add(-2 * constants.MinGCGracePeriod)
+		if err := os.Chtimes(chunkFile(dataDir, sha(orphan)), old, old); err != nil {
+			t.Fatal(err)
+		}
 		base := startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "0", "-free-space-reserve", "0")
 		client := lumavaultv1connect.NewStorageServiceClient(
 			connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
 
 		res, err := client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{
-			GracePeriod: durationpb.New(0),
+			GracePeriod: durationpb.New(constants.MinGCGracePeriod),
 		})
 		if err != nil {
 			t.Fatalf("RunGarbageCollection: %v", err)

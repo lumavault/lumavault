@@ -57,7 +57,7 @@ describe('Super-Admin workers route (/admin/workers)', () => {
     expect(listWorkers).not.toHaveBeenCalled()
   })
 
-  it('lists workers, runs a worker on demand, and requires confirmation to ignore grace period', async () => {
+  it('lists workers, runs a worker on demand, and requires confirmation for the minimum grace period', async () => {
     let workers = [
       create(WorkerSchema, {
         id: 'storage-gc',
@@ -92,7 +92,7 @@ describe('Super-Admin workers route (/admin/workers)', () => {
           const summary =
             req.workerId === 'storage-gc'
               ? req.ignoreGracePeriod
-                ? 'Deleted 2 unreferenced files (grace period ignored)'
+                ? 'Deleted 2 unreferenced files (minimum grace period)'
                 : 'No unreferenced files deleted'
               : 'Expired 1 reservation'
           const now = new Date('2026-12-01T20:00:00Z')
@@ -134,24 +134,24 @@ describe('Super-Admin workers route (/admin/workers)', () => {
       { workerId: 'iam-reservation-sweeper', ignoreGracePeriod: false },
     ])
 
-    // Toggling ignore grace period on Chunk GC requires confirming the warning dialog.
+    // Choosing the minimum grace period on Chunk GC requires confirming the warning dialog.
     fireEvent.click(
-      screen.getByRole('checkbox', { name: 'Ignore 24-hour grace period' }),
+      screen.getByRole('checkbox', { name: 'Use 1-hour minimum grace period' }),
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Run (ignore grace)' }))
-
-    expect(
-      await screen.findByText('Run Storage chunk GC without grace period?'),
-    ).toBeInTheDocument()
-    expect(runCalls).toHaveLength(1)
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Run and ignore grace' }),
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Run (1h grace)' }))
 
     expect(
       await screen.findByText(
-        'Deleted 2 unreferenced files (grace period ignored)',
+        'Run Storage chunk GC with a 1-hour grace period?',
+      ),
+    ).toBeInTheDocument()
+    expect(runCalls).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run with 1h grace' }))
+
+    expect(
+      await screen.findByText(
+        'Deleted 2 unreferenced files (minimum grace period)',
       ),
     ).toBeInTheDocument()
     expect(runCalls).toEqual([

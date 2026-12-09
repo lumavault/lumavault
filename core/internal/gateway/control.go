@@ -6,6 +6,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
+	"github.com/lumavault/lumavault/core/internal/constants"
 	"github.com/lumavault/lumavault/core/internal/validate"
 )
 
@@ -28,9 +29,10 @@ func (g *gateway) HasChunks(ctx context.Context, req *lumavaultv1.HasChunksReque
 	return &lumavaultv1.HasChunksResponse{MissingChunkHashes: missing}, nil
 }
 
-// CommitObject checks the manifest math, then verifies every referenced chunk exists with
-// the exact size the manifest implies, and only then writes metadata. Size checks keep
-// O(1) range seeking (offset / chunk_size_bytes) correct for every committed object.
+// CommitObject checks the manifest math, then renews the GC lease on every referenced chunk
+// and verifies each exists with the exact size the manifest implies, and only then writes
+// metadata. Size checks keep O(1) range seeking (offset / chunk_size_bytes) correct for
+// every committed object.
 func (g *gateway) CommitObject(ctx context.Context, req *lumavaultv1.CommitObjectRequest) (*lumavaultv1.CommitObjectResponse, error) {
 	cred, err := g.rpcCredential(ctx)
 	if err != nil {
@@ -51,9 +53,9 @@ func (g *gateway) CommitObject(ctx context.Context, req *lumavaultv1.CommitObjec
 		hashes = append(slices.Clip(hashes), thumb)
 	}
 	if len(hashes) > 0 {
-		sizes, err := g.chunks.StatChunks(ctx, hashes)
+		sizes, err := g.leaseChunks(ctx, hashes)
 		if err != nil {
-			return nil, toConnectError(ctx, err)
+			return nil, err
 		}
 		if err := checkChunkSizes(req, sizes); err != nil {
 			return nil, err
@@ -65,6 +67,20 @@ func (g *gateway) CommitObject(ctx context.Context, req *lumavaultv1.CommitObjec
 		return nil, toConnectError(ctx, err)
 	}
 	return &lumavaultv1.CommitObjectResponse{Object: obj, Deduplicated: deduplicated}, nil
+}
+
+// leaseChunks renews the GC lease on hashes before reading their sizes. GC never removes a
+// chunk touched within constants.MinGCGracePeriod, so the chunks outlive the metadata write
+// that follows. A missing chunk fails with FailedPrecondition.
+func (g *gateway) leaseChunks(ctx context.Context, hashes []string) (map[string]int64, error) {
+	if _, err := g.chunks.HasChunks(ctx, hashes); err != nil {
+		return nil, toConnectError(ctx, err)
+	}
+	sizes, err := g.chunks.StatChunks(ctx, hashes)
+	if err != nil {
+		return nil, toConnectError(ctx, err)
+	}
+	return sizes, nil
 }
 
 // checkChunkSizes requires chunks 0..N-2 to be exactly chunk_size_bytes and the tail chunk
@@ -125,8 +141,8 @@ func (g *gateway) UpdateObjectMetadata(ctx context.Context, req *lumavaultv1.Upd
 	}
 	thumb := req.GetObject().GetThumbnailChunkHash()
 	if thumb != "" && slices.Contains(req.GetUpdateMask().GetPaths(), updateMaskThumbnail) {
-		if _, err := g.chunks.StatChunks(ctx, []string{thumb}); err != nil {
-			return nil, toConnectError(ctx, err)
+		if _, err := g.leaseChunks(ctx, []string{thumb}); err != nil {
+			return nil, err
 		}
 	}
 	obj, err := g.meta.UpdateObjectMetadata(ctx, req)
@@ -149,6 +165,7 @@ func (g *gateway) DeleteObject(ctx context.Context, req *lumavaultv1.DeleteObjec
 }
 
 // RunGarbageCollection triggers one chunk garbage-collection pass on demand. Service-key only.
+// A grace below constants.MinGCGracePeriod is refused so GC cannot race commits or uploads.
 func (g *gateway) RunGarbageCollection(ctx context.Context, req *lumavaultv1.RunGarbageCollectionRequest) (*lumavaultv1.RunGarbageCollectionResponse, error) {
 	if err := g.requireService(ctx, "RunGarbageCollection"); err != nil {
 		return nil, err
@@ -162,8 +179,8 @@ func (g *gateway) RunGarbageCollection(ctx context.Context, req *lumavaultv1.Run
 			return nil, connect.NewError(connect.CodeInvalidArgument, "invalid grace_period")
 		}
 		grace = d.AsDuration()
-		if grace < 0 {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "grace_period must not be negative")
+		if grace < constants.MinGCGracePeriod {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "grace_period must be at least %s", constants.MinGCGracePeriod)
 		}
 	}
 	deleted, err := g.onDemandGC(ctx, grace)

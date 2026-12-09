@@ -95,7 +95,7 @@ flowchart TD
 ### B. `ChunkStore` (The Data Plane: Chunking, Deduplication & Safety)
 
 1. **Fixed-Size Content-Addressed Chunks (`4MB–64MB` over Raw HTTP):** Files are sliced into immutable `4MB–64MB` chunks plus thumbnail blobs. The client SDKs pick the chunk size from the file size: start at 4 MiB and double until the file fits in at most 256 chunks, capped at 64 MiB (photos, ROMs, and saves land on 4 MiB; files over 8 GiB land on 64 MiB). The rule is deterministic so identical files always share chunks, streamed in `32KB` buffers (`~32KB` server RAM per active stream). `chunk_size_bytes` on `ObjectMetadata` enables $O(1)$ `HTTP 206` byte-range seeking (`offset / chunk_size_bytes`).
-2. **24h GC Lease Renewal:** `HasChunks` and `PutChunk` touch `mtime` (`os.Chtimes`) on existing chunks so slow or resumed uploads receive a fresh 24-hour garbage collection grace window.
+2. **24h GC Lease Renewal:** `HasChunks` and `PutChunk` touch `mtime` (`os.Chtimes`) on existing chunks so slow or resumed uploads receive a fresh 24-hour garbage collection grace window. `CommitObject` and thumbnail updates renew the lease on their chunks before checking them, and the Gateway refuses any GC grace under 1 hour, so GC can never delete a chunk a commit is using or the temp file of an upload in progress.
 3. **Day-1 `LocalChunkStore` -> Drop-In `ReplicatedChunkStore` ($N=3$):** Starts with sharded local disk blobs (`StatChunks` pre-commit size verification + `ReadChunkRange`), upgrading behind `ChunkStore` to $N=3$ gRPC chunkservers, background `SHA-256` bit-rot scrubbing, and predicate-driven GC (`MetadataStore.IsChunkReferenced`).
 
 ### C. `MetadataStore` (The Control Plane: Object Manifests & Pluggable Paxos)

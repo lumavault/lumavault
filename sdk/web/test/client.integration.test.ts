@@ -229,7 +229,7 @@ describe('LumaVaultClient against a real gateway', () => {
     expect(disk.measuredAt.getTime()).toBeGreaterThan(0)
   })
 
-  it('runs garbage collection with and without the grace period', async () => {
+  it('runs garbage collection and rejects a grace below the minimum', async () => {
     // A fresh Gateway so chunks left by other tests do not change the count.
     const devGateway = await startGateway({
       ...TICKET_ENV,
@@ -251,8 +251,13 @@ describe('LumaVaultClient against a real gateway', () => {
 
       expect(await serviceClient.runGarbageCollection()).toBe(0)
       expect(
-        await serviceClient.runGarbageCollection({ gracePeriodMs: 0 }),
-      ).toBe(1)
+        await serviceClient.runGarbageCollection({
+          gracePeriodMs: 60 * 60 * 1000,
+        }),
+      ).toBe(0)
+      await expect(
+        serviceClient.runGarbageCollection({ gracePeriodMs: 0 }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument })
     } finally {
       devGateway.stop()
     }

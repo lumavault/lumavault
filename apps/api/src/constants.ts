@@ -31,3 +31,6 @@ export const CORS_EXPOSE_HEADERS = [
 
 // Client address used for rate limits when the server cannot tell who is calling.
 export const UNKNOWN_CLIENT_IP = 'unknown'
+
+// Shortest chunk GC grace the Storage Gateway accepts, matching MinGCGracePeriod in core.
+export const STORAGE_GC_MIN_GRACE_MS = 60 * 60 * 1000
