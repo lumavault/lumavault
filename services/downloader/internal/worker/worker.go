@@ -47,10 +47,13 @@ type Uploader interface {
 // Converter writes a source file to dst as the standard MP4 with the audio track in language
 // first, and its text subtitles, with loose subtitle files under its folder, to WebVTT in dir.
 // Subtitles returns the tracks it wrote even when some failed. Quality probes the converted file.
+// HLS lists the converted file's audio tracks and, when it has several, writes its HLS copies
+// to dir.
 type Converter interface {
 	Convert(ctx context.Context, src, dst, language string) error
 	Quality(ctx context.Context, path string) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
+	HLS(ctx context.Context, path, dir string) (convert.HLS, error)
 }
 
 // SubtitleAttacher adds a WebVTT track to a media file.
@@ -498,7 +501,8 @@ type stored struct {
 
 // store converts a fetched source to the standard file and probes its quality. An upgrade
 // that would not beat the stored copy fails here, before anything is uploaded. Otherwise it
-// writes the subtitles to WebVTT, uploads the file, and finishes the job with its quality.
+// writes the subtitles to WebVTT and, for a file with several audio tracks, its HLS copies,
+// uploads the file and its copies, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 	path := filepath.Join(dir, convertedName(src))
@@ -522,36 +526,62 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	if err := os.RemoveAll(srcDir); err != nil {
 		return nil, err
 	}
-	space.ReleaseSource()
+	hls, err := w.converter.HLS(ctx, path, filepath.Join(dir, constants.HLSDirName))
+	if err != nil {
+		return nil, fmt.Errorf("hls: %w", err)
+	}
+	if hls.VideoPath == "" {
+		space.ReleaseSource()
+	} else {
+		// The HLS copies take the deleted source's place on disk until they are uploaded.
+		defer space.ReleaseSource()
+	}
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
-	// Hash once before asking for a ticket, since the ticket is bound to this manifest.
-	plan, err := upload.PlanFile(path)
-	if err != nil {
+	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality}
+	if finish.ObjectId, err = w.upload(ctx, task.GetJobId(), path, lease, log); err != nil {
 		return nil, err
 	}
-	objectID, err := w.upload(ctx, task.GetJobId(), path, plan, lease, log)
-	if err != nil {
-		return nil, err
+	if hls.VideoPath != "" {
+		if finish.HlsVideoObjectId, err = w.upload(ctx, task.GetJobId(), hls.VideoPath, lease, log); err != nil {
+			return nil, err
+		}
+	}
+	for _, t := range hls.Tracks {
+		track := &cinemav1.DownloadedAudioTrack{
+			StreamIndex: uint32(t.StreamIndex), Language: t.Language, Label: t.Label,
+			Codec: t.Codec, Channels: uint32(t.Channels), IsDefault: t.Default,
+		}
+		if t.Path != "" {
+			if track.ObjectId, err = w.upload(ctx, task.GetJobId(), t.Path, lease, log); err != nil {
+				return nil, err
+			}
+		}
+		finish.AudioTracks = append(finish.AudioTracks, track)
 	}
 
-	// Once the object exists, finishing beats leaving it unclaimed, so shutdown does not cut
+	// Once the objects exist, finishing beats leaving them unclaimed, so shutdown does not cut
 	// this call short. A cancelled job is still refused by the API.
 	rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
 	defer cancel()
-	res, err := w.api.FinishDownloadJob(rpcCtx, &cinemav1.FinishDownloadJobRequest{
-		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID, Quality: quality,
-	})
+	finish.LeaseToken = lease.token()
+	res, err := w.api.FinishDownloadJob(rpcCtx, finish)
 	if err != nil {
 		return nil, err
 	}
 	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
 }
 
-// upload gets an upload ticket and stores the file. When the ticket or the upload is refused for
-// space, it keeps the file and the lease, tells the API, and tries again at the time the API
-// gives, without failing the attempt. It returns errStorageWaitOver once the API gives up.
-func (w *Worker) upload(ctx context.Context, jobID, path string, plan upload.Plan, lease *lease, log *slog.Logger) (string, error) {
+// upload gets an upload ticket for one of the job's files and stores it. When the ticket or
+// the upload is refused for space, it keeps the file and the lease, tells the API, and tries
+// again at the time the API gives, without failing the attempt. It returns errStorageWaitOver
+// once the API gives up.
+func (w *Worker) upload(ctx context.Context, jobID, path string, lease *lease, log *slog.Logger) (string, error) {
+	// Hash once before asking for a ticket, since the ticket is bound to this manifest.
+	plan, err := upload.PlanFile(path)
+	if err != nil {
+		return "", err
+	}
 	for {
 		objectID, err := w.uploadOnce(ctx, jobID, path, plan, lease)
 		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
