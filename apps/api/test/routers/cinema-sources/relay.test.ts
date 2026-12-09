@@ -218,13 +218,15 @@ function startServing(
 // Uploads a file and finishes the job, as the downloader does once the download is done.
 async function finish(task: DownloadTask): Promise<string> {
   const client = sourcesClient(admin.headers)
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const prepared = await sdk.prepareUpload(mp4Bytes())
   const { uploadTicket } = await client.prepareDownloadUpload({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
     sizeBytes: 64n,
+    manifestHash: prepared.manifestHash,
   })
-  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  const uploaded = await sdk.upload(await sdk.prepareUpload(mp4Bytes()), {
+  const uploaded = await sdk.upload(prepared, {
     namespace: Namespace.CINEMA,
     filename: 'download.mp4',
     mimeType: 'video/mp4',

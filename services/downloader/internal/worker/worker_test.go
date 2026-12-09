@@ -25,6 +25,7 @@ import (
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
+	lumavaultv1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1/lumavaultv1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/api"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
@@ -79,6 +80,8 @@ type fakeAPI struct {
 	onPrepare func(jobID string)
 	// refusePrepare is how many PrepareDownloadUpload calls to refuse for space.
 	refusePrepare int
+	// manifests holds the manifest hash each PrepareDownloadUpload call carried, per job.
+	manifests map[string][]string
 	// waits holds the error each WaitForStorage call carried, per job. The call at giveUpAfter
 	// gives up when it is set; onWait runs, outside mu, before each call answers.
 	waits       map[string][]string
@@ -106,6 +109,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		choices:       map[string][]*cinemav1.TorrentFileChoice{},
 		failSteps:     map[string][]cinemav1.DownloadStep{},
 		waits:         map[string][]string{},
+		manifests:     map[string][]string{},
 	}
 }
 
@@ -197,10 +201,14 @@ func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.Prepa
 	if req.GetSizeBytes() == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "size_bytes is required")
 	}
+	if req.GetManifestHash() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "manifest_hash is required")
+	}
 	if a.onPrepare != nil {
 		a.onPrepare(req.GetJobId())
 	}
 	a.mu.Lock()
+	a.manifests[req.GetJobId()] = append(a.manifests[req.GetJobId()], req.GetManifestHash())
 	refuse := a.refusePrepare > 0
 	if refuse {
 		a.refusePrepare--
@@ -451,6 +459,13 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	return h
 }
 
+// manifestOf is the manifest hash of a commit, which its upload ticket must be bound to.
+func manifestOf(c *lumavaultv1.CommitObjectRequest) string {
+	return upload.Plan{
+		SizeBytes: int64(c.GetSizeBytes()), ChunkSizeBytes: int64(c.GetChunkSizeBytes()), ChunkHashes: c.GetChunkHashes(),
+	}.ManifestHash()
+}
+
 func (h *harness) shutdown() {
 	h.stop()
 	<-h.stopped
@@ -507,6 +522,9 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 	}
 	if !bytes.Equal(stored, data) || obj.GetFilename() != "movie.mp4" || obj.GetMimeType() != "video/mp4" {
 		t.Errorf("stored %d bytes as %s (%s), want the local file", len(stored), obj.GetFilename(), obj.GetMimeType())
+	}
+	if want := []string{manifestOf(obj)}; !slices.Equal(api.manifests["job-1"], want) {
+		t.Errorf("ticket requests carried manifests %v, want the committed one %v", api.manifests["job-1"], want)
 	}
 	if api.badAuth != 0 {
 		t.Errorf("%d calls arrived without the API key", api.badAuth)

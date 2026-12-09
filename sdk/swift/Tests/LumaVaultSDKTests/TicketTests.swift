@@ -10,10 +10,6 @@ enum TestTickets {
     static let secret = "swift-test-ticket-secret-0123456789abcdef"
     static let env = ["LUMAVAULT_TICKET_SECRET": secret, "LUMAVAULT_SERVICE_KEY": "swift-test-service-key"]
 
-    static func upload(namespace: Namespace, max: Int) -> String {
-        mint(#""k":"up","exp":\#(expiry()),"ns":\#(namespace.rawValue),"max":\#(max)"#)
-    }
-
     static func upload(namespace: Namespace, max: Int, manifestHash: String) -> String {
         mint(#""k":"up","exp":\#(expiry()),"ns":\#(namespace.rawValue),"max":\#(max),"man":"\#(manifestHash)""#)
     }
@@ -87,8 +83,9 @@ enum TestTickets {
     }
 
     private func upload() async throws -> ObjectMetadata {
-        let ticket = TestTickets.upload(namespace: .cinema, max: bytes.count)
-        return try await client.upload(try await client.prepareUpload(fileURL: tempFile()), namespace: .cinema, ticket: ticket).object
+        let prepared = try await client.prepareUpload(fileURL: tempFile())
+        let ticket = TestTickets.upload(namespace: .cinema, max: bytes.count, manifestHash: prepared.manifestHash)
+        return try await client.upload(prepared, namespace: .cinema, ticket: ticket).object
     }
 
     @Test func rejectsCallsWithoutATicket() async throws {

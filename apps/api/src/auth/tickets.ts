@@ -18,8 +18,8 @@ export interface UploadTicketScope {
   namespace: number
   /** Largest size_bytes the commit may declare. */
   maxSizeBytes: bigint
-  /** When set, the one manifest the commit may use, from manifestHash. */
-  manifestHash?: string
+  /** The one manifest the commit may use, from manifestHash. */
+  manifestHash: string
 }
 
 /** The commit fields an upload ticket's manifest hash covers. */
@@ -73,17 +73,12 @@ export function signUploadTicket(
   if (scope.namespace <= 0 || scope.maxSizeBytes <= 0n) {
     throw new Error('upload tickets need a namespace and a positive max size')
   }
-  if (
-    scope.manifestHash !== undefined &&
-    !SHA256_HEX.test(scope.manifestHash)
-  ) {
+  if (!SHA256_HEX.test(scope.manifestHash)) {
     throw new Error('manifest hashes need a lowercase hex SHA-256')
   }
   const exp = epochSeconds(now) + UPLOAD_TICKET_TTL_SECONDS
-  const man =
-    scope.manifestHash === undefined ? '' : `,"man":"${scope.manifestHash}"`
   // Built by hand so 64-bit sizes keep every digit and keys keep the canonical order.
-  const json = `{"k":"up","exp":${exp},"ns":${scope.namespace},"max":${scope.maxSizeBytes.toString()}${man}}`
+  const json = `{"k":"up","exp":${exp},"ns":${scope.namespace},"max":${scope.maxSizeBytes.toString()},"man":"${scope.manifestHash}"}`
   return { ticket: sign(secret, json), expiresAt: new Date(exp * 1000) }
 }
 

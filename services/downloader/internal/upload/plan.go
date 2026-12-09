@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
@@ -19,6 +21,32 @@ type Plan struct {
 	SHA256Digest string
 	// Lowercase hex SHA-256 of each chunk, in order.
 	ChunkHashes []string
+}
+
+// ManifestHash is the hash an upload ticket is bound to: the lowercase hex SHA-256 of
+// {"size":N,"chunk":N,"thumb":"","chunks":["hash",...]} with no spaces, matching the Gateway and
+// sdk/testdata/manifest-vectors.json. Downloads carry no thumbnail.
+func (p Plan) ManifestHash() string {
+	return manifestHash(p.SizeBytes, p.ChunkSizeBytes, "", p.ChunkHashes)
+}
+
+func manifestHash(sizeBytes, chunkSizeBytes int64, thumbnailChunkHash string, chunkHashes []string) string {
+	var b strings.Builder
+	b.WriteString(`{"size":`)
+	b.WriteString(strconv.FormatInt(sizeBytes, 10))
+	b.WriteString(`,"chunk":`)
+	b.WriteString(strconv.FormatInt(chunkSizeBytes, 10))
+	// Hashes are plain lowercase hex, so they need no JSON escaping.
+	b.WriteString(`,"thumb":"` + thumbnailChunkHash + `","chunks":[`)
+	for i, h := range chunkHashes {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"` + h + `"`)
+	}
+	b.WriteString(`]}`)
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 // ChunkLength is the size of chunk i, shorter for the last one.

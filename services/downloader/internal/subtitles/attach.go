@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
@@ -15,11 +14,13 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/iam/v1/iamv1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
+	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
 
-// Uploader stores a local file on the Gateway with an upload ticket and returns its object ID.
+// Uploader stores a planned local file on the Gateway with an upload ticket bound to the plan's
+// manifest, and returns its object ID.
 type Uploader interface {
-	Upload(ctx context.Context, path, ticket string) (string, error)
+	Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error)
 }
 
 // Attacher adds subtitle tracks to media files in the shared library.
@@ -34,25 +35,23 @@ func New(iam iamv1connect.IamServiceClient, cinema cinemav1connect.CinemaService
 	return &Attacher{iam: iam, cinema: cinema, uploader: uploader}
 }
 
-// Attach stores one WebVTT track and adds it to the media file. It cancels the reservation if
-// any step fails.
+// Attach stores one WebVTT track and adds it to the media file. It hashes the file first so the
+// ticket is bound to it, and cancels the reservation if any later step fails.
 func (a *Attacher) Attach(ctx context.Context, mediaFileID string, sub convert.Subtitle) error {
-	info, err := os.Stat(sub.Path)
+	plan, err := upload.PlanFile(sub.Path)
 	if err != nil {
-		return err
-	}
-	if info.Size() == 0 {
-		return errors.New("subtitle file is empty")
+		return fmt.Errorf("subtitle file: %w", err)
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	prepared, err := a.iam.PrepareUpload(rpcCtx, &iamv1.PrepareUploadRequest{
-		App: iamv1.App_APP_CINEMA, SizeBytes: uint64(info.Size()), SharedLibrary: true,
+		App: iamv1.App_APP_CINEMA, SizeBytes: uint64(plan.SizeBytes), SharedLibrary: true,
+		ManifestHash: plan.ManifestHash(),
 	})
 	cancel()
 	if err != nil {
 		return fmt.Errorf("prepare upload: %w", err)
 	}
-	if err := a.store(ctx, mediaFileID, sub, prepared); err != nil {
+	if err := a.store(ctx, mediaFileID, sub, plan, prepared); err != nil {
 		rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
 		defer cancel()
 		_, _ = a.iam.CancelUpload(rpcCtx, &iamv1.CancelUploadRequest{ReservationId: prepared.GetReservationId()})
@@ -61,8 +60,8 @@ func (a *Attacher) Attach(ctx context.Context, mediaFileID string, sub convert.S
 	return nil
 }
 
-func (a *Attacher) store(ctx context.Context, mediaFileID string, sub convert.Subtitle, prepared *iamv1.PrepareUploadResponse) error {
-	objectID, err := a.uploader.Upload(ctx, sub.Path, prepared.GetUploadTicket())
+func (a *Attacher) store(ctx context.Context, mediaFileID string, sub convert.Subtitle, plan upload.Plan, prepared *iamv1.PrepareUploadResponse) error {
+	objectID, err := a.uploader.Upload(ctx, sub.Path, plan, prepared.GetUploadTicket())
 	if err != nil {
 		return err
 	}

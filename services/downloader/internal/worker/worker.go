@@ -38,9 +38,10 @@ var (
 	errStorageWaitOver = errors.New("storage stayed full too long")
 )
 
-// Uploader stores a local file on the Gateway with an upload ticket and returns its object ID.
+// Uploader stores a planned local file on the Gateway with an upload ticket bound to the plan's
+// manifest, and returns its object ID.
 type Uploader interface {
-	Upload(ctx context.Context, path, ticket string) (string, error)
+	Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error)
 }
 
 // Converter writes a source file to dst as the standard MP4, and its text subtitles, with
@@ -521,13 +522,14 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		return nil, err
 	}
 	space.ReleaseSource()
-	info, err := os.Stat(path)
+
+	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
+	// Hash once before asking for a ticket, since the ticket is bound to this manifest.
+	plan, err := upload.PlanFile(path)
 	if err != nil {
 		return nil, err
 	}
-
-	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
-	objectID, err := w.upload(ctx, task.GetJobId(), path, uint64(info.Size()), lease, log)
+	objectID, err := w.upload(ctx, task.GetJobId(), path, plan, lease, log)
 	if err != nil {
 		return nil, err
 	}
@@ -548,9 +550,9 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 // upload gets an upload ticket and stores the file. When the ticket or the upload is refused for
 // space, it keeps the file and the lease, tells the API, and tries again at the time the API
 // gives, without failing the attempt. It returns errStorageWaitOver once the API gives up.
-func (w *Worker) upload(ctx context.Context, jobID, path string, size uint64, lease *lease, log *slog.Logger) (string, error) {
+func (w *Worker) upload(ctx context.Context, jobID, path string, plan upload.Plan, lease *lease, log *slog.Logger) (string, error) {
 	for {
-		objectID, err := w.uploadOnce(ctx, jobID, path, size, lease)
+		objectID, err := w.uploadOnce(ctx, jobID, path, plan, lease)
 		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
 			return objectID, err
 		}
@@ -568,16 +570,16 @@ func (w *Worker) upload(ctx context.Context, jobID, path string, size uint64, le
 	}
 }
 
-func (w *Worker) uploadOnce(ctx context.Context, jobID, path string, size uint64, lease *lease) (string, error) {
+func (w *Worker) uploadOnce(ctx context.Context, jobID, path string, plan upload.Plan, lease *lease) (string, error) {
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	prepared, err := w.api.PrepareDownloadUpload(rpcCtx, &cinemav1.PrepareDownloadUploadRequest{
-		JobId: jobID, LeaseToken: lease.token(), SizeBytes: size,
+		JobId: jobID, LeaseToken: lease.token(), SizeBytes: uint64(plan.SizeBytes), ManifestHash: plan.ManifestHash(),
 	})
 	cancel()
 	if err != nil {
 		return "", err
 	}
-	return w.uploader.Upload(ctx, path, prepared.GetUploadTicket())
+	return w.uploader.Upload(ctx, path, plan, prepared.GetUploadTicket())
 }
 
 // isNoSpace reports a refusal for space: the API's resource_exhausted for the ticket, or the

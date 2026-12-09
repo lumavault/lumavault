@@ -45,6 +45,9 @@ func (f *fakeLibrary) PrepareUpload(ctx context.Context, req *iamv1.PrepareUploa
 	if info, ok := connect.CallInfoForServerContext(ctx); !ok || info.RequestHeader().Get(constants.APIKeyHeader) != apiKey {
 		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid API key")
 	}
+	if req.GetManifestHash() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "manifest_hash is required")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.prepared = append(f.prepared, req)
@@ -118,6 +121,12 @@ func TestAttachStoresTheTrackAsWebVTT(t *testing.T) {
 	obj, stored, ok := gw.Object(got.GetObjectId())
 	if !ok || string(stored) != body || obj.GetMimeType() != constants.VTTMimeType || obj.GetFilename() != "0.en.vtt" {
 		t.Errorf("stored %q as %s (%s), want the track as text/vtt", stored, obj.GetFilename(), obj.GetMimeType())
+	}
+	committed := upload.Plan{
+		SizeBytes: int64(obj.GetSizeBytes()), ChunkSizeBytes: int64(obj.GetChunkSizeBytes()), ChunkHashes: obj.GetChunkHashes(),
+	}.ManifestHash()
+	if lib.prepared[0].GetManifestHash() != committed {
+		t.Errorf("ticket request carried manifest %s, want the committed one %s", lib.prepared[0].GetManifestHash(), committed)
 	}
 	if len(lib.cancelled) != 0 {
 		t.Errorf("cancelled %v after a good attach", lib.cancelled)

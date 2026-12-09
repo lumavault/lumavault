@@ -28,6 +28,7 @@ import {
   type DownloadTask,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { verifyTicket } from '#/auth/tickets.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
@@ -87,6 +88,7 @@ import {
   type TestDatabase,
 } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
+import { TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -281,15 +283,17 @@ async function claim(): Promise<DownloadTask> {
 
 // Uploads a file to the Gateway with a ticket from PrepareDownloadUpload, as the downloader does.
 async function store(task: DownloadTask, bytes = mp4Bytes()): Promise<string> {
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const prepared = await sdk.prepareUpload(bytes)
   const { uploadTicket } = await sourcesClient(
     admin.headers,
   ).prepareDownloadUpload({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
     sizeBytes: BigInt(bytes.byteLength),
+    manifestHash: prepared.manifestHash,
   })
-  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  const uploaded = await sdk.upload(await sdk.prepareUpload(bytes), {
+  const uploaded = await sdk.upload(prepared, {
     namespace: Namespace.CINEMA,
     filename: 'download.mp4',
     mimeType: 'video/mp4',
@@ -1125,6 +1129,7 @@ describe('cancelling a job', () => {
           jobId,
           leaseToken: task.leaseToken,
           sizeBytes: 10n,
+          manifestHash: TEST_MANIFEST_HASH,
         }),
       ),
     ).toBe(Code.FailedPrecondition)
@@ -1198,7 +1203,12 @@ describe('access', () => {
     const calls: (() => Promise<unknown>)[] = [
       () => client.claimDownloadJob({}),
       () => client.reportDownloadProgress({ ...lease, downloadedBytes: 0n }),
-      () => client.prepareDownloadUpload({ ...lease, sizeBytes: 10n }),
+      () =>
+        client.prepareDownloadUpload({
+          ...lease,
+          sizeBytes: 10n,
+          manifestHash: TEST_MANIFEST_HASH,
+        }),
       () => client.finishDownloadJob({ ...lease, objectId: 'obj' }),
       () => client.failDownloadJob({ ...lease, error: 'x' }),
       () => client.reportRaceWinner({ ...lease, candidateIndex: 0 }),
@@ -1889,6 +1899,37 @@ describe('queued sibling episode re-ranking on pack failure', () => {
   })
 })
 
+describe('PrepareDownloadUpload', () => {
+  it('requires a manifest hash and binds the ticket to it', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const client = sourcesClient(admin.headers)
+    const lease = { jobId, leaseToken: task.leaseToken, sizeBytes: 10n }
+    try {
+      expect(await codeOf(client.prepareDownloadUpload(lease))).toBe(
+        Code.InvalidArgument,
+      )
+      expect(
+        await codeOf(
+          client.prepareDownloadUpload({
+            ...lease,
+            manifestHash: 'A'.repeat(64),
+          }),
+        ),
+      ).toBe(Code.InvalidArgument)
+      const { uploadTicket } = await client.prepareDownloadUpload({
+        ...lease,
+        manifestHash: TEST_MANIFEST_HASH,
+      })
+      expect(
+        verifyTicket(TEST_ENV.LUMAVAULT_TICKET_SECRET, uploadTicket),
+      ).toMatchObject({ kind: 'up', manifestHash: TEST_MANIFEST_HASH })
+    } finally {
+      await client.cancelDownloadJob({ jobId })
+    }
+  })
+})
+
 describe('storage checks on the upload ticket', () => {
   it('refuses a ticket the pool cannot hold and grants one that fits exactly', async () => {
     const jobId = await queueJob({})
@@ -1900,6 +1941,7 @@ describe('storage checks on the upload ticket', () => {
         jobId,
         leaseToken: task.leaseToken,
         sizeBytes,
+        manifestHash: TEST_MANIFEST_HASH,
       })
 
     // The job's 1000 byte estimate already counts as in flight, so only bytes beyond it need room.

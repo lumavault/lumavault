@@ -64,6 +64,7 @@ import {
   nonNegativeIntSchema,
   parseInput,
   requiredObjectIdSchema,
+  requiredSha256Schema,
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import { unsupportedMediaFormatError } from '#/routers/cinema/convert.js'
@@ -116,6 +117,7 @@ const candidateIndexSchema = nonNegativeIntSchema('candidate_index')
 const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
   error: 'size_bytes must be positive',
 })
+const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
 function leaseFrom(req: {
   jobId: string
@@ -731,6 +733,7 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
         const sizeBytes = parseInput(positiveSizeSchema, req.sizeBytes)
+        const manifestHash = parseInput(manifestHashSchema, req.manifestHash)
         const row = await updateLeasedDownloadJob(ctx.db, lease, {
           leaseExpiresAt: leaseExpiry(),
         })
@@ -744,6 +747,7 @@ export const module: ApiModule = {
         const { ticket } = signUploadTicket(ctx.config.ticketSecret, {
           namespace: APP_NAMESPACE.cinema,
           maxSizeBytes: sizeBytes,
+          manifestHash,
         })
         return { uploadTicket: ticket }
       },

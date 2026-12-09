@@ -18,12 +18,14 @@ let storage: StorageGateway
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 
 async function uploadObject(bytes: Uint8Array, mimeType = 'image/jpeg') {
+  const client = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const prepared = await client.prepareUpload(bytes)
   const { ticket } = signUploadTicket(TEST_ENV.LUMAVAULT_TICKET_SECRET, {
     namespace: Namespace.PHOTOS,
     maxSizeBytes: BigInt(bytes.length),
+    manifestHash: prepared.manifestHash,
   })
-  const client = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  return client.upload(await client.prepareUpload(bytes), {
+  return client.upload(prepared, {
     namespace: Namespace.PHOTOS,
     filename: 'a.jpg',
     mimeType,
