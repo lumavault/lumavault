@@ -100,6 +100,7 @@ function schema(isTest: boolean, isDevelopment: boolean) {
     LUMAVAULT_MAIL_FROM: optional,
     LUMAVAULT_TRUSTED_PROXIES: trustedProxies(isDevelopment),
     TMDB_API_KEY: optional,
+    LUMAVAULT_STATUS_TOKEN: optional.pipe(secret(isTest).optional()),
   })
 }
 
@@ -141,6 +142,8 @@ export interface Config {
   trustProxy: BlockList
   /** Optional TMDB API key or read access token for Cinema catalog lookups. */
   tmdbApiKey?: string
+  /** Bearer token for the NAS monitor's status checks. Unset turns those checks off. */
+  statusToken?: string
 }
 
 /** Reads and checks config from the environment. Throws one error listing every problem. */
@@ -177,5 +180,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mailFrom: e.LUMAVAULT_MAIL_FROM ?? DEFAULT_MAIL_FROM,
     trustProxy: e.LUMAVAULT_TRUSTED_PROXIES,
     tmdbApiKey: e.TMDB_API_KEY,
+    statusToken: e.LUMAVAULT_STATUS_TOKEN,
   }
 }

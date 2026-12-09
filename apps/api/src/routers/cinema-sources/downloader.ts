@@ -84,6 +84,7 @@ import {
   getLateCommitError,
   readCachedDisk,
 } from '#/services/quotas/index.js'
+import { downloaderContact } from '#/services/status/index.js'
 import { z } from 'zod'
 
 import {
@@ -620,6 +621,8 @@ export const module: ApiModule = {
       CinemaSourcesService.method.claimDownloadJob,
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
+        // Asking for work counts as contact for the NAS monitor's downloader check.
+        downloaderContact.record()
         const now = new Date()
         // Read before taking the lock, so a slow Gateway never holds up uploads.
         const disk = await readCachedDisk(ctx.gateway)
@@ -710,6 +713,8 @@ export const module: ApiModule = {
       CinemaSourcesService.method.reportDownloadProgress,
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
+        // A downloader busy with long jobs stops asking for work, so progress counts too.
+        downloaderContact.record()
         const lease = leaseFrom(req)
         const downloadedBytes = parseInput(
           nonNegativeBigintSchema,

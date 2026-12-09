@@ -110,6 +110,18 @@ To list the snapshots in the repository:
 docker compose run --rm --entrypoint restic backup snapshots
 ```
 
+## Alerts for a failed or missed backup
+
+The NAS monitor alerts the admin's phone when a backup fails, or when no backup has worked for
+about a day. After every backup run, `scripts/backup.sh` posts the result to the monitor:
+
+- `LUMAVAULT_BACKUP_PING_URL` is the monitor's push URL for backups. The script adds
+  `?success=true` or `?success=false`.
+- `LUMAVAULT_BACKUP_PING_TOKEN` is sent as a bearer token with each post.
+
+With no ping URL set, nothing is posted, so local development needs no monitor. A monitor that
+cannot be reached is only logged; it never fails the backup itself.
+
 ## How restore is tested
 
 CI runs `make backup-check` on every pull request and every push to `main`. It starts a throwaway
