@@ -4,6 +4,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  ApiKeyKind,
   App,
   Role,
   WorkerRunStatus,
@@ -36,7 +37,12 @@ import type { User } from '#/data/auth/user/types.js'
 import type { ApiKeyListing } from '#/data/iam/api-key/types.js'
 import type { HouseholdInvite } from '#/data/iam/household-invite/types.js'
 import type { Household } from '#/data/iam/household/types.js'
-import type { IamApp } from '#/iam/constants.js'
+import {
+  API_KEY_KIND_DOWNLOADER,
+  API_KEY_KIND_SUPER_ADMIN,
+  type ApiKeyKind as StoredApiKeyKind,
+  type IamApp,
+} from '#/iam/constants.js'
 import type {
   HouseholdSummary,
   HouseholdView,
@@ -146,6 +152,22 @@ export function usageToWire(
   }
 }
 
+const API_KEY_KIND_TO_WIRE: Record<StoredApiKeyKind, ApiKeyKind> = {
+  [API_KEY_KIND_SUPER_ADMIN]: ApiKeyKind.SUPER_ADMIN,
+  [API_KEY_KIND_DOWNLOADER]: ApiKeyKind.DOWNLOADER,
+}
+
+/** The kind named by a CreateApiKey request, rejecting API_KEY_KIND_UNSPECIFIED and unknown values. */
+export function apiKeyKindFromWire(kind: ApiKeyKind): StoredApiKeyKind {
+  const found = (
+    Object.entries(API_KEY_KIND_TO_WIRE) as [StoredApiKeyKind, ApiKeyKind][]
+  ).find(([, wire]) => wire === kind)
+  if (!found) {
+    throw new ConnectError('kind is required', Code.InvalidArgument)
+  }
+  return found[0]
+}
+
 /** A listed API key as an IamService ApiKey. The key and its hash never leave the API. */
 export function apiKeyToWire({
   apiKey,
@@ -164,6 +186,7 @@ export function apiKeyToWire({
     lastUsedAt: apiKey.lastUsedAt
       ? timestampFromDate(apiKey.lastUsedAt)
       : undefined,
+    kind: API_KEY_KIND_TO_WIRE[apiKey.kind],
   }
 }
 
@@ -173,6 +196,7 @@ export function newApiKeyFromWire(req: CreateApiKeyRequest) {
     name: req.name,
     description: req.description,
     expiresAt: req.expiresAt ? timestampDate(req.expiresAt) : null,
+    kind: apiKeyKindFromWire(req.kind),
   }
 }
 

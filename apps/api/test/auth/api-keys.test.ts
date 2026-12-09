@@ -1,18 +1,36 @@
-import { Code, ConnectError } from '@connectrpc/connect'
+import type { DescService } from '@bufbuild/protobuf'
+import {
+  Code,
+  ConnectError,
+  createClient,
+  createConnectRouter,
+} from '@connectrpc/connect'
+import { createConnectTransport } from '@connectrpc/connect-web'
 import { generateApiKey } from '#/auth/api-keys.js'
 import {
   API_KEY_HEADER,
   DEFAULT_USER_ROLE,
+  DOWNLOADER_KEY_RPCS,
   SUPER_ADMIN_ROLE,
 } from '#/auth/constants.js'
 import { createApiKey } from '#/data/iam/api-key/create-api-key.js'
 import type { ApiKey } from '#/data/iam/api-key/types.js'
 import { user } from '#/db/schemas/auth.js'
 import { iamApiKeys } from '#/db/schemas/iam.js'
+import {
+  API_KEY_KIND_DOWNLOADER,
+  API_KEY_KIND_SUPER_ADMIN,
+  type ApiKeyKind,
+} from '#/iam/constants.js'
 import { hashSecret } from '#/lib/secrets.js'
+import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { requestContext } from '#/server/context.js'
-import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  loadModules,
+  type ApiModule,
+  type ModuleContext,
+} from '#/server/modules.js'
 import { newApiKeyRow } from '#test/support/api-keys.js'
 import {
   createTestContext,
@@ -33,6 +51,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 let database: TestDatabase
 let ctx: ModuleContext
 let app: Hono
+let modules: ApiModule[]
 let superAdmin: TestUser
 
 async function errorOf(promise: Promise<unknown>): Promise<ConnectError> {
@@ -57,11 +76,12 @@ async function makeSuperAdmin(email: string): Promise<TestUser> {
 async function storeKey(
   ownerId: string,
   expiresAt: Date | null = null,
+  kind: ApiKeyKind = API_KEY_KIND_SUPER_ADMIN,
 ): Promise<{ key: string; row: ApiKey }> {
   const { key, shortId, keyHash } = generateApiKey()
   const row = await createApiKey(
     database.db,
-    newApiKeyRow(ownerId, { keyHash, shortId, expiresAt }),
+    newApiKeyRow(ownerId, { keyHash, shortId, expiresAt, kind }),
   )
   return { key, row }
 }
@@ -87,7 +107,8 @@ beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
   ctx = createTestContext(database)
-  app = createApp(ctx, await loadModules())
+  modules = await loadModules()
+  app = createApp(ctx, modules)
   superAdmin = await makeSuperAdmin('root@example.com')
 })
 
@@ -117,6 +138,7 @@ describe('API key sign-in', () => {
       email: 'root@example.com',
       isSuperAdmin: true,
       authMethod: 'api-key',
+      apiKeyKind: API_KEY_KIND_SUPER_ADMIN,
     })
   })
 
@@ -242,5 +264,109 @@ describe('session-only RPCs', () => {
     )
     expect(err.code).toBe(Code.PermissionDenied)
     expect(err.rawMessage).toBe('requires a signed-in session')
+  })
+})
+
+type UnaryCall = (req: object) => Promise<unknown>
+
+/** Every RPC the API serves, as its service and method name, from the loaded modules. */
+function registeredRpcs(): { service: DescService; name: string; localName: string }[] {
+  const router = createConnectRouter()
+  for (const m of modules) {
+    m.rpc?.(router, ctx)
+  }
+  return router.handlers.map((h) => ({
+    service: h.service,
+    name: `${h.service.typeName}/${h.method.name}`,
+    localName: h.method.localName,
+  }))
+}
+
+/** Calls one RPC with an empty request and returns its error code, or ok. */
+async function callEmpty(
+  service: DescService,
+  localName: string,
+  headers: Headers,
+): Promise<Code | 'ok'> {
+  const client = createClient(
+    service,
+    createConnectTransport({
+      baseUrl: `http://api.test${RPC_PREFIX}`,
+      fetch: async (input, init) => app.request(new Request(input, init)),
+      interceptors: [
+        (next) => (req) => {
+          headers.forEach((value, key) => req.header.set(key, value))
+          return next(req)
+        },
+      ],
+    }),
+  ) as unknown as Record<string, UnaryCall>
+  try {
+    await client[localName]!({})
+    return 'ok'
+  } catch (err) {
+    return ConnectError.from(err).code
+  }
+}
+
+describe('downloader keys', () => {
+  const allowed = new Set(
+    DOWNLOADER_KEY_RPCS.map((m) => `${m.parent.typeName}/${m.name}`),
+  )
+
+  it('lists only RPCs the API serves', () => {
+    const served = new Set(registeredRpcs().map((r) => r.name))
+    expect([...allowed].filter((name) => !served.has(name))).toEqual([])
+  })
+
+  it('are refused by every other RPC, public ones included', async () => {
+    const { key } = await storeKey(superAdmin.id, null, API_KEY_KIND_DOWNLOADER)
+    const others = registeredRpcs().filter((r) => !allowed.has(r.name))
+    expect(others.length).toBeGreaterThan(50)
+    const notRefused: string[] = []
+    for (const rpc of others) {
+      const code = await callEmpty(rpc.service, rpc.localName, withKey(key))
+      if (code !== Code.PermissionDenied) {
+        notRefused.push(`${rpc.name}: ${code}`)
+      }
+    }
+    expect(notRefused).toEqual([])
+  })
+
+  it('reach every RPC the downloader calls', async () => {
+    const { key } = await storeKey(superAdmin.id, null, API_KEY_KIND_DOWNLOADER)
+    const rpcs = registeredRpcs().filter((r) => allowed.has(r.name))
+    expect(rpcs).toHaveLength(allowed.size)
+    for (const rpc of rpcs) {
+      const code = await callEmpty(rpc.service, rpc.localName, withKey(key))
+      expect([rpc.name, code]).not.toEqual([rpc.name, Code.PermissionDenied])
+      expect([rpc.name, code]).not.toEqual([rpc.name, Code.Unauthenticated])
+    }
+  })
+
+  it('act as their Super-Admin owner and stop when the owner is demoted', async () => {
+    const owner = await makeSuperAdmin('downloader-owner@example.com')
+    const { key } = await storeKey(owner.id, null, API_KEY_KIND_DOWNLOADER)
+    const { viewer } = await requestContext(rpcValues(withKey(key)), ctx)
+    expect(viewer).toMatchObject({
+      userId: owner.id,
+      isSuperAdmin: true,
+      authMethod: 'api-key',
+      apiKeyKind: API_KEY_KIND_DOWNLOADER,
+    })
+
+    await database.db
+      .update(user)
+      .set({ role: DEFAULT_USER_ROLE })
+      .where(eq(user.id, owner.id))
+    const err = await errorOf(
+      iamClient(app, withKey(key)).cancelUpload({ reservationId: '' }),
+    )
+    expect(err.code).toBe(Code.Unauthenticated)
+  })
+
+  it('leave Super-Admin keys free to call any RPC', async () => {
+    const { key } = await storeKey(superAdmin.id)
+    await expect(listHouseholds(withKey(key))).resolves.toBeDefined()
   })
 })

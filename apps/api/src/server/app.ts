@@ -25,6 +25,7 @@ import {
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 
+import { limitApiKeys } from './context.js'
 import type { ApiModule, ModuleContext } from './modules.js'
 import { clientIp, clientIpKey, requestKey } from './request.js'
 import { hideUnexpectedErrors } from './rpc-errors.js'
@@ -97,7 +98,7 @@ function rpcHandlers(
 ): Map<string, UniversalHandler> {
   const router: ConnectRouter = createConnectRouter({
     readMaxBytes: RPC_READ_MAX_BYTES,
-    interceptors: [hideUnexpectedErrors],
+    interceptors: [hideUnexpectedErrors, limitApiKeys(ctx)],
   })
   for (const m of modules) {
     m.rpc?.(router, ctx)

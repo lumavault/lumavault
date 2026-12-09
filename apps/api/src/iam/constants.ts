@@ -23,6 +23,17 @@ export const SECRET_HASH_PATTERN = '^[0-9a-f]{64}$'
 // The short id inside an API key: 8 random bytes as lowercase hex, shown in the Portal list.
 export const API_KEY_SHORT_ID_PATTERN = '^[0-9a-f]{16}$'
 
+// What a key may reach. A Super-Admin key acts as its owner on every RPC. A downloader key
+// acts as its owner too, but only on the RPCs the downloader calls, so a break-in on the
+// downloader host cannot take over the instance.
+export const API_KEY_KIND_SUPER_ADMIN = 'super_admin'
+export const API_KEY_KIND_DOWNLOADER = 'downloader'
+export const API_KEY_KINDS = [
+  API_KEY_KIND_SUPER_ADMIN,
+  API_KEY_KIND_DOWNLOADER,
+] as const
+export type ApiKeyKind = (typeof API_KEY_KINDS)[number]
+
 // The instance settings table holds exactly one row with this ID.
 export const INSTANCE_SETTINGS_ID = 1
 
