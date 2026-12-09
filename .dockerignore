@@ -1,0 +1,17 @@
+# Image builds from the repo root send only what deploy/docker/ Dockerfiles copy, so secrets,
+# local data and other apps never reach the build. Add a path here when a Dockerfile needs it.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!core/
+!deploy/docker/healthcheck/
+!sdk/web/
+!apps/api/
+!scripts/db-backup.sh
+
+**/node_modules/
+**/dist/
+**/.env*
+sdk/web/test/
+apps/api/test/

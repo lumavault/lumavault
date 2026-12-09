@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "start": "node --conditions=@lumavault/dist dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
