@@ -55,7 +55,7 @@ function testContext(): ModuleContext {
     sendResetPassword: async () => {},
   })
   const email = createEmailService(
-    createMailer({ from: config.mailFrom, log: () => {} }),
+    createMailer({ from: config.mailFrom, development: true, log: () => {} }),
   )
   const gateway = createStorageGateway({
     baseUrl: config.gatewayUrl,
@@ -287,6 +287,30 @@ describe('loadConfig', () => {
     })
     expect(split.gatewayUrl).toBe('https://storage.example.com')
     expect(split.gatewayInternalUrl).toBe('http://localhost:8080')
+  })
+
+  it('requires SMTP_URL outside development', () => {
+    const prod = { ...testEnv, NODE_ENV: 'production', SMTP_URL: undefined }
+    expect(() => loadConfig(prod)).toThrow(
+      /SMTP_URL: required outside development/,
+    )
+    expect(() => loadConfig({ ...prod, NODE_ENV: undefined })).toThrow(
+      /SMTP_URL: required outside development/,
+    )
+    expect(() => loadConfig({ ...prod, SMTP_URL: '  ' })).toThrow(
+      /SMTP_URL: required outside development/,
+    )
+    const secret = 'x'.repeat(32)
+    const dev = loadConfig({
+      ...testEnv,
+      NODE_ENV: 'development',
+      LUMAVAULT_TICKET_SECRET: secret,
+      LUMAVAULT_SERVICE_KEY: secret,
+      BETTER_AUTH_SECRET: secret,
+      LUMAVAULT_RELAY_SECRET: secret,
+    })
+    expect(dev.development).toBe(true)
+    expect(dev.smtpUrl).toBeUndefined()
   })
 
   it('requires the database and gateway URLs', () => {

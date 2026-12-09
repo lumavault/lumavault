@@ -27,7 +27,16 @@ const optional = z
   .optional()
   .transform((s) => (s?.trim() ? s.trim() : undefined))
 
-function schema(isTest: boolean) {
+// Only development may run without a mail server, where the mailer prints sign-in links instead.
+const smtpUrl = (isDevelopment: boolean) =>
+  isDevelopment
+    ? optional
+    : z
+        .string({ error: 'required outside development' })
+        .trim()
+        .min(1, { error: 'required outside development' })
+
+function schema(isTest: boolean, isDevelopment: boolean) {
   return z.object({
     PORT: z.coerce.number().int().min(0).max(65535).default(DEFAULT_PORT),
     DATABASE_URL: z.url(),
@@ -43,7 +52,7 @@ function schema(isTest: boolean) {
     LUMAVAULT_PORTAL_URL: z.url(),
     LUMAVAULT_ADMIN_EMAIL: z.email().optional(),
     LUMAVAULT_COOKIE_DOMAIN: optional,
-    SMTP_URL: optional,
+    SMTP_URL: smtpUrl(isDevelopment),
     LUMAVAULT_MAIL_FROM: optional,
     LUMAVAULT_TRUST_PROXY: z.enum(['true', 'false']).default('false'),
     TMDB_API_KEY: optional,
@@ -51,6 +60,8 @@ function schema(isTest: boolean) {
 }
 
 export interface Config {
+  /** True when NODE_ENV is development or test. Anything else, including unset, counts as prod. */
+  development: boolean
   port: number
   databaseUrl: string
   /** Public Gateway address. Signed stream and download links for browsers point here. */
@@ -86,7 +97,8 @@ export interface Config {
 /** Reads and checks config from the environment. Throws one error listing every problem. */
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const isTest = env.NODE_ENV === 'test'
-  const parsed = schema(isTest).safeParse(env)
+  const isDevelopment = isTest || env.NODE_ENV === 'development'
+  const parsed = schema(isTest, isDevelopment).safeParse(env)
   if (!parsed.success) {
     const problems = parsed.error.issues.map(
       (i) => `${i.path.join('.')}: ${i.message}`,
@@ -95,6 +107,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   const e = parsed.data
   return {
+    development: isDevelopment,
     port: e.PORT,
     databaseUrl: e.DATABASE_URL,
     gatewayUrl: e.LUMAVAULT_GATEWAY_URL,
