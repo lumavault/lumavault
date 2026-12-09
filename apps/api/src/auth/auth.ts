@@ -66,6 +66,10 @@ export function createAuth(deps: AuthDeps) {
     },
     // No cookie cache: every request reads the session row, so bans and revocations apply at once.
     session: { cookieCache: { enabled: false } },
+    // Better Auth only limits when NODE_ENV is production, which no deploy sets, so force it on.
+    // Counters live in Postgres so a restart does not reset them. Limits are Better Auth's defaults,
+    // keyed on the client IP from X-Forwarded-For.
+    rateLimit: { enabled: true, storage: 'database' },
     advanced: deps.cookieDomain
       ? { crossSubDomainCookies: { enabled: true, domain: deps.cookieDomain } }
       : {},
