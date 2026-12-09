@@ -76,6 +76,7 @@ import {
   getCinemaLibraryStorage,
   getPoolUsedBytes,
 } from '#/services/quotas/index.js'
+import { downloaderContact } from '#/services/status/index.js'
 import {
   createTestContext,
   signUp,
@@ -1380,6 +1381,32 @@ describe('ListDownloadJobs', () => {
     })
     expect(second.jobs.map((j) => j.id)).toEqual([ids[0]])
     expect(second.nextPageToken).toBe('')
+  })
+})
+
+describe('NAS monitor contact', () => {
+  it('counts claims and progress from the downloader, not from viewers', async () => {
+    const record = vi.spyOn(downloaderContact, 'record')
+    try {
+      const jobId = await queueJob({})
+      const lease = {
+        jobId,
+        leaseToken: '00000000-0000-4000-8000-000000000000',
+      }
+      await codeOf(sourcesClient(viewer.headers).claimDownloadJob({}))
+      expect(record).not.toHaveBeenCalled()
+
+      const task = await claim()
+      expect(record).toHaveBeenCalledTimes(1)
+      await sourcesClient(admin.headers).reportDownloadProgress({
+        ...lease,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 1n,
+      })
+      expect(record).toHaveBeenCalledTimes(2)
+    } finally {
+      record.mockRestore()
+    }
   })
 })
 

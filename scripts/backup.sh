@@ -10,6 +10,8 @@
 #                                 removes snapshots older than the retention policy
 #   backup.sh init                creates the restic repository at RESTIC_REPOSITORY
 #   backup.sh restore [snapshot]  fills an empty Postgres and an empty data folder from one snapshot
+#
+# With LUMAVAULT_BACKUP_PING_URL set, each backup also tells the NAS monitor whether it worked.
 set -eu
 
 local_db="host=${PGHOST:-postgres}"
@@ -36,6 +38,18 @@ log() {
 fail() {
   log "$*" >&2
   exit 1
+}
+
+# Tells the NAS monitor whether the backup worked, so a failed or missing backup alerts the admin.
+# Posts to the monitor's push URL with success=true or false. An unreachable monitor is only
+# logged, never turned into a backup failure.
+ping_monitor() {
+  [ -n "${LUMAVAULT_BACKUP_PING_URL:-}" ] || return 0
+  if [ "$1" = 0 ]; then success=true; else success=false; fi
+  wget -q -O /dev/null -T 30 --post-data='' \
+    --header="Authorization: Bearer ${LUMAVAULT_BACKUP_PING_TOKEN:-}" \
+    "$LUMAVAULT_BACKUP_PING_URL?success=$success" ||
+    log "could not tell the monitor that the backup ended with success=$success" >&2
 }
 
 require_repository() {
@@ -152,7 +166,7 @@ serve() {
   fi
   # Cron jobs start with an empty environment, so they read the settings from a private file.
   env_file=/tmp/backup.env
-  (umask 077 && export -p | grep -E '^export (PG|RESTIC_|AWS_|TZ=)' >"$env_file")
+  (umask 077 && export -p | grep -E '^export (PG|RESTIC_|AWS_|LUMAVAULT_BACKUP_PING_|TZ=)' >"$env_file")
   echo "${LUMAVAULT_BACKUP_SCHEDULE} . $env_file && $0 backup >/proc/1/fd/1 2>/proc/1/fd/2" |
     crontab -
   log "backups scheduled at '${LUMAVAULT_BACKUP_SCHEDULE}' (${TZ:-UTC})"
@@ -161,7 +175,11 @@ serve() {
 
 case "${1:-}" in
   serve) serve ;;
-  backup) backup ;;
+  backup)
+    # Runs on every exit, so a backup that fails partway still reports its failure.
+    trap 'ping_monitor $?' EXIT
+    backup
+    ;;
   init) init ;;
   restore) restore "${2:-}" ;;
   *)

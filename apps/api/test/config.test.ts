@@ -59,3 +59,23 @@ describe('loadConfig trusted proxies', () => {
     expect(config.trustProxy.check('172.30.0.10', 'ipv4')).toBe(true)
   })
 })
+
+describe('loadConfig status token', () => {
+  const withProxy = { ...prod, LUMAVAULT_TRUSTED_PROXIES: '172.30.0.10' }
+
+  it('is off when unset or blank', () => {
+    expect(loadConfig(withProxy).statusToken).toBeUndefined()
+    expect(
+      loadConfig({ ...withProxy, LUMAVAULT_STATUS_TOKEN: '  ' }).statusToken,
+    ).toBeUndefined()
+  })
+
+  it('needs a long secret outside tests', () => {
+    expect(() =>
+      loadConfig({ ...withProxy, LUMAVAULT_STATUS_TOKEN: 'short' }),
+    ).toThrow(/LUMAVAULT_STATUS_TOKEN: must be at least 32 bytes/)
+    expect(
+      loadConfig({ ...withProxy, LUMAVAULT_STATUS_TOKEN: secret }).statusToken,
+    ).toBe(secret)
+  })
+})

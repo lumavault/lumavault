@@ -5,6 +5,10 @@ export const HEALTH_PATH = '/healthz'
 export const READY_PATH = '/readyz'
 export const RPC_PREFIX = '/api/rpc'
 
+// Token-protected checks the NAS monitor polls: disk space and downloader contact.
+export const STATUS_DISK_PATH = '/status/disk'
+export const STATUS_DOWNLOADER_PATH = '/status/downloader'
+
 // Cinema catalog posters and backdrops, proxied from TMDB so clients never load TMDB links.
 export const CINEMA_CATALOG_IMAGE_PATH = '/api/cinema/catalog-images'
 
