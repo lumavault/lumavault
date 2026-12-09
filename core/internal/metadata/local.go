@@ -13,6 +13,7 @@ import (
 	"time"
 
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
+	"github.com/lumavault/lumavault/core/internal/fsutil"
 	"github.com/lumavault/lumavault/core/internal/validate"
 	"google.golang.org/protobuf/proto"
 )
@@ -32,6 +33,8 @@ var _ MetadataStore = (*LocalMetadataStore)(nil)
 type LocalMetadataStore struct {
 	objectsDir string
 	tmpDir     string
+	// syncDir makes a folder's entries durable; tests swap it to record or fail syncs.
+	syncDir func(dir string) error
 
 	mu     sync.RWMutex
 	engine *Engine
@@ -48,8 +51,8 @@ func NewLocalMetadataStore(rootDir string) (*LocalMetadataStore, error) {
 	objectsDir := filepath.Join(cleanRoot, objectsSubdir)
 	tmpDir := filepath.Join(cleanRoot, tmpSubdir)
 
-	// Create the objects directory if missing (mkdir -p with 0755 / rwxr-xr-x).
-	if err := os.MkdirAll(objectsDir, 0o755); err != nil {
+	// Create the objects directory if missing, syncing each new folder into its parent.
+	if err := fsutil.MkdirAll(objectsDir, 0o755, fsutil.SyncDir); err != nil {
 		return nil, fmt.Errorf("metadata: create objects dir: %w", err)
 	}
 	// Remove any orphaned meta-* staging files left behind by an interrupted write.
@@ -64,6 +67,7 @@ func NewLocalMetadataStore(rootDir string) (*LocalMetadataStore, error) {
 	s := &LocalMetadataStore{
 		objectsDir: objectsDir,
 		tmpDir:     tmpDir,
+		syncDir:    fsutil.SyncDir,
 		engine:     NewEngine(),
 	}
 
@@ -102,6 +106,8 @@ func (s *LocalMetadataStore) CommitObject(ctx context.Context, req *lumavaultv1.
 
 	if err := s.writeObjectFile(obj); err != nil {
 		_ = s.engine.DeleteObject(obj.Id)
+		// The rename may have landed before a failed folder sync; drop the unconfirmed manifest.
+		_ = os.Remove(s.objectFilePath(obj.Id))
 		return nil, false, err
 	}
 
@@ -187,6 +193,9 @@ func (s *LocalMetadataStore) DeleteObject(ctx context.Context, objectID string) 
 	if err := os.Remove(objPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("metadata: remove object file %s: %w", objectID, err)
 	}
+	if err := s.syncDir(s.objectsDir); err != nil {
+		return fmt.Errorf("metadata: sync objects dir: %w", err)
+	}
 
 	return s.engine.DeleteObject(objectID)
 }
@@ -252,7 +261,8 @@ func (s *LocalMetadataStore) writeObjectFile(obj *lumavaultv1.ObjectMetadata) er
 	return s.writeFileAtomic(s.objectFilePath(obj.Id), raw)
 }
 
-// writeFileAtomic stages data in tmpDir, fsyncs it, and atomically renames it over destPath.
+// writeFileAtomic stages data in tmpDir, fsyncs it, atomically renames it over destPath, and
+// syncs the destination folder so the new name survives a power cut.
 func (s *LocalMetadataStore) writeFileAtomic(destPath string, data []byte) (retErr error) {
 	tmpFile, err := os.CreateTemp(s.tmpDir, "meta-*")
 	if err != nil {
@@ -287,6 +297,9 @@ func (s *LocalMetadataStore) writeFileAtomic(destPath string, data []byte) (retE
 
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		return fmt.Errorf("metadata: rename temp file to %s: %w", filepath.Base(destPath), err)
+	}
+	if err := s.syncDir(filepath.Dir(destPath)); err != nil {
+		return fmt.Errorf("metadata: sync objects dir: %w", err)
 	}
 	return nil
 }
