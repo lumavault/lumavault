@@ -1131,6 +1131,12 @@ describe('viewer steps on GetRequestStatuses', () => {
       percent: undefined,
     })
 
+    await setJob({ waitReason: 'low_storage', waitingSince: new Date() })
+    expect(await movie(alice)).toEqual({
+      step: ViewerStep.LOW_STORAGE,
+      percent: undefined,
+    })
+
     await setJob({ status: 'cancelled' })
     expect((await movie(alice)).step).toBe(ViewerStep.UNAVAILABLE)
   })
@@ -1278,6 +1284,22 @@ describe('ListMyRequests', () => {
     for (const word of ['test source', 'play-now', 'torrent', 'preparing']) {
       expect(json).not.toContain(word)
     }
+  })
+
+  it('shows low storage while the finished file waits for space', async () => {
+    await requestNow(alice, movieTarget)
+    await waitForCandidates()
+    await ctx.db.update(cinemaDownloadJobs).set({
+      status: 'downloading',
+      downloaderStep: 'saving',
+      waitReason: 'low_storage',
+      waitingSince: new Date(),
+    })
+    const res = await sourcesClient(alice.headers).listMyRequests({})
+    expect(res.requests[0]).toMatchObject({
+      mode: RequestMode.ASAP,
+      step: ViewerStep.LOW_STORAGE,
+    })
   })
 
   it('refuses callers without Cinema access', async () => {

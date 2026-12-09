@@ -120,6 +120,13 @@
       "when": 1796377771964,
       "tag": "0016_release_history",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796800880777,
+      "tag": "0017_storage_wait",
+      "breakpoints": true
     }
   ]
 }

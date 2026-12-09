@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
@@ -22,6 +24,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
+	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
 
 var (
@@ -30,6 +33,9 @@ var (
 	errPreempted = errors.New("preempted for a Play now job")
 	// errNoProgress fails a Play now candidate that stopped fetching new bytes.
 	errNoProgress = errors.New("no new bytes")
+	// errStorageWaitOver ends a job that waited too long for space. The API has already made it
+	// unavailable, so it is not failed.
+	errStorageWaitOver = errors.New("storage stayed full too long")
 )
 
 // Uploader stores a local file on the Gateway with an upload ticket and returns its object ID.
@@ -363,6 +369,13 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 			log.Info("job stopped", "reason", cause)
 			return
 		}
+		if errors.Is(err, errStorageWaitOver) {
+			if w.cfg.Relay != nil {
+				w.cfg.Relay.Drop(jobID)
+			}
+			log.Info("job gave up waiting for storage")
+			return
+		}
 		log.Warn("candidate failed", "err", err)
 		if w.cfg.Relay != nil {
 			w.cfg.Relay.Drop(jobID)
@@ -514,22 +527,14 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	}
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
-	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
-	prepared, err := w.api.PrepareDownloadUpload(rpcCtx, &cinemav1.PrepareDownloadUploadRequest{
-		JobId: task.GetJobId(), LeaseToken: lease.token(), SizeBytes: uint64(info.Size()),
-	})
-	cancel()
-	if err != nil {
-		return nil, err
-	}
-	objectID, err := w.uploader.Upload(ctx, path, prepared.GetUploadTicket())
+	objectID, err := w.upload(ctx, task.GetJobId(), path, uint64(info.Size()), lease, log)
 	if err != nil {
 		return nil, err
 	}
 
 	// Once the object exists, finishing beats leaving it unclaimed, so shutdown does not cut
 	// this call short. A cancelled job is still refused by the API.
-	rpcCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
+	rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.FinishDownloadJob(rpcCtx, &cinemav1.FinishDownloadJobRequest{
 		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID, Quality: quality,
@@ -538,6 +543,71 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		return nil, err
 	}
 	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
+}
+
+// upload gets an upload ticket and stores the file. When the ticket or the upload is refused for
+// space, it keeps the file and the lease, tells the API, and tries again at the time the API
+// gives, without failing the attempt. It returns errStorageWaitOver once the API gives up.
+func (w *Worker) upload(ctx context.Context, jobID, path string, size uint64, lease *lease, log *slog.Logger) (string, error) {
+	for {
+		objectID, err := w.uploadOnce(ctx, jobID, path, size, lease)
+		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
+			return objectID, err
+		}
+		retryAt, gaveUp, werr := w.waitForStorage(ctx, jobID, lease.token(), err)
+		if werr != nil {
+			return "", fmt.Errorf("%w; could not report the wait for storage: %w", err, werr)
+		}
+		if gaveUp {
+			return "", errStorageWaitOver
+		}
+		log.Info("storage is full; waiting to upload again", "retry_at", retryAt, "err", err)
+		if err := sleepUntil(ctx, retryAt); err != nil {
+			return "", err
+		}
+	}
+}
+
+func (w *Worker) uploadOnce(ctx context.Context, jobID, path string, size uint64, lease *lease) (string, error) {
+	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+	prepared, err := w.api.PrepareDownloadUpload(rpcCtx, &cinemav1.PrepareDownloadUploadRequest{
+		JobId: jobID, LeaseToken: lease.token(), SizeBytes: size,
+	})
+	cancel()
+	if err != nil {
+		return "", err
+	}
+	return w.uploader.Upload(ctx, path, prepared.GetUploadTicket())
+}
+
+// isNoSpace reports a refusal for space: the API's resource_exhausted for the ticket, or the
+// Gateway's for the upload.
+func isNoSpace(err error) bool {
+	return errors.Is(err, upload.ErrNoSpace) || connect.CodeOf(err) == connect.CodeResourceExhausted
+}
+
+func (w *Worker) waitForStorage(ctx context.Context, jobID, token string, cause error) (retryAt time.Time, gaveUp bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+	defer cancel()
+	res, err := w.api.WaitForStorage(ctx, &cinemav1.WaitForStorageRequest{
+		JobId: jobID, LeaseToken: token, Error: cause.Error(),
+	})
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return res.GetRetryAt().AsTime(), res.GetGaveUp(), nil
+}
+
+// sleepUntil waits until t, or returns the cause once ctx ends.
+func sleepUntil(ctx context.Context, t time.Time) error {
+	timer := time.NewTimer(time.Until(t))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
 }
 
 // attachSubtitles adds each subtitle track to the finished job's media file. A track that

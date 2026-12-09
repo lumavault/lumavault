@@ -3,6 +3,7 @@ import {
   type JsonValue,
   type MessageInitShape,
 } from '@bufbuild/protobuf'
+import { timestampDate } from '@bufbuild/protobuf/wkt'
 import {
   Code,
   ConnectError,
@@ -30,6 +31,7 @@ import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
+import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import {
   getPlayableMovieIdsByTmdbIds,
   getRecentlyAddedMovies,
@@ -55,7 +57,11 @@ import {
 import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
-import { REPLACED_COPY_RELEASE_DELAY_MS } from '#/routers/cinema-sources/constants.js'
+import {
+  REPLACED_COPY_RELEASE_DELAY_MS,
+  STORAGE_WAIT_LIMIT_MS,
+  STORAGE_WAIT_RETRY_MS,
+} from '#/routers/cinema-sources/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
@@ -839,6 +845,101 @@ describe('FailDownloadJob', () => {
     })
     expect(res.next).toBeUndefined()
     expect((await jobRow(jobId)).status).toBe('unavailable')
+  })
+})
+
+describe('WaitForStorage', () => {
+  const HOUR = 60 * 60 * 1000
+
+  it('keeps the lease and attempts, and sets when to try again', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const before = Date.now()
+    const res = await sourcesClient(admin.headers).waitForStorage({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'gateway is out of space',
+    })
+    expect(res.gaveUp).toBe(false)
+    const retryAt = timestampDate(res.retryAt!).getTime()
+    expect(retryAt - before).toBeGreaterThanOrEqual(STORAGE_WAIT_RETRY_MS)
+    expect(retryAt - before).toBeLessThan(STORAGE_WAIT_RETRY_MS + 60_000)
+
+    const job = await jobRow(jobId)
+    expect(job).toMatchObject({
+      status: 'downloading',
+      attempts: 0,
+      leaseToken: task.leaseToken,
+      waitReason: 'low_storage',
+    })
+    expect(job.notBefore?.getTime()).toBe(retryAt)
+    const waitingSince = job.waitingSince!
+
+    // A second refusal keeps the clock that started with the first.
+    await sourcesClient(admin.headers).waitForStorage({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'cinema library is full',
+    })
+    expect((await jobRow(jobId)).waitingSince).toEqual(waitingSince)
+    const waits = (await jobEvents(jobId)).filter(
+      (e) => e.kind === 'storage_wait',
+    )
+    expect(waits.map((e) => (e.details as { error: string }).error)).toEqual([
+      'gateway is out of space',
+      'cinema library is full',
+    ])
+  })
+
+  it('ends the job unavailable once it has waited 24 hours', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({
+        waitReason: 'low_storage',
+        waitingSince: new Date(Date.now() - STORAGE_WAIT_LIMIT_MS - HOUR),
+      })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+
+    const client = sourcesClient(admin.headers)
+    const res = await client.waitForStorage({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'gateway is out of space',
+    })
+    expect(res.gaveUp).toBe(true)
+    expect(res.retryAt).toBeUndefined()
+    const job = await jobRow(jobId)
+    expect(job).toMatchObject({ status: 'unavailable', attempts: 0 })
+    expect(job.error).toContain('gateway is out of space')
+    expect((await eventKinds(jobId)).at(-1)).toBe('unavailable')
+    expect(
+      await codeOf(
+        client.waitForStorage({
+          jobId,
+          leaseToken: task.leaseToken,
+          error: '',
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+  })
+
+  it('ends the wait when the lease expires and the job is queued again', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    await sourcesClient(admin.headers).waitForStorage({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'gateway is out of space',
+    })
+    await requeueExpiredDownloadJobs(ctx.db, new Date(Date.now() + HOUR))
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'queued',
+      waitReason: null,
+      waitingSince: null,
+      notBefore: null,
+    })
   })
 })
 

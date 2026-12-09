@@ -203,6 +203,13 @@ function describe(
       return { title: 'Stall ended' }
     case 'finished':
       return { title: `Finished with ${offer}, added to the library` }
+    case 'storageWait':
+      return {
+        title: 'Waiting for space to save the file',
+        body: d.value.error ? (
+          <p className="text-muted-foreground">{d.value.error}</p>
+        ) : undefined,
+      }
     case 'unavailable':
       return { title: `Unavailable: ${d.value.error || 'no reason given'}` }
     case 'cancelled':
