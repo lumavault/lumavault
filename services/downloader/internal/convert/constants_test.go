@@ -38,7 +38,7 @@ func tsSet(t *testing.T, src, name string) []string {
 
 func tsValue(t *testing.T, src, name string) string {
 	t.Helper()
-	m := regexp.MustCompile(`export const ` + name + ` = '?([^'\n]*)'?`).FindStringSubmatch(src)
+	m := regexp.MustCompile(`export const ` + name + ` =\s*'?([^'\n]*)'?`).FindStringSubmatch(src)
 	if m == nil {
 		t.Fatalf("%s not found in %s", name, ingestConstantsPath)
 	}
@@ -60,11 +60,14 @@ func TestConversionConstantsMatchIngest(t *testing.T) {
 		}
 	}
 	values := map[string]string{
-		"H264_PRESET":          constants.H264Preset,
-		"H264_CRF":             constants.H264CRF,
-		"AAC_STEREO_BITRATE":   constants.AACStereoBitrate,
-		"AAC_SURROUND_BITRATE": constants.AACSurroundBitrate,
-		"AAC_MAX_CHANNELS":     strconv.Itoa(constants.AACMaxChannels),
+		"H264_PRESET":                   constants.H264Preset,
+		"H264_CRF":                      constants.H264CRF,
+		"AAC_STEREO_BITRATE":            constants.AACStereoBitrate,
+		"AAC_SURROUND_BITRATE":          constants.AACSurroundBitrate,
+		"AAC_MAX_CHANNELS":              strconv.Itoa(constants.AACMaxChannels),
+		"FRAGMENTED_MP4_MOVFLAGS":       constants.FragmentedMP4Movflags,
+		"AUDIO_FRAGMENTED_MP4_MOVFLAGS": constants.AudioFragmentedMP4Movflags,
+		"AUDIO_FRAG_DURATION_US":        constants.AudioFragDurationUS,
 	}
 	for name, want := range values {
 		if got := tsValue(t, src, name); got != want {

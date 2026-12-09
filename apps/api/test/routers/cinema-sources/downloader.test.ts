@@ -565,6 +565,180 @@ describe('a fake downloader working a job', () => {
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
+  // Distinct MP4 starts, so each HLS copy is its own object.
+  function mp4Copy(n: number): Uint8Array {
+    const bytes = mp4Bytes()
+    bytes[bytes.length - 1] = n
+    return bytes
+  }
+
+  it('stores a multi-audio file with its HLS copies, so the player can switch languages', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const hlsVideoObjectId = await store(task, mp4Copy(1))
+    const hindi = await store(task, mp4Copy(2))
+    const tamil = await store(task, mp4Copy(3))
+
+    const { mediaFileId } = await sourcesClient(
+      admin.headers,
+    ).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+      hlsVideoObjectId,
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'hi',
+          label: 'Hindi',
+          codec: 'aac',
+          channels: 6,
+          isDefault: true,
+          objectId: hindi,
+        },
+        {
+          streamIndex: 2,
+          language: 'ta',
+          codec: 'aac',
+          channels: 2,
+          objectId: tamil,
+        },
+      ],
+    })
+
+    const [file] = await ctx.db
+      .select()
+      .from(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, mediaFileId))
+    expect(file?.hlsVideoObjectId).toBe(hlsVideoObjectId)
+    const claims = await ctx.db.select().from(iamObjectClaims)
+    for (const id of [objectId, hlsVideoObjectId, hindi, tamil]) {
+      expect(claims.find((row) => row.objectId === id)).toMatchObject({
+        app: 'cinema',
+        uploadedBy: null,
+      })
+    }
+
+    const playback = await cinemaClient(admin.headers).getPlayback({
+      target: { target: { case: 'movieId', value: file!.movieId! } },
+      capabilities: { containers: ['mp4', 'hls'] },
+    })
+    expect(playback.sources.map((source) => source.mimeType)).toEqual([
+      'application/vnd.apple.mpegurl',
+      'video/mp4',
+    ])
+    expect(
+      playback.audioTracks.map((track) => ({
+        language: track.language,
+        label: track.label,
+        channels: track.channels,
+        isDefault: track.isDefault,
+      })),
+    ).toEqual([
+      { language: 'hi', label: 'Hindi', channels: 6, isDefault: true },
+      { language: 'ta', label: '', channels: 2, isDefault: false },
+    ])
+  })
+
+  it('stores a single-track file with its track and no HLS copies', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const { mediaFileId } = await sourcesClient(
+      admin.headers,
+    ).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+      audioTracks: [
+        { streamIndex: 1, language: 'en', codec: 'aac', channels: 2 },
+      ],
+    })
+
+    const [file] = await ctx.db
+      .select()
+      .from(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, mediaFileId))
+    expect(file?.hlsVideoObjectId).toBeNull()
+    const playback = await cinemaClient(admin.headers).getPlayback({
+      target: { target: { case: 'movieId', value: file!.movieId! } },
+      capabilities: { containers: ['mp4', 'hls'] },
+    })
+    expect(playback.sources.map((source) => source.mimeType)).toEqual([
+      'video/mp4',
+    ])
+    expect(playback.audioTracks.map((track) => track.language)).toEqual(['en'])
+  })
+
+  it('refuses HLS audio copies without the video copy and removes every upload', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const hindi = await store(task, mp4Copy(2))
+    expect(
+      await codeOf(
+        sourcesClient(admin.headers).finishDownloadJob({
+          jobId,
+          leaseToken: task.leaseToken,
+          objectId,
+          quality: storedQuality(),
+          audioTracks: [
+            { streamIndex: 1, channels: 2, objectId: hindi },
+            { streamIndex: 2, channels: 2 },
+          ],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect(await ctx.gateway.stat(hindi)).toBeNull()
+    expect((await jobRow(jobId)).status).toBe('downloading')
+  })
+
+  it('removes the HLS copies with the file when the title already has one', async () => {
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
+      .returning()
+    const existingObject = `obj-existing-${Date.now()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId: existingObject, app: 'cinema', bytes: 10n })
+    await ctx.db.insert(cinemaMediaFiles).values({
+      objectId: existingObject,
+      filename: 'old.mp4',
+      container: 'mp4',
+      movieId: movie!.id,
+    })
+
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const hlsVideoObjectId = await store(task, mp4Copy(1))
+    const copies = [
+      await store(task, mp4Copy(2)),
+      await store(task, mp4Copy(3)),
+    ]
+    await sourcesClient(admin.headers).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+      hlsVideoObjectId,
+      audioTracks: copies.map((copy, i) => ({
+        streamIndex: i + 1,
+        channels: 2,
+        objectId: copy,
+      })),
+    })
+
+    for (const id of [objectId, hlsVideoObjectId, ...copies]) {
+      expect(await ctx.gateway.stat(id)).toBeNull()
+    }
+  })
+
   it('hands out the highest-priority job that has candidates', async () => {
     await queueJob({ tmdbMovieId: OTHER_MOVIE_TMDB_ID, priority: 'low' })
     await queueJob({ episode: [1, 1], priority: 'high', candidates: null })

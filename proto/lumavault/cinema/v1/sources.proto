@@ -143,12 +143,14 @@ service CinemaSourcesService {
   // whether the relay serves it as a file or as HLS.
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
-  // Returns a Gateway upload ticket for the job's finished file. The stored file records no
-  // uploader.
+  // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
+  // its HLS copies. Call it once per object. Stored objects record no uploader.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
-  // Adds the uploaded file to the library with its probed quality, linked to the requested
-  // movie or episode, and marks the job ready. An upgrade job's file replaces the stored copy.
+  // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
+  // the requested movie or episode, and marks the job ready. A file with two or more audio
+  // tracks also carries its HLS video copy and one HLS audio copy per track. An upgrade job's
+  // file replaces the stored copy.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
@@ -1034,6 +1036,25 @@ message FinishDownloadJobRequest {
   // Object ID returned by StorageService.CommitObject.
   string object_id = 3;
   StoredQuality quality = 4;
+  // Every audio track of the file, in stream order.
+  repeated DownloadedAudioTrack audio_tracks = 5;
+  // Object ID of the video-only fragmented MP4 used for HLS playback. Set exactly when the
+  // audio tracks carry HLS audio copies.
+  string hls_video_object_id = 6;
+}
+
+// One audio stream of a downloaded file.
+message DownloadedAudioTrack {
+  uint32 stream_index = 1;
+  // BCP-47 or ISO 639-2 language code, empty when unknown.
+  string language = 2;
+  string label = 3;
+  string codec = 4;
+  uint32 channels = 5;
+  bool is_default = 6;
+  // Object ID of the track's audio-only fragmented MP4 used for HLS playback, empty when the
+  // file has one audio track.
+  string object_id = 7;
 }
 
 message FinishDownloadJobResponse {
