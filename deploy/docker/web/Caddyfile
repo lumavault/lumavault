@@ -1,0 +1,85 @@
+# The web image's routes. Each subdomain of LUMAVAULT_DOMAIN goes to its app or container. A
+# Cloudflare Tunnel delivers every visitor over plain HTTP and Cloudflare handles HTTPS, so
+# Caddy listens on plain HTTP at 8090 on all interfaces of the container.
+# Settings, read from the environment at start:
+#   LUMAVAULT_DOMAIN             required, for example example.com
+#   LUMAVAULT_API_UPSTREAM       the API container, default api:4000
+#   LUMAVAULT_GATEWAY_UPSTREAM   the Storage Gateway container, default gateway:8080
+#   LUMAVAULT_RELAY_UPSTREAM     the downloader's Play now relay through the VPN, default vpn:8081
+# The URLs written into config.js are read per request; see config.js beside this file.
+# Caddy sets no request body limit and no read or write timeout by default, so 64 MiB chunk
+# uploads and long video streams pass through.
+{
+	admin off
+	persist_config off
+	http_port 8090
+	# No certificates live here, so skip the storage checks that need a writable data folder.
+	storage_check off
+	storage_clean_interval off
+}
+
+# Answers /config.js from the template, never cached, so Cloudflare and browsers always see
+# this container's current URLs.
+(runtime_config) {
+	root * /etc/caddy/runtime
+	header Cache-Control "no-store"
+	templates {
+		mime text/javascript
+	}
+	file_server
+}
+
+(spa) {
+	encode zstd gzip
+	handle /config.js {
+		import runtime_config
+	}
+	handle {
+		root * {args[0]}
+		# Vite fingerprints everything under assets/, so it can be cached forever.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+(upstream) {
+	reverse_proxy {args[0]} {
+		# Cloudflare names the real visitor; without this every request looks like the tunnel.
+		header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		# Flushing at once keeps Connect streams and video range responses live.
+		flush_interval -1
+	}
+}
+
+http://portal.{$LUMAVAULT_DOMAIN} {
+	import spa /srv/portal
+}
+
+http://cinema.{$LUMAVAULT_DOMAIN} {
+	import spa /srv/cinema
+}
+
+http://api.{$LUMAVAULT_DOMAIN} {
+	import upstream {$LUMAVAULT_API_UPSTREAM:api:4000}
+}
+
+http://storage.{$LUMAVAULT_DOMAIN} {
+	import upstream {$LUMAVAULT_GATEWAY_UPSTREAM:gateway:8080}
+}
+
+# The relay checks a token on every request itself.
+http://relay.{$LUMAVAULT_DOMAIN} {
+	import upstream {$LUMAVAULT_RELAY_UPSTREAM:vpn:8081}
+}
+
+# Any other host, including the healthcheck on 127.0.0.1. The healthcheck renders config.js,
+# so it fails while LUMAVAULT_DOMAIN is unset. It lives here so it never shadows an API path.
+:8090 {
+	handle /healthz {
+		rewrite * /config.js
+		import runtime_config
+	}
+	respond 404
+}
