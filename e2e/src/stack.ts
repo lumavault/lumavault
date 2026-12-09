@@ -241,6 +241,8 @@ export function createLumaVaultStack(
             '-data-dir',
             gatewayDir,
             '-gc-interval=0',
+            // No free-space reserve, so flows pass on any disk.
+            '-free-space-reserve=0',
           ],
           {
             cwd: repoRoot,

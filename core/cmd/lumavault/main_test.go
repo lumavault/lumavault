@@ -195,7 +195,7 @@ func TestRunGarbageCollectsUnreferencedChunks(t *testing.T) {
 		}
 	}
 
-	startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "20ms", "-gc-grace-period", "24h")
+	startServer(t, "-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", dataDir, "-gc-interval", "20ms", "-gc-grace-period", "24h", "-free-space-reserve", "0")
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -216,6 +216,7 @@ func TestRunEnvFallback(t *testing.T) {
 	t.Setenv(envAddr, "127.0.0.1:0")
 	t.Setenv(envDataDir, t.TempDir())
 	t.Setenv(envGCInterval, "0")
+	t.Setenv(envFreeSpaceReserve, "0")
 	base := startServer(t, "-insecure-no-auth")
 	res, err := http.Get(base + "/healthz")
 	if err != nil || res.StatusCode != http.StatusOK {
@@ -225,9 +226,10 @@ func TestRunEnvFallback(t *testing.T) {
 }
 
 func TestRunConfigErrors(t *testing.T) {
-	// Valid secrets, so each case fails on its own setting and not on missing auth.
+	// Valid secrets and reserve, so each case fails on its own setting and not on a missing one.
 	t.Setenv(envTicketSecret, strings.Repeat("s", 32))
 	t.Setenv(envServiceKey, "key")
+	t.Setenv(envFreeSpaceReserve, "0")
 	dataDir := t.TempDir()
 	cases := map[string][]string{
 		"unknown flag":          {"-bogus"},
@@ -299,9 +301,15 @@ func TestOnDemandGC(t *testing.T) {
 func TestFreeSpaceReserve(t *testing.T) {
 	t.Setenv(envTicketSecret, strings.Repeat("s", 32))
 	t.Setenv(envServiceKey, "key")
-	cfg, err := parseConfig([]string{"-data-dir", t.TempDir()})
-	if err != nil || cfg.freeSpaceReserve != 500e9 {
-		t.Fatalf("default reserve = %d, %v; want 500e9", cfg.freeSpaceReserve, err)
+	// Empty counts as unset.
+	t.Setenv(envFreeSpaceReserve, "")
+	err := run(context.Background(), []string{"-data-dir", t.TempDir()}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), envFreeSpaceReserve) || !strings.Contains(err.Error(), "-"+flagFreeSpaceReserve) {
+		t.Fatalf("run without a reserve: %v; want an error naming %s and -%s", err, envFreeSpaceReserve, flagFreeSpaceReserve)
+	}
+	cfg, err := parseConfig([]string{"-data-dir", t.TempDir(), "-free-space-reserve", "0"})
+	if err != nil || cfg.freeSpaceReserve != 0 {
+		t.Fatalf("zero reserve = %d, %v; want 0", cfg.freeSpaceReserve, err)
 	}
 	t.Setenv(envFreeSpaceReserve, "2TB")
 	cfg, err = parseConfig([]string{"-data-dir", t.TempDir()})
@@ -334,6 +342,51 @@ func TestRunReportsDiskUsage(t *testing.T) {
 			t.Fatalf("GetDiskUsage: %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// startupLog runs the server until it logs its listen address and returns every line up to it.
+func startupLog(t *testing.T, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := run(ctx, args, pw)
+		pw.Close()
+		done <- err
+	}()
+	var lines strings.Builder
+	sc := bufio.NewScanner(pr)
+	for sc.Scan() {
+		lines.WriteString(sc.Text() + "\n")
+		if listeningLine.MatchString(sc.Text()) {
+			break
+		}
+	}
+	cancel()
+	go io.Copy(io.Discard, pr)
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v\n%s", err, lines.String())
+	}
+	return lines.String()
+}
+
+func TestStartupLogsReserve(t *testing.T) {
+	base := []string{"-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", t.TempDir(), "-gc-interval", "0"}
+
+	out := startupLog(t, append(base, "-free-space-reserve", "1GB")...)
+	if !strings.Contains(out, "free_space_reserve_bytes=1000000000") {
+		t.Fatalf("startup log does not show the reserve in bytes:\n%s", out)
+	}
+	if strings.Contains(out, "below the free-space reserve") {
+		t.Fatalf("startup warned with a 1GB reserve:\n%s", out)
+	}
+
+	// No test disk has an exabyte free, so this reserve is always above free space.
+	out = startupLog(t, append(base, "-free-space-reserve", "1000000TB")...)
+	if !strings.Contains(out, "below the free-space reserve") || !strings.Contains(out, "free_bytes=") {
+		t.Fatalf("startup did not warn that free space is below the reserve:\n%s", out)
 	}
 }
 

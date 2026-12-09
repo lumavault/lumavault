@@ -103,6 +103,8 @@ jobs:
       LUMAVAULT_GATEWAY_URL: http://localhost:8080
       LUMAVAULT_TICKET_SECRET: ci-only-ticket-secret-0123456789abcdef
       LUMAVAULT_SERVICE_KEY: ci-only-service-key-0123456789abcdef
+      # No free-space reserve, so the Gateway accepts uploads on any runner disk.
+      LUMAVAULT_FREE_SPACE_RESERVE: '0'
       BETTER_AUTH_SECRET: ci-only-better-auth-secret-0123456789abcdef
       LUMAVAULT_RELAY_SECRET: ci-only-relay-secret-0123456789abcdef
       LUMAVAULT_RELAY_URL: http://localhost:8081
