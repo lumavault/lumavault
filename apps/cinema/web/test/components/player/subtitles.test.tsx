@@ -812,10 +812,18 @@ describe('Player subtitles on touch screens', () => {
       configurable: true,
       value: fakeTextTracks,
     })
+    const addTrackListener = vi.spyOn(fakeTextTracks, 'addEventListener')
 
     releaseFetches()
 
     await waitFor(() => expect(video.querySelectorAll('track')).toHaveLength(2))
+    // The player listens for track switches in an effect that can run after the tracks render.
+    await waitFor(() =>
+      expect(addTrackListener).toHaveBeenCalledWith(
+        'change',
+        expect.any(Function),
+      ),
+    )
     const tracks = Array.from(video.querySelectorAll('track'))
     expect(video).not.toHaveAttribute('crossorigin')
     expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
