@@ -122,6 +122,10 @@ describe('raiseDownloadJobPriority', () => {
 describe('raiseDownloadJobToRelayMode', () => {
   it('clears a queued job so its candidates are chosen again for Play now', async () => {
     const job = await queue('low')
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ leaseExpiries: 2 })
+      .where(eq(cinemaDownloadJobs.id, job.id))
     const raised = await raiseDownloadJobToRelayMode(
       database.db,
       job.id,
@@ -131,6 +135,7 @@ describe('raiseDownloadJobToRelayMode', () => {
       mode: 'asap',
       candidates: null,
       attempts: 0,
+      leaseExpiries: 0,
       raceWinner: null,
     })
     expect(

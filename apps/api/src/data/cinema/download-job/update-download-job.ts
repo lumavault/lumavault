@@ -69,6 +69,7 @@ export async function raiseDownloadJobToRelayMode(
       mode,
       candidates: null,
       attempts: 0,
+      leaseExpiries: 0,
       error: null,
       raceWinner: null,
       waitReason: null,
@@ -269,6 +270,24 @@ export async function updateLeasedDownloadJob(
 }
 
 /**
+ * Applies changes to a job by ID. Lock the row first, as FailDownloadJob and the lease sweep do,
+ * so no claim or lease holder changes it in between. Returns null when the job is missing.
+ */
+export async function updateDownloadJob(
+  db: DbOrTx,
+  jobId: string,
+  changes: LeasedDownloadJobChanges,
+): Promise<DownloadJobRow | null> {
+  const t = cinemaDownloadJobs
+  const [row] = await db
+    .update(t)
+    .set(changes)
+    .where(eq(t.id, jobId))
+    .returning()
+  return row ?? null
+}
+
+/**
  * Sets a queued job's priority from the requests left on it, and turns a Play now or Wait for
  * quality job back into When ready when no such request is left. Its candidates are cleared
  * then, so they are chosen again under the When ready rules. A job no longer queued is left alone.
@@ -288,6 +307,7 @@ export async function lowerQueuedDownloadJob(
             mode: 'when_ready',
             candidates: null,
             attempts: 0,
+            leaseExpiries: 0,
             error: null,
             raceWinner: null,
           }
@@ -361,6 +381,7 @@ export async function clearQueuedSiblingCandidates(
     .set({
       candidates: null,
       attempts: 0,
+      leaseExpiries: 0,
       error: null,
       raceWinner: null,
     })

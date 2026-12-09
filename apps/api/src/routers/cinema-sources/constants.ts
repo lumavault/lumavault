@@ -11,6 +11,13 @@ export const STORAGE_WAIT_LIMIT_MS = 24 * 60 * 60 * 1000
 // Candidates a job tries before it is marked unavailable.
 export const MAX_DOWNLOAD_ATTEMPTS = 3
 
+// Lease expiries on one candidate before the sweep fails it, so a candidate that keeps crashing
+// the downloader moves the job on. A couple below this ride out ordinary restarts.
+export const MAX_LEASE_EXPIRIES = 3
+
+// The attempt_failed error for a candidate failed for too many lease expiries.
+export const LEASE_EXPIRED_ERROR = `Downloader stopped responding ${MAX_LEASE_EXPIRIES} times`
+
 // Longest downloader error message kept on a job.
 export const MAX_DOWNLOAD_ERROR_LENGTH = 1000
 

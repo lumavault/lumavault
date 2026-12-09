@@ -17,12 +17,17 @@ import {
   type CandidateRanking,
 } from '#/lib/addons/index.js'
 import {
+  LEASE_EXPIRED_ERROR,
+  MAX_LEASE_EXPIRIES,
+} from '#/routers/cinema-sources/constants.js'
+import {
   rankingToWire,
   requestModeToWire,
 } from '#/routers/cinema-sources/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
   candidateContextFor,
+  failDownloadAttempt,
   fetchSourceStreams,
   loadQualitySettings,
   rankingRulesFor,
@@ -37,7 +42,7 @@ import {
 } from './constants.js'
 
 export interface CandidateSweepSummary {
-  /** Downloading jobs whose lease expired, put back in the queue. */
+  /** Downloading jobs whose lease expired, put back in the queue or failed after too many. */
   requeued: number
   /** Queued jobs that got a ranked candidate list. */
   ranked: number
@@ -80,6 +85,16 @@ export async function chooseCandidatesForQueuedJobs(
       tx,
       requeued.map((job) => ({ jobId: job.id, kind: 'requeued', details: {} })),
     )
+    // A candidate whose lease keeps expiring likely crashes the downloader, so fail it rather
+    // than hand it out forever.
+    for (const job of requeued) {
+      if (job.leaseExpiries >= MAX_LEASE_EXPIRIES) {
+        await failDownloadAttempt(tx, job, {
+          details: { error: LEASE_EXPIRED_ERROR },
+          recordRelease: true,
+        })
+      }
+    }
     return requeued.length
   })
 

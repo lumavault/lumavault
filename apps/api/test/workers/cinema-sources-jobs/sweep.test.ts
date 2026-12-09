@@ -17,7 +17,10 @@ import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
 import { cinemaQualitySettings } from '#/db/schemas/cinema/quality.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import {
+  cinemaDownloadJobs,
+  type StoredCandidate,
+} from '#/db/schemas/cinema/requests.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
 import {
   AddonError,
@@ -29,6 +32,7 @@ import {
   type TmdbMovieDetails,
   type TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
+import { LEASE_EXPIRED_ERROR } from '#/routers/cinema-sources/constants.js'
 import {
   loadModules,
   workerDefinitions,
@@ -591,6 +595,112 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const reclaimed = await claimNext(now)
     expect(reclaimed!.id).toBe(job.id)
     expect(reclaimed!.leaseToken).not.toBe(expired!.leaseToken)
+  })
+
+  describe('a candidate whose lease keeps expiring', () => {
+    const now = new Date('2030-01-01T00:00:00Z')
+    const hashA = 'a'.repeat(40)
+    const hashB = 'b'.repeat(40)
+
+    function stored(infoHash: string): StoredCandidate {
+      return {
+        sourceId: '00000000-0000-4000-8000-0000000000aa',
+        sourceName: 'Alpha',
+        streamTitle: infoHash.slice(0, 4),
+        transport: 'bittorrent',
+        infoHash,
+        fileIndex: 0,
+      }
+    }
+
+    // A downloading job on its first candidate whose lease ran out, after the given expiries.
+    async function expiredJob(
+      leaseExpiries: number,
+      candidates: StoredCandidate[],
+    ): Promise<DownloadJobRow> {
+      const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+      await database.db
+        .update(cinemaDownloadJobs)
+        .set({
+          status: 'downloading',
+          candidates,
+          leaseExpiries,
+          leaseToken: '00000000-0000-4000-8000-000000000001',
+          leaseExpiresAt: new Date(now.getTime() - 1_000),
+        })
+        .where(eq(cinemaDownloadJobs.id, job.id))
+      return job
+    }
+
+    async function failuresOf(infoHash: string): Promise<number> {
+      const [row] = await database.db
+        .select()
+        .from(cinemaReleaseHistory)
+        .where(eq(cinemaReleaseHistory.infoHash, infoHash))
+      return row?.failureCount ?? 0
+    }
+
+    it('counts each expiry and keeps the candidate below the limit', async () => {
+      const job = await expiredJob(1, [stored(hashA), stored(hashB)])
+
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => now })
+
+      expect(await readJob(job.id)).toMatchObject({
+        status: 'queued',
+        attempts: 0,
+        leaseExpiries: 2,
+      })
+      expect(await failuresOf(hashA)).toBe(0)
+    })
+
+    it('fails the candidate on the third expiry and moves to the next one', async () => {
+      const job = await expiredJob(2, [stored(hashA), stored(hashB)])
+
+      const summary = await chooseCandidatesForQueuedJobs(ctx, {
+        now: () => now,
+      })
+
+      expect(summary.requeued).toBe(1)
+      expect(await readJob(job.id)).toMatchObject({
+        status: 'queued',
+        attempts: 1,
+        leaseExpiries: 0,
+        error: LEASE_EXPIRED_ERROR,
+        leaseToken: null,
+      })
+      expect(await failuresOf(hashA)).toBe(1)
+      expect(await failuresOf(hashB)).toBe(0)
+      const events = (await eventsOf(job.id)).filter((e) =>
+        ['requeued', 'attempt_failed', 'attempt_started'].includes(e.kind),
+      )
+      expect(events).toMatchObject([
+        { kind: 'requeued' },
+        {
+          kind: 'attempt_failed',
+          details: { error: LEASE_EXPIRED_ERROR },
+        },
+        { kind: 'attempt_started', details: { candidateIndex: 1 } },
+      ])
+      const reclaimed = await claimNext(now)
+      expect(reclaimed!.id).toBe(job.id)
+    })
+
+    it('ends the job Unavailable when the failed candidate was its last', async () => {
+      const job = await expiredJob(2, [stored(hashA)])
+
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => now })
+
+      expect(await readJob(job.id)).toMatchObject({
+        status: 'unavailable',
+        attempts: 1,
+        error: LEASE_EXPIRED_ERROR,
+      })
+      expect(await failuresOf(hashA)).toBe(1)
+      expect((await eventsOf(job.id)).at(-1)).toMatchObject({
+        kind: 'unavailable',
+        details: { error: LEASE_EXPIRED_ERROR },
+      })
+    })
   })
 
   it('stores packScope, releaseType, releaseGroup, and bingeGroup on ranked candidates', async () => {
