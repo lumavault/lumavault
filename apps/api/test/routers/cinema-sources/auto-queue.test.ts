@@ -51,6 +51,7 @@ import {
 import type { Hono } from 'hono'
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -58,6 +59,10 @@ import {
   it,
   vi,
 } from 'vitest'
+
+// Playback queues the next episode in the background without waiting. Spy on it so each test
+// can wait for those runs, or one can still be writing when the next test clears the tables.
+vi.mock('#/routers/cinema-sources/auto-queue.js', { spy: true })
 
 const SERIES_TMDB_ID = 1396
 const AIRED = '2008-01-20'
@@ -255,6 +260,12 @@ beforeAll(async () => {
 
   alice = await makeCinemaViewer('alice@example.com')
   bob = await makeCinemaViewer('bob@example.com')
+})
+
+afterEach(async () => {
+  const runs = vi.mocked(queueNextEpisode).mock.results.map((r) => r.value)
+  vi.mocked(queueNextEpisode).mockClear()
+  await Promise.allSettled(runs)
 })
 
 afterAll(async () => {
