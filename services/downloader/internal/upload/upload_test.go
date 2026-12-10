@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -238,5 +242,67 @@ func TestUploadOtherFailureIsNotErrNoSpace(t *testing.T) {
 
 	if _, err := upload(t, g, patternFile(t, 1000), "wrong"); err == nil || errors.Is(err, ErrNoSpace) {
 		t.Fatalf("err = %v, want a failure that is not ErrNoSpace", err)
+	}
+}
+
+// stallingGateway serves g, except that the first stalls PUTs read part of the body and then
+// hang until the client gives up.
+func stallingGateway(t *testing.T, g *fakegateway.Gateway, stalls int32) (*Uploader, *atomic.Int32) {
+	t.Helper()
+	var puts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && puts.Add(1) <= stalls {
+			_, _ = r.Body.Read(make([]byte, 1024))
+			<-r.Context().Done()
+			return
+		}
+		g.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	client := server.Client()
+	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(client, server.URL)))
+	u := New(storage, client, server.URL)
+	u.stall = 200 * time.Millisecond
+	u.retryDelays = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Millisecond}
+	return u, &puts
+}
+
+func TestUploadRetriesAStalledChunk(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+	u, puts := stallingGateway(t, g, 2)
+
+	path := patternFile(t, 1000)
+	plan, err := PlanFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := u.Upload(context.Background(), path, plan, testTicket)
+	if err != nil {
+		t.Fatalf("upload after two stalls: %v", err)
+	}
+	if _, _, ok := g.Object(id); !ok {
+		t.Fatalf("object %s not stored", id)
+	}
+	if got := puts.Load(); got != 3 {
+		t.Errorf("sent the chunk %d times, want 3", got)
+	}
+}
+
+func TestUploadGivesUpOnAChunkThatKeepsStalling(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+	u, puts := stallingGateway(t, g, 100)
+
+	path := patternFile(t, 1000)
+	plan, err := PlanFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Upload(context.Background(), path, plan, testTicket); !errors.Is(err, ErrStalled) {
+		t.Fatalf("err = %v, want ErrStalled", err)
+	}
+	if got := puts.Load(); got != 4 {
+		t.Errorf("sent the chunk %d times, want 4 (one try and three retries)", got)
 	}
 }

@@ -164,7 +164,8 @@ service CinemaSourcesService {
   rpc WaitForStorage(WaitForStorageRequest) returns (WaitForStorageResponse);
 
   // Puts a leased job back in the queue without counting a failed attempt, used when the
-  // downloader preempts a When ready job to make room for a Play now job.
+  // downloader preempts a When ready job to make room for a Play now job, and for each
+  // unfinished job when the downloader shuts down.
   rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
 }
 

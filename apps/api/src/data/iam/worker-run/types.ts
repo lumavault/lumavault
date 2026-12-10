@@ -12,3 +12,19 @@ export interface WorkerRunHealth {
   /** Failed runs since the last successful one. */
   consecutiveFailures: number
 }
+
+/** Which worker runs a page holds. Unset fields match every run. */
+export interface WorkerRunFilter {
+  workerId?: string
+  status?: WorkerRunRow['status']
+  /** Runs started at or after this time. */
+  since?: Date
+  /** Runs started before this time. */
+  until?: Date
+}
+
+/** A worker run with the email of the Super-Admin who started it, if any. */
+export interface WorkerRunListItem {
+  run: WorkerRunRow
+  actor: { email: string } | null
+}

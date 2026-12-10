@@ -14,7 +14,10 @@ import { signUploadTicket } from '#/auth/tickets.js'
 import { createAudioTracks } from '#/data/cinema/audio/create-audio-tracks.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
-import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
+import {
+  getDownloadJobEvents,
+  getFinishedMediaFileId,
+} from '#/data/cinema/download-job-event/get-download-job-event.js'
 import type {
   DownloadJobEventItem,
   NewDownloadJobEvent,
@@ -53,6 +56,7 @@ import {
   recordReleaseFailure,
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
+import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { requireSuperAdmin } from '#/guards.js'
@@ -77,6 +81,11 @@ import {
   upsertCatalogTarget,
 } from '#/services/cinema-library/index.js'
 import {
+  failDownloadAttempt,
+  isTorrentCandidate,
+  releaseHistoryTarget,
+} from '#/services/cinema-sources/index.js'
+import {
   APP_NAMESPACE,
   checkDownloadUploadFits,
   claimServerObject,
@@ -85,16 +94,12 @@ import {
   getLateCommitError,
   readCachedDisk,
 } from '#/services/quotas/index.js'
-import {
-  failDownloadAttempt,
-  isTorrentCandidate,
-  releaseHistoryTarget,
-} from '#/services/cinema-sources/index.js'
 import { downloaderContact } from '#/services/status/index.js'
 import { z } from 'zod'
 
 import {
   DOWNLOAD_LEASE_MS,
+  FINISH_RETRY_CODES,
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
   RACE_CANDIDATE_COUNT,
@@ -103,6 +108,7 @@ import {
   STORAGE_WAIT_RETRY_MS,
 } from './constants.js'
 import {
+  serviceUnavailableError,
   downloadedAudioFromWire,
   downloadStepFromWire,
   downloadStepToWire,
@@ -756,17 +762,22 @@ export const module: ApiModule = {
           .map((id) => id.trim())
           .filter((id) => objectIdSchema.safeParse(id).success)
 
-        // A retry after a lost reply gets the same answer.
-        const done = await getDownloadJobById(ctx.db, lease.jobId)
-        if (
-          done?.status === 'ready' &&
-          done.leaseToken === lease.leaseToken &&
-          done.mediaFileId
-        ) {
-          return { mediaFileId: done.mediaFileId }
-        }
-
         try {
+          // A retry after a lost reply gets the same answer. A duplicate keeps no file link on
+          // the job, so its answer comes from the finished event.
+          const done = await getDownloadJobById(ctx.db, lease.jobId)
+          if (
+            done?.status === 'ready' &&
+            done.leaseToken === lease.leaseToken
+          ) {
+            const mediaFileId =
+              done.mediaFileId ??
+              (await getFinishedMediaFileId(ctx.db, done.id))
+            if (mediaFileId) {
+              return { mediaFileId }
+            }
+          }
+
           const quality = storedQualityFromWire(req.quality)
           const audio = downloadedAudioFromWire(req)
           const outcome = await finishJob(ctx, lease, objectId, quality, audio)
@@ -774,10 +785,13 @@ export const module: ApiModule = {
             await deleteUnclaimedObjects(ctx, uploaded)
           }
           return { mediaFileId: outcome.mediaFileId }
-        } catch (err) {
-          // The downloader drops a job it could not finish, so remove its uploads rather than
-          // leave objects no one will claim.
-          await deleteUnclaimedObjects(ctx, uploaded).catch(() => {})
+        } catch (raw) {
+          const err = isPostgresNotReady(raw) ? serviceUnavailableError() : raw
+          // The downloader retries passing errors with the same uploads and drops the job on any
+          // other, so only then remove them. The orphan sweeper catches a retry that gives up.
+          if (!FINISH_RETRY_CODES.has(ConnectError.from(err).code)) {
+            await deleteUnclaimedObjects(ctx, uploaded).catch(() => {})
+          }
           throw err
         }
       },

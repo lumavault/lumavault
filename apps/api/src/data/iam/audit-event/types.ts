@@ -11,3 +11,21 @@ export type NewAuditEvent = Omit<
 
 /** One of the audited action kinds. */
 export type AuditAction = AuditEvent['action']
+
+/** Which audit rows a page holds. Unset fields match every row. */
+export interface AuditEventFilter {
+  /** Matches part of the actor email, ignoring case. */
+  actorEmail?: string
+  householdId?: string
+  action?: AuditAction
+  /** Rows created at or after this time. */
+  since?: Date
+  /** Rows created before this time. */
+  until?: Date
+}
+
+/** An audit row with the current name of its household, if it still exists. */
+export interface AuditEventListItem {
+  event: AuditEvent
+  household: { name: string } | null
+}

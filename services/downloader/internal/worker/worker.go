@@ -178,8 +178,8 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 // Run deletes temp files a crash left behind, then claims and runs jobs until ctx is
 // cancelled, and waits for running jobs to stop. It claims nothing while the tunnel is down.
 // When all slots are full of When ready jobs, it still polls for Play now jobs and preempts
-// one When ready job to make room. Jobs stopped by shutdown are not failed; their leases
-// expire and the API queues them again.
+// one When ready job to make room. Jobs stopped by shutdown are not failed but handed back, so
+// the API queues them again at once.
 func (w *Worker) Run(ctx context.Context) {
 	if err := tempdisk.Sweep(w.cfg.Dir); err != nil {
 		w.log.Warn("could not delete leftover temp files", "dir", w.cfg.Dir, "err", err)
@@ -381,16 +381,23 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 			// The finished job's lease is gone, so stop renewing it before attaching subtitles.
 			stop(nil)
 			w.backoff.succeeded()
-			w.attachSubtitles(ctx, done, log)
+			// Shutdown does not cut subtitles short, since the job will not run again to add them.
+			subCtx, stopSubs := withShutdownBudget(ctx, constants.ShutdownBudget)
+			w.attachSubtitles(subCtx, done, log)
+			stopSubs()
 			log.Info("job finished", "subtitles", len(done.subtitles))
 			return
 		}
 		if jobCtx.Err() != nil {
 			cause := context.Cause(jobCtx)
-			if errors.Is(cause, errPreempted) && ctx.Err() == nil {
+			switch {
+			case ctx.Err() != nil && !errors.Is(cause, errCancelled) && !errors.Is(cause, errLeaseLate):
+				// Shutdown hands the job back so it is queued again at once, not after its lease expires.
+				w.release(ctx, constants.ShutdownBudget, jobID, lease.token(), log)
+			case errors.Is(cause, errPreempted):
 				token := lease.token()
 				wg.Go(func() {
-					w.release(ctx, jobID, token, log)
+					w.release(ctx, constants.RPCTimeout, jobID, token, log)
 				})
 			}
 			log.Info("job stopped", "reason", cause)
@@ -722,14 +729,18 @@ func (w *Worker) fail(ctx context.Context, jobID, token string, step cinemav1.Do
 	return res.GetNext(), err
 }
 
-func (w *Worker) release(ctx context.Context, jobID, token string, log *slog.Logger) {
-	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+// release puts the job back in the queue without counting a failed attempt. It runs even after
+// shutdown starts, bounded by timeout.
+func (w *Worker) release(ctx context.Context, timeout time.Duration, jobID, token string, log *slog.Logger) {
+	rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if _, err := w.api.ReleaseDownloadJob(rpcCtx, &cinemav1.ReleaseDownloadJobRequest{
 		JobId: jobID, LeaseToken: token,
-	}); err != nil && ctx.Err() == nil {
-		log.Warn("could not release preempted job; its lease will expire", "err", err)
+	}); err != nil {
+		log.Warn("could not release the job; its lease will expire", "err", err)
+		return
 	}
+	log.Info("job released")
 }
 
 // promote tells the relay to serve the file a Play now or Wait for quality fetch into dir

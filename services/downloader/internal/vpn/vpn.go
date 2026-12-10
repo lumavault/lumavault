@@ -19,6 +19,11 @@ import (
 // ErrDown marks a tunnel that is not up, or traffic that would leave from the home IP.
 var ErrDown = errors.New("vpn is not up")
 
+// ErrUnreachable marks a control server that does not answer at all. Wrapped together with
+// ErrDown. After the VPN container restarts, the downloader is left in the old, dead network,
+// where this is all it ever sees.
+var ErrUnreachable = errors.New("control server unreachable")
+
 // Checker checks the tunnel through gluetun's control server.
 type Checker struct {
 	client     *http.Client
@@ -78,6 +83,33 @@ func (c *Checker) WaitUp(ctx context.Context, wait, retry time.Duration) error {
 	}
 }
 
+// Watch checks the control server every interval. It returns an ErrUnreachable error once the
+// control server has stayed unreachable for limit, or nil when ctx ends. A tunnel that gluetun
+// reports as down does not count: restarting the downloader cannot fix that.
+func (c *Checker) Watch(ctx context.Context, interval, limit time.Duration) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var since time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+		err := c.Check(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case !errors.Is(err, ErrUnreachable):
+			since = time.Time{}
+		case since.IsZero():
+			since = time.Now()
+		case time.Since(since) >= limit:
+			return err
+		}
+	}
+}
+
 func (c *Checker) get(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.controlURL+path, nil)
 	if err != nil {
@@ -85,7 +117,7 @@ func (c *Checker) get(ctx context.Context, path string, out any) error {
 	}
 	res, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: control server unreachable: %w", ErrDown, err)
+		return fmt.Errorf("%w: %w: %w", ErrDown, ErrUnreachable, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
