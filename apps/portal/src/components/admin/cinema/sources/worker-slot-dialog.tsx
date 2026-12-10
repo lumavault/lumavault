@@ -51,6 +51,7 @@ import {
 } from 'lucide-react'
 
 const PIPELINE_STEPS: readonly DownloadStep[] = [
+  DownloadStep.WAITING_FOR_DISK,
   DownloadStep.CONNECTING,
   DownloadStep.DOWNLOADING,
   DownloadStep.PREPARING_PLAYBACK,
@@ -181,7 +182,7 @@ export function WorkerSlotDialog({
                         : STEP_LABELS[job.step]}
                     </span>
                   </div>
-                  <ol className="grid grid-cols-5 gap-1.5">
+                  <ol className="grid grid-cols-6 gap-1.5">
                     {PIPELINE_STEPS.map((step, idx) => {
                       const done = currentStepIdx > idx
                       const current = currentStepIdx === idx

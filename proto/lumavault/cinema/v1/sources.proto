@@ -81,7 +81,16 @@ service CinemaSourcesService {
   // first frame and each buffering spell.
   rpc ReportPlayNowPlayback(ReportPlayNowPlaybackRequest) returns (ReportPlayNowPlaybackResponse);
 
+  // Streams live download stats for each given movie or episode, carrying only what a viewer
+  // may see. Sends the full state on open, then about once a second, and resends it every 15
+  // seconds when nothing changes. Closes after 5 minutes so the client reconnects.
+  rpc WatchRequestStats(WatchRequestStatsRequest) returns (stream WatchRequestStatsResponse);
+
   // Download jobs. Restricted to Super-Admins.
+
+  // Streams live stats for every running job plus the downloader's status. Same timing as
+  // WatchRequestStats.
+  rpc WatchDownloadStats(WatchDownloadStatsRequest) returns (stream WatchDownloadStatsResponse);
 
   // Lists download jobs, newest first.
   rpc ListDownloadJobs(ListDownloadJobsRequest) returns (ListDownloadJobsResponse) {
@@ -412,6 +421,9 @@ enum ViewerStep {
   // Storage stayed too full, so the request ended without a copy. A Play now request ends here
   // at once when its copy cannot fit; other requests after waiting 24 hours.
   VIEWER_STEP_NO_SPACE = 11;
+  // The downloader has no room to fetch the copy yet, so it waits for running downloads to
+  // finish. Separate from low storage, which is about the library.
+  VIEWER_STEP_WAITING_FOR_SPACE = 12;
 }
 
 message TitleRequestStatus {
@@ -637,6 +649,8 @@ enum DownloadStep {
   DOWNLOAD_STEP_CONVERTING = 4;
   // Uploading the converted file and adding it to the library.
   DOWNLOAD_STEP_SAVING = 5;
+  // The scratch disk has no room for the file yet, so the job waits before it fetches.
+  DOWNLOAD_STEP_WAITING_FOR_DISK = 6;
 }
 
 message GetDownloadJobEventsRequest {
@@ -980,6 +994,7 @@ message ClaimDownloadJobRequest {
   // When true, only claims a Play now job, used when all slots are full and the downloader
   // will preempt a running When ready job to make room.
   bool asap_only = 1;
+  DownloaderStatus downloader = 2;
 }
 
 message ClaimDownloadJobResponse {
@@ -998,6 +1013,114 @@ message ReportDownloadProgressRequest {
   DownloadStep step = 6;
   // Sent once, on the first report after a torrent's file is chosen.
   TorrentFileChoice file_choice = 7;
+  // Unset until a Play now or Wait for quality race has a winner.
+  DownloadJobStats stats = 8;
+  DownloaderStatus downloader = 9;
+}
+
+// Live stats for one job, measured from the job's own bytes so jobs sharing a torrent do not
+// count each other's. Never sent to viewers.
+message DownloadJobStats {
+  // Speed over the last few seconds.
+  uint64 bytes_per_second = 1;
+  // Speed since the first byte.
+  uint64 average_bytes_per_second = 2;
+  // Unset when the total size is unknown or the speed is zero.
+  optional uint32 seconds_left = 3;
+  // Unset for HTTPS downloads.
+  TorrentSwarm swarm = 4;
+}
+
+// A torrent's swarm as one job sees it.
+message TorrentSwarm {
+  // Pieces of the chosen file only.
+  uint32 pieces_done = 1;
+  uint32 pieces_total = 2;
+  // Peer counts are for the whole torrent.
+  uint32 connected_seeders = 3;
+  uint32 active_peers = 4;
+  uint32 known_peers = 5;
+  // True when other jobs fetch from the same torrent, so they report the same peers.
+  bool peers_shared = 6;
+}
+
+// The downloader as a whole. Never sent to viewers.
+message DownloaderStatus {
+  // VPN exit as the downloader's last check saw it, empty when unknown.
+  string vpn_country = 1;
+  string vpn_server = 2;
+  string public_ip = 3;
+  // Size and free space of the scratch disk the downloader writes to.
+  uint64 disk_total_bytes = 4;
+  uint64 disk_free_bytes = 5;
+  // Space held for running jobs that they have not written yet. A job starts only when it fits
+  // in the free space less this and the floor.
+  uint64 disk_unwritten_bytes = 6;
+  // Space the downloader always leaves free.
+  uint64 disk_floor_bytes = 7;
+  uint32 slots_in_use = 8;
+  uint32 slot_count = 9;
+  uint32 conversions_running = 10;
+  // Finished downloads waiting for ffmpeg.
+  uint32 conversions_waiting = 11;
+  // How long the oldest waiting download has waited, 0 when none waits.
+  uint32 oldest_conversion_wait_seconds = 12;
+}
+
+// A job's average speed per 5 seconds over the last 10 minutes.
+message SpeedHistory {
+  // Oldest first, at most 120.
+  repeated uint64 bytes_per_second = 1;
+  // When the newest point's 5 seconds ended. Unset when there are no points.
+  google.protobuf.Timestamp newest_at = 2;
+}
+
+message WatchDownloadStatsRequest {}
+
+// The full live state, resent whole on every message.
+message WatchDownloadStatsResponse {
+  // Every running job with live stats.
+  repeated LiveDownloadJob jobs = 1;
+  // Unset when the downloader has not reported recently.
+  DownloaderStatus downloader = 2;
+}
+
+message LiveDownloadJob {
+  string job_id = 1;
+  DownloadJobStats stats = 2;
+  SpeedHistory speed_history = 3;
+}
+
+message WatchRequestStatsRequest {
+  repeated SourceTarget targets = 1;
+}
+
+// The full state for every given title, resent whole on every message.
+message WatchRequestStatsResponse {
+  // One entry per given target, in the same order.
+  repeated TitleDownloadStats titles = 1;
+}
+
+// What a viewer sees live about a title. Never carries swarm, VPN, or disk detail.
+message TitleDownloadStats {
+  SourceTarget target = 1;
+  // Unset when the title is not requested.
+  ViewerStep step = 2;
+  // Whole percent downloaded, set only while downloading with a known total size.
+  optional uint32 percent = 3;
+  // Position in the download queue counting from 1, set only while queued.
+  optional uint32 place_in_line = 4;
+  // Set only while the download reports live stats.
+  TitleLiveStats live = 5;
+}
+
+message TitleLiveStats {
+  uint64 bytes_per_second = 1;
+  // Unset when the total size is unknown or the speed is zero.
+  optional uint32 seconds_left = 2;
+  // How many sources the download is connected to.
+  uint32 connected_sources = 3;
+  SpeedHistory speed_history = 4;
 }
 
 // Why the downloader fetches a torrent file.

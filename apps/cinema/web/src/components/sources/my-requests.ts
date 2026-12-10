@@ -27,6 +27,7 @@ const STEP_LABEL: Record<ViewerStep, string> = {
   [ViewerStep.TRYING_ANOTHER_COPY]: 'Trying another copy',
   [ViewerStep.LOW_STORAGE]: 'Waiting for space',
   [ViewerStep.NO_SPACE]: 'Not enough space',
+  [ViewerStep.WAITING_FOR_SPACE]: 'Waiting for space to download',
 }
 
 export function stepLabel(step: ViewerStep): string {
@@ -47,6 +48,7 @@ const STAGE_INDEX: Record<ViewerStep, number> = {
   [ViewerStep.WAITING_IN_LINE]: 0,
   [ViewerStep.CONNECTING]: 1,
   [ViewerStep.TRYING_ANOTHER_COPY]: 1,
+  [ViewerStep.WAITING_FOR_SPACE]: 1,
   [ViewerStep.DOWNLOADING]: 2,
   [ViewerStep.GETTING_READY_TO_PLAY]: 3,
   [ViewerStep.FINISHING_UP]: 3,
@@ -73,8 +75,9 @@ export function loadingSteps(step: ViewerStep): LoadingStepItem[] {
     {
       id: 'connecting',
       label:
-        step === ViewerStep.TRYING_ANOTHER_COPY
-          ? STEP_LABEL[ViewerStep.TRYING_ANOTHER_COPY]
+        step === ViewerStep.TRYING_ANOTHER_COPY ||
+        step === ViewerStep.WAITING_FOR_SPACE
+          ? STEP_LABEL[step]
           : STEP_LABEL[ViewerStep.CONNECTING],
     },
     {
@@ -113,6 +116,7 @@ export function overallProgress(step: ViewerStep, percent?: number): number {
       return 15
     case ViewerStep.CONNECTING:
     case ViewerStep.TRYING_ANOTHER_COPY:
+    case ViewerStep.WAITING_FOR_SPACE:
       return 30
     case ViewerStep.DOWNLOADING: {
       const clamped = Math.min(100, Math.max(0, percent ?? 0))

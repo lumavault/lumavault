@@ -120,6 +120,7 @@ export interface JobTimings {
 }
 
 export const TIMED_STEPS = [
+  DownloadStep.WAITING_FOR_DISK,
   DownloadStep.CONNECTING,
   DownloadStep.DOWNLOADING,
   DownloadStep.PREPARING_PLAYBACK,

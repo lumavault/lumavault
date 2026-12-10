@@ -1,0 +1,299 @@
+import { create, toJson } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
+import {
+  DownloadStep,
+  DownloaderStatusSchema,
+  DownloadJobStatsSchema,
+  TitleDownloadStatsSchema,
+  ViewerStep,
+  WatchDownloadStatsResponseSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
+import {
+  downloaderStatusFromWire,
+  downloadJobStatsFromWire,
+  downloadStatsToWire,
+  downloadStepFromWire,
+  downloadStepToWire,
+  titleDownloadStatsToWire,
+  viewerStepFor,
+  type DownloaderStatusValue,
+  type LiveJobStats,
+} from '#/routers/cinema-sources/convert.js'
+import { describe, expect, it } from 'vitest'
+
+const MOVIE = { kind: 'movie', tmdbMovieId: 603 } as const
+const NEWEST_AT = new Date('2026-12-06T10:00:00Z')
+
+function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
+  return {
+    id: 'job-1',
+    tmdbMovieId: 603,
+    tmdbSeriesId: null,
+    seasonNumber: null,
+    episodeNumber: null,
+    displayTitle: 'The Matrix',
+    episodeTitle: null,
+    posterPath: null,
+    stillPath: null,
+    priority: 'high',
+    status: 'downloading',
+    candidates: null,
+    originalLanguage: null,
+    attempts: 0,
+    leaseExpirations: 0,
+    rankFailures: 0,
+    nextRankAt: null,
+    downloadedBytes: 250n,
+    totalBytes: 1000n,
+    error: null,
+    downloaderStep: 'downloading',
+    mode: 'when_ready',
+    raceWinner: null,
+    servingFormat: null,
+    servingStartedAt: null,
+    stalledAt: null,
+    waitReason: null,
+    waitingSince: null,
+    notBefore: null,
+    leaseToken: null,
+    leaseExpiresAt: null,
+    mediaFileId: null,
+    createdAt: NEWEST_AT,
+    updatedAt: NEWEST_AT,
+    ...overrides,
+  }
+}
+
+function torrentLive(): LiveJobStats {
+  return {
+    stats: {
+      bytesPerSecond: 2_000_000,
+      averageBytesPerSecond: 1_500_000,
+      secondsLeft: 90,
+      swarm: {
+        piecesDone: 10,
+        piecesTotal: 40,
+        connectedSeeders: 3,
+        activePeers: 7,
+        knownPeers: 50,
+        peersShared: true,
+      },
+    },
+    speedHistory: { bytesPerSecond: [1_000_000, 2_000_000], newestAt: NEWEST_AT },
+  }
+}
+
+const STATUS: DownloaderStatusValue = {
+  vpnCountry: 'Netherlands',
+  vpnServer: 'nl-ams-01',
+  publicIp: '203.0.113.7',
+  diskTotalBytes: 1_000_000_000_000n,
+  diskFreeBytes: 400_000_000_000n,
+  diskUnwrittenBytes: 5_000_000_000n,
+  diskFloorBytes: 50_000_000_000n,
+  slotsInUse: 2,
+  slotCount: 6,
+  conversionsRunning: 1,
+  conversionsWaiting: 2,
+  oldestConversionWaitSeconds: 40,
+}
+
+function codeOf(fn: () => unknown): Code | 'ok' {
+  try {
+    fn()
+    return 'ok'
+  } catch (err) {
+    return ConnectError.from(err).code
+  }
+}
+
+describe('downloadJobStatsFromWire', () => {
+  it('returns null when the report carries no stats', () => {
+    expect(downloadJobStatsFromWire(undefined)).toBeNull()
+  })
+
+  it('reads torrent stats with their swarm', () => {
+    const wire = create(DownloadJobStatsSchema, {
+      bytesPerSecond: 2_000_000n,
+      averageBytesPerSecond: 1_500_000n,
+      secondsLeft: 90,
+      swarm: torrentLive().stats.swarm!,
+    })
+    expect(downloadJobStatsFromWire(wire)).toEqual(torrentLive().stats)
+  })
+
+  it('reads HTTPS stats with no swarm and no time left', () => {
+    const wire = create(DownloadJobStatsSchema, { bytesPerSecond: 10n })
+    expect(downloadJobStatsFromWire(wire)).toEqual({
+      bytesPerSecond: 10,
+      averageBytesPerSecond: 0,
+      secondsLeft: null,
+      swarm: null,
+    })
+  })
+
+  it('rejects more pieces done than the file has', () => {
+    const wire = create(DownloadJobStatsSchema, {
+      swarm: { piecesDone: 41, piecesTotal: 40 },
+    })
+    expect(codeOf(() => downloadJobStatsFromWire(wire))).toBe(
+      Code.InvalidArgument,
+    )
+  })
+
+  it('rejects a speed too large to hold exactly', () => {
+    const wire = create(DownloadJobStatsSchema, {
+      bytesPerSecond: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+    })
+    expect(codeOf(() => downloadJobStatsFromWire(wire))).toBe(
+      Code.InvalidArgument,
+    )
+  })
+})
+
+describe('downloaderStatusFromWire', () => {
+  it('returns null when the request carries no status', () => {
+    expect(downloaderStatusFromWire(undefined)).toBeNull()
+  })
+
+  it('reads every field', () => {
+    expect(
+      downloaderStatusFromWire(create(DownloaderStatusSchema, STATUS)),
+    ).toEqual(STATUS)
+  })
+})
+
+describe('downloadStatsToWire', () => {
+  it('carries each job with its history plus the downloader status', () => {
+    const wire = create(
+      WatchDownloadStatsResponseSchema,
+      downloadStatsToWire([{ jobId: 'job-1', ...torrentLive() }], STATUS),
+    )
+    expect(wire.jobs).toHaveLength(1)
+    const job = wire.jobs[0]
+    expect(job?.jobId).toBe('job-1')
+    expect(job?.stats?.bytesPerSecond).toBe(2_000_000n)
+    expect(job?.stats?.secondsLeft).toBe(90)
+    expect(job?.stats?.swarm?.activePeers).toBe(7)
+    expect(job?.stats?.swarm?.peersShared).toBe(true)
+    expect(job?.speedHistory?.bytesPerSecond).toEqual([1_000_000n, 2_000_000n])
+    expect(job?.speedHistory?.newestAt?.seconds).toBe(
+      BigInt(NEWEST_AT.getTime() / 1000),
+    )
+    expect(wire.downloader?.publicIp).toBe('203.0.113.7')
+    expect(wire.downloader?.diskFloorBytes).toBe(50_000_000_000n)
+  })
+
+  it('leaves the downloader unset and history time unset when empty', () => {
+    const live = torrentLive()
+    live.stats.swarm = null
+    live.speedHistory = { bytesPerSecond: [], newestAt: null }
+    const wire = create(
+      WatchDownloadStatsResponseSchema,
+      downloadStatsToWire([{ jobId: 'job-1', ...live }], null),
+    )
+    expect(wire.downloader).toBeUndefined()
+    expect(wire.jobs[0]?.stats?.swarm).toBeUndefined()
+    expect(wire.jobs[0]?.speedHistory?.newestAt).toBeUndefined()
+  })
+})
+
+describe('titleDownloadStatsToWire', () => {
+  it('shows a downloading torrent as speed and connected sources only', () => {
+    const wire = create(
+      TitleDownloadStatsSchema,
+      titleDownloadStatsToWire(MOVIE, jobRow({}), torrentLive(), 4),
+    )
+    expect(wire.step).toBe(ViewerStep.DOWNLOADING)
+    expect(wire.percent).toBe(25)
+    expect(wire.placeInLine).toBeUndefined()
+    expect(wire.live?.bytesPerSecond).toBe(2_000_000n)
+    expect(wire.live?.secondsLeft).toBe(90)
+    expect(wire.live?.connectedSources).toBe(7)
+    expect(wire.live?.speedHistory?.bytesPerSecond).toHaveLength(2)
+    // Nothing beyond the viewer fields reaches the wire.
+    const json = toJson(TitleDownloadStatsSchema, wire) as Record<
+      string,
+      Record<string, unknown>
+    >
+    expect(Object.keys(json).sort()).toEqual([
+      'live',
+      'percent',
+      'step',
+      'target',
+    ])
+    expect(Object.keys(json.live ?? {}).sort()).toEqual([
+      'bytesPerSecond',
+      'connectedSources',
+      'secondsLeft',
+      'speedHistory',
+    ])
+  })
+
+  it('counts an HTTPS download as one connected source', () => {
+    const live = torrentLive()
+    live.stats.swarm = null
+    const wire = create(
+      TitleDownloadStatsSchema,
+      titleDownloadStatsToWire(MOVIE, jobRow({}), live, null),
+    )
+    expect(wire.live?.connectedSources).toBe(1)
+  })
+
+  it('shows place in line while queued and no live stats', () => {
+    const wire = create(
+      TitleDownloadStatsSchema,
+      titleDownloadStatsToWire(
+        MOVIE,
+        jobRow({ status: 'queued', downloaderStep: null }),
+        torrentLive(),
+        3,
+      ),
+    )
+    expect(wire.step).toBe(ViewerStep.FINDING_A_COPY)
+    expect(wire.placeInLine).toBe(3)
+    expect(wire.live).toBeUndefined()
+  })
+
+  it('leaves live stats unset for a downloading job with none yet', () => {
+    const wire = create(
+      TitleDownloadStatsSchema,
+      titleDownloadStatsToWire(
+        MOVIE,
+        jobRow({ downloaderStep: 'connecting' }),
+        null,
+        null,
+      ),
+    )
+    expect(wire.step).toBe(ViewerStep.CONNECTING)
+    expect(wire.live).toBeUndefined()
+  })
+
+  it('leaves the step unset for a title that is not requested', () => {
+    const wire = create(
+      TitleDownloadStatsSchema,
+      titleDownloadStatsToWire(MOVIE, undefined, null, null),
+    )
+    expect(wire.step).toBe(ViewerStep.UNSPECIFIED)
+    expect(wire.percent).toBeUndefined()
+    expect(wire.target?.target).toEqual({ case: 'tmdbMovieId', value: 603 })
+  })
+})
+
+describe('waiting for disk', () => {
+  it('round-trips the step between the wire and storage', () => {
+    expect(downloadStepFromWire(DownloadStep.WAITING_FOR_DISK)).toBe(
+      'waiting_for_disk',
+    )
+    expect(downloadStepToWire('waiting_for_disk')).toBe(
+      DownloadStep.WAITING_FOR_DISK,
+    )
+  })
+
+  it('shows viewers Waiting for space', () => {
+    expect(viewerStepFor(jobRow({ downloaderStep: 'waiting_for_disk' }))).toBe(
+      ViewerStep.WAITING_FOR_SPACE,
+    )
+  })
+})

@@ -22,10 +22,14 @@ import {
   ViewerStep,
   CandidateDropReason as WireDropReason,
   type CandidateVerdictSchema,
+  type DownloaderStatus,
+  type DownloaderStatusSchema,
   type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
+  type DownloadJobStats,
+  type DownloadJobStatsSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
   type EvictionSchema,
@@ -39,8 +43,11 @@ import {
   type SourceSchema,
   type SourceTarget,
   type SourceTargetSchema,
+  type SpeedHistorySchema,
   type StoredQuality,
+  type TitleDownloadStatsSchema,
   type TitleRequestStatusSchema,
+  type WatchDownloadStatsResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { NewAudioTrack } from '#/data/cinema/audio/types.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
@@ -332,6 +339,7 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   preparing_playback: ViewerStep.GETTING_READY_TO_PLAY,
   converting: ViewerStep.FINISHING_UP,
   saving: ViewerStep.FINISHING_UP,
+  waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
 }
 
 /**
@@ -469,6 +477,7 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   preparing_playback: DownloadStep.PREPARING_PLAYBACK,
   converting: DownloadStep.CONVERTING,
   saving: DownloadStep.SAVING,
+  waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -894,6 +903,202 @@ export function storedQualityFromWire(
     durationMs: quality.durationMs,
     matchedPreset: QUALITY_PRESET_FROM_WIRE[quality.matchedPreset],
   })
+}
+
+/** A torrent's swarm as one job reports it. Peer counts are for the whole torrent. */
+export interface TorrentSwarmValue {
+  piecesDone: number
+  piecesTotal: number
+  connectedSeeders: number
+  activePeers: number
+  knownPeers: number
+  peersShared: boolean
+}
+
+/** Live stats a downloader reports for one job. Speeds are bytes per second. */
+export interface DownloadJobStatsValue {
+  bytesPerSecond: number
+  averageBytesPerSecond: number
+  secondsLeft: number | null
+  /** Null for HTTPS downloads. */
+  swarm: TorrentSwarmValue | null
+}
+
+/** The downloader's own status, reported with every claim poll and progress report. */
+export interface DownloaderStatusValue {
+  vpnCountry: string
+  vpnServer: string
+  publicIp: string
+  diskTotalBytes: bigint
+  diskFreeBytes: bigint
+  diskUnwrittenBytes: bigint
+  diskFloorBytes: bigint
+  slotsInUse: number
+  slotCount: number
+  conversionsRunning: number
+  conversionsWaiting: number
+  oldestConversionWaitSeconds: number
+}
+
+/** A job's average speed per 5 seconds, oldest first, in bytes per second. */
+export interface SpeedHistoryValue {
+  bytesPerSecond: number[]
+  /** When the newest point's 5 seconds ended; null when there are no points. */
+  newestAt: Date | null
+}
+
+/** The latest stats and speed history kept for one running job. */
+export interface LiveJobStats {
+  stats: DownloadJobStatsValue
+  speedHistory: SpeedHistoryValue
+}
+
+// Speeds are kept as numbers, so they must fit one exactly.
+function speedSchema(field: string) {
+  return z
+    .bigint()
+    .max(BigInt(Number.MAX_SAFE_INTEGER), { error: `${field} is too large` })
+    .transform(Number)
+}
+
+const torrentSwarmSchema = z
+  .object({
+    piecesDone: z.number(),
+    piecesTotal: z.number(),
+    connectedSeeders: z.number(),
+    activePeers: z.number(),
+    knownPeers: z.number(),
+    peersShared: z.boolean(),
+  })
+  .refine((s) => s.piecesDone <= s.piecesTotal, {
+    error: 'stats.swarm.pieces_done must not exceed pieces_total',
+  })
+
+const downloadJobStatsSchema = z.object({
+  bytesPerSecond: speedSchema('stats.bytes_per_second'),
+  averageBytesPerSecond: speedSchema('stats.average_bytes_per_second'),
+  secondsLeft: z.number().nullable(),
+  swarm: torrentSwarmSchema.nullable(),
+})
+
+/** The job stats on a progress report, or null when the report carries none. */
+export function downloadJobStatsFromWire(
+  stats: DownloadJobStats | undefined,
+): DownloadJobStatsValue | null {
+  if (!stats) {
+    return null
+  }
+  const swarm = stats.swarm
+  return parseInput(downloadJobStatsSchema, {
+    bytesPerSecond: stats.bytesPerSecond,
+    averageBytesPerSecond: stats.averageBytesPerSecond,
+    secondsLeft: stats.secondsLeft ?? null,
+    swarm: swarm
+      ? {
+          piecesDone: swarm.piecesDone,
+          piecesTotal: swarm.piecesTotal,
+          connectedSeeders: swarm.connectedSeeders,
+          activePeers: swarm.activePeers,
+          knownPeers: swarm.knownPeers,
+          peersShared: swarm.peersShared,
+        }
+      : null,
+  })
+}
+
+/** The downloader status on a claim poll or progress report, or null when it carries none. */
+export function downloaderStatusFromWire(
+  status: DownloaderStatus | undefined,
+): DownloaderStatusValue | null {
+  if (!status) {
+    return null
+  }
+  return {
+    vpnCountry: status.vpnCountry,
+    vpnServer: status.vpnServer,
+    publicIp: status.publicIp,
+    diskTotalBytes: status.diskTotalBytes,
+    diskFreeBytes: status.diskFreeBytes,
+    diskUnwrittenBytes: status.diskUnwrittenBytes,
+    diskFloorBytes: status.diskFloorBytes,
+    slotsInUse: status.slotsInUse,
+    slotCount: status.slotCount,
+    conversionsRunning: status.conversionsRunning,
+    conversionsWaiting: status.conversionsWaiting,
+    oldestConversionWaitSeconds: status.oldestConversionWaitSeconds,
+  }
+}
+
+export function speedHistoryToWire(
+  history: SpeedHistoryValue,
+): MessageInitShape<typeof SpeedHistorySchema> {
+  return {
+    bytesPerSecond: history.bytesPerSecond.map((s) => BigInt(s)),
+    newestAt: history.newestAt ? timestampFromDate(history.newestAt) : undefined,
+  }
+}
+
+/** A job's stats as a DownloadJobStats message, for Super-Admins only. */
+export function downloadJobStatsToWire(
+  stats: DownloadJobStatsValue,
+): MessageInitShape<typeof DownloadJobStatsSchema> {
+  return {
+    bytesPerSecond: BigInt(stats.bytesPerSecond),
+    averageBytesPerSecond: BigInt(stats.averageBytesPerSecond),
+    secondsLeft: stats.secondsLeft ?? undefined,
+    swarm: stats.swarm ?? undefined,
+  }
+}
+
+/** The downloader's status as a DownloaderStatus message, for Super-Admins only. */
+export function downloaderStatusToWire(
+  status: DownloaderStatusValue,
+): MessageInitShape<typeof DownloaderStatusSchema> {
+  return { ...status }
+}
+
+/** Every running job's live stats plus the downloader's status, for Super-Admins only. */
+export function downloadStatsToWire(
+  jobs: readonly ({ jobId: string } & LiveJobStats)[],
+  downloader: DownloaderStatusValue | null,
+): MessageInitShape<typeof WatchDownloadStatsResponseSchema> {
+  return {
+    jobs: jobs.map((job) => ({
+      jobId: job.jobId,
+      stats: downloadJobStatsToWire(job.stats),
+      speedHistory: speedHistoryToWire(job.speedHistory),
+    })),
+    downloader: downloader ? downloaderStatusToWire(downloader) : undefined,
+  }
+}
+
+/**
+ * A title's live stats as a viewer sees them, from the newest job the viewer asked for. Place in
+ * line shows only while queued and live speed only while downloading. Swarm, VPN, and disk detail
+ * never reach this message; peers count only as connected sources, and an HTTPS link counts as one.
+ */
+export function titleDownloadStatsToWire(
+  target: DownloadTarget,
+  job: DownloadJobRow | undefined,
+  live: LiveJobStats | null,
+  placeInLine: number | null,
+): MessageInitShape<typeof TitleDownloadStatsSchema> {
+  const shown = job?.status === 'downloading' ? live : null
+  return {
+    target: downloadTargetToWire(target),
+    step: job ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
+    percent: job ? viewerPercentFor(job) : undefined,
+    placeInLine:
+      job?.status === 'queued' ? (placeInLine ?? undefined) : undefined,
+    live: shown
+      ? {
+          bytesPerSecond: BigInt(shown.stats.bytesPerSecond),
+          secondsLeft: shown.stats.secondsLeft ?? undefined,
+          connectedSources: shown.stats.swarm?.activePeers ?? 1,
+          speedHistory: speedHistoryToWire(shown.speedHistory),
+        }
+      : undefined,
+  }
 }
 
 /** A finished download's audio tracks and the object ID of its HLS video copy, when it has one. */
