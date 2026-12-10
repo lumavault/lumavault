@@ -8,18 +8,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
+	"github.com/lumavault/lumavault/core/internal/fsutil"
 	"github.com/lumavault/lumavault/core/internal/validate"
 	"google.golang.org/protobuf/proto"
 )
 
 const (
-	objectsSubdir = "objects"
-	tmpSubdir     = "tmp"
+	objectsSubdir    = "objects"
+	tmpSubdir        = "tmp"
+	quarantineSubdir = "quarantine"
 )
 
 // Compile-time check that LocalMetadataStore implements MetadataStore.
@@ -30,16 +31,22 @@ var _ MetadataStore = (*LocalMetadataStore)(nil)
 // Engine protected by a sync.RWMutex, and persists one atomic binary Protobuf file per object
 // under <rootDir>/objects/<id>.pb.
 type LocalMetadataStore struct {
-	objectsDir string
-	tmpDir     string
+	objectsDir    string
+	tmpDir        string
+	quarantineDir string
+	// damagedAtLoad lists the manifests moved to quarantineDir when the store opened.
+	damagedAtLoad []DamagedManifest
+	// syncDir makes a folder's entries durable; tests swap it to record or fail syncs.
+	syncDir func(dir string) error
 
 	mu     sync.RWMutex
 	engine *Engine
 }
 
 // NewLocalMetadataStore initializes a LocalMetadataStore rooted at rootDir, creating
-// the objects/ and tmp/ subdirectories, cleaning up any orphaned staging files in tmp/,
-// and rebuilding all in-memory indexes and chunk reference counts from on-disk state.
+// the objects/, tmp/ and quarantine/ subdirectories, cleaning up any orphaned staging files
+// in tmp/, and rebuilding all in-memory indexes and chunk reference counts from on-disk state.
+// Damaged manifests are moved to quarantine/ instead of stopping startup; see DamagedAtLoad.
 func NewLocalMetadataStore(rootDir string) (*LocalMetadataStore, error) {
 	if rootDir == "" {
 		return nil, errors.New("metadata: rootDir must not be empty")
@@ -47,10 +54,14 @@ func NewLocalMetadataStore(rootDir string) (*LocalMetadataStore, error) {
 	cleanRoot := filepath.Clean(rootDir)
 	objectsDir := filepath.Join(cleanRoot, objectsSubdir)
 	tmpDir := filepath.Join(cleanRoot, tmpSubdir)
+	quarantineDir := filepath.Join(cleanRoot, quarantineSubdir)
 
-	// Create the objects directory if missing (mkdir -p with 0755 / rwxr-xr-x).
-	if err := os.MkdirAll(objectsDir, 0o755); err != nil {
+	// Create the objects directory if missing, syncing each new folder into its parent.
+	if err := fsutil.MkdirAll(objectsDir, 0o755, fsutil.SyncDir); err != nil {
 		return nil, fmt.Errorf("metadata: create objects dir: %w", err)
+	}
+	if err := fsutil.MkdirAll(quarantineDir, 0o755, fsutil.SyncDir); err != nil {
+		return nil, fmt.Errorf("metadata: create quarantine dir: %w", err)
 	}
 	// Remove any orphaned meta-* staging files left behind by an interrupted write.
 	if err := os.RemoveAll(tmpDir); err != nil {
@@ -62,9 +73,11 @@ func NewLocalMetadataStore(rootDir string) (*LocalMetadataStore, error) {
 	}
 
 	s := &LocalMetadataStore{
-		objectsDir: objectsDir,
-		tmpDir:     tmpDir,
-		engine:     NewEngine(),
+		objectsDir:    objectsDir,
+		tmpDir:        tmpDir,
+		quarantineDir: quarantineDir,
+		syncDir:       fsutil.SyncDir,
+		engine:        NewEngine(),
 	}
 
 	if err := s.loadFromDisk(); err != nil {
@@ -102,6 +115,8 @@ func (s *LocalMetadataStore) CommitObject(ctx context.Context, req *lumavaultv1.
 
 	if err := s.writeObjectFile(obj); err != nil {
 		_ = s.engine.DeleteObject(obj.Id)
+		// The rename may have landed before a failed folder sync; drop the unconfirmed manifest.
+		_ = os.Remove(s.objectFilePath(obj.Id))
 		return nil, false, err
 	}
 
@@ -187,6 +202,9 @@ func (s *LocalMetadataStore) DeleteObject(ctx context.Context, objectID string) 
 	if err := os.Remove(objPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("metadata: remove object file %s: %w", objectID, err)
 	}
+	if err := s.syncDir(s.objectsDir); err != nil {
+		return fmt.Errorf("metadata: sync objects dir: %w", err)
+	}
 
 	return s.engine.DeleteObject(objectID)
 }
@@ -201,38 +219,6 @@ func (s *LocalMetadataStore) IsChunkReferenced(ctx context.Context, hash string)
 	defer s.mu.RUnlock()
 
 	return s.engine.IsChunkReferenced(hash)
-}
-
-// loadFromDisk reads all <id>.pb manifests in objectsDir, verifies each filename matches
-// its embedded ObjectMetadata.Id, and restores the in-memory Engine.
-func (s *LocalMetadataStore) loadFromDisk() error {
-	entries, err := os.ReadDir(s.objectsDir)
-	if err != nil {
-		return fmt.Errorf("metadata: read objects dir: %w", err)
-	}
-
-	var objects []*lumavaultv1.ObjectMetadata
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".pb") {
-			continue
-		}
-		expectedID := strings.TrimSuffix(entry.Name(), ".pb")
-		path := filepath.Join(s.objectsDir, entry.Name())
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("metadata: read object file %s: %w", entry.Name(), err)
-		}
-		obj := &lumavaultv1.ObjectMetadata{}
-		if err := proto.Unmarshal(raw, obj); err != nil {
-			return fmt.Errorf("metadata: unmarshal object file %s: %w", entry.Name(), err)
-		}
-		if obj.Id != expectedID || validate.ObjectID(obj.Id) != nil {
-			return fmt.Errorf("metadata: object file %s has mismatched or unsafe id %q", entry.Name(), obj.Id)
-		}
-		objects = append(objects, obj)
-	}
-
-	return s.engine.Restore(objects)
 }
 
 // objectFilePath returns the <objectsDir>/<objectID>.pb path for an object manifest.
@@ -252,7 +238,8 @@ func (s *LocalMetadataStore) writeObjectFile(obj *lumavaultv1.ObjectMetadata) er
 	return s.writeFileAtomic(s.objectFilePath(obj.Id), raw)
 }
 
-// writeFileAtomic stages data in tmpDir, fsyncs it, and atomically renames it over destPath.
+// writeFileAtomic stages data in tmpDir, fsyncs it, atomically renames it over destPath, and
+// syncs the destination folder so the new name survives a power cut.
 func (s *LocalMetadataStore) writeFileAtomic(destPath string, data []byte) (retErr error) {
 	tmpFile, err := os.CreateTemp(s.tmpDir, "meta-*")
 	if err != nil {
@@ -287,6 +274,9 @@ func (s *LocalMetadataStore) writeFileAtomic(destPath string, data []byte) (retE
 
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		return fmt.Errorf("metadata: rename temp file to %s: %w", filepath.Base(destPath), err)
+	}
+	if err := s.syncDir(filepath.Dir(destPath)); err != nil {
+		return fmt.Errorf("metadata: sync objects dir: %w", err)
 	}
 	return nil
 }

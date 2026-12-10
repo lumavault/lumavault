@@ -7,7 +7,7 @@ import {
   type Interceptor,
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
-import { LumaVaultClient, Namespace } from '@lumavault/sdk'
+import { LumaVaultClient, Namespace, type UploadProgress } from '@lumavault/sdk'
 import {
   CinemaService,
   MediaFileFilter,
@@ -39,7 +39,7 @@ export interface LibraryDeps {
     | 'listSubtitleTracks'
     | 'updateMediaFileAudio'
   >
-  storage: Pick<LumaVaultClient, 'upload'>
+  storage: Pick<LumaVaultClient, 'prepareUpload' | 'upload'>
 }
 
 interface WireAudioTrackInput {
@@ -62,16 +62,18 @@ async function uploadSharedMp4(
   signal?: AbortSignal,
 ): Promise<{ reservationId: string; objectId: string }> {
   const file = new FileRangeBlob(path, MP4_MIME_TYPE)
+  const upload = await deps.storage.prepareUpload(file, { signal })
   const prepared = await deps.iam.prepareUpload(
     {
       app: App.CINEMA,
       sizeBytes: BigInt(file.size),
       sharedLibrary: true,
+      manifestHash: upload.manifestHash,
     },
     { signal },
   )
   reservationsToCancel.push(prepared.reservationId)
-  const object = await deps.storage.upload(file, {
+  const object = await deps.storage.upload(upload, {
     namespace: Namespace.CINEMA,
     ticket: prepared.uploadTicket,
     filename,
@@ -157,19 +159,30 @@ export function createLibrary(deps: LibraryDeps): Library {
       { signal, onProgress, audioTracks, hlsVideoPath, hlsVideoFilename } = {},
     ) {
       const file = new FileRangeBlob(path, MP4_MIME_TYPE)
+      const reportProgress = (p: UploadProgress) =>
+        onProgress?.(p.phase, p.percentage)
+      const upload = await deps.storage.prepareUpload(file, {
+        signal,
+        onProgress: reportProgress,
+      })
       const prepared = await deps.iam.prepareUpload(
-        { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
+        {
+          app: App.CINEMA,
+          sizeBytes: BigInt(file.size),
+          sharedLibrary: true,
+          manifestHash: upload.manifestHash,
+        },
         { signal },
       )
       const reservationsToCancel = [prepared.reservationId]
       try {
-        const object = await deps.storage.upload(file, {
+        const object = await deps.storage.upload(upload, {
           namespace: Namespace.CINEMA,
           ticket: prepared.uploadTicket,
           filename,
           mimeType: MP4_MIME_TYPE,
           signal,
-          onProgress: (p) => onProgress?.(p.phase, p.percentage),
+          onProgress: reportProgress,
         })
         // A short object would play only partway and seeking past its end would jump to the end.
         if (object.sizeBytes !== BigInt(file.size)) {
@@ -237,12 +250,18 @@ export function createLibrary(deps: LibraryDeps): Library {
       if (file.size === 0) {
         throw new ConnectError('subtitle file is empty', Code.InvalidArgument)
       }
+      const upload = await deps.storage.prepareUpload(file, { signal })
       const prepared = await deps.iam.prepareUpload(
-        { app: App.CINEMA, sizeBytes: BigInt(file.size), sharedLibrary: true },
+        {
+          app: App.CINEMA,
+          sizeBytes: BigInt(file.size),
+          sharedLibrary: true,
+          manifestHash: upload.manifestHash,
+        },
         { signal },
       )
       try {
-        const object = await deps.storage.upload(file, {
+        const object = await deps.storage.upload(upload, {
           namespace: Namespace.CINEMA,
           ticket: prepared.uploadTicket,
           filename: input.filename,

@@ -16,7 +16,7 @@ import {
   type TestDatabase,
 } from '#test/support/db.js'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const [PORTAL, PHOTOS, CINEMA, ARCADE] = TEST_APP_ORIGINS as [
   string,
@@ -29,6 +29,12 @@ const PASSWORD = 'correct horse battery'
 let database: TestDatabase
 let ctx: ModuleContext
 let app: Hono
+// Sign-in is rate limited per address, so each test gets its own.
+let clientIp = ''
+let testCount = 0
+beforeEach(() => {
+  clientIp = `198.51.100.${++testCount}`
+})
 const email = recordingEmail()
 
 function post(
@@ -38,7 +44,12 @@ function post(
 ) {
   return app.request(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: PORTAL, ...headers },
+    headers: {
+      'content-type': 'application/json',
+      origin: PORTAL,
+      'x-forwarded-for': clientIp,
+      ...headers,
+    },
     body: JSON.stringify(body),
   })
 }

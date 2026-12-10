@@ -5,8 +5,10 @@ import type {
   NewDownloadJob,
 } from '#/data/cinema/download-job/types.js'
 import {
-  claimNextDownloadJob,
+  claimQueuedDownloadJob,
   clearQueuedSiblingCandidates,
+  holdQueuedDownloadJobForStorage,
+  lockNextQueuedDownloadJob,
   raiseDownloadJobPriority,
   raiseDownloadJobToRelayMode,
   releaseLeasedDownloadJob,
@@ -37,8 +39,25 @@ const CANDIDATES: StoredCandidate[] = [
 ]
 const LEASE_EXPIRES_AT = new Date('2030-01-01T00:00:00Z')
 
+const NOW = new Date('2029-01-01T00:00:00Z')
+
 let database: TestDatabase
 let nextMovieId = 1
+
+// Locks and claims the next job the way the claim RPC does, without its room check.
+async function claimNextDownloadJob(
+  db: TestDatabase['db'],
+  leaseExpiresAt: Date,
+  options: { relayOnly?: boolean; now?: Date } = {},
+): Promise<DownloadJobRow | null> {
+  return db.transaction(async (tx) => {
+    const next = await lockNextQueuedDownloadJob(tx, {
+      now: options.now ?? NOW,
+      relayOnly: options.relayOnly,
+    })
+    return next && claimQueuedDownloadJob(tx, next.id, leaseExpiresAt)
+  })
+}
 
 async function queue(
   priority: NewDownloadJob['priority'],
@@ -103,6 +122,10 @@ describe('raiseDownloadJobPriority', () => {
 describe('raiseDownloadJobToRelayMode', () => {
   it('clears a queued job so its candidates are chosen again for Play now', async () => {
     const job = await queue('low')
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ leaseExpirations: 2 })
+      .where(eq(cinemaDownloadJobs.id, job.id))
     const raised = await raiseDownloadJobToRelayMode(
       database.db,
       job.id,
@@ -112,6 +135,7 @@ describe('raiseDownloadJobToRelayMode', () => {
       mode: 'asap',
       candidates: null,
       attempts: 0,
+      leaseExpirations: 0,
       raceWinner: null,
     })
     expect(
@@ -164,7 +188,7 @@ describe('raiseDownloadJobToRelayMode', () => {
   })
 })
 
-describe('claimNextDownloadJob', () => {
+describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
   it('hands out a Play now job ahead of an older high-priority job', async () => {
     await queue('high')
     const asap = await queue('low', { mode: 'asap' })

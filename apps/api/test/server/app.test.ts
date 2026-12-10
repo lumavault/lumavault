@@ -7,7 +7,7 @@ import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { createAuth } from '#/auth/auth.js'
 import { loadConfig, type Config } from '#/config.js'
 import { RPC_READ_MAX_BYTES } from '#/constants.js'
-import { createDatabase } from '#/db/index.js'
+import { createDatabase, type Db } from '#/db/index.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
 import { createAddonClient } from '#/lib/addons/index.js'
@@ -22,7 +22,9 @@ import {
 } from '#/server/modules.js'
 import { requestKey } from '#/server/request.js'
 import { createWorkerRegistry } from '#/services/workers/index.js'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const ALLOWED = 'http://localhost:3000'
 const OTHER = 'https://evil.example'
@@ -40,10 +42,11 @@ const testEnv = {
   LUMAVAULT_PORTAL_URL: 'http://localhost:3000',
 }
 
-function testContext(): ModuleContext {
+function testContext(
+  // The default pool points at a closed port, so any query is refused at once.
+  db: Db = createDatabase(loadConfig(testEnv).databaseUrl).db,
+): ModuleContext {
   const config: Config = loadConfig(testEnv)
-  // The pool never connects; these tests make no database calls.
-  const { db } = createDatabase(config.databaseUrl)
   const auth = createAuth({
     db,
     tables: {},
@@ -55,7 +58,7 @@ function testContext(): ModuleContext {
     sendResetPassword: async () => {},
   })
   const email = createEmailService(
-    createMailer({ from: config.mailFrom, log: () => {} }),
+    createMailer({ from: config.mailFrom, development: true, log: () => {} }),
   )
   const gateway = createStorageGateway({
     baseUrl: config.gatewayUrl,
@@ -81,6 +84,14 @@ const setupModule: ApiModule = {
       needsSetup: ctx.values.get(requestKey)?.headers.get('x-test') === 'yes',
     }))
     router.rpc(IamService.method.completeSetup, () => ({}))
+    router.rpc(IamService.method.setPassword, () => {
+      throw new Error('select * from secrets')
+    })
+  },
+  http(app) {
+    app.get('/test/boom', () => {
+      throw new Error('gateway down')
+    })
   },
 }
 
@@ -108,6 +119,30 @@ describe('createApp', () => {
     expect(await res.json()).toEqual({ status: 'ok' })
   })
 
+  it('reports not ready while Postgres is unreachable', async () => {
+    const logs = captureLogs()
+    const res = await app.request('/readyz')
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ status: 'unavailable' })
+    expect(logs.lines('warn')).toContainEqual(
+      expect.objectContaining({ msg: 'not ready' }),
+    )
+    logs.restore()
+  })
+
+  it('reports ready when Postgres answers', async () => {
+    const database = await createTestDatabase()
+    try {
+      const res = await createApp(testContext(database.db), []).request(
+        '/readyz',
+      )
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ status: 'ok' })
+    } finally {
+      await database.drop()
+    }
+  })
+
   it('answers a POST RPC and passes the request to the handler', async () => {
     expect(await client(false).getSetupStatus({})).toMatchObject({
       needsSetup: true,
@@ -131,6 +166,35 @@ describe('createApp', () => {
     )
     await getClient.getSetupStatus({})
     expect(seen).toEqual(['GET'])
+  })
+
+  it('hides an unexpected error from the client and logs it', async () => {
+    const logs = captureLogs()
+    const err = ConnectError.from(
+      await client(false)
+        .setPassword({})
+        .catch((e: unknown) => e),
+    )
+    expect(err.code).toBe(Code.Internal)
+    expect(err.rawMessage).toBe('internal error')
+    expect(logs.lines('error')).toHaveLength(1)
+    logs.restore()
+  })
+
+  it('logs an error from a plain route as JSON with the request id', async () => {
+    const logs = captureLogs()
+    const res = await app.request('/test/boom')
+    expect(res.status).toBe(500)
+    expect(await res.text()).not.toContain('gateway down')
+    expect(logs.lines('error')).toEqual([
+      expect.objectContaining({
+        msg: 'request failed',
+        path: '/test/boom',
+        request_id: res.headers.get('X-Request-Id'),
+        err: expect.objectContaining({ message: 'gateway down' }),
+      }),
+    ])
+    logs.restore()
   })
 
   it('rejects messages over 1 MiB', async () => {
@@ -287,6 +351,30 @@ describe('loadConfig', () => {
     })
     expect(split.gatewayUrl).toBe('https://storage.example.com')
     expect(split.gatewayInternalUrl).toBe('http://localhost:8080')
+  })
+
+  it('requires SMTP_URL outside development', () => {
+    const prod = { ...testEnv, NODE_ENV: 'production', SMTP_URL: undefined }
+    expect(() => loadConfig(prod)).toThrow(
+      /SMTP_URL: required outside development/,
+    )
+    expect(() => loadConfig({ ...prod, NODE_ENV: undefined })).toThrow(
+      /SMTP_URL: required outside development/,
+    )
+    expect(() => loadConfig({ ...prod, SMTP_URL: '  ' })).toThrow(
+      /SMTP_URL: required outside development/,
+    )
+    const secret = 'x'.repeat(32)
+    const dev = loadConfig({
+      ...testEnv,
+      NODE_ENV: 'development',
+      LUMAVAULT_TICKET_SECRET: secret,
+      LUMAVAULT_SERVICE_KEY: secret,
+      BETTER_AUTH_SECRET: secret,
+      LUMAVAULT_RELAY_SECRET: secret,
+    })
+    expect(dev.development).toBe(true)
+    expect(dev.smtpUrl).toBeUndefined()
   })
 
   it('requires the database and gateway URLs', () => {

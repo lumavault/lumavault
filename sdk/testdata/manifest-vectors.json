@@ -1,0 +1,64 @@
+{
+  "vectors": [
+    {
+      "name": "one chunk, no thumbnail",
+      "sizeBytes": 1000,
+      "chunkSizeBytes": 4194304,
+      "thumbnailChunkHash": "",
+      "chunkHashes": [
+        "b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee"
+      ],
+      "canonical": "{\"size\":1000,\"chunk\":4194304,\"thumb\":\"\",\"chunks\":[\"b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee\"]}",
+      "manifestHash": "d0530c30a299047402049aa50aa5d2d30b9c4b262e1b0f85b43e3cf195196785"
+    },
+    {
+      "name": "three chunks with a thumbnail",
+      "sizeBytes": 8388609,
+      "chunkSizeBytes": 4194304,
+      "thumbnailChunkHash": "80f61f96184524ba54db767ed49487392430ad26bf5cf2ef689905f3400325d7",
+      "chunkHashes": [
+        "b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee",
+        "2725aea2d2dea736fbe38e41ecb518f6098cb68ac77362c5e34faafb356567c5",
+        "b6f3c15844fe12f966ad90db59da8332a9a6d9dfd198ac83949be2045ec6dc1e"
+      ],
+      "canonical": "{\"size\":8388609,\"chunk\":4194304,\"thumb\":\"80f61f96184524ba54db767ed49487392430ad26bf5cf2ef689905f3400325d7\",\"chunks\":[\"b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee\",\"2725aea2d2dea736fbe38e41ecb518f6098cb68ac77362c5e34faafb356567c5\",\"b6f3c15844fe12f966ad90db59da8332a9a6d9dfd198ac83949be2045ec6dc1e\"]}",
+      "manifestHash": "8770a6966e9c29d302f5ae540d0d771c6e6479c5f031c748648a8448ed7c5ccd"
+    },
+    {
+      "name": "chunks reordered",
+      "sizeBytes": 8388609,
+      "chunkSizeBytes": 4194304,
+      "thumbnailChunkHash": "80f61f96184524ba54db767ed49487392430ad26bf5cf2ef689905f3400325d7",
+      "chunkHashes": [
+        "2725aea2d2dea736fbe38e41ecb518f6098cb68ac77362c5e34faafb356567c5",
+        "b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee",
+        "b6f3c15844fe12f966ad90db59da8332a9a6d9dfd198ac83949be2045ec6dc1e"
+      ],
+      "canonical": "{\"size\":8388609,\"chunk\":4194304,\"thumb\":\"80f61f96184524ba54db767ed49487392430ad26bf5cf2ef689905f3400325d7\",\"chunks\":[\"2725aea2d2dea736fbe38e41ecb518f6098cb68ac77362c5e34faafb356567c5\",\"b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee\",\"b6f3c15844fe12f966ad90db59da8332a9a6d9dfd198ac83949be2045ec6dc1e\"]}",
+      "manifestHash": "6e587f1f2c7c7972f90fcdcb76e682185f2ab9e394f82e385b760f3a2277ec5d"
+    },
+    {
+      "name": "two chunks, size an exact multiple",
+      "sizeBytes": 8388608,
+      "chunkSizeBytes": 4194304,
+      "thumbnailChunkHash": "80f61f96184524ba54db767ed49487392430ad26bf5cf2ef689905f3400325d7",
+      "chunkHashes": [
+        "b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee",
+        "2725aea2d2dea736fbe38e41ecb518f6098cb68ac77362c5e34faafb356567c5"
+      ],
+      "canonical": "{\"size\":8388608,\"chunk\":4194304,\"thumb\":\"80f61f96184524ba54db767ed49487392430ad26bf5cf2ef689905f3400325d7\",\"chunks\":[\"b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee\",\"2725aea2d2dea736fbe38e41ecb518f6098cb68ac77362c5e34faafb356567c5\"]}",
+      "manifestHash": "0b57b2fa8c112b7d814416e2da67cbd36b54b9ed19b1fa8c5dac269a8471456f"
+    },
+    {
+      "name": "size above 2^53 keeps every digit",
+      "sizeBytes": 9007199254740993,
+      "chunkSizeBytes": 67108864,
+      "thumbnailChunkHash": "",
+      "chunkHashes": [
+        "b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee"
+      ],
+      "canonical": "{\"size\":9007199254740993,\"chunk\":67108864,\"thumb\":\"\",\"chunks\":[\"b18efa847f7a3fa48fe0aafd4a6250aa5129740e05126859377af20cedafdeee\"]}",
+      "manifestHash": "76a85ccdfe8b5dbe2eb0fb15da9842fd4722b0e4ae9184e53b9c3fd39f879f77"
+    }
+  ]
+}

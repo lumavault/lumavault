@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -28,6 +29,9 @@ import (
 type countingChunks struct {
 	chunkstore.ChunkStore
 	gets, ranges, stats atomic.Int64
+	// afterStat, when set, runs after each StatChunks, between a commit's chunk check and its
+	// metadata write.
+	afterStat func()
 }
 
 func (c *countingChunks) GetChunk(ctx context.Context, hash string) (io.ReadCloser, int64, error) {
@@ -42,7 +46,11 @@ func (c *countingChunks) ReadChunkRange(ctx context.Context, hash string, off, n
 
 func (c *countingChunks) StatChunks(ctx context.Context, hashes []string) (map[string]int64, error) {
 	c.stats.Add(1)
-	return c.ChunkStore.StatChunks(ctx, hashes)
+	sizes, err := c.ChunkStore.StatChunks(ctx, hashes)
+	if c.afterStat != nil {
+		c.afterStat()
+	}
+	return sizes, err
 }
 
 func (c *countingChunks) reset() {
@@ -216,6 +224,54 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+func TestReadyz(t *testing.T) {
+	ready := func(t *testing.T, dir string) (int, string) {
+		t.Helper()
+		h := newHarnessWith(t, []Option{WithReadinessProbe(dir)})
+		res, body := h.do(http.MethodGet, "/readyz", nil, nil)
+		return res.StatusCode, string(bytes.TrimSpace(body))
+	}
+	const ok, unavailable = `{"status":"ok"}`, `{"status":"unavailable"}`
+
+	t.Run("writable folder is ready and left clean", func(t *testing.T) {
+		dir := t.TempDir()
+		if code, body := ready(t, dir); code != http.StatusOK || body != ok {
+			t.Fatalf("readyz: %d %s", code, body)
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 0 {
+			t.Fatalf("probe left files behind: %v", left)
+		}
+	})
+
+	t.Run("missing folder is not ready", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "unmounted")
+		if code, body := ready(t, dir); code != http.StatusServiceUnavailable || body != unavailable {
+			t.Fatalf("readyz: %d %s", code, body)
+		}
+	})
+
+	t.Run("read-only folder is not ready", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory permissions")
+		}
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		if code, body := ready(t, dir); code != http.StatusServiceUnavailable || body != unavailable {
+			t.Fatalf("readyz: %d %s", code, body)
+		}
+	})
+
+	t.Run("not served without a probe folder", func(t *testing.T) {
+		h := newHarness(t)
+		if res, body := h.do(http.MethodGet, "/readyz", nil, nil); res.StatusCode != http.StatusNotFound {
+			t.Fatalf("readyz: %d %s", res.StatusCode, body)
+		}
+	})
+}
+
 func TestUploadLifecycle(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -284,6 +340,20 @@ func TestGRPCWebProtocol(t *testing.T) {
 }
 
 // tmpFiles lists staging files left in the chunk store's tmp directory.
+// chunkPath is where the local chunk store keeps hash on disk.
+func (h *harness) chunkPath(hash string) string {
+	return filepath.Join(h.chunkRoot, "chunks", hash[:2], hash[2:4], hash)
+}
+
+// backdate sets a chunk's mtime age into the past, as if its GC lease were last renewed then.
+func (h *harness) backdate(hash string, age time.Duration) {
+	h.t.Helper()
+	old := time.Now().Add(-age)
+	if err := os.Chtimes(h.chunkPath(hash), old, old); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 func (h *harness) tmpFiles() []os.DirEntry {
 	h.t.Helper()
 	entries, err := os.ReadDir(filepath.Join(h.chunkRoot, "tmp"))

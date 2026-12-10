@@ -22,3 +22,14 @@ export type NewHousehold = Pick<
 export type AllowancePatch = Partial<
   Pick<Household, 'storageCapBytes' | 'enabledApps' | 'memberLimit'>
 >
+
+/** A household's usage counters next to what they should add up to. */
+export interface HouseholdUsageDrift {
+  householdId: string
+  usedBytes: bigint
+  /** Sum of the household's active object claims. */
+  claimedBytes: bigint
+  reservedBytes: bigint
+  /** Sum of the household's pending upload reservations. */
+  pendingBytes: bigint
+}

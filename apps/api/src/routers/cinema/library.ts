@@ -31,6 +31,7 @@ import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-r
 import { isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
+import { log } from '#/lib/logger.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import { paged } from '#/lib/paging.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
@@ -44,6 +45,7 @@ import {
   uuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { auditActor } from '#/services/audit/index.js'
 import { removeMediaFile } from '#/services/cinema-library/index.js'
 import { finishUpload, type FinishedUpload } from '#/services/quotas/index.js'
 
@@ -73,7 +75,7 @@ const streamIndexSchema = nonNegativeIntSchema('stream_index')
 const channelsSchema = positiveIntSchema('channels')
 
 async function finishSharedCinemaReservation(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  ctx: Pick<ModuleContext, 'db' | 'apps' | 'gateway'>,
   userId: string,
   reservationId: string,
   objectId: string,
@@ -135,7 +137,7 @@ async function inspectStoredHlsVideo(
 }
 
 async function claimOptionalHlsVideoUpload(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  ctx: Pick<ModuleContext, 'db' | 'apps' | 'gateway'>,
   userId: string,
   rawReservationId: string,
   rawObjectId: string,
@@ -209,7 +211,7 @@ async function claimOptionalHlsVideoUpload(
  * error releases only objects this request claimed, never ones owned by other records.
  */
 async function claimAudioTrackUploads(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  ctx: Pick<ModuleContext, 'db' | 'apps' | 'gateway'>,
   userId: string,
   tracks: readonly AudioTrackInput[],
   releasable: Set<string>,
@@ -640,8 +642,12 @@ export const module: ApiModule = {
             releasable,
             mediaFileId,
           )
-        } catch {
-          // Surface the reservation/object pairing error after releasing claimed uploads.
+        } catch (err) {
+          // The pairing error below is what the caller needs; the claim failure only goes to the log.
+          log().error(
+            { err, media_file_id: mediaFileId },
+            'claiming uploads failed while rejecting a mismatched media file audio update',
+          )
         }
         if (releasable.size > 0) {
           await releaseObjectsBestEffort(ctx, [...releasable])
@@ -880,10 +886,10 @@ export const module: ApiModule = {
     })
 
     router.rpc(CinemaService.method.deleteMediaFile, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
+      const viewer = await requireSuperAdmin(call, ctx)
       const mediaFileId = parseInput(mediaFileIdSchema, req.mediaFileId)
 
-      await removeMediaFile(ctx, mediaFileId)
+      await removeMediaFile(ctx, mediaFileId, auditActor(call.values, viewer))
       return {}
     })
   },

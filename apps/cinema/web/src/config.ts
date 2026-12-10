@@ -5,13 +5,69 @@ export interface CinemaConfig {
   allowedOrigins: string[]
 }
 
-const env = import.meta.env
-const portalUrl = env.VITE_PORTAL_URL?.trim() || 'http://localhost:3000'
-const cinemaUrl = env.VITE_CINEMA_URL?.trim() || 'http://localhost:3002'
-
-export const cinemaConfig: CinemaConfig = {
-  apiUrl: env.VITE_API_URL?.trim() || 'http://localhost:4000',
-  portalUrl,
-  cinemaUrl,
-  allowedOrigins: [portalUrl, cinemaUrl],
+// Same shape Portal reads, so the web container writes one config.js for both apps.
+export interface RuntimeCinemaConfig {
+  apiUrl?: string
+  gatewayUrl?: string
+  portalUrl?: string
+  appUrls?: {
+    photos?: string
+    cinema?: string
+    arcade?: string
+  }
 }
+
+export interface CinemaEnv {
+  readonly [key: string]: unknown
+  readonly VITE_API_URL?: string
+  readonly VITE_PORTAL_URL?: string
+  readonly VITE_CINEMA_URL?: string
+}
+
+declare global {
+  var __LUMAVAULT_CONFIG__: RuntimeCinemaConfig | undefined
+}
+
+const DEFAULT_API_URL = 'http://localhost:4000'
+const DEFAULT_PORTAL_URL = 'http://localhost:3000'
+const DEFAULT_CINEMA_URL = 'http://localhost:3002'
+
+function firstNonEmpty(
+  runtimeValue: string | undefined,
+  envValue: string | undefined,
+  fallback: string,
+): string {
+  const fromRuntime = runtimeValue?.trim()
+  if (fromRuntime) return fromRuntime
+  const fromEnv = envValue?.trim()
+  if (fromEnv) return fromEnv
+  return fallback
+}
+
+// Runtime config from public/config.js wins over build-time values so one build serves any domain.
+export function resolveCinemaConfig(
+  runtime: RuntimeCinemaConfig | undefined,
+  env: CinemaEnv,
+): CinemaConfig {
+  const portalUrl = firstNonEmpty(
+    runtime?.portalUrl,
+    env.VITE_PORTAL_URL,
+    DEFAULT_PORTAL_URL,
+  )
+  const cinemaUrl = firstNonEmpty(
+    runtime?.appUrls?.cinema,
+    env.VITE_CINEMA_URL,
+    DEFAULT_CINEMA_URL,
+  )
+  return {
+    apiUrl: firstNonEmpty(runtime?.apiUrl, env.VITE_API_URL, DEFAULT_API_URL),
+    portalUrl,
+    cinemaUrl,
+    allowedOrigins: [portalUrl, cinemaUrl],
+  }
+}
+
+export const cinemaConfig: CinemaConfig = resolveCinemaConfig(
+  globalThis.__LUMAVAULT_CONFIG__,
+  import.meta.env,
+)

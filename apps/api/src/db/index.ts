@@ -1,9 +1,22 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { log, rootLogger } from '#/lib/logger.js'
 import { listSourceFiles } from '#/server/source-files.js'
+import { sql } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 
-import { DB_SCHEMAS, SCHEMAS_DIR_NAME, type DbSchema } from './constants.js'
+import {
+  DB_BOOT_RETRY_INITIAL_MS,
+  DB_BOOT_RETRY_MAX_MS,
+  DB_BOOT_WAIT_MS,
+  DB_CONNECTION_WAIT_MS,
+  DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+  DB_SCHEMAS,
+  DB_STATEMENT_TIMEOUT_MS,
+  SCHEMAS_DIR_NAME,
+  type DbSchema,
+} from './constants.js'
+import { isPostgresNotReady, pgErrorCode } from './errors.js'
 
 export { DB_SCHEMAS, type DbSchema } from './constants.js'
 
@@ -18,10 +31,101 @@ export interface Database {
   close(): Promise<void>
 }
 
-/** Opens a connection pool. Call close on shutdown. */
-export function createDatabase(url: string): Database {
-  const pool = new pg.Pool({ connectionString: url })
+/** Limits on how long a query may wait. Each defaults to its constant in db/constants.ts. */
+export interface DatabaseTimeouts {
+  connectionWaitMs?: number
+  statementTimeoutMs?: number
+  idleInTransactionTimeoutMs?: number
+}
+
+/**
+ * Opens a connection pool whose queries give up instead of hanging when Postgres or its disk
+ * stalls. Call close on shutdown.
+ */
+export function createDatabase(
+  url: string,
+  timeouts: DatabaseTimeouts = {},
+): Database {
+  const pool = new pg.Pool({
+    connectionString: url,
+    connectionTimeoutMillis: timeouts.connectionWaitMs ?? DB_CONNECTION_WAIT_MS,
+    // Sent at connect time, so these are each session's defaults and reset returns to them.
+    statement_timeout: timeouts.statementTimeoutMs ?? DB_STATEMENT_TIMEOUT_MS,
+    idle_in_transaction_session_timeout:
+      timeouts.idleInTransactionTimeoutMs ?? DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+  })
+  // Without a listener, an idle client dropped by a Postgres restart crashes the process.
+  // The pool discards that client and opens a fresh one on the next query.
+  pool.on('error', logIdleClientError)
   return { db: drizzle(pool), pool, close: () => pool.end() }
+}
+
+function logIdleClientError(err: Error): void {
+  const code = pgErrorCode(err)
+  // Sockets keep the context of the request that opened them, so log() would name a stale request.
+  rootLogger.error({ err, code }, 'postgres idle connection lost')
+}
+
+/** Resolves when Postgres answers a trivial query within timeoutMs, and rejects otherwise. */
+export async function pingDatabase(
+  db: Pick<Db, 'execute'>,
+  timeoutMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`postgres did not answer within ${timeoutMs}ms`)),
+      timeoutMs,
+    )
+  })
+  try {
+    await Promise.race([db.execute(sql`select 1`), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface WaitForDatabaseOptions {
+  timeoutMs?: number
+  initialDelayMs?: number
+  maxDelayMs?: number
+}
+
+/**
+ * Resolves once Postgres answers a query, retrying while it is still starting or unreachable.
+ * Throws the last error when the wait runs out, and any other error at once, such as a wrong
+ * password or a missing database.
+ */
+export async function waitForDatabase(
+  pool: Pick<pg.Pool, 'query'>,
+  options: WaitForDatabaseOptions = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? DB_BOOT_WAIT_MS
+  const maxDelayMs = options.maxDelayMs ?? DB_BOOT_RETRY_MAX_MS
+  let delayMs = options.initialDelayMs ?? DB_BOOT_RETRY_INITIAL_MS
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    try {
+      await pool.query('select 1')
+      return
+    } catch (err) {
+      const remainingMs = deadline - Date.now()
+      if (!isPostgresNotReady(err) || remainingMs <= 0) {
+        throw err
+      }
+      const waitMs = Math.min(delayMs, remainingMs)
+      log().warn(
+        {
+          code: pgErrorCode(err),
+          reason: (err as Error).message,
+          retry_in_ms: waitMs,
+        },
+        'postgres not ready, retrying',
+      )
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      delayMs = Math.min(delayMs * 2, maxDelayMs)
+    }
+  }
 }
 
 /** Parses one Postgres schema name from DB_SCHEMA. Throws when empty or unknown. */

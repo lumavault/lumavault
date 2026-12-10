@@ -1,6 +1,7 @@
 import { create, toJson } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  DownloadStep,
   DownloaderStatusSchema,
   DownloadJobStatsSchema,
   TitleDownloadStatsSchema,
@@ -12,7 +13,10 @@ import {
   downloaderStatusFromWire,
   downloadJobStatsFromWire,
   downloadStatsToWire,
+  downloadStepFromWire,
+  downloadStepToWire,
   titleDownloadStatsToWire,
+  viewerStepFor,
   type DownloaderStatusValue,
   type LiveJobStats,
 } from '#/routers/cinema-sources/convert.js'
@@ -77,8 +81,10 @@ const STATUS: DownloaderStatusValue = {
   vpnCountry: 'Netherlands',
   vpnServer: 'nl-ams-01',
   publicIp: '203.0.113.7',
-  tempDiskReservedBytes: 5_000_000_000n,
-  tempDiskCapBytes: 100_000_000_000n,
+  diskTotalBytes: 1_000_000_000_000n,
+  diskFreeBytes: 400_000_000_000n,
+  diskUnwrittenBytes: 5_000_000_000n,
+  diskFloorBytes: 50_000_000_000n,
   slotsInUse: 2,
   slotCount: 6,
   conversionsRunning: 1,
@@ -169,7 +175,7 @@ describe('downloadStatsToWire', () => {
       BigInt(NEWEST_AT.getTime() / 1000),
     )
     expect(wire.downloader?.publicIp).toBe('203.0.113.7')
-    expect(wire.downloader?.tempDiskCapBytes).toBe(100_000_000_000n)
+    expect(wire.downloader?.diskFloorBytes).toBe(50_000_000_000n)
   })
 
   it('leaves the downloader unset and history time unset when empty', () => {
@@ -265,5 +271,22 @@ describe('titleDownloadStatsToWire', () => {
     expect(wire.step).toBe(ViewerStep.UNSPECIFIED)
     expect(wire.percent).toBeUndefined()
     expect(wire.target?.target).toEqual({ case: 'tmdbMovieId', value: 603 })
+  })
+})
+
+describe('waiting for disk', () => {
+  it('round-trips the step between the wire and storage', () => {
+    expect(downloadStepFromWire(DownloadStep.WAITING_FOR_DISK)).toBe(
+      'waiting_for_disk',
+    )
+    expect(downloadStepToWire('waiting_for_disk')).toBe(
+      DownloadStep.WAITING_FOR_DISK,
+    )
+  })
+
+  it('shows viewers Waiting for space', () => {
+    expect(viewerStepFor(jobRow({ downloaderStep: 'waiting_for_disk' }))).toBe(
+      ViewerStep.WAITING_FOR_SPACE,
+    )
   })
 })

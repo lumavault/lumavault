@@ -43,7 +43,10 @@ function formatMatchSummary(summary: MatchSweepSummary): string {
 export const module: ApiModule = {
   name: 'cinema-matcher',
   start(ctx) {
-    matcher = createCinemaMatcher(ctx)
+    matcher = createCinemaMatcher(ctx, {
+      scheduledRun: () =>
+        ctx.workers.runScheduled(ctx, CINEMA_MATCHER_WORKER_ID),
+    })
     matcher.start()
   },
   async stop() {
@@ -55,11 +58,13 @@ export const module: ApiModule = {
       id: CINEMA_MATCHER_WORKER_ID,
       name: 'Cinema auto-matcher',
       description:
-        'Matches unmatched Cinema media files against TMDB, bypassing the 15-minute uncertain retry backoff.',
+        'Matches unmatched Cinema media files against TMDB. A manual run skips the 15-minute wait for uncertain files and the backoff for files that keep failing.',
       schedule: 'Every 30 seconds (15m retry backoff)',
-      async run(ctx) {
+      async run(ctx, { trigger }) {
         const summary = matcher
-          ? await matcher.runOnce({ bypassUncertainBackoff: true })
+          ? await matcher.runOnce({
+              bypassBackoff: trigger === 'manual',
+            })
           : await matchUnmatchedMediaFiles(ctx)
         return formatMatchSummary(summary)
       },

@@ -33,6 +33,7 @@ type Gateway struct {
 	chunks  map[string][]byte
 	objects map[string]*lumavaultv1.CommitObjectRequest
 	puts    int
+	full    bool
 }
 
 // New starts a fake Gateway that accepts the given upload ticket. Close it with g.Server.Close.
@@ -53,6 +54,14 @@ func (g *Gateway) Seed(data []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.chunks[hex.EncodeToString(sum[:])] = data
+}
+
+// SetFull makes the Gateway refuse chunks with HTTP 507 and commits with resource_exhausted, as
+// the real one does below its free-space reserve.
+func (g *Gateway) SetFull(full bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.full = full
 }
 
 // Puts is how many chunk uploads the Gateway accepted.
@@ -103,6 +112,9 @@ func (g *Gateway) CommitObject(ctx context.Context, req *lumavaultv1.CommitObjec
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.full {
+		return nil, connect.NewError(connect.CodeResourceExhausted, "not enough free disk space")
+	}
 	whole := sha256.New()
 	for _, h := range req.GetChunkHashes() {
 		data, ok := g.chunks[h]
@@ -136,6 +148,11 @@ func (g *Gateway) putChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.mu.Lock()
+	if g.full {
+		g.mu.Unlock()
+		http.Error(w, "not enough free disk space", http.StatusInsufficientStorage)
+		return
+	}
 	g.chunks[hash] = data
 	g.puts++
 	g.mu.Unlock()

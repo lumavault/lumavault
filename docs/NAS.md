@@ -1,0 +1,452 @@
+# Running LumaVault on a NAS
+
+These steps take an empty Linux box, such as a home NAS, to a working LumaVault site on your own
+domain. Everything runs in Docker from published images, so the NAS needs no source checkout and
+no build tools. The stack starts itself after a reboot and restarts any container that crashes.
+
+Visitors reach the NAS through a free Cloudflare Tunnel, so you never open ports on your router
+and nothing listens on your home network. Cloudflare handles HTTPS.
+
+| Subdomain               | Serves                                      |
+| :---------------------- | :------------------------------------------ |
+| `portal.<your domain>`  | The Portal web app                          |
+| `cinema.<your domain>`  | The Cinema web app                          |
+| `api.<your domain>`     | The API                                     |
+| `storage.<your domain>` | The Storage Gateway (photo and video bytes) |
+| `relay.<your domain>`   | The Cinema downloader's Play now relay      |
+| `status.<your domain>`  | The monitor's status page, for you alone    |
+
+The relay answers with an error until you turn on the downloader.
+
+## What runs
+
+The stack lives in [`deploy/nas/compose.yaml`](../deploy/nas/compose.yaml). Docker calls the
+project `lumavault`.
+
+- `postgres` holds users, households, catalogs and every other record.
+- `migrate` runs once each time you start the stack. When an upgrade changes the database, it
+  saves a copy of Postgres first, then creates and upgrades the tables. The API starts only once
+  it succeeds.
+- `gateway` stores the media bytes.
+- `api` serves the apps and runs background work.
+- `web` serves the Portal and Cinema and sends the api, storage and relay subdomains to their
+  containers.
+- `cloudflared` keeps the tunnel to Cloudflare open.
+- `backup` saves Postgres and the media off the NAS each night, once you turn it on.
+- `gatus` watches the other containers and sends a push to your phone when something needs
+  attention, and another when it is fixed.
+- `vpn` and `downloader` fetch Cinema downloads through a Surfshark VPN, once you turn them on.
+  Nothing else depends on them, so the site keeps working when they stop.
+
+## 1. Install Docker
+
+Install Docker Engine with the Compose plugin by following
+[Docker's guide for your distribution](https://docs.docker.com/engine/install/). On a NAS whose
+system ships Docker (such as UGOS Pro), install its Docker app instead.
+
+Make Docker start at boot, so the stack comes back after a power cut:
+
+```bash
+sudo systemctl enable --now docker
+```
+
+Check that it works:
+
+```bash
+docker compose version
+```
+
+## 2. Create the data folders
+
+The stack keeps its data in four folders you choose.
+
+- Postgres must be on a disk inside the NAS, never a network share. A database on a network
+  share can be corrupted by a dropped connection.
+- The Gateway folder holds every photo, movie and game, so put it on your big storage pool.
+- The downloader folder holds partial downloads while they convert. Put it on a disk of its
+  own, apart from the Gateway folder, so a big download cannot fill the disk your media lives
+  on. A 500 GB SSD works, and so does a 2 TB one: a job holds room for twice its source file,
+  and more space just lets more jobs run at once. Create the folder even if you never turn the
+  downloader on.
+- The dumps folder holds a copy of Postgres from before each upgrade that changed it, the
+  newest 5. Each copy is about the size of the database. Keep it outside the Postgres folder.
+
+Each image runs as a fixed user, so give each folder to that user once. Postgres runs as user
+70, and the Gateway, the downloader and the migrations as user 10001. For example:
+
+```bash
+sudo mkdir -p /volume1/lumavault/postgres /volume1/lumavault/media /volume1/lumavault/downloader /volume1/lumavault/dumps
+```
+
+```bash
+sudo chown 70:70 /volume1/lumavault/postgres
+```
+
+```bash
+sudo chown 10001:10001 /volume1/lumavault/media /volume1/lumavault/downloader /volume1/lumavault/dumps
+```
+
+The dumps hold every account and record, so keep that folder private:
+
+```bash
+sudo chmod 700 /volume1/lumavault/dumps
+```
+
+Swap in your own paths. Starting fresh is the plan: copying data over from an older LumaVault
+is not covered here.
+
+## 3. Get the stack files
+
+Pick the version to run. Each image is tagged with the full git commit it was built from, and
+all four images share one tag. Use a commit on `main` whose "Publish images" run finished, from
+the repository's Actions tab.
+
+Make a folder for the stack and download the compose file and the settings template from that
+commit:
+
+```bash
+mkdir -p ~/lumavault && cd ~/lumavault
+```
+
+```bash
+SHA=<full commit hash>
+curl -fsSLo compose.yaml "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/compose.yaml"
+curl -fsSLo .env "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/.env.example"
+chmod 600 .env
+```
+
+The images are public, so pulling them needs no sign-in. If a pull answers "denied" or
+"unauthorized", the packages are still private: a maintainer must switch each of `gateway`,
+`api`, `web` and `downloader` to Public once, on the organization's Packages page under Package
+settings, Change visibility.
+
+## 4. Move your domain's DNS to Cloudflare
+
+Skip this if your domain already uses Cloudflare.
+
+1. Create a free account at https://dash.cloudflare.com and choose "Add a domain".
+2. Pick the Free plan. Cloudflare shows two nameservers.
+3. At the company you bought the domain from, replace its nameservers with those two.
+4. Wait until Cloudflare emails that the domain is active. This is often minutes, sometimes hours.
+
+Cloudflare's free plan terms discourage serving lots of video through it. Light, personal use is
+usually fine; heavy streaming may get flagged.
+
+## 5. Create the tunnel
+
+The tunnel is set up in the Cloudflare dashboard, and the NAS only needs its token.
+
+1. If an older LumaVault ran a tunnel for this domain (for example `make prod` on a Mac), remove
+   its records first: in the domain's DNS page, delete the `portal`, `cinema`, `api`, `storage`
+   and `relay` records that point at a `cfargotunnel.com` address. Then delete the old tunnel
+   under Zero Trust, Networks, Tunnels. Cloudflare refuses a new hostname while an old record
+   with the same name exists.
+2. In the Cloudflare dashboard, open Zero Trust, then Networks, then Tunnels, and choose
+   "Create a tunnel". Pick Cloudflared and name it, for example `lumavault`.
+3. The next page shows install commands containing a long token after `--token`. Copy only the
+   token. You do not need to run any of the commands.
+4. Add five public hostnames to the tunnel, one per subdomain: `portal`, `cinema`, `api`,
+   `storage` and `relay`, each on your domain. For every one, set the service type to HTTP and
+   the URL to `web:8090`.
+
+Anyone with the token can run your tunnel, so treat it like a password.
+
+## 6. Fill in the settings
+
+Open `.env` and fill in every line the comments do not mark as optional:
+
+- `LUMAVAULT_IMAGE_TAG` is the commit hash from step 3.
+- `LUMAVAULT_DOMAIN` is your domain, such as `example.com`.
+- `LUMAVAULT_POSTGRES_DIR`, `LUMAVAULT_GATEWAY_DIR`, `LUMAVAULT_DOWNLOADER_DIR` and
+  `LUMAVAULT_DUMPS_DIR` are the folders from step 2.
+- `LUMAVAULT_FREE_SPACE_RESERVE` is how much free disk the Gateway always leaves, such as
+  `50GB`. It stops taking uploads once free space drops below it.
+- `LUMAVAULT_TUNNEL_TOKEN` is the token from step 5.
+- `POSTGRES_PASSWORD`, `LUMAVAULT_TICKET_SECRET`, `LUMAVAULT_SERVICE_KEY`, `BETTER_AUTH_SECRET`
+  and `LUMAVAULT_RELAY_SECRET` each get their own random value. Make each one with
+  `openssl rand -hex 32`.
+- `SMTP_URL` is the mail server that sends invites, sign-in links and password resets, for
+  example your email provider's SMTP relay.
+- `LUMAVAULT_ADMIN_EMAIL` is your email. Until first-time setup is done, whoever opens the
+  Portal first becomes the Super-Admin, and the site is public from its first start, so this
+  limits that to you.
+- `LUMAVAULT_NTFY_TOPIC`, `LUMAVAULT_NTFY_TOKEN`, `LUMAVAULT_STATUS_TOKEN` and
+  `LUMAVAULT_BACKUP_PING_TOKEN` are the alert settings. Follow steps 1 and 2 of
+  [Turn on alerts](#turn-on-alerts) to fill them in.
+
+Leave the downloader settings at the end empty for now. The stack refuses to start while any
+required setting is empty, and Postgres refuses the development password `lumavault`.
+
+## 7. Start it
+
+```bash
+docker compose up -d
+```
+
+The first start pulls the images and creates the database, which takes a minute or two. Check
+that every container is running and healthy:
+
+```bash
+docker compose ps
+```
+
+Then open `https://portal.<your domain>` and finish first-time setup.
+
+## Turn on the downloader
+
+The Cinema downloader fetches the movies and shows people request. All of its traffic goes
+through a Surfshark VPN: it shares the `vpn` container's network, whose firewall lets it reach
+only the tunnel and the other containers. If the tunnel drops, the downloader cannot reach the
+internet at all. See [the downloader's README](../services/downloader/README.md) for how this is
+enforced.
+
+1. Get a WireGuard private key and address from Surfshark, as in
+   [the downloader's setup](../services/downloader/README.md#setup), step 1.
+2. Create a Super-Admin API key in the Portal at `/admin/api-keys`.
+3. In `.env`, fill in `SURFSHARK_WIREGUARD_PRIVATE_KEY`, `SURFSHARK_WIREGUARD_ADDRESSES`,
+   `LUMAVAULT_DOWNLOADER_HOME_IP` (your home public IP, from `curl https://api.ipify.org`) and
+   `LUMAVAULT_DOWNLOADER_API_KEY`, and optionally `SURFSHARK_SERVER_COUNTRIES`.
+4. Uncomment `COMPOSE_PROFILES=downloader` in `.env`, then start them:
+
+```bash
+docker compose up -d
+```
+
+Check that the VPN's public IP is a Surfshark address, not your home IP:
+
+```bash
+docker compose exec vpn wget -qO- http://127.0.0.1:8000/v1/publicip/ip
+```
+
+If the `vpn` container restarts, the downloader loses its network with it. About 30 seconds later
+it exits, and Docker starts it again on the VPN's new network. Docker cannot start it while the
+VPN is stopped, so after you stop the VPN yourself, bring both back with `docker compose up -d`.
+`docker compose ps` shows the downloader as unhealthy while the tunnel is down.
+
+### Scratch space
+
+The downloader checks the real free space on its disk before each job, and keeps
+`LUMAVAULT_DOWNLOADER_DISK_FLOOR` free. The default is `50GiB`. A job that does not fit waits
+until space frees up. A file bigger than the whole disk minus the floor is skipped.
+
+Write the floor in B, MiB, GiB or TiB. It does not read `GB`. To change it, uncomment the line
+in `.env` and run `docker compose up -d`.
+
+If the downloader folder is on the same disk as the Gateway folder, raise the floor to at least
+`LUMAVAULT_FREE_SPACE_RESERVE`. Otherwise a download can use the space the Gateway holds back
+and stop uploads. Moving to a bigger disk later needs no change: the floor does not depend on
+the disk's size.
+
+## Turn on backups
+
+Backups are off until you give the `backup` service a restic repository. Follow
+[the backup guide](BACKUPS.md#turn-on-backups), putting the settings in this `.env`, and use
+these commands in the stack folder in place of the `make` ones:
+
+| Guide says         | On the NAS                                         |
+| :----------------- | :------------------------------------------------- |
+| `make backup-init` | `docker compose run --rm backup backup.sh init`    |
+| `make backup`      | `docker compose run --rm backup backup.sh backup`  |
+| `make restore`     | `docker compose run --rm backup backup.sh restore` |
+
+After changing `.env`, run `docker compose up -d` so the service picks up the settings.
+
+Restore only fills an empty database and an empty media folder:
+
+1. Stop the app and the database with `docker compose stop api gateway postgres`.
+2. Empty both folders from step 2, keeping the folders and their owners.
+3. Start Postgres alone with `docker compose up -d --wait postgres`.
+4. Run the restore. It takes the latest snapshot, or the one whose ID you add after `restore`.
+5. Start everything with `docker compose up -d`.
+
+## Turn on alerts
+
+The `gatus` container checks the stack every minute or so and sends a push to your phone through
+[ntfy.sh](https://ntfy.sh) when something needs attention. Each problem sends one push when it
+starts and one "resolved" push when it clears, and never repeats in between.
+
+| Check              | Pushes when                                                                            |
+| :----------------- | :------------------------------------------------------------------------------------- |
+| `stack/api`        | The API is not ready, about 3 minutes after it stops                                   |
+| `stack/gateway`    | The Storage Gateway cannot write to its data folder, after about 3 minutes             |
+| `stack/web`        | The web container stops answering, after about 3 minutes                               |
+| `stack/disk`       | Free media space drops below the reserve plus 10% of the disk, checked every 5 minutes |
+| `stack/downloader` | The downloader has not checked in for 15 minutes, once you turn this check on          |
+| `backup/nightly`   | A backup fails, or no backup has worked for 26 hours                                   |
+
+A problem pushes after 3 failed checks in a row and resolves after 2 good ones. A backup pushes
+on its first failure and resolves on the next good backup. Until you
+[turn on backups](#turn-on-backups), expect the backup push a day after the first start: it is
+telling you that nothing is backed up.
+
+A NAS that loses power or internet cannot push anything. For that, the monitor also pings
+[healthchecks.io](https://healthchecks.io) every 5 minutes, which alerts you when the pings stop
+(step 4).
+
+### 1. Set up ntfy
+
+1. Create a free account at https://ntfy.sh/app (Sign up, in the menu).
+2. Pick a topic name. On ntfy.sh anyone who knows a topic's name can read it unless you reserve
+   it, which needs a paid plan, so make the name hard to guess, for example
+   `lumavault-` followed by the output of `openssl rand -hex 8`.
+3. In the web app's Account page, under Access tokens, create a token. It starts with `tk_`.
+4. Install the ntfy app on your phone from its app store and subscribe to your topic on
+   ntfy.sh.
+
+To check the phone receives pushes, send one from the NAS:
+
+```bash
+curl -H "Authorization: Bearer <your token>" -d "Hello from the NAS" https://ntfy.sh/<your topic>
+```
+
+### 2. Fill in the alert settings
+
+In `.env`:
+
+- `LUMAVAULT_NTFY_TOPIC` and `LUMAVAULT_NTFY_TOKEN` are the topic and token from step 1.
+- `LUMAVAULT_STATUS_TOKEN` and `LUMAVAULT_BACKUP_PING_TOKEN` each get their own random value from
+  `openssl rand -hex 32`. The first lets the monitor read the API's disk and downloader checks,
+  the second lets the backup report each run.
+
+Then run `docker compose up -d`.
+
+### 3. Open the status page
+
+The status page at `status.<your domain>` lists every check and its recent results. It has no
+login of its own, so put Cloudflare Access in front of it before you give it a hostname:
+
+1. In the Cloudflare dashboard, open Zero Trust, then Access, then Applications, and choose
+   "Add an application". Pick Self-hosted.
+2. Name it, for example `LumaVault status`, and set the domain to `status.<your domain>`.
+3. Add a policy with the action Allow that includes your email under Emails. Save it.
+4. In Zero Trust, Networks, Tunnels, open your tunnel and add a sixth public hostname:
+   `status` on your domain, service type HTTP, URL `gatus:8080`.
+
+Opening `status.<your domain>` now asks for your email and sends you a one-time code.
+
+### 4. Add the outside dead-man switch
+
+This is optional, and it is the only way to hear about a power cut or a lost internet line.
+
+1. Create a free account at https://healthchecks.io and add a check.
+2. Set its period to 5 minutes and its grace time to 10 minutes.
+3. Under Integrations, pick how it reaches you. Its ntfy integration can push to the same topic.
+4. Copy the check's ping URL, such as `https://hc-ping.com/<uuid>`, into
+   `LUMAVAULT_HEALTHCHECKS_URL` in `.env`, and run `docker compose up -d`.
+
+Within 5 minutes the check in healthchecks.io turns green. Leave the setting empty to turn it off.
+
+### 5. Watch the downloader
+
+Once the [downloader](#turn-on-the-downloader) runs, uncomment
+`LUMAVAULT_WATCH_DOWNLOADER=true` in `.env` and run `docker compose up -d`. The check stays off
+until then, since a downloader that is off never checks in. A stopped VPN cuts the downloader
+off, so this check covers the VPN too.
+
+### Test your alerts
+
+Try each of these once. Each one should send a push, and undoing it a "resolved" push.
+
+1. Stop the API with `docker compose stop api`. A push arrives within about 3 minutes. Start it
+   again with `docker compose start api`.
+2. With backups on, fail one by running it with the wrong restic password:
+   `docker compose run --rm -e RESTIC_PASSWORD=wrong backup backup.sh backup`. A push arrives at
+   once. Run a good one with `docker compose run --rm backup backup.sh backup` to resolve it.
+3. Make the disk look full: set `LUMAVAULT_FREE_SPACE_RESERVE=1000000TB` in `.env` and run
+   `docker compose up -d`. A push arrives within about 15 minutes. Put the old value back and
+   run `docker compose up -d`; the "resolved" push takes about 10 minutes.
+4. Stop the VPN with `docker compose stop vpn`. A push arrives after about 18 minutes. Start it
+   with `docker compose start vpn`, then `docker compose restart downloader`.
+5. Unplug the NAS's network cable. healthchecks.io alerts within about 15 minutes. Plug it back
+   in, and the monitor's next ping clears it.
+
+## Everyday tasks
+
+See what is running and whether it is healthy:
+
+```bash
+docker compose ps
+```
+
+Read a service's logs, for example the API's. Docker keeps the last 100 MB per container:
+
+```bash
+docker compose logs --tail 200 api
+```
+
+Stop everything. Stopped containers stay stopped across reboots until the next `up`:
+
+```bash
+docker compose stop
+```
+
+## Upgrade
+
+1. Set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit. Download that commit's
+   `compose.yaml` as in step 3, and compare its `.env.example` with your `.env` for new
+   settings.
+2. Stop the API, so nothing writes to the database while it is copied and upgraded:
+
+   ```bash
+   docker compose stop api
+   ```
+
+3. Start the stack again. It pulls the new images, runs the migrations, then starts the API:
+
+   ```bash
+   docker compose up -d
+   ```
+
+When the new version changes the database, `migrate` first saves a copy of Postgres in the
+dumps folder, named by the time it was taken, such as `lumavault-2026-12-10T06-43-43Z.dump`.
+`docker compose logs migrate` shows which file it wrote, or that nothing needed changing.
+
+If a migration fails, `docker compose up -d` stops with `service "migrate" didn't complete
+successfully`, and the API stays down. `docker compose logs migrate` says what failed and which
+dump holds the database as it was before. There is no going back to an older version: wait for
+a release that fixes the migration, then restore that dump as below before you upgrade to it.
+
+### Restore the pre-migration dump
+
+A failed migration can leave some tables changed. This puts the whole database back the way the
+dump saved it. Anything written after the dump is lost, which is nothing when you stopped the
+API first.
+
+1. Set `LUMAVAULT_IMAGE_TAG` in `.env` to the release that fixes the migration.
+2. Stop the API, if it is running:
+
+   ```bash
+   docker compose stop api
+   ```
+
+3. Empty the database:
+
+   ```bash
+   docker compose exec postgres dropdb -U lumavault --force lumavault
+   ```
+
+   ```bash
+   docker compose exec postgres createdb -U lumavault lumavault
+   ```
+
+4. Load the dump, swapping in its file name from the dumps folder:
+
+   ```bash
+   docker compose run --rm --no-deps migrate sh -c 'pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="$DATABASE_URL" /dumps/lumavault-2026-12-10T06-43-43Z.dump'
+   ```
+
+5. Start the stack again. The fixed release's migrations run on the restored database:
+
+   ```bash
+   docker compose up -d
+   ```
+
+## What happens when something breaks
+
+- A container whose main process exits is restarted by Docker on its own, without touching the
+  others.
+- After a reboot, Docker starts every container that was running. They may start in any order,
+  so each one waits for what it needs: the API retries Postgres for a minute, then exits and is
+  restarted to try again.
+- A container that hangs without exiting shows as unhealthy in `docker compose ps`, but Docker
+  does not restart it. Restart it by hand with `docker compose restart <service>`.

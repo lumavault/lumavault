@@ -218,20 +218,20 @@ function startServing(
 // Uploads a file and finishes the job, as the downloader does once the download is done.
 async function finish(task: DownloadTask): Promise<string> {
   const client = sourcesClient(admin.headers)
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const prepared = await sdk.prepareUpload(mp4Bytes())
   const { uploadTicket } = await client.prepareDownloadUpload({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
     sizeBytes: 64n,
+    manifestHash: prepared.manifestHash,
   })
-  const uploaded = await new LumaVaultClient({ baseUrl: gw.baseUrl }).upload(
-    mp4Bytes(),
-    {
-      namespace: Namespace.CINEMA,
-      filename: 'download.mp4',
-      mimeType: 'video/mp4',
-      ticket: uploadTicket,
-    },
-  )
+  const uploaded = await sdk.upload(prepared, {
+    namespace: Namespace.CINEMA,
+    filename: 'download.mp4',
+    mimeType: 'video/mp4',
+    ticket: uploadTicket,
+  })
   const { mediaFileId } = await client.finishDownloadJob({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
@@ -251,6 +251,8 @@ async function attachSubtitle(mediaFileId: string): Promise<void> {
   const vtt = new TextEncoder().encode(
     'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n',
   )
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const upload = await sdk.prepareUpload(vtt)
   const prepared = await createClient(
     IamService,
     transport(admin.headers),
@@ -258,16 +260,14 @@ async function attachSubtitle(mediaFileId: string): Promise<void> {
     app: App.CINEMA,
     sizeBytes: BigInt(vtt.byteLength),
     sharedLibrary: true,
+    manifestHash: upload.manifestHash,
   })
-  const uploaded = await new LumaVaultClient({ baseUrl: gw.baseUrl }).upload(
-    vtt,
-    {
-      namespace: Namespace.CINEMA,
-      filename: 'download.ja.vtt',
-      mimeType: 'text/vtt',
-      ticket: prepared.uploadTicket,
-    },
-  )
+  const uploaded = await sdk.upload(upload, {
+    namespace: Namespace.CINEMA,
+    filename: 'download.ja.vtt',
+    mimeType: 'text/vtt',
+    ticket: prepared.uploadTicket,
+  })
   await cinemaClient(admin.headers).addSubtitleTrack({
     mediaFileId,
     reservationId: prepared.reservationId,

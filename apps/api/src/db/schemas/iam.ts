@@ -1,4 +1,5 @@
 import {
+  API_KEY_KINDS,
   API_KEY_SHORT_ID_PATTERN,
   DEFAULT_MEMBER_LIMIT,
   IAM_APPS,
@@ -12,6 +13,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   smallint,
   text,
   timestamp,
@@ -24,16 +26,57 @@ import { organization, user } from './auth.js'
 import { iamSchema } from './namespaces.js'
 
 // Every table in the iam Postgres schema: household allowances and storage accounting,
-// invites, upload reservations and claims, Apple TV pairing, and Super-Admin API keys.
+// invites, upload reservations and claims, Apple TV pairing, API keys, the audit trail,
+// and background worker run history.
 
 // Enums
 
 export const iamApp = iamSchema.enum('app', IAM_APPS)
 
+export const apiKeyKind = iamSchema.enum('api_key_kind', API_KEY_KINDS)
+
 export const uploadReservationStatus = iamSchema.enum(
   'upload_reservation_status',
   ['pending', 'finished', 'cancelled', 'expired'],
 )
+
+// Each kind of audited action. The target type of a row follows from its action.
+export const auditAction = iamSchema.enum('audit_action', [
+  'instance.storage_limit_set',
+  'instance.library_cap_set',
+  'setup.complete',
+  'household.invite_create',
+  'household.invite_revoke',
+  'household.allowance_update',
+  'member.invite_create',
+  'member.invite_cancel',
+  'member.role_update',
+  'member.ownership_transfer',
+  'api_key.create',
+  'api_key.revoke',
+  'worker.run',
+  'user.password_set',
+  'auth.sign_in',
+  'auth.sign_in_failed',
+  'auth.magic_link_request',
+  'auth.password_reset_request',
+  'auth.password_reset',
+  'cinema.media_file_delete',
+  'cinema.media_file_evict',
+  'cinema.source_add',
+  'cinema.source_enable',
+  'cinema.source_remove',
+])
+
+export const workerRunTrigger = iamSchema.enum('worker_run_trigger', [
+  'scheduled',
+  'manual',
+])
+
+export const workerRunStatus = iamSchema.enum('worker_run_status', [
+  'succeeded',
+  'failed',
+])
 
 export const pairingStatus = iamSchema.enum('pairing_status', [
   'pending',
@@ -311,6 +354,7 @@ export const iamApiKeys = iamSchema.table(
     ownerId: text('owner_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    kind: apiKeyKind('kind').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -328,4 +372,63 @@ export const iamApiKeys = iamSchema.table(
     ),
     index('api_keys_owner_idx').on(t.ownerId),
   ],
+)
+
+// Audit trail
+
+// One row per privileged action or sign-in event, kept forever. Ids go null when the user or
+// household is deleted; the actor email snapshot keeps the row readable. A null actor means
+// the server itself, such as a scheduled worker, or a failed sign-in with no matching user.
+export const iamAuditEvents = iamSchema.table(
+  'audit_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    actorUserId: text('actor_user_id').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+    // The actor's email when the row was written, or the email typed on a failed sign-in.
+    actorEmail: text('actor_email'),
+    householdId: text('household_id').references(() => organization.id, {
+      onDelete: 'set null',
+    }),
+    action: auditAction('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    before: jsonb('before').$type<Record<string, unknown>>(),
+    after: jsonb('after').$type<Record<string, unknown>>(),
+    // The X-Request-Id of the request that did the action, so the row links to its log lines.
+    requestId: text('request_id'),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index('audit_events_created_at_idx').on(t.createdAt, t.id),
+    index('audit_events_actor_idx').on(t.actorUserId, t.createdAt),
+  ],
+)
+
+// Worker runs
+
+// One row per finished background worker run, scheduled or manual, kept for a bounded time.
+// The worker id names a registered worker; it is not a foreign key because workers live in code.
+export const iamWorkerRuns = iamSchema.table(
+  'worker_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workerId: text('worker_id').notNull(),
+    trigger: workerRunTrigger('trigger').notNull(),
+    status: workerRunStatus('status').notNull(),
+    // What the run changed, or the error message when it failed.
+    summary: text('summary').notNull(),
+    // The Super-Admin who started a manual run. Null for scheduled runs.
+    actorUserId: text('actor_user_id').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('worker_runs_worker_started_idx').on(t.workerId, t.startedAt)],
 )

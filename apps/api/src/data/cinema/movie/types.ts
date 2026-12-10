@@ -1,4 +1,4 @@
-import type { ArtSlotUpdate } from '#/data/cinema/art.js'
+import type { ArtSlotRetry, ArtSlotUpdate } from '#/data/cinema/art.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
 import type { cinemaMovies } from '#/db/schemas/cinema.js'
 
@@ -51,10 +51,12 @@ export interface MovieArtTarget {
   posterSyncedPath: string | null
   posterObjectId: string | null
   posterClaimActive: boolean
+  posterRetry: ArtSlotRetry
   backdropPath: string | null
   backdropSyncedPath: string | null
   backdropObjectId: string | null
   backdropClaimActive: boolean
+  backdropRetry: ArtSlotRetry
 }
 
 /** Poster and backdrop updates written by updateMovieArt. */

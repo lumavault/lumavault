@@ -15,18 +15,20 @@ function isUnranked(jobId: string) {
 }
 
 /**
- * Stores a queued job's ranked candidates, making it claimable. Null if the job moved on, or
- * was raised to a faster mode than the one the candidates were ranked for.
+ * Stores a queued job's ranked candidates and the title's original language, making it
+ * claimable. Null if the job moved on, or was raised to a faster mode than the one the
+ * candidates were ranked for.
  */
 export async function setDownloadJobCandidates(
   db: DbOrTx,
   jobId: string,
   rankedFor: RequestModeValue,
   candidates: StoredCandidate[],
+  originalLanguage: string | null,
 ): Promise<DownloadJobRow | null> {
   const [row] = await db
     .update(cinemaDownloadJobs)
-    .set({ candidates })
+    .set({ candidates, originalLanguage, rankFailures: 0, nextRankAt: null })
     .where(and(isUnranked(jobId), eq(cinemaDownloadJobs.mode, rankedFor)))
     .returning()
   return row ?? null
@@ -41,6 +43,20 @@ export async function markDownloadJobUnavailable(
   const [row] = await db
     .update(cinemaDownloadJobs)
     .set({ status: 'unavailable', error })
+    .where(isUnranked(jobId))
+    .returning()
+  return row ?? null
+}
+
+/** Records a ranking pass that got no answer and when to rank the job again. Null if the job moved on. */
+export async function deferDownloadJobRanking(
+  db: DbOrTx,
+  jobId: string,
+  retry: { rankFailures: number; nextRankAt: Date },
+): Promise<DownloadJobRow | null> {
+  const [row] = await db
+    .update(cinemaDownloadJobs)
+    .set(retry)
     .where(isUnranked(jobId))
     .returning()
   return row ?? null

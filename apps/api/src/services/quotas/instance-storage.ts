@@ -5,6 +5,7 @@ import type { DiskUsage } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { SHARED_LIBRARY_APPS } from './constants.js'
+import { warnDiskUnavailable } from './disk.js'
 import { getInstanceLimitCeilingBytes, getPoolUsedBytes } from './pool.js'
 import { measureSharedLibrary, type Deps } from './shared-library.js'
 import type { InstanceStorage } from './types.js'
@@ -86,7 +87,7 @@ async function readDisk(
   try {
     return await ctx.gateway.getDiskUsage()
   } catch (err) {
-    console.warn('instance storage: Gateway disk usage unavailable', err)
+    warnDiskUnavailable('instance storage: Gateway disk usage unavailable', err)
     return null
   }
 }

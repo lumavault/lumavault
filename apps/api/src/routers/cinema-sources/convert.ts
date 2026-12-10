@@ -24,6 +24,7 @@ import {
   type CandidateVerdictSchema,
   type DownloaderStatus,
   type DownloaderStatusSchema,
+  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
@@ -48,6 +49,7 @@ import {
   type TitleRequestStatusSchema,
   type WatchDownloadStatsResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import type { NewAudioTrack } from '#/data/cinema/audio/types.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import type {
   DownloadJobEventItem,
@@ -72,7 +74,6 @@ import type {
   StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import type { EvictionFactorKindValue } from '#/db/schemas/cinema/storage.js'
-import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -84,9 +85,12 @@ import {
 import {
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
+  normalizeLanguageCode,
   parseInput,
   positiveIntSchema,
+  requiredObjectIdSchema,
 } from '#/lib/validation.js'
+import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   matchTargetFromWire,
   type CatalogMatchTarget,
@@ -335,20 +339,29 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   preparing_playback: ViewerStep.GETTING_READY_TO_PLAY,
   converting: ViewerStep.FINISHING_UP,
   saving: ViewerStep.FINISHING_UP,
+  waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
 }
 
 /**
  * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
- * Waiting in line. A downloading job shows the downloader's step, or Trying another copy after a
- * failed copy until the next one moves bytes.
+ * Waiting in line, or Low storage while it waits for room to start. A downloading job shows
+ * the downloader's step, or Trying another copy after a failed copy until the next one moves
+ * bytes, or Low storage while its file waits for space. A job that ended for lack of space is
+ * No space rather than Unavailable.
  */
 export function viewerStepFor(job: DownloadJobRow): ViewerStep {
   switch (job.status) {
     case 'queued':
+      if (job.waitReason === 'low_storage') {
+        return ViewerStep.LOW_STORAGE
+      }
       return job.candidates
         ? ViewerStep.WAITING_IN_LINE
         : ViewerStep.FINDING_A_COPY
     case 'downloading': {
+      if (job.waitReason === 'low_storage') {
+        return ViewerStep.LOW_STORAGE
+      }
       const step = job.downloaderStep
       if (job.attempts > 0 && (step === null || step === 'connecting')) {
         return ViewerStep.TRYING_ANOTHER_COPY
@@ -360,6 +373,9 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
     case 'ready':
       return ViewerStep.READY
     case 'unavailable':
+      return job.waitReason === 'low_storage'
+        ? ViewerStep.NO_SPACE
+        : ViewerStep.UNAVAILABLE
     case 'cancelled':
       return ViewerStep.UNAVAILABLE
   }
@@ -461,6 +477,7 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   preparing_playback: DownloadStep.PREPARING_PLAYBACK,
   converting: DownloadStep.CONVERTING,
   saving: DownloadStep.SAVING,
+  waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -564,6 +581,7 @@ const EVENT_CASES: Record<DownloadJobEventKindValue, EventCase> = {
   cancelled: 'cancelled',
   first_frame: 'firstFrame',
   buffering: 'buffering',
+  storage_wait: 'storageWait',
 }
 
 /** A stored event as a DownloadJobEvent message, for Super-Admins only. */
@@ -628,6 +646,7 @@ function leasedTaskBase(row: DownloadJobRow) {
       : undefined,
     target: downloadTargetToWire(downloadJobTarget(row)),
     mode: requestModeToWire(row.mode),
+    originalLanguage: row.originalLanguage ?? '',
   }
 }
 
@@ -669,6 +688,14 @@ export function raceTaskToWire(
 }
 
 /** FailedPrecondition error for a downloader call whose job was cancelled or lease lost. */
+/** Postgres or another backing service went away mid-request; a later retry may work. */
+export function serviceUnavailableError(): ConnectError {
+  return new ConnectError(
+    'a backing service is unavailable, try again',
+    Code.Unavailable,
+  )
+}
+
 export function staleLeaseError(): ConnectError {
   return new ConnectError(
     'job was cancelled or its lease was lost',
@@ -902,8 +929,10 @@ export interface DownloaderStatusValue {
   vpnCountry: string
   vpnServer: string
   publicIp: string
-  tempDiskReservedBytes: bigint
-  tempDiskCapBytes: bigint
+  diskTotalBytes: bigint
+  diskFreeBytes: bigint
+  diskUnwrittenBytes: bigint
+  diskFloorBytes: bigint
   slotsInUse: number
   slotCount: number
   conversionsRunning: number
@@ -988,8 +1017,10 @@ export function downloaderStatusFromWire(
     vpnCountry: status.vpnCountry,
     vpnServer: status.vpnServer,
     publicIp: status.publicIp,
-    tempDiskReservedBytes: status.tempDiskReservedBytes,
-    tempDiskCapBytes: status.tempDiskCapBytes,
+    diskTotalBytes: status.diskTotalBytes,
+    diskFreeBytes: status.diskFreeBytes,
+    diskUnwrittenBytes: status.diskUnwrittenBytes,
+    diskFloorBytes: status.diskFloorBytes,
     slotsInUse: status.slotsInUse,
     slotCount: status.slotCount,
     conversionsRunning: status.conversionsRunning,
@@ -1068,4 +1099,68 @@ export function titleDownloadStatsToWire(
         }
       : undefined,
   }
+}
+
+/** A finished download's audio tracks and the object ID of its HLS video copy, when it has one. */
+export interface DownloadedAudio {
+  hlsVideoObjectId: string | null
+  tracks: NewAudioTrack[]
+}
+
+const downloadedAudioTrackSchema = z.object({
+  streamIndex: nonNegativeIntSchema('audio_tracks.stream_index'),
+  channels: positiveIntSchema('audio_tracks.channels'),
+  objectId: z.union([
+    z.literal(''),
+    requiredObjectIdSchema('audio_tracks.object_id'),
+  ]),
+})
+
+/**
+ * The audio tracks a downloader reports on finish. The HLS video copy and the per-track audio
+ * copies come together or not at all, since the player needs both to switch tracks over HLS.
+ */
+export function downloadedAudioFromWire(req: {
+  audioTracks: DownloadedAudioTrack[]
+  hlsVideoObjectId: string
+}): DownloadedAudio {
+  const hlsVideoObjectId = req.hlsVideoObjectId.trim()
+    ? parseInput(
+        requiredObjectIdSchema('hls_video_object_id'),
+        req.hlsVideoObjectId,
+      )
+    : null
+  const seen = new Set<number>()
+  const tracks = req.audioTracks.map((track): NewAudioTrack => {
+    const parsed = parseInput(downloadedAudioTrackSchema, track)
+    if (seen.has(parsed.streamIndex)) {
+      throw new ConnectError(
+        'duplicate audio track stream_index',
+        Code.InvalidArgument,
+      )
+    }
+    seen.add(parsed.streamIndex)
+    if ((parsed.objectId !== '') !== (hlsVideoObjectId !== null)) {
+      throw new ConnectError(
+        'every audio track needs an object_id exactly when hls_video_object_id is set',
+        Code.InvalidArgument,
+      )
+    }
+    return {
+      streamIndex: parsed.streamIndex,
+      language: normalizeLanguageCode(track.language),
+      label: track.label.trim(),
+      codec: track.codec.trim(),
+      channels: parsed.channels,
+      isDefault: track.isDefault,
+      objectId: parsed.objectId || null,
+    }
+  })
+  if (hlsVideoObjectId !== null && tracks.length === 0) {
+    throw new ConnectError(
+      'hls_video_object_id needs audio tracks with object_id',
+      Code.InvalidArgument,
+    )
+  }
+  return { hlsVideoObjectId, tracks }
 }

@@ -39,6 +39,7 @@ import {
   reserveUpload,
   storeServerObject,
 } from '#/services/quotas/index.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   signUp,
@@ -49,7 +50,8 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { iamClient } from '#test/support/rpc.js'
+import { ROOMY_DISK } from '#test/support/gateway.js'
+import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -67,6 +69,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: '',
       filename: '',
+      createdAt: new Date(),
     })
     return id
   }
@@ -93,6 +96,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt: new Date(),
     }
     this.objects.set(id, stored)
     return stored
@@ -104,11 +108,14 @@ class FakeGateway implements StorageGateway {
 
   async setThumbnail() {}
 
+  async listObjects(): Promise<never> {
+    throw new Error('not used')
+  }
   async runGarbageCollection() {
     return 0
   }
-  async getDiskUsage(): Promise<never> {
-    throw new Error('not used')
+  async getDiskUsage() {
+    return ROOMY_DISK
   }
 }
 
@@ -181,6 +188,7 @@ function prepareSharedUpload(sizeBytes: bigint) {
     app: App.CINEMA,
     sizeBytes,
     sharedLibrary: true,
+    manifestHash: TEST_MANIFEST_HASH,
   })
 }
 
@@ -384,13 +392,38 @@ describe('the cap', () => {
     expect(await codeOf(prepareSharedUpload(1n))).toBe(Code.ResourceExhausted)
     expect(
       await codeOf(
-        iamClient(app, superAdmin.headers).prepareUpload({
-          app: App.ARCADE,
+        reserveUpload(ctx, {
+          userId: superAdmin.id,
+          app: 'arcade',
           sizeBytes: 10n ** 12n,
-          sharedLibrary: true,
+          billing: { kind: 'shared' },
         }),
       ),
     ).toBe('ok')
+  })
+
+  it('audits the cap change, and not a refused one', async () => {
+    const client = sourcesClient(superAdmin.headers)
+    await client.setLibraryStorageCap({ capBytes: 7000n })
+    const rows = await auditDuring(
+      ctx.db,
+      'instance.library_cap_set',
+      async () => {
+        await client.setLibraryStorageCap({})
+        expect(
+          await codeOf(client.setLibraryStorageCap({ capBytes: 2n ** 63n })),
+        ).toBe(Code.InvalidArgument)
+      },
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: superAdmin.id,
+        targetType: 'app',
+        targetId: 'cinema',
+        before: { capBytes: '7000' },
+        after: { capBytes: null },
+      }),
+    ])
   })
 
   it('rejects a cap too large for Postgres', async () => {
@@ -482,9 +515,9 @@ describe('evictions', () => {
       },
     ])
 
-    const { evictions } = await sourcesClient(
-      superAdmin.headers,
-    ).listEvictions({})
+    const { evictions } = await sourcesClient(superAdmin.headers).listEvictions(
+      {},
+    )
     expect(evictions[0]).toMatchObject({
       displayTitle: 'Scored',
       keepScore: 0.25,

@@ -4,7 +4,10 @@ import type {
   DownloadJobRow,
   DownloadTarget,
 } from '#/data/cinema/download-job/types.js'
-import { claimNextDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
+import {
+  claimQueuedDownloadJob,
+  lockNextQueuedDownloadJob,
+} from '#/data/cinema/download-job/update-download-job.js'
 import { updateQualitySettings } from '#/data/cinema/quality-settings/update-quality-settings.js'
 import {
   recordReleaseFailure,
@@ -14,7 +17,10 @@ import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
 import { cinemaQualitySettings } from '#/db/schemas/cinema/quality.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import {
+  cinemaDownloadJobs,
+  type StoredCandidate,
+} from '#/db/schemas/cinema/requests.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
 import {
   AddonError,
@@ -26,6 +32,10 @@ import {
   type TmdbMovieDetails,
   type TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
+import {
+  LEASE_EXPIRED_ERROR,
+  MAX_LEASE_EXPIRATIONS,
+} from '#/routers/cinema-sources/constants.js'
 import {
   loadModules,
   workerDefinitions,
@@ -105,13 +115,21 @@ function torrent(
 let streams: Map<string, AddonCandidate[] | Error>
 // Runs while an add-on is asked, to change the job mid-pass.
 let onAsk: (() => Promise<void>) | null
+// When set, every add-on fails for episodes while still answering for movies.
+let seriesDown: boolean
+// How many times add-ons were asked, by kind of title.
+let asks: { movie: number; series: number }
 
 const fakeAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
-  async getStreams(manifestUrl) {
+  async getStreams(manifestUrl, target) {
     await onAsk?.()
+    asks[target.kind] += 1
+    if (seriesDown && target.kind === 'series') {
+      throw new AddonError('unavailable', 'down')
+    }
     const answer = streams.get(manifestUrl) ?? []
     if (answer instanceof Error) {
       throw answer
@@ -173,6 +191,13 @@ async function eventsOf(jobId: string) {
   }))
 }
 
+async function claimNext(leaseExpiresAt: Date): Promise<DownloadJobRow | null> {
+  return database.db.transaction(async (tx) => {
+    const next = await lockNextQueuedDownloadJob(tx, { now: leaseExpiresAt })
+    return next && claimQueuedDownloadJob(tx, next.id, leaseExpiresAt)
+  })
+}
+
 async function readJob(id: string): Promise<DownloadJobRow> {
   const [row] = await database.db
     .select()
@@ -215,6 +240,8 @@ afterAll(async () => {
 beforeEach(async () => {
   streams = new Map()
   onAsk = null
+  seriesDown = false
+  asks = { movie: 0, series: 0 }
   await database.db.delete(cinemaDownloadJobs)
   await database.db.delete(cinemaReleaseHistory)
   await database.db.delete(cinemaSources)
@@ -343,9 +370,9 @@ describe('chooseCandidatesForQueuedJobs', () => {
 
     await chooseCandidatesForQueuedJobs(ctx)
 
-    expect(
-      (await readJob(job.id)).candidates!.map((c) => c.streamTitle),
-    ).toEqual(['english'])
+    const row = await readJob(job.id)
+    expect(row.candidates!.map((c) => c.streamTitle)).toEqual(['english'])
+    expect(row.originalLanguage).toBe('en')
   })
 
   it('ranks a Play now job with the watchable floor, ahead of When ready jobs', async () => {
@@ -503,15 +530,111 @@ describe('chooseCandidatesForQueuedJobs', () => {
 
     expect((await chooseCandidatesForQueuedJobs(ctx)).waiting).toBe(1)
 
+    // No enabled source is not the job's fault, so it is not counted against it.
+    const later = new Date(Date.now() + 60 * 60_000)
     const [alpha, beta] = await database.db.select().from(cinemaSources)
     await setSourceEnabled(ctx.db, alpha!.id, false)
     await setSourceEnabled(ctx.db, beta!.id, false)
-    expect((await chooseCandidatesForQueuedJobs(ctx)).waiting).toBe(1)
+    expect(
+      (await chooseCandidatesForQueuedJobs(ctx, { now: () => later })).waiting,
+    ).toBe(1)
 
     const row = await readJob(job.id)
-    expect(row.status).toBe('queued')
-    expect(row.candidates).toBeNull()
+    expect(row).toMatchObject({
+      status: 'queued',
+      candidates: null,
+      rankFailures: 1,
+    })
     expect(await eventsOf(job.id)).toEqual([])
+  })
+
+  it('skips a job whose sources gave no answer until its next try is due', async () => {
+    streams.set(ALPHA_URL, new AddonError('timeout', 'slow'))
+    streams.set(BETA_URL, new AddonError('unavailable', 'down'))
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    const start = new Date()
+
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => start }),
+    ).toMatchObject({ waiting: 1, ranked: 0 })
+    const failed = await readJob(job.id)
+    expect(failed.rankFailures).toBe(1)
+    const waitMs = failed.nextRankAt!.getTime() - start.getTime()
+    expect(waitMs).toBeGreaterThanOrEqual(48_000)
+    expect(waitMs).toBeLessThanOrEqual(72_000)
+
+    // The next pass, 30 seconds on, leaves the job alone.
+    streams.set(ALPHA_URL, [candidate('good')])
+    streams.set(BETA_URL, [])
+    asks = { movie: 0, series: 0 }
+    const soon = new Date(start.getTime() + 30_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => soon }),
+    ).toMatchObject({ waiting: 0, ranked: 0 })
+    expect(asks.movie).toBe(0)
+
+    // Once the wait runs out the job is ranked and its failure count resets.
+    const due = new Date(start.getTime() + 2 * 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 1 })
+    expect(await readJob(job.id)).toMatchObject({
+      rankFailures: 0,
+      nextRankAt: null,
+    })
+  })
+
+  it('doubles the wait after each failed pass', async () => {
+    streams.set(ALPHA_URL, new AddonError('timeout', 'slow'))
+    streams.delete(BETA_URL)
+    const [, beta] = await database.db.select().from(cinemaSources)
+    await setSourceEnabled(ctx.db, beta!.id, false)
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    let at = new Date()
+    for (const failures of [1, 2, 3]) {
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => at })
+      const row = await readJob(job.id)
+      expect(row.rankFailures).toBe(failures)
+      const minutes = (row.nextRankAt!.getTime() - at.getTime()) / 60_000
+      expect(minutes).toBeGreaterThanOrEqual(0.8 * 2 ** (failures - 1))
+      expect(minutes).toBeLessThanOrEqual(1.2 * 2 ** (failures - 1))
+      at = row.nextRankAt!
+    }
+  })
+
+  it('keeps ranking other jobs while 20 or more keep failing', async () => {
+    seriesDown = true
+    streams.set(ALPHA_URL, [candidate('good')])
+    const failing: DownloadJobRow[] = []
+    for (let episode = 1; episode <= 25; episode += 1) {
+      failing.push(
+        await queue({
+          kind: 'episode',
+          tmdbSeriesId: SERIES_TMDB_ID,
+          seasonNumber: 1,
+          episodeNumber: episode,
+        }),
+      )
+    }
+    const movie = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    const start = new Date()
+
+    // The first pass fills its batch of 20 with failing episodes.
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => start }),
+    ).toMatchObject({ waiting: 20, ranked: 0 })
+    expect((await readJob(movie.id)).candidates).toBeNull()
+
+    // Those 20 now wait, so the next pass reaches the movie behind them.
+    const next = new Date(start.getTime() + 30_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => next }),
+    ).toMatchObject({ waiting: 5, ranked: 1 })
+    expect((await readJob(movie.id)).candidates).toHaveLength(1)
+    for (const job of failing) {
+      expect((await readJob(job.id)).rankFailures).toBe(1)
+    }
   })
 
   it('leaves a job cancelled while its sources were asked alone', async () => {
@@ -545,14 +668,8 @@ describe('chooseCandidatesForQueuedJobs', () => {
       .where(eq(cinemaDownloadJobs.id, other.id))
 
     const now = new Date('2030-01-01T00:00:00Z')
-    const expired = await claimNextDownloadJob(
-      database.db,
-      new Date(now.getTime() - 1_000),
-    )
-    const live = await claimNextDownloadJob(
-      database.db,
-      new Date(now.getTime() + 60_000),
-    )
+    const expired = await claimNext(new Date(now.getTime() - 1_000))
+    const live = await claimNext(new Date(now.getTime() + 60_000))
     expect(expired!.id).toBe(job.id)
     expect(live!.id).toBe(other.id)
     await database.db
@@ -579,14 +696,128 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const requeuedEvents = (await eventsOf(job.id)).filter(
       (e) => e.kind === 'requeued',
     )
-    expect(requeuedEvents).toEqual([{ kind: 'requeued', details: {} }])
+    expect(requeuedEvents).toEqual([
+      {
+        kind: 'requeued',
+        details: {
+          leaseExpirations: 1,
+          maxLeaseExpirations: MAX_LEASE_EXPIRATIONS,
+        },
+      },
+    ])
     expect(
       (await eventsOf(other.id)).filter((e) => e.kind === 'requeued'),
     ).toEqual([])
 
-    const reclaimed = await claimNextDownloadJob(database.db, now)
+    const reclaimed = await claimNext(now)
     expect(reclaimed!.id).toBe(job.id)
     expect(reclaimed!.leaseToken).not.toBe(expired!.leaseToken)
+  })
+
+  describe('a candidate whose lease keeps expiring', () => {
+    const now = new Date('2030-01-01T00:00:00Z')
+    const hashA = 'a'.repeat(40)
+    const hashB = 'b'.repeat(40)
+
+    function stored(infoHash: string): StoredCandidate {
+      return {
+        sourceId: '00000000-0000-4000-8000-0000000000aa',
+        sourceName: 'Alpha',
+        streamTitle: infoHash.slice(0, 4),
+        transport: 'bittorrent',
+        infoHash,
+        fileIndex: 0,
+      }
+    }
+
+    // A downloading job on its first candidate whose lease ran out, after the given expirations.
+    async function expiredJob(
+      leaseExpirations: number,
+      candidates: StoredCandidate[],
+    ): Promise<DownloadJobRow> {
+      const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+      await database.db
+        .update(cinemaDownloadJobs)
+        .set({
+          status: 'downloading',
+          candidates,
+          leaseExpirations,
+          leaseToken: '00000000-0000-4000-8000-000000000001',
+          leaseExpiresAt: new Date(now.getTime() - 1_000),
+        })
+        .where(eq(cinemaDownloadJobs.id, job.id))
+      return job
+    }
+
+    async function failuresOf(infoHash: string): Promise<number> {
+      const [row] = await database.db
+        .select()
+        .from(cinemaReleaseHistory)
+        .where(eq(cinemaReleaseHistory.infoHash, infoHash))
+      return row?.failureCount ?? 0
+    }
+
+    it('counts each expiry and keeps the candidate below the limit', async () => {
+      const job = await expiredJob(1, [stored(hashA), stored(hashB)])
+
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => now })
+
+      expect(await readJob(job.id)).toMatchObject({
+        status: 'queued',
+        attempts: 0,
+        leaseExpirations: 2,
+      })
+      expect(await failuresOf(hashA)).toBe(0)
+    })
+
+    it('fails the candidate on the third expiry and moves to the next one', async () => {
+      const job = await expiredJob(2, [stored(hashA), stored(hashB)])
+
+      const summary = await chooseCandidatesForQueuedJobs(ctx, {
+        now: () => now,
+      })
+
+      expect(summary.requeued).toBe(1)
+      expect(await readJob(job.id)).toMatchObject({
+        status: 'queued',
+        attempts: 1,
+        leaseExpirations: 0,
+        error: LEASE_EXPIRED_ERROR,
+        leaseToken: null,
+      })
+      expect(await failuresOf(hashA)).toBe(1)
+      expect(await failuresOf(hashB)).toBe(0)
+      const events = (await eventsOf(job.id)).filter((e) =>
+        ['requeued', 'attempt_failed', 'attempt_started'].includes(e.kind),
+      )
+      expect(events).toMatchObject([
+        { kind: 'requeued', details: { leaseExpirations: 3 } },
+        {
+          kind: 'attempt_failed',
+          details: { error: LEASE_EXPIRED_ERROR },
+        },
+        { kind: 'attempt_started', details: { candidateIndex: 1 } },
+      ])
+      const reclaimed = await claimNext(now)
+      expect(reclaimed!.id).toBe(job.id)
+    })
+
+    it('ends the job Unavailable when the failed candidate was its last', async () => {
+      const job = await expiredJob(2, [stored(hashA)])
+
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => now })
+
+      expect(await readJob(job.id)).toMatchObject({
+        status: 'unavailable',
+        attempts: 1,
+        error: LEASE_EXPIRED_ERROR,
+      })
+      expect(await failuresOf(hashA)).toBe(1)
+      expect((await eventsOf(job.id)).at(-1)).toMatchObject({
+        kind: 'unavailable',
+        details: { error: LEASE_EXPIRED_ERROR },
+      })
+    })
   })
 
   it('stores packScope, releaseType, releaseGroup, and bingeGroup on ranked candidates', async () => {

@@ -8,7 +8,8 @@ const (
 	defaultDir         = ".lumavault/downloader"
 	defaultJobs        = 6
 	defaultConversions = 1
-	defaultDiskCap     = "200GiB"
+	// Scratch space always left free, so the disk never fills completely.
+	defaultDiskFloor = "50GiB"
 	// 0 lets the OS pick a free port for BitTorrent peers.
 	defaultTorrentPort = 0
 	maxPort            = 65535
@@ -24,18 +25,24 @@ const (
 	envDir         = "LUMAVAULT_DOWNLOADER_DIR"
 	envJobs        = "LUMAVAULT_DOWNLOADER_JOBS"
 	envConversions = "LUMAVAULT_DOWNLOADER_CONVERSIONS"
-	envDiskCap     = "LUMAVAULT_DOWNLOADER_DISK_CAP"
+	envDiskFloor   = "LUMAVAULT_DOWNLOADER_DISK_FLOOR"
 	envAllowList   = "LUMAVAULT_DOWNLOADER_ALLOW_LIST"
 	envVPNControl  = "LUMAVAULT_DOWNLOADER_VPN_CONTROL_URL"
 	envHomeIP      = "LUMAVAULT_DOWNLOADER_HOME_IP"
 	envTorrentPort = "LUMAVAULT_DOWNLOADER_TORRENT_PORT"
 	envRelayPort   = "LUMAVAULT_RELAY_PORT"
+	envRelayFFmpeg = "LUMAVAULT_RELAY_FFMPEG_LIMIT"
+	// One of debug, info, warn, or error, shared with the API and Gateway.
+	envLogLevel = "LUMAVAULT_LOG_LEVEL"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
 	envAPIKey      = "LUMAVAULT_DOWNLOADER_API_KEY"
 	envRelaySecret = "LUMAVAULT_RELAY_SECRET"
 )
 
-// Size suffixes accepted by -disk-cap. Longest first, so GiB is not read as B.
+// The API and Gateway log this header, so one call can be followed across all three services.
+const headerRequestID = "X-Request-Id"
+
+// Size suffixes accepted by -disk-floor. Longest first, so GiB is not read as B.
 var sizeUnits = []struct {
 	suffix string
 	bytes  uint64

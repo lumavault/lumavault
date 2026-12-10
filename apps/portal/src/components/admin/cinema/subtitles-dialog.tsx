@@ -174,13 +174,17 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
       let reservationId = ''
       try {
         const preparedFile = await prepareSubtitleUpload(pickedFile)
+        const preparedUpload = await clients.storage.prepareUpload(
+          preparedFile.bytes,
+        )
         const reservation = await clients.iam.prepareUpload({
           app: App.CINEMA,
           sizeBytes: BigInt(preparedFile.bytes.byteLength),
           sharedLibrary: true,
+          manifestHash: preparedUpload.manifestHash,
         })
         reservationId = reservation.reservationId
-        const object = await clients.storage.upload(preparedFile.bytes, {
+        const object = await clients.storage.upload(preparedUpload, {
           namespace: Namespace.CINEMA,
           ticket: reservation.uploadTicket,
           filename: preparedFile.filename,

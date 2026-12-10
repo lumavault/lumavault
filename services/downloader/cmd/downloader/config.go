@@ -19,12 +19,13 @@ import (
 type config struct {
 	apiURL     string
 	gatewayURL string
-	// apiKey is an API key owned by a Super-Admin.
+	// apiKey is a downloader API key, which reaches only the RPCs the downloader calls.
 	apiKey      string
 	dir         string
 	jobs        int
 	conversions int
-	diskCap     uint64
+	// diskFloor is the scratch space jobs always leave free.
+	diskFloor   uint64
 	torrentPort int
 	// allowList names hosts, IPs, or CIDR ranges links may reach even when private.
 	allowList []string
@@ -36,6 +37,8 @@ type config struct {
 	relaySecret string
 	// relayPort is where the relay listens for the player, outside the VPN.
 	relayPort int
+	// relayFFmpegLimit caps how many player requests run ffmpeg at once.
+	relayFFmpegLimit int
 }
 
 func parseConfig(args []string) (config, error) {
@@ -56,7 +59,11 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	var diskCap, allowList, homeIP string
+	relayFFmpegLimit, err := intFromEnv(envRelayFFmpeg, constants.RelayFFmpegLimit)
+	if err != nil {
+		return cfg, err
+	}
+	var diskFloor, allowList, homeIP string
 
 	fs := flag.NewFlagSet("downloader", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -65,12 +72,13 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&cfg.dir, "dir", stringFromEnv(envDir, defaultDir), "folder for per-job temp files (env "+envDir+")")
 	fs.IntVar(&cfg.jobs, "jobs", jobs, "jobs to run at once (env "+envJobs+")")
 	fs.IntVar(&cfg.conversions, "conversions", conversions, "conversions to run at once (env "+envConversions+")")
-	fs.StringVar(&diskCap, "disk-cap", stringFromEnv(envDiskCap, defaultDiskCap), "temp disk cap, such as 200GiB, in B, MiB, GiB, TiB, or plain bytes (env "+envDiskCap+")")
+	fs.StringVar(&diskFloor, "disk-floor", stringFromEnv(envDiskFloor, defaultDiskFloor), "scratch disk space always left free, such as 50GiB, in B, MiB, GiB, TiB, or plain bytes; raise it to cover the Gateway's reserve when scratch shares the Gateway's disk (env "+envDiskFloor+")")
 	fs.StringVar(&allowList, "allow-list", stringFromEnv(envAllowList, ""), "comma-separated hosts, IPs, or CIDR ranges links may reach even when private (env "+envAllowList+")")
 	fs.StringVar(&cfg.vpnControlURL, "vpn-control-url", stringFromEnv(envVPNControl, defaultVPNControlURL), "gluetun control server URL (env "+envVPNControl+")")
 	fs.StringVar(&homeIP, "home-ip", stringFromEnv(envHomeIP, ""), "home public IP, which traffic must never leave from (env "+envHomeIP+")")
 	fs.IntVar(&cfg.torrentPort, "torrent-port", torrentPort, "BitTorrent peer listen port, 0 for any free port (env "+envTorrentPort+")")
 	fs.IntVar(&cfg.relayPort, "relay-port", relayPort, "Play now relay listen port (env "+envRelayPort+")")
+	fs.IntVar(&cfg.relayFFmpegLimit, "relay-ffmpeg-limit", relayFFmpegLimit, "HLS requests the relay runs ffmpeg for at once (env "+envRelayFFmpeg+")")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -79,8 +87,8 @@ func parseConfig(args []string) (config, error) {
 	}
 	cfg.apiKey = os.Getenv(envAPIKey)
 	cfg.relaySecret = os.Getenv(envRelaySecret)
-	if cfg.diskCap, err = parseSize(diskCap); err != nil {
-		return cfg, fmt.Errorf("-disk-cap: %w", err)
+	if cfg.diskFloor, err = parseSize(diskFloor); err != nil {
+		return cfg, fmt.Errorf("-disk-floor: %w", err)
 	}
 	for _, entry := range strings.Split(allowList, ",") {
 		if entry = strings.TrimSpace(entry); entry != "" {
@@ -97,7 +105,7 @@ func parseConfig(args []string) (config, error) {
 
 	switch {
 	case cfg.apiKey == "":
-		return cfg, fmt.Errorf("%s is required: create an API key in the Portal's Super-Admin area", envAPIKey)
+		return cfg, fmt.Errorf("%s is required: create a Downloader API key in the Portal's Super-Admin area", envAPIKey)
 	case len(cfg.relaySecret) < constants.RelayMinSecretBytes:
 		return cfg, fmt.Errorf("%s is required, at least %d bytes, and must match the API's", envRelaySecret, constants.RelayMinSecretBytes)
 	case !isHTTPURL(cfg.apiURL):
@@ -112,12 +120,12 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-jobs must be at least 1")
 	case cfg.conversions < 1:
 		return cfg, errors.New("-conversions must be at least 1")
-	case cfg.diskCap == 0:
-		return cfg, errors.New("-disk-cap must be more than 0")
 	case cfg.torrentPort < 0 || cfg.torrentPort > maxPort:
 		return cfg, errors.New("-torrent-port must be between 0 and 65535")
 	case cfg.relayPort < 1 || cfg.relayPort > maxPort:
 		return cfg, errors.New("-relay-port must be between 1 and 65535")
+	case cfg.relayFFmpegLimit < 1:
+		return cfg, errors.New("-relay-ffmpeg-limit must be at least 1")
 	}
 	return cfg, nil
 }

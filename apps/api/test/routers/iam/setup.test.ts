@@ -1,6 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { App, Role } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { getAuditEvents } from '#/data/iam/audit-event/get-audit-event.js'
 import { user } from '#/db/schemas/auth.js'
 import { iamHouseholds } from '#/db/schemas/iam.js'
 import { IAM_APPS, SETUP_STORAGE_CAP_BYTES } from '#/iam/constants.js'
@@ -13,7 +14,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { iamClient } from '#test/support/rpc.js'
+import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -174,6 +175,12 @@ describe('first-run setup', () => {
     const users = await server.database.db.select().from(user)
     expect(users).toHaveLength(1)
     expect(users[0]?.role).toBe(SUPER_ADMIN_ROLE)
+    // Only the call that won is audited.
+    const audited = await getAuditEvents(server.ctx.db, {
+      action: 'setup.complete',
+    })
+    expect(audited).toHaveLength(1)
+    expect(audited[0]?.actorUserId).toBe(users[0]?.id)
   })
 
   it('stays closed afterwards', async () => {
@@ -234,6 +241,26 @@ describe('the setup response', () => {
     })
   })
 
+  it('audits setup as done by the new admin', async () => {
+    const viewer = await iamClient(server.app, headers).getViewer({})
+    expect(
+      await getAuditEvents(server.ctx.db, { action: 'setup.complete' }),
+    ).toEqual([
+      expect.objectContaining({
+        actorUserId: viewer.user!.id,
+        actorEmail: 'root@example.com',
+        householdId: viewer.household!.id,
+        targetType: 'instance',
+        after: {
+          name: 'Root',
+          email: 'root@example.com',
+          householdName: 'Home',
+          storageLimitBytes: setup.storageLimitBytes.toString(),
+        },
+      }),
+    ])
+  })
+
   it('stores the instance limit for the storage RPC', async () => {
     const res = await iamClient(server.app, headers).getInstanceStorage({})
     expect(res.storage?.limitBytes).toBe(setup.storageLimitBytes)
@@ -259,6 +286,8 @@ describe('the setup response', () => {
     const res = await iamClient(server.app, headers).prepareUpload({
       app: App.CINEMA,
       sizeBytes: 100n,
+      sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
     })
     expect(res.uploadTicket).toBeTruthy()
   })

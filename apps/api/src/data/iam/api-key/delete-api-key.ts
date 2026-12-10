@@ -4,15 +4,17 @@ import type { DbOrTx } from '#/db/index.js'
 import { iamApiKeys } from '#/db/schemas/iam.js'
 import { eq } from 'drizzle-orm'
 
-/** Deletes a key and reports whether it existed. False for an unknown or malformed ID. */
+import type { ApiKey } from './types.js'
+
+/** Deletes a key and returns it. Null for an unknown or malformed ID. */
 export async function deleteApiKey(
   db: DbOrTx,
   apiKeyId: string,
-): Promise<boolean> {
-  const rows = await db
+): Promise<ApiKey | null> {
+  const [row] = await db
     .delete(iamApiKeys)
     .where(eq(iamApiKeys.id, uuid(apiKeyId)))
-    .returning({ id: iamApiKeys.id })
+    .returning()
     .catch(noRowsOnBadUuid)
-  return rows.length > 0
+  return row ?? null
 }

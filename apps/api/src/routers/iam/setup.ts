@@ -17,8 +17,10 @@ import {
   IAM_APPS,
   SETUP_STORAGE_CAP_BYTES,
 } from '#/iam/constants.js'
+import { log } from '#/lib/logger.js'
 import { emailSchema, parseNonNegativeBigint } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { auditActor, recordAudit } from '#/services/audit/index.js'
 import {
   getInstanceLimitCeiling,
   readDiskOrRefuse,
@@ -132,6 +134,16 @@ export const module: ApiModule = {
           memberLimit: DEFAULT_MEMBER_LIMIT,
         })
         await markSetupCompleted(tx, now)
+        await recordAudit(
+          tx,
+          auditActor(call.values, { userId: admin.id, email }),
+          {
+            action: 'setup.complete',
+            householdId: org.id,
+            targetType: 'instance',
+            after: { name, email, householdName, storageLimitBytes },
+          },
+        )
         return { admin, org, household }
       })
 
@@ -145,7 +157,7 @@ export const module: ApiModule = {
           call.responseHeader.append('set-cookie', cookie)
         }
       } catch (err) {
-        console.error('setup finished but signing the admin in failed', err)
+        log().error({ err }, 'setup finished but signing the admin in failed')
       }
 
       return {

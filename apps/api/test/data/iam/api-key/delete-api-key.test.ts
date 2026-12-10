@@ -36,15 +36,15 @@ function newKey(overrides: Partial<NewApiKey> = {}): NewApiKey {
 }
 
 describe('deleteApiKey', () => {
-  it('deletes a key and reports whether it existed', async () => {
+  it('deletes a key and returns it once', async () => {
     const key = await createApiKey(database.db, newKey())
-    expect(await deleteApiKey(database.db, key.id)).toBe(true)
-    expect(await deleteApiKey(database.db, key.id)).toBe(false)
+    expect(await deleteApiKey(database.db, key.id)).toEqual(key)
+    expect(await deleteApiKey(database.db, key.id)).toBeNull()
     expect(await getApiKeys(database.db)).toEqual([])
   })
 
-  it('is false for an ID that is not a UUID', async () => {
-    expect(await deleteApiKey(database.db, 'nope')).toBe(false)
+  it('is null for an ID that is not a UUID', async () => {
+    expect(await deleteApiKey(database.db, 'nope')).toBeNull()
   })
 })
 

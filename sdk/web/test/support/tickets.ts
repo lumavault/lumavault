@@ -9,7 +9,7 @@ export const TICKET_ENV = {
 }
 
 type Claims =
-  | { k: 'up'; ns: number; max: number }
+  | { k: 'up'; ns: number; max: number; man: string }
   | { k: 'rd'; obj: string }
   | { k: 'rd'; chk: string }
 

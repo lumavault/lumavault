@@ -113,6 +113,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: createHash('sha256').update(input.bytes).digest('hex'),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt: new Date(),
     }
     this.objects.set(id, stored)
     this.blobs.set(id, new Uint8Array(input.bytes))
@@ -124,6 +125,9 @@ class FakeGateway implements StorageGateway {
     this.blobs.delete(objectId)
   }
   async setThumbnail(): Promise<void> {}
+  async listObjects(): Promise<never> {
+    throw new Error('not used')
+  }
   async runGarbageCollection(): Promise<number> {
     return 0
   }
@@ -308,6 +312,113 @@ describe('cinema-art worker with fake Gateway', () => {
     await imageServer?.close()
   })
 
+  it('skips a failing slot until its next try is due and gives up on a path that keeps returning 404', async () => {
+    const [movie] = await database.db
+      .insert(cinemaMovies)
+      .values({
+        tmdbId: uniqueTmdbId(),
+        title: 'Gone',
+        posterPath: '/dead.jpg',
+        backdropPath: '/backdrop-a.jpg',
+      })
+      .returning()
+    let clock = Date.UTC(2026, 0, 1)
+    const sweep = () =>
+      copyPendingCinemaArt(ctx, {
+        imageBaseUrl: imageServer.imageBaseUrl,
+        now: () => clock,
+        onError: () => {},
+      })
+    const posterRetry = async () => {
+      const [row] = await database.db
+        .select()
+        .from(cinemaMovies)
+        .where(eq(cinemaMovies.id, movie!.id))
+      return {
+        failures: row!.posterFailures,
+        nextTryAt: row!.posterNextTryAt,
+        gaveUpPath: row!.posterGaveUpPath,
+      }
+    }
+    const deadRequests = () =>
+      imageServer.requests.filter((r) => r.path === '/t/p/original/dead.jpg')
+        .length
+
+    // The poster 404s while the backdrop on the same row is still copied.
+    expect(await sweep()).toMatchObject({ copied: 1, failed: 1, gaveUp: 0 })
+    const first = await posterRetry()
+    expect(first.failures).toBe(1)
+    const waitMs = first.nextTryAt!.getTime() - clock
+    expect(waitMs).toBeGreaterThanOrEqual(48_000)
+    expect(waitMs).toBeLessThanOrEqual(72_000)
+
+    // Thirty seconds later the poster is not due, so it is not fetched.
+    clock += 30_000
+    expect(await sweep()).toMatchObject({ copied: 0, failed: 0 })
+    expect(deadRequests()).toBe(1)
+
+    // Each later due sweep fails again, until the fifth 404 gives the path up.
+    for (const failures of [2, 3, 4]) {
+      clock += 7 * 60 * 60_000
+      expect(await sweep()).toMatchObject({ failed: 1, gaveUp: 0 })
+      expect((await posterRetry()).failures).toBe(failures)
+    }
+    clock += 7 * 60 * 60_000
+    expect(await sweep()).toMatchObject({ failed: 1, gaveUp: 1 })
+    expect(await posterRetry()).toEqual({
+      failures: 0,
+      nextTryAt: null,
+      gaveUpPath: '/dead.jpg',
+    })
+    expect(deadRequests()).toBe(5)
+
+    clock += 7 * 60 * 60_000
+    expect(await sweep()).toMatchObject({ copied: 0, failed: 0 })
+    expect(deadRequests()).toBe(5)
+
+    // A new TMDB path is tried at once, and a copy clears the backoff state.
+    await database.db
+      .update(cinemaMovies)
+      .set({ posterPath: '/poster-a.jpg' })
+      .where(eq(cinemaMovies.id, movie!.id))
+    expect(await sweep()).toMatchObject({ copied: 1, failed: 0 })
+    expect(await posterRetry()).toEqual({
+      failures: 0,
+      nextTryAt: null,
+      gaveUpPath: null,
+    })
+  })
+
+  it('keeps backing off a slot that fails with something other than 404', async () => {
+    const [movie] = await database.db
+      .insert(cinemaMovies)
+      .values({
+        tmdbId: uniqueTmdbId(),
+        title: 'Flaky',
+        posterPath: '/poster-a.jpg',
+      })
+      .returning()
+    imageHandler = (_req, res) => {
+      res.writeHead(503)
+      res.end('unavailable')
+    }
+    let clock = Date.UTC(2026, 0, 1)
+    for (let i = 0; i < 6; i += 1) {
+      await copyPendingCinemaArt(ctx, {
+        imageBaseUrl: imageServer.imageBaseUrl,
+        now: () => clock,
+        onError: () => {},
+      })
+      clock += 7 * 60 * 60_000
+    }
+    const [row] = await database.db
+      .select()
+      .from(cinemaMovies)
+      .where(eq(cinemaMovies.id, movie!.id))
+    expect(row).toMatchObject({ posterFailures: 6, posterGaveUpPath: null })
+    expect(row!.posterNextTryAt).not.toBeNull()
+  })
+
   it('retries failed fetches on later sweeps and stops early on 429 rate limits', async () => {
     const [movieA] = await database.db
       .insert(cinemaMovies)
@@ -329,11 +440,13 @@ describe('cinema-art worker with fake Gateway', () => {
       .returning()
 
     const errors: unknown[] = []
+    let clock = Date.now()
     const worker = createCinemaArtWorker(ctx, {
       imageBaseUrl: imageServer.imageBaseUrl,
       maxRetries: 1,
       initialBackoffMs: 1,
       sleep: async () => {},
+      now: () => clock,
       onError: (err) => errors.push(err),
     })
 
@@ -348,13 +461,16 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 2,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
     expect(errors).toHaveLength(2)
     expect(errors[0]).toBeInstanceOf(ArtFetchError)
     expect((errors[0] as ArtFetchError).reason).toBe('unavailable')
 
-    // Second sweep: TMDB returns 429; worker stops the sweep immediately instead of hammering.
+    // Second sweep, once the first failure's backoff ran out: TMDB returns 429; worker stops
+    // the sweep immediately instead of hammering.
+    clock += 2 * 60_000
     imageServer.requests.length = 0
     imageHandler = (_req, res) => {
       res.writeHead(429, { 'retry-after': '0' })
@@ -366,6 +482,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 1,
+      gaveUp: 0,
       stoppedByRateLimit: true,
     })
     // Only movieA was requested (1 initial attempt + 1 retry), not movieB.
@@ -384,6 +501,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
 
@@ -459,6 +577,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
 
@@ -550,6 +669,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 4,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
     expect(errors).toHaveLength(4)
@@ -603,6 +723,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 1,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
 
@@ -658,6 +779,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
     // Both orphaned uploads were released cleanly.
@@ -681,6 +803,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
     const [finalRow] = await database.db
@@ -767,6 +890,7 @@ describe('cinema-art worker with fake Gateway', () => {
       replaced: 0,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
 
@@ -993,6 +1117,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       replaced: 0,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
 
@@ -1067,6 +1192,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       replaced: 0,
       cleared: 0,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
     expect(imageServer.requests).toHaveLength(0)
@@ -1182,6 +1308,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       replaced: 3,
       cleared: 1,
       failed: 0,
+      gaveUp: 0,
       stoppedByRateLimit: false,
     })
 

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -43,8 +44,10 @@ func mint(t *testing.T, c ticket.Claims) string {
 	return tok
 }
 
-func uploadTicket(t *testing.T, ns lumavaultv1.Namespace, max uint64) string {
-	return mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(ns), MaxSizeBytes: max})
+// uploadTicket mints an upload ticket for namespace ns and size cap max, bound to commit's manifest.
+func uploadTicket(t *testing.T, ns lumavaultv1.Namespace, max uint64, commit *lumavaultv1.CommitObjectRequest) string {
+	man := ticket.ManifestHash(commit.GetSizeBytes(), commit.GetChunkSizeBytes(), commit.GetThumbnailChunkHash(), commit.GetChunkHashes())
+	return mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(ns), MaxSizeBytes: max, ManifestHash: man})
 }
 
 // as returns a context whose RPCs carry the given header.
@@ -115,6 +118,14 @@ func (h *harness) calls(obj *lumavaultv1.ObjectMetadata, commit *lumavaultv1.Com
 			_, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{})
 			return err
 		}},
+		{"PreviewGarbageCollection", func(ctx context.Context) error {
+			_, err := h.client.PreviewGarbageCollection(ctx, &lumavaultv1.PreviewGarbageCollectionRequest{})
+			return err
+		}},
+		{"GetLastGarbageCollection", func(ctx context.Context) error {
+			_, err := h.client.GetLastGarbageCollection(ctx, &lumavaultv1.GetLastGarbageCollectionRequest{})
+			return err
+		}},
 		{"GetDiskUsage", func(ctx context.Context) error {
 			_, err := h.client.GetDiskUsage(ctx, &lumavaultv1.GetDiskUsageRequest{})
 			return err
@@ -143,50 +154,50 @@ func TestRPCCredentialTable(t *testing.T) {
 		{"no credential", context.Background(), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
-			"RunGarbageCollection": "unauthenticated",
-			"GetDiskUsage":         "unauthenticated",
+			"RunGarbageCollection": "unauthenticated", "PreviewGarbageCollection": "unauthenticated", "GetLastGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 		{"wrong service key", as(headerServiceKey, "nope"), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
-			"RunGarbageCollection": "unauthenticated",
-			"GetDiskUsage":         "unauthenticated",
+			"RunGarbageCollection": "unauthenticated", "PreviewGarbageCollection": "unauthenticated", "GetLastGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 		{"service key", service(), map[string]string{
 			"HasChunks": "ok", "CommitObject": "ok", "GetObject": "ok",
 			"ListObjects": "ok", "UpdateObjectMetadata": "ok", "DeleteObject": "not_found",
-			"RunGarbageCollection": "ok",
-			"GetDiskUsage":         "ok",
+			"RunGarbageCollection": "ok", "PreviewGarbageCollection": "ok", "GetLastGarbageCollection": "ok",
+			"GetDiskUsage": "ok",
 		}},
-		{"upload ticket", bearer(uploadTicket(t, commit.GetNamespace(), commit.GetSizeBytes())), map[string]string{
+		{"upload ticket", bearer(uploadTicket(t, commit.GetNamespace(), commit.GetSizeBytes(), commit)), map[string]string{
 			"HasChunks": "ok", "CommitObject": "ok", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"read ticket for the object", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ObjectID: obj.GetId()})), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "ok",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"read ticket for another object", bearer(otherObj), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"thumbnail read ticket", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ChunkSHA256: obj.GetChunkHashes()[0]})), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"expired ticket", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ObjectID: obj.GetId(), Exp: time.Now().Add(-time.Hour).Unix()})), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
-			"RunGarbageCollection": "unauthenticated",
-			"GetDiskUsage":         "unauthenticated",
+			"RunGarbageCollection": "unauthenticated", "PreviewGarbageCollection": "unauthenticated", "GetLastGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 	}
 	for _, row := range rows {
@@ -203,21 +214,91 @@ func TestUploadTicketCommitLimits(t *testing.T) {
 	_, commit := h.seed()
 	size := commit.GetSizeBytes()
 
-	wrongNamespace := uploadTicket(t, lumavaultv1.Namespace_NAMESPACE_PHOTOS, size)
+	wrongNamespace := uploadTicket(t, lumavaultv1.Namespace_NAMESPACE_PHOTOS, size, commit)
 	if got := codeOf(callCommit(h, bearer(wrongNamespace), commit)); got != "permission_denied" {
 		t.Errorf("wrong namespace: %s", got)
 	}
-	tooSmall := uploadTicket(t, commit.GetNamespace(), size-1)
+	tooSmall := uploadTicket(t, commit.GetNamespace(), size-1, commit)
 	if got := codeOf(callCommit(h, bearer(tooSmall), commit)); got != "permission_denied" {
 		t.Errorf("size over max: %s", got)
 	}
 	noSkip := cloneCommit(commit)
 	noSkip.SkipDedup = false
-	if got := codeOf(callCommit(h, bearer(uploadTicket(t, commit.GetNamespace(), size)), noSkip)); got != "permission_denied" {
+	if got := codeOf(callCommit(h, bearer(uploadTicket(t, commit.GetNamespace(), size, commit)), noSkip)); got != "permission_denied" {
 		t.Errorf("skip_dedup false: %s", got)
 	}
-	if got := codeOf(callCommit(h, bearer(uploadTicket(t, commit.GetNamespace(), size)), commit)); got != "ok" {
+	if got := codeOf(callCommit(h, bearer(uploadTicket(t, commit.GetNamespace(), size, commit)), commit)); got != "ok" {
 		t.Errorf("exact limits: %s", got)
+	}
+}
+
+func TestUploadTicketManifestHash(t *testing.T) {
+	h := newAuthHarness(t)
+	_, commit := h.seed()
+	put := func(p []byte) {
+		h.do("PUT", "/v1/chunks/"+sha(p), bytesReader(p), map[string]string{headerServiceKey: testServiceKey})
+	}
+	thumb := pattern(10)
+	put(thumb)
+	commit.ThumbnailChunkHash = sha(thumb)
+	bound := func(req *lumavaultv1.CommitObjectRequest) context.Context {
+		man := ticket.ManifestHash(req.GetSizeBytes(), req.GetChunkSizeBytes(), req.GetThumbnailChunkHash(), req.GetChunkHashes())
+		return bearer(mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(req.GetNamespace()), MaxSizeBytes: 1 << 40, ManifestHash: man}))
+	}
+
+	// A second object whose chunks are already stored, so only the manifest check can refuse it.
+	data := pattern(3000)
+	parts, hashes := split(data, 1000)
+	for _, p := range parts {
+		put(p)
+	}
+	other := commitReq(data, 1000, hashes)
+	other.SkipDedup = true
+	other.ThumbnailChunkHash = commit.GetThumbnailChunkHash()
+
+	reordered := cloneCommit(other)
+	reordered.ChunkHashes = []string{hashes[1], hashes[0], hashes[2]}
+	smaller := cloneCommit(other)
+	smaller.SizeBytes--
+	noThumb := cloneCommit(other)
+	noThumb.ThumbnailChunkHash = ""
+	cases := []struct {
+		name   string
+		ticket *lumavaultv1.CommitObjectRequest
+		commit *lumavaultv1.CommitObjectRequest
+	}{
+		{"different object", commit, other},
+		{"reordered chunks", other, reordered},
+		{"different size", other, smaller},
+		{"thumbnail dropped", other, noThumb},
+		{"thumbnail added", noThumb, other},
+	}
+	for _, tc := range cases {
+		if got := codeOf(callCommit(h, bound(tc.ticket), tc.commit)); got != "permission_denied" {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+	}
+	if got := codeOf(callCommit(h, bound(other), other)); got != "ok" {
+		t.Errorf("matching manifest: %s", got)
+	}
+}
+
+func TestUploadTicketWithoutManifestHash(t *testing.T) {
+	h := newAuthHarness(t)
+	_, commit := h.seed()
+	unbound := bearer(mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(commit.GetNamespace()), MaxSizeBytes: 1 << 40}))
+
+	err := callCommit(h, unbound, commit)
+	if got := codeOf(err); got != "permission_denied" {
+		t.Fatalf("commit with an unbound ticket: %s", got)
+	}
+	var cerr *connect.Error
+	if want := "storage ticket does not allow commits without a manifest hash"; !errors.As(err, &cerr) || cerr.Message() != want {
+		t.Errorf("error %v, want message %q", err, want)
+	}
+	// Only the commit needs the binding; checking chunks still works.
+	if _, err := h.client.HasChunks(unbound, &lumavaultv1.HasChunksRequest{ChunkHashes: commit.GetChunkHashes()}); err != nil {
+		t.Errorf("HasChunks with an unbound ticket: %v", err)
 	}
 }
 

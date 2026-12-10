@@ -12,6 +12,12 @@ const (
 	// statBlockBytes is the unit of Stat_t.Blocks on Linux and macOS, as du counts it.
 	statBlockBytes = 512
 
+	// readyProbeTimeout bounds one readiness write, below the 3 second container healthcheck.
+	readyProbeTimeout = 2 * time.Second
+
+	// readyProbePattern names the readiness file; CreateTemp swaps the star for a random suffix.
+	readyProbePattern = ".readyz-*"
+
 	contentTypeJSON        = "application/json"
 	contentTypeOctetStream = "application/octet-stream"
 
@@ -33,9 +39,16 @@ const (
 	routeGetChunk = "GET /v1/chunks/{sha256}"
 	routeStream   = "GET /v1/stream/{object_id}"
 	routeHealthz  = "GET /healthz"
+	routeReadyz   = "GET /readyz"
 
 	paramSHA256   = "sha256"
 	paramObjectID = "object_id"
+)
+
+// Bodies of the health and readiness answers.
+const (
+	healthStatusOK          = "ok"
+	healthStatusUnavailable = "unavailable"
 )
 
 // The stream route answers as a browser download only when the query has download=1.
@@ -63,6 +76,7 @@ const (
 	headerCORSAllowMethods   = "Access-Control-Allow-Methods"
 	headerCORSAllowHeaders   = "Access-Control-Allow-Headers"
 	headerCORSExposeHeaders  = "Access-Control-Expose-Headers"
+	headerRequestID          = "X-Request-Id"
 )
 
 // Byte-range tokens from RFC 9110.
@@ -71,6 +85,9 @@ const (
 	rangeSpecPrefix  = rangeUnitBytes + "="
 	contentRangeFull = rangeUnitBytes + " %d-%d/%d"
 	contentRangeNone = rangeUnitBytes + " */%d"
+
+	// msgChunkMissing is the stream error body when an object's bytes cannot all be found.
+	msgChunkMissing = "object chunk missing from storage"
 )
 
 // Storage ticket credentials. Clients send a ticket as a Bearer token; apps/api sends the
@@ -82,4 +99,10 @@ const (
 
 	// queryToken carries a ticket on GET URLs for video and image elements that cannot set headers.
 	queryToken = "token"
+)
+
+// Request ids in logs. An incoming id longer than the cap, or with other characters, is replaced.
+const (
+	logKeyRequestID = "request_id"
+	requestIDMaxLen = 64
 )

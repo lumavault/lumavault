@@ -3,6 +3,7 @@ import { authSchema } from "./namespaces.js";
 import { relations } from "drizzle-orm";
 import {
   text,
+  bigint,
   timestamp,
   boolean,
   integer,
@@ -159,6 +160,13 @@ export const invitation = authSchema.table(
     index("invitation_email_idx").on(table.email),
   ],
 );
+
+export const rateLimit = authSchema.table("rate_limit", {
+  id: text("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
 
 export const userRelations = relations(user, ({ many }) => ({
   sessions: many(session),

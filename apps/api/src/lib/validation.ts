@@ -5,6 +5,7 @@ import {
   API_KEY_NAME_MAX_LENGTH,
 } from '#/auth/constants.js'
 import { MAX_PG_BIGINT, MAX_PG_INT } from '#/db/constants.js'
+import { API_KEY_KINDS } from '#/iam/constants.js'
 import { z } from 'zod'
 
 export const emailSchema = z.email()
@@ -42,6 +43,14 @@ export function requiredObjectIdSchema(field = 'object_id') {
       (value) => value !== '.' && value !== '..' && !/[/\\]/.test(value),
       `${field} is not valid`,
     )
+}
+
+/** Schema for a required lowercase hex SHA-256 field. */
+export function requiredSha256Schema(field: string) {
+  return z
+    .string()
+    .min(1, `${field} is required`)
+    .regex(/^[0-9a-f]{64}$/, `${field} must be a lowercase hex SHA-256`)
 }
 
 /** Schema for a positive signed 32-bit Postgres integer field. */
@@ -84,6 +93,7 @@ export function newApiKeySchema(now: Date) {
       .date()
       .refine((d) => d > now, 'expires_at must be in the future')
       .nullable(),
+    kind: z.enum(API_KEY_KINDS),
   })
 }
 

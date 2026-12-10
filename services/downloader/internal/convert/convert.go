@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
@@ -39,12 +42,13 @@ type Stream struct {
 // Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
 // step. Every job, whatever its source, shares one Converter.
 type Converter struct {
-	slots chan struct{}
+	slots  chan struct{}
+	limits limits
 }
 
 // New returns a Converter that runs at most n conversions at once.
 func New(n int) *Converter {
-	return &Converter{slots: make(chan struct{}, n)}
+	return &Converter{slots: make(chan struct{}, n), limits: defaultLimits}
 }
 
 // CheckTools reports an error when ffmpeg or ffprobe is not on PATH.
@@ -57,8 +61,9 @@ func CheckTools() error {
 	return nil
 }
 
-// Convert waits for a free slot, then writes src to dst as the standard MP4.
-func (c *Converter) Convert(ctx context.Context, src, dst string) error {
+// Convert waits for a free slot, then writes src to dst as the standard MP4, with the audio
+// track in language, an ISO 639-1 code or empty, first.
+func (c *Converter) Convert(ctx context.Context, src, dst, language string) error {
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
@@ -66,25 +71,36 @@ func (c *Converter) Convert(ctx context.Context, src, dst string) error {
 	}
 	defer func() { <-c.slots }()
 
-	streams, err := Probe(ctx, src)
+	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
 		return err
 	}
-	args, err := Args(src, dst, streams)
+	args, err := Args(src, dst, streams, language)
 	if err != nil {
 		return err
 	}
-	return run(ctx, constants.FFmpegBinary, args, nil)
+	return runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: dst}, args)
 }
 
 // Probe reads a media file's streams with ffprobe.
 func Probe(ctx context.Context, path string) ([]Stream, error) {
+	streams, _, err := probe(ctx, defaultLimits, path)
+	return streams, err
+}
+
+// probe reads a media file's streams with ffprobe, and its duration, which is zero when the
+// file does not give one.
+func probe(ctx context.Context, lim limits, path string) ([]Stream, time.Duration, error) {
 	var out strings.Builder
-	args := []string{"-v", "error", "-print_format", "json", "-show_streams", path}
-	if err := run(ctx, constants.FFprobeBinary, args, &out); err != nil {
-		return nil, err
+	args := []string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams", path}
+	if err := runProbe(ctx, lim, args, &out); err != nil {
+		return nil, 0, err
 	}
-	return ParseStreams([]byte(out.String()))
+	streams, err := ParseStreams([]byte(out.String()))
+	if err != nil {
+		return nil, 0, err
+	}
+	return streams, parseDuration([]byte(out.String())), nil
 }
 
 // ParseStreams reads the streams of ffprobe's JSON output, so a caller that runs ffprobe
@@ -139,8 +155,10 @@ func CanCopyVideo(s Stream) bool {
 }
 
 // Args returns ffmpeg arguments that write the first real video stream and every audio stream
-// to a faststart MP4. Fonts and cover art are left out, and Subtitles writes subtitles apart.
-func Args(src, dst string, streams []Stream) ([]string, error) {
+// to a faststart MP4. The first audio stream in language, when there is one, goes first, since
+// that is the track browsers play. Fonts and cover art are left out, and Subtitles writes
+// subtitles apart.
+func Args(src, dst string, streams []Stream, language string) ([]string, error) {
 	vi := slices.IndexFunc(streams, func(s Stream) bool { return s.Type == "video" && !s.AttachedPicture })
 	if vi < 0 {
 		return nil, ErrNoVideo
@@ -151,6 +169,10 @@ func Args(src, dst string, streams []Stream) ([]string, error) {
 		if s.Type == "audio" {
 			audio = append(audio, s)
 		}
+	}
+	if i := slices.IndexFunc(audio, func(s Stream) bool { return SameLanguage(s.Language, language) }); i > 0 {
+		preferred := audio[i]
+		audio = slices.Insert(slices.Delete(audio, i, i+1), 0, preferred)
 	}
 
 	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(video.Index)}
@@ -186,15 +208,19 @@ func Args(src, dst string, streams []Stream) ([]string, error) {
 		}
 		args = append(args, "-c:a:"+n, "aac", "-ac:a:"+n, strconv.Itoa(channels), "-b:a:"+n, bitrate)
 	}
-	// Browsers play the first audio track, so make sure it is marked default.
-	if len(audio) > 0 {
-		args = append(args, "-disposition:a:0", "default")
+	// Browsers play the first audio track, so make sure it alone is marked default.
+	for i := range audio {
+		disposition := "0"
+		if i == 0 {
+			disposition = "default"
+		}
+		args = append(args, "-disposition:a:"+strconv.Itoa(i), disposition)
 	}
 	return append(args, "-movflags", "+faststart", "-f", "mp4", dst), nil
 }
 
 // run runs a tool, killing it when ctx ends, and explains a failure with its error output.
-func run(ctx context.Context, bin string, args []string, stdout *strings.Builder) error {
+func run(ctx context.Context, bin string, args []string, stdout io.Writer) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = constants.FFmpegWaitDelay
 	if stdout != nil {
@@ -206,9 +232,26 @@ func run(ctx context.Context, bin string, args []string, stdout *strings.Builder
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
-		return fmt.Errorf("%s failed: %w: %s", bin, err, strings.TrimSpace(string(stderr.buf)))
+		out := strings.TrimSpace(string(stderr.buf))
+		if errno := diskError(out); errno != 0 {
+			return fmt.Errorf("%s failed: %w (%w): %s", bin, err, errno, out)
+		}
+		return fmt.Errorf("%s failed: %w: %s", bin, err, out)
 	}
 	return nil
+}
+
+// diskError finds a full disk or quota in a tool's error output, so the worker retries it rather
+// than blaming the release. A child process reports it only as text, which is the OS message
+// Go also uses for the errno, apart from case.
+func diskError(out string) syscall.Errno {
+	out = strings.ToLower(out)
+	for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT} {
+		if strings.Contains(out, errno.Error()) {
+			return errno
+		}
+	}
+	return 0
 }
 
 // tail keeps the last max bytes written to it.

@@ -5,16 +5,20 @@ import { lockMediaFileById } from '#/data/cinema/media-file/update-media-file.js
 import { listSubtitleObjectIdsByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { releaseObjectsBestEffort } from '#/routers/cinema/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
+import { recordAudit, type AuditActor } from '#/services/audit/index.js'
 import { releaseObject } from '#/services/quotas/index.js'
 
 /**
  * Removes a media file from the shared library: releases its subtitle, audio, and video objects, then
  * deletes the row. The catalog entry, art, and watch progress stay. Used by the Portal's Delete
  * file and by eviction, so both remove files the same way. Returns false when no such file.
+ * With an actor, the delete is audited as a manual one in the same transaction. Eviction
+ * records its own row.
  */
 export async function removeMediaFile(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
   mediaFileId: string,
+  actor?: AuditActor,
 ): Promise<boolean> {
   const existing = await getMediaFileById(ctx.db, mediaFileId)
   if (!existing) {
@@ -65,11 +69,26 @@ export async function removeMediaFile(
       ...remainingAudio,
     ]
     await deleteMediaFile(tx, mediaFileId)
+    if (actor) {
+      await recordAudit(tx, actor, {
+        action: 'cinema.media_file_delete',
+        targetType: 'media_file',
+        targetId: mediaFileId,
+        before: {
+          filename: locked.filename,
+          sizeBytes: existing.sizeBytes,
+          movieId: locked.movieId,
+          episodeId: locked.episodeId,
+        },
+      })
+    }
     return extra.filter((id) => !released.has(id))
   })
 
   if (deleted && deleted.length > 0) {
-    await releaseObjectsBestEffort(ctx, deleted)
+    await releaseObjectsBestEffort(ctx, deleted, {
+      media_file_id: mediaFileId,
+    })
   }
   return deleted !== null
 }

@@ -32,7 +32,9 @@ services:
     restart: unless-stopped
 
   downloader:
-    build: ./services/downloader
+    build:
+      context: ./services/downloader
+      dockerfile: ../../deploy/docker/downloader.Dockerfile
     network_mode: service:vpn
     depends_on:
       vpn:

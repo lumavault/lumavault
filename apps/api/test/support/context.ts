@@ -81,7 +81,9 @@ export function createTestContext(
   const config = loadConfig({ ...TEST_ENV, ...options.env })
   const email =
     options.email ??
-    createEmailService(createMailer({ from: config.mailFrom, log: () => {} }))
+    createEmailService(
+      createMailer({ from: config.mailFrom, development: true, log: () => {} }),
+    )
   const auth = createAuth({
     db: database.db,
     tables: authTables,

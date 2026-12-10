@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import {
@@ -13,7 +14,7 @@ import type {
   MatchSweepSummary,
 } from './types.js'
 
-/** Creates a periodic Cinema auto-matcher that backs off uncertain files and stops cleanly on shutdown. */
+/** Creates a periodic Cinema auto-matcher that backs off uncertain and failing files and stops cleanly on shutdown. */
 export function createCinemaMatcher(
   ctx: Pick<ModuleContext, 'db' | 'config' | 'tmdb'>,
   options: CinemaMatcherOptions = {},
@@ -24,7 +25,7 @@ export function createCinemaMatcher(
   const now = options.now ?? Date.now
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema matcher sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema matcher sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false
@@ -45,10 +46,13 @@ export function createCinemaMatcher(
     return skip
   }
 
-  function startSweep(): Promise<MatchSweepSummary> {
+  function startSweep(
+    ignoreFailureBackoff = false,
+  ): Promise<MatchSweepSummary> {
     const sweep = matchUnmatchedMediaFiles(ctx, {
       batchSize,
       now,
+      ignoreFailureBackoff,
       shouldStop: () => stopped,
       skipFileIds: activeSkipSet(),
       onFileUncertain: (id) => {
@@ -72,10 +76,10 @@ export function createCinemaMatcher(
   }
 
   function runOnce(runOptions?: MatchRunOptions): Promise<MatchSweepSummary> {
-    if (runOptions?.bypassUncertainBackoff) {
+    if (runOptions?.bypassBackoff) {
       uncertainUntil.clear()
       if (!inFlight) {
-        return startSweep()
+        return startSweep(true)
       }
       const prev = inFlight
       const next = prev
@@ -84,7 +88,7 @@ export function createCinemaMatcher(
             return { matched: 0, skipped: 0, stoppedByCatalogError: false }
           }
           uncertainUntil.clear()
-          return startSweep()
+          return startSweep(true)
         })
         .finally(() => {
           if (inFlight === next) {
@@ -104,7 +108,7 @@ export function createCinemaMatcher(
     if (stopped) {
       return
     }
-    void runOnce().finally(() => {
+    void (options.scheduledRun ?? runOnce)().finally(() => {
       if (stopped) {
         return
       }

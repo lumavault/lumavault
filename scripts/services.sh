@@ -1,4 +1,4 @@
-# Shared helpers for dev.sh and prod.sh. Source it from the repo root.
+# Shared helpers for dev.sh. Source it from the repo root.
 
 # Loads .env from the repo root, so it can override any default the caller sets after this.
 load_env() {
@@ -42,7 +42,7 @@ require_downloader_env() {
   if ((${#missing[@]})); then
     echo "Missing downloader VPN settings in .env: ${missing[*]}" >&2
     echo "See services/downloader/README.md for setup, and .env.example for every setting." >&2
-    echo "No API key yet? Set LUMAVAULT_DOWNLOADER_API_KEY=placeholder and create one in the Portal." >&2
+    echo "No API key yet? Set LUMAVAULT_DOWNLOADER_API_KEY=placeholder and create a Downloader key in the Portal." >&2
     exit 1
   fi
 }

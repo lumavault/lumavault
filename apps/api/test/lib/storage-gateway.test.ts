@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { Code, ConnectError, LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { signReadTicket, signUploadTicket } from '#/auth/tickets.js'
+import { STORAGE_GC_MIN_GRACE_MS } from '#/constants.js'
+import { runInRequestScope } from '#/lib/logger.js'
 import {
   createStorageGateway,
   type StorageGateway,
@@ -15,12 +19,14 @@ let storage: StorageGateway
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 
 async function uploadObject(bytes: Uint8Array, mimeType = 'image/jpeg') {
+  const client = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const prepared = await client.prepareUpload(bytes)
   const { ticket } = signUploadTicket(TEST_ENV.LUMAVAULT_TICKET_SECRET, {
     namespace: Namespace.PHOTOS,
     maxSizeBytes: BigInt(bytes.length),
+    manifestHash: prepared.manifestHash,
   })
-  const client = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  return client.upload(bytes, {
+  return client.upload(prepared, {
     namespace: Namespace.PHOTOS,
     filename: 'a.jpg',
     mimeType,
@@ -40,7 +46,7 @@ async function putChunk(bytes: Uint8Array): Promise<string> {
 }
 
 beforeAll(async () => {
-  gw = await startTestGateway()
+  gw = await startTestGateway({ LUMAVAULT_LOG_LEVEL: 'debug' })
   storage = createStorageGateway({
     baseUrl: gw.baseUrl,
     serviceKey: TEST_ENV.LUMAVAULT_SERVICE_KEY,
@@ -60,7 +66,17 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       sha256Digest: sha(bytes),
       mimeType: 'image/jpeg',
       filename: 'a.jpg',
+      createdAt: expect.any(Date),
     })
+  })
+
+  it("sends the API request's id, so the Gateway logs the same one", async () => {
+    await runInRequestScope('api-req-1', () => storage.stat('no-such-object'))
+    await vi.waitFor(() =>
+      expect(
+        gw.logLines().some((l) => l.includes('"request_id":"api-req-1"')),
+      ).toBe(true),
+    )
   })
 
   it('returns null for an object that does not exist', async () => {
@@ -108,6 +124,29 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     expect((await admin.get(obj.id)).thumbnailChunkHash).toBe(thumb)
   })
 
+  it('lists a namespace in pages of the asked size with commit times', async () => {
+    const before = Date.now() - 60_000
+    const ids = new Set<string>()
+    for (let i = 0; i < 3; i++) {
+      ids.add((await uploadObject(new Uint8Array([90, i]))).id)
+    }
+    const seen = new Map<string, Date | null>()
+    let cursor: string | undefined
+    do {
+      const page = await storage.listObjects(Namespace.PHOTOS, {
+        cursor,
+        limit: 1,
+      })
+      expect(page.objects.length).toBeLessThanOrEqual(1)
+      for (const o of page.objects) seen.set(o.id, o.createdAt)
+      cursor = page.cursor
+    } while (cursor)
+    for (const id of ids) {
+      expect(seen.get(id)!.getTime()).toBeGreaterThan(before)
+    }
+    expect((await storage.listObjects(Namespace.GAMES)).objects).toEqual([])
+  })
+
   it('deletes an object, and deleting it again succeeds', async () => {
     const obj = await uploadObject(new Uint8Array(10).fill(2))
     await storage.delete(obj.id)
@@ -130,6 +169,7 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       sha256Digest: sha(bytes),
       mimeType: 'image/jpeg',
       filename: 'poster.jpg',
+      createdAt: expect.any(Date),
     })
     expect(await storage.stat(uploaded.id)).toEqual(uploaded)
 
@@ -213,7 +253,7 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
     expect(ConnectError.from(uploadErr).code).toBe(Code.Unauthenticated)
   })
 
-  it('runs garbage collection with and without the grace period', async () => {
+  it('runs garbage collection and rejects a grace below the minimum', async () => {
     // A fresh Gateway so chunks left by other tests do not change the count.
     const devGw = await startTestGateway()
     try {
@@ -230,11 +270,57 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       await devStorage.delete(uploaded.id)
 
       expect(await devStorage.runGarbageCollection()).toBe(0)
-      expect(await devStorage.runGarbageCollection({ gracePeriodMs: 0 })).toBe(
-        1,
-      )
+      expect(
+        await devStorage.runGarbageCollection({
+          gracePeriodMs: STORAGE_GC_MIN_GRACE_MS,
+        }),
+      ).toBe(0)
+      await expect(
+        devStorage.runGarbageCollection({ gracePeriodMs: 0 }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument })
     } finally {
       devGw.stop()
     }
   }, 120_000)
+})
+
+describe('StorageGateway against a stalled Gateway', () => {
+  let server: Server
+  let stalled: StorageGateway
+
+  beforeAll(async () => {
+    // Accepts every request and never answers, like a Gateway stuck on a dead disk.
+    server = createServer(() => {})
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    stalled = createStorageGateway({
+      baseUrl: `http://127.0.0.1:${port}`,
+      serviceKey: TEST_ENV.LUMAVAULT_SERVICE_KEY,
+      timeouts: { metadataMs: 100, dataMs: 200, runGarbageCollectionMs: 300 },
+    })
+  })
+
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  it.each([
+    ['a metadata call', () => stalled.getDiskUsage(), 100],
+    ['a data read', () => stalled.readHead('obj', 512), 200],
+    ['a garbage collection pass', () => stalled.runGarbageCollection(), 300],
+  ])(
+    'fails %s with deadline_exceeded once its timeout passes',
+    async (_, call, ms) => {
+      const started = Date.now()
+      const err = await call().then(
+        () => undefined,
+        (e: unknown) => e,
+      )
+      const elapsed = Date.now() - started
+      expect(ConnectError.from(err).code).toBe(Code.DeadlineExceeded)
+      expect(elapsed).toBeGreaterThanOrEqual(ms - 10)
+      expect(elapsed).toBeLessThan(ms + 1_000)
+    },
+  )
 })

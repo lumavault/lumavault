@@ -7,12 +7,17 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaSourcesService,
+  DownloadFailureKind,
   type TorrentFileChoiceSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
+import { createAudioTracks } from '#/data/cinema/audio/create-audio-tracks.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
-import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
+import {
+  getDownloadJobEvents,
+  getFinishedMediaFileId,
+} from '#/data/cinema/download-job-event/get-download-job-event.js'
 import type {
   DownloadJobEventItem,
   NewDownloadJobEvent,
@@ -21,6 +26,7 @@ import {
   getDownloadJobById,
   getLeasedDownloadJobForUpdate,
 } from '#/data/cinema/download-job/get-download-job-by-id.js'
+import { getDownloadJobEstimateBytes } from '#/data/cinema/download-job/get-download-job-in-flight-bytes.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
@@ -29,8 +35,11 @@ import type {
   DownloadStepValue,
 } from '#/data/cinema/download-job/types.js'
 import {
-  claimNextDownloadJob,
+  claimQueuedDownloadJob,
   clearQueuedSiblingCandidates,
+  endQueuedDownloadJobForStorage,
+  holdQueuedDownloadJobForStorage,
+  lockNextQueuedDownloadJob,
   releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
@@ -47,6 +56,7 @@ import {
   recordReleaseFailure,
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
+import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { requireSuperAdmin } from '#/guards.js'
@@ -60,6 +70,7 @@ import {
   nonNegativeIntSchema,
   parseInput,
   requiredObjectIdSchema,
+  requiredSha256Schema,
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import { unsupportedMediaFormatError } from '#/routers/cinema/convert.js'
@@ -70,20 +81,35 @@ import {
   upsertCatalogTarget,
 } from '#/services/cinema-library/index.js'
 import {
+  failDownloadAttempt,
+  isTorrentCandidate,
+  releaseHistoryTarget,
+} from '#/services/cinema-sources/index.js'
+import {
   APP_NAMESPACE,
+  checkDownloadUploadFits,
   claimServerObject,
   deleteUnclaimedObject,
+  getDownloadRefusal,
+  getLateCommitError,
+  readCachedDisk,
 } from '#/services/quotas/index.js'
+import { downloaderContact } from '#/services/status/index.js'
 import { z } from 'zod'
 
 import {
   DOWNLOAD_LEASE_MS,
+  FINISH_RETRY_CODES,
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
   RACE_CANDIDATE_COUNT,
   REPLACED_COPY_RELEASE_DELAY_MS,
+  STORAGE_WAIT_LIMIT_MS,
+  STORAGE_WAIT_RETRY_MS,
 } from './constants.js'
 import {
+  serviceUnavailableError,
+  downloadedAudioFromWire,
   downloadStepFromWire,
   downloadStepToWire,
   downloadTaskToWire,
@@ -93,6 +119,7 @@ import {
   relayStreamFormatToWire,
   staleLeaseError,
   storedQualityFromWire,
+  type DownloadedAudio,
   type RelayStreamFormatValue,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
@@ -106,6 +133,7 @@ const candidateIndexSchema = nonNegativeIntSchema('candidate_index')
 const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
   error: 'size_bytes must be positive',
 })
+const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
 function leaseFrom(req: {
   jobId: string
@@ -115,6 +143,20 @@ function leaseFrom(req: {
     jobId: req.jobId,
     leaseToken: req.leaseToken,
   })
+}
+
+/** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
+function downloaderError(raw: string, fallback: string): string {
+  return raw.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) || fallback
+}
+
+async function deleteUnclaimedObjects(
+  ctx: ModuleContext,
+  objectIds: string[],
+): Promise<void> {
+  for (const id of new Set(objectIds)) {
+    await deleteUnclaimedObject(ctx, id)
+  }
 }
 
 function leaseExpiry(): Date {
@@ -188,11 +230,35 @@ async function inspectObject(
       Code.InvalidArgument,
     )
   }
+  const late = getLateCommitError(stored)
+  if (late) {
+    throw late
+  }
   const detected = detectMediaContainer(head)
   if (!detected.ok) {
     throw unsupportedMediaFormatError(detected.detectedFormat)
   }
   return { stored, container: detected.container }
+}
+
+/** The object IDs of a download's HLS video and audio copies, empty when it has none. */
+function hlsCopyObjectIds(audio: DownloadedAudio): string[] {
+  return [
+    audio.hlsVideoObjectId,
+    ...audio.tracks.map((track) => track.objectId ?? null),
+  ].filter((id) => id !== null)
+}
+
+/** A stored HLS copy, which must be an MP4 like the ones the ingest tool builds. */
+async function inspectHlsCopy(
+  ctx: ModuleContext,
+  objectId: string,
+): Promise<StoredObject> {
+  const { stored, container } = await inspectObject(ctx, objectId)
+  if (container !== 'mp4') {
+    throw new ConnectError('HLS copies must be MP4 files', Code.InvalidArgument)
+  }
+  return stored
 }
 
 /**
@@ -214,32 +280,6 @@ function replacesStoredCopy(
 
 const VIDEO_FILE_RE = /\.(?:mkv|mp4|m4v|avi|webm|m2?ts|mov|wmv)$/i
 const SAMPLE_FILE_RE = /(?:^|[/._\s-])sample(?:[/._\s-]|$)/i
-
-function releaseHistoryTarget(
-  job: DownloadJobRow,
-  packScope: AddonPackScope | null,
-): ReleaseHistoryTarget {
-  if (job.tmdbMovieId !== null) {
-    return { kind: 'movie', tmdbMovieId: job.tmdbMovieId }
-  }
-  return {
-    kind: 'series',
-    tmdbSeriesId: job.tmdbSeriesId!,
-    // Multi-season packs apply to every season of the show.
-    seasonNumber: packScope === 'series' ? null : job.seasonNumber,
-  }
-}
-
-function isTorrentCandidate(
-  candidate: StoredCandidate | undefined,
-): candidate is StoredCandidate & { infoHash: string } {
-  return (
-    candidate !== undefined &&
-    candidate.transport === 'bittorrent' &&
-    typeof candidate.infoHash === 'string' &&
-    INFO_HASH_RE.test(candidate.infoHash)
-  )
-}
 
 // Counts stalls and confirms multi-file pack membership from the winning attempt's events.
 function inspectWinningAttemptEvents(
@@ -318,43 +358,6 @@ async function recordFinishedRelease(
   })
 }
 
-async function recordFailedReleases(
-  tx: DbOrTx,
-  job: DownloadJobRow,
-  raceLost: boolean,
-): Promise<{ seasonHashes: string[]; seriesHashes: string[] }> {
-  const failedCandidates: StoredCandidate[] = raceLost
-    ? raceCandidates(job, RACE_CANDIDATE_COUNT).map((r) => r.candidate)
-    : job.candidates?.[job.attempts]
-      ? [job.candidates[job.attempts]!]
-      : []
-
-  const seasonHashes: string[] = []
-  const seriesHashes: string[] = []
-  for (const candidate of failedCandidates) {
-    if (!isTorrentCandidate(candidate)) {
-      continue
-    }
-    const packScope = candidate.packScope ?? null
-    await recordReleaseFailure(tx, {
-      target: releaseHistoryTarget(job, packScope),
-      infoHash: candidate.infoHash,
-      sourceId: candidate.sourceId,
-      trackers: candidate.trackers,
-      packScope,
-      releaseType: candidate.releaseType ?? null,
-      releaseGroup: candidate.releaseGroup ?? null,
-      bingeGroup: candidate.bingeGroup ?? null,
-    })
-    if (packScope === 'series') {
-      seriesHashes.push(candidate.infoHash)
-    } else {
-      seasonHashes.push(candidate.infoHash)
-    }
-  }
-  return { seasonHashes, seriesHashes }
-}
-
 /**
  * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
  * in one transaction. When the title already has a file the new copy either replaces it, with
@@ -366,6 +369,7 @@ async function finishJob(
   lease: DownloadJobLease,
   objectId: string,
   quality: MediaFileQuality,
+  audio: DownloadedAudio,
 ): Promise<{ mediaFileId: string; duplicate: boolean }> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
@@ -375,6 +379,9 @@ async function finishJob(
     throw staleLeaseError()
   }
   const { stored, container } = await inspectObject(ctx, objectId)
+  const hlsCopies = await Promise.all(
+    hlsCopyObjectIds(audio).map((id) => inspectHlsCopy(ctx, id)),
+  )
   const fetched = await fetchCatalogTarget(
     resolveTmdb(ctx),
     downloadJobTarget(job),
@@ -413,19 +420,23 @@ async function finishJob(
       return { mediaFileId: current.id, duplicate: true }
     }
 
-    await claimServerObject(tx, {
-      app: 'cinema',
-      objectId,
-      bytes: stored.sizeBytes,
-    })
+    for (const claimed of [stored, ...hlsCopies]) {
+      await claimServerObject(tx, {
+        app: 'cinema',
+        objectId: claimed.id,
+        bytes: claimed.sizeBytes,
+      })
+    }
     const file = await createMediaFile(tx, {
       objectId,
+      hlsVideoObjectId: audio.hlsVideoObjectId,
       filename: stored.filename,
       container,
       quality,
       // An upgrade keeps the title's place in Recently added.
       addedAt: current?.addedAt,
     })
+    await createAudioTracks(tx, file.id, audio.tracks)
     const linked = await linkMediaFileToTarget(tx, {
       mediaFileId: file.id,
       target,
@@ -510,6 +521,48 @@ async function startServing(
   })
 }
 
+/**
+ * Deals with a queued job whose expected size does not fit. A Play now job ends at once, since
+ * its viewer is waiting to watch. Any other job stays queued and is checked again after the
+ * retry wait, keeping its place, until it has waited 24 hours and ends unavailable.
+ */
+async function waitOrEndForStorage(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  refusal: string,
+  now: Date,
+): Promise<void> {
+  const waitingSince = job.waitingSince ?? now
+  const gaveUp =
+    job.mode === 'asap'
+      ? `storage is low: ${refusal}`
+      : now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS
+        ? `storage stayed full for 24 hours: ${refusal}`
+        : null
+  if (gaveUp) {
+    await endQueuedDownloadJobForStorage(tx, job.id, {
+      error: gaveUp,
+      waitingSince,
+    })
+    await createDownloadJobEvents(tx, [
+      { jobId: job.id, kind: 'unavailable', details: { error: gaveUp } },
+    ])
+    return
+  }
+  const retryAt = new Date(now.getTime() + STORAGE_WAIT_RETRY_MS)
+  await holdQueuedDownloadJobForStorage(tx, job.id, {
+    waitingSince,
+    notBefore: retryAt,
+  })
+  await createDownloadJobEvents(tx, [
+    {
+      jobId: job.id,
+      kind: 'storage_wait',
+      details: { error: refusal, retryAt: timestampFromDate(retryAt) },
+    },
+  ])
+}
+
 export const module: ApiModule = {
   name: 'cinema-sources-downloader',
   rpc(router, ctx) {
@@ -517,16 +570,40 @@ export const module: ApiModule = {
       CinemaSourcesService.method.claimDownloadJob,
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
-        // A claimed job with no candidate left cannot run, so it ends unavailable and the
-        // next one is tried. Each pass takes a job off the queue, so this always ends.
+        // Asking for work counts as contact for the NAS monitor's downloader check.
+        downloaderContact.record()
+        const now = new Date()
+        // Read before taking the lock, so a slow Gateway never holds up uploads.
+        const disk = await readCachedDisk(ctx.gateway)
+        // A job whose expected size does not fit waits or ends, and a claimed job with no
+        // candidate left cannot run, so it ends unavailable; either way the next one is tried.
+        // Each pass takes a job off the claimable queue, so this always ends.
         for (;;) {
           const claimed = await ctx.db.transaction(async (tx) => {
-            const row = await claimNextDownloadJob(tx, leaseExpiry(), {
+            const next = await lockNextQueuedDownloadJob(tx, {
+              now,
               relayOnly: req.asapOnly,
             })
-            if (!row) {
+            if (!next) {
               return null
             }
+            // Checked before the claim, so the job's own estimate is not yet in flight. Once
+            // claimed, the estimate counts as in flight and holds its room.
+            const refusal = await getDownloadRefusal(
+              ctx,
+              tx,
+              getDownloadJobEstimateBytes(next),
+              disk,
+            )
+            if (refusal) {
+              await waitOrEndForStorage(tx, next, refusal, now)
+              return { task: undefined }
+            }
+            const row = (await claimQueuedDownloadJob(
+              tx,
+              next.id,
+              leaseExpiry(),
+            ))!
             const jobId = row.id
             const events: NewDownloadJobEvent[] = [
               { jobId, kind: 'claimed', details: {} },
@@ -585,6 +662,8 @@ export const module: ApiModule = {
       CinemaSourcesService.method.reportDownloadProgress,
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
+        // A downloader busy with long jobs stops asking for work, so progress counts too.
+        downloaderContact.record()
         const lease = leaseFrom(req)
         const downloadedBytes = parseInput(
           nonNegativeBigintSchema,
@@ -648,15 +727,21 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
         const sizeBytes = parseInput(positiveSizeSchema, req.sizeBytes)
+        const manifestHash = parseInput(manifestHashSchema, req.manifestHash)
         const row = await updateLeasedDownloadJob(ctx.db, lease, {
           leaseExpiresAt: leaseExpiry(),
         })
         if (!row) {
           throw staleLeaseError()
         }
+        await checkDownloadUploadFits(ctx, {
+          sizeBytes,
+          estimateBytes: getDownloadJobEstimateBytes(row),
+        })
         const { ticket } = signUploadTicket(ctx.config.ticketSecret, {
           namespace: APP_NAMESPACE.cinema,
           maxSizeBytes: sizeBytes,
+          manifestHash,
         })
         return { uploadTicket: ticket }
       },
@@ -668,28 +753,45 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
         const objectId = parseInput(objectIdSchema, req.objectId)
-
-        // A retry after a lost reply gets the same answer.
-        const done = await getDownloadJobById(ctx.db, lease.jobId)
-        if (
-          done?.status === 'ready' &&
-          done.leaseToken === lease.leaseToken &&
-          done.mediaFileId
-        ) {
-          return { mediaFileId: done.mediaFileId }
-        }
+        // Every upload the request names, so a refused finish can remove them all.
+        const uploaded = [
+          objectId,
+          req.hlsVideoObjectId,
+          ...req.audioTracks.map((track) => track.objectId),
+        ]
+          .map((id) => id.trim())
+          .filter((id) => objectIdSchema.safeParse(id).success)
 
         try {
+          // A retry after a lost reply gets the same answer. A duplicate keeps no file link on
+          // the job, so its answer comes from the finished event.
+          const done = await getDownloadJobById(ctx.db, lease.jobId)
+          if (
+            done?.status === 'ready' &&
+            done.leaseToken === lease.leaseToken
+          ) {
+            const mediaFileId =
+              done.mediaFileId ??
+              (await getFinishedMediaFileId(ctx.db, done.id))
+            if (mediaFileId) {
+              return { mediaFileId }
+            }
+          }
+
           const quality = storedQualityFromWire(req.quality)
-          const outcome = await finishJob(ctx, lease, objectId, quality)
+          const audio = downloadedAudioFromWire(req)
+          const outcome = await finishJob(ctx, lease, objectId, quality, audio)
           if (outcome.duplicate) {
-            await deleteUnclaimedObject(ctx, objectId)
+            await deleteUnclaimedObjects(ctx, uploaded)
           }
           return { mediaFileId: outcome.mediaFileId }
-        } catch (err) {
-          // The downloader drops a job it could not finish, so remove its upload rather than
-          // leave an object no one will claim.
-          await deleteUnclaimedObject(ctx, objectId).catch(() => {})
+        } catch (raw) {
+          const err = isPostgresNotReady(raw) ? serviceUnavailableError() : raw
+          // The downloader retries passing errors with the same uploads and drops the job on any
+          // other, so only then remove them. The orphan sweeper catches a retry that gives up.
+          if (!FINISH_RETRY_CODES.has(ConnectError.from(err).code)) {
+            await deleteUnclaimedObjects(ctx, uploaded).catch(() => {})
+          }
           throw err
         }
       },
@@ -700,82 +802,99 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
-        const error =
-          req.error.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) ||
-          'download failed'
+        const error = downloaderError(req.error, 'download failed')
+        const kind =
+          req.kind === DownloadFailureKind.UNSPECIFIED
+            ? DownloadFailureKind.RELEASE
+            : req.kind
 
         const next = await ctx.db.transaction(async (tx) => {
           const job = await getLeasedDownloadJobForUpdate(tx, lease)
           if (!job) {
             throw staleLeaseError()
           }
-          // A race that failed before any winner means none of its candidates moved bytes.
-          const raceLost = isRelayMode(job.mode) && job.raceWinner === null
-          const failedHashes = await recordFailedReleases(tx, job, raceLost)
-          if (job.tmdbSeriesId !== null && job.seasonNumber !== null) {
-            if (failedHashes.seriesHashes.length > 0) {
-              await clearQueuedSiblingCandidates(tx, {
-                tmdbSeriesId: job.tmdbSeriesId,
-                seasonNumber: null,
-                failedInfoHashes: failedHashes.seriesHashes,
-                excludeJobId: job.id,
-              })
+          // Not the release's fault and may pass later, so the same candidate goes back to the
+          // queue with its attempts and release history untouched.
+          if (kind === DownloadFailureKind.RETRYABLE) {
+            if (!(await releaseLeasedDownloadJob(tx, lease))) {
+              throw staleLeaseError()
             }
-            if (failedHashes.seasonHashes.length > 0) {
-              await clearQueuedSiblingCandidates(tx, {
-                tmdbSeriesId: job.tmdbSeriesId,
-                seasonNumber: job.seasonNumber,
-                failedInfoHashes: failedHashes.seasonHashes,
-                excludeJobId: job.id,
-              })
-            }
-          }
-          const attempts = job.attempts + 1
-          const candidate = job.candidates?.[attempts]
-          const failed: NewDownloadJobEvent = {
-            jobId: job.id,
-            kind: 'attempt_failed',
-            details: {
-              candidateIndex: job.attempts,
-              step: req.step,
-              error,
-            },
-          }
-          if (raceLost || attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
-            await updateLeasedDownloadJob(tx, lease, {
-              status: 'unavailable',
-              attempts,
-              error,
-            })
             await createDownloadJobEvents(tx, [
-              failed,
-              { jobId: job.id, kind: 'unavailable', details: { error } },
+              {
+                jobId: job.id,
+                kind: 'attempt_failed',
+                details: {
+                  candidateIndex: job.attempts,
+                  step: req.step,
+                  error,
+                  kind,
+                },
+              },
             ])
             return null
           }
-          const row = await updateLeasedDownloadJob(tx, lease, {
-            attempts,
-            error,
-            downloadedBytes: 0n,
-            totalBytes: null,
-            // The next candidate's file is not on disk yet, so viewers see Preparing again.
-            servingFormat: null,
-            servingStartedAt: null,
-            stalledAt: null,
-            downloaderStep: null,
+          const outcome = await failDownloadAttempt(tx, job, {
+            details: { step: req.step, error, kind },
+            recordRelease: kind !== DownloadFailureKind.SKIPPED,
+            advance: { leaseExpiresAt: leaseExpiry() },
+          })
+          return outcome.kind === 'next'
+            ? downloadTaskToWire(outcome.row, outcome.candidate)
+            : null
+        })
+        return next ? { next } : {}
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.waitForStorage,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const lease = leaseFrom(req)
+        const error = downloaderError(req.error, 'storage is full')
+        const now = new Date()
+        return ctx.db.transaction(async (tx) => {
+          const job = await getLeasedDownloadJobForUpdate(tx, lease)
+          if (!job) {
+            throw staleLeaseError()
+          }
+          const waitingSince = job.waitingSince ?? now
+          if (now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS) {
+            // Not the copy's fault, so its attempts and release history stay as they are.
+            const gaveUp = downloaderError(
+              `storage stayed full for 24 hours: ${error}`,
+              error,
+            )
+            await updateLeasedDownloadJob(tx, lease, {
+              status: 'unavailable',
+              error: gaveUp,
+              notBefore: null,
+            })
+            await createDownloadJobEvents(tx, [
+              {
+                jobId: job.id,
+                kind: 'unavailable',
+                details: { error: gaveUp },
+              },
+            ])
+            return { gaveUp: true }
+          }
+          const retryAt = new Date(now.getTime() + STORAGE_WAIT_RETRY_MS)
+          await updateLeasedDownloadJob(tx, lease, {
+            waitReason: 'low_storage',
+            waitingSince,
+            notBefore: retryAt,
             leaseExpiresAt: leaseExpiry(),
           })
           await createDownloadJobEvents(tx, [
-            failed,
             {
               jobId: job.id,
-              kind: 'attempt_started',
-              details: { candidateIndex: attempts },
+              kind: 'storage_wait',
+              details: { error, retryAt: timestampFromDate(retryAt) },
             },
           ])
-          return downloadTaskToWire(row!, candidate)
+          return { retryAt: timestampFromDate(retryAt) }
         })
-        return next ? { next } : {}
       },
     )
 

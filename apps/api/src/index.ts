@@ -1,15 +1,16 @@
-// Server entry: reads config, loads modules, serves on PORT, and shuts down cleanly.
+// Server entry: reads config, loads modules, serves on HOST and PORT, and shuts down cleanly.
 import { serve } from '@hono/node-server'
 import { createAuth } from '#/auth/auth.js'
-import { createDatabase } from '#/db/index.js'
-import { migrateAll } from '#/db/migrate.js'
+import { createDatabase, waitForDatabase } from '#/db/index.js'
 import * as authTables from '#/db/schemas/auth.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
 import { createAddonClient } from '#/lib/addons/index.js'
+import { rootLogger } from '#/lib/logger.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
 import { createApp } from '#/server/app.js'
+import { installCrashHandlers } from '#/server/crash.js'
 import {
   appDataHooks,
   loadModules,
@@ -18,21 +19,29 @@ import {
   workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { withClientIp } from '#/server/request.js'
 import { createWorkerRegistry } from '#/services/workers/index.js'
 
 import { loadConfig } from './config.js'
 import { SHUTDOWN_TIMEOUT_MS } from './constants.js'
 
+installCrashHandlers()
+
 const config = loadConfig(process.env)
 const database = createDatabase(config.databaseUrl)
+// Migrations run before the API starts: the migrate service on the NAS, db:migrate elsewhere.
 try {
-  await migrateAll(database.pool)
+  await waitForDatabase(database.pool)
 } catch (err) {
   await database.close()
   throw err
 }
 
-const mailer = createMailer({ smtpUrl: config.smtpUrl, from: config.mailFrom })
+const mailer = createMailer({
+  smtpUrl: config.smtpUrl,
+  from: config.mailFrom,
+  development: config.development,
+})
 const email = createEmailService(mailer)
 
 const auth = createAuth({
@@ -68,11 +77,19 @@ const ctx: ModuleContext = {
 const app = createApp(ctx, modules)
 await startModules(modules, ctx)
 
-const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
-  console.info(
-    `api listening on port ${info.port} with ${modules.length} modules`,
-  )
-})
+const server = serve(
+  {
+    fetch: withClientIp(app.fetch, config.trustProxy),
+    hostname: config.host,
+    port: config.port,
+  },
+  (info) => {
+    rootLogger.info(
+      { address: info.address, port: info.port, modules: modules.length },
+      'api listening',
+    )
+  },
+)
 
 let shuttingDown = false
 async function shutdown(signal: string): Promise<void> {
@@ -80,16 +97,16 @@ async function shutdown(signal: string): Promise<void> {
     return
   }
   shuttingDown = true
-  console.info(`${signal} received, shutting down`)
+  rootLogger.info({ signal }, 'shutting down')
   const forceExit = setTimeout(() => {
-    console.error('shutdown timed out')
+    rootLogger.error('shutdown timed out')
     process.exit(1)
   }, SHUTDOWN_TIMEOUT_MS)
   forceExit.unref()
   try {
     await stopModules(modules)
   } catch (err) {
-    console.error(err)
+    rootLogger.error({ err }, 'stopping modules failed')
   }
   // close waits for open requests to finish before the pool goes away.
   await new Promise<void>((resolve) => server.close(() => resolve()))

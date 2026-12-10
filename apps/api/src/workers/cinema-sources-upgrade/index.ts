@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 import { UPGRADE_INTERVAL_MS } from './constants.js'
@@ -34,6 +35,8 @@ export interface UpgradeWorkerOptions extends Omit<
   'shouldStop'
 > {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
 }
 
 /** Creates a periodic worker that upgrades low stored copies and frees replaced ones. */
@@ -44,7 +47,7 @@ export function createUpgradeWorker(
   const intervalMs = options.intervalMs ?? UPGRADE_INTERVAL_MS
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema upgrade sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema upgrade sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false
@@ -72,7 +75,7 @@ export function createUpgradeWorker(
     if (stopped) {
       return
     }
-    void runOnce()
+    void (options.scheduledRun ?? runOnce)()
       .catch(onError)
       .finally(() => {
         if (stopped) {
@@ -135,7 +138,10 @@ let worker: UpgradeWorker | undefined
 export const module: ApiModule = {
   name: 'cinema-sources-upgrade',
   start(ctx) {
-    worker = createUpgradeWorker(ctx)
+    worker = createUpgradeWorker(ctx, {
+      scheduledRun: () =>
+        ctx.workers.runScheduled(ctx, CINEMA_SOURCES_UPGRADE_WORKER_ID),
+    })
     worker.start()
   },
   async stop() {

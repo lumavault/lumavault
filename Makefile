@@ -18,8 +18,8 @@ JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
 SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
-.PHONY: proto build test lint ci check-api-dist run dev prod prod-build prod-tunnel flows flows-ui clean \
-	db-backup db-restore \
+.PHONY: proto build test lint ci check-api-dist run dev prod prod-build flows flows-ui clean \
+	backup backup-init backup-check restore \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
 proto:
@@ -79,7 +79,7 @@ test-swift: $(PROTO_STAMP)
 	swift test --package-path packages/apple
 	swift test --package-path apps/cinema/apple/Cinema
 
-# Verifies the compiled API loads every module under plain Node ESM (same loader as make prod).
+# Verifies the compiled API loads every module under plain Node ESM (same loader as the API image).
 check-api-dist: $(SDK_BUILD)
 	$(PNPM) --filter @lumavault/api run build
 	node --conditions=@lumavault/dist --input-type=module -e "import { loadModules } from './apps/api/dist/server/modules.js'; const mods = await loadModules(); if (mods.length === 0) throw new Error('no modules loaded');"
@@ -92,30 +92,49 @@ ci:
 	$(MAKE) build
 	$(MAKE) check-api-dist
 
+# The Gateway has no default free-space reserve, so local runs hold back a small one unless the
+# environment or .env sets another.
+DEV_FREE_SPACE_RESERVE := LUMAVAULT_FREE_SPACE_RESERVE="$${LUMAVAULT_FREE_SPACE_RESERVE:-1GB}"
+
+# A bare local Gateway with storage ticket checks off. Use make dev for the full stack with auth.
 run: $(PROTO_STAMP)
-	go run ./core/cmd/lumavault
+	$(DEV_FREE_SPACE_RESERVE) go run ./core/cmd/lumavault -insecure-no-auth -addr 127.0.0.1:8080
 
 # The Gateway, the API, and the Portal. Start Postgres and Mailpit first with docker compose up -d.
 dev:
-	./scripts/dev.sh
+	$(DEV_FREE_SPACE_RESERVE) ./scripts/dev.sh
 
-# Build for LUMAVAULT_DOMAIN and serve it through a Cloudflare Tunnel. See docs/CUSTOM_DOMAIN.md.
-prod:
-	./scripts/prod.sh
+# Run the NAS stack from deploy/nas/compose.yaml on this machine, with images built from this
+# checkout and tagged local instead of the published ones. Settings live in deploy/nas/.env, and
+# the tunnel token must be this machine's own so it never splits visitors with the NAS. See
+# docs/CUSTOM_DOMAIN.md.
+prod: prod-build
+	LUMAVAULT_IMAGE_TAG=local docker compose -f deploy/nas/compose.yaml up -d
 
-prod-build:
-	./scripts/prod.sh build
+# The Dockerfiles copy the generated stubs from the build context, as in CI's publish job.
+prod-build: $(PROTO_STAMP)
+	docker build -t ghcr.io/lumavault/gateway:local -f deploy/docker/gateway.Dockerfile .
+	docker build -t ghcr.io/lumavault/api:local -f deploy/docker/api.Dockerfile .
+	docker build -t ghcr.io/lumavault/web:local -f deploy/docker/web.Dockerfile .
+	docker build -t ghcr.io/lumavault/downloader:local -f deploy/docker/downloader.Dockerfile services/downloader
 
-prod-tunnel:
-	./scripts/prod.sh tunnel
+# Run the nightly backup now, create the restic repository once, or fill an empty Postgres and an
+# empty Gateway data folder from a snapshot (the latest unless SNAPSHOT is set). See docs/BACKUPS.md.
+SNAPSHOT ?= latest
 
-# Copy the local Postgres to the offsite backup now, or fill an empty local Postgres from it.
-# Both need LUMAVAULT_BACKUP_DATABASE_URL in .env. See docs/BACKUPS.md.
-db-backup:
-	docker compose run --rm db-backup backup
+backup:
+	docker compose run --rm backup backup
 
-db-restore:
-	docker compose run --rm db-backup restore
+backup-init:
+	docker compose run --rm backup init
+
+restore:
+	docker compose run --rm backup restore $(SNAPSHOT)
+
+# Back up a seeded throwaway Postgres and data folder, restore them, and check nothing changed.
+# CI runs this too. It never touches the dev database, data folder, or repository.
+backup-check:
+	./scripts/backup-check.sh
 
 # Run LumaVault E2E flows locally. Install browser binaries once with:
 # pnpm --filter @lumavault/lumaflow exec playwright install chromium

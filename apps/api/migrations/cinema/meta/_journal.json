@@ -120,6 +120,41 @@
       "when": 1796377771964,
       "tag": "0016_release_history",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796800880777,
+      "tag": "0017_storage_wait",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796804506180,
+      "tag": "0018_download_job_original_language",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796878967938,
+      "tag": "0019_lease_expirations",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796882416958,
+      "tag": "0020_failure_backoff",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796889917356,
+      "tag": "0021_waiting_for_disk_step",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ import {
   uuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
+import { auditActor } from '#/services/audit/index.js'
 import {
   getCinemaLibraryStorage,
   setCinemaLibraryCap,
@@ -36,12 +37,16 @@ export const module: ApiModule = {
     router.rpc(
       CinemaSourcesService.method.setLibraryStorageCap,
       async (req, call) => {
-        await requireSuperAdmin(call, ctx)
+        const viewer = await requireSuperAdmin(call, ctx)
         const capBytes =
           req.capBytes === undefined
             ? null
             : parseNonNegativeBigint(req.capBytes, 'cap_bytes')
-        const storage = await setCinemaLibraryCap(ctx, capBytes)
+        const storage = await setCinemaLibraryCap(
+          ctx,
+          capBytes,
+          auditActor(call.values, viewer),
+        )
         return { storage: libraryStorageToWire(storage) }
       },
     )

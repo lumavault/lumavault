@@ -58,8 +58,15 @@ type Relay struct {
 	clock  Clock
 	// PollInterval overrides constants.RelayPollInterval when set, for tests.
 	PollInterval time.Duration
-	mu           sync.Mutex
-	jobs         map[string]*job
+	// FFmpegLimit caps how many player requests run ffmpeg at once, constants.RelayFFmpegLimit
+	// when unset. Set it before serving.
+	FFmpegLimit int
+	// SlotWait overrides constants.RelaySlotWait when set, for tests.
+	SlotWait time.Duration
+	mu       sync.Mutex
+	jobs     map[string]*job
+	// ffmpegSlots holds one value per running ffmpeg, sized from FFmpegLimit on first use.
+	ffmpegSlots chan struct{}
 
 	// Internal loopback server so ffprobe and ffmpeg read through trackedReader. Guarded by mu.
 	bridgeURL    string
@@ -302,10 +309,11 @@ func (r *Relay) serveBridge(w http.ResponseWriter, req *http.Request) {
 }
 
 // WaitServable waits until the job serves a file whose start is on disk, probes the real file,
-// and prepares HLS when the browser cannot play it directly. With stayAhead, for Wait for
-// quality, it then also waits until the download stays far enough ahead to play to the end
-// without stalling. It returns ErrUnsupportedVideo when the video stream needs re-encoding.
-func (r *Relay) WaitServable(ctx context.Context, jobID string, stayAhead bool) (Format, error) {
+// and prepares HLS when the browser cannot play it directly or would play an audio track other
+// than the one in language. With stayAhead, for Wait for quality, it then also waits until the
+// download stays far enough ahead to play to the end without stalling. It returns
+// ErrUnsupportedVideo when the video stream needs re-encoding.
+func (r *Relay) WaitServable(ctx context.Context, jobID, language string, stayAhead bool) (Format, error) {
 	interval := r.PollInterval
 	if interval <= 0 {
 		interval = constants.RelayPollInterval
@@ -330,7 +338,7 @@ func (r *Relay) WaitServable(ctx context.Context, jobID string, stayAhead bool) 
 			p.add(r.clock.Now(), m.Completed())
 		}
 		if m != nil && m.Ready(0, min(constants.RelayServableBytes, m.Size())) {
-			format, duration, ok, err := r.probe(ctx, jobID, j, m)
+			format, duration, ok, err := r.probe(ctx, jobID, language, j, m)
 			if err != nil {
 				return 0, err
 			}
@@ -346,9 +354,9 @@ func (r *Relay) WaitServable(ctx context.Context, jobID string, stayAhead bool) 
 	}
 }
 
-// probe returns the format and duration of the job's file m, probing it on first use. ok is
-// false when the job moved to another file meanwhile.
-func (r *Relay) probe(ctx context.Context, jobID string, j *job, m Media) (format Format, duration time.Duration, ok bool, err error) {
+// probe returns the format and duration of the job's file m, probing it on first use and
+// picking its audio track in language. ok is false when the job moved to another file meanwhile.
+func (r *Relay) probe(ctx context.Context, jobID, language string, j *job, m Media) (format Format, duration time.Duration, ok bool, err error) {
 	r.mu.Lock()
 	if j.probed == m && j.format != 0 {
 		format, duration = j.format, j.duration
@@ -360,7 +368,7 @@ func (r *Relay) probe(ctx context.Context, jobID string, j *job, m Media) (forma
 	if err != nil {
 		return 0, 0, false, err
 	}
-	info, err := probeURL(ctx, localURL)
+	info, err := probeURL(ctx, localURL, language)
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -513,17 +521,14 @@ func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls 
 		writePlaylist(w, req, hls.renderVideoPlaylist(m, rawToken))
 		return
 	case constants.RelayHLSInitName:
-		data, err := hls.getInit(req.Context(), m)
-		if err != nil {
-			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+		if data := hls.cachedInit(); data != nil {
+			writeMedia(w, req, constants.RelayHLSInitContentType, data)
 			return
 		}
-		w.Header().Set("Content-Type", constants.RelayHLSInitContentType)
-		w.Header().Set("Cache-Control", "private, max-age=3600")
-		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		if req.Method != http.MethodHead {
-			_, _ = w.Write(data)
-		}
+		r.serveGenerated(w, req, constants.RelayHLSInitContentType, func(ctx context.Context) ([]byte, bool, error) {
+			data, err := hls.getInit(ctx, m)
+			return data, true, err
+		})
 		return
 	}
 	if n, i, playlist, ok := parseSubtitleName(name); ok {
@@ -535,21 +540,9 @@ func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls 
 		http.NotFound(w, req)
 		return
 	}
-	data, found, err := hls.getSegment(req.Context(), m, segIdx)
-	if !found {
-		http.NotFound(w, req)
-		return
-	}
-	if err != nil {
-		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", constants.RelayHLSSegmentContentType)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	if req.Method != http.MethodHead {
-		_, _ = w.Write(data)
-	}
+	r.serveGenerated(w, req, constants.RelayHLSSegmentContentType, func(ctx context.Context) ([]byte, bool, error) {
+		return hls.getSegment(ctx, m, segIdx)
+	})
 }
 
 // serveSubtitle answers subtitle track n's playlist, or its fragment i as WebVTT.
@@ -563,21 +556,9 @@ func (r *Relay) serveSubtitle(w http.ResponseWriter, req *http.Request, m Media,
 		writePlaylist(w, req, body)
 		return
 	}
-	data, found, err := hls.getSubtitleSegment(req.Context(), m, n, i)
-	if !found {
-		http.NotFound(w, req)
-		return
-	}
-	if err != nil {
-		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", constants.RelayHLSSubtitleContentType)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	if req.Method != http.MethodHead {
-		_, _ = w.Write(data)
-	}
+	r.serveGenerated(w, req, constants.RelayHLSSubtitleContentType, func(ctx context.Context) ([]byte, bool, error) {
+		return hls.getSubtitleSegment(ctx, m, n, i)
+	})
 }
 
 // writePlaylist sends an HLS playlist uncached, since playlists grow while the file downloads.

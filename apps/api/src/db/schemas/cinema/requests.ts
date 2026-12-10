@@ -56,7 +56,15 @@ export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
   'preparing_playback',
   'converting',
   'saving',
+  'waiting_for_disk',
 ])
+
+// Why a job is waiting instead of being worked on. Low storage means its file was refused for
+// space, or will not fit yet.
+export const cinemaDownloadWaitReason = cinemaSchema.enum(
+  'download_wait_reason',
+  ['low_storage'],
+)
 
 // What a download job event records. Requested and joined name the viewer, cancelled names
 // who cancelled, and first frame and buffering come from a viewer's player.
@@ -82,6 +90,7 @@ export const cinemaDownloadJobEventKind = cinemaSchema.enum(
     'cancelled',
     'first_frame',
     'buffering',
+    'storage_wait',
   ],
 )
 
@@ -129,8 +138,18 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     status: cinemaDownloadJobStatus('status').notNull().default('queued'),
     // Ranked list, null until candidates are chosen.
     candidates: jsonb('candidates').$type<StoredCandidate[]>(),
+    // The title's original language (ISO 639-1) as ranking saw it, null when TMDB did not say.
+    // The downloader plays the matching audio track first.
+    originalLanguage: text('original_language'),
     // Failed candidates so far; the next one to try is at this index.
     attempts: integer('attempts').notNull().default(0),
+    // Lease expirations on the current candidate, so one that keeps crashing the downloader is
+    // failed rather than retried forever. Resets when the job moves to another candidate.
+    leaseExpirations: integer('lease_expirations').notNull().default(0),
+    // Ranking passes in a row that got no answer while the job had no candidates, and when the
+    // candidate sweep may ask sources again. Both reset once candidates are stored.
+    rankFailures: integer('rank_failures').notNull().default(0),
+    nextRankAt: timestamp('next_rank_at', { withTimezone: true }),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`'0'`),
@@ -147,6 +166,11 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     servingStartedAt: timestamp('serving_started_at', { withTimezone: true }),
     // When the relay last reported a stall, cleared by a progress report without one.
     stalledAt: timestamp('stalled_at', { withTimezone: true }),
+    // Set together while the job waits; waiting since starts the clock that ends it unavailable.
+    waitReason: cinemaDownloadWaitReason('wait_reason'),
+    waitingSince: timestamp('waiting_since', { withTimezone: true }),
+    // The job is not worked on again before this time.
+    notBefore: timestamp('not_before', { withTimezone: true }),
     // Replaced on every claim, so a downloader that lost its lease cannot act on the job.
     leaseToken: uuid('lease_token'),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
@@ -185,12 +209,24 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     ),
     check('download_jobs_attempts_range', sql`${t.attempts} between 0 and 3`),
     check(
+      'download_jobs_lease_expirations_nonnegative',
+      sql`${t.leaseExpirations} >= 0`,
+    ),
+    check(
+      'download_jobs_rank_failures_nonnegative',
+      sql`${t.rankFailures} >= 0`,
+    ),
+    check(
       'download_jobs_race_winner_range',
       sql`${t.raceWinner} is null or ${t.raceWinner} between 0 and 2`,
     ),
     check(
       'download_jobs_serving_set_together',
       sql`(${t.servingFormat} is null) = (${t.servingStartedAt} is null)`,
+    ),
+    check(
+      'download_jobs_wait_set_together',
+      sql`(${t.waitReason} is null) = (${t.waitingSince} is null)`,
     ),
     check(
       'download_jobs_downloaded_bytes_nonnegative',

@@ -3,7 +3,8 @@
 # the Node minter. Run from the repo root: python3 sdk/testdata/generate_ticket_vectors.py
 #
 # Ticket format: "v1." + base64url(payload JSON) + "." + base64url(HMAC-SHA256(secret, "v1." + payload)).
-# Payload keys appear in this order, with no spaces: k, exp, ns, max, obj, chk.
+# Payload keys appear in this order, with no spaces: k, exp, ns, max, man, obj, chk.
+# man is an upload ticket's manifest hash, as defined in generate_manifest_vectors.py.
 import base64
 import hashlib
 import hmac
@@ -13,8 +14,9 @@ import os
 SECRET = "lumavault-test-ticket-secret-0123456789abcdef"
 NOW = 1_800_000_000
 SKEW = 30
-KEY_ORDER = ["k", "exp", "ns", "max", "obj", "chk"]
+KEY_ORDER = ["k", "exp", "ns", "max", "man", "obj", "chk"]
 CHUNK = "a" * 64
+MANIFEST = "b" * 64
 
 
 def b64(data):
@@ -37,6 +39,7 @@ def token(claims, **kwargs):
 
 
 upload = {"k": "up", "exp": NOW + 86400, "ns": 1, "max": 5 * 1024 * 1024 * 1024}
+upload_bound = {"k": "up", "exp": NOW + 86400, "ns": 3, "max": 2**53 + 1, "man": MANIFEST}
 read_obj = {"k": "rd", "exp": NOW + 21600, "obj": "obj-123"}
 read_chk = {"k": "rd", "exp": NOW + 21600, "chk": CHUNK}
 
@@ -54,6 +57,7 @@ valid = [
         "token": sign(b64(json.dumps({"k": "rd", "exp": NOW + 60, "obj": "o", "future": 1}, separators=(",", ":")).encode())),
         "claims": {"k": "rd", "exp": NOW + 60, "obj": "o"},
     },
+    {"name": "upload bound to a manifest", "token": token(upload_bound), "claims": upload_bound},
 ]
 
 good = token(read_obj)
@@ -77,6 +81,7 @@ invalid = [
     {"name": "read chunk not a SHA-256", "token": token({"k": "rd", "exp": NOW + 60, "chk": "ABC"}), "error": "claims"},
     {"name": "upload without namespace", "token": token({"k": "up", "exp": NOW + 60, "max": 1}), "error": "claims"},
     {"name": "upload without max size", "token": token({"k": "up", "exp": NOW + 60, "ns": 1}), "error": "claims"},
+    {"name": "upload manifest hash not a SHA-256", "token": token({"k": "up", "exp": NOW + 60, "ns": 1, "max": 1, "man": "B" * 64}), "error": "claims"},
 ]
 
 out = {

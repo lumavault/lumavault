@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -311,7 +312,7 @@ func TestHasChunksOrderDeduplicationAndLeaseRenewal(t *testing.T) {
 	// Verify GarbageCollect(24h) preserves unreferenced chunk A because HasChunks renewed its lease.
 	deleted, err := store.GarbageCollect(ctx, func(string) (bool, error) {
 		return false, nil
-	}, 24*time.Hour)
+	}, 24*time.Hour, SweepGuard(true))
 	if err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}
@@ -400,7 +401,7 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 	// 2. Unreferenced old chunk -> must be deleted.
 	unrefOld := []byte("unreferenced-old-chunk")
 	hashUnrefOld := sha256Hex(unrefOld)
-	// 3. Unreferenced fresh chunk (< 24h) -> must be kept without even querying isReferenced.
+	// 3. Unreferenced fresh chunk (< 24h) -> must be kept.
 	unrefFresh := []byte("unreferenced-fresh-chunk")
 	hashUnrefFresh := sha256Hex(unrefFresh)
 
@@ -450,7 +451,7 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 	sentinelErr := errors.New("metadata store unavailable")
 	if _, err := store.GarbageCollect(ctx, func(string) (bool, error) {
 		return false, sentinelErr
-	}, 24*time.Hour); !errors.Is(err, sentinelErr) {
+	}, 24*time.Hour, SweepGuard(true)); !errors.Is(err, sentinelErr) {
 		t.Fatalf("expected GarbageCollect to propagate sentinelErr, got %v", err)
 	}
 
@@ -458,7 +459,7 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 	deleted, err := store.GarbageCollect(ctx, func(hash string) (bool, error) {
 		queriedHashes = append(queriedHashes, hash)
 		return hash == hashRefOld, nil
-	}, 24*time.Hour)
+	}, 24*time.Hour, SweepGuard(true))
 	if err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}
@@ -468,11 +469,12 @@ func TestGarbageCollectPredicateGracePeriodAndErrorPropagation(t *testing.T) {
 		t.Fatalf("GarbageCollect deleted = %d, want 2", deleted)
 	}
 
-	// Ensure hashUnrefFresh was never even passed to isReferenced since its mtime was < 24h.
-	for _, q := range queriedHashes {
-		if q == hashUnrefFresh {
-			t.Fatal("GarbageCollect queried isReferenced for a chunk newer than gracePeriod")
-		}
+	// Every chunk is checked, fresh ones included, so the plan can tell an empty metadata store apart.
+	sort.Strings(queriedHashes)
+	wantQueried := []string{hashRefOld, hashUnrefOld, hashUnrefFresh}
+	sort.Strings(wantQueried)
+	if !reflect.DeepEqual(queriedHashes, wantQueried) {
+		t.Fatalf("isReferenced queried %v, want %v", queriedHashes, wantQueried)
 	}
 
 	// Verify remaining chunks and temp files.
@@ -521,10 +523,13 @@ func TestMidStreamCancellationAndContextArgs(t *testing.T) {
 	if _, err := store.PutChunk(context.Background(), validHash, nil); err == nil {
 		t.Fatal("expected error for nil reader in PutChunk")
 	}
-	if _, err := store.GarbageCollect(context.Background(), nil, time.Hour); err == nil {
+	if _, err := store.GarbageCollect(context.Background(), nil, time.Hour, SweepGuard(true)); err == nil {
 		t.Fatal("expected error for nil isReferenced predicate")
 	}
-	if _, err := store.GarbageCollect(context.Background(), func(string) (bool, error) { return false, nil }, -time.Second); err == nil {
+	if _, err := store.GarbageCollect(context.Background(), func(string) (bool, error) { return false, nil }, time.Hour, nil); err == nil {
+		t.Fatal("expected error for nil approve check")
+	}
+	if _, err := store.GarbageCollect(context.Background(), func(string) (bool, error) { return false, nil }, -time.Second, SweepGuard(true)); err == nil {
 		t.Fatal("expected error for negative gracePeriod")
 	}
 
@@ -549,7 +554,7 @@ func TestMidStreamCancellationAndContextArgs(t *testing.T) {
 	if err := store.DeleteChunk(canceledCtx, validHash); !errors.Is(err, context.Canceled) {
 		t.Errorf("DeleteChunk with canceled ctx: got %v, want context.Canceled", err)
 	}
-	if _, err := store.GarbageCollect(canceledCtx, func(string) (bool, error) { return false, nil }, time.Hour); !errors.Is(err, context.Canceled) {
+	if _, err := store.GarbageCollect(canceledCtx, func(string) (bool, error) { return false, nil }, time.Hour, SweepGuard(true)); !errors.Is(err, context.Canceled) {
 		t.Errorf("GarbageCollect with canceled ctx: got %v, want context.Canceled", err)
 	}
 }
@@ -583,7 +588,7 @@ func TestConcurrentMixedWorkloadAndGCLeaseRace(t *testing.T) {
 			return false, errors.New("expected chunk to be present during HasChunks")
 		}
 		return false, nil
-	}, 24*time.Hour)
+	}, 24*time.Hour, SweepGuard(true))
 	if err != nil {
 		t.Fatalf("GarbageCollect failed: %v", err)
 	}
@@ -641,4 +646,167 @@ func TestConcurrentMixedWorkloadAndGCLeaseRace(t *testing.T) {
 	if size != int64(len(payload)) {
 		t.Fatalf("GetChunk size = %d, want %d", size, len(payload))
 	}
+}
+
+// syncRecorder replaces a store's syncDir to record which folders were synced and
+// optionally fail every sync.
+type syncRecorder struct {
+	mu   sync.Mutex
+	dirs []string
+	fail error
+}
+
+func (r *syncRecorder) sync(dir string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dirs = append(r.dirs, dir)
+	return r.fail
+}
+
+func (r *syncRecorder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	dirs := r.dirs
+	r.dirs = nil
+	return dirs
+}
+
+func TestPutChunkAndDeleteChunkSyncFolders(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	rec := &syncRecorder{}
+	store.syncDir = rec.sync
+
+	payload := []byte("durable-chunk")
+	hash := sha256Hex(payload)
+	outerShard := filepath.Join(store.chunksDir, hash[0:2])
+	innerShard := filepath.Join(outerShard, hash[2:4])
+
+	// First put creates both shard folders, syncs each into its parent, then syncs the new name.
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("PutChunk failed: %v", err)
+	}
+	if got, want := rec.take(), []string{store.chunksDir, outerShard, innerShard}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("first PutChunk synced %v, want %v", got, want)
+	}
+
+	// A repeat put reuses the shard folders and only syncs the rename.
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("repeat PutChunk failed: %v", err)
+	}
+	if got, want := rec.take(), []string{innerShard}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("repeat PutChunk synced %v, want %v", got, want)
+	}
+
+	if err := store.DeleteChunk(ctx, hash); err != nil {
+		t.Fatalf("DeleteChunk failed: %v", err)
+	}
+	if got, want := rec.take(), []string{innerShard}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("DeleteChunk synced %v, want %v", got, want)
+	}
+
+	// GC removals are not synced.
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("PutChunk before GC failed: %v", err)
+	}
+	rec.take()
+	if _, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, 0, SweepGuard(true)); err != nil {
+		t.Fatalf("GarbageCollect failed: %v", err)
+	}
+	if got := rec.take(); len(got) != 0 {
+		t.Fatalf("GarbageCollect synced %v, want none", got)
+	}
+}
+
+func TestPutChunkAndDeleteChunkFailWhenFolderSyncFails(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	payload := []byte("sync-fails")
+	hash := sha256Hex(payload)
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); err != nil {
+		t.Fatalf("PutChunk setup failed: %v", err)
+	}
+
+	syncErr := errors.New("disk failing")
+	store.syncDir = (&syncRecorder{fail: syncErr}).sync
+
+	if _, err := store.PutChunk(ctx, hash, bytes.NewReader(payload)); !errors.Is(err, syncErr) {
+		t.Fatalf("PutChunk with failing sync: got %v, want %v", err, syncErr)
+	}
+	if err := store.DeleteChunk(ctx, hash); !errors.Is(err, syncErr) {
+		t.Fatalf("DeleteChunk with failing sync: got %v, want %v", err, syncErr)
+	}
+}
+
+// A chunk upload stalled just short of the minimum grace keeps its temp file through a GC
+// run at that grace and still publishes once the rest of the bytes arrive.
+func TestGarbageCollectMinimumGraceKeepsStalledUpload(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	payload := bytes.Repeat([]byte("stalled-upload-"), 4096)
+	hash := sha256Hex(payload)
+
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.PutChunk(ctx, hash, pr)
+		done <- err
+	}()
+	half := len(payload) / 2
+	if _, err := pw.Write(payload[:half]); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := os.ReadDir(store.tmpDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("want one temp file mid-upload, got %v (err %v)", entries, err)
+	}
+	tmpPath := filepath.Join(store.tmpDir, entries[0].Name())
+	stalled := time.Now().Add(-(constants.MinGCGracePeriod - time.Minute))
+	if err := os.Chtimes(tmpPath, stalled, stalled); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, err := store.GarbageCollect(ctx, func(string) (bool, error) { return false, nil }, constants.MinGCGracePeriod, SweepGuard(true))
+	if err != nil {
+		t.Fatalf("GarbageCollect failed: %v", err)
+	}
+	if deleted != 0 {
+		t.Fatalf("GarbageCollect deleted %d files, want 0", deleted)
+	}
+	if _, err := os.Stat(tmpPath); err != nil {
+		t.Fatalf("temp file of in-progress upload removed: %v", err)
+	}
+
+	if _, err := pw.Write(payload[half:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("PutChunk after GC: %v", err)
+	}
+	if _, err := os.Stat(store.chunkPath(hash)); err != nil {
+		t.Fatalf("chunk not published: %v", err)
+	}
+}
+
+// Staging files left by an upload cut off mid-write are gone once the store reopens.
+func TestNewLocalChunkStoreRemovesLeftoverTempFiles(t *testing.T) {
+	root := t.TempDir()
+	tmpDir := filepath.Join(root, tmpSubdir)
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(tmpDir, "chunk-123.tmp")
+	if err := os.WriteFile(leftover, []byte("half a chunk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewLocalChunkStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("leftover temp file survived startup: %v", err)
+	}
+	assertNoTempFiles(t, store)
 }

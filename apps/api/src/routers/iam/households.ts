@@ -28,9 +28,11 @@ import {
   requireHouseholdOwner,
 } from '#/guards.js'
 import { MEMBER_INVITE_TTL_MS } from '#/iam/constants.js'
+import { log } from '#/lib/logger.js'
 import { emailSchema } from '#/lib/validation.js'
 import { MEMBER_INVITE_PATH } from '#/routes.js'
 import type { ApiModule } from '#/server/modules.js'
+import { auditActor, recordAudit } from '#/services/audit/index.js'
 
 import {
   assignableRoleFromWire,
@@ -145,6 +147,13 @@ export const module: ApiModule = {
           inviterId: viewer.userId,
           expiresAt: new Date(now.getTime() + MEMBER_INVITE_TTL_MS),
         })
+        await recordAudit(tx, auditActor(call.values, viewer), {
+          action: 'member.invite_create',
+          householdId: household.householdId,
+          targetType: 'member_invite',
+          targetId: created.id,
+          after: { email, role },
+        })
         return { invite: created, householdName: org?.name ?? '' }
       })
 
@@ -157,13 +166,16 @@ export const module: ApiModule = {
           inviterName: viewer.name,
         })
       } catch (err) {
-        console.error('member invite created but its email failed to send', err)
+        log().error(
+          { err },
+          'member invite created but its email failed to send',
+        )
       }
       return { invite: memberInviteToWire(invite), inviteUrl }
     })
 
     router.rpc(IamService.method.cancelMemberInvite, async (req, call) => {
-      const { household } = await requireHouseholdAdmin(call, ctx)
+      const { viewer, household } = await requireHouseholdAdmin(call, ctx)
       const inviteId = required(req.inviteId, 'invite_id')
       await ctx.db.transaction(async (tx) => {
         const invite = await getInvitationForUpdate(tx, inviteId)
@@ -178,19 +190,34 @@ export const module: ApiModule = {
         }
         if (invite.status === 'pending') {
           await cancelInvitation(tx, invite.id)
+          await recordAudit(tx, auditActor(call.values, viewer), {
+            action: 'member.invite_cancel',
+            householdId: household.householdId,
+            targetType: 'member_invite',
+            targetId: invite.id,
+            before: { email: invite.email, role: invite.role },
+          })
         }
       })
       return {}
     })
 
     router.rpc(IamService.method.updateMemberRole, async (req, call) => {
-      const { household } = await requireHouseholdAdmin(call, ctx)
+      const { viewer, household } = await requireHouseholdAdmin(call, ctx)
       const userId = required(req.userId, 'user_id')
       const role = assignableRoleFromWire(req.role)
       const updated = await ctx.db.transaction(async (tx) => {
         await lockHousehold(tx, household.householdId)
-        await nonOwnerMember(tx, household.householdId, userId)
+        const target = await nonOwnerMember(tx, household.householdId, userId)
         await updateMemberRole(tx, household.householdId, userId, role)
+        await recordAudit(tx, auditActor(call.values, viewer), {
+          action: 'member.role_update',
+          householdId: household.householdId,
+          targetType: 'user',
+          targetId: userId,
+          before: { role: target.role },
+          after: { role },
+        })
         const members = await getMembersWithUsers(tx, household.householdId)
         return members.find((m) => m.user.id === userId)
       })
@@ -231,6 +258,14 @@ export const module: ApiModule = {
           userId,
           HOUSEHOLD_OWNER_ROLE,
         )
+        await recordAudit(tx, auditActor(call.values, viewer), {
+          action: 'member.ownership_transfer',
+          householdId: household.householdId,
+          targetType: 'user',
+          targetId: userId,
+          before: { ownerUserId: viewer.userId },
+          after: { ownerUserId: userId },
+        })
       })
       return {}
     })

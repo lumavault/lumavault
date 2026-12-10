@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
 import {
   READ_TICKET_TTL_SECONDS,
@@ -18,6 +18,17 @@ export interface UploadTicketScope {
   namespace: number
   /** Largest size_bytes the commit may declare. */
   maxSizeBytes: bigint
+  /** The one manifest the commit may use, from manifestHash. */
+  manifestHash: string
+}
+
+/** The commit fields an upload ticket's manifest hash covers. */
+export interface CommitManifest {
+  sizeBytes: bigint
+  chunkSizeBytes: number
+  /** Empty when the object has no thumbnail. */
+  thumbnailChunkHash: string
+  chunkHashes: readonly string[]
 }
 
 /** A read ticket covers one object, or one chunk such as a thumbnail. */
@@ -30,12 +41,28 @@ export interface RelayTicketScope {
 }
 
 export type TicketClaims =
-  | { kind: 'up'; exp: number; namespace: number; maxSizeBytes: bigint }
+  | {
+      kind: 'up'
+      exp: number
+      namespace: number
+      maxSizeBytes: bigint
+      manifestHash?: string
+    }
   | { kind: 'rd'; exp: number; objectId: string }
   | { kind: 'rd'; exp: number; chunkSha256: string }
   | { kind: 'rl'; exp: number; jobId: string; userId: string }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
+
+/**
+ * Hashes the manifest an upload ticket is bound to: the lowercase hex SHA-256 of
+ * {"size":N,"chunk":N,"thumb":"hash or empty","chunks":["hash",...]} with no spaces, matching
+ * the Gateway and sdk/testdata/manifest-vectors.json.
+ */
+export function manifestHash(m: CommitManifest): string {
+  const json = `{"size":${m.sizeBytes.toString()},"chunk":${m.chunkSizeBytes},"thumb":${JSON.stringify(m.thumbnailChunkHash)},"chunks":${JSON.stringify(m.chunkHashes)}}`
+  return createHash('sha256').update(json, 'utf8').digest('hex')
+}
 
 /** Signs a 24-hour ticket for HasChunks, chunk uploads, and one commit into a namespace. */
 export function signUploadTicket(
@@ -46,9 +73,12 @@ export function signUploadTicket(
   if (scope.namespace <= 0 || scope.maxSizeBytes <= 0n) {
     throw new Error('upload tickets need a namespace and a positive max size')
   }
+  if (!SHA256_HEX.test(scope.manifestHash)) {
+    throw new Error('manifest hashes need a lowercase hex SHA-256')
+  }
   const exp = epochSeconds(now) + UPLOAD_TICKET_TTL_SECONDS
   // Built by hand so 64-bit sizes keep every digit and keys keep the canonical order.
-  const json = `{"k":"up","exp":${exp},"ns":${scope.namespace},"max":${scope.maxSizeBytes.toString()}}`
+  const json = `{"k":"up","exp":${exp},"ns":${scope.namespace},"max":${scope.maxSizeBytes.toString()},"man":"${scope.manifestHash}"}`
   return { ticket: sign(secret, json), expiresAt: new Date(exp * 1000) }
 }
 
@@ -178,7 +208,20 @@ function toClaims(p: Record<string, unknown>): TicketClaims {
     ) {
       throw new TicketError('claims', 'upload ticket needs ns and max')
     }
-    return { kind: 'up', exp, namespace: p.ns, maxSizeBytes: max }
+    const man = p.man === undefined || p.man === '' ? undefined : p.man
+    if (man === undefined) {
+      return { kind: 'up', exp, namespace: p.ns, maxSizeBytes: max }
+    }
+    if (typeof man !== 'string' || !SHA256_HEX.test(man)) {
+      throw new TicketError('claims', 'man is not a SHA-256')
+    }
+    return {
+      kind: 'up',
+      exp,
+      namespace: p.ns,
+      maxSizeBytes: max,
+      manifestHash: man,
+    }
   }
   if (p.k === 'rd') {
     const obj = typeof p.obj === 'string' && p.obj !== '' ? p.obj : undefined

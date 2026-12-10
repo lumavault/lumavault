@@ -1,11 +1,15 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { RankedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  DownloadFailureKind,
+  type RankedEventSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { getUnrankedDownloadJobs } from '#/data/cinema/download-job/get-unranked-download-job.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import {
+  deferDownloadJobRanking,
   markDownloadJobUnavailable,
   setDownloadJobCandidates,
 } from '#/data/cinema/download-job/update-unranked-download-job.js'
@@ -16,6 +20,11 @@ import {
   type AddonCandidate,
   type CandidateRanking,
 } from '#/lib/addons/index.js'
+import { nextTryAfterFailure } from '#/lib/retry.js'
+import {
+  LEASE_EXPIRED_ERROR,
+  MAX_LEASE_EXPIRATIONS,
+} from '#/routers/cinema-sources/constants.js'
 import {
   rankingToWire,
   requestModeToWire,
@@ -23,6 +32,7 @@ import {
 import type { ModuleContext } from '#/server/modules.js'
 import {
   candidateContextFor,
+  failDownloadAttempt,
   fetchSourceStreams,
   loadQualitySettings,
   rankingRulesFor,
@@ -37,15 +47,15 @@ import {
 } from './constants.js'
 
 export interface CandidateSweepSummary {
-  /** Downloading jobs whose lease expired, put back in the queue. */
+  /** Downloading jobs whose lease expired, put back in the queue or failed after too many. */
   requeued: number
   /** Queued jobs that got a ranked candidate list. */
   ranked: number
   /** Queued jobs that ended Unavailable. */
   unavailable: number
-  /** Queued jobs left for the next pass because no source answered. */
+  /** Queued jobs left for a later pass because no source is enabled or none answered. */
   waiting: number
-  /** Queued jobs left for the next pass after an error, such as a TMDB failure. */
+  /** Queued jobs left for a later pass after an error, such as a TMDB failure. */
   failed: number
 }
 
@@ -56,7 +66,10 @@ export interface CandidateSweepOptions {
   onError?: (err: unknown) => void
 }
 
-type JobOutcome = 'ranked' | 'unavailable' | 'waiting' | 'unchanged'
+// Unanswered means every enabled source failed, so the job backs off; waiting means none is
+// enabled, so the job is ranked as soon as one is.
+type JobOutcome =
+  'ranked' | 'unavailable' | 'waiting' | 'unanswered' | 'unchanged'
 
 type RankedEventInit = MessageInitShape<typeof RankedEventSchema>
 
@@ -78,30 +91,72 @@ export async function chooseCandidatesForQueuedJobs(
     const requeued = await requeueExpiredDownloadJobs(tx, now())
     await createDownloadJobEvents(
       tx,
-      requeued.map((job) => ({ jobId: job.id, kind: 'requeued', details: {} })),
+      requeued.map((job) => ({
+        jobId: job.id,
+        kind: 'requeued',
+        details: {
+          leaseExpirations: job.leaseExpirations,
+          maxLeaseExpirations: MAX_LEASE_EXPIRATIONS,
+        },
+      })),
     )
+    // A candidate whose lease keeps expiring likely crashes the downloader, so fail it rather
+    // than hand it out forever.
+    for (const job of requeued) {
+      if (job.leaseExpirations >= MAX_LEASE_EXPIRATIONS) {
+        await failDownloadAttempt(tx, job, {
+          details: {
+            error: LEASE_EXPIRED_ERROR,
+            kind: DownloadFailureKind.RELEASE,
+          },
+          recordRelease: true,
+        })
+      }
+    }
     return requeued.length
   })
 
-  const jobs = await getUnrankedDownloadJobs(
-    ctx.db,
-    options.batchSize ?? CANDIDATE_BATCH_SIZE,
-  )
+  const jobs = await getUnrankedDownloadJobs(ctx.db, {
+    limit: options.batchSize ?? CANDIDATE_BATCH_SIZE,
+    now: now(),
+  })
   for (const job of jobs) {
     if (options.shouldStop?.()) {
       break
     }
+    let outcome: JobOutcome | 'failed'
     try {
-      const outcome = await chooseCandidatesForJob(ctx, job)
-      if (outcome !== 'unchanged') {
-        summary[outcome] += 1
-      }
+      outcome = await chooseCandidatesForJob(ctx, job)
     } catch (err) {
       options.onError?.(err)
-      summary.failed += 1
+      outcome = 'failed'
+    }
+    if (outcome === 'unanswered' || outcome === 'failed') {
+      await backOffRanking(ctx, job, now()).catch((err: unknown) =>
+        options.onError?.(err),
+      )
+    }
+    if (outcome === 'unanswered') {
+      summary.waiting += 1
+    } else if (outcome !== 'unchanged') {
+      summary[outcome] += 1
     }
   }
   return summary
+}
+
+// Each failed pass doubles the job's wait, so a few broken titles cannot fill every batch and
+// keep the jobs behind them from being ranked.
+async function backOffRanking(
+  ctx: ModuleContext,
+  job: DownloadJobRow,
+  now: Date,
+): Promise<void> {
+  const rankFailures = job.rankFailures + 1
+  await deferDownloadJobRanking(ctx.db, job.id, {
+    rankFailures,
+    nextRankAt: nextTryAfterFailure(rankFailures, now),
+  })
 }
 
 /**
@@ -119,10 +174,12 @@ export async function chooseCandidatesForJob(
   if (results === null) {
     return endUnavailable(ctx, job, NO_LOOKUP_REASON)
   }
-  // With no source enabled, or every source down, try again on the next pass.
+  if (results.length === 0) {
+    return 'waiting'
+  }
   const answered = results.filter((r) => r.error === null)
   if (answered.length === 0) {
-    return 'waiting'
+    return 'unanswered'
   }
   const sourceErrors = results.flatMap((r) =>
     r.error === null
@@ -160,7 +217,13 @@ export async function chooseCandidatesForJob(
   }
 
   return ctx.db.transaction(async (tx) => {
-    const row = await setDownloadJobCandidates(tx, job.id, job.mode, stored)
+    const row = await setDownloadJobCandidates(
+      tx,
+      job.id,
+      job.mode,
+      stored,
+      context.originalLanguage,
+    )
     if (!row) {
       return 'unchanged'
     }

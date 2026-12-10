@@ -14,6 +14,7 @@ import {
   getRemainingRequests,
 } from '#/data/cinema/request/get-request.js'
 import type { DbOrTx } from '#/db/index.js'
+import { log } from '#/lib/logger.js'
 import {
   parseInput,
   positiveIntSchema,
@@ -122,7 +123,10 @@ export const module: ApiModule = {
           !row.candidates
         ) {
           void chooseCandidatesForJob(ctx, row).catch((err: unknown) =>
-            console.error('cinema relay candidate choice failed', err),
+            log().error(
+              { err, job_id: row.id },
+              'cinema relay candidate choice failed',
+            ),
           )
         }
       }

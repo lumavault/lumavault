@@ -1,5 +1,10 @@
 import { once } from 'node:events'
-import type { AddressInfo } from 'node:net'
+import {
+  createServer,
+  type AddressInfo,
+  type Server,
+  type Socket,
+} from 'node:net'
 import { createEmailService, type EmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
 import { SMTPServer } from 'smtp-server'
@@ -72,11 +77,59 @@ describe('console fallback', () => {
   it('prints the link when SMTP_URL is unset', async () => {
     const { lines, log } = captureLog()
     const service = createEmailService(
-      createMailer({ from: 'LumaVault <a@b.c>', log }),
+      createMailer({ from: 'LumaVault <a@b.c>', development: true, log }),
     )
     await service.sendMagicLink('ada@example.com', { url: LINK })
     expect(lines.join('\n')).toContain('email to ada@example.com')
     expect(lines.join('\n')).toContain(`link: ${LINK}`)
+  })
+
+  it('refuses to start without SMTP outside development, so no link is printed', () => {
+    const { lines, log } = captureLog()
+    expect(() =>
+      createMailer({ from: 'LumaVault <a@b.c>', development: false, log }),
+    ).toThrow(/SMTP_URL is required outside development/)
+    expect(lines).toEqual([])
+  })
+})
+
+describe('SMTP timeout', () => {
+  // Accepts connections but never sends the SMTP greeting, like a hung mail server.
+  const sockets: Socket[] = []
+  let server: Server
+  let port: number
+
+  beforeAll(async () => {
+    server = createServer((socket) => void sockets.push(socket))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    port = (server.address() as AddressInfo).port
+  })
+
+  afterAll(async () => {
+    for (const socket of sockets) socket.destroy()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+
+  it('gives up on a hung server and logs neither the link nor the recipient', async () => {
+    const { lines, log } = captureLog()
+    const mailer = createMailer({
+      smtpUrl: `smtp://127.0.0.1:${port}`,
+      from: 'LumaVault <no-reply@example.com>',
+      development: false,
+      log,
+      timeoutMs: 200,
+    })
+    try {
+      await expect(
+        createEmailService(mailer).sendMagicLink('ada@example.com', {
+          url: LINK,
+        }),
+      ).rejects.toThrow()
+    } finally {
+      await mailer.close()
+    }
+    expect(lines).toEqual(['email send failed: ETIMEDOUT'])
   })
 })
 
@@ -117,6 +170,7 @@ describe('SMTP delivery', () => {
     const mailer = createMailer({
       smtpUrl: `smtp://127.0.0.1:${port}`,
       from: 'LumaVault <no-reply@example.com>',
+      development: false,
     })
     try {
       await createEmailService(mailer).sendMagicLink('ada@example.com', {

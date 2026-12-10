@@ -1,4 +1,6 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import type { AuditActor } from '#/services/audit/index.js'
 
 import { EVICTION_INTERVAL_MS } from './constants.js'
 import {
@@ -30,17 +32,22 @@ export {
 
 export interface EvictionWorker {
   start(): void
-  /** Runs one pass immediately and resolves when it finishes. */
-  runOnce(): Promise<EvictionSweepSummary>
+  /**
+   * Runs one pass immediately and resolves when it finishes. A pass already running is joined,
+   * and its evictions keep the actor that started it.
+   */
+  runOnce(actor?: AuditActor): Promise<EvictionSweepSummary>
   /** Stops scheduling passes and waits for any in-flight pass to finish. */
   stop(): Promise<void>
 }
 
 export interface EvictionWorkerOptions extends Omit<
   EvictionSweepOptions,
-  'shouldStop'
+  'shouldStop' | 'actor'
 > {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
 }
 
 /** Creates a periodic worker that keeps the shared Cinema library under its cap. */
@@ -51,19 +58,20 @@ export function createEvictionWorker(
   const intervalMs = options.intervalMs ?? EVICTION_INTERVAL_MS
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema eviction sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema eviction sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false
   let stopped = false
   let inFlight: Promise<EvictionSweepSummary> | null = null
 
-  function runOnce(): Promise<EvictionSweepSummary> {
+  function runOnce(actor?: AuditActor): Promise<EvictionSweepSummary> {
     if (inFlight) {
       return inFlight
     }
     const sweep = evictColdFiles(ctx, {
       ...options,
+      actor,
       shouldStop: () => stopped,
       onError,
     }).finally(() => {
@@ -79,7 +87,7 @@ export function createEvictionWorker(
     if (stopped) {
       return
     }
-    void runOnce()
+    void (options.scheduledRun ?? runOnce)()
       .catch(onError)
       .finally(() => {
         if (stopped) {
@@ -151,7 +159,10 @@ let worker: EvictionWorker | undefined
 export const module: ApiModule = {
   name: 'cinema-sources-eviction',
   start(ctx) {
-    worker = createEvictionWorker(ctx)
+    worker = createEvictionWorker(ctx, {
+      scheduledRun: () =>
+        ctx.workers.runScheduled(ctx, CINEMA_SOURCES_EVICTION_WORKER_ID),
+    })
     worker.start()
   },
   async stop() {
@@ -165,10 +176,10 @@ export const module: ApiModule = {
       description:
         'When the shared Cinema library passes 90% of its cap, deletes the stored files with the lowest keep score, skipping any in use, until it is under 80%. Catalog entries, art, and watch progress stay.',
       schedule: 'Every 5 minutes',
-      async run(ctx) {
+      async run(ctx, { actor }) {
         const summary = worker
-          ? await worker.runOnce()
-          : await evictColdFiles(ctx)
+          ? await worker.runOnce(actor)
+          : await evictColdFiles(ctx, { actor })
         return formatEvictionSummary(summary)
       },
     },

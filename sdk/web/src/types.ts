@@ -1,3 +1,4 @@
+import type { ChunkPlan } from './chunking/plan.js'
 import type { UploadInput } from './chunking/source.js'
 import type {
   Namespace,
@@ -14,15 +15,35 @@ export interface LumaVaultClientOptions {
    * only; never set this in a browser or app.
    */
   serviceKey?: string
+  /**
+   * Extra headers for every call, read again before each one, for example a request id that
+   * ties server logs together. Credential headers set by the client win over these.
+   */
+  requestHeaders?: () => Record<string, string>
 }
 
 export interface UploadProgress {
-  /** Hashing runs over the whole file first, then missing chunks are uploaded. */
+  /** prepareUpload reports hashing; upload reports uploading. */
   phase: 'hashing' | 'uploading'
   loaded: number
   total: number
   /** loaded / total as a number from 0 to 100. */
   percentage: number
+}
+
+export interface PrepareUploadOptions {
+  onProgress?: (progress: UploadProgress) => void
+  signal?: AbortSignal
+}
+
+/**
+ * A file's chunk plan and manifest hash, computed with no network calls. Ask the app's API for
+ * an upload ticket bound to manifestHash, then pass this to upload unchanged.
+ */
+export interface PreparedUpload extends Readonly<ChunkPlan> {
+  readonly input: UploadInput
+  /** Lowercase hex SHA-256 of the manifest that upload will commit. */
+  readonly manifestHash: string
 }
 
 export interface UploadOptions {
@@ -48,6 +69,12 @@ export interface DownloadOptions {
   ticket?: string
 }
 
+/** Options for a call that takes nothing else. */
+export interface RequestOptions {
+  /** Aborts the call, for example AbortSignal.timeout(ms) to bound how long it may take. */
+  signal?: AbortSignal
+}
+
 export interface UpdateFields {
   filename?: string
   mimeType?: string
@@ -60,6 +87,7 @@ export interface ListOptions {
   cursor?: string
   /** Page size. The gateway applies its own default and maximum. */
   limit?: number
+  signal?: AbortSignal
 }
 
 export interface ListPage {
@@ -84,7 +112,15 @@ export interface DiskUsage {
 export interface RunGarbageCollectionOptions {
   /**
    * Minimum chunk age in milliseconds before an unreferenced chunk or stale temp file is
-   * deleted. Omit to use the gateway's configured grace period; pass 0 to delete immediately.
+   * deleted. Omit to use the gateway's configured grace period. The gateway rejects values
+   * below one hour.
    */
   gracePeriodMs?: number
+  /**
+   * Lifts the gateway's safety checks, which refuse with failed_precondition a sweep that
+   * would delete chunks while no object references any chunk, or more than half of all chunks
+   * once past 100. Set it only after deleting almost everything on purpose.
+   */
+  allowLargeSweep?: boolean
+  signal?: AbortSignal
 }

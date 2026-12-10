@@ -25,6 +25,17 @@ func toConnectError(ctx context.Context, err error) error {
 	if _, ok := errors.AsType[*connect.Error](err); ok {
 		return err
 	}
+	code := errorCode(err)
+	if code == connect.CodeInternal {
+		slog.ErrorContext(ctx, "gateway: internal error", "err", err)
+		return connect.NewError(code, "internal error").WithCause(err)
+	}
+	return connect.NewError(code, err.Error()).WithCause(err)
+}
+
+// errorCode maps a store error to its Connect code. Any error it does not know is internal,
+// and its text must stay off the wire.
+func errorCode(err error) connect.Code {
 	code := connect.CodeInternal
 	switch {
 	case errors.Is(err, metadata.ErrInvalidArgument),
@@ -35,18 +46,15 @@ func toConnectError(ctx context.Context, err error) error {
 		code = connect.CodeNotFound
 	case errors.Is(err, errBelowReserve):
 		code = connect.CodeResourceExhausted
-	case errors.Is(err, chunkstore.ErrChunkNotFound):
+	case errors.Is(err, chunkstore.ErrChunkNotFound),
+		errors.Is(err, chunkstore.ErrSweepRefused):
 		code = connect.CodeFailedPrecondition
 	case errors.Is(err, context.Canceled):
 		code = connect.CodeCanceled
 	case errors.Is(err, context.DeadlineExceeded):
 		code = connect.CodeDeadlineExceeded
 	}
-	if code == connect.CodeInternal {
-		slog.ErrorContext(ctx, "gateway: internal error", "err", err)
-		return connect.NewError(code, "internal error").WithCause(err)
-	}
-	return connect.NewError(code, err.Error()).WithCause(err)
+	return code
 }
 
 // writeJSON writes v as a JSON body with the given status.

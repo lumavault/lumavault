@@ -118,11 +118,11 @@ function AdminWorkersPage() {
         }}
         title={
           confirmForceWorker
-            ? `Run ${confirmForceWorker.name} without grace period?`
-            : 'Ignore grace period?'
+            ? `Run ${confirmForceWorker.name} with a 1-hour grace period?`
+            : 'Use minimum grace period?'
         }
-        description="This deletes every unreferenced chunk on disk immediately, including chunks from uploads that have not finished committing yet. Only continue when no uploads are in progress."
-        confirmLabel="Run and ignore grace"
+        description="This deletes every unreferenced chunk older than 1 hour, including chunks of media deleted in the last day, which cannot be recovered afterwards. Uploads in progress are not affected."
+        confirmLabel="Run with 1h grace"
         confirmVariant="destructive"
         isPending={
           confirmForceWorker !== null && pendingIds.has(confirmForceWorker.id)

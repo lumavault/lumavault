@@ -1,6 +1,7 @@
 import * as React from 'react'
 import {
   WorkerRunStatus,
+  WorkerRunTrigger,
   type Worker,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
@@ -31,6 +32,13 @@ function WorkerStatusBadge({
   if (!worker.lastRun) {
     return <Badge variant="outline">Not run yet</Badge>
   }
+  if (worker.consecutiveFailures > 1) {
+    return (
+      <Badge variant="destructive">
+        Failed {worker.consecutiveFailures} times in a row
+      </Badge>
+    )
+  }
   if (worker.lastRun.status === WorkerRunStatus.FAILED) {
     return <Badge variant="destructive">Failed</Badge>
   }
@@ -53,6 +61,7 @@ export function WorkerCard({
   const [ignoreGrace, setIgnoreGrace] = React.useState(false)
   const checkboxId = `ignore-grace-${worker.id}`
   const isRunning = isPending || worker.running
+  const failed = worker.lastRun?.status === WorkerRunStatus.FAILED
 
   function handleRunClick() {
     if (worker.supportsIgnoreGracePeriod && ignoreGrace) {
@@ -79,12 +88,28 @@ export function WorkerCard({
         </div>
 
         {worker.lastRun ? (
-          <div className="rounded-md border bg-muted/40 p-3 text-sm">
-            <p className="font-medium">{worker.lastRun.summary}</p>
+          <div
+            className={
+              failed
+                ? 'rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm'
+                : 'rounded-md border bg-muted/40 p-3 text-sm'
+            }
+          >
+            <p className="font-medium break-words">{worker.lastRun.summary}</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Finished {formatDateTime(worker.lastRun.finishedAt)} in{' '}
+              {worker.lastRun.trigger === WorkerRunTrigger.SCHEDULED
+                ? 'Scheduled run'
+                : 'Manual run'}{' '}
+              finished {formatDateTime(worker.lastRun.finishedAt)} in{' '}
               {formatDurationMs(worker.lastRun.durationMs)}
             </p>
+            {failed ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {worker.lastSuccessAt
+                  ? `Last success ${formatDateTime(worker.lastSuccessAt)}`
+                  : 'No successful run in the kept history'}
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -99,11 +124,11 @@ export function WorkerCard({
             />
             <div className="grid gap-1">
               <Label htmlFor={checkboxId} className="cursor-pointer text-sm">
-                Ignore 24-hour grace period
+                Use 1-hour minimum grace period
               </Label>
               <p className="text-xs text-muted-foreground">
-                Deletes all unreferenced chunks immediately. Only use when no
-                uploads are in progress.
+                Deletes unreferenced chunks older than 1 hour instead of 24
+                hours. Uploads in progress stay safe.
               </p>
             </div>
           </div>
@@ -118,7 +143,7 @@ export function WorkerCard({
           icon={<PlayIcon data-icon="inline-start" />}
           onClick={handleRunClick}
         >
-          {ignoreGrace ? 'Run (ignore grace)' : 'Run now'}
+          {ignoreGrace ? 'Run (1h grace)' : 'Run now'}
         </LoadingButton>
       </CardFooter>
     </Card>

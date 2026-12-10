@@ -5,6 +5,9 @@ import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { RPC_PREFIX } from '#/routes.js'
 import type { Hono } from 'hono'
 
+// In-memory requests have no socket, so each call claims to come from this loopback peer.
+const TEST_PEER = { incoming: { socket: { remoteAddress: '127.0.0.1' } } }
+
 export function iamClient(
   app: Hono,
   headers?: Headers,
@@ -15,7 +18,8 @@ export function iamClient(
     createConnectTransport({
       baseUrl: `http://api.test${RPC_PREFIX}`,
       useHttpGet: options.useHttpGet ?? false,
-      fetch: async (input, init) => app.request(new Request(input, init)),
+      fetch: async (input, init) =>
+        app.request(new Request(input, init), undefined, TEST_PEER),
       interceptors: [
         (next) => (req) => {
           headers?.forEach((value, key) => req.header.set(key, value))
@@ -25,3 +29,6 @@ export function iamClient(
     }),
   )
 }
+
+// A well-formed manifest hash for PrepareUpload calls whose upload never reaches a real Gateway.
+export const TEST_MANIFEST_HASH = 'a'.repeat(64)

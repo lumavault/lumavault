@@ -46,7 +46,7 @@ var (
 // folder, to WebVTT in dir. Picture subtitles are skipped. A track that fails is left out and
 // its error joined into the returned one, so the caller can keep the tracks that worked.
 func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle, error) {
-	streams, err := Probe(ctx, src)
+	streams, _, err := probe(ctx, c.limits, src)
 	if err != nil {
 		return nil, err
 	}
@@ -81,10 +81,17 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 
 	ok := make([]bool, len(all))
 	// One pass reads a large file once for all its tracks. Only when that fails is each track
-	// tried alone, so one bad track does not lose the rest.
-	if len(embedded) > 0 && writeVTT(ctx, src, mappings, embedded) != nil {
+	// tried alone, so one bad track does not lose the rest. A stalled pass is not retried,
+	// since each retry would wait out the same stall.
+	var whole error
+	if len(embedded) > 0 {
+		whole = c.writeVTT(ctx, src, mappings, embedded)
+	}
+	if errors.Is(whole, ErrStalled) {
+		errs = append(errs, fmt.Errorf("subtitles: %w", whole))
+	} else if whole != nil {
 		for i := range embedded {
-			if err := writeVTT(ctx, src, mappings[i:i+1], embedded[i:i+1]); err != nil {
+			if err := c.writeVTT(ctx, src, mappings[i:i+1], embedded[i:i+1]); err != nil {
 				errs = append(errs, fmt.Errorf("subtitle %s: %w", mappings[i], err))
 				continue
 			}
@@ -96,7 +103,7 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 		}
 	}
 	for i, path := range sidecars {
-		if err := writeVTT(ctx, path, []string{"0:s:0"}, loose[i:i+1]); err != nil {
+		if err := c.writeVTT(ctx, path, []string{"0:s:0"}, loose[i:i+1]); err != nil {
 			errs = append(errs, fmt.Errorf("subtitle file %s: %w", filepath.Base(path), err))
 			continue
 		}
@@ -113,12 +120,13 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 }
 
 // writeVTT writes each mapped stream of input to its subtitle's path as WebVTT, in one pass.
-func writeVTT(ctx context.Context, input string, mappings []string, subs []Subtitle) error {
+// Progress moves only at each cue, so the whole run gets the deadline sized by the input.
+func (c *Converter) writeVTT(ctx context.Context, input string, mappings []string, subs []Subtitle) error {
 	args := []string{"-nostdin", "-v", "error", "-y", "-i", input}
 	for i, m := range mappings {
 		args = append(args, "-map", m, "-c:s", "webvtt", "-f", "webvtt", subs[i].Path)
 	}
-	return run(ctx, constants.FFmpegBinary, args, nil)
+	return runFFmpeg(ctx, c.limits, watch{sizeOf: input}, args)
 }
 
 // IsTextSubtitle reports whether a stream is a subtitle that becomes WebVTT without OCR.
@@ -151,6 +159,14 @@ func CleanLanguage(raw string) string {
 		parts = append(parts, r)
 	}
 	return strings.Join(parts, "-")
+}
+
+// SameLanguage reports whether a stream's language tag, such as hin or hi-IN, names the same
+// language as want, such as hi. Empty or unknown tags never match.
+func SameLanguage(tag, want string) bool {
+	a, _, _ := strings.Cut(CleanLanguage(tag), "-")
+	b, _, _ := strings.Cut(CleanLanguage(want), "-")
+	return a != "" && a == b
 }
 
 // findSidecars lists the subtitle files anywhere under dir. The fetcher only puts the video and

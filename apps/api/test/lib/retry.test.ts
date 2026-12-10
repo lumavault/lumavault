@@ -1,4 +1,8 @@
-import { parseRetryAfterMs, retryHttp } from '#/lib/retry.js'
+import {
+  nextTryAfterFailure,
+  parseRetryAfterMs,
+  retryHttp,
+} from '#/lib/retry.js'
 import { describe, expect, it } from 'vitest'
 
 describe('parseRetryAfterMs', () => {
@@ -261,5 +265,29 @@ describe('retryHttp', () => {
 
     expect(calls).toBe(3)
     expect(delays).toEqual([25, 50])
+  })
+})
+
+describe('nextTryAfterFailure', () => {
+  const now = new Date('2026-01-01T00:00:00Z')
+  const minutesAfter = (failures: number, random: number) =>
+    (nextTryAfterFailure(failures, now, () => random).getTime() -
+      now.getTime()) /
+    60_000
+
+  it('doubles from one minute with each failure', () => {
+    expect([1, 2, 3, 4].map((n) => minutesAfter(n, 0.5))).toEqual([1, 2, 4, 8])
+  })
+
+  it('stops growing at six hours', () => {
+    expect(minutesAfter(9, 0.5)).toBe(256)
+    expect(minutesAfter(10, 0.5)).toBe(360)
+    expect(minutesAfter(5000, 0.5)).toBe(360)
+  })
+
+  it('varies the wait by up to 20 percent either way', () => {
+    expect(minutesAfter(1, 0)).toBeCloseTo(0.8)
+    expect(minutesAfter(1, 1)).toBeCloseTo(1.2)
+    expect(minutesAfter(10, 1)).toBeCloseTo(432)
   })
 })

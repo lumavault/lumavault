@@ -32,7 +32,14 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	level, err := logLevelFromEnv()
+	if err != nil {
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("invalid config", "err", err)
+		os.Exit(2)
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	// Packages that log through the default logger write the same JSON lines.
+	slog.SetDefault(log)
 	cfg, err := parseConfig(os.Args[1:])
 	if err != nil {
 		log.Error("invalid config", "err", err)
@@ -55,6 +62,15 @@ func main() {
 		log.Error("refusing to start without the VPN", "err", err)
 		os.Exit(1)
 	}
+	// A VPN container restart leaves this process in the old, dead network. Exiting once the
+	// control server stays unreachable lets Docker start it again on the new one.
+	ctx, vpnLost := context.WithCancelCause(ctx)
+	defer vpnLost(nil)
+	go func() {
+		if err := tunnel.Watch(ctx, constants.VPNWatchInterval, constants.VPNUnreachableLimit); err != nil {
+			vpnLost(err)
+		}
+	}()
 	guard, err := netguard.New(cfg.allowList)
 	if err != nil {
 		log.Error("invalid allow-list", "err", err)
@@ -71,6 +87,7 @@ func main() {
 		log.Error("invalid relay secret", "err", err)
 		os.Exit(2)
 	}
+	player.FFmpegLimit = cfg.relayFFmpegLimit
 	// The relay port is published to the host outside the tunnel, so the player reaches it
 	// through Caddy. The relay itself never logs requests, since their query strings hold tokens.
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.relayPort))
@@ -78,7 +95,11 @@ func main() {
 		log.Error("could not start the relay", "err", err)
 		os.Exit(1)
 	}
-	relayServer := &http.Server{Handler: player, ReadHeaderTimeout: constants.RelayReadHeaderTimeout}
+	relayServer := &http.Server{
+		Handler:           player,
+		ReadHeaderTimeout: constants.RelayReadHeaderTimeout,
+		IdleTimeout:       constants.RelayIdleTimeout,
+	}
 	go func() {
 		if err := relayServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("relay stopped", "err", err)
@@ -92,8 +113,9 @@ func main() {
 		Torrent: fetch.Torrent{Client: torrents, Relay: player},
 	}
 
-	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own.
-	httpClient := &http.Client{}
+	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own. This
+	// client reaches only the API and Gateway, so the request id never goes to outside hosts.
+	httpClient := &http.Client{Transport: requestIDTransport{base: http.DefaultTransport, log: log}}
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.gatewayURL)))
 	uploader := upload.New(storage, httpClient, cfg.gatewayURL)
 	w := worker.New(
@@ -104,14 +126,20 @@ func main() {
 		subtitles.New(api.NewIAM(httpClient, cfg.apiURL, cfg.apiKey), api.NewCinema(httpClient, cfg.apiURL, cfg.apiKey), uploader),
 		tunnel,
 		worker.Config{
-			Jobs: cfg.jobs, Dir: cfg.dir, DiskCapBytes: cfg.diskCap,
+			Jobs: cfg.jobs, Dir: cfg.dir, DiskFloorBytes: cfg.diskFloor,
 			PollInterval: defaultPollInterval, ProgressInterval: defaultProgressInterval,
 			Relay: player,
 		},
 		log,
 	)
 
-	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort)
+	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_floor_bytes", cfg.diskFloor, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort, "relay_ffmpeg_limit", cfg.relayFFmpegLimit)
 	w.Run(ctx)
+	if err := context.Cause(ctx); errors.Is(err, vpn.ErrUnreachable) {
+		log.Error("exiting so Docker restarts the downloader on the VPN's new network", "err", err)
+		relayServer.Close()
+		torrents.Close()
+		os.Exit(1)
+	}
 	log.Info("downloader stopped")
 }

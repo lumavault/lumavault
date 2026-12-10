@@ -26,13 +26,16 @@ import type {
   ListOptions,
   ListPage,
   LumaVaultClientOptions,
+  PreparedUpload,
+  PrepareUploadOptions,
+  RequestOptions,
   RunGarbageCollectionOptions,
   UpdateFields,
   UploadInput,
   UploadOptions,
   UploadResult,
 } from './types.js'
-import { upload } from './upload.js'
+import { prepareUpload, upload } from './upload.js'
 import { chunkUrl, streamUrl, type StreamUrlOptions } from './urls.js'
 
 // Maps update() keys to the proto field paths the gateway's FieldMask expects.
@@ -46,11 +49,13 @@ const UPDATE_MASK_PATHS: Record<keyof UpdateFields, string> = {
 export class LumaVaultClient {
   readonly #baseUrl: string
   readonly #serviceKey: string | undefined
+  readonly #requestHeaders: (() => Record<string, string>) | undefined
   readonly #rpc: Client<typeof StorageService>
 
   constructor(options: LumaVaultClientOptions) {
     this.#baseUrl = options.baseUrl
     this.#serviceKey = options.serviceKey
+    this.#requestHeaders = options.requestHeaders
     this.#rpc = createClient(
       StorageService,
       createConnectTransport({
@@ -60,15 +65,26 @@ export class LumaVaultClient {
     )
   }
 
-  /** Chunks, hashes, sends only missing chunks, and commits. Empty inputs are rejected. */
-  async upload(
+  /**
+   * Chunks and hashes input locally, with no network calls, so the app's API can mint an upload
+   * ticket bound to its manifest hash. Empty inputs are rejected.
+   */
+  prepareUpload(
     input: UploadInput,
+    options?: PrepareUploadOptions,
+  ): Promise<PreparedUpload> {
+    return prepareUpload(input, options)
+  }
+
+  /** Sends only the chunks the gateway is missing, then commits exactly the prepared manifest. */
+  async upload(
+    prepared: PreparedUpload,
     options: UploadOptions,
   ): Promise<UploadResult> {
     const object = await upload(
       this.#rpc,
       this.#baseUrl,
-      input,
+      prepared,
       options,
       this.#headers(options.ticket),
     )
@@ -145,7 +161,11 @@ export class LumaVaultClient {
   }
 
   /** Changes only the fields passed; the gateway's FieldMask is built from their keys. */
-  async update(id: string, fields: UpdateFields): Promise<ObjectMetadata> {
+  async update(
+    id: string,
+    fields: UpdateFields,
+    options: RequestOptions = {},
+  ): Promise<ObjectMetadata> {
     const keys = (Object.keys(fields) as (keyof UpdateFields)[]).filter(
       (k) => fields[k] !== undefined,
     )
@@ -156,7 +176,7 @@ export class LumaVaultClient {
           paths: keys.map((k) => UPDATE_MASK_PATHS[k]),
         }),
       },
-      { headers: this.#headers() },
+      { signal: options.signal, headers: this.#headers() },
     )
     if (!object) {
       throw new ConnectError(
@@ -167,8 +187,11 @@ export class LumaVaultClient {
     return object
   }
 
-  async delete(id: string): Promise<void> {
-    await this.#rpc.deleteObject({ objectId: id }, { headers: this.#headers() })
+  async delete(id: string, options: RequestOptions = {}): Promise<void> {
+    await this.#rpc.deleteObject(
+      { objectId: id },
+      { signal: options.signal, headers: this.#headers() },
+    )
   }
 
   /**
@@ -183,8 +206,8 @@ export class LumaVaultClient {
         ? durationFromMs(options.gracePeriodMs)
         : undefined
     const { deletedCount } = await this.#rpc.runGarbageCollection(
-      gracePeriod ? { gracePeriod } : {},
-      { headers: this.#headers() },
+      { gracePeriod, allowLargeSweep: options.allowLargeSweep ?? false },
+      { signal: options.signal, headers: this.#headers() },
     )
     return Number(deletedCount)
   }
@@ -193,8 +216,11 @@ export class LumaVaultClient {
    * The Gateway's disk size, free space, and reserve, plus LumaVault's bytes from its last
    * background walk. Needs the service key.
    */
-  async getDiskUsage(): Promise<DiskUsage> {
-    const res = await this.#rpc.getDiskUsage({}, { headers: this.#headers() })
+  async getDiskUsage(options: RequestOptions = {}): Promise<DiskUsage> {
+    const res = await this.#rpc.getDiskUsage(
+      {},
+      { signal: options.signal, headers: this.#headers() },
+    )
     return {
       totalBytes: res.totalBytes,
       freeBytes: res.freeBytes,
@@ -241,7 +267,7 @@ export class LumaVaultClient {
         pageToken: options.cursor ?? '',
         pageSize: options.limit ?? 0,
       },
-      { headers: this.#headers() },
+      { signal: options.signal, headers: this.#headers() },
     )
     const hasMore = res.nextPageToken !== ''
     return {
@@ -252,7 +278,10 @@ export class LumaVaultClient {
   }
 
   #headers(ticket?: string): Record<string, string> {
-    return authHeaders({ ticket, serviceKey: this.#serviceKey })
+    return {
+      ...this.#requestHeaders?.(),
+      ...authHeaders({ ticket, serviceKey: this.#serviceKey }),
+    }
   }
 
   /** Every object in a namespace, fetching pages as the loop asks for them. */

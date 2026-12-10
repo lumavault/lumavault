@@ -1,0 +1,194 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { AttemptFailedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import type { NewDownloadJobEvent } from '#/data/cinema/download-job-event/types.js'
+import { isRelayMode } from '#/data/cinema/download-job/modes.js'
+import type {
+  DownloadJobRow,
+  LeasedDownloadJobChanges,
+} from '#/data/cinema/download-job/types.js'
+import {
+  clearQueuedSiblingCandidates,
+  updateDownloadJob,
+} from '#/data/cinema/download-job/update-download-job.js'
+import type { ReleaseHistoryTarget } from '#/data/cinema/release-history/types.js'
+import { recordReleaseFailure } from '#/data/cinema/release-history/upsert-release-history.js'
+import type { DbOrTx } from '#/db/index.js'
+import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
+import { INFO_HASH_RE } from '#/lib/addons/constants.js'
+import type { AddonPackScope } from '#/lib/addons/index.js'
+import { MAX_DOWNLOAD_ATTEMPTS } from '#/routers/cinema-sources/constants.js'
+
+type AttemptFailedDetails = MessageInitShape<typeof AttemptFailedEventSchema>
+
+export interface FailAttemptInput {
+  /** The attempt_failed details; the candidate index is filled in from the job. */
+  details: Omit<AttemptFailedDetails, 'candidateIndex' | '$typeName'> & {
+    error: string
+  }
+  /** False when the release is not to blame, so release history and siblings are left alone. */
+  recordRelease: boolean
+  /** Extra changes when the job moves on, such as a fresh lease for a downloader that keeps it. */
+  advance?: LeasedDownloadJobChanges
+}
+
+export type FailAttemptOutcome =
+  | { kind: 'next'; row: DownloadJobRow; candidate: StoredCandidate }
+  | { kind: 'unavailable' }
+
+/**
+ * Fails a job's current candidate: records the failed release, drops it from queued sibling
+ * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
+ * every attempt. A race that failed before any winner instead falls back to its candidates one
+ * at a time. FailDownloadJob and the lease sweep both use it. Lock the job first.
+ */
+export async function failDownloadAttempt(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  input: FailAttemptInput,
+): Promise<FailAttemptOutcome> {
+  const failed: NewDownloadJobEvent = {
+    jobId: job.id,
+    kind: 'attempt_failed',
+    details: { ...input.details, candidateIndex: job.attempts },
+  }
+  // An empty race is often a local fault, such as a VPN drop or a full temp disk, and no raced
+  // release can be blamed. So nothing is recorded, no attempt is used, and the job tries the
+  // same candidates one at a time. Marking the race won by the current candidate keeps a later
+  // claim from racing again.
+  if (isRelayMode(job.mode) && job.raceWinner === null) {
+    const advance = { ...input.advance, raceWinner: job.attempts }
+    return moveToCandidate(tx, job, { ...input, advance }, failed, job.attempts)
+  }
+  if (input.recordRelease) {
+    await recordFailedReleases(tx, job)
+  }
+  return moveToCandidate(tx, job, input, failed, job.attempts + 1)
+}
+
+// Moves the job to the candidate at attempts, or ends it Unavailable when that is past the
+// attempt limit or the candidate list.
+async function moveToCandidate(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  input: FailAttemptInput,
+  failed: NewDownloadJobEvent,
+  attempts: number,
+): Promise<FailAttemptOutcome> {
+  const { error } = input.details
+  const candidate = job.candidates?.[attempts]
+  if (attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
+    await updateDownloadJob(tx, job.id, {
+      status: 'unavailable',
+      attempts,
+      error,
+    })
+    await createDownloadJobEvents(tx, [
+      failed,
+      { jobId: job.id, kind: 'unavailable', details: { error } },
+    ])
+    return { kind: 'unavailable' }
+  }
+  const row = await updateDownloadJob(tx, job.id, {
+    attempts,
+    leaseExpirations: 0,
+    error,
+    downloadedBytes: 0n,
+    totalBytes: null,
+    // The next candidate's file is not on disk yet, so viewers see Preparing again.
+    servingFormat: null,
+    servingStartedAt: null,
+    stalledAt: null,
+    downloaderStep: null,
+    ...input.advance,
+  })
+  await createDownloadJobEvents(tx, [
+    failed,
+    {
+      jobId: job.id,
+      kind: 'attempt_started',
+      details: { candidateIndex: attempts },
+    },
+  ])
+  return { kind: 'next', row: row!, candidate }
+}
+
+/** The release history key for a job's title; multi-season packs cover every season of the show. */
+export function releaseHistoryTarget(
+  job: DownloadJobRow,
+  packScope: AddonPackScope | null,
+): ReleaseHistoryTarget {
+  if (job.tmdbMovieId !== null) {
+    return { kind: 'movie', tmdbMovieId: job.tmdbMovieId }
+  }
+  return {
+    kind: 'series',
+    tmdbSeriesId: job.tmdbSeriesId!,
+    seasonNumber: packScope === 'series' ? null : job.seasonNumber,
+  }
+}
+
+export function isTorrentCandidate(
+  candidate: StoredCandidate | undefined,
+): candidate is StoredCandidate & { infoHash: string } {
+  return (
+    candidate !== undefined &&
+    candidate.transport === 'bittorrent' &&
+    typeof candidate.infoHash === 'string' &&
+    INFO_HASH_RE.test(candidate.infoHash)
+  )
+}
+
+// Records the failed torrents in release history, then clears queued sibling episodes that
+// still plan to try them, so the sweep ranks them again against the new history.
+async function recordFailedReleases(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+): Promise<void> {
+  const failedCandidates = (job.candidates ?? []).slice(
+    job.attempts,
+    job.attempts + 1,
+  )
+
+  const seasonHashes: string[] = []
+  const seriesHashes: string[] = []
+  for (const candidate of failedCandidates) {
+    if (!isTorrentCandidate(candidate)) {
+      continue
+    }
+    const packScope = candidate.packScope ?? null
+    await recordReleaseFailure(tx, {
+      target: releaseHistoryTarget(job, packScope),
+      infoHash: candidate.infoHash,
+      sourceId: candidate.sourceId,
+      trackers: candidate.trackers,
+      packScope,
+      releaseType: candidate.releaseType ?? null,
+      releaseGroup: candidate.releaseGroup ?? null,
+      bingeGroup: candidate.bingeGroup ?? null,
+    })
+    if (packScope === 'series') {
+      seriesHashes.push(candidate.infoHash)
+    } else {
+      seasonHashes.push(candidate.infoHash)
+    }
+  }
+
+  if (job.tmdbSeriesId === null || job.seasonNumber === null) {
+    return
+  }
+  const siblings = [
+    { seasonNumber: null, failedInfoHashes: seriesHashes },
+    { seasonNumber: job.seasonNumber, failedInfoHashes: seasonHashes },
+  ]
+  for (const { seasonNumber, failedInfoHashes } of siblings) {
+    if (failedInfoHashes.length > 0) {
+      await clearQueuedSiblingCandidates(tx, {
+        tmdbSeriesId: job.tmdbSeriesId,
+        seasonNumber,
+        failedInfoHashes,
+        excludeJobId: job.id,
+      })
+    }
+  }
+}

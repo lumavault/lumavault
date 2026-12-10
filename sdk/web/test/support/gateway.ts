@@ -14,8 +14,8 @@ export interface TestGateway {
 }
 
 /**
- * Builds core/cmd/lumavault and runs it on a random port with a throwaway data dir. Pass env to
- * turn on storage ticket checks.
+ * Builds core/cmd/lumavault and runs it on a random port with a throwaway data dir. Pass the
+ * ticket env to turn on storage ticket checks; without it the Gateway runs with -insecure-no-auth.
  */
 export async function startGateway(
   env: Record<string, string> = {},
@@ -37,6 +37,7 @@ export async function startGateway(
       join(dir, 'data'),
       '-free-space-reserve',
       '0',
+      ...(env.LUMAVAULT_TICKET_SECRET ? [] : ['-insecure-no-auth']),
     ],
     {
       env: { ...process.env, ...env },
@@ -58,7 +59,7 @@ export async function startGateway(
   }
 }
 
-// The server logs a line like: level=INFO msg=listening addr=127.0.0.1:54321 data_dir=...
+// The server logs a JSON line like: {"level":"INFO","msg":"listening","addr":"127.0.0.1:54321",...}
 function listeningAddr(proc: ChildProcess): Promise<string> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -69,7 +70,7 @@ function listeningAddr(proc: ChildProcess): Promise<string> {
       reject(new Error(`gateway exited early with code ${code}`)),
     )
     createInterface({ input: proc.stdout! }).on('line', (line) => {
-      const match = /msg=listening addr=(\S+)/.exec(line)
+      const match = /"msg":"listening","addr":"([^"]+)"/.exec(line)
       if (match) {
         clearTimeout(timer)
         resolve(match[1] as string)

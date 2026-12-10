@@ -41,6 +41,13 @@ const APIKeyHeader = "x-api-key"
 // converted copy sit on disk together until conversion ends.
 const ConversionSpaceFactor = 2
 
+// How often a job waiting for scratch space checks the disk again, so space freed outside
+// the downloader wakes it.
+const ScratchRecheckInterval = 30 * time.Second
+
+// File sizes on disk are counted in blocks of this many bytes on Linux and macOS alike.
+const StatBlockBytes = 512
+
 // Names inside a job's temp folder. The source goes in its own subfolder so its name never
 // clashes with the converted file.
 const (
@@ -124,6 +131,20 @@ const (
 	// Loose subtitle files a torrent ships with its video are linked under the source folder
 	// here, one numbered folder each, so two files with the same name never clash.
 	SidecarDirName = "sidecars"
+)
+
+// HLS copies, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal. A file
+// with at least HLSMinAudioTracks audio tracks also gets a video-only copy and one audio copy
+// per track, so browsers that cannot switch tracks inside one MP4 switch them over HLS.
+const (
+	HLSMinAudioTracks = 2
+	// Video copies split on keyframes.
+	FragmentedMP4Movflags = "+frag_keyframe+empty_moov+default_base_moof"
+	// Audio has no keyframes, so audio copies split every few seconds instead.
+	AudioFragmentedMP4Movflags = "+empty_moov+default_base_moof"
+	AudioFragDurationUS        = "4000000"
+	// Holds a job's HLS copies until they are uploaded.
+	HLSDirName = "hls"
 )
 
 // Settings for streams that must be re-encoded.
@@ -284,3 +305,26 @@ const (
 	UpgradeDurationTolerancePercent = 2
 	UpgradeDurationToleranceMax     = 2 * time.Minute
 )
+
+// Claim pause after a job is requeued for a Gateway, API, or host error, doubling with each
+// such failure up to the max, so a long outage does not re-download the same job in a loop.
+const (
+	RetryBackoffMin = 30 * time.Second
+	RetryBackoffMax = 10 * time.Minute
+)
+
+// ClaimFailureReminder is how often a claim failure that keeps happening is logged again, so an
+// outage leaves a recent trace without a line on every poll.
+const ClaimFailureReminder = 5 * time.Minute
+
+// FinishRetryDelays are the waits between FinishDownloadJob tries when it fails in a way that may
+// pass within seconds, so a lost reply or a TMDB or Postgres blip does not fail a finished download.
+var FinishRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+// FinishShutdownBudget is how long finishing keeps trying after shutdown starts before the job
+// is released, so a short blip still saves the download without stalling the stop.
+const FinishShutdownBudget = 10 * time.Second
+
+// ShutdownBudget is how long handing an unfinished job back, or attaching a finished job's
+// subtitles, may take once shutdown starts, so a restart neither waits out leases nor loses tracks.
+const ShutdownBudget = 5 * time.Second

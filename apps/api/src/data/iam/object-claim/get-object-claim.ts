@@ -1,7 +1,7 @@
 import type { DbOrTx } from '#/db/index.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import type { IamApp } from '#/iam/constants.js'
-import { and, eq, isNull, sum } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sum } from 'drizzle-orm'
 
 import type { ObjectClaim } from './types.js'
 
@@ -15,6 +15,26 @@ export async function getObjectClaim(
     .from(iamObjectClaims)
     .where(eq(iamObjectClaims.objectId, objectId))
   return claim ?? null
+}
+
+/** Which of the given objects have a claim that has not been released. */
+export async function getActivelyClaimedObjectIds(
+  db: DbOrTx,
+  objectIds: string[],
+): Promise<Set<string>> {
+  if (objectIds.length === 0) {
+    return new Set()
+  }
+  const rows = await db
+    .select({ objectId: iamObjectClaims.objectId })
+    .from(iamObjectClaims)
+    .where(
+      and(
+        inArray(iamObjectClaims.objectId, objectIds),
+        isNull(iamObjectClaims.releasedAt),
+      ),
+    )
+  return new Set(rows.map((r) => r.objectId))
 }
 
 /** The claim on an object that has not been released. */

@@ -1,0 +1,1 @@
+ALTER TYPE "cinema"."download_step" ADD VALUE 'waiting_for_disk';

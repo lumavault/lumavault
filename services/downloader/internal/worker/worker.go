@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
@@ -22,6 +24,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
+	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
 
 var (
@@ -30,20 +33,27 @@ var (
 	errPreempted = errors.New("preempted for a Play now job")
 	// errNoProgress fails a Play now candidate that stopped fetching new bytes.
 	errNoProgress = errors.New("no new bytes")
+	// errStorageWaitOver ends a job that waited too long for space. The API has already made it
+	// unavailable, so it is not failed.
+	errStorageWaitOver = errors.New("storage stayed full too long")
 )
 
-// Uploader stores a local file on the Gateway with an upload ticket and returns its object ID.
+// Uploader stores a planned local file on the Gateway with an upload ticket bound to the plan's
+// manifest, and returns its object ID.
 type Uploader interface {
-	Upload(ctx context.Context, path, ticket string) (string, error)
+	Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error)
 }
 
-// Converter writes a source file to dst as the standard MP4, and its text subtitles, with
-// loose subtitle files under its folder, to WebVTT in dir. Subtitles returns the tracks it
-// wrote even when some failed. Quality probes the converted file.
+// Converter writes a source file to dst as the standard MP4 with the audio track in language
+// first, and its text subtitles, with loose subtitle files under its folder, to WebVTT in dir.
+// Subtitles returns the tracks it wrote even when some failed. Quality probes the converted file.
+// HLS lists the converted file's audio tracks and, when it has several, writes its HLS copies
+// to dir.
 type Converter interface {
-	Convert(ctx context.Context, src, dst string) error
+	Convert(ctx context.Context, src, dst, language string) error
 	Quality(ctx context.Context, path string) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
+	HLS(ctx context.Context, path, dir string) (convert.HLS, error)
 }
 
 // SubtitleAttacher adds a WebVTT track to a media file.
@@ -67,9 +77,10 @@ type Relay interface {
 	// disk so the race can end early.
 	CandidateReady(jobID, key string) bool
 	// WaitServable returns once the job serves a file whose start is on disk and has been
-	// probed, reporting whether it is served directly or as HLS. With stayAhead it also waits
-	// until the download stays far enough ahead to play to the end without stalling.
-	WaitServable(ctx context.Context, jobID string, stayAhead bool) (relay.Format, error)
+	// probed, reporting whether it is served directly or as HLS. The audio track in language
+	// plays when the file has one. With stayAhead it also waits until the download stays far
+	// enough ahead to play to the end without stalling.
+	WaitServable(ctx context.Context, jobID, language string, stayAhead bool) (relay.Format, error)
 	Stalled(jobID string) bool
 	// Drop deletes the job's file at once, after a failed candidate.
 	Drop(jobID string)
@@ -83,8 +94,8 @@ type Config struct {
 	Jobs int
 	// Dir holds one temp folder per running job. Run empties it first.
 	Dir string
-	// DiskCapBytes caps the temp space all running jobs reserve together.
-	DiskCapBytes uint64
+	// DiskFloorBytes is the scratch space running jobs always leave free on Dir's disk.
+	DiskFloorBytes uint64
 	// PollInterval is the wait before asking again when the queue was empty.
 	PollInterval time.Duration
 	// ProgressInterval is how often a running job reports progress when nothing changed, which
@@ -96,6 +107,12 @@ type Config struct {
 	// RaceWindow and PlayNowStallTimeout default to the constants when unset.
 	RaceWindow          time.Duration
 	PlayNowStallTimeout time.Duration
+	// RetryBackoff and RetryBackoffMax bound the claim pause after a retryable failure, and
+	// default to the constants when unset.
+	RetryBackoff    time.Duration
+	RetryBackoffMax time.Duration
+	// FinishRetryDelays are the waits between finish tries, defaulting to the constants when nil.
+	FinishRetryDelays []time.Duration
 	// Relay serves Play now and Wait for quality jobs, nil when the worker serves none.
 	Relay Relay
 }
@@ -126,6 +143,8 @@ type Worker struct {
 	runningMu sync.Mutex
 	running   map[string]*activeJob
 	slotFreed chan struct{}
+	backoff   *backoff
+	claimLog  *claimProblem
 }
 
 // New returns a Worker.
@@ -136,22 +155,33 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 	if cfg.CheckInterval <= 0 {
 		cfg.CheckInterval = DefaultCheckInterval
 	}
+	if cfg.FinishRetryDelays == nil {
+		cfg.FinishRetryDelays = constants.FinishRetryDelays
+	}
 	if cfg.PlayNowStallTimeout <= 0 {
 		cfg.PlayNowStallTimeout = constants.PlayNowStallTimeout
 	}
+	if cfg.RetryBackoff <= 0 {
+		cfg.RetryBackoff = constants.RetryBackoffMin
+	}
+	if cfg.RetryBackoffMax <= 0 {
+		cfg.RetryBackoffMax = constants.RetryBackoffMax
+	}
 	return &Worker{
 		api: api, uploader: uploader, fetcher: fetcher, converter: converter, subtitles: subtitles, tunnel: tunnel,
-		disk: tempdisk.New(cfg.DiskCapBytes), cfg: cfg, log: log,
+		disk: tempdisk.New(cfg.Dir, cfg.DiskFloorBytes), cfg: cfg, log: log,
 		running:   map[string]*activeJob{},
 		slotFreed: make(chan struct{}, 1),
+		backoff:   &backoff{min: cfg.RetryBackoff, max: cfg.RetryBackoffMax},
+		claimLog:  newClaimProblem(log, constants.ClaimFailureReminder),
 	}
 }
 
 // Run deletes temp files a crash left behind, then claims and runs jobs until ctx is
 // cancelled, and waits for running jobs to stop. It claims nothing while the tunnel is down.
 // When all slots are full of When ready jobs, it still polls for Play now jobs and preempts
-// one When ready job to make room. Jobs stopped by shutdown are not failed; their leases
-// expire and the API queues them again.
+// one When ready job to make room. Jobs stopped by shutdown are not failed but handed back, so
+// the API queues them again at once.
 func (w *Worker) Run(ctx context.Context) {
 	if err := tempdisk.Sweep(w.cfg.Dir); err != nil {
 		w.log.Warn("could not delete leftover temp files", "dir", w.cfg.Dir, "err", err)
@@ -161,15 +191,11 @@ func (w *Worker) Run(ctx context.Context) {
 	defer wg.Wait()
 	for {
 		var task *cinemav1.DownloadTask
-		var err error
 		select {
 		case slots <- struct{}{}:
-			task, err = w.claim(ctx, false)
+			task = w.claim(ctx, false)
 			if task == nil {
 				<-slots
-				if err != nil && ctx.Err() == nil {
-					w.log.Warn("claim failed", "err", err)
-				}
 				if !waitPoll(ctx, w.cfg.PollInterval, nil) {
 					return
 				}
@@ -193,11 +219,8 @@ func (w *Worker) Run(ctx context.Context) {
 			if len(slots) < cap(slots) {
 				continue
 			}
-			task, err = w.claim(ctx, true)
+			task = w.claim(ctx, true)
 			if task == nil {
-				if err != nil && ctx.Err() == nil {
-					w.log.Warn("play now claim failed", "err", err)
-				}
 				continue
 			}
 			w.preemptOne(ctx)
@@ -300,15 +323,29 @@ func (w *Worker) preemptOne(ctx context.Context) {
 }
 
 // claim asks the API for a job, but only while the tunnel is up: the API stays reachable when
-// the tunnel drops, and a claimed job could then only fail.
-func (w *Worker) claim(ctx context.Context, asapOnly bool) (*cinemav1.DownloadTask, error) {
+// the tunnel drops, and a claimed job could then only fail. It also claims nothing while paused
+// after a retryable failure. It returns nil when there is no job or the claim failed, and logs
+// failures through claimLog so an outage does not log on every poll.
+func (w *Worker) claim(ctx context.Context, asapOnly bool) *cinemav1.DownloadTask {
 	if err := w.tunnel.Check(ctx); err != nil {
-		return nil, fmt.Errorf("not claiming: %w", err)
+		if ctx.Err() == nil {
+			w.claimLog.failed(fmt.Errorf("%w: %w", errTunnelDown, err))
+		}
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+	if w.backoff.paused() {
+		return nil
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
-	res, err := w.api.ClaimDownloadJob(ctx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly})
-	return res.GetTask(), err
+	res, err := w.api.ClaimDownloadJob(rpcCtx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly})
+	switch {
+	case err == nil:
+		w.claimLog.ok()
+	case ctx.Err() == nil:
+		w.claimLog.failed(err)
+	}
+	return res.GetTask()
 }
 
 // runJob tries the task's candidate, and each next candidate the API hands back after a
@@ -348,28 +385,54 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 		if err == nil {
 			// The finished job's lease is gone, so stop renewing it before attaching subtitles.
 			stop(nil)
-			w.attachSubtitles(ctx, done, log)
+			w.backoff.succeeded()
+			// Shutdown does not cut subtitles short, since the job will not run again to add them.
+			subCtx, stopSubs := withShutdownBudget(ctx, constants.ShutdownBudget)
+			w.attachSubtitles(subCtx, done, log)
+			stopSubs()
 			log.Info("job finished", "subtitles", len(done.subtitles))
 			return
 		}
 		if jobCtx.Err() != nil {
 			cause := context.Cause(jobCtx)
-			if errors.Is(cause, errPreempted) && ctx.Err() == nil {
+			switch {
+			case ctx.Err() != nil && !errors.Is(cause, errCancelled) && !errors.Is(cause, errLeaseLate):
+				// Shutdown hands the job back so it is queued again at once, not after its lease expires.
+				w.release(ctx, constants.ShutdownBudget, jobID, lease.token(), log)
+			case errors.Is(cause, errPreempted):
 				token := lease.token()
 				wg.Go(func() {
-					w.release(ctx, jobID, token, log)
+					w.release(ctx, constants.RPCTimeout, jobID, token, log)
 				})
 			}
 			log.Info("job stopped", "reason", cause)
 			return
 		}
-		log.Warn("candidate failed", "err", err)
+		if errors.Is(err, errStorageWaitOver) {
+			if w.cfg.Relay != nil {
+				w.cfg.Relay.Drop(jobID)
+			}
+			log.Info("job gave up waiting for storage")
+			return
+		}
+		vpnDown := w.tunnel.Check(ctx) != nil
+		kind := classify(err, vpnDown)
+		log.Warn("candidate failed", "err", err, "kind", kind.wire(), "vpn_down", vpnDown)
 		if w.cfg.Relay != nil {
 			w.cfg.Relay.Drop(jobID)
 		}
-		next, ferr := w.fail(ctx, jobID, lease.token(), lease.currentStep(), err)
+		next, ferr := w.fail(ctx, jobID, lease.token(), lease.currentStep(), kind, err)
 		if ferr != nil {
 			log.Warn("could not report the failure; the lease will expire", "err", ferr)
+			return
+		}
+		if kind == failRetry {
+			// A VPN drop already pauses claims until the tunnel is back.
+			if !vpnDown {
+				log.Info("job requeued; pausing claims", "for", w.backoff.failed())
+			} else {
+				log.Info("job requeued until the VPN is back")
+			}
 			return
 		}
 		if next == nil {
@@ -384,16 +447,16 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 // attempt fetches one candidate into a fresh temp folder, then stores it.
 func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir string, lease *lease, ready <-chan struct{}, log *slog.Logger) (*stored, error) {
 	if err := os.RemoveAll(dir); err != nil {
-		return nil, err
+		return nil, retryable(err)
 	}
 	srcDir := filepath.Join(dir, constants.SourceDirName)
 	if err := os.MkdirAll(srcDir, constants.JobDirPerm); err != nil {
-		return nil, err
+		return nil, retryable(err)
 	}
-	space := w.disk.Space()
+	space := w.disk.Space(srcDir, log)
 	defer space.Close()
 	w.promote(task, srcDir)
-	src, err := w.fetch(ctx, task, srcDir, space, lease)
+	src, err := w.fetch(ctx, task, srcDir, space, countWritten{Reporter: lease, space: space}, log)
 	if err != nil {
 		return nil, err
 	}
@@ -424,15 +487,23 @@ func waitReady(ctx context.Context, ready <-chan struct{}) error {
 
 // fetch gets one candidate's source into srcDir. A Play now or Wait for quality candidate fails
 // once it fetches no new bytes for the Play now stall timeout, so the next one is tried while
-// the viewer waits.
-func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, report fetch.Reporter) (string, error) {
+// the viewer waits. Time spent waiting for temp disk space does not count, since a full disk is
+// not the source's fault.
+func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, report fetch.Reporter, log *slog.Logger) (string, error) {
 	if !relay.Serves(task.GetMode()) {
 		return w.fetcher.Fetch(ctx, task, srcDir, space, report)
 	}
 	fetchCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	moved := make(chan struct{}, 1)
-	go watchStall(fetchCtx, stop, w.cfg.PlayNowStallTimeout, moved)
+	waiting := make(chan bool)
+	space = waitSpace{Space: space, onWait: func(on bool) {
+		select {
+		case waiting <- on:
+		case <-fetchCtx.Done():
+		}
+	}}
+	go watchStall(fetchCtx, stop, w.cfg.PlayNowStallTimeout, moved, waiting, log)
 	src, err := w.fetcher.Fetch(fetchCtx, task, srcDir, space, &movedReporter{Reporter: report, moved: moved})
 	if cause := context.Cause(fetchCtx); err != nil && errors.Is(cause, errNoProgress) {
 		return "", cause
@@ -457,20 +528,38 @@ func (m *movedReporter) Progress(downloaded, total uint64) {
 	}
 }
 
-// watchStall stops ctx with errNoProgress once timeout passes with nothing on moved. It returns
+// watchStall stops ctx with errNoProgress once timeout passes with nothing on moved. While
+// waiting says the fetch is waiting for temp disk space the check is paused, and it restarts
+// with a full timeout once space is held. A wait that outlasts timeout is logged. It returns
 // when ctx ends.
-func watchStall(ctx context.Context, stop context.CancelCauseFunc, timeout time.Duration, moved <-chan struct{}) {
+func watchStall(ctx context.Context, stop context.CancelCauseFunc, timeout time.Duration, moved <-chan struct{}, waiting <-chan bool, log *slog.Logger) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	var waitStart time.Time
+	longWait := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-moved:
 			timer.Reset(timeout)
+		case on := <-waiting:
+			timer.Reset(timeout)
+			if on {
+				waitStart, longWait = time.Now(), false
+				continue
+			}
+			if longWait {
+				log.Info("got temp disk space", "waited", time.Since(waitStart).Round(time.Second))
+			}
+			waitStart = time.Time{}
 		case <-timer.C:
-			stop(fmt.Errorf("%w in %s", errNoProgress, timeout))
-			return
+			if waitStart.IsZero() {
+				stop(fmt.Errorf("%w in %s", errNoProgress, timeout))
+				return
+			}
+			longWait = true
+			log.Info("waiting for temp disk space", "for", timeout)
 		}
 	}
 }
@@ -483,11 +572,13 @@ type stored struct {
 
 // store converts a fetched source to the standard file and probes its quality. An upgrade
 // that would not beat the stored copy fails here, before anything is uploaded. Otherwise it
-// writes the subtitles to WebVTT, uploads the file, and finishes the job with its quality.
+// writes the subtitles to WebVTT and, for a file with several audio tracks, its HLS copies,
+// uploads the file and its copies, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+	space.WritingCopy(dir)
 	path := filepath.Join(dir, convertedName(src))
-	if err := w.converter.Convert(ctx, src, path); err != nil {
+	if err := w.converter.Convert(ctx, src, path, task.GetOriginalLanguage()); err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
 	probed, err := w.converter.Quality(ctx, path)
@@ -505,39 +596,129 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		log.Warn("some subtitles could not be extracted", "kept", len(subs), "err", err)
 	}
 	if err := os.RemoveAll(srcDir); err != nil {
-		return nil, err
+		return nil, retryable(err)
 	}
-	space.ReleaseSource()
-	info, err := os.Stat(path)
+	space.SourceDeleted()
+	if probed.AudioTracks >= constants.HLSMinAudioTracks {
+		// A source kept on disk for the relay leaves no room for the HLS copies, which take
+		// about the converted file's size again.
+		if err := space.ReserveCopies(ctx, uint64(probed.SizeBytes)); err != nil {
+			return nil, fmt.Errorf("reserve hls space: %w", err)
+		}
+	}
+	hls, err := w.converter.HLS(ctx, path, filepath.Join(dir, constants.HLSDirName))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("hls: %w", err)
+	}
+	if hls.VideoPath == "" {
+		space.ReleaseSource()
+	} else {
+		// The HLS copies take the deleted source's place on disk until they are uploaded.
+		defer space.ReleaseSource()
 	}
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
+	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality}
+	if finish.ObjectId, err = w.upload(ctx, task.GetJobId(), path, lease, log); err != nil {
+		return nil, err
+	}
+	if hls.VideoPath != "" {
+		if finish.HlsVideoObjectId, err = w.upload(ctx, task.GetJobId(), hls.VideoPath, lease, log); err != nil {
+			return nil, err
+		}
+	}
+	for _, t := range hls.Tracks {
+		track := &cinemav1.DownloadedAudioTrack{
+			StreamIndex: uint32(t.StreamIndex), Language: t.Language, Label: t.Label,
+			Codec: t.Codec, Channels: uint32(t.Channels), IsDefault: t.Default,
+		}
+		if t.Path != "" {
+			if track.ObjectId, err = w.upload(ctx, task.GetJobId(), t.Path, lease, log); err != nil {
+				return nil, err
+			}
+		}
+		finish.AudioTracks = append(finish.AudioTracks, track)
+	}
+
+	// Once the objects exist, finishing beats leaving them unclaimed, so shutdown gives it a
+	// short budget instead of cutting it off. A cancelled job is still refused by the API.
+	finish.LeaseToken = lease.token()
+	res, err := finishWithRetry(ctx, w.api, finish, w.cfg.FinishRetryDelays, constants.FinishShutdownBudget, log)
+	if err != nil {
+		return nil, retryable(err)
+	}
+	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
+}
+
+// upload gets an upload ticket for one of the job's files and stores it. When the ticket or
+// the upload is refused for space, it keeps the file and the lease, tells the API, and tries
+// again at the time the API gives, without failing the attempt. It returns errStorageWaitOver
+// once the API gives up.
+func (w *Worker) upload(ctx context.Context, jobID, path string, lease *lease, log *slog.Logger) (string, error) {
+	// Hash once before asking for a ticket, since the ticket is bound to this manifest.
+	plan, err := upload.PlanFile(path)
+	if err != nil {
+		return "", retryable(err)
+	}
+	for {
+		objectID, err := w.uploadOnce(ctx, jobID, path, plan, lease)
+		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
+			return objectID, retryable(err)
+		}
+		retryAt, gaveUp, werr := w.waitForStorage(ctx, jobID, lease.token(), err)
+		if werr != nil {
+			return "", retryable(fmt.Errorf("%w; could not report the wait for storage: %w", err, werr))
+		}
+		if gaveUp {
+			return "", errStorageWaitOver
+		}
+		log.Info("storage is full; waiting to upload again", "retry_at", retryAt, "err", err)
+		if err := sleepUntil(ctx, retryAt); err != nil {
+			return "", err
+		}
+	}
+}
+
+func (w *Worker) uploadOnce(ctx context.Context, jobID, path string, plan upload.Plan, lease *lease) (string, error) {
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	prepared, err := w.api.PrepareDownloadUpload(rpcCtx, &cinemav1.PrepareDownloadUploadRequest{
-		JobId: task.GetJobId(), LeaseToken: lease.token(), SizeBytes: uint64(info.Size()),
+		JobId: jobID, LeaseToken: lease.token(), SizeBytes: uint64(plan.SizeBytes), ManifestHash: plan.ManifestHash(),
 	})
 	cancel()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	objectID, err := w.uploader.Upload(ctx, path, prepared.GetUploadTicket())
-	if err != nil {
-		return nil, err
-	}
+	return w.uploader.Upload(ctx, path, plan, prepared.GetUploadTicket())
+}
 
-	// Once the object exists, finishing beats leaving it unclaimed, so shutdown does not cut
-	// this call short. A cancelled job is still refused by the API.
-	rpcCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
+// isNoSpace reports a refusal for space: the API's resource_exhausted for the ticket, or the
+// Gateway's for the upload.
+func isNoSpace(err error) bool {
+	return errors.Is(err, upload.ErrNoSpace) || connect.CodeOf(err) == connect.CodeResourceExhausted
+}
+
+func (w *Worker) waitForStorage(ctx context.Context, jobID, token string, cause error) (retryAt time.Time, gaveUp bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
-	res, err := w.api.FinishDownloadJob(rpcCtx, &cinemav1.FinishDownloadJobRequest{
-		JobId: task.GetJobId(), LeaseToken: lease.token(), ObjectId: objectID, Quality: quality,
+	res, err := w.api.WaitForStorage(ctx, &cinemav1.WaitForStorageRequest{
+		JobId: jobID, LeaseToken: token, Error: cause.Error(),
 	})
 	if err != nil {
-		return nil, err
+		return time.Time{}, false, err
 	}
-	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
+	return res.GetRetryAt().AsTime(), res.GetGaveUp(), nil
+}
+
+// sleepUntil waits until t, or returns the cause once ctx ends.
+func sleepUntil(ctx context.Context, t time.Time) error {
+	timer := time.NewTimer(time.Until(t))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
 }
 
 // attachSubtitles adds each subtitle track to the finished job's media file. A track that
@@ -553,23 +734,27 @@ func (w *Worker) attachSubtitles(ctx context.Context, done *stored, log *slog.Lo
 	}
 }
 
-func (w *Worker) fail(ctx context.Context, jobID, token string, step cinemav1.DownloadStep, cause error) (*cinemav1.DownloadTask, error) {
+func (w *Worker) fail(ctx context.Context, jobID, token string, step cinemav1.DownloadStep, kind failureKind, cause error) (*cinemav1.DownloadTask, error) {
 	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
 	res, err := w.api.FailDownloadJob(ctx, &cinemav1.FailDownloadJobRequest{
-		JobId: jobID, LeaseToken: token, Error: cause.Error(), Step: step,
+		JobId: jobID, LeaseToken: token, Error: cause.Error(), Step: step, Kind: kind.wire(),
 	})
 	return res.GetNext(), err
 }
 
-func (w *Worker) release(ctx context.Context, jobID, token string, log *slog.Logger) {
-	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+// release puts the job back in the queue without counting a failed attempt. It runs even after
+// shutdown starts, bounded by timeout.
+func (w *Worker) release(ctx context.Context, timeout time.Duration, jobID, token string, log *slog.Logger) {
+	rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if _, err := w.api.ReleaseDownloadJob(rpcCtx, &cinemav1.ReleaseDownloadJobRequest{
 		JobId: jobID, LeaseToken: token,
-	}); err != nil && ctx.Err() == nil {
-		log.Warn("could not release preempted job; its lease will expire", "err", err)
+	}); err != nil {
+		log.Warn("could not release the job; its lease will expire", "err", err)
+		return
 	}
+	log.Info("job released")
 }
 
 // promote tells the relay to serve the file a Play now or Wait for quality fetch into dir
@@ -594,7 +779,7 @@ func (w *Worker) announceServing(ctx context.Context, failAttempt context.Cancel
 	forQuality := task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY
 	ch := make(chan struct{})
 	ctx, stop = context.WithCancel(ctx)
-	go w.startServing(ctx, failAttempt, task.GetJobId(), forQuality, l, ch)
+	go w.startServing(ctx, failAttempt, task.GetJobId(), task.GetOriginalLanguage(), forQuality, l, ch)
 	return ch, stop
 }
 
@@ -602,12 +787,12 @@ func (w *Worker) announceServing(ctx context.Context, failAttempt context.Cancel
 // retrying on the progress timer until the call gets through or ctx ends. A Wait for quality
 // job waits for the download to stay ahead, and leaves a file the relay cannot serve to be
 // stored instead of failing the attempt.
-func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, jobID string, forQuality bool, l *lease, ready chan<- struct{}) {
+func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, jobID, language string, forQuality bool, l *lease, ready chan<- struct{}) {
 	var once sync.Once
 	markReady := func() { once.Do(func() { close(ready) }) }
 	defer markReady()
 
-	format, err := w.cfg.Relay.WaitServable(ctx, jobID, forQuality)
+	format, err := w.cfg.Relay.WaitServable(ctx, jobID, language, forQuality)
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:

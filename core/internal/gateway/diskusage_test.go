@@ -13,6 +13,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
+	"github.com/lumavault/lumavault/core/internal/constants"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -73,7 +74,8 @@ func TestGetDiskUsageAfterPutAndDelete(t *testing.T) {
 		t.Errorf("after put: lumavault_bytes = %d, want at least %d", afterPut.GetLumavaultBytes(), before.GetLumavaultBytes()+size)
 	}
 
-	if _, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{GracePeriod: durationpb.New(0)}); err != nil {
+	h.backdate(sha(pattern(size)), 2*constants.MinGCGracePeriod)
+	if _, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{GracePeriod: durationpb.New(constants.MinGCGracePeriod), AllowLargeSweep: true}); err != nil {
 		t.Fatal(err)
 	}
 	afterDelete := usage()

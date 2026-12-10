@@ -10,8 +10,8 @@ enum TestTickets {
     static let secret = "swift-test-ticket-secret-0123456789abcdef"
     static let env = ["LUMAVAULT_TICKET_SECRET": secret, "LUMAVAULT_SERVICE_KEY": "swift-test-service-key"]
 
-    static func upload(namespace: Namespace, max: Int) -> String {
-        mint(#""k":"up","exp":\#(expiry()),"ns":\#(namespace.rawValue),"max":\#(max)"#)
+    static func upload(namespace: Namespace, max: Int, manifestHash: String) -> String {
+        mint(#""k":"up","exp":\#(expiry()),"ns":\#(namespace.rawValue),"max":\#(max),"man":"\#(manifestHash)""#)
     }
 
     static func read(objectID: String) -> String {
@@ -56,14 +56,41 @@ enum TestTickets {
         return url
     }
 
+    private func tempFile(bytes: Data) throws -> URL {
+        let url = try tempFile()
+        try bytes.write(to: url)
+        return url
+    }
+
+    @Test func commitsExactlyThePreparedManifestUnderABoundTicket() async throws {
+        let prepared = try await client.prepareUpload(fileURL: tempFile())
+        let ticket = TestTickets.upload(namespace: .cinema, max: bytes.count, manifestHash: prepared.manifestHash)
+        let object = try await client.upload(prepared, namespace: .cinema, ticket: ticket).object
+        let committed = manifestHash(
+            sizeBytes: object.sizeBytes, chunkSizeBytes: Int(object.chunkSizeBytes),
+            thumbnailChunkHash: object.thumbnailChunkHash, chunkHashes: object.chunkHashes
+        )
+        #expect(committed == prepared.manifestHash)
+
+        // Same size, so only the manifest binding can refuse it.
+        var otherBytes = bytes
+        otherBytes[0] ^= 0xff
+        let other = try await client.prepareUpload(fileURL: tempFile(bytes: otherBytes))
+        let denied = await #expect(throws: ConnectError.self) {
+            try await self.client.upload(other, namespace: .cinema, ticket: ticket)
+        }
+        #expect(denied?.code == .permissionDenied)
+    }
+
     private func upload() async throws -> ObjectMetadata {
-        let ticket = TestTickets.upload(namespace: .cinema, max: bytes.count)
-        return try await client.upload(fileURL: tempFile(), namespace: .cinema, ticket: ticket).object
+        let prepared = try await client.prepareUpload(fileURL: tempFile())
+        let ticket = TestTickets.upload(namespace: .cinema, max: bytes.count, manifestHash: prepared.manifestHash)
+        return try await client.upload(prepared, namespace: .cinema, ticket: ticket).object
     }
 
     @Test func rejectsCallsWithoutATicket() async throws {
         let upload = await #expect(throws: ConnectError.self) {
-            try await self.client.upload(fileURL: self.tempFile(), namespace: .cinema)
+            try await self.client.upload(try await self.client.prepareUpload(fileURL: self.tempFile()), namespace: .cinema)
         }
         #expect(upload?.code == .unauthenticated)
         let get = await #expect(throws: ConnectError.self) { try await self.client.get(objectID: "anything") }

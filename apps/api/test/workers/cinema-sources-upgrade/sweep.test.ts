@@ -22,6 +22,7 @@ import {
   workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { SYSTEM_ACTOR } from '#/services/audit/index.js'
 import { setCinemaLibraryCap } from '#/services/quotas/index.js'
 import {
   CINEMA_SOURCES_UPGRADE_WORKER_ID,
@@ -296,7 +297,7 @@ describe('upgradeLowCopies', () => {
   it('queues nothing while the library is at the eviction threshold', async () => {
     offered = [candidate('movie-4k-web')]
     const { tmdbId, fileId } = await addMovieFile()
-    await setCinemaLibraryCap(ctx, 1000n)
+    await setCinemaLibraryCap(ctx, 1000n, SYSTEM_ACTOR)
 
     const summary = await upgradeLowCopies(ctx, { now: () => NOW })
 

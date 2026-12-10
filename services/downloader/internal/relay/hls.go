@@ -157,13 +157,9 @@ func (h *hlsState) renderMediaPlaylist(m Media, extra string, link func(i int) s
 // getInit returns the cached fMP4 initialization segment (ftyp + moov), generating it once from
 // segment 0 on the first request.
 func (h *hlsState) getInit(ctx context.Context, m Media) ([]byte, error) {
-	h.initMu.Lock()
-	if len(h.initBytes) > 0 {
-		out := h.initBytes
-		h.initMu.Unlock()
+	if out := h.cachedInit(); out != nil {
 		return out, nil
 	}
-	h.initMu.Unlock()
 
 	segs, _ := h.currentSegments(m)
 	if len(segs) == 0 {
@@ -180,6 +176,16 @@ func (h *hlsState) getInit(ctx context.Context, m Media) ([]byte, error) {
 	out := h.initBytes
 	h.initMu.Unlock()
 	return out, nil
+}
+
+// cachedInit returns init.mp4 once generated, or nil.
+func (h *hlsState) cachedInit() []byte {
+	h.initMu.Lock()
+	defer h.initMu.Unlock()
+	if len(h.initBytes) == 0 {
+		return nil
+	}
+	return h.initBytes
 }
 
 // getSegment generates one on-demand fMP4 media segment (moof + mdat) with ffmpeg.

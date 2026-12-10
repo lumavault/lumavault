@@ -3,6 +3,11 @@ import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
 import type { EvictionFile } from '#/data/cinema/eviction/types.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
+  recordAudit,
+  SYSTEM_ACTOR,
+  type AuditActor,
+} from '#/services/audit/index.js'
+import {
   episodeDisplayTitle,
   removeMediaFile,
 } from '#/services/cinema-library/index.js'
@@ -34,6 +39,8 @@ export interface EvictionSweepOptions {
   now?: () => Date
   shouldStop?: () => boolean
   onError?: (err: unknown) => void
+  /** Who started the pass, recorded on each eviction. Defaults to the server itself. */
+  actor?: AuditActor
 }
 
 type SweepContext = Pick<ModuleContext, 'db' | 'gateway' | 'apps'>
@@ -101,14 +108,26 @@ export async function evictColdFiles(
         summary.skipped += 1
         continue
       }
-      await createEviction(ctx.db, {
-        movieId: next.file.movieId,
-        episodeId: next.file.episodeId,
-        displayTitle: evictionDisplayTitle(next.file),
-        sizeBytes: next.sizeBytes,
-        lastActivityAt: next.lastActivityAt,
-        keepScore: next.keep.score,
-        factors: next.keep.factors,
+      await ctx.db.transaction(async (tx) => {
+        const eviction = await createEviction(tx, {
+          movieId: next.file.movieId,
+          episodeId: next.file.episodeId,
+          displayTitle: evictionDisplayTitle(next.file),
+          sizeBytes: next.sizeBytes,
+          lastActivityAt: next.lastActivityAt,
+          keepScore: next.keep.score,
+          factors: next.keep.factors,
+        })
+        await recordAudit(tx, options.actor ?? SYSTEM_ACTOR, {
+          action: 'cinema.media_file_evict',
+          targetType: 'media_file',
+          targetId: next.file.mediaFileId,
+          before: {
+            displayTitle: eviction.displayTitle,
+            sizeBytes: eviction.sizeBytes,
+          },
+          after: { evictionId: eviction.id },
+        })
       })
       summary.evicted += 1
       summary.freedBytes += next.sizeBytes

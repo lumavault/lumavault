@@ -24,13 +24,20 @@ import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { uploadMock } = vi.hoisted(() => ({ uploadMock: vi.fn() }))
+const { uploadMock, MANIFEST_HASH } = vi.hoisted(() => ({
+  uploadMock: vi.fn(),
+  MANIFEST_HASH: 'c'.repeat(64),
+}))
 
 vi.mock('@lumavault/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@lumavault/sdk')>()
   return {
     ...actual,
     LumaVaultClient: class {
+      prepareUpload = async (input: Blob | Uint8Array) => ({
+        input,
+        manifestHash: MANIFEST_HASH,
+      })
       upload = uploadMock
     },
   }
@@ -122,7 +129,7 @@ async function openSubtitlesDialog(filename: string) {
 beforeEach(() => {
   uploadMock.mockReset()
   uploadMock.mockImplementation(
-    async (_bytes: Uint8Array, _opts: UploadOptions) => ({
+    async (_prepared: { input: Uint8Array }, _opts: UploadOptions) => ({
       id: 'obj-sub-1',
     }),
   )
@@ -155,9 +162,10 @@ describe('SubtitlesDialog', () => {
       app: App.CINEMA,
       sharedLibrary: true,
       sizeBytes: BigInt(new TextEncoder().encode(vttBody).byteLength),
+      manifestHash: MANIFEST_HASH,
     })
     expect(uploadMock).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
+      { input: expect.any(Uint8Array), manifestHash: MANIFEST_HASH },
       expect.objectContaining({
         namespace: Namespace.CINEMA,
         ticket: 'ticket-1',
@@ -199,11 +207,11 @@ describe('SubtitlesDialog', () => {
     expect(calls.prepare[0]?.sizeBytes).toBe(BigInt(expectedBytes.byteLength))
     expect(expectedBytes.byteLength).toBeGreaterThan(file.size)
 
-    const [uploadedBytes, uploadOpts] = uploadMock.mock.calls[0] as [
-      Uint8Array,
+    const [uploaded, uploadOpts] = uploadMock.mock.calls[0] as [
+      { input: Uint8Array },
       UploadOptions,
     ]
-    expect(new TextDecoder().decode(uploadedBytes)).toBe(expectedVtt)
+    expect(new TextDecoder().decode(uploaded.input)).toBe(expectedVtt)
     expect(uploadOpts).toMatchObject({
       filename: 'Dune.2021.es.vtt',
       mimeType: 'text/vtt',

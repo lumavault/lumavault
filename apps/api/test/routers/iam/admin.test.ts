@@ -3,11 +3,13 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   App,
   WorkerRunStatus,
+  WorkerRunTrigger,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import {
   HOUSEHOLD_MEMBER_ROLE,
   HOUSEHOLD_OWNER_ROLE,
 } from '#/auth/constants.js'
+import { STORAGE_GC_MIN_GRACE_MS } from '#/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
@@ -28,6 +30,7 @@ import { CINEMA_ART_WORKER_ID } from '#/workers/cinema-art/index.js'
 import { CINEMA_MATCHER_WORKER_ID } from '#/workers/cinema-matcher/index.js'
 import { IAM_RESERVATION_SWEEPER_WORKER_ID } from '#/workers/iam-sweeper.js'
 import { STORAGE_GC_WORKER_ID } from '#/workers/storage-gc.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   recordingEmail,
@@ -40,10 +43,11 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 let database: TestDatabase
 let ctx: ModuleContext
@@ -476,7 +480,7 @@ describe('workers', () => {
         ...ctx.gateway,
         async runGarbageCollection(options) {
           gcCalls.push(options)
-          return options?.gracePeriodMs === 0 ? 4 : 0
+          return options?.gracePeriodMs === STORAGE_GC_MIN_GRACE_MS ? 4 : 0
         },
       },
     })
@@ -506,10 +510,10 @@ describe('workers', () => {
       workerId: STORAGE_GC_WORKER_ID,
       ignoreGracePeriod: true,
     })
-    expect(gcCalls[1]).toEqual({ gracePeriodMs: 0 })
+    expect(gcCalls[1]).toEqual({ gracePeriodMs: STORAGE_GC_MIN_GRACE_MS })
     expect(forcedGc.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
     expect(forcedGc.run?.summary).toBe(
-      'Deleted 4 unreferenced files (grace period ignored)',
+      'Deleted 4 unreferenced files (minimum grace period)',
     )
 
     const sweep = await admin.runWorker({
@@ -525,11 +529,208 @@ describe('workers', () => {
     const art = await admin.runWorker({ workerId: CINEMA_ART_WORKER_ID })
     expect(art.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
 
-    // Subsequent ListWorkers reflects the in-memory lastRun for each worker.
+    // Subsequent ListWorkers reflects the saved lastRun for each worker.
     const after = await admin.listWorkers({})
     const gcAfter = after.workers.find((w) => w.id === STORAGE_GC_WORKER_ID)
     expect(gcAfter?.lastRun?.summary).toBe(
-      'Deleted 4 unreferenced files (grace period ignored)',
+      'Deleted 4 unreferenced files (minimum grace period)',
     )
+    expect(gcAfter?.lastRun?.trigger).toBe(WorkerRunTrigger.MANUAL)
+  })
+
+  it('shows a failing scheduled run with its error and failure count', async () => {
+    const registry = createWorkerRegistry([
+      {
+        id: 'nightly',
+        name: 'Nightly',
+        description: 'Fails every night.',
+        schedule: 'Every night',
+        async run() {
+          throw new Error('disk quota exceeded')
+        },
+      },
+    ])
+    const failCtx = createTestContext(database, { email, workers: registry })
+    const logs = captureLogs()
+    try {
+      await registry.runScheduled(failCtx, 'nightly')
+      await registry.runScheduled(failCtx, 'nightly')
+    } finally {
+      logs.restore()
+    }
+
+    const admin = iamClient(
+      createApp(failCtx, await loadModules()),
+      adminHeaders,
+    )
+    const { workers } = await admin.listWorkers({})
+    const nightly = workers.find((w) => w.id === 'nightly')
+    expect(nightly?.consecutiveFailures).toBe(2)
+    expect(nightly?.lastSuccessAt).toBeUndefined()
+    expect(nightly?.lastRun).toMatchObject({
+      status: WorkerRunStatus.FAILED,
+      trigger: WorkerRunTrigger.SCHEDULED,
+      summary: 'disk quota exceeded',
+    })
+  })
+})
+
+describe('audit trail', () => {
+  it('audits creating and revoking a household invite, once', async () => {
+    const client = iamClient(app, adminHeaders)
+    let inviteId = ''
+    const created = await auditDuring(
+      ctx.db,
+      'household.invite_create',
+      async () => {
+        const res = await client.createHouseholdInvite({
+          email: 'audited@example.com',
+          allowance,
+          note: 'for audit',
+        })
+        inviteId = res.invite!.id
+      },
+    )
+    expect(created).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        actorEmail: 'root@example.com',
+        targetType: 'household_invite',
+        targetId: inviteId,
+        after: expect.objectContaining({
+          email: 'audited@example.com',
+          storageCapBytes: allowance.storageCapBytes.toString(),
+          enabledApps: ['photos', 'cinema'],
+          memberLimit: 6,
+          note: 'for audit',
+        }),
+      }),
+    ])
+
+    const revoked = await auditDuring(
+      ctx.db,
+      'household.invite_revoke',
+      async () => {
+        await client.revokeHouseholdInvite({ inviteId })
+        // Revoking again changes nothing, so it writes no second row.
+        await client.revokeHouseholdInvite({ inviteId })
+        await codeOf(client.revokeHouseholdInvite({ inviteId: randomUUID() }))
+      },
+    )
+    expect(revoked).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetId: inviteId,
+        before: { email: 'audited@example.com' },
+      }),
+    ])
+  })
+
+  it('audits an allowance change with the old and new allowance', async () => {
+    const audited = await makeHousehold('Audited', 'audit-owner@example.com')
+    const client = iamClient(app, adminHeaders)
+    const rows = await auditDuring(
+      ctx.db,
+      'household.allowance_update',
+      async () => {
+        expect(
+          await codeOf(
+            client.updateHouseholdAllowance({
+              householdId: audited.id,
+              allowance: { memberLimit: 0 },
+              updateMask: { paths: ['member_limit'] },
+            }),
+          ),
+        ).toBe(Code.InvalidArgument)
+        await client.updateHouseholdAllowance({
+          householdId: audited.id,
+          allowance: { memberLimit: 2 },
+          updateMask: { paths: ['member_limit'] },
+        })
+      },
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        householdId: audited.id,
+        targetType: 'household',
+        targetId: audited.id,
+        before: {
+          storageCapBytes: allowance.storageCapBytes.toString(),
+          enabledApps: ['photos'],
+          memberLimit: 4,
+        },
+        after: {
+          storageCapBytes: allowance.storageCapBytes.toString(),
+          enabledApps: ['photos'],
+          memberLimit: 2,
+        },
+      }),
+    ])
+  })
+
+  it('audits each worker run that started, with its flag and result', async () => {
+    const runCtx = createTestContext(database, {
+      email,
+      workers: createWorkerRegistry([
+        {
+          id: 'freer',
+          name: 'Freer',
+          description: 'Frees things',
+          schedule: 'Never',
+          supportsIgnoreGracePeriod: true,
+          run: async () => 'Freed 3 files',
+        },
+        {
+          id: 'broken',
+          name: 'Broken',
+          description: 'Fails',
+          schedule: 'Never',
+          run: async () => {
+            throw new Error('disk on fire')
+          },
+        },
+      ]),
+    })
+    const admin = iamClient(
+      createApp(runCtx, await loadModules()),
+      adminHeaders,
+    )
+    const rows = await auditDuring(ctx.db, 'worker.run', async () => {
+      await admin.runWorker({ workerId: 'freer', ignoreGracePeriod: true })
+      expect(await codeOf(admin.runWorker({ workerId: 'broken' }))).toBe(
+        Code.Internal,
+      )
+      // Refused before starting, so not audited.
+      expect(await codeOf(admin.runWorker({ workerId: 'missing' }))).toBe(
+        Code.NotFound,
+      )
+      expect(
+        await codeOf(
+          admin.runWorker({ workerId: 'broken', ignoreGracePeriod: true }),
+        ),
+      ).toBe(Code.InvalidArgument)
+    })
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetType: 'worker',
+        targetId: 'freer',
+        after: {
+          ignoreGracePeriod: true,
+          status: 'succeeded',
+          summary: 'Freed 3 files',
+        },
+      }),
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetId: 'broken',
+        after: {
+          ignoreGracePeriod: false,
+          status: 'failed',
+          summary: 'disk on fire',
+        },
+      }),
+    ])
   })
 })

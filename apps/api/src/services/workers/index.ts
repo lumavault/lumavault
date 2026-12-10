@@ -1,12 +1,37 @@
 import { Code, ConnectError } from '@connectrpc/connect'
+import { createWorkerRun } from '#/data/iam/worker-run/create-worker-run.js'
+import { deleteWorkerRunsBefore } from '#/data/iam/worker-run/delete-worker-run.js'
+import {
+  getLatestWorkerRuns,
+  getWorkerRunHealth,
+} from '#/data/iam/worker-run/get-worker-run.js'
+import type { WorkerRunRow } from '#/data/iam/worker-run/types.js'
+import { log } from '#/lib/logger.js'
 import type { ModuleContext } from '#/server/modules.js'
+import {
+  recordAuditAfter,
+  SYSTEM_ACTOR,
+  type AuditActor,
+} from '#/services/audit/index.js'
+
+import {
+  WORKER_RUN_ERROR_MAX_CHARS,
+  WORKER_RUN_RETENTION_MS,
+} from './constants.js'
+
+export type WorkerRunTrigger = 'scheduled' | 'manual'
 
 export interface WorkerRunOptions {
   ignoreGracePeriod: boolean
+  /** Who started the run, recorded in the audit trail and on anything the run removes. */
+  actor: AuditActor
+  /** Whether the worker's own timer or a Super-Admin started the run. */
+  trigger: WorkerRunTrigger
 }
 
 export interface WorkerRunRecord {
   status: 'succeeded' | 'failed'
+  trigger: WorkerRunTrigger
   summary: string
   startedAt: Date
   finishedAt: Date
@@ -31,6 +56,8 @@ export interface WorkerSnapshot {
   supportsIgnoreGracePeriod: boolean
   running: boolean
   lastRun?: WorkerRunRecord
+  lastSuccessAt?: Date
+  consecutiveFailures: number
 }
 
 export interface WorkerRunResult {
@@ -39,45 +66,49 @@ export interface WorkerRunResult {
 }
 
 export interface WorkerRegistry {
-  list(): WorkerSnapshot[]
+  /** Every registered worker with its latest saved run and failure streak. */
+  list(ctx: Pick<ModuleContext, 'db'>): Promise<WorkerSnapshot[]>
   run(
     ctx: ModuleContext,
     workerId: string,
     options?: Partial<WorkerRunOptions>,
   ): Promise<WorkerRunResult>
+  /**
+   * Runs a worker from its own timer. Never rejects: a failure is saved and logged, and a
+   * tick that finds the worker already running is skipped.
+   */
+  runScheduled(ctx: ModuleContext, workerId: string): Promise<void>
 }
 
 interface WorkerEntry {
   def: WorkerDefinition
   running: boolean
-  lastRun?: WorkerRunRecord
 }
 
-function toSnapshot(entry: WorkerEntry): WorkerSnapshot {
+function rowToRecord(row: WorkerRunRow): WorkerRunRecord {
   return {
-    id: entry.def.id,
-    name: entry.def.name,
-    description: entry.def.description,
-    schedule: entry.def.schedule,
-    supportsIgnoreGracePeriod: Boolean(entry.def.supportsIgnoreGracePeriod),
-    running: entry.running,
-    lastRun: entry.lastRun ? { ...entry.lastRun } : undefined,
+    status: row.status,
+    trigger: row.trigger,
+    summary: row.summary,
+    startedAt: row.startedAt,
+    finishedAt: row.finishedAt,
+    durationMs: Math.max(0, row.finishedAt.getTime() - row.startedAt.getTime()),
   }
 }
 
 function errorSummary(err: unknown): string {
+  let text = 'worker run failed'
   if (err instanceof ConnectError) {
-    return err.rawMessage || err.message
+    text = err.rawMessage || err.message
+  } else if (err instanceof Error && err.message.trim()) {
+    text = err.message.trim()
   }
-  if (err instanceof Error && err.message.trim()) {
-    return err.message.trim()
-  }
-  return 'worker run failed'
+  return text.slice(0, WORKER_RUN_ERROR_MAX_CHARS)
 }
 
 /**
- * Keeps the server's registered on-demand workers and their latest in-memory run results.
- * Rejects duplicate IDs at startup and serializes manual runs per worker.
+ * Keeps the server's registered workers, runs them one at a time each, and saves every run,
+ * scheduled or manual, to the worker run history.
  */
 export function createWorkerRegistry(
   definitions: readonly WorkerDefinition[],
@@ -94,58 +125,134 @@ export function createWorkerRegistry(
     byId.set(def.id, entry)
   }
 
-  return {
-    list() {
-      return ordered.map(toSnapshot)
-    },
-    async run(ctx, workerId, options) {
-      const entry = byId.get(workerId)
-      if (!entry) {
-        throw new ConnectError(`unknown worker ${workerId}`, Code.NotFound)
+  async function list(ctx: Pick<ModuleContext, 'db'>) {
+    const [latest, health] = await Promise.all([
+      getLatestWorkerRuns(ctx.db),
+      getWorkerRunHealth(ctx.db),
+    ])
+    return ordered.map((entry): WorkerSnapshot => {
+      const last = latest.get(entry.def.id)
+      const h = health.get(entry.def.id)
+      return {
+        id: entry.def.id,
+        name: entry.def.name,
+        description: entry.def.description,
+        schedule: entry.def.schedule,
+        supportsIgnoreGracePeriod: Boolean(entry.def.supportsIgnoreGracePeriod),
+        running: entry.running,
+        lastRun: last ? rowToRecord(last) : undefined,
+        lastSuccessAt: h?.lastSuccessAt ?? undefined,
+        consecutiveFailures: h?.consecutiveFailures ?? 0,
       }
-      const ignoreGracePeriod = Boolean(options?.ignoreGracePeriod)
-      if (ignoreGracePeriod && !entry.def.supportsIgnoreGracePeriod) {
-        throw new ConnectError(
-          `worker ${workerId} does not support ignore_grace_period`,
-          Code.InvalidArgument,
-        )
-      }
-      if (entry.running) {
-        throw new ConnectError(
-          `worker ${workerId} is already running`,
-          Code.FailedPrecondition,
-        )
-      }
+    })
+  }
 
-      const startedAt = now()
-      entry.running = true
+  // A failed save is logged, not thrown, so the run's own result still reaches the caller.
+  async function save(
+    ctx: Pick<ModuleContext, 'db'>,
+    workerId: string,
+    run: WorkerRunRecord,
+    actor: AuditActor,
+  ): Promise<void> {
+    try {
+      await createWorkerRun(ctx.db, {
+        workerId,
+        trigger: run.trigger,
+        status: run.status,
+        summary: run.summary,
+        actorUserId: actor.actorUserId,
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+      })
+      await deleteWorkerRunsBefore(
+        ctx.db,
+        workerId,
+        new Date(run.startedAt.getTime() - WORKER_RUN_RETENTION_MS),
+      )
+    } catch (err) {
+      log().error({ err, worker_id: workerId }, 'worker run failed to save')
+    }
+  }
+
+  async function run(
+    ctx: ModuleContext,
+    workerId: string,
+    options?: Partial<WorkerRunOptions>,
+  ): Promise<WorkerRunResult> {
+    const entry = byId.get(workerId)
+    if (!entry) {
+      throw new ConnectError(`unknown worker ${workerId}`, Code.NotFound)
+    }
+    const ignoreGracePeriod = Boolean(options?.ignoreGracePeriod)
+    const actor = options?.actor ?? SYSTEM_ACTOR
+    const trigger = options?.trigger ?? 'manual'
+    if (ignoreGracePeriod && !entry.def.supportsIgnoreGracePeriod) {
+      throw new ConnectError(
+        `worker ${workerId} does not support ignore_grace_period`,
+        Code.InvalidArgument,
+      )
+    }
+    if (entry.running) {
+      throw new ConnectError(
+        `worker ${workerId} is already running`,
+        Code.FailedPrecondition,
+      )
+    }
+
+    const startedAt = now()
+    entry.running = true
+    let summary: string
+    let failure: unknown
+    let failed = false
+    try {
+      summary = await entry.def.run(ctx, { ignoreGracePeriod, actor, trigger })
+    } catch (err) {
+      failed = true
+      failure = err
+      summary = errorSummary(err)
+    }
+    const finishedAt = now()
+    entry.running = false
+    const record: WorkerRunRecord = {
+      status: failed ? 'failed' : 'succeeded',
+      trigger,
+      summary,
+      startedAt,
+      finishedAt,
+      durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
+    }
+    await save(ctx, workerId, record, actor)
+    // Scheduled runs live only in the run history; a manual run is a privileged action. It is
+    // audited whether it succeeded or not, since it may have deleted things before failing.
+    if (trigger === 'manual') {
+      await recordAuditAfter(ctx.db, actor, {
+        action: 'worker.run',
+        targetType: 'worker',
+        targetId: workerId,
+        after: { ignoreGracePeriod, status: record.status, summary },
+      })
+    }
+    if (failed) {
+      if (failure instanceof ConnectError) {
+        throw failure
+      }
+      throw new ConnectError(summary, Code.Internal)
+    }
+    const worker = (await list(ctx)).find((w) => w.id === workerId)!
+    return { worker, run: record }
+  }
+
+  return {
+    list,
+    run,
+    async runScheduled(ctx, workerId) {
+      if (byId.get(workerId)?.running) {
+        return
+      }
       try {
-        const summary = await entry.def.run(ctx, { ignoreGracePeriod })
-        const finishedAt = now()
-        const run: WorkerRunRecord = {
-          status: 'succeeded',
-          summary,
-          startedAt,
-          finishedAt,
-          durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
-        }
-        entry.lastRun = run
-        entry.running = false
-        return { worker: toSnapshot(entry), run: { ...run } }
+        await run(ctx, workerId, { trigger: 'scheduled' })
       } catch (err) {
-        const finishedAt = now()
-        entry.lastRun = {
-          status: 'failed',
-          summary: errorSummary(err),
-          startedAt,
-          finishedAt,
-          durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
-        }
-        entry.running = false
-        if (err instanceof ConnectError) {
-          throw err
-        }
-        throw new ConnectError(errorSummary(err), Code.Internal)
+        log().error({ err, worker_id: workerId }, 'scheduled worker failed')
       }
     },
   }

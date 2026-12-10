@@ -80,6 +80,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: 'video/mp4',
       filename,
+      createdAt: new Date(),
     })
   }
 
@@ -100,6 +101,7 @@ class FakeGateway implements StorageGateway {
       sha256Digest: '0'.repeat(64),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt: new Date(),
     }
     this.objects.set(id, stored)
     return stored
@@ -112,6 +114,9 @@ class FakeGateway implements StorageGateway {
 
   async setThumbnail(): Promise<void> {}
 
+  async listObjects(): Promise<never> {
+    throw new Error('not used')
+  }
   async runGarbageCollection(): Promise<number> {
     return 0
   }

@@ -48,6 +48,7 @@ describe('generated auth schema', () => {
       'member',
       'organization',
       'passkey',
+      'rate_limit',
       'session',
       'user',
       'verification',

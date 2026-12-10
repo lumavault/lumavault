@@ -60,9 +60,15 @@ function fakeDeps(
           },
         }
       },
-      async prepareUpload(req: { sizeBytes: bigint; sharedLibrary: boolean }) {
+      async prepareUpload(req: {
+        sizeBytes: bigint
+        sharedLibrary: boolean
+        manifestHash: string
+      }) {
         reserveSeq += 1
-        calls.push(`prepareUpload ${req.sizeBytes} shared=${req.sharedLibrary}`)
+        calls.push(
+          `prepareUpload ${req.sizeBytes} shared=${req.sharedLibrary} man=${req.manifestHash}`,
+        )
         return {
           reservationId: `res-${reserveSeq}`,
           uploadTicket: `ticket-${reserveSeq}`,
@@ -148,8 +154,17 @@ function fakeDeps(
       },
     },
     storage: {
-      async upload(
+      async prepareUpload(
         blob: Blob,
+        options: {
+          onProgress?: (p: { phase: string; percentage: number }) => void
+        } = {},
+      ) {
+        options.onProgress?.({ phase: 'hashing', percentage: 100 })
+        return { input: blob, manifestHash: `man-${blob.size}` }
+      },
+      async upload(
+        { input: blob }: { input: Blob },
         options: {
           ticket?: string
           filename?: string
@@ -161,7 +176,6 @@ function fakeDeps(
         calls.push(
           `upload ${blob.size} ${options.ticket} ${options.filename} mime=${options.mimeType}`,
         )
-        options.onProgress?.({ phase: 'hashing', percentage: 100 })
         options.onProgress?.({ phase: 'uploading', percentage: 50 })
         if (
           overrides.uploadError &&
@@ -190,7 +204,7 @@ describe('createLibrary', () => {
     const { calls, deps } = fakeDeps()
     expect(await createLibrary(deps).addVideo(mp4, 'Movie.mp4')).toBe('media-1')
     expect(calls).toEqual([
-      'prepareUpload 1234 shared=true',
+      'prepareUpload 1234 shared=true man=man-1234',
       'upload 1234 ticket-1 Movie.mp4 mime=video/mp4',
       'addMediaFile res-1 obj-1',
     ])
@@ -268,7 +282,7 @@ describe('createLibrary', () => {
       }),
     ).toBe('sub-1')
     expect(calls).toEqual([
-      'prepareUpload 41 shared=true',
+      'prepareUpload 41 shared=true man=man-41',
       'upload 41 ticket-1 0.en.vtt mime=text/vtt',
       'addSubtitleTrack media-1 res-1 obj-1 lang=en label=English default=true forced=false',
     ])
@@ -362,13 +376,13 @@ describe('createLibrary', () => {
 
     expect(id).toBe('media-1')
     expect(calls).toEqual([
-      'prepareUpload 1234 shared=true',
+      'prepareUpload 1234 shared=true man=man-1234',
       'upload 1234 ticket-1 Movie.mp4 mime=video/mp4',
-      'prepareUpload 900 shared=true',
+      'prepareUpload 900 shared=true man=man-900',
       'upload 900 ticket-2 Movie.video.mp4 mime=video/mp4',
-      'prepareUpload 256 shared=true',
+      'prepareUpload 256 shared=true man=man-256',
       'upload 256 ticket-3 Movie.audio.1.mp4 mime=video/mp4',
-      'prepareUpload 512 shared=true',
+      'prepareUpload 512 shared=true man=man-512',
       'upload 512 ticket-4 Movie.audio.2.mp4 mime=video/mp4',
       'addMediaFile res-1 obj-1',
     ])
@@ -549,9 +563,9 @@ describe('createLibrary', () => {
     })
 
     expect(ok.calls).toEqual([
-      'prepareUpload 800 shared=true',
+      'prepareUpload 800 shared=true man=man-800',
       'upload 800 ticket-1 Movie.video.mp4 mime=video/mp4',
-      'prepareUpload 256 shared=true',
+      'prepareUpload 256 shared=true man=man-256',
       'upload 256 ticket-2 Movie.audio.1.mp4 mime=video/mp4',
       'updateMediaFileAudio media-1   res-1 obj-1',
     ])

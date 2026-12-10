@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -689,7 +690,137 @@ func TestLocalMetadataStore_DiskErrorsContextAndCleanup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rootDir, "objects", "wrong-filename.pb"), badObjBytes, 0o644); err != nil {
 		t.Fatalf("WriteFile wrong-filename.pb: %v", err)
 	}
-	if _, err := NewLocalMetadataStore(rootDir); err == nil {
-		t.Fatalf("expected NewLocalMetadataStore to fail when filename does not match embedded object ID")
+	reopened, err := NewLocalMetadataStore(rootDir)
+	if err != nil {
+		t.Fatalf("NewLocalMetadataStore with mismatched manifest: %v", err)
+	}
+	if got := reopened.DamagedAtLoad(); len(got) != 1 || filepath.Base(got[0].File) != "wrong-filename.pb" {
+		t.Fatalf("expected the mismatched manifest to be quarantined, got %v", got)
+	}
+}
+
+// syncRecorder replaces a store's syncDir to record which folders were synced and
+// optionally fail every sync.
+type syncRecorder struct {
+	mu   sync.Mutex
+	dirs []string
+	fail error
+}
+
+func (r *syncRecorder) sync(dir string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dirs = append(r.dirs, dir)
+	return r.fail
+}
+
+func (r *syncRecorder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	dirs := r.dirs
+	r.dirs = nil
+	return dirs
+}
+
+func syncTestCommitRequest(label string) *lumavaultv1.CommitObjectRequest {
+	return &lumavaultv1.CommitObjectRequest{
+		Namespace:      lumavaultv1.Namespace_NAMESPACE_PHOTOS,
+		Filename:       label + ".jpg",
+		MimeType:       "image/jpeg",
+		SizeBytes:      2048,
+		ChunkSizeBytes: 4 << 20,
+		Sha256Digest:   testHash(label),
+		ChunkHashes:    []string{testHash(label + "-chunk")},
+	}
+}
+
+func TestLocalMetadataStore_SyncsObjectsDirOnCommitUpdateDelete(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store, err := NewLocalMetadataStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalMetadataStore: %v", err)
+	}
+	rec := &syncRecorder{}
+	store.syncDir = rec.sync
+	want := []string{store.objectsDir}
+
+	obj, _, err := store.CommitObject(ctx, syncTestCommitRequest("sync-commit"))
+	if err != nil {
+		t.Fatalf("CommitObject: %v", err)
+	}
+	if got := rec.take(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("CommitObject synced %v, want %v", got, want)
+	}
+
+	// A deduplicated commit writes nothing, so it syncs nothing.
+	if _, dedup, err := store.CommitObject(ctx, syncTestCommitRequest("sync-commit")); err != nil || !dedup {
+		t.Fatalf("dedup CommitObject: dedup=%v err=%v", dedup, err)
+	}
+	if got := rec.take(); len(got) != 0 {
+		t.Fatalf("dedup CommitObject synced %v, want none", got)
+	}
+
+	if _, err := store.UpdateObjectMetadata(ctx, &lumavaultv1.UpdateObjectMetadataRequest{
+		Object:     &lumavaultv1.ObjectMetadata{Id: obj.Id, Filename: "renamed.jpg"},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"filename"}},
+	}); err != nil {
+		t.Fatalf("UpdateObjectMetadata: %v", err)
+	}
+	if got := rec.take(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("UpdateObjectMetadata synced %v, want %v", got, want)
+	}
+
+	if err := store.DeleteObject(ctx, obj.Id); err != nil {
+		t.Fatalf("DeleteObject: %v", err)
+	}
+	if got := rec.take(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("DeleteObject synced %v, want %v", got, want)
+	}
+}
+
+func TestLocalMetadataStore_FailsWhenObjectsDirSyncFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store, err := NewLocalMetadataStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalMetadataStore: %v", err)
+	}
+	kept, _, err := store.CommitObject(ctx, syncTestCommitRequest("sync-kept"))
+	if err != nil {
+		t.Fatalf("CommitObject setup: %v", err)
+	}
+
+	syncErr := errors.New("disk failing")
+	store.syncDir = (&syncRecorder{fail: syncErr}).sync
+
+	// A failed commit is rolled back in memory and its manifest file is removed.
+	if _, _, err := store.CommitObject(ctx, syncTestCommitRequest("sync-lost")); !errors.Is(err, syncErr) {
+		t.Fatalf("CommitObject with failing sync: got %v, want %v", err, syncErr)
+	}
+	entries, err := os.ReadDir(store.objectsDir)
+	if err != nil {
+		t.Fatalf("ReadDir objects: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != kept.Id+".pb" {
+		t.Fatalf("objects dir after failed commit = %v, want only %s.pb", entries, kept.Id)
+	}
+	list, err := store.ListObjects(ctx, &lumavaultv1.ListObjectsRequest{Namespace: lumavaultv1.Namespace_NAMESPACE_PHOTOS, PageSize: 10})
+	if err != nil || len(list.Objects) != 1 || list.Objects[0].Id != kept.Id {
+		t.Fatalf("ListObjects after failed commit = %v, %v; want only %s", list, err, kept.Id)
+	}
+
+	if _, err := store.UpdateObjectMetadata(ctx, &lumavaultv1.UpdateObjectMetadataRequest{
+		Object:     &lumavaultv1.ObjectMetadata{Id: kept.Id, Filename: "renamed.jpg"},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"filename"}},
+	}); !errors.Is(err, syncErr) {
+		t.Fatalf("UpdateObjectMetadata with failing sync: got %v, want %v", err, syncErr)
+	}
+	if got, err := store.GetObject(ctx, kept.Id); err != nil || got.Filename != kept.Filename {
+		t.Fatalf("GetObject after failed update = %v, %v; want filename %q", got, err, kept.Filename)
+	}
+
+	if err := store.DeleteObject(ctx, kept.Id); !errors.Is(err, syncErr) {
+		t.Fatalf("DeleteObject with failing sync: got %v, want %v", err, syncErr)
 	}
 }

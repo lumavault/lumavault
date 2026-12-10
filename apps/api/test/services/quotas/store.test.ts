@@ -43,6 +43,8 @@ class FakeGateway implements StorageGateway {
   objects = new Map<string, StoredObject>()
   deleted: string[] = []
   nextObjectId: string | null = null
+  /** The commit time the next upload reports, when a test overrides it. */
+  nextCreatedAt: Date | null | undefined = undefined
 
   async stat(objectId: string) {
     return this.objects.get(objectId) ?? null
@@ -62,7 +64,10 @@ class FakeGateway implements StorageGateway {
       sha256Digest: sha(input.bytes),
       mimeType: input.mimeType,
       filename: input.filename,
+      createdAt:
+        this.nextCreatedAt === undefined ? new Date() : this.nextCreatedAt,
     }
+    this.nextCreatedAt = undefined
     this.objects.set(id, stored)
     return stored
   }
@@ -74,6 +79,9 @@ class FakeGateway implements StorageGateway {
 
   async setThumbnail() {}
 
+  async listObjects(): Promise<never> {
+    throw new Error('not used')
+  }
   async runGarbageCollection() {
     return 0
   }
@@ -303,6 +311,28 @@ describe('storeServerObject with fake Gateway', () => {
     ).rejects.toThrow('db unavailable')
     expect(gateway.objects.has(orphanId)).toBe(false)
     expect(gateway.deleted).toContain(orphanId)
+  })
+
+  it('refuses and deletes an upload the Gateway dates 37 hours ago, leaving no claim', async () => {
+    const lateId = randomUUID()
+    gateway.nextObjectId = lateId
+    gateway.nextCreatedAt = new Date(Date.now() - 37 * 60 * 60 * 1000)
+    expect(
+      await codeOf(
+        storeServerObject(ctx, {
+          app: 'arcade',
+          bytes: SAMPLE_PNG,
+          filename: 'late.png',
+          mimeType: 'image/png',
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(gateway.objects.has(lateId)).toBe(false)
+    const claims = await ctx.db
+      .select()
+      .from(iamObjectClaims)
+      .where(eq(iamObjectClaims.objectId, lateId))
+    expect(claims).toEqual([])
   })
 })
 

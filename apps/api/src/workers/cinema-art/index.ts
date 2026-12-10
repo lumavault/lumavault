@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 import { ART_SYNC_BATCH_SIZE, ART_SYNC_INTERVAL_MS } from './constants.js'
@@ -54,6 +55,8 @@ export interface CinemaArtWorkerOptions extends Omit<
   'shouldStop'
 > {
   intervalMs?: number
+  /** What each timer tick runs instead of runOnce, so the registry can save scheduled runs. */
+  scheduledRun?: () => Promise<unknown>
 }
 
 /** Creates a periodic Cinema art worker that copies TMDB art into LumaVault and stops cleanly. */
@@ -65,7 +68,7 @@ export function createCinemaArtWorker(
   const batchSize = options.batchSize ?? ART_SYNC_BATCH_SIZE
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema art sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema art sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false
@@ -89,6 +92,7 @@ export function createCinemaArtWorker(
           replaced: 0,
           cleared: 0,
           failed: 1,
+          gaveUp: 0,
           stoppedByRateLimit: false,
         }
       })
@@ -105,7 +109,7 @@ export function createCinemaArtWorker(
     if (stopped) {
       return
     }
-    void runOnce().finally(() => {
+    void (options.scheduledRun ?? runOnce)().finally(() => {
       if (stopped) {
         return
       }
@@ -146,6 +150,7 @@ function formatArtSummary(summary: ArtSweepSummary): string {
   if (summary.replaced > 0) parts.push(`replaced ${summary.replaced}`)
   if (summary.cleared > 0) parts.push(`cleared ${summary.cleared}`)
   if (summary.failed > 0) parts.push(`failed ${summary.failed}`)
+  if (summary.gaveUp > 0) parts.push(`gave up on ${summary.gaveUp}`)
   if (parts.length === 0) {
     return summary.stoppedByRateLimit
       ? 'Stopped on TMDB rate limit'
@@ -162,7 +167,9 @@ function formatArtSummary(summary: ArtSweepSummary): string {
 export const module: ApiModule = {
   name: 'cinema-art',
   start(ctx) {
-    worker = createCinemaArtWorker(ctx)
+    worker = createCinemaArtWorker(ctx, {
+      scheduledRun: () => ctx.workers.runScheduled(ctx, CINEMA_ART_WORKER_ID),
+    })
     worker.start()
   },
   async stop() {

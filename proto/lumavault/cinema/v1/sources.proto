@@ -152,20 +152,29 @@ service CinemaSourcesService {
   // whether the relay serves it as a file or as HLS.
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
-  // Returns a Gateway upload ticket for the job's finished file. The stored file records no
-  // uploader.
+  // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
+  // its HLS copies. Call it once per object. Stored objects record no uploader.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
-  // Adds the uploaded file to the library with its probed quality, linked to the requested
-  // movie or episode, and marks the job ready. An upgrade job's file replaces the stored copy.
+  // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
+  // the requested movie or episode, and marks the job ready. A file with two or more audio
+  // tracks also carries its HLS video copy and one HLS audio copy per track. An upgrade job's
+  // file replaces the stored copy.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
   // when the job has used its attempts and is now unavailable.
   rpc FailDownloadJob(FailDownloadJobRequest) returns (FailDownloadJobResponse);
 
+  // Records that the job's finished file was refused for space, by PrepareDownloadUpload or
+  // the Gateway, without counting a failed attempt. The downloader keeps the lease and the file
+  // and tries the upload again at the returned time. Once the job has waited 24 hours it ends
+  // unavailable and the reply says to give up.
+  rpc WaitForStorage(WaitForStorageRequest) returns (WaitForStorageResponse);
+
   // Puts a leased job back in the queue without counting a failed attempt, used when the
-  // downloader preempts a When ready job to make room for a Play now job.
+  // downloader preempts a When ready job to make room for a Play now job, and for each
+  // unfinished job when the downloader shuts down.
   rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
 }
 
@@ -407,6 +416,14 @@ enum ViewerStep {
   VIEWER_STEP_UNAVAILABLE = 8;
   // An earlier copy failed and the next one has not started downloading yet.
   VIEWER_STEP_TRYING_ANOTHER_COPY = 9;
+  // Storage is too full to save the copy, so the job waits for space.
+  VIEWER_STEP_LOW_STORAGE = 10;
+  // Storage stayed too full, so the request ended without a copy. A Play now request ends here
+  // at once when its copy cannot fit; other requests after waiting 24 hours.
+  VIEWER_STEP_NO_SPACE = 11;
+  // The downloader has no room to fetch the copy yet, so it waits for running downloads to
+  // finish. Separate from low storage, which is about the library.
+  VIEWER_STEP_WAITING_FOR_SPACE = 12;
 }
 
 message TitleRequestStatus {
@@ -603,6 +620,22 @@ message CancelDownloadJobResponse {
   DownloadJob job = 1;
 }
 
+// Who is to blame for a failed download attempt.
+enum DownloadFailureKind {
+  // Treated as RELEASE.
+  DOWNLOAD_FAILURE_KIND_UNSPECIFIED = 0;
+  // The release is bad: the attempt counts, release history records the failure, and queued
+  // sibling episodes that share the torrent drop it.
+  DOWNLOAD_FAILURE_KIND_RELEASE = 1;
+  // The release is fine but cannot be stored here, such as a file too large for the temp disk
+  // or an upgrade that would not beat the stored copy. The attempt counts and the job moves to
+  // its next candidate, but nothing is recorded against the release.
+  DOWNLOAD_FAILURE_KIND_SKIPPED = 2;
+  // The host or a service failed, such as a VPN drop or a Gateway or API error. The job goes
+  // back to the queue on the same candidate without using an attempt.
+  DOWNLOAD_FAILURE_KIND_RETRYABLE = 3;
+}
+
 // What the downloader is doing with a job. Never sent to viewers, who see ViewerStep.
 enum DownloadStep {
   DOWNLOAD_STEP_UNSPECIFIED = 0;
@@ -616,6 +649,8 @@ enum DownloadStep {
   DOWNLOAD_STEP_CONVERTING = 4;
   // Uploading the converted file and adding it to the library.
   DOWNLOAD_STEP_SAVING = 5;
+  // The scratch disk has no room for the file yet, so the job waits before it fetches.
+  DOWNLOAD_STEP_WAITING_FOR_DISK = 6;
 }
 
 message GetDownloadJobEventsRequest {
@@ -655,6 +690,7 @@ message DownloadJobEvent {
     CancelledEvent cancelled = 21;
     FirstFrameEvent first_frame = 22;
     BufferingEvent buffering = 23;
+    StorageWaitEvent storage_wait = 24;
   }
 }
 
@@ -669,8 +705,14 @@ message RankedEvent {
   repeated SourceLookupError source_errors = 4;
 }
 
-// A downloader's lease expired and the job went back in the queue.
-message RequeuedEvent {}
+// A downloader's lease expired and the job went back in the queue. At the limit the candidate
+// fails instead, as if the downloader had reported it, since it likely crashes the downloader.
+message RequeuedEvent {
+  // Lease expirations on the current candidate so far, counting this one.
+  uint32 lease_expirations = 1;
+  // Lease expirations at which the candidate fails.
+  uint32 max_lease_expirations = 2;
+}
 
 // A viewer started the job (requested) or added a request to it (joined).
 message RequestedEvent {
@@ -709,6 +751,7 @@ message AttemptFailedEvent {
   // Step the attempt was at when it failed.
   DownloadStep step = 2;
   string error = 3;
+  DownloadFailureKind kind = 4;
 }
 
 // The downloader gave the job back without a failed attempt, to make room for Play now.
@@ -732,6 +775,12 @@ message FinishedEvent {
 // The job ran out of candidates or attempts.
 message UnavailableEvent {
   string error = 1;
+}
+
+// The finished file was refused for space and the downloader waits to try the upload again.
+message StorageWaitEvent {
+  string error = 1;
+  google.protobuf.Timestamp retry_at = 2;
 }
 
 // The job was stopped. The event's user is who stopped it.
@@ -887,6 +936,9 @@ message DownloadTask {
   // Set for upgrade jobs: the stored copy being replaced. The downloader fails the candidate
   // instead of uploading when the new copy is not a higher preset or its duration is off.
   UpgradeBaseline upgrade = 9;
+  // The title's original language as an ISO 639-1 code, empty when unknown. The downloader
+  // plays the audio track in this language first.
+  string original_language = 10;
 }
 
 // The stored copy an upgrade job replaces.
@@ -998,16 +1050,21 @@ message DownloaderStatus {
   string vpn_country = 1;
   string vpn_server = 2;
   string public_ip = 3;
-  // Temp disk space held for running jobs, against the downloader's cap.
-  uint64 temp_disk_reserved_bytes = 4;
-  uint64 temp_disk_cap_bytes = 5;
-  uint32 slots_in_use = 6;
-  uint32 slot_count = 7;
-  uint32 conversions_running = 8;
+  // Size and free space of the scratch disk the downloader writes to.
+  uint64 disk_total_bytes = 4;
+  uint64 disk_free_bytes = 5;
+  // Space held for running jobs that they have not written yet. A job starts only when it fits
+  // in the free space less this and the floor.
+  uint64 disk_unwritten_bytes = 6;
+  // Space the downloader always leaves free.
+  uint64 disk_floor_bytes = 7;
+  uint32 slots_in_use = 8;
+  uint32 slot_count = 9;
+  uint32 conversions_running = 10;
   // Finished downloads waiting for ffmpeg.
-  uint32 conversions_waiting = 9;
+  uint32 conversions_waiting = 11;
   // How long the oldest waiting download has waited, 0 when none waits.
-  uint32 oldest_conversion_wait_seconds = 10;
+  uint32 oldest_conversion_wait_seconds = 12;
 }
 
 // A job's average speed per 5 seconds over the last 10 minutes.
@@ -1110,6 +1167,9 @@ message PrepareDownloadUploadRequest {
   string job_id = 1;
   string lease_token = 2;
   uint64 size_bytes = 3;
+  // Lowercase hex SHA-256 of the one manifest the ticket may commit, computed the same way as
+  // IamService PrepareUpload's manifest_hash. Required.
+  string manifest_hash = 4;
 }
 
 message PrepareDownloadUploadResponse {
@@ -1123,6 +1183,25 @@ message FinishDownloadJobRequest {
   // Object ID returned by StorageService.CommitObject.
   string object_id = 3;
   StoredQuality quality = 4;
+  // Every audio track of the file, in stream order.
+  repeated DownloadedAudioTrack audio_tracks = 5;
+  // Object ID of the video-only fragmented MP4 used for HLS playback. Set exactly when the
+  // audio tracks carry HLS audio copies.
+  string hls_video_object_id = 6;
+}
+
+// One audio stream of a downloaded file.
+message DownloadedAudioTrack {
+  uint32 stream_index = 1;
+  // BCP-47 or ISO 639-2 language code, empty when unknown.
+  string language = 2;
+  string label = 3;
+  string codec = 4;
+  uint32 channels = 5;
+  bool is_default = 6;
+  // Object ID of the track's audio-only fragmented MP4 used for HLS playback, empty when the
+  // file has one audio track.
+  string object_id = 7;
 }
 
 message FinishDownloadJobResponse {
@@ -1135,11 +1214,28 @@ message FailDownloadJobRequest {
   string error = 3;
   // Step the attempt was at when it failed.
   DownloadStep step = 4;
+  // Who is to blame for the failure, which decides what happens to the job next.
+  DownloadFailureKind kind = 5;
 }
 
 message FailDownloadJobResponse {
   // Next candidate under the same lease, unset when the job is now unavailable.
   DownloadTask next = 1;
+}
+
+message WaitForStorageRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  // The refusal the downloader got.
+  string error = 3;
+}
+
+message WaitForStorageResponse {
+  // When to try the upload again. Unset when gave_up is true.
+  google.protobuf.Timestamp retry_at = 1;
+  // True when the job waited too long and is now unavailable; the downloader stops and deletes
+  // the file.
+  bool gave_up = 2;
 }
 
 message ReleaseDownloadJobRequest {

@@ -3,6 +3,7 @@ import { getHouseholdForUpdate } from '#/data/iam/household/get-household.js'
 import {
   addUsedBytes,
   settleReservedBytes,
+  subtractReservedBytes,
 } from '#/data/iam/household/update-household.js'
 import { createObjectClaim } from '#/data/iam/object-claim/create-object-claim.js'
 import { getObjectClaim } from '#/data/iam/object-claim/get-object-claim.js'
@@ -14,17 +15,22 @@ import type { UploadReservation } from '#/data/iam/upload-reservation/types.js'
 import { settleUploadReservation } from '#/data/iam/upload-reservation/update-upload-reservation.js'
 import { isUniqueViolation } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
+import type { StoredObject } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
-import { APP_NAMESPACE } from './constants.js'
+import { APP_NAMESPACE, FINISH_DEADLINE_MS } from './constants.js'
+import { getInstanceRefusal, lockInstanceSettings } from './pool.js'
+import { getCinemaLibraryRefusal } from './shared-library.js'
 import type { FinishedUpload, FinishInput } from './types.js'
 
-type Deps = Pick<ModuleContext, 'db' | 'gateway'>
+type Deps = Pick<ModuleContext, 'db' | 'apps' | 'gateway'>
 
 /**
  * Claims a committed Gateway object for a reservation and bills its real size, refunding the
- * rest. Locks the reservation, then the household. Finishing the same reservation with the
- * same object again returns the first result.
+ * rest. Locks the reservation, then the household. A late finish whose reservation expired
+ * locks the instance settings row in between and rechecks the caps. Finishing the same
+ * reservation with the same object again returns the first result. An object committed too
+ * long ago is refused and removed, since the storage-unclaimed worker may be deleting it.
  */
 export async function finishUpload(
   ctx: Deps,
@@ -52,20 +58,38 @@ export async function finishUpload(
   }
 
   const outcome = await ctx.db.transaction((tx) =>
-    settle(tx, input, stored.sizeBytes),
+    settle(ctx, tx, input, stored),
   )
-  if (outcome.kind === 'over-cap') {
-    // The household filled up while this upload was late. Remove the object so it does not
-    // sit on disk unbilled, unless a concurrent finish claimed it in the meantime.
+  if (outcome.kind === 'refused') {
+    // Remove the object so it does not sit on disk unbilled, unless a concurrent finish
+    // claimed it in the meantime.
     if (!(await getObjectClaim(ctx.db, input.objectId))) {
       await ctx.gateway.delete(input.objectId)
     }
-    throw new ConnectError(
-      'household storage is full; the upload was removed',
-      Code.ResourceExhausted,
-    )
+    throw outcome.error
   }
   return outcome.result
+}
+
+/**
+ * Why a committed object can no longer be claimed, or null when it can. Every finish path
+ * checks this before claiming, so no claim lands on an object the storage-unclaimed worker
+ * may delete.
+ */
+export function getLateCommitError(stored: StoredObject): ConnectError | null {
+  if (!stored.createdAt) {
+    return new ConnectError(
+      'object has no commit time on the Storage Gateway; upload it again',
+      Code.FailedPrecondition,
+    )
+  }
+  if (Date.now() - stored.createdAt.getTime() > FINISH_DEADLINE_MS) {
+    return new ConnectError(
+      'object was committed more than 36 hours ago; upload it again',
+      Code.FailedPrecondition,
+    )
+  }
+  return null
 }
 
 async function loadReservation(
@@ -85,13 +109,17 @@ async function loadReservation(
   return reservation
 }
 
-type Outcome = { kind: 'done'; result: FinishedUpload } | { kind: 'over-cap' }
+type Outcome =
+  | { kind: 'done'; result: FinishedUpload }
+  | { kind: 'refused'; error: ConnectError }
 
 async function settle(
+  ctx: Deps,
   tx: DbOrTx,
   input: FinishInput,
-  actual: bigint,
+  stored: StoredObject,
 ): Promise<Outcome> {
+  const actual = stored.sizeBytes
   const res = await getUploadReservationForUpdate(tx, input.reservationId)
   if (!res) {
     throw new ConnectError('no such reservation', Code.NotFound)
@@ -121,28 +149,38 @@ async function settle(
     throw new ConnectError('reservation was cancelled', Code.FailedPrecondition)
   }
 
-  if (res.householdId) {
-    const household = await getHouseholdForUpdate(tx, res.householdId)
-    if (!household) {
-      throw new ConnectError(
-        'household no longer exists',
-        Code.FailedPrecondition,
-      )
+  // Checked after the retry above, so a finish that already claimed the object still returns.
+  const late = getLateCommitError(stored)
+  if (late) {
+    await settleUploadReservation(tx, res.id, 'cancelled')
+    if (res.status === 'pending' && res.householdId) {
+      await subtractReservedBytes(tx, res.householdId, res.bytes)
     }
-    if (res.status === 'pending') {
+    return { kind: 'refused', error: late }
+  }
+
+  if (res.status === 'pending') {
+    if (res.householdId) {
+      await lockHousehold(tx, res.householdId)
       await settleReservedBytes(tx, res.householdId, {
         heldBytes: res.bytes,
         billedBytes: actual,
       })
-    } else {
-      // The sweeper already refunded this reservation, so charge directly if it still fits.
-      if (
-        household.usedBytes + household.reservedBytes + actual >
-        household.storageCapBytes
-      ) {
-        await settleUploadReservation(tx, res.id, 'cancelled')
-        return { kind: 'over-cap' }
+    }
+  } else {
+    // The sweeper already gave this reservation's room back, so charge directly if it still fits.
+    const reason = await getLateFinishRefusal(ctx, tx, res, actual)
+    if (reason) {
+      await settleUploadReservation(tx, res.id, 'cancelled')
+      return {
+        kind: 'refused',
+        error: new ConnectError(
+          `${reason}; the upload was removed`,
+          Code.ResourceExhausted,
+        ),
       }
+    }
+    if (res.householdId) {
       await addUsedBytes(tx, res.householdId, actual)
     }
   }
@@ -170,4 +208,39 @@ async function settle(
       bytes: actual,
     },
   }
+}
+
+/** Why an expired reservation can no longer take actual bytes, or null when they still fit. */
+async function getLateFinishRefusal(
+  ctx: Deps,
+  tx: DbOrTx,
+  res: UploadReservation,
+  actual: bigint,
+): Promise<string | null> {
+  const settings = await lockInstanceSettings(tx)
+  if (res.householdId) {
+    const household = await lockHousehold(tx, res.householdId)
+    const committed = household.usedBytes + household.reservedBytes
+    if (committed + actual > household.storageCapBytes) {
+      return 'household storage is full'
+    }
+  } else if (res.app === 'cinema') {
+    const refusal = await getCinemaLibraryRefusal(ctx, tx, actual)
+    if (refusal) {
+      return refusal
+    }
+  }
+  // The bytes are already on disk, so only the instance limit is rechecked.
+  return getInstanceRefusal(ctx, tx, settings, actual, null)
+}
+
+async function lockHousehold(tx: DbOrTx, householdId: string) {
+  const household = await getHouseholdForUpdate(tx, householdId)
+  if (!household) {
+    throw new ConnectError(
+      'household no longer exists',
+      Code.FailedPrecondition,
+    )
+  }
+  return household
 }

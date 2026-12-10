@@ -26,7 +26,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "lumavault: %v\n", err)
+		newLogger(os.Stderr, slog.LevelInfo).Error("lumavault stopped", "err", err)
 		os.Exit(1)
 	}
 }
@@ -37,7 +37,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(stdout, nil))
+	log := newLogger(stdout, cfg.logLevel)
+	// Request handlers log through the default logger, so it must write the same JSON lines.
+	slog.SetDefault(log)
 
 	chunks, err := chunkstore.NewLocalChunkStore(filepath.Join(cfg.dataDir, chunkStoreSubdir))
 	if err != nil {
@@ -48,21 +50,32 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 
+	warnDamagedManifests(log, meta)
+
+	var wg sync.WaitGroup
+	gcCtx, stopGC := context.WithCancel(ctx)
 	disk := gateway.NewDiskMeter(cfg.dataDir)
-	gc := newGCCoordinator(chunks, meta, disk)
+	gc := newGCCoordinator(gcCtx, chunks, meta, disk)
+	defer func() {
+		stopGC()
+		wg.Wait()
+		gc.wait()
+	}()
+	warnIfBelowReserve(log, disk, cfg.freeSpaceReserve)
 
 	var opts []gateway.Option
-	if cfg.ticketSecret != "" {
+	if cfg.insecureNoAuth {
+		log.Warn("storage ticket checks are off because -" + flagInsecureNoAuth + " is set; use it only for local development and tests")
+	} else {
 		verifier, err := ticket.NewVerifier([]byte(cfg.ticketSecret))
 		if err != nil {
 			return err
 		}
 		opts = append(opts, gateway.WithTicketAuth(verifier, cfg.serviceKey))
-	} else {
-		log.Warn("storage ticket checks are off; set " + envTicketSecret + " and " + envServiceKey + " to turn them on")
 	}
-	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
+	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc))
 	opts = append(opts, gateway.WithDiskUsage(disk, cfg.freeSpaceReserve))
+	opts = append(opts, gateway.WithReadinessProbe(cfg.dataDir))
 
 	ln, err := net.Listen("tcp", cfg.addr)
 	if err != nil {
@@ -78,12 +91,6 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		IdleTimeout:       idleTimeout,
 	}
 
-	var wg sync.WaitGroup
-	gcCtx, stopGC := context.WithCancel(ctx)
-	defer func() {
-		stopGC()
-		wg.Wait()
-	}()
 	wg.Go(func() { disk.Run(gcCtx, log, cfg.diskUsageInterval) })
 	if cfg.gcInterval > 0 {
 		wg.Go(func() { runGC(gcCtx, log, gc, cfg.gcInterval, cfg.gcGracePeriod) })
@@ -91,7 +98,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(ln) }()
-	log.Info("listening", "addr", ln.Addr().String(), "data_dir", cfg.dataDir)
+	log.Info("listening", "addr", ln.Addr().String(), "data_dir", cfg.dataDir, "free_space_reserve_bytes", cfg.freeSpaceReserve)
 
 	select {
 	case err := <-serveErr:
@@ -109,4 +116,41 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// newLogger writes JSON lines, each tagged with the request id when logged with a request context.
+func newLogger(w io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(gateway.NewLogHandler(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})))
+}
+
+// warnIfBelowReserve says at startup why uploads will be refused, instead of leaving only
+// per-request errors. The Gateway still starts so reads and deletes can free space.
+func warnIfBelowReserve(log *slog.Logger, disk *gateway.DiskMeter, reserve uint64) {
+	free, err := disk.FreeBytes()
+	if err != nil {
+		log.Warn("could not read free disk space", "err", err)
+		return
+	}
+	if free < reserve {
+		log.Warn("free disk space is below the free-space reserve, so uploads are refused until space is freed or the reserve is lowered",
+			"free_bytes", free, "free_space_reserve_bytes", reserve)
+	}
+}
+
+// warnDamagedManifests names each manifest set aside at startup, and says GC is paused while
+// any file, new or from an earlier run, is still in quarantine.
+func warnDamagedManifests(log *slog.Logger, meta *metadata.LocalMetadataStore) {
+	for _, d := range meta.DamagedAtLoad() {
+		log.Warn("damaged manifest moved to quarantine; its object reads as not found until the file is repaired",
+			"file", d.File, "moved_to", d.MovedTo, "reason", d.Reason)
+	}
+	names, err := meta.QuarantinedManifests()
+	if err != nil {
+		log.Warn("could not list quarantined manifests", "err", err)
+		return
+	}
+	if len(names) > 0 {
+		log.Warn("chunk GC is paused while damaged manifests are in quarantine; repair each and move it back to the objects folder, or delete it",
+			"quarantine_dir", meta.QuarantineDir(), "files", names)
+	}
 }

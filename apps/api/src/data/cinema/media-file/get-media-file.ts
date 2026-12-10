@@ -15,7 +15,16 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, eq, ilike, isNotNull, isNull, or, type SQL } from 'drizzle-orm'
+import {
+  and,
+  eq,
+  ilike,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  type SQL,
+} from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type {
@@ -103,13 +112,17 @@ export async function getMediaFileByHlsVideoObjectId(
   return row ?? null
 }
 
-/** A page of library media files ordered by added_at then ID, optionally filtered by match status, series, and search text. */
+/**
+ * A page of library media files ordered by added_at then ID, optionally filtered by match
+ * status, series, search text, and whether the matcher's next try is due by dueAt.
+ */
 export async function getMediaFilePage(
   db: DbOrTx,
   page: {
     filter: MediaFileFilterMode
     query?: string
     seriesId?: string
+    dueAt?: Date
     after?: PageCursor
     limit: number
   },
@@ -119,6 +132,12 @@ export async function getMediaFilePage(
     .where(
       and(
         filterCondition(page.filter),
+        page.dueAt
+          ? or(
+              isNull(cinemaMediaFiles.nextMatchAt),
+              lte(cinemaMediaFiles.nextMatchAt, page.dueAt),
+            )
+          : undefined,
         page.seriesId
           ? eq(cinemaEpisodes.seriesId, uuid(page.seriesId))
           : undefined,

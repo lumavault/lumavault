@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1/cinemav1connect"
+	lumavaultv1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1"
 	"github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/v1/lumavaultv1connect"
 	"github.com/lumavault/lumavault/services/downloader/internal/api"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
@@ -32,6 +34,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/fakegateway"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
+	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
 
@@ -53,8 +56,9 @@ type fakeAPI struct {
 	// downloaded is the last byte count each job reported.
 	downloaded map[string]uint64
 	finished   map[string]string
-	// quality holds the stored quality each finish carried.
+	// quality holds the stored quality each finish carried, and finishes the whole request.
 	quality  map[string]*cinemav1.StoredQuality
+	finishes map[string]*cinemav1.FinishDownloadJobRequest
 	failures map[string][]string
 	// winners holds each race winner reported. onWinner runs as each is reported, under mu.
 	winners  map[string][]uint32
@@ -75,8 +79,24 @@ type fakeAPI struct {
 	racers    map[string][]*cinemav1.RacerStats
 	choices   map[string][]*cinemav1.TorrentFileChoice
 	failSteps map[string][]cinemav1.DownloadStep
+	// failKinds holds the kind each failure reported. A retryable failure requeues nothing and
+	// ends the job, as the API puts it back in its own queue.
+	failKinds map[string][]cinemav1.DownloadFailureKind
+	// refuseFinish is how many FinishDownloadJob calls to fail as unavailable.
+	refuseFinish int
+	// claims counts ClaimDownloadJob calls that handed out a task.
+	claims int
 	// onPrepare runs, outside mu, before PrepareDownloadUpload answers.
 	onPrepare func(jobID string)
+	// refusePrepare is how many PrepareDownloadUpload calls to refuse for space.
+	refusePrepare int
+	// manifests holds the manifest hash each PrepareDownloadUpload call carried, per job.
+	manifests map[string][]string
+	// waits holds the error each WaitForStorage call carried, per job. The call at giveUpAfter
+	// gives up when it is set; onWait runs, outside mu, before each call answers.
+	waits       map[string][]string
+	giveUpAfter int
+	onWait      func(jobID string)
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -87,6 +107,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		downloaded:    map[string]uint64{},
 		finished:      map[string]string{},
 		quality:       map[string]*cinemav1.StoredQuality{},
+		finishes:      map[string]*cinemav1.FinishDownloadJobRequest{},
 		failures:      map[string][]string{},
 		winners:       map[string][]uint32{},
 		done:          make(chan string, 16),
@@ -98,6 +119,9 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		racers:        map[string][]*cinemav1.RacerStats{},
 		choices:       map[string][]*cinemav1.TorrentFileChoice{},
 		failSteps:     map[string][]cinemav1.DownloadStep{},
+		failKinds:     map[string][]cinemav1.DownloadFailureKind{},
+		waits:         map[string][]string{},
+		manifests:     map[string][]string{},
 	}
 }
 
@@ -130,6 +154,7 @@ func (a *fakeAPI) ClaimDownloadJob(ctx context.Context, req *cinemav1.ClaimDownl
 			continue
 		}
 		a.queue = append(a.queue[:i], a.queue[i+1:]...)
+		a.claims++
 		return &cinemav1.ClaimDownloadJobResponse{Task: task}, nil
 	}
 	return &cinemav1.ClaimDownloadJobResponse{}, nil
@@ -189,10 +214,44 @@ func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.Prepa
 	if req.GetSizeBytes() == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "size_bytes is required")
 	}
+	if req.GetManifestHash() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "manifest_hash is required")
+	}
 	if a.onPrepare != nil {
 		a.onPrepare(req.GetJobId())
 	}
+	a.mu.Lock()
+	a.manifests[req.GetJobId()] = append(a.manifests[req.GetJobId()], req.GetManifestHash())
+	refuse := a.refusePrepare > 0
+	if refuse {
+		a.refusePrepare--
+	}
+	a.mu.Unlock()
+	if refuse {
+		return nil, connect.NewError(connect.CodeResourceExhausted, "cinema library is full")
+	}
 	return &cinemav1.PrepareDownloadUploadResponse{UploadTicket: uploadTicket}, nil
+}
+
+// WaitForStorage asks the worker to try again shortly, or gives up at giveUpAfter.
+func (a *fakeAPI) WaitForStorage(ctx context.Context, req *cinemav1.WaitForStorageRequest) (*cinemav1.WaitForStorageResponse, error) {
+	if err := a.authed(ctx); err != nil {
+		return nil, err
+	}
+	id := req.GetJobId()
+	a.mu.Lock()
+	a.waits[id] = append(a.waits[id], req.GetError())
+	giveUp := a.giveUpAfter > 0 && len(a.waits[id]) >= a.giveUpAfter
+	onWait := a.onWait
+	a.mu.Unlock()
+	if onWait != nil {
+		onWait(id)
+	}
+	if giveUp {
+		a.done <- id
+		return &cinemav1.WaitForStorageResponse{GaveUp: true}, nil
+	}
+	return &cinemav1.WaitForStorageResponse{RetryAt: timestamppb.New(time.Now().Add(20 * time.Millisecond))}, nil
 }
 
 func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDownloadJobRequest) (*cinemav1.FinishDownloadJobResponse, error) {
@@ -200,8 +259,14 @@ func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDow
 		return nil, err
 	}
 	a.mu.Lock()
+	if a.refuseFinish > 0 {
+		a.refuseFinish--
+		a.mu.Unlock()
+		return nil, connect.NewError(connect.CodeUnavailable, "database restarting")
+	}
 	a.finished[req.GetJobId()] = req.GetObjectId()
 	a.quality[req.GetJobId()] = req.GetQuality()
+	a.finishes[req.GetJobId()] = req
 	a.mu.Unlock()
 	a.done <- req.GetJobId()
 	return &cinemav1.FinishDownloadJobResponse{MediaFileId: "file-" + req.GetJobId()}, nil
@@ -216,7 +281,12 @@ func (a *fakeAPI) FailDownloadJob(ctx context.Context, req *cinemav1.FailDownloa
 	id := req.GetJobId()
 	a.failures[id] = append(a.failures[id], req.GetError())
 	a.failSteps[id] = append(a.failSteps[id], req.GetStep())
+	a.failKinds[id] = append(a.failKinds[id], req.GetKind())
 	delete(a.lastStep, id)
+	if req.GetKind() == cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RETRYABLE {
+		a.done <- id
+		return &cinemav1.FailDownloadJobResponse{}, nil
+	}
 	if next := a.nextTasks[id]; len(next) > 0 {
 		a.nextTasks[id] = next[1:]
 		return &cinemav1.FailDownloadJobResponse{Next: next[0]}, nil
@@ -246,7 +316,7 @@ type harness struct {
 // copyConverter stands in for ffmpeg by copying the source unchanged.
 type copyConverter struct{}
 
-func (copyConverter) Convert(_ context.Context, src, dst string) error {
+func (copyConverter) Convert(_ context.Context, src, dst, _ string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
@@ -263,6 +333,13 @@ var copyQuality = convert.Quality{Width: 1920, Height: 800, Codec: "h264", Durat
 
 func (copyConverter) Quality(context.Context, string) (convert.Quality, error) {
 	return copyQuality, nil
+}
+
+// copyAudio is the one audio track copyConverter reports every file holds.
+var copyAudio = convert.AudioTrack{StreamIndex: 1, Language: "en", Codec: "aac", Channels: 2, Default: true}
+
+func (copyConverter) HLS(context.Context, string, string) (convert.HLS, error) {
+	return convert.HLS{Tracks: []convert.AudioTrack{copyAudio}}, nil
 }
 
 // subtitleConverter copies the source and writes the given subtitle tracks into dir, then
@@ -288,20 +365,29 @@ func (c subtitleConverter) Subtitles(_ context.Context, _, dir string) ([]conver
 	return out, c.err
 }
 
-// fakeAttacher records each subtitle attached, failing every one when err is set.
+// fakeAttacher records each subtitle attached, failing every one when err is set. When gate is
+// set, each attach waits for it to close, or fails once its context ends.
 type fakeAttacher struct {
 	mu       sync.Mutex
 	attached map[string][]convert.Subtitle
 	err      error
 	calls    chan struct{}
+	gate     chan struct{}
 }
 
 func newFakeAttacher(err error) *fakeAttacher {
 	return &fakeAttacher{attached: map[string][]convert.Subtitle{}, err: err, calls: make(chan struct{}, 16)}
 }
 
-func (f *fakeAttacher) Attach(_ context.Context, mediaFileID string, sub convert.Subtitle) error {
+func (f *fakeAttacher) Attach(ctx context.Context, mediaFileID string, sub convert.Subtitle) error {
 	defer func() { f.calls <- struct{}{} }()
+	if f.gate != nil {
+		select {
+		case <-f.gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if _, err := os.Stat(sub.Path); err != nil {
 		return err
 	}
@@ -349,6 +435,12 @@ type options struct {
 	raceWindow   time.Duration
 	playNowStall time.Duration
 	relay        Relay
+	gateway      *fakegateway.Gateway
+	retryBackoff time.Duration
+	// finishRetryDelays defaults to none, so a refused finish fails the attempt at once.
+	finishRetryDelays []time.Duration
+	// log defaults to discarding every line.
+	log *slog.Logger
 }
 
 // fakeTunnel is up until set down.
@@ -380,24 +472,36 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	if opt.subtitles == nil {
 		opt.subtitles = newFakeAttacher(nil)
 	}
+	if opt.log == nil {
+		opt.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	server := connect.NewServer()
 	cinemav1connect.RegisterCinemaSourcesServiceHandler(server, fake)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server)
 	apiSrv := httptest.NewServer(http.StripPrefix(constants.RPCPrefix, mux))
 	t.Cleanup(apiSrv.Close)
-	gw := fakegateway.New(uploadTicket)
+	gw := opt.gateway
+	if gw == nil {
+		gw = fakegateway.New(uploadTicket)
+	}
 	t.Cleanup(gw.Server.Close)
 
 	client := api.New(apiSrv.Client(), apiSrv.URL, apiKey)
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(
 		connecthttp.NewTransport(gw.Server.Client(), gw.Server.URL)))
 	dir := opt.dir
+	if opt.finishRetryDelays == nil {
+		opt.finishRetryDelays = []time.Duration{}
+	}
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.subtitles, opt.tunnel, Config{
-		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
+		Jobs: jobs, Dir: dir, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
-		Relay: opt.relay,
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
+		FinishRetryDelays: opt.finishRetryDelays,
+		Relay:             opt.relay,
+	}, opt.log)
+	w.disk = fakeDisk(1 << 30)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &harness{api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}
@@ -407,6 +511,13 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	}()
 	t.Cleanup(h.shutdown)
 	return h
+}
+
+// manifestOf is the manifest hash of a commit, which its upload ticket must be bound to.
+func manifestOf(c *lumavaultv1.CommitObjectRequest) string {
+	return upload.Plan{
+		SizeBytes: int64(c.GetSizeBytes()), ChunkSizeBytes: int64(c.GetChunkSizeBytes()), ChunkHashes: c.GetChunkHashes(),
+	}.ManifestHash()
 }
 
 func (h *harness) shutdown() {
@@ -466,6 +577,9 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 	if !bytes.Equal(stored, data) || obj.GetFilename() != "movie.mp4" || obj.GetMimeType() != "video/mp4" {
 		t.Errorf("stored %d bytes as %s (%s), want the local file", len(stored), obj.GetFilename(), obj.GetMimeType())
 	}
+	if want := []string{manifestOf(obj)}; !slices.Equal(api.manifests["job-1"], want) {
+		t.Errorf("ticket requests carried manifests %v, want the committed one %v", api.manifests["job-1"], want)
+	}
 	if api.badAuth != 0 {
 		t.Errorf("%d calls arrived without the API key", api.badAuth)
 	}
@@ -494,6 +608,50 @@ func TestFinishedJobAttachesItsSubtitles(t *testing.T) {
 		if got[i] != tracks[i] {
 			t.Errorf("track %d = %+v, want %+v", i, got[i], tracks[i])
 		}
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestShutdownRightAfterFinishStillAttachesSubtitles(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	attacher := newFakeAttacher(nil)
+	attacher.gate = make(chan struct{})
+	tracks := []convert.Subtitle{{Language: "en"}, {Language: "fr"}}
+	h := start(t, api, localFetcher{path}, 1, options{
+		converter: subtitleConverter{tracks: tracks},
+		subtitles: attacher,
+	})
+	h.waitDone(t, 1)
+	h.stop()
+	// Let shutdown reach the job before the attaches go through.
+	time.Sleep(20 * time.Millisecond)
+	close(attacher.gate)
+	<-h.stopped
+
+	attacher.mu.Lock()
+	defer attacher.mu.Unlock()
+	if got := len(attacher.attached["file-job-1"]); got != len(tracks) {
+		t.Errorf("attached %d tracks after shutdown, want %d", got, len(tracks))
+	}
+}
+
+func TestShutdownReleasesRunningJobs(t *testing.T) {
+	api := newFakeAPI(task("job-1", "https://example.com/a"), task("job-2", "https://example.com/b"))
+	fetcher := &blockingFetcher{started: make(chan struct{}, 2)}
+	h := start(t, api, fetcher, 2)
+	<-fetcher.started
+	<-fetcher.started
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	released := slices.Sorted(slices.Values(api.released))
+	if !slices.Equal(released, []string{"job-1", "job-2"}) {
+		t.Errorf("released = %v, want both running jobs", released)
+	}
+	if len(api.failures) != 0 {
+		t.Errorf("shutdown failed jobs: %v", api.failures)
 	}
 	h.assertTempEmpty(t)
 }
@@ -819,4 +977,118 @@ type fetchFunc func(ctx context.Context, task *cinemav1.DownloadTask, dir string
 
 func (f fetchFunc) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
 	return f(ctx, task, dir, space, report)
+}
+
+func TestFailureReportsReleaseKind(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "bad"))
+	api.nextTasks["job-1"] = []*cinemav1.DownloadTask{task("job-1", "good")}
+	h := start(t, api, failFirst{localFetcher{path}}, 1)
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RELEASE}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+}
+
+// tooLarge fails every candidate as too large for the temp disk.
+type tooLarge struct{}
+
+func (tooLarge) Fetch(context.Context, *cinemav1.DownloadTask, string, fetch.Space, fetch.Reporter) (string, error) {
+	return "", fmt.Errorf("reserve: %w", tempdisk.ErrTooLarge)
+}
+
+func TestTooLargeCandidateIsSkipped(t *testing.T) {
+	api := newFakeAPI(task("job-1", "https://example.com/huge"))
+	h := start(t, api, tooLarge{}, 1)
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_SKIPPED}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+}
+
+func TestFinishErrorRequeuesAndPausesClaims(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "good"), task("job-2", "good"))
+	api.refuseFinish = 1
+	h := start(t, api, localFetcher{path}, 1, options{retryBackoff: time.Hour})
+	h.waitDone(t, 1)
+	// Give the claim loop several polls to pick up job-2 if it were not paused.
+	time.Sleep(100 * time.Millisecond)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RETRYABLE}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+	if api.claims != 1 {
+		t.Errorf("claims = %d, want 1 while paused", api.claims)
+	}
+}
+
+func TestFinishErrorPauseEnds(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "good"), task("job-2", "good"))
+	api.refuseFinish = 1
+	h := start(t, api, localFetcher{path}, 1, options{retryBackoff: 20 * time.Millisecond})
+	h.waitDone(t, 2)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	if _, ok := api.finished["job-2"]; !ok {
+		t.Error("job-2 was not claimed after the pause")
+	}
+}
+
+func TestFinishRetriesPassingFailure(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := newFakeAPI(task("job-1", "good"))
+	api.refuseFinish = 2
+	h := start(t, api, localFetcher{path}, 1, options{finishRetryDelays: []time.Duration{0, 0}})
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	if _, ok := api.finished["job-1"]; !ok {
+		t.Error("job-1 did not finish after the refusals passed")
+	}
+	if got := api.failKinds["job-1"]; len(got) != 0 {
+		t.Errorf("kinds = %v, want no failure", got)
+	}
+}
+
+// dropsTunnel takes the tunnel down, then fails the fetch the way a dead connection does.
+type dropsTunnel struct{ tunnel *fakeTunnel }
+
+func (f dropsTunnel) Fetch(context.Context, *cinemav1.DownloadTask, string, fetch.Space, fetch.Reporter) (string, error) {
+	f.tunnel.down.Store(true)
+	return "", errors.New("connection reset by peer")
+}
+
+func TestFailureWithVPNDownIsRetryable(t *testing.T) {
+	tunnel := &fakeTunnel{}
+	api := newFakeAPI(task("job-1", "https://example.com/movie"))
+	h := start(t, api, dropsTunnel{tunnel}, 1, options{tunnel: tunnel})
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RETRYABLE}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
@@ -30,6 +31,8 @@ type racer struct {
 	space  *tempdisk.Space
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	// waiting is true while the fetch waits for temp disk space.
+	waiting atomic.Bool
 	// src and err are set when the fetch returns, before done closes.
 	src string
 	err error
@@ -151,7 +154,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 	}
 	started := time.Now()
 	for _, c := range task.GetRace() {
-		r, err := w.startRacer(ctx, task, c, dir, started)
+		r, err := w.startRacer(ctx, task, c, dir, started, log)
 		if err != nil {
 			stopAll(err, nil)
 			return nil, err
@@ -198,15 +201,17 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 }
 
 // startRacer starts fetching one raced candidate into its own folder.
-func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c *cinemav1.RaceCandidate, dir string, started time.Time) (*racer, error) {
+func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c *cinemav1.RaceCandidate, dir string, started time.Time, log *slog.Logger) (*racer, error) {
+	srcDir := filepath.Join(dir, constants.RaceDirPrefix+strconv.FormatUint(uint64(c.GetCandidateIndex()), 10))
 	r := &racer{
 		index: c.GetCandidateIndex(),
 		task: &cinemav1.DownloadTask{
 			JobId: task.GetJobId(), LeaseToken: task.GetLeaseToken(), LeaseExpiresAt: task.GetLeaseExpiresAt(),
 			Target: task.GetTarget(), Location: c.GetLocation(), SizeBytes: c.SizeBytes, Mode: task.GetMode(),
+			OriginalLanguage: task.GetOriginalLanguage(),
 		},
-		dir:     filepath.Join(dir, constants.RaceDirPrefix+strconv.FormatUint(uint64(c.GetCandidateIndex()), 10)),
-		space:   w.disk.Space(),
+		dir:     srcDir,
+		space:   w.disk.Space(srcDir, log),
 		done:    make(chan struct{}),
 		started: started,
 	}
@@ -218,7 +223,11 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 	r.cancel = cancel
 	go func() {
 		defer close(r.done)
-		src, err := w.fetch(fetchCtx, r.task, r.dir, r.space, r)
+		src, err := w.fetch(fetchCtx, r.task, r.dir, waitSpace{Space: r.space, onWait: r.waiting.Store}, countWritten{Reporter: r, space: r.space}, log.With("candidate", r.index))
+		if err != nil {
+			// A failed racer gives its space back now, so a sibling waiting for disk can start.
+			r.space.Close()
+		}
 		r.mu.Lock()
 		r.src, r.err, r.ended = src, err, time.Now()
 		r.mu.Unlock()
@@ -228,7 +237,9 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 
 // pickWinner waits out the race and returns the racer to keep: the first to finish its whole
 // file, or the first whose head and tail are ready to serve on the relay, else the one with
-// the most bytes when the race window ends (ties going to the better-ranked candidate). It
+// the most bytes when the race window ends (ties going to the better-ranked candidate). Time
+// spent waiting for temp disk space does not count: while no racer has bytes and one is still
+// waiting, the race goes on, and the racers get a fresh window once none is waiting. It
 // returns no racer when none fetched a byte or ctx ended.
 func (w *Worker) pickWinner(ctx context.Context, jobID string, racers []*racer) (*racer, error) {
 	timer := time.NewTimer(w.cfg.RaceWindow)
@@ -248,6 +259,7 @@ func (w *Worker) pickWinner(ctx context.Context, jobID string, racers []*racer) 
 	}
 	var errs []error
 	finished := 0
+	diskWait := false
 wait:
 	for finished < len(racers) {
 		select {
@@ -262,7 +274,18 @@ wait:
 				return best, nil
 			}
 		case <-timer.C:
-			break wait
+			switch {
+			case anyRacer(racers, func(r *racer) bool { return r.bytes() > 0 }):
+				break wait
+			case anyRacer(racers, func(r *racer) bool { return r.waiting.Load() }):
+				diskWait = true
+				timer.Reset(w.cfg.CheckInterval)
+			case diskWait:
+				diskWait = false
+				timer.Reset(w.cfg.RaceWindow)
+			default:
+				break wait
+			}
 		case <-ctx.Done():
 			return nil, context.Cause(ctx)
 		}
@@ -284,6 +307,16 @@ wait:
 		return nil, errors.Join(append([]error{errNoBytes}, errs...)...)
 	}
 	return best, nil
+}
+
+// anyRacer reports whether a racer still fetching matches ok.
+func anyRacer(racers []*racer, ok func(*racer) bool) bool {
+	for _, r := range racers {
+		if !r.finished() && ok(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // bestReadyRacer returns the ready raced candidate with the most downloaded bytes (ties going

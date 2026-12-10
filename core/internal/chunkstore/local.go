@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/lumavault/lumavault/core/internal/constants"
+	"github.com/lumavault/lumavault/core/internal/fsutil"
 )
 
 const (
@@ -26,12 +26,16 @@ type LocalChunkStore struct {
 	mu        sync.RWMutex
 	chunksDir string
 	tmpDir    string
+	// syncDir makes a folder's entries durable; tests swap it to record or fail syncs.
+	syncDir func(dir string) error
 }
 
 var _ ChunkStore = (*LocalChunkStore)(nil)
 
 // NewLocalChunkStore initializes a LocalChunkStore rooted at rootDir, creating the
-// sharded chunks directory and temporary upload staging directory if they do not exist.
+// sharded chunks directory and a fresh temporary upload staging directory. Staging files
+// left by an upload cut off mid-write are removed; none can be in flight yet, because the
+// store is opened before the Gateway accepts requests.
 func NewLocalChunkStore(rootDir string) (*LocalChunkStore, error) {
 	if rootDir == "" {
 		return nil, errors.New("chunkstore: rootDir must not be empty")
@@ -39,8 +43,11 @@ func NewLocalChunkStore(rootDir string) (*LocalChunkStore, error) {
 	chunksDir := filepath.Join(rootDir, chunksSubdir)
 	tmpDir := filepath.Join(rootDir, tmpSubdir)
 
-	if err := os.MkdirAll(chunksDir, 0o755); err != nil {
+	if err := fsutil.MkdirAll(chunksDir, 0o755, fsutil.SyncDir); err != nil {
 		return nil, fmt.Errorf("chunkstore: create chunks dir: %w", err)
+	}
+	if err := os.RemoveAll(tmpDir); err != nil {
+		return nil, fmt.Errorf("chunkstore: clean tmp dir: %w", err)
 	}
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return nil, fmt.Errorf("chunkstore: create tmp dir: %w", err)
@@ -49,6 +56,7 @@ func NewLocalChunkStore(rootDir string) (*LocalChunkStore, error) {
 	return &LocalChunkStore{
 		chunksDir: chunksDir,
 		tmpDir:    tmpDir,
+		syncDir:   fsutil.SyncDir,
 	}, nil
 }
 
@@ -130,8 +138,9 @@ func (s *LocalChunkStore) PutChunk(ctx context.Context, hash string, r io.Reader
 	}
 
 	destPath := s.chunkPath(hash)
-	// Create the <ab>/<cd> shard directories if missing (mkdir -p with rwxr-xr-x).
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+	shardDir := filepath.Dir(destPath)
+	// Create the <ab>/<cd> shard directories if missing, syncing each new one into its parent.
+	if err := fsutil.MkdirAll(shardDir, 0o755, s.syncDir); err != nil {
 		return 0, fmt.Errorf("chunkstore: create shard dir: %w", err)
 	}
 
@@ -149,6 +158,10 @@ func (s *LocalChunkStore) PutChunk(ctx context.Context, hash string, r io.Reader
 	s.mu.RUnlock()
 	if err != nil {
 		return 0, fmt.Errorf("chunkstore: publish chunk file: %w", err)
+	}
+	// Sync the shard folder so the new name survives a power cut once PutChunk returns.
+	if err := s.syncDir(shardDir); err != nil {
+		return 0, fmt.Errorf("chunkstore: sync shard dir: %w", err)
 	}
 
 	return written, nil
@@ -311,123 +324,16 @@ func (s *LocalChunkStore) DeleteChunk(ctx context.Context, hash string) error {
 		return err
 	}
 
+	path := s.chunkPath(hash)
 	s.mu.Lock()
-	err := os.Remove(s.chunkPath(hash))
+	err := os.Remove(path)
 	s.mu.Unlock()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("chunkstore: delete chunk %s: %w", hash, err)
 	}
+	// Sync even when already absent: an earlier delete may have failed its sync.
+	if err := s.syncDir(filepath.Dir(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("chunkstore: sync shard dir: %w", err)
+	}
 	return nil
-}
-
-// GarbageCollect walks stored chunks and temporary files, removing any unreferenced chunk
-// or stale temporary upload file whose mtime is older than gracePeriod.
-func (s *LocalChunkStore) GarbageCollect(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	if isReferenced == nil {
-		return 0, errors.New("chunkstore: isReferenced predicate must not be nil")
-	}
-	if gracePeriod < 0 {
-		return 0, errors.New("chunkstore: gracePeriod must not be negative")
-	}
-
-	cutoff := time.Now().Add(-gracePeriod)
-	deleted := 0
-
-	err := filepath.WalkDir(s.chunksDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if errors.Is(walkErr, os.ErrNotExist) {
-				return nil
-			}
-			return walkErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-
-		hash := d.Name()
-		if err := checkHash(hash); err != nil {
-			return nil
-		}
-
-		info, err := d.Info()
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-
-		if !info.ModTime().Before(cutoff) {
-			return nil
-		}
-
-		referenced, err := isReferenced(hash)
-		if err != nil {
-			return fmt.Errorf("chunkstore: check reference for %s: %w", hash, err)
-		}
-		if referenced {
-			return nil
-		}
-
-		// Re-check mtime under write lock so a concurrent HasChunks or PutChunk lease
-		// renewal cannot race with os.Remove.
-		s.mu.Lock()
-		freshInfo, statErr := os.Stat(path)
-		if statErr != nil {
-			s.mu.Unlock()
-			if errors.Is(statErr, os.ErrNotExist) {
-				return nil
-			}
-			return fmt.Errorf("chunkstore: stat unreferenced chunk %s: %w", hash, statErr)
-		}
-		if !freshInfo.ModTime().Before(cutoff) {
-			s.mu.Unlock()
-			return nil
-		}
-		rmErr := os.Remove(path)
-		s.mu.Unlock()
-
-		if rmErr != nil {
-			if errors.Is(rmErr, os.ErrNotExist) {
-				return nil
-			}
-			return fmt.Errorf("chunkstore: remove unreferenced chunk %s: %w", hash, rmErr)
-		}
-		deleted++
-		return nil
-	})
-	if err != nil {
-		return deleted, err
-	}
-
-	entries, err := os.ReadDir(s.tmpDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return deleted, fmt.Errorf("chunkstore: read tmp dir: %w", err)
-	}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return deleted, err
-		}
-		if entry.IsDir() {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		if info.ModTime().Before(cutoff) {
-			tmpPath := filepath.Join(s.tmpDir, entry.Name())
-			if err := os.Remove(tmpPath); err == nil {
-				deleted++
-			}
-		}
-	}
-
-	return deleted, nil
 }

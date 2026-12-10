@@ -7,7 +7,13 @@ export type ApiKey = typeof iamApiKeys.$inferSelect
 /** What it takes to store a new API key. */
 export type NewApiKey = Pick<
   typeof iamApiKeys.$inferInsert,
-  'keyHash' | 'shortId' | 'name' | 'description' | 'ownerId' | 'expiresAt'
+  | 'keyHash'
+  | 'shortId'
+  | 'name'
+  | 'description'
+  | 'ownerId'
+  | 'kind'
+  | 'expiresAt'
 >
 
 /** The owner fields needed to decide whether a key may still sign in. */

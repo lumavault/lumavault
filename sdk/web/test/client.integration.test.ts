@@ -31,13 +31,15 @@ describe('LumaVaultClient against a real gateway', () => {
   it('uploads, downloads identical bytes, and reports progress', async () => {
     const bytes = patternBytes(0, 9 * MIB)
     const events: UploadProgress[] = []
-    const obj = await client.upload(
+    const onProgress = (p: UploadProgress) => events.push(p)
+    const prepared = await client.prepareUpload(
       new File([bytes], 'movie.bin', { type: 'video/mp4' }),
-      {
-        namespace: Namespace.CINEMA,
-        onProgress: (p) => events.push(p),
-      },
+      { onProgress },
     )
+    const obj = await client.upload(prepared, {
+      namespace: Namespace.CINEMA,
+      onProgress,
+    })
 
     expect(obj.filename).toBe('movie.bin')
     expect(obj.mimeType).toBe('video/mp4')
@@ -56,7 +58,8 @@ describe('LumaVaultClient against a real gateway', () => {
 
   it('reads byte ranges, across chunks and cut short at the end', async () => {
     const bytes = patternBytes(13, 9 * MIB)
-    const obj = await client.upload(new File([bytes], 'range.bin'), {
+    const prepared = await client.prepareUpload(new File([bytes], 'range.bin'))
+    const obj = await client.upload(prepared, {
       namespace: Namespace.CINEMA,
     })
     expect(await client.readRange(obj.id, 0, 64 * 1024)).toEqual(
@@ -85,7 +88,8 @@ describe('LumaVaultClient against a real gateway', () => {
     const putCount = () =>
       fetchSpy.mock.calls.filter(([, init]) => init?.method === 'PUT').length
 
-    const first = await client.upload(bytes, {
+    const prepared = await client.prepareUpload(bytes)
+    const first = await client.upload(prepared, {
       namespace: Namespace.PHOTOS,
       filename: 'a.jpg',
     })
@@ -93,7 +97,7 @@ describe('LumaVaultClient against a real gateway', () => {
     fetchSpy.mockClear()
 
     const events: UploadProgress[] = []
-    const second = await client.upload(bytes, {
+    const second = await client.upload(prepared, {
       namespace: Namespace.PHOTOS,
       filename: 'a.jpg',
       onProgress: (p) => events.push(p),
@@ -106,17 +110,30 @@ describe('LumaVaultClient against a real gateway', () => {
     expect(events.find((e) => e.phase === 'uploading')?.percentage).toBe(100)
   })
 
+  it('prepares an upload with no network calls', async () => {
+    const offline = new LumaVaultClient({ baseUrl: 'http://127.0.0.1:1' })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const prepared = await offline.prepareUpload(patternBytes(3, 5 * MIB))
+    const calls = fetchSpy.mock.calls.length
+    fetchSpy.mockRestore()
+
+    expect(calls).toBe(0)
+    expect(prepared.chunkHashes).toHaveLength(2)
+    expect(prepared.manifestHash).toMatch(/^[0-9a-f]{64}$/)
+  })
+
   it('requires a filename for a plain Blob', async () => {
+    const prepared = await client.prepareUpload(new Blob([patternBytes(0, 10)]))
     const err = await client
-      .upload(new Blob([patternBytes(0, 10)]), { namespace: Namespace.GAMES })
+      .upload(prepared, { namespace: Namespace.GAMES })
       .catch((e: unknown) => e)
     expect((err as ConnectError).code).toBe(Code.InvalidArgument)
   })
 
   it('gets, updates, lists, and deletes', async () => {
     const created = await Promise.all(
-      [1, 2, 3].map((n) =>
-        client.upload(patternBytes(n, 100 + n), {
+      [1, 2, 3].map(async (n) =>
+        client.upload(await client.prepareUpload(patternBytes(n, 100 + n)), {
           namespace: Namespace.GAMES,
           filename: `save${n}.sav`,
         }),
@@ -148,10 +165,10 @@ describe('LumaVaultClient against a real gateway', () => {
 
   it('adds Content-Disposition attachment only when streamUrl has download enabled', async () => {
     const bytes = patternBytes(21, 1024)
-    const obj = await client.upload(
+    const prepared = await client.prepareUpload(
       new File([bytes], 'clip.mp4', { type: 'video/mp4' }),
-      { namespace: Namespace.CINEMA },
     )
+    const obj = await client.upload(prepared, { namespace: Namespace.CINEMA })
 
     const inline = await fetch(client.streamUrl(obj.id))
     expect(inline.status).toBe(200)
@@ -172,17 +189,18 @@ describe('LumaVaultClient against a real gateway', () => {
         baseUrl: signedGateway.baseUrl,
       })
       const bytes = patternBytes(34, 1024)
-      const obj = await signedClient.upload(
+      const prepared = await signedClient.prepareUpload(
         new File([bytes], 'movie.mp4', { type: 'video/mp4' }),
-        {
-          namespace: Namespace.CINEMA,
-          ticket: mintTicket({
-            k: 'up',
-            ns: Namespace.CINEMA,
-            max: bytes.length,
-          }),
-        },
       )
+      const obj = await signedClient.upload(prepared, {
+        namespace: Namespace.CINEMA,
+        ticket: mintTicket({
+          k: 'up',
+          ns: Namespace.CINEMA,
+          max: bytes.length,
+          man: prepared.manifestHash,
+        }),
+      })
 
       const unauth = await fetch(
         signedClient.streamUrl(obj.id, { download: true }),
@@ -212,7 +230,7 @@ describe('LumaVaultClient against a real gateway', () => {
     expect(disk.measuredAt.getTime()).toBeGreaterThan(0)
   })
 
-  it('runs garbage collection with and without the grace period', async () => {
+  it('runs garbage collection and rejects a grace below the minimum', async () => {
     // A fresh Gateway so chunks left by other tests do not change the count.
     const devGateway = await startGateway({
       ...TICKET_ENV,
@@ -224,16 +242,26 @@ describe('LumaVaultClient against a real gateway', () => {
         serviceKey: TICKET_ENV.LUMAVAULT_SERVICE_KEY,
       })
       const bytes = patternBytes(55, 1024)
-      const obj = await serviceClient.upload(
+      const prepared = await serviceClient.prepareUpload(
         new File([bytes], 'temp.mp4', { type: 'video/mp4' }),
-        { namespace: Namespace.CINEMA },
       )
+      const obj = await serviceClient.upload(prepared, {
+        namespace: Namespace.CINEMA,
+      })
       await serviceClient.delete(obj.id)
 
       expect(await serviceClient.runGarbageCollection()).toBe(0)
       expect(
-        await serviceClient.runGarbageCollection({ gracePeriodMs: 0 }),
-      ).toBe(1)
+        await serviceClient.runGarbageCollection({
+          gracePeriodMs: 60 * 60 * 1000,
+        }),
+      ).toBe(0)
+      expect(
+        await serviceClient.runGarbageCollection({ allowLargeSweep: true }),
+      ).toBe(0)
+      await expect(
+        serviceClient.runGarbageCollection({ gracePeriodMs: 0 }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument })
     } finally {
       devGateway.stop()
     }

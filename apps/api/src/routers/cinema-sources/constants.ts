@@ -1,9 +1,24 @@
+import { Code } from '@connectrpc/connect'
+
 // How long a claim or renewal holds a download job. The downloader renews every 15 seconds,
 // so a crashed downloader's job goes back to the queue a couple of minutes later.
 export const DOWNLOAD_LEASE_MS = 2 * 60 * 1000
 
+// A downloader whose finished file was refused for space tries the upload again this often.
+export const STORAGE_WAIT_RETRY_MS = 10 * 60 * 1000
+
+// A job waiting for space this long ends unavailable, and the downloader deletes its file.
+export const STORAGE_WAIT_LIMIT_MS = 24 * 60 * 60 * 1000
+
 // Candidates a job tries before it is marked unavailable.
 export const MAX_DOWNLOAD_ATTEMPTS = 3
+
+// Lease expirations on one candidate before the sweep fails it, so a candidate that keeps crashing
+// the downloader moves the job on. A couple below this ride out ordinary restarts.
+export const MAX_LEASE_EXPIRATIONS = 3
+
+// The attempt_failed error for a candidate failed for too many lease expirations.
+export const LEASE_EXPIRED_ERROR = `Downloader stopped responding ${MAX_LEASE_EXPIRATIONS} times`
 
 // Longest downloader error message kept on a job.
 export const MAX_DOWNLOAD_ERROR_LENGTH = 1000
@@ -25,3 +40,11 @@ export const REPLACED_COPY_RELEASE_DELAY_MS = (6 * 60 + 5) * 60 * 1000
 
 // A viewer's Requests page keeps finished requests this long after their job ends.
 export const MY_FINISHED_REQUESTS_MS = 30 * 24 * 60 * 60 * 1000
+
+// Finish errors the downloader retries, so the API keeps the uploads for the next try.
+export const FINISH_RETRY_CODES: ReadonlySet<Code> = new Set([
+  Code.Aborted,
+  Code.Unavailable,
+  Code.DeadlineExceeded,
+  Code.ResourceExhausted,
+])

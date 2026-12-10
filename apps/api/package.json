@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx src/db/migrate.ts && tsx watch src/index.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "start": "node --conditions=@lumavault/dist dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -29,6 +29,7 @@
     "hono": "^4.13.19",
     "nodemailer": "^10.6.0",
     "pg": "^8.23.1",
+    "pino": "^10.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-email": "^6.11.13",

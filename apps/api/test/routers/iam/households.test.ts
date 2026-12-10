@@ -17,6 +17,7 @@ import { DEFAULT_MEMBER_LIMIT } from '#/iam/constants.js'
 import { MEMBER_INVITE_PATH } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { auditDuring } from '#test/support/audit.js'
 import {
   createTestContext,
   recordingEmail,
@@ -307,5 +308,95 @@ describe('TransferOwnership', () => {
         }),
       ),
     ).toBe(Code.NotFound)
+  })
+})
+
+describe('audit trail', () => {
+  it('audits a member invite and its cancel, in the household', async () => {
+    const h = await makeHousehold()
+    const client = iamClient(app, h.owner.headers)
+    let inviteId = ''
+    const created = await auditDuring(
+      ctx.db,
+      'member.invite_create',
+      async () => {
+        inviteId = (
+          await client.inviteMember({
+            email: 'Audit@Example.com',
+            role: Role.ADMIN,
+          })
+        ).invite!.id
+      },
+    )
+    expect(created).toEqual([
+      expect.objectContaining({
+        actorUserId: h.owner.id,
+        actorEmail: h.owner.email,
+        householdId: h.id,
+        targetType: 'member_invite',
+        targetId: inviteId,
+        after: { email: 'audit@example.com', role: HOUSEHOLD_ADMIN_ROLE },
+      }),
+    ])
+
+    const cancelled = await auditDuring(
+      ctx.db,
+      'member.invite_cancel',
+      async () => {
+        await client.cancelMemberInvite({ inviteId })
+        // Already cancelled, so nothing changes and nothing is audited.
+        await client.cancelMemberInvite({ inviteId })
+      },
+    )
+    expect(cancelled).toEqual([
+      expect.objectContaining({
+        householdId: h.id,
+        targetId: inviteId,
+        before: { email: 'audit@example.com', role: HOUSEHOLD_ADMIN_ROLE },
+      }),
+    ])
+  })
+
+  it('audits a role change with the old and new role, and not a refused one', async () => {
+    const h = await makeHousehold()
+    const plain = await addMember(h, HOUSEHOLD_MEMBER_ROLE)
+    const client = iamClient(app, h.owner.headers)
+    const rows = await auditDuring(ctx.db, 'member.role_update', async () => {
+      expect(
+        await codeOf(
+          client.updateMemberRole({ userId: h.owner.id, role: Role.MEMBER }),
+        ),
+      ).toBe(Code.FailedPrecondition)
+      await client.updateMemberRole({ userId: plain.id, role: Role.ADMIN })
+    })
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: h.owner.id,
+        householdId: h.id,
+        targetType: 'user',
+        targetId: plain.id,
+        before: { role: HOUSEHOLD_MEMBER_ROLE },
+        after: { role: HOUSEHOLD_ADMIN_ROLE },
+      }),
+    ])
+  })
+
+  it('audits an ownership transfer', async () => {
+    const h = await makeHousehold()
+    const plain = await addMember(h, HOUSEHOLD_MEMBER_ROLE)
+    const rows = await auditDuring(ctx.db, 'member.ownership_transfer', () =>
+      iamClient(app, h.owner.headers).transferOwnership({
+        userId: plain.id,
+      }),
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: h.owner.id,
+        householdId: h.id,
+        targetId: plain.id,
+        before: { ownerUserId: h.owner.id },
+        after: { ownerUserId: plain.id },
+      }),
+    ])
   })
 })

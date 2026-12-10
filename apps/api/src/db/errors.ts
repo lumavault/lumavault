@@ -5,6 +5,25 @@ const FOREIGN_KEY_VIOLATION = '23503'
 const UNIQUE_VIOLATION = '23505'
 const DUPLICATE_TABLE = '42P07'
 const DUPLICATE_OBJECT = '42710'
+// Raised when statement_timeout fires or a query is cancelled.
+const QUERY_CANCELED = '57014'
+
+// Codes that mean Postgres is starting, stopping, or unreachable, so a later attempt may work.
+const POSTGRES_NOT_READY_CODES = new Set([
+  '57P01', // admin_shutdown
+  '57P02', // crash_shutdown
+  '57P03', // cannot_connect_now
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+])
+
+// node-postgres throws this without a code when the server closes the socket mid-handshake.
+const CONNECTION_TERMINATED_MESSAGE = 'Connection terminated'
 
 export function pgErrorCode(err: unknown): string | undefined {
   return (
@@ -18,6 +37,23 @@ export function pgErrorConstraint(err: unknown): string | undefined {
     (err as { cause?: { constraint?: string } }).cause?.constraint ??
     (err as { constraint?: string }).constraint
   )
+}
+
+/** True when err means Postgres is not up yet or is restarting, not that the request is wrong. */
+export function isPostgresNotReady(err: unknown): boolean {
+  const code = pgErrorCode(err)
+  if (code !== undefined) {
+    return POSTGRES_NOT_READY_CODES.has(code)
+  }
+  return [err, (err as { cause?: unknown }).cause].some(
+    (e) =>
+      e instanceof Error && e.message.startsWith(CONNECTION_TERMINATED_MESSAGE),
+  )
+}
+
+/** True when Postgres cancelled the query, usually because it ran past statement_timeout. */
+export function isQueryCanceled(err: unknown): boolean {
+  return pgErrorCode(err) === QUERY_CANCELED
 }
 
 export function isUniqueViolation(err: unknown): boolean {

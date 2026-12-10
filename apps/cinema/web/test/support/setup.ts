@@ -1,7 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
+
+// The player's first render can take over a second on CI runners, past the 1s default.
+configure({ asyncUtilTimeout: 5_000 })
 
 afterEach(() => {
   cleanup()

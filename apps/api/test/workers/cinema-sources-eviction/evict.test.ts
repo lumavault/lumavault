@@ -27,11 +27,13 @@ import {
   workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { SYSTEM_ACTOR } from '#/services/audit/index.js'
 import { setCinemaLibraryCap } from '#/services/quotas/index.js'
 import {
   CINEMA_SOURCES_EVICTION_WORKER_ID,
   evictColdFiles,
 } from '#/workers/cinema-sources-eviction/index.js'
+import { auditDuring } from '#test/support/audit.js'
 import { createTestContext } from '#test/support/context.js'
 import {
   createTestDatabase,
@@ -223,7 +225,7 @@ describe('evictColdFiles', () => {
     }
 
     // 11 files of 950 bytes: 10450 of 10000 is over 90%. Under 80% means 3 must go.
-    await setCinemaLibraryCap(ctx, 10_000n)
+    await setCinemaLibraryCap(ctx, 10_000n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
 
     expect(summary).toEqual({
@@ -300,7 +302,7 @@ describe('evictColdFiles', () => {
     await addRequest(theirs.fileId, otherViewerId)
 
     // 4 files of 950 bytes: 3800 of 4000 is over 90%. Under 80% means 1 must go.
-    await setCinemaLibraryCap(ctx, 4_000n)
+    await setCinemaLibraryCap(ctx, 4_000n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
     expect(summary.evicted).toBe(1)
 
@@ -314,11 +316,49 @@ describe('evictColdFiles', () => {
     for (let i = 0; i < 9; i++) {
       await addMovie(`Movie ${i}`, 60)
     }
-    await setCinemaLibraryCap(ctx, 9_500n)
+    await setCinemaLibraryCap(ctx, 9_500n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
     expect(summary.usedBytesBefore).toBe(8_550n)
     expect(summary.evicted).toBe(0)
     expect(deletedObjects).toEqual([])
+  })
+
+  it('audits each eviction with who started the pass, or the server', async () => {
+    const first = await addMovie('First Cold', 90)
+    const second = await addMovie('Second Cold', 60)
+    // 1900 of 2000 is over 90%; evicting one file brings it under 80%.
+    await setCinemaLibraryCap(ctx, 2_000n, SYSTEM_ACTOR)
+    const actor = {
+      actorUserId: viewerId,
+      actorEmail: 'admin@example.com',
+      ip: '10.0.0.2',
+      userAgent: 'test',
+    }
+    const manual = await auditDuring(ctx.db, 'cinema.media_file_evict', () =>
+      evictColdFiles(ctx, { now: () => NOW, actor }),
+    )
+    const [eviction] = await ctx.db.select().from(cinemaEvictions)
+    expect(manual).toEqual([
+      expect.objectContaining({
+        ...actor,
+        targetType: 'media_file',
+        targetId: first.fileId,
+        before: { displayTitle: 'First Cold', sizeBytes: '950' },
+        after: { evictionId: eviction!.id },
+      }),
+    ])
+
+    await setCinemaLibraryCap(ctx, 1_000n, SYSTEM_ACTOR)
+    const scheduled = await auditDuring(ctx.db, 'cinema.media_file_evict', () =>
+      evictColdFiles(ctx, { now: () => NOW }),
+    )
+    expect(scheduled).toEqual([
+      expect.objectContaining({
+        actorUserId: null,
+        actorEmail: null,
+        targetId: second.fileId,
+      }),
+    ])
   })
 
   it('does nothing with no cap set, and says so on the Workers page', async () => {
@@ -333,9 +373,13 @@ describe('evictColdFiles', () => {
       (w) => w.id === CINEMA_SOURCES_EVICTION_WORKER_ID,
     )
     expect(worker?.schedule).toBe('Every 5 minutes')
-    expect(await worker!.run(ctx, { ignoreGracePeriod: false })).toBe(
-      'No cap set',
-    )
+    expect(
+      await worker!.run(ctx, {
+        ignoreGracePeriod: false,
+        actor: SYSTEM_ACTOR,
+        trigger: 'manual',
+      }),
+    ).toBe('No cap set')
     expect(deletedObjects).toEqual([])
     expect(await ctx.db.select().from(cinemaEvictions)).toEqual([])
   })
@@ -360,7 +404,7 @@ describe('evictColdFiles', () => {
     await addPilot(60)
 
     // Far over the cap, so only the hard blocks keep anything.
-    await setCinemaLibraryCap(ctx, 1_000n)
+    await setCinemaLibraryCap(ctx, 1_000n, SYSTEM_ACTOR)
     const errors: unknown[] = []
     const summary = await evictColdFiles(ctx, {
       now: () => NOW,
@@ -410,7 +454,7 @@ describe('evictColdFiles', () => {
       now: NOW,
     })
 
-    await setCinemaLibraryCap(ctx, 100n)
+    await setCinemaLibraryCap(ctx, 100n, SYSTEM_ACTOR)
     const summary = await evictColdFiles(ctx, { now: () => NOW })
     expect(summary.evicted).toBe(1)
 
