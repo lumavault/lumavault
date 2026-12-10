@@ -20,6 +20,12 @@ export const SCHEMAS_DIR_NAME = 'schemas'
 // Per-schema Drizzle migration folders live under apps/api/migrations/<schema>/.
 export const MIGRATIONS_DIR_NAME = 'migrations'
 
+// The migrate service keeps this many pre-migration dumps and deletes older ones. Each dump is
+// named prefix, UTC timestamp, suffix, so name order is time order.
+export const MIGRATION_DUMPS_KEPT = 5
+export const MIGRATION_DUMP_PREFIX = 'lumavault-'
+export const MIGRATION_DUMP_SUFFIX = '.dump'
+
 // Tracking table written by Drizzle inside each migrated Postgres schema.
 export const MIGRATIONS_TABLE = '__drizzle_migrations'
 

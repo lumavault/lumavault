@@ -1,11 +1,13 @@
-# LumaVault on a home NAS: Postgres, the Storage Gateway, the API, the web proxy, the
-# Cloudflare Tunnel, the Postgres backup and the Gatus monitor, all from published images, plus
+# LumaVault on a home NAS: Postgres, the database migrations, the Storage Gateway, the API, the
+# web proxy, the Cloudflare Tunnel, the Postgres backup and the Gatus monitor, all from published
+# images, plus
 # the Cinema downloader behind its VPN once turned on. Start it from the folder holding this
 # file and its .env (copy .env.example beside it):
 #   docker compose up -d
 # See docs/NAS.md for the full setup.
 #
-# Every long-running service restarts on its own after a crash or a reboot. Docker ignores
+# Every long-running service restarts on its own after a crash or a reboot. The migrate service
+# runs once per docker compose up and never restarts by itself. Docker ignores
 # depends_on after a reboot, so each service retries what it needs instead of relying on start
 # order: the API waits for Postgres at boot and exits to be restarted if it never comes, Caddy
 # and cloudflared retry their upstreams per request.
@@ -73,6 +75,29 @@ services:
     # The image's own healthcheck asks GET /readyz. The Gateway's shutdown timeout is 10 seconds.
     stop_grace_period: 30s
 
+  # Runs once per docker compose up, before the API starts. When a migration is pending, it first
+  # dumps Postgres into the dumps folder and keeps the newest 5 dumps there. If the dump or a
+  # migration fails, it exits with an error and the API does not start. See docs/NAS.md, Upgrade.
+  migrate:
+    image: ghcr.io/lumavault/api:${LUMAVAULT_IMAGE_TAG:?set LUMAVAULT_IMAGE_TAG in .env to the git SHA to run}
+    restart: 'no'
+    logging: *logging
+    command:
+      [
+        'node',
+        '--conditions=@lumavault/dist',
+        'dist/db/migrate.js',
+        '--dump-dir',
+        '/dumps',
+      ]
+    environment:
+      DATABASE_URL: postgres://lumavault:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (openssl rand -hex 32)}@postgres:5432/lumavault
+    volumes:
+      - ${LUMAVAULT_DUMPS_DIR:?set LUMAVAULT_DUMPS_DIR in .env to the folder for pre-migration dumps}:/dumps
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     image: ghcr.io/lumavault/api:${LUMAVAULT_IMAGE_TAG:?set LUMAVAULT_IMAGE_TAG in .env to the git SHA to run}
     restart: unless-stopped
@@ -113,6 +138,10 @@ services:
       # Only speeds up the first start; after a reboot the API's own Postgres retry takes over.
       postgres:
         condition: service_healthy
+      # Each docker compose up starts the API only once the migrations succeed. After a reboot
+      # Docker skips this, and the API starts on the schema the last up migrated.
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test:
         ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:4000/readyz']

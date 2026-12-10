@@ -306,6 +306,10 @@ const (
 	RetryBackoffMax = 10 * time.Minute
 )
 
+// ClaimFailureReminder is how often a claim failure that keeps happening is logged again, so an
+// outage leaves a recent trace without a line on every poll.
+const ClaimFailureReminder = 5 * time.Minute
+
 // FinishRetryDelays are the waits between FinishDownloadJob tries when it fails in a way that may
 // pass within seconds, so a lost reply or a TMDB or Postgres blip does not fail a finished download.
 var FinishRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
