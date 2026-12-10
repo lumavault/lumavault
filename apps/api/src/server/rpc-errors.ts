@@ -1,6 +1,7 @@
 import { Code, ConnectError, type Interceptor } from '@connectrpc/connect'
 import { RPC_INTERNAL_MESSAGE, RPC_TIMEOUT_MESSAGE } from '#/constants.js'
 import { isQueryCanceled } from '#/db/errors.js'
+import { log } from '#/lib/logger.js'
 
 // Codes whose message may carry SQL, stack text, or network details instead of words meant for a caller.
 const HIDDEN_CODES = new Set([Code.Internal, Code.Unknown])
@@ -17,7 +18,10 @@ export const hideUnexpectedErrors: Interceptor = (next) => async (req) => {
     if (!HIDDEN_CODES.has(connectErr.code)) {
       throw connectErr
     }
-    console.error(`rpc /${req.service.typeName}/${req.method.name} failed`, err)
+    log().error(
+      { err, rpc: `/${req.service.typeName}/${req.method.name}` },
+      'rpc failed',
+    )
     if (isQueryCanceled(err)) {
       throw new ConnectError(RPC_TIMEOUT_MESSAGE, Code.DeadlineExceeded)
     }

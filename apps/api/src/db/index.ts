@@ -1,4 +1,5 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { log, rootLogger } from '#/lib/logger.js'
 import { listSourceFiles } from '#/server/source-files.js'
 import { sql } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
@@ -61,9 +62,8 @@ export function createDatabase(
 
 function logIdleClientError(err: Error): void {
   const code = pgErrorCode(err)
-  console.error(
-    `postgres idle connection lost: ${err.message}${code ? ` (${code})` : ''}`,
-  )
+  // Sockets keep the context of the request that opened them, so log() would name a stale request.
+  rootLogger.error({ err, code }, 'postgres idle connection lost')
 }
 
 /** Resolves when Postgres answers a trivial query within timeoutMs, and rejects otherwise. */
@@ -114,8 +114,13 @@ export async function waitForDatabase(
         throw err
       }
       const waitMs = Math.min(delayMs, remainingMs)
-      console.warn(
-        `postgres not ready (${pgErrorCode(err) ?? (err as Error).message}), retrying in ${waitMs}ms`,
+      log().warn(
+        {
+          code: pgErrorCode(err),
+          reason: (err as Error).message,
+          retry_in_ms: waitMs,
+        },
+        'postgres not ready, retrying',
       )
       await new Promise((resolve) => setTimeout(resolve, waitMs))
       delayMs = Math.min(delayMs * 2, maxDelayMs)

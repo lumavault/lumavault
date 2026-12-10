@@ -6,6 +6,7 @@ import * as authTables from '#/db/schemas/auth.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
 import { createAddonClient } from '#/lib/addons/index.js'
+import { rootLogger } from '#/lib/logger.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
 import { createApp } from '#/server/app.js'
@@ -83,8 +84,9 @@ const server = serve(
     port: config.port,
   },
   (info) => {
-    console.info(
-      `api listening on ${info.address} port ${info.port} with ${modules.length} modules`,
+    rootLogger.info(
+      { address: info.address, port: info.port, modules: modules.length },
+      'api listening',
     )
   },
 )
@@ -95,16 +97,16 @@ async function shutdown(signal: string): Promise<void> {
     return
   }
   shuttingDown = true
-  console.info(`${signal} received, shutting down`)
+  rootLogger.info({ signal }, 'shutting down')
   const forceExit = setTimeout(() => {
-    console.error('shutdown timed out')
+    rootLogger.error('shutdown timed out')
     process.exit(1)
   }, SHUTDOWN_TIMEOUT_MS)
   forceExit.unref()
   try {
     await stopModules(modules)
   } catch (err) {
-    console.error(err)
+    rootLogger.error({ err }, 'stopping modules failed')
   }
   // close waits for open requests to finish before the pool goes away.
   await new Promise<void>((resolve) => server.close(() => resolve()))

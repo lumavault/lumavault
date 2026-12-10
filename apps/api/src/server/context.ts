@@ -10,9 +10,11 @@ import { API_KEY_HEADER, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { callerRole, hasUserRole, roleMayCall } from '#/auth/role-checks.js'
 import { getHouseholdByUserId } from '#/data/iam/household/get-household.js'
 import type { HouseholdMembership } from '#/data/iam/household/types.js'
-import type { ApiKeyKind } from '#/iam/constants.js'
+import { API_KEY_KIND_DOWNLOADER, type ApiKeyKind } from '#/iam/constants.js'
+import { addRequestLogFields } from '#/lib/logger.js'
 
 import type { ModuleContext } from './modules.js'
+import { adoptDownloaderRequestId } from './request-log.js'
 import { requestKey } from './request.js'
 
 export interface Viewer {
@@ -64,10 +66,15 @@ async function resolve(
   if (!viewer) {
     return { viewer: null, household: null }
   }
-  return {
-    viewer,
-    household: await getHouseholdByUserId(ctx.db, viewer.userId),
+  if (viewer.apiKeyKind === API_KEY_KIND_DOWNLOADER) {
+    adoptDownloaderRequestId(request.headers)
   }
+  const household = await getHouseholdByUserId(ctx.db, viewer.userId)
+  addRequestLogFields({
+    user_id: viewer.userId,
+    household_id: household?.householdId ?? null,
+  })
+  return { viewer, household }
 }
 
 // A request that sends an API key is judged by the key alone, so a bad key never falls back to

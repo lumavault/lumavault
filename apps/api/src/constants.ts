@@ -34,7 +34,14 @@ export const CORS_ALLOW_HEADERS = [
 export const CORS_EXPOSE_HEADERS = [
   'Connect-Content-Encoding',
   'Set-Auth-Token',
+  'X-Request-Id',
 ]
+
+// Ties log lines for one request together across the API, Gateway, and downloader. An incoming
+// id longer than the cap, or with characters other than letters, digits, dash, or underscore,
+// is replaced.
+export const REQUEST_ID_HEADER = 'X-Request-Id'
+export const REQUEST_ID_MAX_LENGTH = 64
 
 // Client address used for rate limits when the server cannot tell who is calling.
 export const UNKNOWN_CLIENT_IP = 'unknown'

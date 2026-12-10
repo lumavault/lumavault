@@ -54,12 +54,13 @@ final class TestGateway {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    // The server logs a line like: level=INFO msg=listening addr=127.0.0.1:54321 data_dir=...
+    // The server logs a JSON line like: {"level":"INFO","msg":"listening","addr":"127.0.0.1:54321",...}
     private static func waitForAddress(in log: URL) async throws -> URL {
         for _ in 0..<600 {
             let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-            if let range = text.range(of: #"msg=listening addr=(\S+)"#, options: .regularExpression) {
-                let addr = text[range].replacingOccurrences(of: "msg=listening addr=", with: "")
+            let prefix = #""msg":"listening","addr":""#
+            if let range = text.range(of: prefix + #"[^"]+"#, options: .regularExpression) {
+                let addr = text[range].replacingOccurrences(of: prefix, with: "")
                 return URL(string: "http://\(addr)")!
             }
             try await Task.sleep(for: .milliseconds(50))

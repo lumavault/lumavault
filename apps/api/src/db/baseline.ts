@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { rootLogger } from '#/lib/logger.js'
 import { sql } from 'drizzle-orm'
 import { readMigrationFiles, type MigrationMeta } from 'drizzle-orm/migrator'
 import { drizzle } from 'drizzle-orm/node-postgres'
@@ -240,14 +241,19 @@ export async function baselineExistingDatabase(
 async function runCli(): Promise<void> {
   const url = process.env.DATABASE_URL
   if (!url) {
-    console.error('DATABASE_URL is required')
+    rootLogger.error('DATABASE_URL is required')
     process.exit(1)
   }
   const database = createDatabase(url)
   try {
     const result = await baselineExistingDatabase(database.pool)
-    console.info(
-      `baseline complete: stamped=[${result.baselined.join(', ')}] already=[${result.alreadyBaselined.join(', ')}] empty=[${result.skippedEmpty.join(', ')}]`,
+    rootLogger.info(
+      {
+        stamped: result.baselined,
+        already: result.alreadyBaselined,
+        empty: result.skippedEmpty,
+      },
+      'baseline complete',
     )
   } finally {
     await database.close()

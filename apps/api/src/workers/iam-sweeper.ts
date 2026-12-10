@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import { expireReservations } from '#/services/quotas/index.js'
 
@@ -17,7 +18,7 @@ export function createSweeper(
   ctx: Pick<ModuleContext, 'db'>,
   intervalMs: number = SWEEP_INTERVAL_MS,
   onError: (err: unknown) => void = (err) =>
-    console.error('reservation sweep failed', err),
+    log().error({ err }, 'reservation sweep failed'),
   // What each timer tick runs instead of runOnce, so the registry can save scheduled runs.
   scheduledRun?: () => Promise<unknown>,
 ): Sweeper {

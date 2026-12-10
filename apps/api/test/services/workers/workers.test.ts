@@ -18,6 +18,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs, type LogCapture } from '#test/support/logs.js'
 import {
   afterAll,
   afterEach,
@@ -26,14 +27,12 @@ import {
   describe,
   expect,
   it,
-  vi,
-  type MockInstance,
 } from 'vitest'
 
 let database: TestDatabase
 let ctx: ReturnType<typeof createTestContext>
 let adminId: string
-let consoleError: MockInstance<typeof console.error>
+let logs: LogCapture
 
 beforeAll(async () => {
   database = await createTestDatabase()
@@ -50,12 +49,12 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
-  consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  logs = captureLogs()
   await database.db.delete(iamWorkerRuns)
 })
 
 afterEach(() => {
-  consoleError.mockRestore()
+  logs.restore()
 })
 
 async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
@@ -215,9 +214,11 @@ describe('createWorkerRegistry', () => {
     })
     // Scheduled runs stay out of the audit trail.
     expect(scheduled).toEqual([])
-    expect(consoleError).toHaveBeenCalledWith(
-      'scheduled worker flaky failed',
-      expect.anything(),
+    expect(logs.lines('error')).toContainEqual(
+      expect.objectContaining({
+        msg: 'scheduled worker failed',
+        worker_id: 'flaky',
+      }),
     )
 
     // A new registry over the same database stands in for an API restart.

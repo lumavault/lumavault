@@ -70,7 +70,7 @@ var _ lumavaultv1connect.StorageServiceHandler = (*gateway)(nil)
 
 // NewHandler returns the full Gateway HTTP handler: Connect, gRPC, and gRPC-Web routes for
 // StorageService, the chunk and stream data plane routes, GET /healthz, GET /readyz when
-// WithReadinessProbe is set, and CORS.
+// WithReadinessProbe is set, CORS, and a request id on every log line.
 func NewHandler(meta metadata.MetadataStore, chunks chunkstore.ChunkStore, opts ...Option) http.Handler {
 	gw := &gateway{meta: meta, chunks: chunks}
 	for _, opt := range opts {
@@ -92,7 +92,7 @@ func NewHandler(meta metadata.MetadataStore, chunks chunkstore.ChunkStore, opts 
 		mux.HandleFunc(routeReadyz, gw.readyz)
 	}
 
-	return withCORS(mux)
+	return withRequestLog(withCORS(mux))
 }
 
 func healthz(w http.ResponseWriter, _ *http.Request) {

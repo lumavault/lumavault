@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { Code, ConnectError, LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { signReadTicket, signUploadTicket } from '#/auth/tickets.js'
 import { STORAGE_GC_MIN_GRACE_MS } from '#/constants.js'
+import { runInRequestScope } from '#/lib/logger.js'
 import {
   createStorageGateway,
   type StorageGateway,
@@ -45,7 +46,7 @@ async function putChunk(bytes: Uint8Array): Promise<string> {
 }
 
 beforeAll(async () => {
-  gw = await startTestGateway()
+  gw = await startTestGateway({ LUMAVAULT_LOG_LEVEL: 'debug' })
   storage = createStorageGateway({
     baseUrl: gw.baseUrl,
     serviceKey: TEST_ENV.LUMAVAULT_SERVICE_KEY,
@@ -67,6 +68,15 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       filename: 'a.jpg',
       createdAt: expect.any(Date),
     })
+  })
+
+  it("sends the API request's id, so the Gateway logs the same one", async () => {
+    await runInRequestScope('api-req-1', () => storage.stat('no-such-object'))
+    await vi.waitFor(() =>
+      expect(
+        gw.logLines().some((l) => l.includes('"request_id":"api-req-1"')),
+      ).toBe(true),
+    )
   })
 
   it('returns null for an object that does not exist', async () => {

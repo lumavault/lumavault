@@ -1,4 +1,5 @@
 import { getHouseholdUsageDrift } from '#/data/iam/household/get-household.js'
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 // Drift does not heal on its own, so an hourly look is soon enough to notice a refund bug.
@@ -25,21 +26,27 @@ export async function reportUsageDrift(
     report.households++
     if (row.usedBytes !== row.claimedBytes) {
       report.counters++
-      console.warn('household usage drift', {
-        householdId: row.householdId,
-        counter: 'used',
-        counterBytes: row.usedBytes,
-        expectedBytes: row.claimedBytes,
-      })
+      log().warn(
+        {
+          household_id: row.householdId,
+          counter: 'used',
+          counter_bytes: row.usedBytes,
+          expected_bytes: row.claimedBytes,
+        },
+        'household usage drift',
+      )
     }
     if (row.reservedBytes !== row.pendingBytes) {
       report.counters++
-      console.warn('household usage drift', {
-        householdId: row.householdId,
-        counter: 'reserved',
-        counterBytes: row.reservedBytes,
-        expectedBytes: row.pendingBytes,
-      })
+      log().warn(
+        {
+          household_id: row.householdId,
+          counter: 'reserved',
+          counter_bytes: row.reservedBytes,
+          expected_bytes: row.pendingBytes,
+        },
+        'household usage drift',
+      )
     }
   }
   return report

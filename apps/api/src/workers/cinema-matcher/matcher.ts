@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import {
@@ -24,7 +25,7 @@ export function createCinemaMatcher(
   const now = options.now ?? Date.now
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema matcher sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema matcher sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false

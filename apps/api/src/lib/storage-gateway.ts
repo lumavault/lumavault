@@ -8,12 +8,14 @@ import {
   type ObjectMetadata,
   type RunGarbageCollectionOptions,
 } from '@lumavault/sdk'
+import { REQUEST_ID_HEADER } from '#/constants.js'
 
 import {
   GATEWAY_DATA_TIMEOUT_MS,
   GATEWAY_GC_TIMEOUT_MS,
   GATEWAY_METADATA_TIMEOUT_MS,
 } from './constants.js'
+import { currentRequestId } from './logger.js'
 
 export type { DiskUsage }
 
@@ -105,6 +107,11 @@ export function createStorageGateway(options: {
   const client = new LumaVaultClient({
     baseUrl: options.baseUrl,
     serviceKey: options.serviceKey,
+    // The Gateway logs the same id, so one request can be followed across both.
+    requestHeaders: (): Record<string, string> => {
+      const id = currentRequestId()
+      return id ? { [REQUEST_ID_HEADER]: id } : {}
+    },
   })
   const metadata = timeLimit(
     'metadata',

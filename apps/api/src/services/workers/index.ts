@@ -6,6 +6,7 @@ import {
   getWorkerRunHealth,
 } from '#/data/iam/worker-run/get-worker-run.js'
 import type { WorkerRunRow } from '#/data/iam/worker-run/types.js'
+import { log } from '#/lib/logger.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
   recordAuditAfter,
@@ -169,7 +170,7 @@ export function createWorkerRegistry(
         new Date(run.startedAt.getTime() - WORKER_RUN_RETENTION_MS),
       )
     } catch (err) {
-      console.error(`worker ${workerId} run failed to save`, err)
+      log().error({ err, worker_id: workerId }, 'worker run failed to save')
     }
   }
 
@@ -251,7 +252,7 @@ export function createWorkerRegistry(
       try {
         await run(ctx, workerId, { trigger: 'scheduled' })
       } catch (err) {
-        console.error(`scheduled worker ${workerId} failed`, err)
+        log().error({ err, worker_id: workerId }, 'scheduled worker failed')
       }
     },
   }

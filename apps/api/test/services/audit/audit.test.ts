@@ -1,6 +1,7 @@
 import { UNKNOWN_CLIENT_IP } from '#/constants.js'
 import { getAuditEvents } from '#/data/iam/audit-event/get-audit-event.js'
 import type { DbOrTx } from '#/db/index.js'
+import { runInRequestScope } from '#/lib/logger.js'
 import { clientIpKey } from '#/server/request.js'
 import {
   auditActor,
@@ -14,6 +15,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 let database: TestDatabase
@@ -63,11 +65,26 @@ describe('recordAudit', () => {
       nested: { bytes: '5' },
     })
   })
+
+  it('stores the request id inside a request, and none outside one', async () => {
+    await runInRequestScope('audit-req-1', () =>
+      recordAudit(database.db, SYSTEM_ACTOR, {
+        action: 'cinema.media_file_delete',
+      }),
+    )
+    await recordAudit(database.db, SYSTEM_ACTOR, {
+      action: 'cinema.media_file_delete',
+    })
+    const rows = await getAuditEvents(database.db, {
+      action: 'cinema.media_file_delete',
+    })
+    expect(rows.map((r) => r.requestId).sort()).toEqual(['audit-req-1', null])
+  })
 })
 
 describe('recordAuditAfter', () => {
   it('logs a failed write instead of throwing', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     const broken = {
       insert: () => {
         throw new Error('db down')
@@ -76,7 +93,7 @@ describe('recordAuditAfter', () => {
     await expect(
       recordAuditAfter(broken, SYSTEM_ACTOR, { action: 'auth.sign_in' }),
     ).resolves.toBeUndefined()
-    expect(error).toHaveBeenCalledOnce()
-    error.mockRestore()
+    expect(logs.lines('error')).toHaveLength(1)
+    logs.restore()
   })
 })

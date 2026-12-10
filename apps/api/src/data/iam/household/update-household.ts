@@ -1,6 +1,7 @@
 import { minusFloor, plus } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { iamHouseholds } from '#/db/schemas/iam.js'
+import { log } from '#/lib/logger.js'
 import { eq, sql, type SQL } from 'drizzle-orm'
 
 import type { AllowancePatch, Household } from './types.js'
@@ -132,12 +133,15 @@ async function refundBytes(
   for (const [counter, bytes] of refundEntries(refunds)) {
     const counterBytes = BigInt(row[counter])
     if (bytes > counterBytes) {
-      console.warn('household usage refund below zero', {
-        householdId,
-        counter: COUNTER_LOG_NAME[counter],
-        counterBytes,
-        refundBytes: bytes,
-      })
+      log().warn(
+        {
+          household_id: householdId,
+          counter: COUNTER_LOG_NAME[counter],
+          counter_bytes: counterBytes,
+          refund_bytes: bytes,
+        },
+        'household usage refund below zero',
+      )
     }
   }
 }

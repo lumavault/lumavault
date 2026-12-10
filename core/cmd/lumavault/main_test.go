@@ -25,7 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
-var listeningLine = regexp.MustCompile(`msg=listening addr=(\S+)`)
+var listeningLine = regexp.MustCompile(`"msg":"listening","addr":"([^"]+)"`)
 
 // startServer runs the server in the background and returns its base URL. Cleanup cancels
 // the context and requires run to return nil.
@@ -266,6 +266,13 @@ func TestRunConfigErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("bad env log level", func(t *testing.T) {
+		t.Setenv(envLogLevel, "loud")
+		if err := run(context.Background(), nil, io.Discard); err == nil {
+			t.Fatal("want error for bad env log level")
+		}
+	})
+
 	t.Run("bad env duration", func(t *testing.T) {
 		t.Setenv(envGCGracePeriod, "forever")
 		if err := run(context.Background(), nil, io.Discard); err == nil {
@@ -397,7 +404,7 @@ func TestStartupLogsReserve(t *testing.T) {
 	base := []string{"-insecure-no-auth", "-addr", "127.0.0.1:0", "-data-dir", t.TempDir(), "-gc-interval", "0"}
 
 	out := startupLog(t, append(base, "-free-space-reserve", "1GB")...)
-	if !strings.Contains(out, "free_space_reserve_bytes=1000000000") {
+	if !strings.Contains(out, `"free_space_reserve_bytes":1000000000`) {
 		t.Fatalf("startup log does not show the reserve in bytes:\n%s", out)
 	}
 	if strings.Contains(out, "below the free-space reserve") {
@@ -406,7 +413,7 @@ func TestStartupLogsReserve(t *testing.T) {
 
 	// No test disk has an exabyte free, so this reserve is always above free space.
 	out = startupLog(t, append(base, "-free-space-reserve", "1000000TB")...)
-	if !strings.Contains(out, "below the free-space reserve") || !strings.Contains(out, "free_bytes=") {
+	if !strings.Contains(out, "below the free-space reserve") || !strings.Contains(out, `"free_bytes":`) {
 		t.Fatalf("startup did not warn that free space is below the reserve:\n%s", out)
 	}
 }
