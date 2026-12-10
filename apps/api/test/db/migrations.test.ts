@@ -570,7 +570,7 @@ describe('baselineExistingDatabase', () => {
         cwd: API_DIR,
         env: { ...process.env, DATABASE_URL: legacy.url },
       })
-      expect(stdout).toContain('stamped=[auth, iam, cinema]')
+      expect(stdout).toContain('"stamped":["auth","iam","cinema"]')
 
       // Running baseline again is a no-op.
       const second = await baselineExistingDatabase(legacy.pool)
