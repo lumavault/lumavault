@@ -88,6 +88,11 @@ const setupModule: ApiModule = {
       throw new Error('select * from secrets')
     })
   },
+  http(app) {
+    app.get('/test/boom', () => {
+      throw new Error('gateway down')
+    })
+  },
 }
 
 describe('createApp', () => {
@@ -173,6 +178,22 @@ describe('createApp', () => {
     expect(err.code).toBe(Code.Internal)
     expect(err.rawMessage).toBe('internal error')
     expect(logs.lines('error')).toHaveLength(1)
+    logs.restore()
+  })
+
+  it('logs an error from a plain route as JSON with the request id', async () => {
+    const logs = captureLogs()
+    const res = await app.request('/test/boom')
+    expect(res.status).toBe(500)
+    expect(await res.text()).not.toContain('gateway down')
+    expect(logs.lines('error')).toEqual([
+      expect.objectContaining({
+        msg: 'request failed',
+        path: '/test/boom',
+        request_id: res.headers.get('X-Request-Id'),
+        err: expect.objectContaining({ message: 'gateway down' }),
+      }),
+    ])
     logs.restore()
   })
 

@@ -25,6 +25,7 @@ import {
 } from '#/routes.js'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { HTTPException } from 'hono/http-exception'
 
 import { limitApiKeys } from './context.js'
 import type { ApiModule, ModuleContext } from './modules.js'
@@ -39,6 +40,18 @@ export function createApp(ctx: ModuleContext, modules: ApiModule[]): Hono {
 
   // First, so every later line, refusals included, carries the request id.
   app.use('*', requestLog(ctx.config.trustProxy))
+  // Hono's default handler prints errors from plain routes with console.error, outside the JSON
+  // log. This runs inside the request scope, so the line carries the request id.
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) {
+      return err.getResponse()
+    }
+    log().error(
+      { err, method: c.req.method, path: c.req.path },
+      'request failed',
+    )
+    return c.text('Internal Server Error', 500)
+  })
 
   // Browsers always send Origin on cross-site requests. Refusing unlisted ones stops other
   // sites from using a visitor's cookies, even on GET calls that skip CORS preflight.
