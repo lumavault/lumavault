@@ -342,6 +342,65 @@ describe('per-schema migrations', () => {
     }
   }, 30_000)
 
+  it('runs beforeApply once before the first pending migration, and not when none is pending', async () => {
+    const fresh = await createTestDatabase()
+    const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
+    const tablesSeen: string[][] = []
+    const beforeApply = async () => {
+      tablesSeen.push(await listUserTables(fresh, 'photos'))
+    }
+    const items = 'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);'
+    try {
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        { tag: '0000_baseline', when: 1000, sql: items },
+      ])
+      await migrateAll(fresh.pool, { migrationsDir, beforeApply })
+      expect(tablesSeen).toEqual([[]])
+
+      await migrateAll(fresh.pool, { migrationsDir, beforeApply })
+      expect(tablesSeen).toHaveLength(1)
+
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        { tag: '0000_baseline', when: 1000, sql: items },
+        {
+          tag: '0001_tags',
+          when: 2000,
+          sql: 'CREATE TABLE "photos"."tags" ("id" integer PRIMARY KEY);',
+        },
+      ])
+      await migrateAll(fresh.pool, { migrationsDir, beforeApply })
+      expect(tablesSeen).toEqual([[], ['items']])
+      expect(await listUserTables(fresh, 'photos')).toEqual(['items', 'tags'])
+    } finally {
+      await rm(migrationsDir, { recursive: true, force: true })
+      await fresh.drop()
+    }
+  }, 30_000)
+
+  it('applies nothing when beforeApply fails', async () => {
+    const fresh = await createTestDatabase()
+    const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
+    try {
+      await writeSchemaMigrations(migrationsDir, 'photos', [
+        {
+          tag: '0000_baseline',
+          when: 1000,
+          sql: 'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);',
+        },
+      ])
+      await expect(
+        migrateAll(fresh.pool, {
+          migrationsDir,
+          beforeApply: () => Promise.reject(new Error('dump failed')),
+        }),
+      ).rejects.toThrow('dump failed')
+      expect(await listUserTables(fresh, 'photos')).toEqual([])
+    } finally {
+      await rm(migrationsDir, { recursive: true, force: true })
+      await fresh.drop()
+    }
+  }, 30_000)
+
   it('rolls back the entire pending batch when a later migration fails', async () => {
     const fresh = await createTestDatabase()
     const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))

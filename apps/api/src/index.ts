@@ -2,7 +2,6 @@
 import { serve } from '@hono/node-server'
 import { createAuth } from '#/auth/auth.js'
 import { createDatabase, waitForDatabase } from '#/db/index.js'
-import { migrateAll } from '#/db/migrate.js'
 import * as authTables from '#/db/schemas/auth.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
@@ -29,9 +28,9 @@ installCrashHandlers()
 
 const config = loadConfig(process.env)
 const database = createDatabase(config.databaseUrl)
+// Migrations run before the API starts: the migrate service on the NAS, db:migrate elsewhere.
 try {
   await waitForDatabase(database.pool)
-  await migrateAll(database.pool)
 } catch (err) {
   await database.close()
   throw err
