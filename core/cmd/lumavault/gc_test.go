@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"os"
@@ -321,5 +322,26 @@ func TestShutdownStopsOnDemandSweep(t *testing.T) {
 	}
 	if _, err := gc.Preview(context.Background(), 24*time.Hour); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Preview after shutdown = %v, want context.Canceled", err)
+	}
+}
+
+// failingChunks fails every GarbageCollect with an error that names a file path.
+type failingChunks struct{ chunkstore.ChunkStore }
+
+func (failingChunks) GarbageCollect(context.Context, func(string) (bool, error), time.Duration, func(chunkstore.SweepPlan) error) (int, error) {
+	return 0, fmt.Errorf("chunkstore: read /data/chunks/ab: %w", os.ErrPermission)
+}
+
+// A sweep that fails for a reason other than a refusal shows in the last sweep's error, with
+// internal details such as file paths kept off the wire.
+func TestLastSweepHidesInternalError(t *testing.T) {
+	dataDir, cs, ms, _ := storeWithOrphan(t)
+	gc := newGCCoordinator(context.Background(), failingChunks{cs}, ms, gateway.NewDiskMeter(dataDir))
+	if _, err := gc.Sweep(context.Background(), 24*time.Hour, false); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Sweep = %v, want the disk error", err)
+	}
+	last := lastSweep(t, serveGC(t, cs, ms, gc))
+	if last.GetError() != "internal error, see the Gateway log" || last.GetRefusal() != lumavaultv1.GarbageCollectionRefusal_GARBAGE_COLLECTION_REFUSAL_UNSPECIFIED {
+		t.Fatalf("last sweep = %v, want a hidden internal error and no refusal", last)
 	}
 }

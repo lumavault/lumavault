@@ -97,10 +97,10 @@ func (g *gcCoordinator) LastSweep() (gateway.SweepOutcome, bool) {
 // wait blocks until every on-demand sweep has stopped.
 func (g *gcCoordinator) wait() { g.detached.Wait() }
 
-// sweep runs one GC pass and records its outcome, unless ctx ended, which means the process is
-// stopping and the outcome would only hide the last real one. It is refused while any damaged manifest
-// sits in quarantine, and allowLargeSweep does not lift that, so an admin must repair or
-// delete the file first.
+// sweep runs one GC pass and records its outcome, unless ctx ended, which means the process
+// is stopping and the outcome would only hide the last real one. It is refused while any
+// damaged manifest sits in quarantine, and allowLargeSweep does not lift that, so an admin
+// must repair or delete the file first.
 func (g *gcCoordinator) sweep(ctx context.Context, grace time.Duration, allowLargeSweep, onDemand bool) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
