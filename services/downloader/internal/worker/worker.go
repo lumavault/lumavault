@@ -444,7 +444,7 @@ func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir s
 	space := w.disk.Space()
 	defer space.Close()
 	w.promote(task, srcDir)
-	src, err := w.fetch(ctx, task, srcDir, space, lease)
+	src, err := w.fetch(ctx, task, srcDir, space, lease, log)
 	if err != nil {
 		return nil, err
 	}
@@ -475,15 +475,23 @@ func waitReady(ctx context.Context, ready <-chan struct{}) error {
 
 // fetch gets one candidate's source into srcDir. A Play now or Wait for quality candidate fails
 // once it fetches no new bytes for the Play now stall timeout, so the next one is tried while
-// the viewer waits.
-func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, report fetch.Reporter) (string, error) {
+// the viewer waits. Time spent waiting for temp disk space does not count, since a full cap is
+// not the source's fault.
+func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, report fetch.Reporter, log *slog.Logger) (string, error) {
 	if !relay.Serves(task.GetMode()) {
 		return w.fetcher.Fetch(ctx, task, srcDir, space, report)
 	}
 	fetchCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	moved := make(chan struct{}, 1)
-	go watchStall(fetchCtx, stop, w.cfg.PlayNowStallTimeout, moved)
+	waiting := make(chan bool)
+	space = waitSpace{Space: space, onWait: func(on bool) {
+		select {
+		case waiting <- on:
+		case <-fetchCtx.Done():
+		}
+	}}
+	go watchStall(fetchCtx, stop, w.cfg.PlayNowStallTimeout, moved, waiting, log)
 	src, err := w.fetcher.Fetch(fetchCtx, task, srcDir, space, &movedReporter{Reporter: report, moved: moved})
 	if cause := context.Cause(fetchCtx); err != nil && errors.Is(cause, errNoProgress) {
 		return "", cause
@@ -508,20 +516,38 @@ func (m *movedReporter) Progress(downloaded, total uint64) {
 	}
 }
 
-// watchStall stops ctx with errNoProgress once timeout passes with nothing on moved. It returns
+// watchStall stops ctx with errNoProgress once timeout passes with nothing on moved. While
+// waiting says the fetch is waiting for temp disk space the check is paused, and it restarts
+// with a full timeout once space is held. A wait that outlasts timeout is logged. It returns
 // when ctx ends.
-func watchStall(ctx context.Context, stop context.CancelCauseFunc, timeout time.Duration, moved <-chan struct{}) {
+func watchStall(ctx context.Context, stop context.CancelCauseFunc, timeout time.Duration, moved <-chan struct{}, waiting <-chan bool, log *slog.Logger) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	var waitStart time.Time
+	longWait := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-moved:
 			timer.Reset(timeout)
+		case on := <-waiting:
+			timer.Reset(timeout)
+			if on {
+				waitStart, longWait = time.Now(), false
+				continue
+			}
+			if longWait {
+				log.Info("got temp disk space", "waited", time.Since(waitStart).Round(time.Second))
+			}
+			waitStart = time.Time{}
 		case <-timer.C:
-			stop(fmt.Errorf("%w in %s", errNoProgress, timeout))
-			return
+			if waitStart.IsZero() {
+				stop(fmt.Errorf("%w in %s", errNoProgress, timeout))
+				return
+			}
+			longWait = true
+			log.Info("waiting for temp disk space", "for", timeout)
 		}
 	}
 }
