@@ -27,6 +27,7 @@ import {
   VideoCodec,
   ViewerStep,
   type DownloadTask,
+  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { verifyTicket } from '#/auth/tickets.js'
@@ -73,6 +74,7 @@ import {
   loadModules,
   type ModuleContext,
 } from '#/server/modules.js'
+import { liveDownloadStats } from '#/services/cinema-sources/index.js'
 import {
   getCinemaLibraryStorage,
   getPoolUsedBytes,
@@ -1535,6 +1537,106 @@ describe('NAS monitor contact', () => {
     } finally {
       record.mockRestore()
     }
+  })
+})
+
+describe('live stats', () => {
+  const downloader = {
+    vpnCountry: 'NL',
+    vpnServer: 'nl-42',
+    publicIp: '203.0.113.9',
+    diskTotalBytes: 1000n,
+    diskFreeBytes: 600n,
+    diskUnwrittenBytes: 100n,
+    diskFloorBytes: 50n,
+    slotsInUse: 1,
+    slotCount: 6,
+    conversionsRunning: 1,
+    conversionsWaiting: 2,
+    oldestConversionWaitSeconds: 30,
+  }
+  const stats = {
+    bytesPerSecond: 5_000n,
+    averageBytesPerSecond: 4_000n,
+    secondsLeft: 12,
+    swarm: {
+      piecesDone: 3,
+      piecesTotal: 10,
+      connectedSeeders: 2,
+      activePeers: 3,
+      knownPeers: 8,
+      peersShared: true,
+    },
+  }
+
+  it('keeps the downloader status from a claim poll', async () => {
+    await sourcesClient(admin.headers).claimDownloadJob({ downloader })
+    expect(liveDownloadStats.downloader()).toEqual(downloader)
+  })
+
+  it('streams a progress report to an open admin stream within a second', async () => {
+    await queueJob({})
+    const task = await claim()
+    const abort = new AbortController()
+    const stream = sourcesClient(admin.headers)
+      .watchDownloadStats({}, { signal: abort.signal })
+      [Symbol.asyncIterator]()
+    try {
+      await stream.next()
+      const started = Date.now()
+      const res = await sourcesClient(admin.headers).reportDownloadProgress({
+        jobId: task.jobId,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 100n,
+        totalBytes: 1000n,
+        stats,
+        downloader,
+      })
+      expect(res.cancelled).toBe(false)
+      for (;;) {
+        const { value } = await stream.next()
+        const job = value!.jobs.find(
+          (j: LiveDownloadJob) => j.jobId === task.jobId,
+        )
+        if (job) {
+          expect(job.stats?.bytesPerSecond).toBe(5_000n)
+          expect(job.stats?.swarm?.peersShared).toBe(true)
+          expect(value!.downloader?.vpnServer).toBe('nl-42')
+          break
+        }
+      }
+      expect(Date.now() - started).toBeLessThan(1_500)
+    } finally {
+      abort.abort()
+    }
+  })
+
+  it('drops bad stats and still records the report and renews the lease', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const res = await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 77n,
+      stats: { ...stats, swarm: { ...stats.swarm, piecesDone: 11 } },
+    })
+    expect(res.cancelled).toBe(false)
+    expect(res.leaseExpiresAt).toBeDefined()
+    expect((await jobRow(jobId)).downloadedBytes).toBe(77n)
+    expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(false)
+  })
+
+  it('keeps no stats for a report on a lost lease', async () => {
+    const jobId = await queueJob({})
+    await claim()
+    const res = await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: '00000000-0000-4000-8000-000000000000',
+      downloadedBytes: 1n,
+      stats,
+    })
+    expect(res.cancelled).toBe(true)
+    expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(false)
   })
 })
 

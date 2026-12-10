@@ -8,6 +8,8 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaSourcesService,
   DownloadFailureKind,
+  type DownloaderStatus,
+  type DownloadJobStats,
   type TorrentFileChoiceSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
@@ -63,6 +65,7 @@ import { requireSuperAdmin } from '#/guards.js'
 import { INFO_HASH_RE } from '#/lib/addons/constants.js'
 import { isHigherPreset, type AddonPackScope } from '#/lib/addons/index.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
+import { log } from '#/lib/logger.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
 import {
@@ -83,6 +86,7 @@ import {
 import {
   failDownloadAttempt,
   isTorrentCandidate,
+  liveDownloadStats,
   releaseHistoryTarget,
 } from '#/services/cinema-sources/index.js'
 import {
@@ -108,8 +112,9 @@ import {
   STORAGE_WAIT_RETRY_MS,
 } from './constants.js'
 import {
-  serviceUnavailableError,
   downloadedAudioFromWire,
+  downloaderStatusFromWire,
+  downloadJobStatsFromWire,
   downloadStepFromWire,
   downloadStepToWire,
   downloadTaskToWire,
@@ -117,9 +122,11 @@ import {
   raceCandidates,
   relayStreamFormatFromWire,
   relayStreamFormatToWire,
+  serviceUnavailableError,
   staleLeaseError,
   storedQualityFromWire,
   type DownloadedAudio,
+  type DownloadJobStatsValue,
   type RelayStreamFormatValue,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
@@ -134,6 +141,26 @@ const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
   error: 'size_bytes must be positive',
 })
 const manifestHashSchema = requiredSha256Schema('manifest_hash')
+
+// Bad stats are dropped, never refused, so a stats bug cannot cost a job its lease.
+function liveStatsFrom(req: {
+  jobId: string
+  stats?: DownloadJobStats
+}): DownloadJobStatsValue | null {
+  try {
+    return downloadJobStatsFromWire(req.stats)
+  } catch (err) {
+    log().warn({ err, jobId: req.jobId }, 'dropped bad download stats')
+    return null
+  }
+}
+
+function recordDownloaderStatus(status: DownloaderStatus | undefined): void {
+  const value = downloaderStatusFromWire(status)
+  if (value) {
+    liveDownloadStats.recordDownloader(value)
+  }
+}
 
 function leaseFrom(req: {
   jobId: string
@@ -572,6 +599,7 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         // Asking for work counts as contact for the NAS monitor's downloader check.
         downloaderContact.record()
+        recordDownloaderStatus(req.downloader)
         const now = new Date()
         // Read before taking the lock, so a slow Gateway never holds up uploads.
         const disk = await readCachedDisk(ctx.gateway)
@@ -664,7 +692,9 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         // A downloader busy with long jobs stops asking for work, so progress counts too.
         downloaderContact.record()
+        recordDownloaderStatus(req.downloader)
         const lease = leaseFrom(req)
+        const stats = liveStatsFrom(req)
         const downloadedBytes = parseInput(
           nonNegativeBigintSchema,
           req.downloadedBytes,
@@ -702,6 +732,16 @@ export const module: ApiModule = {
         })
         if (!row) {
           return { cancelled: true }
+        }
+        if (stats) {
+          liveDownloadStats.recordJob(
+            row.id,
+            {
+              leaseToken: lease.leaseToken,
+              leaseExpiresAt: row.leaseExpiresAt!,
+            },
+            stats,
+          )
         }
         return {
           leaseExpiresAt: timestampFromDate(row.leaseExpiresAt!),

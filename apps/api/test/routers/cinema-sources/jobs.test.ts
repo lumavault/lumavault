@@ -14,6 +14,7 @@ import {
   RequestMode,
   RequestPriority,
   SourceTransport,
+  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
@@ -21,7 +22,12 @@ import { user } from '#/db/schemas/auth.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
-import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  loadModules,
+  type ApiModule,
+  type ModuleContext,
+} from '#/server/modules.js'
+import { liveDownloadStats } from '#/services/cinema-sources/index.js'
 import {
   createTestContext,
   signUp,
@@ -41,6 +47,7 @@ let ctx: ModuleContext
 let app: Hono
 let admin: TestUser
 let viewer: TestUser
+let modules: ApiModule[]
 
 function sourcesClient(headers: Headers): Client<typeof CinemaSourcesService> {
   return createClient(
@@ -85,7 +92,8 @@ beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
   ctx = createTestContext(database)
-  app = createApp(ctx, await loadModules())
+  modules = await loadModules()
+  app = createApp(ctx, modules)
   admin = await signUp(ctx, 'jobs-admin@example.com')
   await ctx.db
     .update(user)
@@ -258,5 +266,84 @@ describe('ListDownloadJobs', () => {
     await queueJob()
     const { jobs } = await sourcesClient(admin.headers).listDownloadJobs({})
     expect(jobs[0]?.step).toBe(DownloadStep.DOWNLOADING)
+  })
+})
+
+describe('WatchDownloadStats', () => {
+  const lease = () => ({
+    leaseToken: crypto.randomUUID(),
+    leaseExpiresAt: new Date(Date.now() + 60_000),
+  })
+  const stats = (bytesPerSecond: number) => ({
+    bytesPerSecond,
+    averageBytesPerSecond: bytesPerSecond,
+    secondsLeft: 30,
+    swarm: {
+      piecesDone: 3,
+      piecesTotal: 10,
+      connectedSeeders: 4,
+      activePeers: 5,
+      knownPeers: 9,
+      peersShared: false,
+    },
+  })
+
+  it('gives a viewer PermissionDenied', async () => {
+    const stream = sourcesClient(viewer.headers).watchDownloadStats({})
+    expect(await codeOf(stream[Symbol.asyncIterator]().next())).toBe(
+      Code.PermissionDenied,
+    )
+  })
+
+  it('sends a snapshot on open, then a new report within a second', async () => {
+    const jobId = crypto.randomUUID()
+    const jobLease = lease()
+    liveDownloadStats.recordJob(jobId, jobLease, stats(100))
+    const abort = new AbortController()
+    const stream = sourcesClient(admin.headers)
+      .watchDownloadStats({}, { signal: abort.signal })
+      [Symbol.asyncIterator]()
+    try {
+      const first = (await stream.next()).value!
+      const job = first.jobs.find((j: LiveDownloadJob) => j.jobId === jobId)
+      expect(job?.stats?.bytesPerSecond).toBe(100n)
+      expect(job?.stats?.swarm?.connectedSeeders).toBe(4)
+      expect(job?.speedHistory).toBeDefined()
+
+      liveDownloadStats.recordJob(jobId, jobLease, stats(250))
+      const started = Date.now()
+      for (;;) {
+        const next = (await stream.next()).value!
+        if (
+          next.jobs.find((j: LiveDownloadJob) => j.jobId === jobId)?.stats
+            ?.bytesPerSecond === 250n
+        ) {
+          break
+        }
+      }
+      expect(Date.now() - started).toBeLessThan(1_500)
+    } finally {
+      abort.abort()
+    }
+  })
+
+  it('ends open streams on the module stop hook at shutdown', async () => {
+    const jobsModule = modules.find(
+      (m) => m.name === 'cinema-sources-job-admin',
+    )!
+    const stream = sourcesClient(admin.headers)
+      .watchDownloadStats({})
+      [Symbol.asyncIterator]()
+    try {
+      await stream.next()
+      const started = Date.now()
+      await jobsModule.stop!()
+      while (!(await stream.next()).done) {
+        // Drains anything sent before the stop.
+      }
+      expect(Date.now() - started).toBeLessThan(1_500)
+    } finally {
+      await jobsModule.start!(ctx)
+    }
   })
 })
