@@ -126,14 +126,14 @@ func main() {
 		subtitles.New(api.NewIAM(httpClient, cfg.apiURL, cfg.apiKey), api.NewCinema(httpClient, cfg.apiURL, cfg.apiKey), uploader),
 		tunnel,
 		worker.Config{
-			Jobs: cfg.jobs, Dir: cfg.dir, DiskCapBytes: cfg.diskCap,
+			Jobs: cfg.jobs, Dir: cfg.dir, DiskFloorBytes: cfg.diskFloor,
 			PollInterval: defaultPollInterval, ProgressInterval: defaultProgressInterval,
 			Relay: player,
 		},
 		log,
 	)
 
-	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort, "relay_ffmpeg_limit", cfg.relayFFmpegLimit)
+	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_floor_bytes", cfg.diskFloor, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort, "relay_ffmpeg_limit", cfg.relayFFmpegLimit)
 	w.Run(ctx)
 	if err := context.Cause(ctx); errors.Is(err, vpn.ErrUnreachable) {
 		log.Error("exiting so Docker restarts the downloader on the VPN's new network", "err", err)
