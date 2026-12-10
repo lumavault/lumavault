@@ -62,7 +62,9 @@ export const module: ApiModule = {
         let deleted: number
         try {
           deleted = await ctx.gateway.runGarbageCollection({
-            ...(ignoreGracePeriod && { gracePeriodMs: STORAGE_GC_MIN_GRACE_MS }),
+            ...(ignoreGracePeriod && {
+              gracePeriodMs: STORAGE_GC_MIN_GRACE_MS,
+            }),
             ...(lifted && { allowLargeSweep: true }),
           })
         } catch (err) {

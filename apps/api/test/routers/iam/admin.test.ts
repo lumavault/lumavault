@@ -863,21 +863,18 @@ describe('storage garbage collection', () => {
   it.each([
     ['no references', GatewayRefusal.NO_REFERENCES],
     ['damaged manifests', GatewayRefusal.DAMAGED_MANIFESTS],
-  ])(
-    'refuses an approval when the refusal is %s',
-    async (_, refusal) => {
-      const { admin, runs } = await gcApp(refusal)
-      expect(
-        await codeOf(
-          admin.runWorker({
-            workerId: STORAGE_GC_WORKER_ID,
-            allowLargeSweep: true,
-          }),
-        ),
-      ).toBe(Code.FailedPrecondition)
-      expect(runs).toEqual([])
-    },
-  )
+  ])('refuses an approval when the refusal is %s', async (_, refusal) => {
+    const { admin, runs } = await gcApp(refusal)
+    expect(
+      await codeOf(
+        admin.runWorker({
+          workerId: STORAGE_GC_WORKER_ID,
+          allowLargeSweep: true,
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(runs).toEqual([])
+  })
 
   it('refuses an approval with a short grace or on another worker', async () => {
     const { admin, runs } = await gcApp(GatewayRefusal.TOO_LARGE)

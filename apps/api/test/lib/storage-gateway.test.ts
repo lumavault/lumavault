@@ -332,7 +332,11 @@ describe('StorageGateway against a stalled Gateway', () => {
     ['a metadata call', () => stalled.getDiskUsage(), 100],
     ['a data read', () => stalled.readHead('obj', 512), 200],
     ['a garbage collection pass', () => stalled.runGarbageCollection(), 300],
-    ['a garbage collection preview', () => stalled.previewGarbageCollection(), 300],
+    [
+      'a garbage collection preview',
+      () => stalled.previewGarbageCollection(),
+      300,
+    ],
     ['a last sweep read', () => stalled.getLastGarbageCollection(), 100],
   ])(
     'fails %s with deadline_exceeded once its timeout passes',

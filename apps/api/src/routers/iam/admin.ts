@@ -326,17 +326,23 @@ export const module: ApiModule = {
       }
     })
 
-    router.rpc(IamService.method.previewGarbageCollection, async (_req, call) => {
-      await requireSuperAdmin(call, ctx)
-      return garbageCollectionPreviewToWire(
-        await ctx.gateway.previewGarbageCollection(),
-      )
-    })
+    router.rpc(
+      IamService.method.previewGarbageCollection,
+      async (_req, call) => {
+        await requireSuperAdmin(call, ctx)
+        return garbageCollectionPreviewToWire(
+          await ctx.gateway.previewGarbageCollection(),
+        )
+      },
+    )
 
-    router.rpc(IamService.method.getLastGarbageCollection, async (_req, call) => {
-      await requireSuperAdmin(call, ctx)
-      const last = await ctx.gateway.getLastGarbageCollection()
-      return { lastSweep: last && garbageCollectionSweepToWire(last) }
-    })
+    router.rpc(
+      IamService.method.getLastGarbageCollection,
+      async (_req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const last = await ctx.gateway.getLastGarbageCollection()
+        return { lastSweep: last && garbageCollectionSweepToWire(last) }
+      },
+    )
   },
 }

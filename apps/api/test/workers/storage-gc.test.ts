@@ -60,9 +60,9 @@ describe('storage-gc worker', () => {
 
   it('keeps the 1 hour grace for a forced run', async () => {
     const gw = fakeGateway(GarbageCollectionRefusal.UNSPECIFIED)
-    expect(
-      await worker.run(gw.ctx, options({ ignoreGracePeriod: true })),
-    ).toBe('Deleted 7 unreferenced files (minimum grace period)')
+    expect(await worker.run(gw.ctx, options({ ignoreGracePeriod: true }))).toBe(
+      'Deleted 7 unreferenced files (minimum grace period)',
+    )
     expect(gw.runs).toEqual([{ gracePeriodMs: STORAGE_GC_MIN_GRACE_MS }])
   })
 
