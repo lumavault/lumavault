@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
 // ErrNoDuration marks a converted file whose duration ffprobe cannot read.
@@ -33,7 +31,7 @@ func (c *Converter) Quality(ctx context.Context, path string) (Quality, error) {
 	}
 	var out strings.Builder
 	args := []string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams", path}
-	if err := run(ctx, constants.FFprobeBinary, args, &out); err != nil {
+	if err := runProbe(ctx, c.limits, args, &out); err != nil {
 		return Quality{}, err
 	}
 	q, err := parseQuality([]byte(out.String()))
@@ -72,10 +70,30 @@ func parseQuality(raw []byte) (Quality, error) {
 	if !found {
 		return Quality{}, ErrNoVideo
 	}
-	sec, err := strconv.ParseFloat(parsed.Format.Duration, 64)
-	if err != nil || sec <= 0 {
+	if q.Duration = seconds(parsed.Format.Duration); q.Duration == 0 {
 		return Quality{}, ErrNoDuration
 	}
-	q.Duration = time.Duration(sec * float64(time.Second))
 	return q, nil
+}
+
+// parseDuration reads the format duration of ffprobe's JSON output, or zero when it has none.
+func parseDuration(raw []byte) time.Duration {
+	var parsed struct {
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	if json.Unmarshal(raw, &parsed) != nil {
+		return 0
+	}
+	return seconds(parsed.Format.Duration)
+}
+
+// seconds reads ffprobe's decimal seconds, or zero when they are missing or not positive.
+func seconds(raw string) time.Duration {
+	sec, err := strconv.ParseFloat(raw, 64)
+	if err != nil || sec <= 0 {
+		return 0
+	}
+	return time.Duration(sec * float64(time.Second))
 }

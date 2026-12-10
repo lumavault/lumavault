@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
@@ -39,12 +41,13 @@ type Stream struct {
 // Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
 // step. Every job, whatever its source, shares one Converter.
 type Converter struct {
-	slots chan struct{}
+	slots  chan struct{}
+	limits limits
 }
 
 // New returns a Converter that runs at most n conversions at once.
 func New(n int) *Converter {
-	return &Converter{slots: make(chan struct{}, n)}
+	return &Converter{slots: make(chan struct{}, n), limits: defaultLimits}
 }
 
 // CheckTools reports an error when ffmpeg or ffprobe is not on PATH.
@@ -67,7 +70,7 @@ func (c *Converter) Convert(ctx context.Context, src, dst, language string) erro
 	}
 	defer func() { <-c.slots }()
 
-	streams, err := Probe(ctx, src)
+	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
 		return err
 	}
@@ -75,17 +78,28 @@ func (c *Converter) Convert(ctx context.Context, src, dst, language string) erro
 	if err != nil {
 		return err
 	}
-	return run(ctx, constants.FFmpegBinary, args, nil)
+	return runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: dst}, args)
 }
 
 // Probe reads a media file's streams with ffprobe.
 func Probe(ctx context.Context, path string) ([]Stream, error) {
+	streams, _, err := probe(ctx, defaultLimits, path)
+	return streams, err
+}
+
+// probe reads a media file's streams with ffprobe, and its duration, which is zero when the
+// file does not give one.
+func probe(ctx context.Context, lim limits, path string) ([]Stream, time.Duration, error) {
 	var out strings.Builder
-	args := []string{"-v", "error", "-print_format", "json", "-show_streams", path}
-	if err := run(ctx, constants.FFprobeBinary, args, &out); err != nil {
-		return nil, err
+	args := []string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams", path}
+	if err := runProbe(ctx, lim, args, &out); err != nil {
+		return nil, 0, err
 	}
-	return ParseStreams([]byte(out.String()))
+	streams, err := ParseStreams([]byte(out.String()))
+	if err != nil {
+		return nil, 0, err
+	}
+	return streams, parseDuration([]byte(out.String())), nil
 }
 
 // ParseStreams reads the streams of ffprobe's JSON output, so a caller that runs ffprobe
@@ -205,7 +219,7 @@ func Args(src, dst string, streams []Stream, language string) ([]string, error) 
 }
 
 // run runs a tool, killing it when ctx ends, and explains a failure with its error output.
-func run(ctx context.Context, bin string, args []string, stdout *strings.Builder) error {
+func run(ctx context.Context, bin string, args []string, stdout io.Writer) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = constants.FFmpegWaitDelay
 	if stdout != nil {
