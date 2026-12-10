@@ -14,6 +14,8 @@ same Cloudflare Tunnel setup.
   them, so never reuse the NAS's token. Cloudflare lets each hostname point at one tunnel only,
   so the Mac also needs a different domain from the NAS.
 - It starts with an empty database and empty data folders. Nothing is copied from `make dev`.
+- The alert monitor stays off. Leave `monitor` out of `COMPOSE_PROFILES`, so only the NAS
+  pushes alerts to your phone.
 
 ## Set it up
 

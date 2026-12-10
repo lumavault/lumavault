@@ -32,7 +32,7 @@ project `lumavault`.
 - `cloudflared` keeps the tunnel to Cloudflare open.
 - `backup` saves Postgres and the media off the NAS each night, once you turn it on.
 - `gatus` watches the other containers and sends a push to your phone when something needs
-  attention, and another when it is fixed.
+  attention, and another when it is fixed, once you turn it on.
 - `vpn` and `downloader` fetch Cinema downloads through a Surfshark VPN, once you turn them on.
   Nothing else depends on them, so the site keeps working when they stop.
 
@@ -157,11 +157,8 @@ Open `.env` and fill in every line the comments do not mark as optional:
 - `LUMAVAULT_ADMIN_EMAIL` is your email. Until first-time setup is done, whoever opens the
   Portal first becomes the Super-Admin, and the site is public from its first start, so this
   limits that to you.
-- `LUMAVAULT_NTFY_TOPIC`, `LUMAVAULT_NTFY_TOKEN`, `LUMAVAULT_STATUS_TOKEN` and
-  `LUMAVAULT_BACKUP_PING_TOKEN` are the alert settings. Follow steps 1 and 2 of
-  [Turn on alerts](#turn-on-alerts) to fill them in.
 
-Leave the downloader settings at the end empty for now. The stack refuses to start while any
+Leave the alert and downloader settings empty for now. The stack refuses to start while any
 required setting is empty, and Postgres refuses the development password `lumavault`.
 
 ## 7. Start it
@@ -177,7 +174,8 @@ that every container is running and healthy:
 docker compose ps
 ```
 
-Then open `https://portal.<your domain>` and finish first-time setup.
+Then open `https://portal.<your domain>` and finish first-time setup. Next,
+[turn on alerts](#turn-on-alerts), so the NAS tells you when it needs attention.
 
 ## Turn on the downloader
 
@@ -193,7 +191,8 @@ enforced.
 3. In `.env`, fill in `SURFSHARK_WIREGUARD_PRIVATE_KEY`, `SURFSHARK_WIREGUARD_ADDRESSES`,
    `LUMAVAULT_DOWNLOADER_HOME_IP` (your home public IP, from `curl https://api.ipify.org`) and
    `LUMAVAULT_DOWNLOADER_API_KEY`, and optionally `SURFSHARK_SERVER_COUNTRIES`.
-4. Uncomment `COMPOSE_PROFILES=downloader` in `.env`, then start them:
+4. Add `downloader` to `COMPOSE_PROFILES` in `.env`, such as
+   `COMPOSE_PROFILES=monitor,downloader`, then start them:
 
 ```bash
 docker compose up -d
@@ -232,9 +231,10 @@ Restore only fills an empty database and an empty media folder:
 
 ## Turn on alerts
 
-The `gatus` container checks the stack every minute or so and sends a push to your phone through
-[ntfy.sh](https://ntfy.sh) when something needs attention. Each problem sends one push when it
-starts and one "resolved" push when it clears, and never repeats in between.
+The `gatus` container, which the `monitor` profile turns on, checks the stack every minute or so
+and sends a push to your phone through [ntfy.sh](https://ntfy.sh) when something needs
+attention. Each problem sends one push when it starts and one "resolved" push when it clears,
+and never repeats in between.
 
 | Check              | Pushes when                                                                            |
 | :----------------- | :------------------------------------------------------------------------------------- |
@@ -278,8 +278,14 @@ In `.env`:
 - `LUMAVAULT_STATUS_TOKEN` and `LUMAVAULT_BACKUP_PING_TOKEN` each get their own random value from
   `openssl rand -hex 32`. The first lets the monitor read the API's disk and downloader checks,
   the second lets the backup report each run.
+- Uncomment `COMPOSE_PROFILES=monitor`, or make it `monitor,downloader` if the downloader runs.
 
-Then run `docker compose up -d`.
+Then run `docker compose up -d`. Check that `docker compose ps gatus` shows it running, and that
+`docker compose logs gatus` has no line saying it is ignoring ntfy: with an empty or wrong topic
+it watches the stack but sends nothing.
+
+Keep the `monitor` profile off on any other copy of the stack, such as `make prod` on a Mac, so
+only the NAS sends alerts.
 
 ### 3. Open the status page
 

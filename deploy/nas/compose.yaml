@@ -1,6 +1,6 @@
 # LumaVault on a home NAS: Postgres, the Storage Gateway, the API, the web proxy, the
-# Cloudflare Tunnel, the Postgres backup and the Gatus monitor, all from published images, plus
-# the Cinema downloader behind its VPN once turned on. Start it from the folder holding this
+# Cloudflare Tunnel and the Postgres backup, all from published images, plus the Gatus monitor
+# and the Cinema downloader behind its VPN once turned on. Start it from the folder holding this
 # file and its .env (copy .env.example beside it):
 #   docker compose up -d
 # See docs/NAS.md for the full setup.
@@ -99,8 +99,8 @@ services:
       # and the site is public from its first start, so this limits that to the owner.
       LUMAVAULT_ADMIN_EMAIL: ${LUMAVAULT_ADMIN_EMAIL:?set LUMAVAULT_ADMIN_EMAIL in .env to your email}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
-      # Unlocks GET /status/disk and GET /status/downloader for the monitor.
-      LUMAVAULT_STATUS_TOKEN: ${LUMAVAULT_STATUS_TOKEN:?set LUMAVAULT_STATUS_TOKEN in .env (openssl rand -hex 32)}
+      # Unlocks GET /status/disk and GET /status/downloader for the monitor. Empty keeps them off.
+      LUMAVAULT_STATUS_TOKEN: ${LUMAVAULT_STATUS_TOKEN:-}
       # Listens on the stack network, which publishes no ports, so only stack containers reach it.
       HOST: 0.0.0.0
       # Caddy passes Cloudflare's visitor address in X-Forwarded-For; trust it from web alone.
@@ -186,9 +186,10 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       RESTIC_CACHE_DIR: /cache
       TZ: ${TZ:-UTC}
-      # Tells the monitor how each backup ended. The key is the backup check's group and name.
-      LUMAVAULT_BACKUP_PING_URL: http://gatus:8080/api/v1/endpoints/backup_nightly/external
-      LUMAVAULT_BACKUP_PING_TOKEN: ${LUMAVAULT_BACKUP_PING_TOKEN:?set LUMAVAULT_BACKUP_PING_TOKEN in .env (openssl rand -hex 32)}
+      # Tells the monitor how each backup ended, once its token is set. The key is the backup
+      # check's group and name.
+      LUMAVAULT_BACKUP_PING_URL: ${LUMAVAULT_BACKUP_PING_TOKEN:+http://gatus:8080/api/v1/endpoints/backup_nightly/external}
+      LUMAVAULT_BACKUP_PING_TOKEN: ${LUMAVAULT_BACKUP_PING_TOKEN:-}
     volumes:
       # The Gateway's data folder. Only a restore writes to it.
       - ${LUMAVAULT_GATEWAY_DIR:?set LUMAVAULT_GATEWAY_DIR in .env to the media folder}:/data
@@ -200,8 +201,12 @@ services:
   # Watches the stack and pushes alerts to the admin's phone through ntfy.sh, one when a problem
   # starts and one when it clears. Its status page is the status subdomain, which the tunnel
   # reaches as gatus:8080. It polls the other containers by name and needs no Docker socket.
+  # Off until .env sets COMPOSE_PROFILES=monitor, so a second copy of the stack, such as make prod
+  # on a Mac, never alerts on the NAS's topic. Docker compose checks required settings even for
+  # services that are off, so its settings are optional here and the NAS guide asks for them.
   gatus:
     image: ghcr.io/twin/gatus:v5.38.0
+    profiles: [monitor]
     restart: unless-stopped
     logging: *logging
     configs:
@@ -213,9 +218,9 @@ services:
     # No healthcheck: the image has no shell or HTTP client to run one.
     stop_grace_period: 15s
 
-  # The Surfshark VPN the downloader hides behind. Off until .env sets
-  # COMPOSE_PROFILES=downloader, since its settings only exist after first-time setup. Nothing
-  # else depends on it: when it stops, only Play now and new downloads stop.
+  # The Surfshark VPN the downloader hides behind. Off until COMPOSE_PROFILES in .env includes
+  # downloader, since its settings only exist after first-time setup. Nothing else depends on
+  # it: when it stops, only Play now and new downloads stop.
   vpn:
     image: qmcgaw/gluetun:v3.41.3
     profiles: [downloader]
@@ -284,8 +289,9 @@ configs:
       alerting:
         ntfy:
           url: https://ntfy.sh
-          topic: ${LUMAVAULT_NTFY_TOPIC:?set LUMAVAULT_NTFY_TOPIC in .env to your ntfy.sh topic}
-          token: ${LUMAVAULT_NTFY_TOKEN:?set LUMAVAULT_NTFY_TOKEN in .env to your ntfy.sh access token}
+          # Gatus skips ntfy and only logs it when the topic is empty, so check the logs.
+          topic: ${LUMAVAULT_NTFY_TOPIC:-}
+          token: ${LUMAVAULT_NTFY_TOKEN:-}
           # A problem alerts after 3 failed checks and resolves after 2 good ones. Never repeats.
           default-alert:
             failure-threshold: 3
@@ -319,7 +325,7 @@ configs:
           url: http://api:4000/status/disk
           interval: 5m
           headers:
-            Authorization: Bearer ${LUMAVAULT_STATUS_TOKEN:?set LUMAVAULT_STATUS_TOKEN in .env (openssl rand -hex 32)}
+            Authorization: Bearer ${LUMAVAULT_STATUS_TOKEN:-}
           conditions: ['[STATUS] == 200']
           alerts: [{ type: ntfy, description: 'The media disk is nearly full' }]
 
@@ -331,7 +337,7 @@ configs:
           url: http://api:4000/status/downloader
           interval: 1m
           headers:
-            Authorization: Bearer ${LUMAVAULT_STATUS_TOKEN}
+            Authorization: Bearer ${LUMAVAULT_STATUS_TOKEN:-}
           conditions: ['[STATUS] == 200']
           alerts: [{ type: ntfy, description: 'The downloader has not checked in' }]
 
@@ -346,10 +352,11 @@ configs:
             hide-url: true
 
       # The backup service posts after every run. One failed or missed backup alerts at once.
+      # Gatus refuses to start with an empty token.
       external-endpoints:
         - name: nightly
           group: backup
-          token: ${LUMAVAULT_BACKUP_PING_TOKEN:?set LUMAVAULT_BACKUP_PING_TOKEN in .env (openssl rand -hex 32)}
+          token: ${LUMAVAULT_BACKUP_PING_TOKEN:-}
           heartbeat:
             interval: 26h
           alerts:
