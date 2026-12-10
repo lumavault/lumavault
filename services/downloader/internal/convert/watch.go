@@ -1,0 +1,137 @@
+package convert
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+)
+
+// ErrStalled marks an ffmpeg or ffprobe run that was stopped because it made no progress, which
+// points at the machine, such as a hung disk, rather than at the file.
+var ErrStalled = errors.New("stopped making progress")
+
+// limits are the stall rules for one run. Tests shorten them.
+type limits struct {
+	stall     time.Duration
+	endBase   time.Duration
+	endPerGiB time.Duration
+	probe     time.Duration
+}
+
+var defaultLimits = limits{
+	stall:     constants.FFmpegStallTimeout,
+	endBase:   constants.FFmpegEndBase,
+	endPerGiB: constants.FFmpegEndPerGiB,
+	probe:     constants.FFprobeTimeout,
+}
+
+// watch says how to judge one ffmpeg run's progress. duration is the source's length, or zero
+// when unknown; sizeOf is the file whose size sets the end deadline.
+type watch struct {
+	duration time.Duration
+	sizeOf   string
+}
+
+// progress is the part of one ffmpeg -progress block that shows work moving.
+type progress struct {
+	outTime   time.Duration
+	totalSize int64
+}
+
+// runFFmpeg runs ffmpeg with its progress on stdout and stops it once that progress stops
+// moving for too long.
+func runFFmpeg(ctx context.Context, lim limits, w watch, args []string) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	r, pw := io.Pipe()
+	defer r.Close()
+	moved := make(chan progress)
+	go readProgress(ctx, r, moved)
+	go w.enforce(ctx, cancel, lim, moved)
+
+	args = append([]string{"-progress", "pipe:1", "-nostats"}, args...)
+	err := run(ctx, constants.FFmpegBinary, args, pw)
+	pw.Close()
+	return err
+}
+
+// readProgress sends each change in ffmpeg's progress output until ctx ends, then drains r so
+// ffmpeg never blocks writing to it.
+func readProgress(ctx context.Context, r io.Reader, moved chan<- progress) {
+	defer io.Copy(io.Discard, r) //nolint:errcheck
+	var last, cur progress
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		key, value, _ := strings.Cut(sc.Text(), "=")
+		switch key {
+		case "out_time_us":
+			if us, err := strconv.ParseInt(value, 10, 64); err == nil {
+				cur.outTime = time.Duration(us) * time.Microsecond
+			}
+		case "total_size":
+			if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+				cur.totalSize = n
+			}
+		case "progress":
+			if cur == last {
+				continue
+			}
+			last = cur
+			select {
+			case moved <- cur:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+// enforce cancels ctx with ErrStalled when no progress arrives in time. Before the end of the
+// source the stall timeout applies; at the end, or when the duration is unknown, ffmpeg may be
+// rewriting the file in silence, so the deadline grows with the file's size.
+func (w watch) enforce(ctx context.Context, cancel context.CancelCauseFunc, lim limits, moved <-chan progress) {
+	wait := lim.stall
+	if w.duration <= 0 {
+		wait = w.endDeadline(lim)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case p := <-moved:
+			wait = lim.stall
+			if w.duration <= 0 || float64(p.outTime) >= constants.FFmpegEndFraction*float64(w.duration) {
+				wait = w.endDeadline(lim)
+			}
+			timer.Reset(wait)
+		case <-timer.C:
+			cancel(fmt.Errorf("ffmpeg %w for %s", ErrStalled, wait))
+			return
+		}
+	}
+}
+
+func (w watch) endDeadline(lim limits) time.Duration {
+	var size int64
+	if info, err := os.Stat(w.sizeOf); err == nil {
+		size = info.Size()
+	}
+	return lim.endBase + time.Duration(float64(lim.endPerGiB)*float64(size)/(1<<30))
+}
+
+// runProbe runs ffprobe with a flat cap, since it prints no progress.
+func runProbe(ctx context.Context, lim limits, args []string, stdout io.Writer) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, lim.probe, fmt.Errorf("ffprobe %w for %s", ErrStalled, lim.probe))
+	defer cancel()
+	return run(ctx, constants.FFprobeBinary, args, stdout)
+}

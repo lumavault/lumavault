@@ -1,6 +1,7 @@
 import {
   isDuplicateSchemaObject,
   isForeignKeyViolation,
+  isPostgresNotReady,
   isUniqueViolation,
   pgErrorCode,
   pgErrorConstraint,
@@ -39,5 +40,18 @@ describe('db/errors', () => {
     expect(isDuplicateSchemaObject({ code: '42P07' })).toBe(true)
     expect(isDuplicateSchemaObject({ cause: { code: '42710' } })).toBe(true)
     expect(isDuplicateSchemaObject({ cause: { code: '23505' } })).toBe(false)
+  })
+
+  it('treats a dropped connection as not ready, directly or wrapped by Drizzle', () => {
+    const dropped = new Error('Connection terminated unexpectedly')
+
+    expect(isPostgresNotReady(dropped)).toBe(true)
+    expect(
+      isPostgresNotReady(
+        new Error('Failed query: select 1', { cause: dropped }),
+      ),
+    ).toBe(true)
+    expect(isPostgresNotReady({ cause: { code: '57P01' } })).toBe(true)
+    expect(isPostgresNotReady(new Error('syntax error'))).toBe(false)
   })
 })

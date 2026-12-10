@@ -6,10 +6,12 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   ApiKeyKind,
   App,
+  AuditAction,
   Role,
   WorkerRunStatus,
   WorkerRunTrigger,
   type ApiKeySchema,
+  type AuditEventSchema,
   type CreateApiKeyRequest,
   type HouseholdInviteSchema,
   type HouseholdSchema,
@@ -19,6 +21,7 @@ import {
   type MemberSchema,
   type UsageSchema,
   type UserSchema,
+  type WorkerRunEntrySchema,
   type WorkerRunSchema,
   type WorkerSchema,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
@@ -35,8 +38,14 @@ import type { MemberWithUser } from '#/data/auth/member/types.js'
 import type { Organization } from '#/data/auth/organization/types.js'
 import type { User } from '#/data/auth/user/types.js'
 import type { ApiKeyListing } from '#/data/iam/api-key/types.js'
+import type {
+  AuditAction as AuditActionName,
+  AuditEventListItem,
+} from '#/data/iam/audit-event/types.js'
 import type { HouseholdInvite } from '#/data/iam/household-invite/types.js'
 import type { Household } from '#/data/iam/household/types.js'
+import type { WorkerRunListItem } from '#/data/iam/worker-run/types.js'
+import { auditAction } from '#/db/schemas/iam.js'
 import {
   API_KEY_KIND_DOWNLOADER,
   API_KEY_KIND_SUPER_ADMIN,
@@ -337,4 +346,74 @@ export function sharedLibraryAppFromWire(app: App): IamApp {
     throw new ConnectError('app has no shared library', Code.InvalidArgument)
   }
   return parsed
+}
+
+// Audit actions pair by name: household.allowance_update is AUDIT_ACTION_HOUSEHOLD_ALLOWANCE_UPDATE.
+const AUDIT_ACTION_TO_WIRE = new Map<AuditActionName, AuditAction>(
+  auditAction.enumValues.map((name) => [
+    name,
+    AuditAction[
+      name.toUpperCase().replace('.', '_') as keyof typeof AuditAction
+    ],
+  ]),
+)
+const AUDIT_ACTION_FROM_WIRE = new Map(
+  [...AUDIT_ACTION_TO_WIRE].map(([name, wire]) => [wire, name]),
+)
+
+export function auditActionToWire(action: AuditActionName): AuditAction {
+  return AUDIT_ACTION_TO_WIRE.get(action) ?? AuditAction.UNSPECIFIED
+}
+
+/** The stored action name for a wire filter. Undefined for UNSPECIFIED, which matches every action. */
+export function auditActionFromWire(
+  action: AuditAction,
+): AuditActionName | undefined {
+  if (action === AuditAction.UNSPECIFIED) {
+    return undefined
+  }
+  const name = AUDIT_ACTION_FROM_WIRE.get(action)
+  if (!name) {
+    throw new ConnectError('action is not a known value', Code.InvalidArgument)
+  }
+  return name
+}
+
+type AuditValues = MessageInitShape<typeof AuditEventSchema>['before']
+
+export function auditEventToWire({
+  event: e,
+  household,
+}: AuditEventListItem): MessageInitShape<typeof AuditEventSchema> {
+  return {
+    id: e.id,
+    createdAt: timestampFromDate(e.createdAt),
+    action: auditActionToWire(e.action),
+    actorUserId: e.actorUserId ?? '',
+    actorEmail: e.actorEmail ?? '',
+    householdId: e.householdId ?? '',
+    householdName: household?.name ?? '',
+    targetType: e.targetType ?? '',
+    targetId: e.targetId ?? '',
+    before: (e.before ?? undefined) as AuditValues,
+    after: (e.after ?? undefined) as AuditValues,
+    ip: e.ip ?? '',
+    userAgent: e.userAgent ?? '',
+    requestId: e.requestId ?? '',
+  }
+}
+
+export function workerRunEntryToWire({
+  run,
+  actor,
+}: WorkerRunListItem): MessageInitShape<typeof WorkerRunEntrySchema> {
+  return {
+    id: run.id,
+    workerId: run.workerId,
+    run: workerRunToWire({
+      ...run,
+      durationMs: run.finishedAt.getTime() - run.startedAt.getTime(),
+    }),
+    actorEmail: actor?.email ?? '',
+  }
 }

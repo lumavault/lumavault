@@ -22,9 +22,9 @@ import {
   ViewerStep,
   CandidateDropReason as WireDropReason,
   type CandidateVerdictSchema,
+  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
-  type DownloadedAudioTrack,
   type DownloadJobSchema,
   type DownloadLocationSchema,
   type DownloadTaskSchema,
@@ -679,6 +679,14 @@ export function raceTaskToWire(
 }
 
 /** FailedPrecondition error for a downloader call whose job was cancelled or lease lost. */
+/** Postgres or another backing service went away mid-request; a later retry may work. */
+export function serviceUnavailableError(): ConnectError {
+  return new ConnectError(
+    'a backing service is unavailable, try again',
+    Code.Unavailable,
+  )
+}
+
 export function staleLeaseError(): ConnectError {
   return new ConnectError(
     'job was cancelled or its lease was lost',

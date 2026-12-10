@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 )
 
@@ -29,6 +30,7 @@ func TestClassify(t *testing.T) {
 		{"failed storage wait retries", retryable(fmt.Errorf("%w; could not report the wait for storage: %w", connect.NewError(connect.CodeResourceExhausted, "Cinema is full right now"), connect.NewError(connect.CodeUnavailable, "down"))), false, failRetry},
 		{"rejected file blames the release", retryable(connect.NewError(connect.CodeInvalidArgument, "unsupported media format")), false, failRelease},
 		{"unavailable api retries", retryable(connect.NewError(connect.CodeUnavailable, "down")), false, failRetry},
+		{"stalled ffmpeg retries", fmt.Errorf("convert: ffmpeg %w for 2m0s", convert.ErrStalled), false, failRetry},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

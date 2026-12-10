@@ -8,6 +8,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 )
 
@@ -56,14 +57,15 @@ func (k failureKind) wire() cinemav1.DownloadFailureKind {
 // upload waits for storage instead. Skips come first so a candidate that can never
 // fit is not retried forever. Any other error while the VPN is down is retryable, since the
 // claim loop waits for the tunnel before trying again. An API rejection of the file itself
-// (InvalidArgument) still blames the release even when the call was marked retryable.
+// (InvalidArgument) still blames the release even when the call was marked retryable. A
+// stalled ffmpeg points at the machine, such as a hung disk, so it retries too.
 func classify(err error, vpnDown bool) failureKind {
 	switch {
 	case errors.Is(err, tempdisk.ErrTooLarge),
 		errors.Is(err, errNotHigherPreset),
 		errors.Is(err, errDurationOff):
 		return failSkip
-	case vpnDown:
+	case vpnDown, errors.Is(err, convert.ErrStalled):
 		return failRetry
 	case connect.CodeOf(err) == connect.CodeInvalidArgument:
 		return failRelease

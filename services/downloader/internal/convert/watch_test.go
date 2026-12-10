@@ -1,0 +1,105 @@
+package convert
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// fakeTools puts fake ffprobe and ffmpeg scripts first on PATH. ffprobe reports one video
+// stream ten seconds long.
+func fakeTools(t *testing.T, ffprobe, ffmpeg string) {
+	t.Helper()
+	dir := t.TempDir()
+	if ffprobe == "" {
+		ffprobe = `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}'`
+	}
+	for name, body := range map[string]string{"ffprobe": ffprobe, "ffmpeg": ffmpeg} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func fastConverter() *Converter {
+	c := New(1)
+	c.limits = limits{stall: 300 * time.Millisecond, endBase: time.Second, endPerGiB: time.Second, probe: 300 * time.Millisecond}
+	return c
+}
+
+func convertFake(t *testing.T, c *Converter) (time.Duration, error) {
+	t.Helper()
+	dir := t.TempDir()
+	start := time.Now()
+	err := c.Convert(context.Background(), filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), "")
+	return time.Since(start), err
+}
+
+func TestConvertStopsASilentFFmpeg(t *testing.T) {
+	fakeTools(t, "", "exec sleep 30")
+	c := fastConverter()
+	took, err := convertFake(t, c)
+	if !errors.Is(err, ErrStalled) {
+		t.Fatalf("err = %v, want ErrStalled", err)
+	}
+	if took > 5*time.Second {
+		t.Errorf("took %s to stop a stalled ffmpeg", took)
+	}
+	// The slot is free again for the next job.
+	select {
+	case c.slots <- struct{}{}:
+	default:
+		t.Error("conversion slot still held")
+	}
+}
+
+func TestConvertStopsFFmpegWhoseProgressStopsMidway(t *testing.T) {
+	fakeTools(t, "", `printf 'out_time_us=1000000\ntotal_size=10\nprogress=continue\n'; exec sleep 30`)
+	if _, err := convertFake(t, fastConverter()); !errors.Is(err, ErrStalled) {
+		t.Fatalf("err = %v, want ErrStalled", err)
+	}
+}
+
+func TestConvertLetsSlowProgressFinish(t *testing.T) {
+	fakeTools(t, "", `for i in 1 2 3 4 5 6; do printf 'out_time_us=%s000000\nprogress=continue\n' $i; sleep 0.15; done`)
+	if _, err := convertFake(t, fastConverter()); err != nil {
+		t.Fatalf("err = %v, want a finished conversion", err)
+	}
+}
+
+func TestConvertGivesTheFaststartPassTheEndDeadline(t *testing.T) {
+	// At the end of the ten second source ffmpeg goes quiet for longer than the stall timeout
+	// but within the end deadline, as it does while it moves the index to the front.
+	fakeTools(t, "", `printf 'out_time_us=10000000\nprogress=continue\n'; sleep 0.6`)
+	if _, err := convertFake(t, fastConverter()); err != nil {
+		t.Fatalf("err = %v, want a finished conversion", err)
+	}
+}
+
+func TestProbeStopsAHungFFprobe(t *testing.T) {
+	fakeTools(t, "exec sleep 30", "true")
+	if _, err := convertFake(t, fastConverter()); !errors.Is(err, ErrStalled) {
+		t.Fatalf("err = %v, want ErrStalled", err)
+	}
+}
+
+func TestEndDeadlineGrowsWithFileSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.mp4")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, 3<<30); err != nil {
+		t.Fatal(err)
+	}
+	lim := limits{endBase: 2 * time.Minute, endPerGiB: time.Minute}
+	if got := (watch{sizeOf: path}).endDeadline(lim); got != 5*time.Minute {
+		t.Errorf("end deadline = %s, want 5m", got)
+	}
+	if got := (watch{sizeOf: filepath.Join(t.TempDir(), "missing")}).endDeadline(lim); got != 2*time.Minute {
+		t.Errorf("end deadline of a missing file = %s, want 2m", got)
+	}
+}

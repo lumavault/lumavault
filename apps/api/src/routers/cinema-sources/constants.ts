@@ -1,3 +1,5 @@
+import { Code } from '@connectrpc/connect'
+
 // How long a claim or renewal holds a download job. The downloader renews every 15 seconds,
 // so a crashed downloader's job goes back to the queue a couple of minutes later.
 export const DOWNLOAD_LEASE_MS = 2 * 60 * 1000
@@ -38,3 +40,11 @@ export const REPLACED_COPY_RELEASE_DELAY_MS = (6 * 60 + 5) * 60 * 1000
 
 // A viewer's Requests page keeps finished requests this long after their job ends.
 export const MY_FINISHED_REQUESTS_MS = 30 * 24 * 60 * 60 * 1000
+
+// Finish errors the downloader retries, so the API keeps the uploads for the next try.
+export const FINISH_RETRY_CODES: ReadonlySet<Code> = new Set([
+  Code.Aborted,
+  Code.Unavailable,
+  Code.DeadlineExceeded,
+  Code.ResourceExhausted,
+])
