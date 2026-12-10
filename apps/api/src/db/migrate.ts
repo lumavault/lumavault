@@ -1,8 +1,9 @@
 import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { sql } from 'drizzle-orm'
-import { readMigrationFiles } from 'drizzle-orm/migrator'
+import { readMigrationFiles, type MigrationMeta } from 'drizzle-orm/migrator'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 
@@ -13,8 +14,9 @@ import {
   MIGRATIONS_TABLE,
   type DbSchema,
 } from './constants.js'
+import { dumpDatabase } from './dump.js'
 import { isDuplicateSchemaObject } from './errors.js'
-import { createDatabase, type Db } from './index.js'
+import { createDatabase, waitForDatabase, type Db } from './index.js'
 
 export const MIGRATIONS_DIR = fileURLToPath(
   new URL(`../../${MIGRATIONS_DIR_NAME}/`, import.meta.url),
@@ -22,6 +24,8 @@ export const MIGRATIONS_DIR = fileURLToPath(
 
 export interface MigrateOptions {
   migrationsDir?: string
+  /** Runs once under the migration lock before the first pending migration, and never when none is pending. */
+  beforeApply?: () => Promise<void>
 }
 
 /** True when a path exists on disk. Only ENOENT returns false; other errors rethrow. */
@@ -88,15 +92,34 @@ export async function hasRecordedMigrations(
   return rowRes.rows[0]?.has_rows === true
 }
 
-// Applies every migration whose SQL hash is not yet recorded in the schema's tracking table.
+// Lists the migrations whose SQL hash is not yet recorded in the schema's tracking table.
 // Tracking by hash instead of Drizzle's latest created_at watermark lets worktrees sharing one
 // Postgres rebase migrations or merge them out of timestamp order without re-running or skipping DDL.
-async function applySchemaMigrations(
+async function listPendingMigrations(
   db: Db,
   schema: DbSchema,
   migrationsFolder: string,
-): Promise<void> {
+): Promise<MigrationMeta[]> {
   const migrations = readMigrationFiles({ migrationsFolder })
+  const regclass = `"${schema}"."${MIGRATIONS_TABLE}"`
+  const existsRes = await db.execute<{ rel: string | null }>(
+    sql`select to_regclass(${regclass}) as rel`,
+  )
+  if (!existsRes.rows[0]?.rel) {
+    return migrations
+  }
+  const appliedRes = await db.execute<{ hash: string }>(sql`
+    select hash from ${sql.identifier(schema)}.${sql.identifier(MIGRATIONS_TABLE)}
+  `)
+  const appliedHashes = new Set(appliedRes.rows.map((row) => row.hash))
+  return migrations.filter((migration) => !appliedHashes.has(migration.hash))
+}
+
+async function applySchemaMigrations(
+  db: Db,
+  schema: DbSchema,
+  pending: MigrationMeta[],
+): Promise<void> {
   await db.execute(sql`create schema if not exists ${sql.identifier(schema)}`)
   await db.execute(sql`
     create table if not exists ${sql.identifier(schema)}.${sql.identifier(MIGRATIONS_TABLE)} (
@@ -105,13 +128,6 @@ async function applySchemaMigrations(
       created_at bigint
     )
   `)
-  const appliedRes = await db.execute<{ hash: string }>(sql`
-    select hash from ${sql.identifier(schema)}.${sql.identifier(MIGRATIONS_TABLE)}
-  `)
-  const appliedHashes = new Set(appliedRes.rows.map((row) => row.hash))
-  const pending = migrations.filter(
-    (migration) => !appliedHashes.has(migration.hash),
-  )
   if (pending.length === 0) {
     return
   }
@@ -140,15 +156,28 @@ export async function migrateAll(
   const migrationsDir = options.migrationsDir ?? MIGRATIONS_DIR
   return withMigrationLock(pool, async (client) => {
     const clientDb = drizzle(client)
-    const migrated: DbSchema[] = []
+    const plans: Array<{
+      schema: DbSchema
+      hadMigrations: boolean
+      pending: MigrationMeta[]
+    }> = []
     for (const schema of DB_SCHEMAS) {
       const folder = join(migrationsDir, schema)
       if (!(await pathExists(folder))) {
         continue
       }
-      const hadMigrations = await hasRecordedMigrations(clientDb, schema)
+      plans.push({
+        schema,
+        hadMigrations: await hasRecordedMigrations(clientDb, schema),
+        pending: await listPendingMigrations(clientDb, schema, folder),
+      })
+    }
+    if (options.beforeApply && plans.some((plan) => plan.pending.length > 0)) {
+      await options.beforeApply()
+    }
+    for (const { schema, hadMigrations, pending } of plans) {
       try {
-        await applySchemaMigrations(clientDb, schema, folder)
+        await applySchemaMigrations(clientDb, schema, pending)
       } catch (err) {
         if (!hadMigrations && isDuplicateSchemaObject(err)) {
           throw new Error(
@@ -158,22 +187,44 @@ export async function migrateAll(
         }
         throw err
       }
-      migrated.push(schema)
     }
-    return migrated
+    return plans.map((plan) => plan.schema)
   })
 }
 
+// With --dump-dir, dumps the database there first whenever a migration is pending.
 async function runCli(): Promise<void> {
   const url = process.env.DATABASE_URL
   if (!url) {
     console.error('DATABASE_URL is required')
     process.exit(1)
   }
+  const { values } = parseArgs({ options: { 'dump-dir': { type: 'string' } } })
+  const dumpDir = values['dump-dir']
   const database = createDatabase(url)
+  let dumpPath: string | undefined
   try {
-    const migrated = await migrateAll(database.pool)
+    await waitForDatabase(database.pool)
+    const migrated = await migrateAll(database.pool, {
+      beforeApply: dumpDir
+        ? async () => {
+            dumpPath = await dumpDatabase(url, dumpDir)
+            console.info(`dumped postgres to ${dumpPath} before migrating`)
+          }
+        : undefined,
+    })
+    if (dumpDir && !dumpPath) {
+      console.info('no migration pending, so no dump was taken')
+    }
     console.info(`migrated schemas: ${migrated.join(', ')}`)
+  } catch (err) {
+    console.error(
+      dumpPath
+        ? `migration failed, so the API will not start; Postgres may be partly migrated, and ${dumpPath} holds it as it was before (docs/NAS.md, Restore the pre-migration dump)`
+        : 'migration failed, so the API will not start',
+    )
+    console.error(err)
+    process.exitCode = 1
   } finally {
     await database.close()
   }
