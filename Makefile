@@ -18,7 +18,7 @@ JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
 SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
-.PHONY: proto build test lint ci check-api-dist run dev prod prod-build flows flows-ui clean \
+.PHONY: proto build test lint ci notices check-api-dist run dev prod prod-build flows flows-ui clean \
 	backup backup-init backup-check restore \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
@@ -143,6 +143,10 @@ flows: $(PROTO_STAMP) $(SDK_BUILD)
 
 flows-ui: $(PROTO_STAMP) $(SDK_BUILD)
 	$(PNPM) --filter @lumavault/e2e run flows:ui
+
+# Rewrite THIRD_PARTY_NOTICES.md from the Go, npm, and Swift dependencies. Run after changing them.
+notices:
+	node scripts/third-party-notices.mjs
 
 clean:
 	rm -rf bin/ core/gen/ services/downloader/gen/ sdk/web/src/gen/ sdk/web/dist/ sdk/swift/Sources/LumaVaultSDK/Gen/
