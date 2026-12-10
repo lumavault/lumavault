@@ -1,9 +1,9 @@
-import { resolveArtSlotUpdate } from '#/data/cinema/art.js'
+import { resolveArtSlotUpdate, type ArtSlotRetry } from '#/data/cinema/art.js'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaEpisodes } from '#/db/schemas/cinema.js'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
 import type { UpdateEpisodeArtInput, UpdateEpisodeArtResult } from './types.js'
 
@@ -63,4 +63,22 @@ export async function updateEpisodeArt(
     applied: { still: still.applied },
     replacedObjectIds,
   }
+}
+
+/** Stores the backoff state of an episode's still; leaves updatedAt alone, as the art itself did not change. */
+export async function updateEpisodeArtRetry(
+  db: DbOrTx,
+  episodeId: string,
+  retry: ArtSlotRetry,
+): Promise<void> {
+  await db
+    .update(cinemaEpisodes)
+    .set({
+      stillFailures: retry.failures,
+      stillNextTryAt: retry.nextTryAt,
+      stillGaveUpPath: retry.gaveUpPath,
+      updatedAt: sql`${cinemaEpisodes.updatedAt}`,
+    })
+    .where(eq(cinemaEpisodes.id, uuid(episodeId)))
+    .catch(noRowsOnBadUuid)
 }

@@ -91,6 +91,7 @@ export function createCinemaArtWorker(
           replaced: 0,
           cleared: 0,
           failed: 1,
+          gaveUp: 0,
           stoppedByRateLimit: false,
         }
       })
@@ -148,6 +149,7 @@ function formatArtSummary(summary: ArtSweepSummary): string {
   if (summary.replaced > 0) parts.push(`replaced ${summary.replaced}`)
   if (summary.cleared > 0) parts.push(`cleared ${summary.cleared}`)
   if (summary.failed > 0) parts.push(`failed ${summary.failed}`)
+  if (summary.gaveUp > 0) parts.push(`gave up on ${summary.gaveUp}`)
   if (parts.length === 0) {
     return summary.stoppedByRateLimit
       ? 'Stopped on TMDB rate limit'

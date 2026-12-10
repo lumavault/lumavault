@@ -1,4 +1,4 @@
-import { and, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
+import { and, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
 /**
@@ -10,6 +10,40 @@ export interface ArtSlotUpdate {
   expectedPath?: string | null
   objectId: string | null
   syncedPath: string | null
+}
+
+/** Backoff state for one art slot whose copies keep failing. */
+export interface ArtSlotRetry {
+  failures: number
+  nextTryAt: Date | null
+  /** The TMDB path the art worker stopped trying after repeated 404s. */
+  gaveUpPath: string | null
+}
+
+/** A slot with no failures to wait out. */
+export const NO_ART_RETRY: ArtSlotRetry = {
+  failures: 0,
+  nextTryAt: null,
+  gaveUpPath: null,
+}
+
+/**
+ * Matches art slots the worker may work on now: clearing is always due, while copying waits
+ * out the slot's backoff and skips a path the worker gave up on.
+ */
+export function artSlotDue(
+  path: AnyPgColumn,
+  nextTryAt: AnyPgColumn,
+  gaveUpPath: AnyPgColumn,
+  now: Date,
+): SQL {
+  return or(
+    isNull(path),
+    and(
+      or(isNull(nextTryAt), lte(nextTryAt, now)),
+      sql`${gaveUpPath} is distinct from ${path}`,
+    ),
+  )!
 }
 
 /**

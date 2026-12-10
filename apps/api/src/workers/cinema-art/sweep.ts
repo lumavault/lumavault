@@ -1,16 +1,30 @@
-import type { ArtSlotUpdate } from '#/data/cinema/art.js'
+import {
+  NO_ART_RETRY,
+  type ArtSlotRetry,
+  type ArtSlotUpdate,
+} from '#/data/cinema/art.js'
 import { getEpisodesNeedingArt } from '#/data/cinema/episode/get-episode.js'
-import { updateEpisodeArt } from '#/data/cinema/episode/update-episode.js'
+import {
+  updateEpisodeArt,
+  updateEpisodeArtRetry,
+} from '#/data/cinema/episode/update-episode.js'
 import { getMoviesNeedingArt } from '#/data/cinema/movie/get-movie.js'
-import { updateMovieArt } from '#/data/cinema/movie/update-movie.js'
+import {
+  updateMovieArt,
+  updateMovieArtRetry,
+} from '#/data/cinema/movie/update-movie.js'
 import { getSeriesNeedingArt } from '#/data/cinema/series/get-series.js'
-import { updateSeriesArt } from '#/data/cinema/series/update-series.js'
+import {
+  updateSeriesArt,
+  updateSeriesArtRetry,
+} from '#/data/cinema/series/update-series.js'
 import type { PageCursor } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
+import { nextTryAfterFailure } from '#/lib/retry.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { releaseObject, storeServerObject } from '#/services/quotas/index.js'
 
-import { ART_SYNC_BATCH_SIZE } from './constants.js'
+import { ART_GIVE_UP_FAILURES, ART_SYNC_BATCH_SIZE } from './constants.js'
 import {
   ArtFetchError,
   fetchTmdbImage,
@@ -23,6 +37,8 @@ export interface ArtSweepSummary {
   replaced: number
   cleared: number
   failed: number
+  /** Slots whose image kept returning 404, left alone until TMDB reports a new path. */
+  gaveUp: number
   stoppedByRateLimit: boolean
 }
 
@@ -37,6 +53,7 @@ interface SlotState {
   syncedPath: string | null
   objectId: string | null
   claimActive: boolean
+  retry: ArtSlotRetry
 }
 
 interface SlotCommitResult {
@@ -49,6 +66,8 @@ type CommitSlotFn = (
   update: ArtSlotUpdate,
 ) => Promise<SlotCommitResult | null>
 
+type SaveRetryFn = (retry: ArtSlotRetry) => Promise<void>
+
 type SlotOutcome = 'copied' | 'replaced' | 'cleared' | 'noop'
 
 function slotNeedsSync(slot: SlotState): boolean {
@@ -56,6 +75,40 @@ function slotNeedsSync(slot: SlotState): boolean {
     return !slot.claimActive || slot.syncedPath !== slot.path
   }
   return slot.objectId !== null || slot.syncedPath !== null
+}
+
+// Clearing is always due; copying waits out the slot's backoff and skips a dead path.
+function slotIsDue(slot: SlotState, now: Date): boolean {
+  if (slot.path === null) {
+    return true
+  }
+  const { nextTryAt, gaveUpPath } = slot.retry
+  return (nextTryAt === null || nextTryAt <= now) && gaveUpPath !== slot.path
+}
+
+function hasRetryState(retry: ArtSlotRetry): boolean {
+  return (
+    retry.failures > 0 || retry.nextTryAt !== null || retry.gaveUpPath !== null
+  )
+}
+
+// Each failure doubles the wait before the next copy. A path that keeps returning 404 is
+// dropped after ART_GIVE_UP_FAILURES tries, with the count reset so a new path starts fresh.
+function retryAfterFailure(
+  slot: SlotState,
+  err: unknown,
+  now: Date,
+): ArtSlotRetry {
+  const failures = slot.retry.failures + 1
+  const notFound = err instanceof ArtFetchError && err.status === 404
+  if (notFound && failures >= ART_GIVE_UP_FAILURES) {
+    return { ...NO_ART_RETRY, gaveUpPath: slot.path }
+  }
+  return {
+    failures,
+    nextTryAt: nextTryAfterFailure(failures, now),
+    gaveUpPath: null,
+  }
 }
 
 async function releaseBestEffort(
@@ -144,23 +197,36 @@ async function runSlot(
   kind: ArtKind,
   slot: SlotState,
   commitSlot: CommitSlotFn,
+  saveRetry: SaveRetryFn,
   options: ArtSweepOptions,
   summary: ArtSweepSummary,
 ): Promise<boolean> {
-  if (!slotNeedsSync(slot)) {
+  const now = new Date((options.now ?? Date.now)())
+  if (!slotNeedsSync(slot) || !slotIsDue(slot, now)) {
     return true
   }
   try {
     const outcome = await syncArtSlot(ctx, kind, slot, commitSlot, options)
     recordOutcome(summary, outcome)
+    if (outcome !== 'noop' && hasRetryState(slot.retry)) {
+      await saveRetry(NO_ART_RETRY)
+    }
     return true
   } catch (err) {
     options.onError?.(err)
     summary.failed += 1
+    // A rate limit is TMDB's outage, not this slot's, so it stops the pass without a backoff.
     if (err instanceof ArtFetchError && err.reason === 'rate_limited') {
       summary.stoppedByRateLimit = true
       return false
     }
+    const retry = retryAfterFailure(slot, err, now)
+    if (retry.gaveUpPath !== null) {
+      summary.gaveUp += 1
+    }
+    await saveRetry(retry).catch((saveErr: unknown) =>
+      options.onError?.(saveErr),
+    )
     return true
   }
 }
@@ -202,10 +268,12 @@ interface PosterBackdropRow {
   posterSyncedPath: string | null
   posterObjectId: string | null
   posterClaimActive: boolean
+  posterRetry: ArtSlotRetry
   backdropPath: string | null
   backdropSyncedPath: string | null
   backdropObjectId: string | null
   backdropClaimActive: boolean
+  backdropRetry: ArtSlotRetry
 }
 
 type UpdatePosterBackdropFn = (
@@ -217,10 +285,18 @@ type UpdatePosterBackdropFn = (
   replacedObjectIds: string[]
 } | null>
 
+type UpdatePosterBackdropRetryFn = (
+  db: DbOrTx,
+  id: string,
+  slot: 'poster' | 'backdrop',
+  retry: ArtSlotRetry,
+) => Promise<void>
+
 async function syncPosterAndBackdrop(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
   row: PosterBackdropRow,
   updateArt: UpdatePosterBackdropFn,
+  updateRetry: UpdatePosterBackdropRetryFn,
   options: ArtSweepOptions,
   summary: ArtSweepSummary,
 ): Promise<boolean> {
@@ -232,6 +308,7 @@ async function syncPosterAndBackdrop(
       syncedPath: row.posterSyncedPath,
       objectId: row.posterObjectId,
       claimActive: row.posterClaimActive,
+      retry: row.posterRetry,
     },
     async (tx, poster) => {
       const res = await updateArt(tx, row.id, { poster })
@@ -242,6 +319,7 @@ async function syncPosterAndBackdrop(
           }
         : null
     },
+    (retry) => updateRetry(ctx.db, row.id, 'poster', retry),
     options,
     summary,
   )
@@ -256,6 +334,7 @@ async function syncPosterAndBackdrop(
       syncedPath: row.backdropSyncedPath,
       objectId: row.backdropObjectId,
       claimActive: row.backdropClaimActive,
+      retry: row.backdropRetry,
     },
     async (tx, backdrop) => {
       const res = await updateArt(tx, row.id, { backdrop })
@@ -266,6 +345,7 @@ async function syncPosterAndBackdrop(
           }
         : null
     },
+    (retry) => updateRetry(ctx.db, row.id, 'backdrop', retry),
     options,
     summary,
   )
@@ -285,13 +365,22 @@ export async function copyPendingCinemaArt(
     replaced: 0,
     cleared: 0,
     failed: 0,
+    gaveUp: 0,
     stoppedByRateLimit: false,
   }
+  const now = () => new Date((options.now ?? Date.now)())
 
   const continueAfterMovies = await sweepPages(
-    (after, limit) => getMoviesNeedingArt(ctx.db, { after, limit }),
+    (after, limit) => getMoviesNeedingArt(ctx.db, { after, limit, now: now() }),
     (movie) =>
-      syncPosterAndBackdrop(ctx, movie, updateMovieArt, options, summary),
+      syncPosterAndBackdrop(
+        ctx,
+        movie,
+        updateMovieArt,
+        updateMovieArtRetry,
+        options,
+        summary,
+      ),
     batchSize,
     options.shouldStop,
   )
@@ -300,9 +389,16 @@ export async function copyPendingCinemaArt(
   }
 
   const continueAfterSeries = await sweepPages(
-    (after, limit) => getSeriesNeedingArt(ctx.db, { after, limit }),
+    (after, limit) => getSeriesNeedingArt(ctx.db, { after, limit, now: now() }),
     (series) =>
-      syncPosterAndBackdrop(ctx, series, updateSeriesArt, options, summary),
+      syncPosterAndBackdrop(
+        ctx,
+        series,
+        updateSeriesArt,
+        updateSeriesArtRetry,
+        options,
+        summary,
+      ),
     batchSize,
     options.shouldStop,
   )
@@ -311,7 +407,8 @@ export async function copyPendingCinemaArt(
   }
 
   await sweepPages(
-    (after, limit) => getEpisodesNeedingArt(ctx.db, { after, limit }),
+    (after, limit) =>
+      getEpisodesNeedingArt(ctx.db, { after, limit, now: now() }),
     async (episode) =>
       runSlot(
         ctx,
@@ -321,6 +418,7 @@ export async function copyPendingCinemaArt(
           syncedPath: episode.stillSyncedPath,
           objectId: episode.stillObjectId,
           claimActive: episode.stillClaimActive,
+          retry: episode.stillRetry,
         },
         async (tx, still) => {
           const res = await updateEpisodeArt(tx, episode.id, { still })
@@ -331,6 +429,7 @@ export async function copyPendingCinemaArt(
               }
             : null
         },
+        (retry) => updateEpisodeArtRetry(ctx.db, episode.id, retry),
         options,
         summary,
       ),

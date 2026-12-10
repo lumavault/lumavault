@@ -37,13 +37,15 @@ export interface MatchSweepOptions {
   now?: () => number
   shouldStop?: () => boolean
   skipFileIds?: ReadonlySet<string>
+  /** Tries files whose failure backoff has not run out yet. */
+  ignoreFailureBackoff?: boolean
   onFileUncertain?: (mediaFileId: string) => void
   onError?: (err: unknown) => void
 }
 
 export interface MatchRunOptions {
-  /** Clears the uncertain-file retry backoff before running this pass. */
-  bypassUncertainBackoff?: boolean
+  /** Clears the uncertain-file wait and ignores the failure backoff for this pass. */
+  bypassBackoff?: boolean
 }
 
 export interface CinemaMatcher {

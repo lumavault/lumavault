@@ -1,9 +1,13 @@
 import { upsertEpisode } from '#/data/cinema/episode/upsert-episode.js'
 import { getMediaFilePage } from '#/data/cinema/media-file/get-media-file.js'
-import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
+import {
+  linkMediaFileToTarget,
+  updateMediaFileMatchRetry,
+} from '#/data/cinema/media-file/update-media-file.js'
 import { upsertMovie } from '#/data/cinema/movie/upsert-movie.js'
 import { upsertSeries } from '#/data/cinema/series/upsert-series.js'
 import type { PageCursor } from '#/data/sql.js'
+import { nextTryAfterFailure } from '#/lib/retry.js'
 import {
   createTmdbClient,
   TmdbError,
@@ -111,6 +115,7 @@ export async function matchUnmatchedMediaFiles(
   while (!options.shouldStop?.()) {
     const page = await getMediaFilePage(ctx.db, {
       filter: 'unmatched',
+      dueAt: options.ignoreFailureBackoff ? undefined : new Date(now()),
       after,
       limit: batchSize,
     })
@@ -134,6 +139,7 @@ export async function matchUnmatchedMediaFiles(
         continue
       }
 
+      const { matchFailures } = item.file
       try {
         const outcome = await tryMatchOneFile(ctx, tmdb, item.file.id, parsed)
         if (outcome === 'matched') {
@@ -144,6 +150,12 @@ export async function matchUnmatchedMediaFiles(
           }
           skipped += 1
         }
+        if (matchFailures > 0) {
+          await updateMediaFileMatchRetry(ctx.db, item.file.id, {
+            matchFailures: 0,
+            nextMatchAt: null,
+          })
+        }
       } catch (err) {
         if (err instanceof TmdbError) {
           if (err.reason !== 'not_configured') {
@@ -152,8 +164,13 @@ export async function matchUnmatchedMediaFiles(
           // Stop the sweep immediately on TMDB outage, rate limit, or missing key so we retry later.
           return { matched, skipped, stoppedByCatalogError: true }
         }
+        // Any other error is this file's, so it waits longer after each one.
         options.onError?.(err)
         skipped += 1
+        await updateMediaFileMatchRetry(ctx.db, item.file.id, {
+          matchFailures: matchFailures + 1,
+          nextMatchAt: nextTryAfterFailure(matchFailures + 1, new Date(now())),
+        }).catch((saveErr: unknown) => options.onError?.(saveErr))
       }
     }
 
