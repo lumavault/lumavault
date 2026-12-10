@@ -11,6 +11,7 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
+import { ApproveSweepDialog } from '#/components/admin/workers/approve-sweep-dialog'
 import { WorkerCard } from '#/components/admin/workers/worker-card'
 import { rpcErrorMessage } from '#/lib/format'
 import { RefreshCwIcon, WrenchIcon } from 'lucide-react'
@@ -18,21 +19,31 @@ import { toast } from 'sonner'
 
 function AdminWorkersPage() {
   const workersQuery = useQuery(IamService.method.listWorkers)
+  const workers = workersQuery.data?.workers ?? []
+  const hasGc = workers.some((w) => w.supportsAllowLargeSweep)
+  const sweepQuery = useQuery(
+    IamService.method.getLastGarbageCollection,
+    undefined,
+    { enabled: hasGc },
+  )
   const runWorker = useMutation(IamService.method.runWorker)
+  // A mutation, not a query: the preview walks every chunk, so it runs only when asked.
+  const previewGc = useMutation(IamService.method.previewGarbageCollection)
 
   const [pendingIds, setPendingIds] = React.useState<Set<string>>(
     () => new Set(),
   )
   const [confirmForceWorker, setConfirmForceWorker] =
     React.useState<Worker | null>(null)
+  const [approveWorker, setApproveWorker] = React.useState<Worker | null>(null)
 
-  async function executeWorker(workerId: string, ignoreGracePeriod: boolean) {
+  async function executeWorker(
+    workerId: string,
+    options: { ignoreGracePeriod?: boolean; allowLargeSweep?: boolean } = {},
+  ) {
     setPendingIds((prev) => new Set(prev).add(workerId))
     try {
-      const res = await runWorker.mutateAsync({
-        workerId,
-        ignoreGracePeriod,
-      })
+      const res = await runWorker.mutateAsync({ workerId, ...options })
       const label = res.worker?.name ?? workerId
       const summary = res.run?.summary || 'Completed.'
       toast.success(`${label}: ${summary}`)
@@ -45,6 +56,7 @@ function AdminWorkersPage() {
         return next
       })
       void workersQuery.refetch()
+      if (hasGc) void sweepQuery.refetch()
     }
   }
 
@@ -52,10 +64,25 @@ function AdminWorkersPage() {
     if (!confirmForceWorker) return
     const target = confirmForceWorker
     setConfirmForceWorker(null)
-    await executeWorker(target.id, true)
+    await executeWorker(target.id, { ignoreGracePeriod: true })
   }
 
-  const workers = workersQuery.data?.workers ?? []
+  function requestApprove(worker: Worker) {
+    setApproveWorker(worker)
+    previewGc.mutate({})
+  }
+
+  function closeApprove() {
+    setApproveWorker(null)
+    previewGc.reset()
+  }
+
+  function runFromApproveDialog(allowLargeSweep: boolean) {
+    if (!approveWorker) return
+    const target = approveWorker
+    closeApprove()
+    void executeWorker(target.id, { allowLargeSweep })
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,8 +131,20 @@ function AdminWorkersPage() {
               key={worker.id}
               worker={worker}
               isPending={pendingIds.has(worker.id)}
-              onRun={(id, ignoreGrace) => void executeWorker(id, ignoreGrace)}
+              onRun={(id, ignoreGracePeriod) =>
+                void executeWorker(id, { ignoreGracePeriod })
+              }
               onRequestForceRun={setConfirmForceWorker}
+              onRequestApprove={requestApprove}
+              lastSweep={
+                worker.supportsAllowLargeSweep
+                  ? {
+                      sweep: sweepQuery.data?.lastSweep,
+                      isPending: sweepQuery.isPending,
+                      error: sweepQuery.error,
+                    }
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -128,6 +167,18 @@ function AdminWorkersPage() {
           confirmForceWorker !== null && pendingIds.has(confirmForceWorker.id)
         }
         onConfirm={() => void handleConfirmForceRun()}
+      />
+
+      <ApproveSweepDialog
+        open={approveWorker !== null}
+        onOpenChange={(open) => {
+          if (!open) closeApprove()
+        }}
+        preview={previewGc.data}
+        isPreviewPending={previewGc.isPending}
+        previewError={previewGc.error}
+        onApprove={() => runFromApproveDialog(true)}
+        onRun={() => runFromApproveDialog(false)}
       />
     </div>
   )

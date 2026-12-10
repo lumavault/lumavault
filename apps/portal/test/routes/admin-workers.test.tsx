@@ -2,9 +2,13 @@ import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import {
   App,
+  GarbageCollectionRefusal,
+  GarbageCollectionSweepSchema,
+  GetLastGarbageCollectionResponseSchema,
   GetViewerResponseSchema,
   ListHouseholdsResponseSchema,
   ListWorkersResponseSchema,
+  PreviewGarbageCollectionResponseSchema,
   Role,
   RunWorkerResponseSchema,
   WorkerRunSchema,
@@ -13,7 +17,7 @@ import {
   WorkerSchema,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -220,5 +224,250 @@ describe('Super-Admin workers route (/admin/workers)', () => {
     expect(
       screen.getByText('No successful run in the kept history'),
     ).toBeInTheDocument()
+  })
+
+  describe('storage-gc last sweep and large-sweep approval', () => {
+    const sweptAt = new Date('2026-12-10T08:00:00Z')
+
+    function gcWorker() {
+      return create(WorkerSchema, {
+        id: 'storage-gc',
+        name: 'Storage chunk GC',
+        description: 'Deletes unreferenced chunks.',
+        schedule: 'Every 1 hour (24h grace period)',
+        supportsIgnoreGracePeriod: true,
+        supportsAllowLargeSweep: true,
+      })
+    }
+
+    function refusedSweep(refusal: GarbageCollectionRefusal) {
+      return create(GarbageCollectionSweepSchema, {
+        finishedAt: timestampFromDate(sweptAt),
+        onDemand: false,
+        totalChunks: 400n,
+        referencedChunks: 100n,
+        deleteChunks: 300n,
+        deleteBytes: 3n * 1024n ** 3n,
+        refusal,
+      })
+    }
+
+    function preview(refusal: GarbageCollectionRefusal) {
+      return create(PreviewGarbageCollectionResponseSchema, {
+        totalChunks: 400n,
+        referencedChunks: 100n,
+        deleteChunks: 300n,
+        deleteBytes: 3n * 1024n ** 3n,
+        refusal,
+      })
+    }
+
+    type RunCall = {
+      workerId: string
+      ignoreGracePeriod: boolean
+      allowLargeSweep: boolean
+    }
+
+    function renderGc(options: {
+      sweep: ReturnType<typeof refusedSweep> | undefined
+      preview?: GarbageCollectionRefusal
+    }) {
+      let lastSweep = options.sweep
+      const runCalls: RunCall[] = []
+      const sweepReads = vi.fn()
+      const previewCalls = vi.fn()
+      renderPortal({
+        initialPath: '/admin/workers',
+        iamHandlers: {
+          getViewer: () => superAdminViewer(),
+          listWorkers: () =>
+            create(ListWorkersResponseSchema, { workers: [gcWorker()] }),
+          getLastGarbageCollection: () => {
+            sweepReads()
+            return create(GetLastGarbageCollectionResponseSchema, {
+              lastSweep,
+            })
+          },
+          previewGarbageCollection: () => {
+            previewCalls()
+            return preview(
+              options.preview ?? GarbageCollectionRefusal.TOO_LARGE,
+            )
+          },
+          runWorker: (req) => {
+            runCalls.push({
+              workerId: req.workerId,
+              ignoreGracePeriod: req.ignoreGracePeriod,
+              allowLargeSweep: req.allowLargeSweep,
+            })
+            lastSweep = create(GarbageCollectionSweepSchema, {
+              finishedAt: timestampFromDate(sweptAt),
+              onDemand: true,
+              allowLargeSweep: req.allowLargeSweep,
+              totalChunks: 400n,
+              referencedChunks: 100n,
+              deleteChunks: 300n,
+              deleteBytes: 3n * 1024n ** 3n,
+              deletedCount: 300n,
+            })
+            return create(RunWorkerResponseSchema, {
+              worker: gcWorker(),
+              run: create(WorkerRunSchema, {
+                status: WorkerRunStatus.SUCCEEDED,
+                summary: 'Deleted 300 unreferenced files',
+              }),
+            })
+          },
+        },
+      })
+      return { runCalls, sweepReads, previewCalls }
+    }
+
+    it('says when the Gateway has not finished a sweep yet', async () => {
+      renderGc({ sweep: undefined })
+      expect(
+        await screen.findByText(
+          'The Gateway has not finished a sweep since it started.',
+        ),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Approve sweep' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('warns to check the data folder mounts on a no-references refusal, with no approval', async () => {
+      renderGc({ sweep: refusedSweep(GarbageCollectionRefusal.NO_REFERENCES) })
+      expect(
+        await screen.findByText(/Check the Gateway's data folder mounts/),
+      ).toBeInTheDocument()
+      expect(screen.getByText(/^Hourly sweep ended/)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Approve sweep' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('asks to repair or delete quarantined files on a damaged-manifests refusal, with no approval', async () => {
+      renderGc({
+        sweep: refusedSweep(GarbageCollectionRefusal.DAMAGED_MANIFESTS),
+      })
+      expect(
+        await screen.findByText(/Repair or delete each quarantined file/),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Approve sweep' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('approves one large sweep after a fresh preview and shows the outcome', async () => {
+      const { runCalls, sweepReads, previewCalls } = renderGc({
+        sweep: refusedSweep(GarbageCollectionRefusal.TOO_LARGE),
+      })
+
+      expect(
+        await screen.findByText(/more than half of all stored chunks/),
+      ).toBeInTheDocument()
+      // The minimum grace period cannot be combined with an approval.
+      expect(
+        screen.getByRole('checkbox', {
+          name: 'Use 1-hour minimum grace period',
+        }),
+      ).toHaveAttribute('aria-disabled', 'true')
+      expect(
+        screen.getByText(
+          'Not available while a large sweep waits for approval.',
+        ),
+      ).toBeInTheDocument()
+      expect(previewCalls).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Approve sweep' }))
+
+      const dialog = await screen.findByRole('alertdialog')
+      expect(
+        await within(dialog).findByText(
+          /deletes 300 of 400 chunks \(3 GB\).*cannot be undone/,
+        ),
+      ).toBeInTheDocument()
+      expect(previewCalls).toHaveBeenCalledTimes(1)
+      expect(runCalls).toHaveLength(0)
+
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: 'Approve and sweep' }),
+      )
+
+      expect(
+        await screen.findByText(
+          'Deleted 300 unused files (3 GB). Large sweep approved.',
+        ),
+      ).toBeInTheDocument()
+      expect(runCalls).toEqual([
+        {
+          workerId: 'storage-gc',
+          ignoreGracePeriod: false,
+          allowLargeSweep: true,
+        },
+      ])
+      expect(sweepReads.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(
+        screen.queryByRole('button', { name: 'Approve sweep' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('offers a plain run when the fresh preview is no longer too large', async () => {
+      const { runCalls } = renderGc({
+        sweep: refusedSweep(GarbageCollectionRefusal.TOO_LARGE),
+        preview: GarbageCollectionRefusal.UNSPECIFIED,
+      })
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Approve sweep' }),
+      )
+      const dialog = await screen.findByRole('alertdialog')
+      expect(
+        await within(dialog).findByText('The sweep is no longer too large'),
+      ).toBeInTheDocument()
+      expect(
+        within(dialog).queryByRole('button', { name: 'Approve and sweep' }),
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run now' }))
+
+      expect(
+        await screen.findByText('Deleted 300 unused files (3 GB).'),
+      ).toBeInTheDocument()
+      expect(runCalls).toEqual([
+        {
+          workerId: 'storage-gc',
+          ignoreGracePeriod: false,
+          allowLargeSweep: false,
+        },
+      ])
+    })
+
+    it('shows the new refusal with no confirm button when the fresh preview refuses for another reason', async () => {
+      const { runCalls } = renderGc({
+        sweep: refusedSweep(GarbageCollectionRefusal.TOO_LARGE),
+        preview: GarbageCollectionRefusal.NO_REFERENCES,
+      })
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Approve sweep' }),
+      )
+      const dialog = await screen.findByRole('alertdialog')
+      expect(
+        await within(dialog).findByText('This sweep cannot be approved'),
+      ).toBeInTheDocument()
+      expect(
+        within(dialog).getByText(/Check the Gateway's data folder mounts/),
+      ).toBeInTheDocument()
+      expect(
+        within(dialog).queryByRole('button', { name: 'Approve and sweep' }),
+      ).not.toBeInTheDocument()
+      expect(
+        within(dialog).queryByRole('button', { name: 'Run now' }),
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+      expect(runCalls).toHaveLength(0)
+    })
   })
 })
