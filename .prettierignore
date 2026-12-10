@@ -1,2 +1,3 @@
 apps/api/src/db/schemas/auth.ts
 apps/api/migrations/
+THIRD_PARTY_NOTICES.md
