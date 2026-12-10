@@ -439,6 +439,8 @@ type options struct {
 	retryBackoff time.Duration
 	// finishRetryDelays defaults to none, so a refused finish fails the attempt at once.
 	finishRetryDelays []time.Duration
+	// log defaults to discarding every line.
+	log *slog.Logger
 }
 
 // fakeTunnel is up until set down.
@@ -470,6 +472,9 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	if opt.subtitles == nil {
 		opt.subtitles = newFakeAttacher(nil)
 	}
+	if opt.log == nil {
+		opt.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	server := connect.NewServer()
 	cinemav1connect.RegisterCinemaSourcesServiceHandler(server, fake)
 	mux := http.NewServeMux()
@@ -495,7 +500,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
 		FinishRetryDelays: opt.finishRetryDelays,
 		Relay:             opt.relay,
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, opt.log)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &harness{api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}
