@@ -1,5 +1,6 @@
 import * as React from 'react'
 import {
+  GarbageCollectionRefusal,
   WorkerRunStatus,
   WorkerRunTrigger,
   type Worker,
@@ -16,8 +17,12 @@ import {
 import { Checkbox } from '@lumavault/ui/components/ui/checkbox'
 import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { Label } from '@lumavault/ui/components/ui/label'
+import {
+  GcSweepSummary,
+  type LastSweepState,
+} from '#/components/admin/workers/gc-sweep-summary'
 import { formatDateTime, formatDurationMs } from '#/lib/format'
-import { ClockIcon, PlayIcon } from 'lucide-react'
+import { ClockIcon, PlayIcon, ShieldCheckIcon } from 'lucide-react'
 
 function WorkerStatusBadge({
   worker,
@@ -50,6 +55,9 @@ interface WorkerCardProps {
   isPending: boolean
   onRun: (workerId: string, ignoreGracePeriod: boolean) => void
   onRequestForceRun: (worker: Worker) => void
+  onRequestApprove: (worker: Worker) => void
+  // Set only for a worker that supports allow_large_sweep.
+  lastSweep?: LastSweepState
 }
 
 export function WorkerCard({
@@ -57,11 +65,18 @@ export function WorkerCard({
   isPending,
   onRun,
   onRequestForceRun,
+  onRequestApprove,
+  lastSweep,
 }: WorkerCardProps) {
   const [ignoreGrace, setIgnoreGrace] = React.useState(false)
   const checkboxId = `ignore-grace-${worker.id}`
   const isRunning = isPending || worker.running
   const failed = worker.lastRun?.status === WorkerRunStatus.FAILED
+  const approveOffered =
+    lastSweep?.sweep?.refusal === GarbageCollectionRefusal.TOO_LARGE
+  // RunWorker rejects the minimum grace period together with an approval, so drop any
+  // earlier tick rather than letting it come back once the approved sweep lands.
+  if (approveOffered && ignoreGrace) setIgnoreGrace(false)
 
   function handleRunClick() {
     if (worker.supportsIgnoreGracePeriod && ignoreGrace) {
@@ -86,6 +101,8 @@ export function WorkerCard({
           <ClockIcon className="size-3.5 shrink-0" />
           <span>Schedule: {worker.schedule}</span>
         </div>
+
+        {lastSweep ? <GcSweepSummary state={lastSweep} /> : null}
 
         {worker.lastRun ? (
           <div
@@ -118,7 +135,7 @@ export function WorkerCard({
             <Checkbox
               id={checkboxId}
               checked={ignoreGrace}
-              disabled={isRunning}
+              disabled={isRunning || approveOffered}
               onCheckedChange={(checked) => setIgnoreGrace(checked === true)}
               className="mt-0.5"
             />
@@ -130,12 +147,28 @@ export function WorkerCard({
                 Deletes unreferenced chunks older than 1 hour instead of 24
                 hours. Uploads in progress stay safe.
               </p>
+              {approveOffered ? (
+                <p className="text-xs text-muted-foreground">
+                  Not available while a large sweep waits for approval.
+                </p>
+              ) : null}
             </div>
           </div>
         ) : null}
       </CardContent>
 
-      <CardFooter className="justify-end border-t pt-4">
+      <CardFooter className="justify-end gap-2 border-t pt-4">
+        {approveOffered ? (
+          <LoadingButton
+            type="button"
+            variant="destructive"
+            disabled={isRunning}
+            icon={<ShieldCheckIcon data-icon="inline-start" />}
+            onClick={() => onRequestApprove(worker)}
+          >
+            Approve sweep
+          </LoadingButton>
+        ) : null}
         <LoadingButton
           type="button"
           variant={ignoreGrace ? 'destructive' : 'default'}
