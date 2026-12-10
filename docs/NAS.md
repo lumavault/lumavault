@@ -14,6 +14,7 @@ and nothing listens on your home network. Cloudflare handles HTTPS.
 | `api.<your domain>`     | The API                                     |
 | `storage.<your domain>` | The Storage Gateway (photo and video bytes) |
 | `relay.<your domain>`   | The Cinema downloader's Play now relay      |
+| `status.<your domain>`  | The monitor's status page, for you alone    |
 
 The relay answers with an error until you turn on the downloader.
 
@@ -30,6 +31,8 @@ project `lumavault`.
   containers.
 - `cloudflared` keeps the tunnel to Cloudflare open.
 - `backup` saves Postgres and the media off the NAS each night, once you turn it on.
+- `gatus` watches the other containers and sends a push to your phone when something needs
+  attention, and another when it is fixed.
 - `vpn` and `downloader` fetch Cinema downloads through a Surfshark VPN, once you turn them on.
   Nothing else depends on them, so the site keeps working when they stop.
 
@@ -154,6 +157,9 @@ Open `.env` and fill in every line the comments do not mark as optional:
 - `LUMAVAULT_ADMIN_EMAIL` is your email. Until first-time setup is done, whoever opens the
   Portal first becomes the Super-Admin, and the site is public from its first start, so this
   limits that to you.
+- `LUMAVAULT_NTFY_TOPIC`, `LUMAVAULT_NTFY_TOKEN`, `LUMAVAULT_STATUS_TOKEN` and
+  `LUMAVAULT_BACKUP_PING_TOKEN` are the alert settings. Follow steps 1 and 2 of
+  [Turn on alerts](#turn-on-alerts) to fill them in.
 
 Leave the downloader settings at the end empty for now. The stack refuses to start while any
 required setting is empty, and Postgres refuses the development password `lumavault`.
@@ -223,6 +229,107 @@ Restore only fills an empty database and an empty media folder:
 3. Start Postgres alone with `docker compose up -d --wait postgres`.
 4. Run the restore. It takes the latest snapshot, or the one whose ID you add after `restore`.
 5. Start everything with `docker compose up -d`.
+
+## Turn on alerts
+
+The `gatus` container checks the stack every minute or so and sends a push to your phone through
+[ntfy.sh](https://ntfy.sh) when something needs attention. Each problem sends one push when it
+starts and one "resolved" push when it clears, and never repeats in between.
+
+| Check              | Pushes when                                                                            |
+| :----------------- | :------------------------------------------------------------------------------------- |
+| `stack/api`        | The API is not ready, about 3 minutes after it stops                                   |
+| `stack/gateway`    | The Storage Gateway cannot write to its data folder, after about 3 minutes             |
+| `stack/web`        | The web container stops answering, after about 3 minutes                               |
+| `stack/disk`       | Free media space drops below the reserve plus 10% of the disk, checked every 5 minutes |
+| `stack/downloader` | The downloader has not checked in for 15 minutes, once you turn this check on          |
+| `backup/nightly`   | A backup fails, or no backup has worked for 26 hours                                   |
+
+A problem pushes after 3 failed checks in a row and resolves after 2 good ones. A backup pushes
+on its first failure and resolves on the next good backup. Until you
+[turn on backups](#turn-on-backups), expect the backup push a day after the first start: it is
+telling you that nothing is backed up.
+
+A NAS that loses power or internet cannot push anything. For that, the monitor also pings
+[healthchecks.io](https://healthchecks.io) every 5 minutes, which alerts you when the pings stop
+(step 4).
+
+### 1. Set up ntfy
+
+1. Create a free account at https://ntfy.sh/app (Sign up, in the menu).
+2. Pick a topic name. On ntfy.sh anyone who knows a topic's name can read it unless you reserve
+   it, which needs a paid plan, so make the name hard to guess, for example
+   `lumavault-` followed by the output of `openssl rand -hex 8`.
+3. In the web app's Account page, under Access tokens, create a token. It starts with `tk_`.
+4. Install the ntfy app on your phone from its app store and subscribe to your topic on
+   ntfy.sh.
+
+To check the phone receives pushes, send one from the NAS:
+
+```bash
+curl -H "Authorization: Bearer <your token>" -d "Hello from the NAS" https://ntfy.sh/<your topic>
+```
+
+### 2. Fill in the alert settings
+
+In `.env`:
+
+- `LUMAVAULT_NTFY_TOPIC` and `LUMAVAULT_NTFY_TOKEN` are the topic and token from step 1.
+- `LUMAVAULT_STATUS_TOKEN` and `LUMAVAULT_BACKUP_PING_TOKEN` each get their own random value from
+  `openssl rand -hex 32`. The first lets the monitor read the API's disk and downloader checks,
+  the second lets the backup report each run.
+
+Then run `docker compose up -d`.
+
+### 3. Open the status page
+
+The status page at `status.<your domain>` lists every check and its recent results. It has no
+login of its own, so put Cloudflare Access in front of it before you give it a hostname:
+
+1. In the Cloudflare dashboard, open Zero Trust, then Access, then Applications, and choose
+   "Add an application". Pick Self-hosted.
+2. Name it, for example `LumaVault status`, and set the domain to `status.<your domain>`.
+3. Add a policy with the action Allow that includes your email under Emails. Save it.
+4. In Zero Trust, Networks, Tunnels, open your tunnel and add a sixth public hostname:
+   `status` on your domain, service type HTTP, URL `gatus:8080`.
+
+Opening `status.<your domain>` now asks for your email and sends you a one-time code.
+
+### 4. Add the outside dead-man switch
+
+This is optional, and it is the only way to hear about a power cut or a lost internet line.
+
+1. Create a free account at https://healthchecks.io and add a check.
+2. Set its period to 5 minutes and its grace time to 10 minutes.
+3. Under Integrations, pick how it reaches you. Its ntfy integration can push to the same topic.
+4. Copy the check's ping URL, such as `https://hc-ping.com/<uuid>`, into
+   `LUMAVAULT_HEALTHCHECKS_URL` in `.env`, and run `docker compose up -d`.
+
+Within 5 minutes the check in healthchecks.io turns green. Leave the setting empty to turn it off.
+
+### 5. Watch the downloader
+
+Once the [downloader](#turn-on-the-downloader) runs, uncomment
+`LUMAVAULT_WATCH_DOWNLOADER=true` in `.env` and run `docker compose up -d`. The check stays off
+until then, since a downloader that is off never checks in. A stopped VPN cuts the downloader
+off, so this check covers the VPN too.
+
+### Test your alerts
+
+Try each of these once. Each one should send a push, and undoing it a "resolved" push.
+
+1. Stop the API with `docker compose stop api`. A push arrives within about 3 minutes. Start it
+   again with `docker compose start api`.
+2. With backups on, fail one by running it with the wrong restic password:
+   `docker compose run --rm -e RESTIC_PASSWORD=wrong backup backup.sh backup`. A push arrives at
+   once. Run a good one with `docker compose run --rm backup backup.sh backup` to resolve it.
+3. Make the disk look full: set `LUMAVAULT_FREE_SPACE_RESERVE=1000000TB` in `.env` and run
+   `docker compose up -d`. A push arrives within about 15 minutes. Put the old value back and
+   run `docker compose up -d`; the "resolved" push takes about 10 minutes.
+4. Stop the VPN with `docker compose stop vpn`. A push arrives after about 18 minutes. Start it
+   with `docker compose start vpn`, then `docker compose restart downloader`.
+5. Unplug the NAS's network cable. healthchecks.io alerts within about 15 minutes. Plug it back
+   in, and the monitor's next ping clears it.
 
 ## Everyday tasks
 
