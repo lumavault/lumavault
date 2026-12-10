@@ -21,7 +21,7 @@ import {
 } from '#/lib/addons/index.js'
 import {
   LEASE_EXPIRED_ERROR,
-  MAX_LEASE_EXPIRIES,
+  MAX_LEASE_EXPIRATIONS,
 } from '#/routers/cinema-sources/constants.js'
 import {
   rankingToWire,
@@ -90,15 +90,15 @@ export async function chooseCandidatesForQueuedJobs(
         jobId: job.id,
         kind: 'requeued',
         details: {
-          leaseExpiries: job.leaseExpiries,
-          maxLeaseExpiries: MAX_LEASE_EXPIRIES,
+          leaseExpirations: job.leaseExpirations,
+          maxLeaseExpirations: MAX_LEASE_EXPIRATIONS,
         },
       })),
     )
     // A candidate whose lease keeps expiring likely crashes the downloader, so fail it rather
     // than hand it out forever.
     for (const job of requeued) {
-      if (job.leaseExpiries >= MAX_LEASE_EXPIRIES) {
+      if (job.leaseExpirations >= MAX_LEASE_EXPIRATIONS) {
         await failDownloadAttempt(tx, job, {
           details: {
             error: LEASE_EXPIRED_ERROR,

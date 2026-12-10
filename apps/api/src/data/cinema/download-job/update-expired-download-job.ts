@@ -19,7 +19,7 @@ export async function requeueExpiredDownloadJobs(
     .update(t)
     .set({
       status: 'queued',
-      leaseExpiries: sql`${t.leaseExpiries} + 1`,
+      leaseExpirations: sql`${t.leaseExpirations} + 1`,
       leaseToken: null,
       leaseExpiresAt: null,
       downloadedBytes: 0n,

@@ -165,7 +165,7 @@ function describe(
       }
     }
     case 'requeued': {
-      const { leaseExpiries: n, maxLeaseExpiries: max } = d.value
+      const { leaseExpirations: n, maxLeaseExpirations: max } = d.value
       const count = n > 0 && max > 0 ? ` (${n} of ${max})` : ''
       return {
         title:

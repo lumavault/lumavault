@@ -77,7 +77,7 @@ export async function failDownloadAttempt(
   }
   const row = await updateDownloadJob(tx, job.id, {
     attempts,
-    leaseExpiries: 0,
+    leaseExpirations: 0,
     error,
     downloadedBytes: 0n,
     totalBytes: null,

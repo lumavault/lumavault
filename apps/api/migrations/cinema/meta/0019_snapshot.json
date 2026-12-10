@@ -1,5 +1,5 @@
 {
-  "id": "42844cdd-3ab6-4592-a535-2e043b1f5668",
+  "id": "f9ecac74-9fc2-4121-a9ba-8dd5d190ecce",
   "prevId": "3b7f736a-590e-42a1-a37d-44cde642246e",
   "version": "7",
   "dialect": "postgresql",
@@ -1905,8 +1905,8 @@
           "notNull": true,
           "default": 0
         },
-        "lease_expiries": {
-          "name": "lease_expiries",
+        "lease_expirations": {
+          "name": "lease_expirations",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -2162,9 +2162,9 @@
           "name": "download_jobs_attempts_range",
           "value": "\"cinema\".\"download_jobs\".\"attempts\" between 0 and 3"
         },
-        "download_jobs_lease_expiries_nonnegative": {
-          "name": "download_jobs_lease_expiries_nonnegative",
-          "value": "\"cinema\".\"download_jobs\".\"lease_expiries\" >= 0"
+        "download_jobs_lease_expirations_nonnegative": {
+          "name": "download_jobs_lease_expirations_nonnegative",
+          "value": "\"cinema\".\"download_jobs\".\"lease_expirations\" >= 0"
         },
         "download_jobs_race_winner_range": {
           "name": "download_jobs_race_winner_range",

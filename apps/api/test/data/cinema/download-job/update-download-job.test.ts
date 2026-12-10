@@ -124,7 +124,7 @@ describe('raiseDownloadJobToRelayMode', () => {
     const job = await queue('low')
     await database.db
       .update(cinemaDownloadJobs)
-      .set({ leaseExpiries: 2 })
+      .set({ leaseExpirations: 2 })
       .where(eq(cinemaDownloadJobs.id, job.id))
     const raised = await raiseDownloadJobToRelayMode(
       database.db,
@@ -135,7 +135,7 @@ describe('raiseDownloadJobToRelayMode', () => {
       mode: 'asap',
       candidates: null,
       attempts: 0,
-      leaseExpiries: 0,
+      leaseExpirations: 0,
       raceWinner: null,
     })
     expect(

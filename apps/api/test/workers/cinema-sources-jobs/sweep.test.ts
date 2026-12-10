@@ -34,7 +34,7 @@ import {
 } from '#/lib/tmdb/index.js'
 import {
   LEASE_EXPIRED_ERROR,
-  MAX_LEASE_EXPIRIES,
+  MAX_LEASE_EXPIRATIONS,
 } from '#/routers/cinema-sources/constants.js'
 import {
   loadModules,
@@ -593,7 +593,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(requeuedEvents).toEqual([
       {
         kind: 'requeued',
-        details: { leaseExpiries: 1, maxLeaseExpiries: MAX_LEASE_EXPIRIES },
+        details: { leaseExpirations: 1, maxLeaseExpirations: MAX_LEASE_EXPIRATIONS },
       },
     ])
     expect(
@@ -621,9 +621,9 @@ describe('chooseCandidatesForQueuedJobs', () => {
       }
     }
 
-    // A downloading job on its first candidate whose lease ran out, after the given expiries.
+    // A downloading job on its first candidate whose lease ran out, after the given expirations.
     async function expiredJob(
-      leaseExpiries: number,
+      leaseExpirations: number,
       candidates: StoredCandidate[],
     ): Promise<DownloadJobRow> {
       const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
@@ -632,7 +632,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
         .set({
           status: 'downloading',
           candidates,
-          leaseExpiries,
+          leaseExpirations,
           leaseToken: '00000000-0000-4000-8000-000000000001',
           leaseExpiresAt: new Date(now.getTime() - 1_000),
         })
@@ -656,7 +656,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
       expect(await readJob(job.id)).toMatchObject({
         status: 'queued',
         attempts: 0,
-        leaseExpiries: 2,
+        leaseExpirations: 2,
       })
       expect(await failuresOf(hashA)).toBe(0)
     })
@@ -672,7 +672,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
       expect(await readJob(job.id)).toMatchObject({
         status: 'queued',
         attempts: 1,
-        leaseExpiries: 0,
+        leaseExpirations: 0,
         error: LEASE_EXPIRED_ERROR,
         leaseToken: null,
       })
@@ -682,7 +682,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
         ['requeued', 'attempt_failed', 'attempt_started'].includes(e.kind),
       )
       expect(events).toMatchObject([
-        { kind: 'requeued', details: { leaseExpiries: 3 } },
+        { kind: 'requeued', details: { leaseExpirations: 3 } },
         {
           kind: 'attempt_failed',
           details: { error: LEASE_EXPIRED_ERROR },

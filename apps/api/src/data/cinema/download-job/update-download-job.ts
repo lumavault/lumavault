@@ -69,7 +69,7 @@ export async function raiseDownloadJobToRelayMode(
       mode,
       candidates: null,
       attempts: 0,
-      leaseExpiries: 0,
+      leaseExpirations: 0,
       error: null,
       raceWinner: null,
       waitReason: null,
@@ -307,7 +307,7 @@ export async function lowerQueuedDownloadJob(
             mode: 'when_ready',
             candidates: null,
             attempts: 0,
-            leaseExpiries: 0,
+            leaseExpirations: 0,
             error: null,
             raceWinner: null,
           }
@@ -381,7 +381,7 @@ export async function clearQueuedSiblingCandidates(
     .set({
       candidates: null,
       attempts: 0,
-      leaseExpiries: 0,
+      leaseExpirations: 0,
       error: null,
       raceWinner: null,
     })

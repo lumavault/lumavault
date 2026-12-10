@@ -152,7 +152,7 @@ const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
   ],
   [
     20,
-    { case: 'requeued', value: { leaseExpiries: 1, maxLeaseExpiries: 3 } },
+    { case: 'requeued', value: { leaseExpirations: 1, maxLeaseExpirations: 3 } },
   ],
   [21, { case: 'claimed', value: {} }],
   [21, { case: 'attemptStarted', value: { candidateIndex: 1 } }],
