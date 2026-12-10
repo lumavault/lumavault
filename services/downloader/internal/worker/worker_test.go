@@ -365,20 +365,29 @@ func (c subtitleConverter) Subtitles(_ context.Context, _, dir string) ([]conver
 	return out, c.err
 }
 
-// fakeAttacher records each subtitle attached, failing every one when err is set.
+// fakeAttacher records each subtitle attached, failing every one when err is set. When gate is
+// set, each attach waits for it to close, or fails once its context ends.
 type fakeAttacher struct {
 	mu       sync.Mutex
 	attached map[string][]convert.Subtitle
 	err      error
 	calls    chan struct{}
+	gate     chan struct{}
 }
 
 func newFakeAttacher(err error) *fakeAttacher {
 	return &fakeAttacher{attached: map[string][]convert.Subtitle{}, err: err, calls: make(chan struct{}, 16)}
 }
 
-func (f *fakeAttacher) Attach(_ context.Context, mediaFileID string, sub convert.Subtitle) error {
+func (f *fakeAttacher) Attach(ctx context.Context, mediaFileID string, sub convert.Subtitle) error {
 	defer func() { f.calls <- struct{}{} }()
+	if f.gate != nil {
+		select {
+		case <-f.gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if _, err := os.Stat(sub.Path); err != nil {
 		return err
 	}
@@ -430,6 +439,8 @@ type options struct {
 	retryBackoff time.Duration
 	// finishRetryDelays defaults to none, so a refused finish fails the attempt at once.
 	finishRetryDelays []time.Duration
+	// log defaults to discarding every line.
+	log *slog.Logger
 }
 
 // fakeTunnel is up until set down.
@@ -461,6 +472,9 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	if opt.subtitles == nil {
 		opt.subtitles = newFakeAttacher(nil)
 	}
+	if opt.log == nil {
+		opt.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	server := connect.NewServer()
 	cinemav1connect.RegisterCinemaSourcesServiceHandler(server, fake)
 	mux := http.NewServeMux()
@@ -486,7 +500,7 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
 		FinishRetryDelays: opt.finishRetryDelays,
 		Relay:             opt.relay,
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, opt.log)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &harness{api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}
@@ -593,6 +607,50 @@ func TestFinishedJobAttachesItsSubtitles(t *testing.T) {
 		if got[i] != tracks[i] {
 			t.Errorf("track %d = %+v, want %+v", i, got[i], tracks[i])
 		}
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestShutdownRightAfterFinishStillAttachesSubtitles(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	attacher := newFakeAttacher(nil)
+	attacher.gate = make(chan struct{})
+	tracks := []convert.Subtitle{{Language: "en"}, {Language: "fr"}}
+	h := start(t, api, localFetcher{path}, 1, options{
+		converter: subtitleConverter{tracks: tracks},
+		subtitles: attacher,
+	})
+	h.waitDone(t, 1)
+	h.stop()
+	// Let shutdown reach the job before the attaches go through.
+	time.Sleep(20 * time.Millisecond)
+	close(attacher.gate)
+	<-h.stopped
+
+	attacher.mu.Lock()
+	defer attacher.mu.Unlock()
+	if got := len(attacher.attached["file-job-1"]); got != len(tracks) {
+		t.Errorf("attached %d tracks after shutdown, want %d", got, len(tracks))
+	}
+}
+
+func TestShutdownReleasesRunningJobs(t *testing.T) {
+	api := newFakeAPI(task("job-1", "https://example.com/a"), task("job-2", "https://example.com/b"))
+	fetcher := &blockingFetcher{started: make(chan struct{}, 2)}
+	h := start(t, api, fetcher, 2)
+	<-fetcher.started
+	<-fetcher.started
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	released := slices.Sorted(slices.Values(api.released))
+	if !slices.Equal(released, []string{"job-1", "job-2"}) {
+		t.Errorf("released = %v, want both running jobs", released)
+	}
+	if len(api.failures) != 0 {
+		t.Errorf("shutdown failed jobs: %v", api.failures)
 	}
 	h.assertTempEmpty(t)
 }

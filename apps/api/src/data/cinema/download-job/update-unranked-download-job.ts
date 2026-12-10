@@ -28,7 +28,7 @@ export async function setDownloadJobCandidates(
 ): Promise<DownloadJobRow | null> {
   const [row] = await db
     .update(cinemaDownloadJobs)
-    .set({ candidates, originalLanguage })
+    .set({ candidates, originalLanguage, rankFailures: 0, nextRankAt: null })
     .where(and(isUnranked(jobId), eq(cinemaDownloadJobs.mode, rankedFor)))
     .returning()
   return row ?? null
@@ -43,6 +43,20 @@ export async function markDownloadJobUnavailable(
   const [row] = await db
     .update(cinemaDownloadJobs)
     .set({ status: 'unavailable', error })
+    .where(isUnranked(jobId))
+    .returning()
+  return row ?? null
+}
+
+/** Records a ranking pass that got no answer and when to rank the job again. Null if the job moved on. */
+export async function deferDownloadJobRanking(
+  db: DbOrTx,
+  jobId: string,
+  retry: { rankFailures: number; nextRankAt: Date },
+): Promise<DownloadJobRow | null> {
+  const [row] = await db
+    .update(cinemaDownloadJobs)
+    .set(retry)
     .where(isUnranked(jobId))
     .returning()
   return row ?? null

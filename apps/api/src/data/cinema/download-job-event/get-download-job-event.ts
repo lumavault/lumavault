@@ -1,7 +1,9 @@
+import { fromJson, type JsonValue } from '@bufbuild/protobuf'
+import { FinishedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { DbOrTx } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
 import { cinemaDownloadJobEvents } from '#/db/schemas/cinema/requests.js'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 
 import type {
   DownloadJobEventItem,
@@ -20,6 +22,27 @@ export async function getDownloadJobEvents(
     .leftJoin(user, eq(user.id, t.userId))
     .where(eq(t.jobId, jobId))
     .orderBy(asc(t.occurredAt), asc(t.id))
+}
+
+/** The media file named by one job's latest finished event, or null when it never finished. */
+export async function getFinishedMediaFileId(
+  db: DbOrTx,
+  jobId: string,
+): Promise<string | null> {
+  const t = cinemaDownloadJobEvents
+  const [row] = await db
+    .select({ details: t.details })
+    .from(t)
+    .where(and(eq(t.jobId, jobId), eq(t.kind, 'finished')))
+    .orderBy(desc(t.occurredAt), desc(t.id))
+    .limit(1)
+  if (!row) {
+    return null
+  }
+  const finished = fromJson(FinishedEventSchema, row.details as JsonValue, {
+    ignoreUnknownFields: true,
+  })
+  return finished.mediaFileId || null
 }
 
 /** Counts one account's events of the given kinds on one job. */

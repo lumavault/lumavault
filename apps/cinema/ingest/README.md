@@ -27,7 +27,7 @@ Set these in the environment or in `apps/cinema/ingest/.env`:
 | `LUMAVAULT_INGEST_DIR`     | The folder to watch.                                                                                    |
 | `LUMAVAULT_SUBTITLE_DIR`   | Archive folder for retrying failed or previously archived subtitles. Must be outside the ingest folder. |
 
-To get an API key, sign in to the Portal as a Super-Admin, open the API keys page in the Super-Admin area, and create a key. It is shown only once and looks like `lvk_` followed by a short id and a secret. The tool acts as the Super-Admin who owns the key, and checks on every pass that they are still a Super-Admin. Revoke the key on the same page to cut the tool off.
+To get an API key, sign in to the Portal as a Super-Admin, open the API keys page in the Super-Admin area, and create a key of the Super-Admin kind. A Downloader key is refused by the RPCs ingest calls. It is shown only once and looks like `lvk_` followed by a short id and a secret. The tool acts as the Super-Admin who owns the key, and checks on every pass that they are still a Super-Admin. Revoke the key on the same page to cut the tool off.
 
 Then run:
 

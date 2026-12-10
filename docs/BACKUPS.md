@@ -83,7 +83,7 @@ new snapshot is saved, so a bucket that keeps growing does not go unnoticed.
 Without `RESTIC_REPOSITORY`, the `backup` service starts and does nothing, so local development needs no setup.
 
 The backup service reads the Gateway's data folder from `LUMAVAULT_DATA_DIR` in `.env`, or
-`.lumavault` in the repo root if it is not set, which is where `make dev` and `make prod` keep it.
+`.lumavault` in the repo root if it is not set, which is where `make dev` keeps it.
 Run `docker compose` from the main checkout so that path is right.
 
 The backup runs at 03:00 UTC by default. To move it, set a cron line and a time zone in `.env`:
@@ -142,7 +142,7 @@ make backup-check
 Restore only fills an empty Postgres and an empty data folder, so it never overwrites live data by
 mistake. Run these from the main checkout, on the old NAS or a new machine.
 
-1. Stop `make dev` or `make prod` if they are running. The Gateway must not run during a restore.
+1. Stop `make dev` if it is running. The Gateway must not run during a restore.
 2. On a new machine, clone the repo and put the restic settings from "Turn on backups" in `.env`.
 3. If an old database or data folder still exists, remove them. This deletes all local Postgres
    data and all local media:

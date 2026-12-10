@@ -1,17 +1,20 @@
-# LumaVault on a home NAS: Postgres, the Storage Gateway, the API, the web proxy, the
-# Cloudflare Tunnel and the Postgres backup, all from published images, plus the Cinema
-# downloader behind its VPN once turned on. Start it from the folder holding this file and its
-# .env (copy .env.example beside it):
+# LumaVault on a home NAS: Postgres, the database migrations, the Storage Gateway, the API, the
+# web proxy, the Cloudflare Tunnel, the Postgres backup and the Gatus monitor, all from published
+# images, plus
+# the Cinema downloader behind its VPN once turned on. Start it from the folder holding this
+# file and its .env (copy .env.example beside it):
 #   docker compose up -d
 # See docs/NAS.md for the full setup.
 #
-# Every long-running service restarts on its own after a crash or a reboot. Docker ignores
+# Every long-running service restarts on its own after a crash or a reboot. The migrate service
+# runs once per docker compose up and never restarts by itself. Docker ignores
 # depends_on after a reboot, so each service retries what it needs instead of relying on start
 # order: the API waits for Postgres at boot and exits to be restarted if it never comes, Caddy
 # and cloudflared retry their upstreams per request.
 #
-# Nothing listens on the LAN. The only way in is the tunnel, which reaches the web container,
-# which proxies the api, storage and relay subdomains to their containers.
+# Nothing listens on the LAN. The only way in is the tunnel, which reaches the monitor's status
+# page and the web container, which proxies the api, storage and relay subdomains to their
+# containers.
 name: lumavault
 
 x-logging: &logging
@@ -72,6 +75,29 @@ services:
     # The image's own healthcheck asks GET /readyz. The Gateway's shutdown timeout is 10 seconds.
     stop_grace_period: 30s
 
+  # Runs once per docker compose up, before the API starts. When a migration is pending, it first
+  # dumps Postgres into the dumps folder and keeps the newest 5 dumps there. If the dump or a
+  # migration fails, it exits with an error and the API does not start. See docs/NAS.md, Upgrade.
+  migrate:
+    image: ghcr.io/lumavault/api:${LUMAVAULT_IMAGE_TAG:?set LUMAVAULT_IMAGE_TAG in .env to the git SHA to run}
+    restart: 'no'
+    logging: *logging
+    command:
+      [
+        'node',
+        '--conditions=@lumavault/dist',
+        'dist/db/migrate.js',
+        '--dump-dir',
+        '/dumps',
+      ]
+    environment:
+      DATABASE_URL: postgres://lumavault:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (openssl rand -hex 32)}@postgres:5432/lumavault
+    volumes:
+      - ${LUMAVAULT_DUMPS_DIR:?set LUMAVAULT_DUMPS_DIR in .env to the folder for pre-migration dumps}:/dumps
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     image: ghcr.io/lumavault/api:${LUMAVAULT_IMAGE_TAG:?set LUMAVAULT_IMAGE_TAG in .env to the git SHA to run}
     restart: unless-stopped
@@ -98,6 +124,8 @@ services:
       # and the site is public from its first start, so this limits that to the owner.
       LUMAVAULT_ADMIN_EMAIL: ${LUMAVAULT_ADMIN_EMAIL:?set LUMAVAULT_ADMIN_EMAIL in .env to your email}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
+      # Unlocks GET /status/disk and GET /status/downloader for the monitor.
+      LUMAVAULT_STATUS_TOKEN: ${LUMAVAULT_STATUS_TOKEN:?set LUMAVAULT_STATUS_TOKEN in .env (openssl rand -hex 32)}
       # Listens on the stack network, which publishes no ports, so only stack containers reach it.
       HOST: 0.0.0.0
       # Caddy passes Cloudflare's visitor address in X-Forwarded-For; trust it from web alone.
@@ -110,6 +138,10 @@ services:
       # Only speeds up the first start; after a reboot the API's own Postgres retry takes over.
       postgres:
         condition: service_healthy
+      # Each docker compose up starts the API only once the migrations succeed. After a reboot
+      # Docker skips this, and the API starts on the schema the last up migrated.
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test:
         ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:4000/readyz']
@@ -183,12 +215,31 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       RESTIC_CACHE_DIR: /cache
       TZ: ${TZ:-UTC}
+      # Tells the monitor how each backup ended. The key is the backup check's group and name.
+      LUMAVAULT_BACKUP_PING_URL: http://gatus:8080/api/v1/endpoints/backup_nightly/external
+      LUMAVAULT_BACKUP_PING_TOKEN: ${LUMAVAULT_BACKUP_PING_TOKEN:?set LUMAVAULT_BACKUP_PING_TOKEN in .env (openssl rand -hex 32)}
     volumes:
       # The Gateway's data folder. Only a restore writes to it.
       - ${LUMAVAULT_GATEWAY_DIR:?set LUMAVAULT_GATEWAY_DIR in .env to the media folder}:/data
       # restic's cache only speeds up snapshots, so it lives in a Docker volume.
       - backup-cache:/cache
     # No healthcheck: it serves nothing to probe, and if crond dies the container exits and restarts.
+    stop_grace_period: 15s
+
+  # Watches the stack and pushes alerts to the admin's phone through ntfy.sh, one when a problem
+  # starts and one when it clears. Its status page is the status subdomain, which the tunnel
+  # reaches as gatus:8080. It polls the other containers by name and needs no Docker socket.
+  gatus:
+    image: ghcr.io/twin/gatus:v5.38.0
+    restart: unless-stopped
+    logging: *logging
+    configs:
+      - source: gatus
+        target: /config/config.yaml
+    volumes:
+      # Open alerts survive a restart, so a problem still gets one alert and one resolved message.
+      - gatus-data:/data
+    # No healthcheck: the image has no shell or HTTP client to run one.
     stop_grace_period: 15s
 
   # The Surfshark VPN the downloader hides behind. Off until .env sets
@@ -252,6 +303,90 @@ services:
     stop_grace_period: 30s
 
 configs:
+  # The monitor's checks, filled in from .env by docker compose.
+  gatus:
+    content: |
+      storage:
+        type: sqlite
+        path: /data/gatus.db
+
+      alerting:
+        ntfy:
+          url: https://ntfy.sh
+          topic: ${LUMAVAULT_NTFY_TOPIC:?set LUMAVAULT_NTFY_TOPIC in .env to your ntfy.sh topic}
+          token: ${LUMAVAULT_NTFY_TOKEN:?set LUMAVAULT_NTFY_TOKEN in .env to your ntfy.sh access token}
+          # A problem alerts after 3 failed checks and resolves after 2 good ones. Never repeats.
+          default-alert:
+            failure-threshold: 3
+            success-threshold: 2
+            send-on-resolved: true
+
+      endpoints:
+        - name: api
+          group: stack
+          url: http://api:4000/readyz
+          interval: 1m
+          conditions: ['[STATUS] == 200']
+          alerts: [{ type: ntfy, description: 'The API is not ready' }]
+
+        - name: gateway
+          group: stack
+          url: http://gateway:8080/readyz
+          interval: 1m
+          conditions: ['[STATUS] == 200']
+          alerts: [{ type: ntfy, description: 'The Storage Gateway is not ready' }]
+
+        - name: web
+          group: stack
+          url: http://web:8090/healthz
+          interval: 1m
+          conditions: ['[STATUS] == 200']
+          alerts: [{ type: ntfy, description: 'The web container is down' }]
+
+        - name: disk
+          group: stack
+          url: http://api:4000/status/disk
+          interval: 5m
+          headers:
+            Authorization: Bearer ${LUMAVAULT_STATUS_TOKEN:?set LUMAVAULT_STATUS_TOKEN in .env (openssl rand -hex 32)}
+          conditions: ['[STATUS] == 200']
+          alerts: [{ type: ntfy, description: 'The media disk is nearly full' }]
+
+        # Off unless LUMAVAULT_WATCH_DOWNLOADER is true, since a downloader that is off never
+        # checks in. Stopping the VPN cuts the downloader off, so this catches that too.
+        - name: downloader
+          group: stack
+          enabled: ${LUMAVAULT_WATCH_DOWNLOADER:-false}
+          url: http://api:4000/status/downloader
+          interval: 1m
+          headers:
+            Authorization: Bearer ${LUMAVAULT_STATUS_TOKEN}
+          conditions: ['[STATUS] == 200']
+          alerts: [{ type: ntfy, description: 'The downloader has not checked in' }]
+
+        # The outside dead-man switch: healthchecks.io alerts when these pings stop, such as in a
+        # power cut. Gatus needs a URL even for an unused check, so without one it pings itself.
+        - name: healthchecks.io
+          group: monitor
+          url: ${LUMAVAULT_HEALTHCHECKS_URL:-http://127.0.0.1:8080/health}
+          interval: 5m
+          conditions: ['[STATUS] == 200']
+          ui:
+            hide-url: true
+
+      # The backup service posts after every run. One failed or missed backup alerts at once.
+      external-endpoints:
+        - name: nightly
+          group: backup
+          token: ${LUMAVAULT_BACKUP_PING_TOKEN:?set LUMAVAULT_BACKUP_PING_TOKEN in .env (openssl rand -hex 32)}
+          heartbeat:
+            interval: 26h
+          alerts:
+            - type: ntfy
+              description: 'The nightly backup failed or did not run'
+              failure-threshold: 1
+              success-threshold: 1
+
   # gluetun control server roles: the downloader may read the tunnel status and public IP over
   # loopback before claiming jobs. Every other route stays locked.
   gluetun-auth:
@@ -270,3 +405,4 @@ networks:
 
 volumes:
   backup-cache:
+  gatus-data:

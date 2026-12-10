@@ -66,6 +66,16 @@ export const cinemaMovies = cinemaSchema.table(
     backdropPath: text('backdrop_path'),
     posterSyncedPath: text('poster_synced_path'),
     backdropSyncedPath: text('backdrop_synced_path'),
+    // Failed copies in a row for each art slot, when the art worker may try again, and the
+    // TMDB path it gave up on after repeated 404s. A new path is tried again.
+    posterFailures: integer('poster_failures').notNull().default(0),
+    posterNextTryAt: timestamp('poster_next_try_at', { withTimezone: true }),
+    posterGaveUpPath: text('poster_gave_up_path'),
+    backdropFailures: integer('backdrop_failures').notNull().default(0),
+    backdropNextTryAt: timestamp('backdrop_next_try_at', {
+      withTimezone: true,
+    }),
+    backdropGaveUpPath: text('backdrop_gave_up_path'),
     posterObjectId: text('poster_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
@@ -92,6 +102,11 @@ export const cinemaMovies = cinemaSchema.table(
       'movies_runtime_minutes_positive',
       sql`${t.runtimeMinutes} is null or ${t.runtimeMinutes} > 0`,
     ),
+    check('movies_poster_failures_nonnegative', sql`${t.posterFailures} >= 0`),
+    check(
+      'movies_backdrop_failures_nonnegative',
+      sql`${t.backdropFailures} >= 0`,
+    ),
     index('movies_created_at_id_idx').on(t.createdAt, t.id),
   ],
 )
@@ -111,6 +126,16 @@ export const cinemaSeries = cinemaSchema.table(
     backdropPath: text('backdrop_path'),
     posterSyncedPath: text('poster_synced_path'),
     backdropSyncedPath: text('backdrop_synced_path'),
+    // Failed copies in a row for each art slot, when the art worker may try again, and the
+    // TMDB path it gave up on after repeated 404s. A new path is tried again.
+    posterFailures: integer('poster_failures').notNull().default(0),
+    posterNextTryAt: timestamp('poster_next_try_at', { withTimezone: true }),
+    posterGaveUpPath: text('poster_gave_up_path'),
+    backdropFailures: integer('backdrop_failures').notNull().default(0),
+    backdropNextTryAt: timestamp('backdrop_next_try_at', {
+      withTimezone: true,
+    }),
+    backdropGaveUpPath: text('backdrop_gave_up_path'),
     posterObjectId: text('poster_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
@@ -128,6 +153,11 @@ export const cinemaSeries = cinemaSchema.table(
       .$onUpdate(() => new Date()),
   },
   (t) => [
+    check('series_poster_failures_nonnegative', sql`${t.posterFailures} >= 0`),
+    check(
+      'series_backdrop_failures_nonnegative',
+      sql`${t.backdropFailures} >= 0`,
+    ),
     check('series_tmdb_id_positive', sql`${t.tmdbId} > 0`),
     check(
       'series_first_air_year_positive',
@@ -154,6 +184,11 @@ export const cinemaEpisodes = cinemaSchema.table(
     airDate: date('air_date', { mode: 'string' }),
     stillPath: text('still_path'),
     stillSyncedPath: text('still_synced_path'),
+    // Failed copies in a row for each art slot, when the art worker may try again, and the
+    // TMDB path it gave up on after repeated 404s. A new path is tried again.
+    stillFailures: integer('still_failures').notNull().default(0),
+    stillNextTryAt: timestamp('still_next_try_at', { withTimezone: true }),
+    stillGaveUpPath: text('still_gave_up_path'),
     stillObjectId: text('still_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
@@ -167,6 +202,7 @@ export const cinemaEpisodes = cinemaSchema.table(
       .$onUpdate(() => new Date()),
   },
   (t) => [
+    check('episodes_still_failures_nonnegative', sql`${t.stillFailures} >= 0`),
     check('episodes_tmdb_id_positive', sql`${t.tmdbId} > 0`),
     check('episodes_season_number_nonnegative', sql`${t.seasonNumber} >= 0`),
     check('episodes_episode_number_positive', sql`${t.episodeNumber} >= 1`),
@@ -214,11 +250,18 @@ export const cinemaMediaFiles = cinemaSchema.table(
     matchedPreset: cinemaQualityPreset('matched_preset'),
     // When the upgrade worker last looked for a better copy, null until it first does.
     upgradeCheckedAt: timestamp('upgrade_checked_at', { withTimezone: true }),
+    // Failed match tries in a row for an unmatched file, and when the matcher may try it again.
+    matchFailures: integer('match_failures').notNull().default(0),
+    nextMatchAt: timestamp('next_match_at', { withTimezone: true }),
     addedAt: timestamp('added_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
+    check(
+      'media_files_match_failures_nonnegative',
+      sql`${t.matchFailures} >= 0`,
+    ),
     check(
       'media_files_at_most_one_target',
       sql`not (${t.movieId} is not null and ${t.episodeId} is not null)`,
@@ -304,10 +347,7 @@ export const cinemaAudioTracks = cinemaSchema.table(
       .defaultNow(),
   },
   (t) => [
-    check(
-      'audio_tracks_stream_index_nonnegative',
-      sql`${t.streamIndex} >= 0`,
-    ),
+    check('audio_tracks_stream_index_nonnegative', sql`${t.streamIndex} >= 0`),
     check('audio_tracks_channels_positive', sql`${t.channels} > 0`),
     uniqueIndex('audio_tracks_media_file_stream_index_unique').on(
       t.mediaFileId,

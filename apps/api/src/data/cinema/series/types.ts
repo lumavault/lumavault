@@ -1,4 +1,4 @@
-import type { ArtSlotUpdate } from '#/data/cinema/art.js'
+import type { ArtSlotRetry, ArtSlotUpdate } from '#/data/cinema/art.js'
 import type { cinemaSeries } from '#/db/schemas/cinema.js'
 
 /** A series row in cinema.series. */
@@ -48,10 +48,12 @@ export interface SeriesArtTarget {
   posterSyncedPath: string | null
   posterObjectId: string | null
   posterClaimActive: boolean
+  posterRetry: ArtSlotRetry
   backdropPath: string | null
   backdropSyncedPath: string | null
   backdropObjectId: string | null
   backdropClaimActive: boolean
+  backdropRetry: ArtSlotRetry
 }
 
 /** Poster and backdrop updates written by updateSeriesArt. */

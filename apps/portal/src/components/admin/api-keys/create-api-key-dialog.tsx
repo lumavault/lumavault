@@ -1,6 +1,9 @@
 import * as React from 'react'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
-import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import {
+  ApiKeyKind,
+  IamService,
+} from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import {
@@ -19,8 +22,26 @@ import { z } from 'zod'
 
 const DEFAULT_EXPIRY_MONTHS = 6
 
+const KIND_ITEMS = [
+  { value: ApiKeyKind.DOWNLOADER, label: 'Downloader' },
+  { value: ApiKeyKind.SUPER_ADMIN, label: 'Super-Admin' },
+] as const
+
+const KIND_DESCRIPTIONS: Partial<Record<ApiKeyKind, string>> = {
+  [ApiKeyKind.DOWNLOADER]:
+    'Can only fetch download jobs and store what it downloads. Use this for the downloader.',
+  [ApiKeyKind.SUPER_ADMIN]:
+    'Has your full Super-Admin power. Use it only for tools you trust, such as Cinema ingest.',
+}
+
 const createApiKeySchema = z
   .object({
+    kind: z
+      .enum(ApiKeyKind)
+      .nullable()
+      .refine((k) => k === ApiKeyKind.DOWNLOADER || k === ApiKeyKind.SUPER_ADMIN, {
+        message: 'Pick a kind.',
+      }),
     name: z
       .string()
       .trim()
@@ -66,7 +87,8 @@ export function CreateApiKeyDialog({
         <DialogHeader>
           <DialogTitle>New API key</DialogTitle>
           <DialogDescription>
-            A long-lived key that lets a tool sign in as you.
+            A long-lived key that lets a tool sign in as you. A downloader key
+            reaches only what the downloader needs.
           </DialogDescription>
         </DialogHeader>
 
@@ -91,6 +113,7 @@ function CreateApiKeyForm({
 
   const form = useAppForm({
     defaultValues: {
+      kind: null as ApiKeyKind | null,
       name: '',
       description: '',
       expiresAt: defaultExpiry() as Date | null,
@@ -110,6 +133,7 @@ function CreateApiKeyForm({
           : timestampFromDate(endOfDay(value.expiresAt))
       try {
         const res = await createApiKey.mutateAsync({
+          kind: value.kind ?? ApiKeyKind.UNSPECIFIED,
           name: value.name.trim(),
           description: value.description.trim(),
           expiresAt,
@@ -136,6 +160,32 @@ function CreateApiKeyForm({
 
       <form.AppForm>
         <FieldGroup>
+          <form.AppField
+            name="kind"
+            listeners={{
+              // A hands-free downloader should not stop on its own, so its key starts without an expiry.
+              onChange: ({ value }) => {
+                if (value === ApiKeyKind.DOWNLOADER) {
+                  form.setFieldValue('neverExpires', true)
+                }
+              },
+            }}
+          >
+            {(field) => (
+              <field.SelectField
+                label="Kind"
+                placeholder="Choose a kind"
+                items={KIND_ITEMS}
+                description={
+                  field.state.value === null
+                    ? undefined
+                    : KIND_DESCRIPTIONS[field.state.value]
+                }
+                disabled={createApiKey.isPending}
+              />
+            )}
+          </form.AppField>
+
           <form.AppField name="name">
             {(field) => (
               <field.TextField

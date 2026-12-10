@@ -22,6 +22,7 @@ function apiKeyAudit(key: ApiKey) {
     name: key.name,
     shortId: key.shortId,
     ownerId: key.ownerId,
+    kind: key.kind,
     expiresAt: key.expiresAt,
   }
 }

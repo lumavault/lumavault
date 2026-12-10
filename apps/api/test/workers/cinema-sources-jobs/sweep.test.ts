@@ -115,13 +115,21 @@ function torrent(
 let streams: Map<string, AddonCandidate[] | Error>
 // Runs while an add-on is asked, to change the job mid-pass.
 let onAsk: (() => Promise<void>) | null
+// When set, every add-on fails for episodes while still answering for movies.
+let seriesDown: boolean
+// How many times add-ons were asked, by kind of title.
+let asks: { movie: number; series: number }
 
 const fakeAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
-  async getStreams(manifestUrl) {
+  async getStreams(manifestUrl, target) {
     await onAsk?.()
+    asks[target.kind] += 1
+    if (seriesDown && target.kind === 'series') {
+      throw new AddonError('unavailable', 'down')
+    }
     const answer = streams.get(manifestUrl) ?? []
     if (answer instanceof Error) {
       throw answer
@@ -232,6 +240,8 @@ afterAll(async () => {
 beforeEach(async () => {
   streams = new Map()
   onAsk = null
+  seriesDown = false
+  asks = { movie: 0, series: 0 }
   await database.db.delete(cinemaDownloadJobs)
   await database.db.delete(cinemaReleaseHistory)
   await database.db.delete(cinemaSources)
@@ -520,15 +530,111 @@ describe('chooseCandidatesForQueuedJobs', () => {
 
     expect((await chooseCandidatesForQueuedJobs(ctx)).waiting).toBe(1)
 
+    // No enabled source is not the job's fault, so it is not counted against it.
+    const later = new Date(Date.now() + 60 * 60_000)
     const [alpha, beta] = await database.db.select().from(cinemaSources)
     await setSourceEnabled(ctx.db, alpha!.id, false)
     await setSourceEnabled(ctx.db, beta!.id, false)
-    expect((await chooseCandidatesForQueuedJobs(ctx)).waiting).toBe(1)
+    expect(
+      (await chooseCandidatesForQueuedJobs(ctx, { now: () => later })).waiting,
+    ).toBe(1)
 
     const row = await readJob(job.id)
-    expect(row.status).toBe('queued')
-    expect(row.candidates).toBeNull()
+    expect(row).toMatchObject({
+      status: 'queued',
+      candidates: null,
+      rankFailures: 1,
+    })
     expect(await eventsOf(job.id)).toEqual([])
+  })
+
+  it('skips a job whose sources gave no answer until its next try is due', async () => {
+    streams.set(ALPHA_URL, new AddonError('timeout', 'slow'))
+    streams.set(BETA_URL, new AddonError('unavailable', 'down'))
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    const start = new Date()
+
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => start }),
+    ).toMatchObject({ waiting: 1, ranked: 0 })
+    const failed = await readJob(job.id)
+    expect(failed.rankFailures).toBe(1)
+    const waitMs = failed.nextRankAt!.getTime() - start.getTime()
+    expect(waitMs).toBeGreaterThanOrEqual(48_000)
+    expect(waitMs).toBeLessThanOrEqual(72_000)
+
+    // The next pass, 30 seconds on, leaves the job alone.
+    streams.set(ALPHA_URL, [candidate('good')])
+    streams.set(BETA_URL, [])
+    asks = { movie: 0, series: 0 }
+    const soon = new Date(start.getTime() + 30_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => soon }),
+    ).toMatchObject({ waiting: 0, ranked: 0 })
+    expect(asks.movie).toBe(0)
+
+    // Once the wait runs out the job is ranked and its failure count resets.
+    const due = new Date(start.getTime() + 2 * 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 1 })
+    expect(await readJob(job.id)).toMatchObject({
+      rankFailures: 0,
+      nextRankAt: null,
+    })
+  })
+
+  it('doubles the wait after each failed pass', async () => {
+    streams.set(ALPHA_URL, new AddonError('timeout', 'slow'))
+    streams.delete(BETA_URL)
+    const [, beta] = await database.db.select().from(cinemaSources)
+    await setSourceEnabled(ctx.db, beta!.id, false)
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    let at = new Date()
+    for (const failures of [1, 2, 3]) {
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => at })
+      const row = await readJob(job.id)
+      expect(row.rankFailures).toBe(failures)
+      const minutes = (row.nextRankAt!.getTime() - at.getTime()) / 60_000
+      expect(minutes).toBeGreaterThanOrEqual(0.8 * 2 ** (failures - 1))
+      expect(minutes).toBeLessThanOrEqual(1.2 * 2 ** (failures - 1))
+      at = row.nextRankAt!
+    }
+  })
+
+  it('keeps ranking other jobs while 20 or more keep failing', async () => {
+    seriesDown = true
+    streams.set(ALPHA_URL, [candidate('good')])
+    const failing: DownloadJobRow[] = []
+    for (let episode = 1; episode <= 25; episode += 1) {
+      failing.push(
+        await queue({
+          kind: 'episode',
+          tmdbSeriesId: SERIES_TMDB_ID,
+          seasonNumber: 1,
+          episodeNumber: episode,
+        }),
+      )
+    }
+    const movie = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    const start = new Date()
+
+    // The first pass fills its batch of 20 with failing episodes.
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => start }),
+    ).toMatchObject({ waiting: 20, ranked: 0 })
+    expect((await readJob(movie.id)).candidates).toBeNull()
+
+    // Those 20 now wait, so the next pass reaches the movie behind them.
+    const next = new Date(start.getTime() + 30_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => next }),
+    ).toMatchObject({ waiting: 5, ranked: 1 })
+    expect((await readJob(movie.id)).candidates).toHaveLength(1)
+    for (const job of failing) {
+      expect((await readJob(job.id)).rankFailures).toBe(1)
+    }
   })
 
   it('leaves a job cancelled while its sources were asked alone', async () => {
@@ -593,7 +699,10 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(requeuedEvents).toEqual([
       {
         kind: 'requeued',
-        details: { leaseExpirations: 1, maxLeaseExpirations: MAX_LEASE_EXPIRATIONS },
+        details: {
+          leaseExpirations: 1,
+          maxLeaseExpirations: MAX_LEASE_EXPIRATIONS,
+        },
       },
     ])
     expect(

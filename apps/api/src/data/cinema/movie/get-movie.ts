@@ -1,4 +1,4 @@
-import { artSlotNeedsSync } from '#/data/cinema/art.js'
+import { artSlotDue, artSlotNeedsSync } from '#/data/cinema/art.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
 import {
   activeClaimOn,
@@ -248,7 +248,7 @@ export async function getContinueWatchingMovies(
 /** Keyset-paged movies whose poster or backdrop needs copying, replacing, or clearing. */
 export async function getMoviesNeedingArt(
   db: DbOrTx,
-  options: { after?: PageCursor; limit: number },
+  options: { after?: PageCursor; limit: number; now: Date },
 ): Promise<MovieArtTarget[]> {
   const rows = await db
     .select({
@@ -268,17 +268,33 @@ export async function getMoviesNeedingArt(
     .where(
       and(
         or(
-          artSlotNeedsSync(
-            cinemaMovies.posterPath,
-            cinemaMovies.posterSyncedPath,
-            cinemaMovies.posterObjectId,
-            posterClaim.objectId,
+          and(
+            artSlotNeedsSync(
+              cinemaMovies.posterPath,
+              cinemaMovies.posterSyncedPath,
+              cinemaMovies.posterObjectId,
+              posterClaim.objectId,
+            ),
+            artSlotDue(
+              cinemaMovies.posterPath,
+              cinemaMovies.posterNextTryAt,
+              cinemaMovies.posterGaveUpPath,
+              options.now,
+            ),
           ),
-          artSlotNeedsSync(
-            cinemaMovies.backdropPath,
-            cinemaMovies.backdropSyncedPath,
-            cinemaMovies.backdropObjectId,
-            backdropClaim.objectId,
+          and(
+            artSlotNeedsSync(
+              cinemaMovies.backdropPath,
+              cinemaMovies.backdropSyncedPath,
+              cinemaMovies.backdropObjectId,
+              backdropClaim.objectId,
+            ),
+            artSlotDue(
+              cinemaMovies.backdropPath,
+              cinemaMovies.backdropNextTryAt,
+              cinemaMovies.backdropGaveUpPath,
+              options.now,
+            ),
           ),
         ),
         options.after
@@ -300,10 +316,20 @@ export async function getMoviesNeedingArt(
     posterSyncedPath: row.movie.posterSyncedPath,
     posterObjectId: row.movie.posterObjectId,
     posterClaimActive: row.posterClaim !== null,
+    posterRetry: {
+      failures: row.movie.posterFailures,
+      nextTryAt: row.movie.posterNextTryAt,
+      gaveUpPath: row.movie.posterGaveUpPath,
+    },
     backdropPath: row.movie.backdropPath,
     backdropSyncedPath: row.movie.backdropSyncedPath,
     backdropObjectId: row.movie.backdropObjectId,
     backdropClaimActive: row.backdropClaim !== null,
+    backdropRetry: {
+      failures: row.movie.backdropFailures,
+      nextTryAt: row.movie.backdropNextTryAt,
+      gaveUpPath: row.movie.backdropGaveUpPath,
+    },
   }))
 }
 

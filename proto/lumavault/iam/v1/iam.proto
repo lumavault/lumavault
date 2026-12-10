@@ -3,6 +3,7 @@ syntax = "proto3";
 package lumavault.iam.v1;
 
 import "google/protobuf/field_mask.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 // IamService is the single front door for identity, households, quotas, Apple TV pairing,
@@ -68,6 +69,18 @@ service IamService {
   // Super-Admin only.
   rpc RunWorker(RunWorkerRequest) returns (RunWorkerResponse);
 
+  // Lists audit trail rows newest first, filtered by actor, household, action and time.
+  // Super-Admin only.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Lists kept background worker runs newest first, filtered by worker, status and time.
+  // Super-Admin only.
+  rpc ListWorkerRuns(ListWorkerRunsRequest) returns (ListWorkerRunsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Returns the instance storage limit, the Gateway disk, and usage for every household and
   // shared library, all in billed bytes. Super-Admin only.
   rpc GetInstanceStorage(GetInstanceStorageRequest) returns (GetInstanceStorageResponse) {
@@ -83,7 +96,8 @@ service IamService {
   rpc SetSharedLibraryCap(SetSharedLibraryCapRequest) returns (SetSharedLibraryCapResponse);
 
   // Creates a long-lived API key for background tools, owned by the caller. The key is
-  // returned only here. Super-Admin only, and only from a signed-in session.
+  // returned only here. A downloader key reaches only the RPCs the downloader calls.
+  // Super-Admin only, and only from a signed-in session.
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
 
   // Lists every API key on the server, expired ones included, newest first. Never returns
@@ -386,6 +400,106 @@ message RunWorkerResponse {
   WorkerRun run = 2;
 }
 
+// Each kind of audited action, mirroring the audit_action Postgres enum.
+enum AuditAction {
+  AUDIT_ACTION_UNSPECIFIED = 0;
+  AUDIT_ACTION_INSTANCE_STORAGE_LIMIT_SET = 1;
+  AUDIT_ACTION_INSTANCE_LIBRARY_CAP_SET = 2;
+  AUDIT_ACTION_SETUP_COMPLETE = 3;
+  AUDIT_ACTION_HOUSEHOLD_INVITE_CREATE = 4;
+  AUDIT_ACTION_HOUSEHOLD_INVITE_REVOKE = 5;
+  AUDIT_ACTION_HOUSEHOLD_ALLOWANCE_UPDATE = 6;
+  AUDIT_ACTION_MEMBER_INVITE_CREATE = 7;
+  AUDIT_ACTION_MEMBER_INVITE_CANCEL = 8;
+  AUDIT_ACTION_MEMBER_ROLE_UPDATE = 9;
+  AUDIT_ACTION_MEMBER_OWNERSHIP_TRANSFER = 10;
+  AUDIT_ACTION_API_KEY_CREATE = 11;
+  AUDIT_ACTION_API_KEY_REVOKE = 12;
+  AUDIT_ACTION_WORKER_RUN = 13;
+  AUDIT_ACTION_USER_PASSWORD_SET = 14;
+  AUDIT_ACTION_AUTH_SIGN_IN = 15;
+  AUDIT_ACTION_AUTH_SIGN_IN_FAILED = 16;
+  AUDIT_ACTION_AUTH_MAGIC_LINK_REQUEST = 17;
+  AUDIT_ACTION_AUTH_PASSWORD_RESET_REQUEST = 18;
+  AUDIT_ACTION_AUTH_PASSWORD_RESET = 19;
+  AUDIT_ACTION_CINEMA_MEDIA_FILE_DELETE = 20;
+  AUDIT_ACTION_CINEMA_MEDIA_FILE_EVICT = 21;
+  AUDIT_ACTION_CINEMA_SOURCE_ADD = 22;
+  AUDIT_ACTION_CINEMA_SOURCE_ENABLE = 23;
+  AUDIT_ACTION_CINEMA_SOURCE_REMOVE = 24;
+}
+
+// One audit trail row. Empty strings mean the value was not recorded.
+message AuditEvent {
+  string id = 1;
+  google.protobuf.Timestamp created_at = 2;
+  AuditAction action = 3;
+  // Empty when the server acted on its own or a failed sign-in matched no user.
+  string actor_user_id = 4;
+  // The actor's email when the row was written, or the email typed on a failed sign-in.
+  string actor_email = 5;
+  string household_id = 6;
+  // The household's current name. Empty when the row has no household or it was deleted.
+  string household_name = 7;
+  string target_type = 8;
+  string target_id = 9;
+  // Values before and after the action. Unset when the action has none. Byte counts are
+  // decimal strings.
+  google.protobuf.Struct before = 10;
+  google.protobuf.Struct after = 11;
+  string ip = 12;
+  string user_agent = 13;
+  string request_id = 14;
+}
+
+message ListAuditEventsRequest {
+  // Matches the actor email, case-insensitively. Empty matches every actor.
+  string actor_email = 1;
+  // Empty matches every household.
+  string household_id = 2;
+  // Unspecified matches every action.
+  AuditAction action = 3;
+  // Rows created at or after this time. Unset means no lower bound.
+  google.protobuf.Timestamp since = 4;
+  // Rows created before this time. Unset means no upper bound.
+  google.protobuf.Timestamp until = 5;
+  int32 page_size = 6;
+  string page_token = 7;
+}
+
+message ListAuditEventsResponse {
+  repeated AuditEvent events = 1;
+  string next_page_token = 2;
+}
+
+// One kept worker run, with the worker it belongs to.
+message WorkerRunEntry {
+  string id = 1;
+  // Matches Worker.id from ListWorkers.
+  string worker_id = 2;
+  WorkerRun run = 3;
+  // The Super-Admin who started a manual run. Empty for scheduled runs or a deleted user.
+  string actor_email = 4;
+}
+
+message ListWorkerRunsRequest {
+  // Empty matches every worker.
+  string worker_id = 1;
+  // Unspecified matches every status.
+  WorkerRunStatus status = 2;
+  // Runs started at or after this time. Unset means no lower bound.
+  google.protobuf.Timestamp since = 3;
+  // Runs started before this time. Unset means no upper bound.
+  google.protobuf.Timestamp until = 4;
+  int32 page_size = 5;
+  string page_token = 6;
+}
+
+message ListWorkerRunsResponse {
+  repeated WorkerRunEntry runs = 1;
+  string next_page_token = 2;
+}
+
 message GetInstanceStorageRequest {}
 
 message GetInstanceStorageResponse {
@@ -474,6 +588,15 @@ message ApiKeyOwner {
   string email = 3;
 }
 
+// ApiKeyKind says which RPCs a key may call.
+enum ApiKeyKind {
+  API_KEY_KIND_UNSPECIFIED = 0;
+  // Acts as its owner on every RPC that accepts a key.
+  API_KEY_KIND_SUPER_ADMIN = 1;
+  // Acts as its owner, but only on the RPCs the downloader calls. Every other RPC refuses it.
+  API_KEY_KIND_DOWNLOADER = 2;
+}
+
 // ApiKey describes a stored API key. The key itself is never stored, so never listed.
 message ApiKey {
   string id = 1;
@@ -487,6 +610,7 @@ message ApiKey {
   google.protobuf.Timestamp expires_at = 7;
   // Unset when the key was never used. Updated at most every few minutes.
   google.protobuf.Timestamp last_used_at = 8;
+  ApiKeyKind kind = 9;
 }
 
 message CreateApiKeyRequest {
@@ -494,6 +618,8 @@ message CreateApiKeyRequest {
   string description = 2;
   // Unset for a key that never expires. Must not be in the past.
   google.protobuf.Timestamp expires_at = 3;
+  // Required.
+  ApiKeyKind kind = 4;
 }
 
 message CreateApiKeyResponse {

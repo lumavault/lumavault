@@ -1,4 +1,7 @@
-import type { ApiKey } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import {
+  ApiKeyKind,
+  type ApiKey,
+} from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
@@ -11,6 +14,11 @@ import { Trash2Icon } from 'lucide-react'
 const EXPIRING_SOON_MS = 14 * 24 * 60 * 60 * 1000
 
 type ExpiryStatus = 'never' | 'active' | 'soon' | 'expired'
+
+const KIND_LABELS: Partial<Record<ApiKeyKind, string>> = {
+  [ApiKeyKind.SUPER_ADMIN]: 'Super-Admin',
+  [ApiKeyKind.DOWNLOADER]: 'Downloader',
+}
 
 function expiryStatus(key: ApiKey, now: number): ExpiryStatus {
   if (!key.expiresAt) return 'never'
@@ -34,6 +42,23 @@ export function createApiKeysColumns({
         <DataTableColumnHeader column={column} title="Name" />
       ),
       meta: { label: 'Name', cellClassName: 'font-medium' },
+    },
+    {
+      id: 'kind',
+      accessorFn: (row) => KIND_LABELS[row.kind] ?? '',
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title="Kind" />
+      ),
+      meta: { label: 'Kind' },
+      cell: ({ row }) => (
+        <Badge
+          variant={
+            row.original.kind === ApiKeyKind.DOWNLOADER ? 'secondary' : 'outline'
+          }
+        >
+          {KIND_LABELS[row.original.kind] ?? 'Unknown'}
+        </Badge>
+      ),
     },
     {
       accessorKey: 'description',

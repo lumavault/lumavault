@@ -60,7 +60,7 @@ import {
 } from '#/db/schemas/cinema/requests.js'
 import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
-import { createTmdbClient } from '#/lib/tmdb/index.js'
+import { createTmdbClient, TmdbError } from '#/lib/tmdb/index.js'
 import {
   REPLACED_COPY_RELEASE_DELAY_MS,
   STORAGE_WAIT_LIMIT_MS,
@@ -115,6 +115,8 @@ let ctx: ModuleContext
 let app: Hono
 let admin: TestUser
 let viewer: TestUser
+// Set by a test to make every TMDB lookup fail as an outage would.
+let tmdbDown = false
 
 function sourcesClient(headers: Headers): Client<typeof CinemaSourcesService> {
   return createClient(
@@ -315,6 +317,9 @@ beforeAll(async () => {
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
     async getMovie(id: number) {
+      if (tmdbDown) {
+        throw new TmdbError('unavailable', 'TMDB request failed')
+      }
       return {
         tmdbId: id,
         title: id === MOVIE_TMDB_ID ? 'The Matrix' : 'Other Movie',
@@ -381,6 +386,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  tmdbDown = false
   await ctx.db.delete(cinemaReleaseHistory)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaPendingReleases)
@@ -789,6 +795,98 @@ describe('a fake downloader working a job', () => {
     ).toBe(Code.AlreadyExists)
     expect(await ctx.gateway.stat(objectId)).not.toBeNull()
     expect((await jobRow(secondJob)).status).toBe('downloading')
+  })
+})
+
+describe('finishing after a passing error', () => {
+  it('keeps the upload through a TMDB outage, so the retry adds the file', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const finish = () =>
+      sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: storedQuality(),
+      })
+
+    tmdbDown = true
+    expect(await codeOf(finish())).toBe(Code.Unavailable)
+    expect(await ctx.gateway.stat(objectId)).not.toBeNull()
+    expect((await jobRow(jobId)).status).toBe('downloading')
+
+    tmdbDown = false
+    const res = await finish()
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'ready',
+      mediaFileId: res.mediaFileId,
+    })
+  })
+
+  it('answers Unavailable and keeps the upload when Postgres drops mid-finish', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const finish = () =>
+      sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: storedQuality(),
+      })
+
+    const spy = vi.spyOn(ctx.db, 'transaction').mockRejectedValueOnce(
+      new Error('Failed query', {
+        cause: Object.assign(new Error('terminating connection'), {
+          code: '57P01',
+        }),
+      }),
+    )
+    try {
+      expect(await codeOf(finish())).toBe(Code.Unavailable)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await ctx.gateway.stat(objectId)).not.toBeNull()
+
+    const res = await finish()
+    expect(res.mediaFileId).not.toBe('')
+    expect((await jobRow(jobId)).status).toBe('ready')
+  })
+
+  it('answers a repeated duplicate finish with the same file', async () => {
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
+      .returning()
+    const existingObject = `obj-existing-${Date.now()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId: existingObject, app: 'cinema', bytes: 10n })
+    const [existing] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: existingObject,
+        filename: 'old.mp4',
+        container: 'mp4',
+        movieId: movie!.id,
+      })
+      .returning()
+
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const finish = () =>
+      sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: storedQuality(),
+      })
+
+    expect((await finish()).mediaFileId).toBe(existing!.id)
+    expect((await finish()).mediaFileId).toBe(existing!.id)
   })
 })
 

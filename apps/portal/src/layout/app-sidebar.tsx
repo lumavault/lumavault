@@ -44,6 +44,7 @@ import {
   KeyRoundIcon,
   LogOutIcon,
   MailIcon,
+  ScrollTextIcon,
   TvIcon,
   UserCircleIcon,
   UsersIcon,
@@ -70,6 +71,7 @@ export const ADMIN_NAV: readonly NavItem[] = [
   { title: 'API keys', to: '/admin/api-keys', icon: KeyRoundIcon },
   { title: 'Cinema', to: '/admin/cinema', icon: FilmIcon },
   { title: 'Workers', to: '/admin/workers', icon: WrenchIcon },
+  { title: 'Activity', to: '/admin/activity', icon: ScrollTextIcon },
 ]
 
 export function initialsFor(

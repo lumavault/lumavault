@@ -1,4 +1,4 @@
-import type { ArtSlotUpdate } from '#/data/cinema/art.js'
+import type { ArtSlotRetry, ArtSlotUpdate } from '#/data/cinema/art.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
 import type { cinemaEpisodes } from '#/db/schemas/cinema.js'
 
@@ -60,6 +60,7 @@ export interface EpisodeArtTarget {
   stillSyncedPath: string | null
   stillObjectId: string | null
   stillClaimActive: boolean
+  stillRetry: ArtSlotRetry
 }
 
 /** Episode still update written by updateEpisodeArt. */

@@ -1,4 +1,4 @@
-import { artSlotNeedsSync } from '#/data/cinema/art.js'
+import { artSlotDue, artSlotNeedsSync } from '#/data/cinema/art.js'
 import {
   activeClaimOn,
   asDate,
@@ -254,7 +254,7 @@ export async function getRecentlyAddedSeries(
 /** Keyset-paged series whose poster or backdrop needs copying, replacing, or clearing. */
 export async function getSeriesNeedingArt(
   db: DbOrTx,
-  options: { after?: PageCursor; limit: number },
+  options: { after?: PageCursor; limit: number; now: Date },
 ): Promise<SeriesArtTarget[]> {
   const rows = await db
     .select({
@@ -274,17 +274,33 @@ export async function getSeriesNeedingArt(
     .where(
       and(
         or(
-          artSlotNeedsSync(
-            cinemaSeries.posterPath,
-            cinemaSeries.posterSyncedPath,
-            cinemaSeries.posterObjectId,
-            posterClaim.objectId,
+          and(
+            artSlotNeedsSync(
+              cinemaSeries.posterPath,
+              cinemaSeries.posterSyncedPath,
+              cinemaSeries.posterObjectId,
+              posterClaim.objectId,
+            ),
+            artSlotDue(
+              cinemaSeries.posterPath,
+              cinemaSeries.posterNextTryAt,
+              cinemaSeries.posterGaveUpPath,
+              options.now,
+            ),
           ),
-          artSlotNeedsSync(
-            cinemaSeries.backdropPath,
-            cinemaSeries.backdropSyncedPath,
-            cinemaSeries.backdropObjectId,
-            backdropClaim.objectId,
+          and(
+            artSlotNeedsSync(
+              cinemaSeries.backdropPath,
+              cinemaSeries.backdropSyncedPath,
+              cinemaSeries.backdropObjectId,
+              backdropClaim.objectId,
+            ),
+            artSlotDue(
+              cinemaSeries.backdropPath,
+              cinemaSeries.backdropNextTryAt,
+              cinemaSeries.backdropGaveUpPath,
+              options.now,
+            ),
           ),
         ),
         options.after
@@ -306,10 +322,20 @@ export async function getSeriesNeedingArt(
     posterSyncedPath: row.series.posterSyncedPath,
     posterObjectId: row.series.posterObjectId,
     posterClaimActive: row.posterClaim !== null,
+    posterRetry: {
+      failures: row.series.posterFailures,
+      nextTryAt: row.series.posterNextTryAt,
+      gaveUpPath: row.series.posterGaveUpPath,
+    },
     backdropPath: row.series.backdropPath,
     backdropSyncedPath: row.series.backdropSyncedPath,
     backdropObjectId: row.series.backdropObjectId,
     backdropClaimActive: row.backdropClaim !== null,
+    backdropRetry: {
+      failures: row.series.backdropFailures,
+      nextTryAt: row.series.backdropNextTryAt,
+      gaveUpPath: row.series.backdropGaveUpPath,
+    },
   }))
 }
 

@@ -144,6 +144,7 @@ type Worker struct {
 	running   map[string]*activeJob
 	slotFreed chan struct{}
 	backoff   *backoff
+	claimLog  *claimProblem
 }
 
 // New returns a Worker.
@@ -172,14 +173,15 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 		running:   map[string]*activeJob{},
 		slotFreed: make(chan struct{}, 1),
 		backoff:   &backoff{min: cfg.RetryBackoff, max: cfg.RetryBackoffMax},
+		claimLog:  newClaimProblem(log, constants.ClaimFailureReminder),
 	}
 }
 
 // Run deletes temp files a crash left behind, then claims and runs jobs until ctx is
 // cancelled, and waits for running jobs to stop. It claims nothing while the tunnel is down.
 // When all slots are full of When ready jobs, it still polls for Play now jobs and preempts
-// one When ready job to make room. Jobs stopped by shutdown are not failed; their leases
-// expire and the API queues them again.
+// one When ready job to make room. Jobs stopped by shutdown are not failed but handed back, so
+// the API queues them again at once.
 func (w *Worker) Run(ctx context.Context) {
 	if err := tempdisk.Sweep(w.cfg.Dir); err != nil {
 		w.log.Warn("could not delete leftover temp files", "dir", w.cfg.Dir, "err", err)
@@ -189,15 +191,11 @@ func (w *Worker) Run(ctx context.Context) {
 	defer wg.Wait()
 	for {
 		var task *cinemav1.DownloadTask
-		var err error
 		select {
 		case slots <- struct{}{}:
-			task, err = w.claim(ctx, false)
+			task = w.claim(ctx, false)
 			if task == nil {
 				<-slots
-				if err != nil && ctx.Err() == nil {
-					w.log.Warn("claim failed", "err", err)
-				}
 				if !waitPoll(ctx, w.cfg.PollInterval, nil) {
 					return
 				}
@@ -221,11 +219,8 @@ func (w *Worker) Run(ctx context.Context) {
 			if len(slots) < cap(slots) {
 				continue
 			}
-			task, err = w.claim(ctx, true)
+			task = w.claim(ctx, true)
 			if task == nil {
-				if err != nil && ctx.Err() == nil {
-					w.log.Warn("play now claim failed", "err", err)
-				}
 				continue
 			}
 			w.preemptOne(ctx)
@@ -329,18 +324,28 @@ func (w *Worker) preemptOne(ctx context.Context) {
 
 // claim asks the API for a job, but only while the tunnel is up: the API stays reachable when
 // the tunnel drops, and a claimed job could then only fail. It also claims nothing while paused
-// after a retryable failure.
-func (w *Worker) claim(ctx context.Context, asapOnly bool) (*cinemav1.DownloadTask, error) {
+// after a retryable failure. It returns nil when there is no job or the claim failed, and logs
+// failures through claimLog so an outage does not log on every poll.
+func (w *Worker) claim(ctx context.Context, asapOnly bool) *cinemav1.DownloadTask {
 	if err := w.tunnel.Check(ctx); err != nil {
-		return nil, fmt.Errorf("not claiming: %w", err)
+		if ctx.Err() == nil {
+			w.claimLog.failed(fmt.Errorf("%w: %w", errTunnelDown, err))
+		}
+		return nil
 	}
 	if w.backoff.paused() {
-		return nil, nil
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
-	res, err := w.api.ClaimDownloadJob(ctx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly})
-	return res.GetTask(), err
+	res, err := w.api.ClaimDownloadJob(rpcCtx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly})
+	switch {
+	case err == nil:
+		w.claimLog.ok()
+	case ctx.Err() == nil:
+		w.claimLog.failed(err)
+	}
+	return res.GetTask()
 }
 
 // runJob tries the task's candidate, and each next candidate the API hands back after a
@@ -381,16 +386,23 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 			// The finished job's lease is gone, so stop renewing it before attaching subtitles.
 			stop(nil)
 			w.backoff.succeeded()
-			w.attachSubtitles(ctx, done, log)
+			// Shutdown does not cut subtitles short, since the job will not run again to add them.
+			subCtx, stopSubs := withShutdownBudget(ctx, constants.ShutdownBudget)
+			w.attachSubtitles(subCtx, done, log)
+			stopSubs()
 			log.Info("job finished", "subtitles", len(done.subtitles))
 			return
 		}
 		if jobCtx.Err() != nil {
 			cause := context.Cause(jobCtx)
-			if errors.Is(cause, errPreempted) && ctx.Err() == nil {
+			switch {
+			case ctx.Err() != nil && !errors.Is(cause, errCancelled) && !errors.Is(cause, errLeaseLate):
+				// Shutdown hands the job back so it is queued again at once, not after its lease expires.
+				w.release(ctx, constants.ShutdownBudget, jobID, lease.token(), log)
+			case errors.Is(cause, errPreempted):
 				token := lease.token()
 				wg.Go(func() {
-					w.release(ctx, jobID, token, log)
+					w.release(ctx, constants.RPCTimeout, jobID, token, log)
 				})
 			}
 			log.Info("job stopped", "reason", cause)
@@ -722,14 +734,18 @@ func (w *Worker) fail(ctx context.Context, jobID, token string, step cinemav1.Do
 	return res.GetNext(), err
 }
 
-func (w *Worker) release(ctx context.Context, jobID, token string, log *slog.Logger) {
-	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+// release puts the job back in the queue without counting a failed attempt. It runs even after
+// shutdown starts, bounded by timeout.
+func (w *Worker) release(ctx context.Context, timeout time.Duration, jobID, token string, log *slog.Logger) {
+	rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if _, err := w.api.ReleaseDownloadJob(rpcCtx, &cinemav1.ReleaseDownloadJobRequest{
 		JobId: jobID, LeaseToken: token,
-	}); err != nil && ctx.Err() == nil {
-		log.Warn("could not release preempted job; its lease will expire", "err", err)
+	}); err != nil {
+		log.Warn("could not release the job; its lease will expire", "err", err)
+		return
 	}
+	log.Info("job released")
 }
 
 // promote tells the relay to serve the file a Play now or Wait for quality fetch into dir

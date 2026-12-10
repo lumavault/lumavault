@@ -2,6 +2,9 @@ import {
   DEFAULT_HTTP_INITIAL_BACKOFF_MS,
   DEFAULT_HTTP_MAX_BACKOFF_MS,
   DEFAULT_HTTP_MAX_RETRIES,
+  FAILURE_BACKOFF_BASE_MS,
+  FAILURE_BACKOFF_JITTER,
+  FAILURE_BACKOFF_MAX_MS,
 } from './constants.js'
 
 const NUMERIC_SECONDS_RE = /^\d+(?:\.\d+)?$/
@@ -116,4 +119,22 @@ function neverRetryError(): boolean {
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * When a worker may next try an item that has now failed this many times in a row: 1, 2, 4
+ * minutes and so on up to 6 hours, each varied by up to 20 percent either way.
+ */
+export function nextTryAfterFailure(
+  failures: number,
+  now: Date,
+  random: () => number = Math.random,
+): Date {
+  const exponent = Math.max(0, failures - 1)
+  const delay = Math.min(
+    FAILURE_BACKOFF_MAX_MS,
+    FAILURE_BACKOFF_BASE_MS * 2 ** exponent,
+  )
+  const jitter = 1 + FAILURE_BACKOFF_JITTER * (2 * random() - 1)
+  return new Date(now.getTime() + Math.round(delay * jitter))
 }

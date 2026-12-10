@@ -4,7 +4,7 @@ The downloader claims Cinema download jobs from the API, fetches each file over 
 
 All of its traffic goes through the Surfshark VPN. It runs inside the network of a [gluetun](https://github.com/qdm12/gluetun) container, so the WireGuard tunnel is its only way out. Only the API and Gateway bypass the tunnel. If the tunnel drops, gluetun's firewall (the kill switch) blocks everything else, and the downloader stops claiming jobs until the tunnel is back.
 
-`make dev` and `make prod` start the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: both refuse to start until the VPN settings below are in `.env`. On a NAS, the stack runs them instead; see [Turn on the downloader](../../docs/NAS.md#turn-on-the-downloader).
+`make dev` starts the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: it refuses to start until the VPN settings below are in `.env`. On a NAS, and with `make prod`, the stack runs them instead; see [Turn on the downloader](../../docs/NAS.md#turn-on-the-downloader).
 
 ## Stored quality and upgrades
 
@@ -49,7 +49,7 @@ docker compose -f docker-compose.downloader.yml exec vpn wget -qO- http://127.0.
 
 5. Give the downloader a real API key. Until then it logs failed claims and downloads nothing.
    1. Open the Portal. On a fresh database, finish first-run setup to create the Super-Admin.
-   2. As the Super-Admin, create an API key at `/admin/api-keys`.
+   2. As the Super-Admin, create an API key of the Downloader kind at `/admin/api-keys`. It can reach only what the downloader needs.
    3. Put it in `.env` as `LUMAVAULT_DOWNLOADER_API_KEY`, then stop `make dev` with Ctrl-C and start it again.
 
 Never commit `.env`.

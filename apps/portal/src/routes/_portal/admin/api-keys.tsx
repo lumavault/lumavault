@@ -81,7 +81,8 @@ function AdminApiKeysPage() {
           <CardTitle>Keys</CardTitle>
           <CardDescription>
             Every key on this server. Each one acts as the Super-Admin who
-            created it.
+            created it. A downloader key can only reach what the downloader
+            needs.
           </CardDescription>
         </CardHeader>
         <CardContent>
