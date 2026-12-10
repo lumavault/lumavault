@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,8 +62,60 @@ func TestCheckUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 	err := New(http.DefaultClient, srv.URL, netip.MustParseAddr(homeIP)).Check(context.Background())
-	if !errors.Is(err, ErrDown) {
-		t.Fatalf("Check() = %v, want ErrDown", err)
+	if !errors.Is(err, ErrDown) || !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("Check() = %v, want ErrDown and ErrUnreachable", err)
+	}
+}
+
+// The dead network a VPN container restart leaves behind: nothing answers on the control port.
+func TestWatchExitsWhenUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	c := New(http.DefaultClient, srv.URL, netip.MustParseAddr(homeIP))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := c.Watch(ctx, 5*time.Millisecond, 50*time.Millisecond)
+	if !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("Watch() = %v, want ErrUnreachable", err)
+	}
+	if elapsed := time.Since(start); elapsed < 50*time.Millisecond {
+		t.Fatalf("Watch() returned after %v, before the limit", elapsed)
+	}
+}
+
+// gluetun answering that the tunnel is down is not a dead network, so the downloader stays up.
+func TestWatchKeepsRunningWhileTunnelDown(t *testing.T) {
+	srv := fakeGluetun(t, "stopped", "", http.StatusOK)
+	c := New(srv.Client(), srv.URL, netip.MustParseAddr(homeIP))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := c.Watch(ctx, 5*time.Millisecond, 20*time.Millisecond); err != nil {
+		t.Fatalf("Watch() = %v, want nil", err)
+	}
+}
+
+// flakyTransport fails every other check, as if the control server came and went.
+type flakyTransport struct {
+	next   http.RoundTripper
+	checks atomic.Int64
+}
+
+func (f *flakyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == constants.VPNStatusPath && f.checks.Add(1)%2 == 1 {
+		return nil, errors.New("connection refused")
+	}
+	return f.next.RoundTrip(req)
+}
+
+func TestWatchResetsWhenControlServerAnswers(t *testing.T) {
+	srv := fakeGluetun(t, "running", "185.1.2.3", http.StatusOK)
+	client := &http.Client{Transport: &flakyTransport{next: srv.Client().Transport}}
+	c := New(client, srv.URL, netip.MustParseAddr(homeIP))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := c.Watch(ctx, 5*time.Millisecond, 20*time.Millisecond); err != nil {
+		t.Fatalf("Watch() = %v, want nil", err)
 	}
 }
 

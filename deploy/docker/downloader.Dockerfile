@@ -11,6 +11,7 @@ RUN go mod download
 COPY . .
 RUN test -d gen || { echo "services/downloader/gen is missing: run make proto first" >&2; exit 1; }
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/downloader ./cmd/downloader
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./cmd/healthcheck
 
 FROM debian:bookworm-slim
 RUN apt-get update \
@@ -18,8 +19,12 @@ RUN apt-get update \
 	&& rm -rf /var/lib/apt/lists/*
 RUN useradd --system --create-home --uid 10001 downloader \
 	&& mkdir /data && chown downloader /data
-COPY --from=build /out/downloader /usr/local/bin/downloader
+COPY --from=build /out/downloader /out/healthcheck /usr/local/bin/
 USER downloader
 ENV LUMAVAULT_DOWNLOADER_DIR=/data
 VOLUME /data
+# Unhealthy while the tunnel is down or traffic would leave from the home IP. The start period
+# covers the downloader's own two-minute wait for the tunnel.
+HEALTHCHECK --interval=30s --timeout=15s --start-period=2m --retries=3 \
+	CMD ["/usr/local/bin/healthcheck"]
 ENTRYPOINT ["/usr/local/bin/downloader"]
