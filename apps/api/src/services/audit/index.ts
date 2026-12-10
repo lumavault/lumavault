@@ -3,7 +3,7 @@ import { UNKNOWN_CLIENT_IP } from '#/constants.js'
 import { createAuditEvent } from '#/data/iam/audit-event/create-audit-event.js'
 import type { AuditAction } from '#/data/iam/audit-event/types.js'
 import type { DbOrTx } from '#/db/index.js'
-import { log } from '#/lib/logger.js'
+import { currentRequestId, log } from '#/lib/logger.js'
 import type { Viewer } from '#/server/context.js'
 import { clientIpKey, requestKey } from '#/server/request.js'
 
@@ -59,6 +59,8 @@ export async function recordAudit(
     householdId: entry.householdId ?? null,
     targetType: entry.targetType ?? null,
     targetId: entry.targetId ?? null,
+    // Links the row to the request's log lines. Null for work outside a request.
+    requestId: currentRequestId() ?? null,
     before: entry.before ? toJson(entry.before) : null,
     after: entry.after ? toJson(entry.after) : null,
   })

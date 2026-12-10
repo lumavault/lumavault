@@ -1,6 +1,7 @@
 import { UNKNOWN_CLIENT_IP } from '#/constants.js'
 import { getAuditEvents } from '#/data/iam/audit-event/get-audit-event.js'
 import type { DbOrTx } from '#/db/index.js'
+import { runInRequestScope } from '#/lib/logger.js'
 import { clientIpKey } from '#/server/request.js'
 import {
   auditActor,
@@ -63,6 +64,21 @@ describe('recordAudit', () => {
       freedBytes: '9223372036854775807',
       nested: { bytes: '5' },
     })
+  })
+
+  it('stores the request id inside a request, and none outside one', async () => {
+    await runInRequestScope('audit-req-1', () =>
+      recordAudit(database.db, SYSTEM_ACTOR, {
+        action: 'cinema.media_file_delete',
+      }),
+    )
+    await recordAudit(database.db, SYSTEM_ACTOR, {
+      action: 'cinema.media_file_delete',
+    })
+    const rows = await getAuditEvents(database.db, {
+      action: 'cinema.media_file_delete',
+    })
+    expect(rows.map((r) => r.requestId).sort()).toEqual(['audit-req-1', null])
   })
 })
 

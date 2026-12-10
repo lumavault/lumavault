@@ -396,7 +396,7 @@ export const iamAuditEvents = iamSchema.table(
     targetId: text('target_id'),
     before: jsonb('before').$type<Record<string, unknown>>(),
     after: jsonb('after').$type<Record<string, unknown>>(),
-    // Filled once requests carry an id.
+    // The X-Request-Id of the request that did the action, so the row links to its log lines.
     requestId: text('request_id'),
     ip: text('ip'),
     userAgent: text('user_agent'),
