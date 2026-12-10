@@ -34,7 +34,7 @@ type HLS struct {
 // video-only copy and one audio copy per track in dir, the same pieces the Cinema ingest tool
 // builds, so the player can switch languages over HLS.
 func (c *Converter) HLS(ctx context.Context, path, dir string) (HLS, error) {
-	streams, err := Probe(ctx, path)
+	streams, duration, err := probe(ctx, c.limits, path)
 	if err != nil {
 		return HLS{}, err
 	}
@@ -68,14 +68,15 @@ func (c *Converter) HLS(ctx context.Context, path, dir string) (HLS, error) {
 	if err != nil {
 		return HLS{}, err
 	}
-	if err := run(ctx, constants.FFmpegBinary, args, nil); err != nil {
+	if err := runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: videoPath}, args); err != nil {
 		return HLS{}, fmt.Errorf("hls video: %w", err)
 	}
 	out.VideoPath = videoPath
 	for i := range out.Tracks {
 		track := &out.Tracks[i]
 		audioPath := filepath.Join(dir, "audio."+strconv.Itoa(track.StreamIndex)+constants.ConvertedExt)
-		if err := run(ctx, constants.FFmpegBinary, AudioCopyArgs(path, track.StreamIndex, audioPath), nil); err != nil {
+		w := watch{duration: duration, sizeOf: audioPath}
+		if err := runFFmpeg(ctx, c.limits, w, AudioCopyArgs(path, track.StreamIndex, audioPath)); err != nil {
 			return HLS{}, fmt.Errorf("hls audio stream %d: %w", track.StreamIndex, err)
 		}
 		track.Path = audioPath
