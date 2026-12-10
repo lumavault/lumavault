@@ -15,7 +15,7 @@ and nothing listens on your home network. Cloudflare handles HTTPS.
 | `storage.<your domain>` | The Storage Gateway (photo and video bytes) |
 | `relay.<your domain>`   | The Cinema downloader's Play now relay      |
 
-The relay answers with an error until the downloader joins the stack (LUM-394).
+The relay answers with an error until you turn on the downloader.
 
 ## What runs
 
@@ -30,6 +30,8 @@ project `lumavault`.
   containers.
 - `cloudflared` keeps the tunnel to Cloudflare open.
 - `backup` saves Postgres and the media off the NAS each night, once you turn it on.
+- `vpn` and `downloader` fetch Cinema downloads through a Surfshark VPN, once you turn them on.
+  Nothing else depends on them, so the site keeps working when they stop.
 
 ## 1. Install Docker
 
@@ -51,17 +53,19 @@ docker compose version
 
 ## 2. Create the data folders
 
-The stack keeps its data in two folders you choose.
+The stack keeps its data in three folders you choose.
 
 - Postgres must be on a disk inside the NAS, never a network share. A database on a network
   share can be corrupted by a dropped connection.
 - The Gateway folder holds every photo, movie and game, so put it on your big storage pool.
+- The downloader folder holds partial downloads while they convert, up to 200 GiB. Create it
+  even if you never turn the downloader on.
 
 Each image runs as a fixed user, so give each folder to that user once. Postgres runs as user
-70 and the Gateway as user 10001. For example:
+70, and the Gateway and the downloader as user 10001. For example:
 
 ```bash
-sudo mkdir -p /volume1/lumavault/postgres /volume1/lumavault/media
+sudo mkdir -p /volume1/lumavault/postgres /volume1/lumavault/media /volume1/lumavault/downloader
 ```
 
 ```bash
@@ -69,7 +73,7 @@ sudo chown 70:70 /volume1/lumavault/postgres
 ```
 
 ```bash
-sudo chown 10001:10001 /volume1/lumavault/media
+sudo chown 10001:10001 /volume1/lumavault/media /volume1/lumavault/downloader
 ```
 
 Swap in your own paths. Starting fresh is the plan: copying data over from an older LumaVault
@@ -137,7 +141,8 @@ Open `.env` and fill in every line the comments do not mark as optional:
 
 - `LUMAVAULT_IMAGE_TAG` is the commit hash from step 3.
 - `LUMAVAULT_DOMAIN` is your domain, such as `example.com`.
-- `LUMAVAULT_POSTGRES_DIR` and `LUMAVAULT_GATEWAY_DIR` are the folders from step 2.
+- `LUMAVAULT_POSTGRES_DIR`, `LUMAVAULT_GATEWAY_DIR` and `LUMAVAULT_DOWNLOADER_DIR` are the
+  folders from step 2.
 - `LUMAVAULT_FREE_SPACE_RESERVE` is how much free disk the Gateway always leaves, such as
   `50GB`. It stops taking uploads once free space drops below it.
 - `LUMAVAULT_TUNNEL_TOKEN` is the token from step 5.
@@ -150,8 +155,8 @@ Open `.env` and fill in every line the comments do not mark as optional:
   Portal first becomes the Super-Admin, and the site is public from its first start, so this
   limits that to you.
 
-The stack refuses to start while any required setting is empty, and Postgres refuses the
-development password `lumavault`.
+Leave the downloader settings at the end empty for now. The stack refuses to start while any
+required setting is empty, and Postgres refuses the development password `lumavault`.
 
 ## 7. Start it
 
@@ -167,6 +172,35 @@ docker compose ps
 ```
 
 Then open `https://portal.<your domain>` and finish first-time setup.
+
+## Turn on the downloader
+
+The Cinema downloader fetches the movies and shows people request. All of its traffic goes
+through a Surfshark VPN: it shares the `vpn` container's network, whose firewall lets it reach
+only the tunnel and the other containers. If the tunnel drops, the downloader cannot reach the
+internet at all. See [the downloader's README](../services/downloader/README.md) for how this is
+enforced.
+
+1. Get a WireGuard private key and address from Surfshark, as in
+   [the downloader's setup](../services/downloader/README.md#setup), step 1.
+2. Create a Super-Admin API key in the Portal at `/admin/api-keys`.
+3. In `.env`, fill in `SURFSHARK_WIREGUARD_PRIVATE_KEY`, `SURFSHARK_WIREGUARD_ADDRESSES`,
+   `LUMAVAULT_DOWNLOADER_HOME_IP` (your home public IP, from `curl https://api.ipify.org`) and
+   `LUMAVAULT_DOWNLOADER_API_KEY`, and optionally `SURFSHARK_SERVER_COUNTRIES`.
+4. Uncomment `COMPOSE_PROFILES=downloader` in `.env`, then start them:
+
+```bash
+docker compose up -d
+```
+
+Check that the VPN's public IP is a Surfshark address, not your home IP:
+
+```bash
+docker compose exec vpn wget -qO- http://127.0.0.1:8000/v1/publicip/ip
+```
+
+If the `vpn` container restarts, restart the downloader too, since it loses its network with it:
+`docker compose restart downloader`.
 
 ## Turn on backups
 
