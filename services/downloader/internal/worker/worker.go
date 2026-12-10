@@ -111,6 +111,8 @@ type Config struct {
 	// default to the constants when unset.
 	RetryBackoff    time.Duration
 	RetryBackoffMax time.Duration
+	// FinishRetryDelays are the waits between finish tries, defaulting to the constants when nil.
+	FinishRetryDelays []time.Duration
 	// Relay serves Play now and Wait for quality jobs, nil when the worker serves none.
 	Relay Relay
 }
@@ -151,6 +153,9 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 	}
 	if cfg.CheckInterval <= 0 {
 		cfg.CheckInterval = DefaultCheckInterval
+	}
+	if cfg.FinishRetryDelays == nil {
+		cfg.FinishRetryDelays = constants.FinishRetryDelays
 	}
 	if cfg.PlayNowStallTimeout <= 0 {
 		cfg.PlayNowStallTimeout = constants.PlayNowStallTimeout
@@ -588,12 +593,10 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		finish.AudioTracks = append(finish.AudioTracks, track)
 	}
 
-	// Once the objects exist, finishing beats leaving them unclaimed, so shutdown does not cut
-	// this call short. A cancelled job is still refused by the API.
-	rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), constants.RPCTimeout)
-	defer cancel()
+	// Once the objects exist, finishing beats leaving them unclaimed, so shutdown gives it a
+	// short budget instead of cutting it off. A cancelled job is still refused by the API.
 	finish.LeaseToken = lease.token()
-	res, err := w.api.FinishDownloadJob(rpcCtx, finish)
+	res, err := finishWithRetry(ctx, w.api, finish, w.cfg.FinishRetryDelays, constants.FinishShutdownBudget, log)
 	if err != nil {
 		return nil, retryable(err)
 	}
