@@ -154,6 +154,12 @@ class FakeGateway implements StorageGateway {
   async runGarbageCollection(): Promise<number> {
     return 0
   }
+  async previewGarbageCollection(): Promise<never> {
+    throw new Error('not used')
+  }
+  async getLastGarbageCollection() {
+    return undefined
+  }
   async getDiskUsage() {
     return ROOMY_DISK
   }

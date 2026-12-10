@@ -39,6 +39,8 @@ import { refuseCapBelowHeld } from '#/services/quotas/index.js'
 
 import {
   appsFromWire,
+  garbageCollectionPreviewToWire,
+  garbageCollectionSweepToWire,
   householdInviteToWire,
   householdSummaryToWire,
   householdViewToWire,
@@ -315,12 +317,26 @@ export const module: ApiModule = {
       const workerId = required(req.workerId, 'worker_id')
       const { worker, run } = await ctx.workers.run(ctx, workerId, {
         ignoreGracePeriod: req.ignoreGracePeriod,
+        allowLargeSweep: req.allowLargeSweep,
         actor: auditActor(call.values, viewer),
       })
       return {
         worker: workerToWire(worker),
         run: workerRunToWire(run),
       }
+    })
+
+    router.rpc(IamService.method.previewGarbageCollection, async (_req, call) => {
+      await requireSuperAdmin(call, ctx)
+      return garbageCollectionPreviewToWire(
+        await ctx.gateway.previewGarbageCollection(),
+      )
+    })
+
+    router.rpc(IamService.method.getLastGarbageCollection, async (_req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const last = await ctx.gateway.getLastGarbageCollection()
+      return { lastSweep: last && garbageCollectionSweepToWire(last) }
     })
   },
 }

@@ -69,6 +69,19 @@ service IamService {
   // Super-Admin only.
   rpc RunWorker(RunWorkerRequest) returns (RunWorkerResponse);
 
+  // Counts what a storage garbage-collection sweep would delete now, with the default grace
+  // period, and why it would be refused. Walks every chunk on disk and waits while a sweep
+  // runs, so call it only when asked. Super-Admin only.
+  rpc PreviewGarbageCollection(PreviewGarbageCollectionRequest) returns (PreviewGarbageCollectionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Returns the Gateway's last storage garbage-collection sweep, scheduled or on demand.
+  // Super-Admin only.
+  rpc GetLastGarbageCollection(GetLastGarbageCollectionRequest) returns (GetLastGarbageCollectionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Lists audit trail rows newest first, filtered by actor, household, action and time.
   // Super-Admin only.
   rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
@@ -381,6 +394,8 @@ message Worker {
   uint32 consecutive_failures = 8;
   // Start of the latest successful run in the kept history, or unset if none.
   google.protobuf.Timestamp last_success_at = 9;
+  // True when the worker accepts allow_large_sweep on RunWorker.
+  bool supports_allow_large_sweep = 10;
 }
 
 message ListWorkersRequest {}
@@ -393,11 +408,77 @@ message RunWorkerRequest {
   string worker_id = 1;
   // Only valid for workers with supports_ignore_grace_period set.
   bool ignore_grace_period = 2;
+  // Approves one garbage-collection sweep that the Gateway refuses as too large. Only valid
+  // for workers with supports_allow_large_sweep set, and never with ignore_grace_period, so an
+  // approved sweep always keeps the default grace period. The run fails without deleting
+  // anything when the sweep is refused for any other reason.
+  bool allow_large_sweep = 3;
 }
 
 message RunWorkerResponse {
   Worker worker = 1;
   WorkerRun run = 2;
+}
+
+// Why a storage garbage-collection sweep was refused. Nothing is deleted when a sweep is
+// refused. Mirrors the Gateway's GarbageCollectionRefusal.
+enum GarbageCollectionRefusal {
+  // The sweep was not refused.
+  GARBAGE_COLLECTION_REFUSAL_UNSPECIFIED = 0;
+  // The sweep would delete chunks while no object references any chunk, which is what an
+  // empty or missing metadata folder looks like. Check the data folder mounts. Not approvable.
+  GARBAGE_COLLECTION_REFUSAL_NO_REFERENCES = 1;
+  // The sweep would delete more than half of all chunks once past 100. RunWorker with
+  // allow_large_sweep approves one sweep.
+  GARBAGE_COLLECTION_REFUSAL_TOO_LARGE = 2;
+  // Damaged object manifests sit in quarantine. Nothing lifts it until each file is repaired
+  // or deleted.
+  GARBAGE_COLLECTION_REFUSAL_DAMAGED_MANIFESTS = 3;
+}
+
+message PreviewGarbageCollectionRequest {}
+
+message PreviewGarbageCollectionResponse {
+  // Every stored chunk, including those still inside the grace period. The four counts are
+  // zero when refusal is GARBAGE_COLLECTION_REFUSAL_DAMAGED_MANIFESTS.
+  uint64 total_chunks = 1;
+  // Chunks at least one object still uses.
+  uint64 referenced_chunks = 2;
+  // Unreferenced chunks older than the grace period, which a sweep would delete.
+  uint64 delete_chunks = 3;
+  // Total size of the chunks counted in delete_chunks.
+  uint64 delete_bytes = 4;
+  // Why a sweep would be refused, or unspecified if it would run.
+  GarbageCollectionRefusal refusal = 5;
+}
+
+message GetLastGarbageCollectionRequest {}
+
+message GetLastGarbageCollectionResponse {
+  // Unset until the first sweep since the Gateway started ends.
+  GarbageCollectionSweep last_sweep = 1;
+}
+
+// The outcome of one storage garbage-collection sweep on the Gateway.
+message GarbageCollectionSweep {
+  // When the sweep ended, whether it finished, was refused, or failed.
+  google.protobuf.Timestamp finished_at = 1;
+  // True for a sweep started by RunWorker, false for the Gateway's hourly sweep.
+  bool on_demand = 2;
+  // Whether the sweep ran with a large sweep approved.
+  bool allow_large_sweep = 3;
+  // What the sweep counted before deleting, as in PreviewGarbageCollectionResponse.
+  uint64 total_chunks = 4;
+  uint64 referenced_chunks = 5;
+  uint64 delete_chunks = 6;
+  uint64 delete_bytes = 7;
+  // Chunk files and stale temp files removed from disk, including those removed before a failure.
+  uint64 deleted_count = 8;
+  // Why the sweep was refused, or unspecified if it was not.
+  GarbageCollectionRefusal refusal = 9;
+  // Why the sweep failed for any other reason, such as a disk error. Empty when it finished
+  // or was refused.
+  string error = 10;
 }
 
 // Each kind of audited action, mirroring the audit_action Postgres enum.

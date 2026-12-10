@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { Code, ConnectError } from '@connectrpc/connect'
+import { GarbageCollectionRefusal as GatewayRefusal } from '@lumavault/sdk'
 import {
   App,
+  GarbageCollectionRefusal,
   WorkerRunStatus,
   WorkerRunTrigger,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
@@ -732,5 +734,170 @@ describe('audit trail', () => {
         },
       }),
     ])
+  })
+})
+
+describe('storage garbage collection', () => {
+  const preview = (refusal: GatewayRefusal) => ({
+    totalChunks: 300n,
+    referencedChunks: 100n,
+    deleteChunks: 200n,
+    deleteBytes: 4096n,
+    refusal,
+  })
+
+  async function gcApp(refusal: GatewayRefusal) {
+    const runs: Array<{ allowLargeSweep?: boolean } | undefined> = []
+    const finishedAt = new Date('2026-12-10T08:00:00Z')
+    const modules = await loadModules()
+    const gcCtx = createTestContext(database, {
+      email,
+      workers: createWorkerRegistry(workerDefinitions(modules)),
+      gateway: {
+        ...ctx.gateway,
+        async previewGarbageCollection() {
+          return preview(refusal)
+        },
+        async getLastGarbageCollection() {
+          return {
+            ...preview(refusal),
+            finishedAt,
+            onDemand: false,
+            allowLargeSweep: false,
+            deletedCount: 0n,
+            error: '',
+          }
+        },
+        async runGarbageCollection(options) {
+          runs.push(options)
+          return 200
+        },
+      },
+    })
+    return {
+      admin: iamClient(createApp(gcCtx, modules), adminHeaders),
+      runs,
+      finishedAt,
+    }
+  }
+
+  it('refuses the preview, the last sweep and an approval for non-admins', async () => {
+    const regular = iamClient(app, owner.headers)
+    expect(await codeOf(regular.previewGarbageCollection({}))).toBe(
+      Code.PermissionDenied,
+    )
+    expect(await codeOf(regular.getLastGarbageCollection({}))).toBe(
+      Code.PermissionDenied,
+    )
+    expect(
+      await codeOf(
+        regular.runWorker({
+          workerId: STORAGE_GC_WORKER_ID,
+          allowLargeSweep: true,
+        }),
+      ),
+    ).toBe(Code.PermissionDenied)
+  })
+
+  it('previews, approves and records a sweep refused as too large', async () => {
+    const { admin, runs, finishedAt } = await gcApp(GatewayRefusal.TOO_LARGE)
+
+    const { workers } = await admin.listWorkers({})
+    const gc = workers.find((w) => w.id === STORAGE_GC_WORKER_ID)
+    expect(gc?.supportsAllowLargeSweep).toBe(true)
+    expect(
+      workers.find((w) => w.id === CINEMA_ART_WORKER_ID)
+        ?.supportsAllowLargeSweep,
+    ).toBe(false)
+
+    expect(await admin.previewGarbageCollection({})).toMatchObject({
+      totalChunks: 300n,
+      referencedChunks: 100n,
+      deleteChunks: 200n,
+      deleteBytes: 4096n,
+      refusal: GarbageCollectionRefusal.TOO_LARGE,
+    })
+    const { lastSweep } = await admin.getLastGarbageCollection({})
+    expect(lastSweep).toMatchObject({
+      onDemand: false,
+      deleteChunks: 200n,
+      refusal: GarbageCollectionRefusal.TOO_LARGE,
+    })
+    expect(lastSweep?.finishedAt?.seconds).toBe(
+      BigInt(finishedAt.getTime() / 1000),
+    )
+
+    const rows = await auditDuring(ctx.db, 'worker.run', async () => {
+      const res = await admin.runWorker({
+        workerId: STORAGE_GC_WORKER_ID,
+        allowLargeSweep: true,
+      })
+      expect(res.run?.status).toBe(WorkerRunStatus.SUCCEEDED)
+      expect(res.run?.summary).toBe(
+        'Deleted 200 unreferenced files (large sweep approved)',
+      )
+    })
+    expect(runs).toEqual([{ allowLargeSweep: true }])
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actorUserId: adminId,
+        targetId: STORAGE_GC_WORKER_ID,
+        after: {
+          ignoreGracePeriod: false,
+          largeSweepApproved: true,
+          status: 'succeeded',
+          summary: 'Deleted 200 unreferenced files (large sweep approved)',
+        },
+      }),
+    ])
+
+    const { runs: history } = await admin.listWorkerRuns({
+      workerId: STORAGE_GC_WORKER_ID,
+    })
+    expect(history[0]).toMatchObject({
+      actorEmail: 'root@example.com',
+      run: { summary: 'Deleted 200 unreferenced files (large sweep approved)' },
+    })
+  })
+
+  it.each([
+    ['no references', GatewayRefusal.NO_REFERENCES],
+    ['damaged manifests', GatewayRefusal.DAMAGED_MANIFESTS],
+  ])(
+    'refuses an approval when the refusal is %s',
+    async (_, refusal) => {
+      const { admin, runs } = await gcApp(refusal)
+      expect(
+        await codeOf(
+          admin.runWorker({
+            workerId: STORAGE_GC_WORKER_ID,
+            allowLargeSweep: true,
+          }),
+        ),
+      ).toBe(Code.FailedPrecondition)
+      expect(runs).toEqual([])
+    },
+  )
+
+  it('refuses an approval with a short grace or on another worker', async () => {
+    const { admin, runs } = await gcApp(GatewayRefusal.TOO_LARGE)
+    expect(
+      await codeOf(
+        admin.runWorker({
+          workerId: STORAGE_GC_WORKER_ID,
+          allowLargeSweep: true,
+          ignoreGracePeriod: true,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(
+        admin.runWorker({
+          workerId: CINEMA_ART_WORKER_ID,
+          allowLargeSweep: true,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(runs).toEqual([])
   })
 })

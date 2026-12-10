@@ -1,6 +1,7 @@
 import {
   Code,
   ConnectError,
+  GarbageCollectionRefusal,
   LumaVaultClient,
   Namespace,
   type UploadProgress,
@@ -259,6 +260,23 @@ describe('LumaVaultClient against a real gateway', () => {
       expect(
         await serviceClient.runGarbageCollection({ allowLargeSweep: true }),
       ).toBe(0)
+      const last = await serviceClient.getLastGarbageCollection()
+      expect(last).toMatchObject({
+        onDemand: true,
+        allowLargeSweep: true,
+        deletedCount: 0n,
+        refusal: GarbageCollectionRefusal.UNSPECIFIED,
+        error: '',
+      })
+      expect(last!.totalChunks).toBeGreaterThan(0n)
+      expect(await serviceClient.previewGarbageCollection()).toMatchObject({
+        deleteChunks: 0n,
+        deleteBytes: 0n,
+        refusal: GarbageCollectionRefusal.UNSPECIFIED,
+      })
+      await expect(
+        serviceClient.previewGarbageCollection({ gracePeriodMs: 0 }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument })
       await expect(
         serviceClient.runGarbageCollection({ gracePeriodMs: 0 }),
       ).rejects.toMatchObject({ code: Code.InvalidArgument })

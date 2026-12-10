@@ -7,24 +7,28 @@ import {
   ApiKeyKind,
   App,
   AuditAction,
+  GarbageCollectionRefusal,
   Role,
   WorkerRunStatus,
   WorkerRunTrigger,
   type ApiKeySchema,
   type AuditEventSchema,
   type CreateApiKeyRequest,
+  type GarbageCollectionSweepSchema,
   type HouseholdInviteSchema,
   type HouseholdSchema,
   type HouseholdSummarySchema,
   type InstanceStorageSchema,
   type MemberInviteSchema,
   type MemberSchema,
+  type PreviewGarbageCollectionResponseSchema,
   type UsageSchema,
   type UserSchema,
   type WorkerRunEntrySchema,
   type WorkerRunSchema,
   type WorkerSchema,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import { GarbageCollectionRefusal as GatewayRefusal } from '@lumavault/sdk'
 import {
   HOUSEHOLD_ADMIN_ROLE,
   HOUSEHOLD_MEMBER_ROLE,
@@ -45,6 +49,10 @@ import type {
 import type { HouseholdInvite } from '#/data/iam/household-invite/types.js'
 import type { Household } from '#/data/iam/household/types.js'
 import type { WorkerRunListItem } from '#/data/iam/worker-run/types.js'
+import type {
+  GarbageCollectionPreview,
+  GarbageCollectionSweep,
+} from '#/lib/storage-gateway.js'
 import { auditAction } from '#/db/schemas/iam.js'
 import {
   API_KEY_KIND_DOWNLOADER,
@@ -300,12 +308,55 @@ export function workerToWire(
     description: worker.description,
     schedule: worker.schedule,
     supportsIgnoreGracePeriod: worker.supportsIgnoreGracePeriod,
+    supportsAllowLargeSweep: worker.supportsAllowLargeSweep,
     running: worker.running,
     lastRun: worker.lastRun ? workerRunToWire(worker.lastRun) : undefined,
     consecutiveFailures: worker.consecutiveFailures,
     lastSuccessAt: worker.lastSuccessAt
       ? timestampFromDate(worker.lastSuccessAt)
       : undefined,
+  }
+}
+
+const REFUSAL_TO_WIRE: Record<GatewayRefusal, GarbageCollectionRefusal> = {
+  [GatewayRefusal.UNSPECIFIED]: GarbageCollectionRefusal.UNSPECIFIED,
+  [GatewayRefusal.NO_REFERENCES]: GarbageCollectionRefusal.NO_REFERENCES,
+  [GatewayRefusal.TOO_LARGE]: GarbageCollectionRefusal.TOO_LARGE,
+  [GatewayRefusal.DAMAGED_MANIFESTS]:
+    GarbageCollectionRefusal.DAMAGED_MANIFESTS,
+}
+
+// A refusal newer than this API reads as unspecified.
+function refusalToWire(r: GatewayRefusal): GarbageCollectionRefusal {
+  return REFUSAL_TO_WIRE[r] ?? GarbageCollectionRefusal.UNSPECIFIED
+}
+
+export function garbageCollectionPreviewToWire(
+  p: GarbageCollectionPreview,
+): MessageInitShape<typeof PreviewGarbageCollectionResponseSchema> {
+  return {
+    totalChunks: p.totalChunks,
+    referencedChunks: p.referencedChunks,
+    deleteChunks: p.deleteChunks,
+    deleteBytes: p.deleteBytes,
+    refusal: refusalToWire(p.refusal),
+  }
+}
+
+export function garbageCollectionSweepToWire(
+  s: GarbageCollectionSweep,
+): MessageInitShape<typeof GarbageCollectionSweepSchema> {
+  return {
+    totalChunks: s.totalChunks,
+    referencedChunks: s.referencedChunks,
+    deleteChunks: s.deleteChunks,
+    deleteBytes: s.deleteBytes,
+    refusal: refusalToWire(s.refusal),
+    finishedAt: timestampFromDate(s.finishedAt),
+    onDemand: s.onDemand,
+    allowLargeSweep: s.allowLargeSweep,
+    deletedCount: s.deletedCount,
+    error: s.error,
   }
 }
 
