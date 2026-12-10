@@ -68,7 +68,7 @@ export const module: ApiModule = {
         } catch (err) {
           // The Gateway finishes a sweep after its caller stops waiting, so this is not a failure.
           if (ConnectError.from(err).code === Code.DeadlineExceeded) {
-            return 'Sweep still running on the Gateway after the API stopped waiting; see the last sweep result'
+            return 'Sweep may still be running on the Gateway after the API stopped waiting; see the last sweep result'
           }
           throw err
         }

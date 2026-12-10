@@ -326,9 +326,16 @@ const REFUSAL_TO_WIRE: Record<GatewayRefusal, GarbageCollectionRefusal> = {
     GarbageCollectionRefusal.DAMAGED_MANIFESTS,
 }
 
-// A refusal newer than this API reads as unspecified.
+// An unknown refusal must never read as not refused.
 function refusalToWire(r: GatewayRefusal): GarbageCollectionRefusal {
-  return REFUSAL_TO_WIRE[r] ?? GarbageCollectionRefusal.UNSPECIFIED
+  const wire = REFUSAL_TO_WIRE[r]
+  if (wire === undefined) {
+    throw new ConnectError(
+      `unknown garbage collection refusal ${r}`,
+      Code.Internal,
+    )
+  }
+  return wire
 }
 
 export function garbageCollectionPreviewToWire(

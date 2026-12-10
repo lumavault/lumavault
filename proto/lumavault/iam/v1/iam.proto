@@ -463,7 +463,8 @@ message GetLastGarbageCollectionResponse {
 message GarbageCollectionSweep {
   // When the sweep ended, whether it finished, was refused, or failed.
   google.protobuf.Timestamp finished_at = 1;
-  // True for a sweep started by RunWorker, false for the Gateway's hourly sweep.
+  // True for an on-demand sweep, such as one started by RunWorker; false for the Gateway's
+  // hourly sweep.
   bool on_demand = 2;
   // Whether the sweep ran with a large sweep approved.
   bool allow_large_sweep = 3;

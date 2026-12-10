@@ -98,12 +98,12 @@ describe('storage-gc worker', () => {
     },
   )
 
-  it('reports a sweep the API stopped waiting for as still running', async () => {
+  it('reports a sweep the API stopped waiting for as possibly still running', async () => {
     const gw = fakeGateway(GarbageCollectionRefusal.TOO_LARGE, async () => {
       throw new ConnectError('timed out', Code.DeadlineExceeded)
     })
     expect(await worker.run(gw.ctx, options({ allowLargeSweep: true }))).toBe(
-      'Sweep still running on the Gateway after the API stopped waiting; see the last sweep result',
+      'Sweep may still be running on the Gateway after the API stopped waiting; see the last sweep result',
     )
   })
 
