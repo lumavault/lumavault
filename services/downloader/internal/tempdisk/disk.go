@@ -104,8 +104,10 @@ type Space struct {
 	source  *hold
 	copy    *hold
 	// extra holds room for copies written after conversion while the source stays on disk.
-	extra   *hold
-	copyDir string
+	extra *hold
+	// detached is the size of the source share DetachSource moved out, still on disk.
+	detached uint64
+	copyDir  string
 }
 
 // Reserve waits until the source and its converted copy fit in the disk's free space, then
@@ -122,7 +124,7 @@ func (s *Space) Reserve(ctx context.Context, sourceBytes uint64) error {
 		}
 		return false, nil
 	}
-	return s.wait(ctx, need, skip, func() {
+	return s.wait(ctx, need, 0, skip, func() {
 		s.source = &hold{bytes: sourceBytes, written: s.sourceWritten}
 		s.copy = &hold{bytes: need - sourceBytes, written: s.copyWritten}
 		s.disk.holds[s.source] = struct{}{}
@@ -132,12 +134,20 @@ func (s *Space) Reserve(ctx context.Context, sourceBytes uint64) error {
 
 // ReserveCopies waits for room for n more bytes of copies written after conversion, such as
 // HLS, when the source stays on disk for the relay. A source whose folder was deleted leaves
-// its share for them, so then it returns at once. Call it after SourceDeleted.
+// its share for them, so then it returns at once. Call it after SourceDeleted. It fails at
+// once when n and what the attempt already holds could never fit, since the kept source and
+// converted copy stay on disk while it waits.
 func (s *Space) ReserveCopies(ctx context.Context, n uint64) error {
+	s.disk.mu.Lock()
+	var own uint64
+	if s.copy != nil {
+		own = s.copy.bytes + s.detached
+	}
+	s.disk.mu.Unlock()
 	skip := func() (bool, error) {
 		return s.source != nil || s.copy == nil || s.extra != nil, nil
 	}
-	return s.wait(ctx, n, skip, func() {
+	return s.wait(ctx, n, own, skip, func() {
 		copyBytes := s.copy.bytes
 		s.extra = &hold{bytes: n, written: func() uint64 { return subFloor(s.copyWritten(), copyBytes) }}
 		s.disk.holds[s.extra] = struct{}{}
@@ -146,8 +156,9 @@ func (s *Space) ReserveCopies(ctx context.Context, n uint64) error {
 
 // wait loops until need bytes fit above the floor and what running reservations have yet to
 // write, then calls grant to take them. Each pass first asks skip whether to stop early. Both
-// run with disk.mu held. It fails at once when need could never fit.
-func (s *Space) wait(ctx context.Context, need uint64, skip func() (bool, error), grant func()) error {
+// run with disk.mu held. It fails at once when need, with the held bytes that stay on disk
+// meanwhile, could never fit.
+func (s *Space) wait(ctx context.Context, need, held uint64, skip func() (bool, error), grant func()) error {
 	d := s.disk
 	waiting := false
 	for {
@@ -161,9 +172,9 @@ func (s *Space) wait(ctx context.Context, need uint64, skip func() (bool, error)
 			d.mu.Unlock()
 			return fmt.Errorf("%w: %w", ErrUnreadable, err)
 		}
-		if u.Total < d.floor || need > u.Total-d.floor {
+		if u.Total < d.floor || need > subFloor(u.Total-d.floor, held) {
 			d.mu.Unlock()
-			return fmt.Errorf("%w: needs %d bytes, the disk holds %d and keeps %d free", ErrTooLarge, need, u.Total, d.floor)
+			return fmt.Errorf("%w: needs %d bytes beside %d held, the disk holds %d and keeps %d free", ErrTooLarge, need, held, u.Total, d.floor)
 		}
 		unwritten := d.unwritten()
 		if need <= subFloor(subFloor(u.Free, d.floor), unwritten) {
@@ -247,12 +258,14 @@ func (s *Space) DetachSource() (release func()) {
 	if h == nil {
 		return func() {}
 	}
+	s.detached = h.bytes
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			s.disk.mu.Lock()
 			defer s.disk.mu.Unlock()
 			s.disk.drop(h)
+			s.detached = 0
 		})
 	}
 }

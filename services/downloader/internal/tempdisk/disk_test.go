@@ -244,6 +244,23 @@ func TestReserveCopiesWaitsOnlyForAKeptSource(t *testing.T) {
 		t.Errorf("held = %d after Close, want only the kept source", d.held())
 	}
 
+	// The kept source and converted copy stay on disk while HLS waits, so room for copies that
+	// could only fit once they are gone is refused at once instead of waited for forever.
+	d, _ = newFake(1000, 1000, 100)
+	big := d.Space("", nil)
+	if err := big.Reserve(context.Background(), 300); err != nil {
+		t.Fatal(err)
+	}
+	defer big.DetachSource()()
+	big.SourceDeleted()
+	if err := big.ReserveCopies(context.Background(), 301); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("ReserveCopies(301) beside 600 held on 900 = %v, want ErrTooLarge", err)
+	}
+	if err := big.ReserveCopies(context.Background(), 300); err != nil {
+		t.Errorf("ReserveCopies(300) beside 600 held on 900 = %v, want it to fit", err)
+	}
+	big.Close()
+
 	// A deleted source's share already covers the copies, so nothing waits.
 	d, _ = newFake(1000, 300, 100)
 	s := d.Space("", nil)
