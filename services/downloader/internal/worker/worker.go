@@ -144,6 +144,7 @@ type Worker struct {
 	running   map[string]*activeJob
 	slotFreed chan struct{}
 	backoff   *backoff
+	claimLog  *claimProblem
 }
 
 // New returns a Worker.
@@ -172,6 +173,7 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 		running:   map[string]*activeJob{},
 		slotFreed: make(chan struct{}, 1),
 		backoff:   &backoff{min: cfg.RetryBackoff, max: cfg.RetryBackoffMax},
+		claimLog:  newClaimProblem(log, constants.ClaimFailureReminder),
 	}
 }
 
@@ -189,15 +191,11 @@ func (w *Worker) Run(ctx context.Context) {
 	defer wg.Wait()
 	for {
 		var task *cinemav1.DownloadTask
-		var err error
 		select {
 		case slots <- struct{}{}:
-			task, err = w.claim(ctx, false)
+			task = w.claim(ctx, false)
 			if task == nil {
 				<-slots
-				if err != nil && ctx.Err() == nil {
-					w.log.Warn("claim failed", "err", err)
-				}
 				if !waitPoll(ctx, w.cfg.PollInterval, nil) {
 					return
 				}
@@ -221,11 +219,8 @@ func (w *Worker) Run(ctx context.Context) {
 			if len(slots) < cap(slots) {
 				continue
 			}
-			task, err = w.claim(ctx, true)
+			task = w.claim(ctx, true)
 			if task == nil {
-				if err != nil && ctx.Err() == nil {
-					w.log.Warn("play now claim failed", "err", err)
-				}
 				continue
 			}
 			w.preemptOne(ctx)
@@ -329,18 +324,28 @@ func (w *Worker) preemptOne(ctx context.Context) {
 
 // claim asks the API for a job, but only while the tunnel is up: the API stays reachable when
 // the tunnel drops, and a claimed job could then only fail. It also claims nothing while paused
-// after a retryable failure.
-func (w *Worker) claim(ctx context.Context, asapOnly bool) (*cinemav1.DownloadTask, error) {
+// after a retryable failure. It returns nil when there is no job or the claim failed, and logs
+// failures through claimLog so an outage does not log on every poll.
+func (w *Worker) claim(ctx context.Context, asapOnly bool) *cinemav1.DownloadTask {
 	if err := w.tunnel.Check(ctx); err != nil {
-		return nil, fmt.Errorf("not claiming: %w", err)
+		if ctx.Err() == nil {
+			w.claimLog.failed(fmt.Errorf("%w: %w", errTunnelDown, err))
+		}
+		return nil
 	}
 	if w.backoff.paused() {
-		return nil, nil
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
-	res, err := w.api.ClaimDownloadJob(ctx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly})
-	return res.GetTask(), err
+	res, err := w.api.ClaimDownloadJob(rpcCtx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly})
+	switch {
+	case err == nil:
+		w.claimLog.ok()
+	case ctx.Err() == nil:
+		w.claimLog.failed(err)
+	}
+	return res.GetTask()
 }
 
 // runJob tries the task's candidate, and each next candidate the API hands back after a
