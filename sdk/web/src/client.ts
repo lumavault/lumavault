@@ -23,11 +23,14 @@ import {
 import type {
   DiskUsage,
   DownloadOptions,
+  GarbageCollectionPreview,
+  GarbageCollectionSweep,
   ListOptions,
   ListPage,
   LumaVaultClientOptions,
   PreparedUpload,
   PrepareUploadOptions,
+  PreviewGarbageCollectionOptions,
   RequestOptions,
   RunGarbageCollectionOptions,
   UpdateFields,
@@ -210,6 +213,59 @@ export class LumaVaultClient {
       { signal: options.signal, headers: this.#headers() },
     )
     return Number(deletedCount)
+  }
+
+  /**
+   * Counts what a garbage-collection pass would delete now, and why it would be refused,
+   * without deleting anything. Walks every chunk and waits while a pass runs. Needs the
+   * service key.
+   */
+  async previewGarbageCollection(
+    options: PreviewGarbageCollectionOptions = {},
+  ): Promise<GarbageCollectionPreview> {
+    const gracePeriod =
+      options.gracePeriodMs !== undefined
+        ? durationFromMs(options.gracePeriodMs)
+        : undefined
+    const res = await this.#rpc.previewGarbageCollection(
+      { gracePeriod },
+      { signal: options.signal, headers: this.#headers() },
+    )
+    return {
+      totalChunks: res.totalChunks,
+      referencedChunks: res.referencedChunks,
+      deleteChunks: res.deleteChunks,
+      deleteBytes: res.deleteBytes,
+      refusal: res.refusal,
+    }
+  }
+
+  /**
+   * The gateway's last garbage-collection pass, scheduled or on demand, or undefined when none
+   * has ended since the gateway started. Needs the service key.
+   */
+  async getLastGarbageCollection(
+    options: RequestOptions = {},
+  ): Promise<GarbageCollectionSweep | undefined> {
+    const { lastSweep: s } = await this.#rpc.getLastGarbageCollection(
+      {},
+      { signal: options.signal, headers: this.#headers() },
+    )
+    if (!s) {
+      return undefined
+    }
+    return {
+      finishedAt: s.finishedAt ? timestampDate(s.finishedAt) : new Date(0),
+      onDemand: s.onDemand,
+      allowLargeSweep: s.allowLargeSweep,
+      totalChunks: s.totalChunks,
+      referencedChunks: s.referencedChunks,
+      deleteChunks: s.deleteChunks,
+      deleteBytes: s.deleteBytes,
+      deletedCount: s.deletedCount,
+      refusal: s.refusal,
+      error: s.error,
+    }
   }
 
   /**

@@ -197,6 +197,7 @@ describe('reportUsageDrift', () => {
     const run = () =>
       worker!.run(ctx, {
         ignoreGracePeriod: false,
+        allowLargeSweep: false,
         actor: SYSTEM_ACTOR,
         trigger: 'manual',
       })

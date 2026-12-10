@@ -23,6 +23,8 @@ export type WorkerRunTrigger = 'scheduled' | 'manual'
 
 export interface WorkerRunOptions {
   ignoreGracePeriod: boolean
+  /** A Super-Admin approved one sweep that the Gateway refuses as too large. */
+  allowLargeSweep: boolean
   /** Who started the run, recorded in the audit trail and on anything the run removes. */
   actor: AuditActor
   /** Whether the worker's own timer or a Super-Admin started the run. */
@@ -44,6 +46,7 @@ export interface WorkerDefinition {
   description: string
   schedule: string
   supportsIgnoreGracePeriod?: boolean
+  supportsAllowLargeSweep?: boolean
   /** Runs one pass and returns a short plain-text summary of what changed. */
   run(ctx: ModuleContext, options: WorkerRunOptions): Promise<string>
 }
@@ -54,6 +57,7 @@ export interface WorkerSnapshot {
   description: string
   schedule: string
   supportsIgnoreGracePeriod: boolean
+  supportsAllowLargeSweep: boolean
   running: boolean
   lastRun?: WorkerRunRecord
   lastSuccessAt?: Date
@@ -139,6 +143,7 @@ export function createWorkerRegistry(
         description: entry.def.description,
         schedule: entry.def.schedule,
         supportsIgnoreGracePeriod: Boolean(entry.def.supportsIgnoreGracePeriod),
+        supportsAllowLargeSweep: Boolean(entry.def.supportsAllowLargeSweep),
         running: entry.running,
         lastRun: last ? rowToRecord(last) : undefined,
         lastSuccessAt: h?.lastSuccessAt ?? undefined,
@@ -184,11 +189,25 @@ export function createWorkerRegistry(
       throw new ConnectError(`unknown worker ${workerId}`, Code.NotFound)
     }
     const ignoreGracePeriod = Boolean(options?.ignoreGracePeriod)
+    const allowLargeSweep = Boolean(options?.allowLargeSweep)
     const actor = options?.actor ?? SYSTEM_ACTOR
     const trigger = options?.trigger ?? 'manual'
     if (ignoreGracePeriod && !entry.def.supportsIgnoreGracePeriod) {
       throw new ConnectError(
         `worker ${workerId} does not support ignore_grace_period`,
+        Code.InvalidArgument,
+      )
+    }
+    if (allowLargeSweep && !entry.def.supportsAllowLargeSweep) {
+      throw new ConnectError(
+        `worker ${workerId} does not support allow_large_sweep`,
+        Code.InvalidArgument,
+      )
+    }
+    // An approved sweep keeps the default grace period, so it never deletes a fresh upload.
+    if (allowLargeSweep && ignoreGracePeriod) {
+      throw new ConnectError(
+        'allow_large_sweep cannot be combined with ignore_grace_period',
         Code.InvalidArgument,
       )
     }
@@ -205,7 +224,12 @@ export function createWorkerRegistry(
     let failure: unknown
     let failed = false
     try {
-      summary = await entry.def.run(ctx, { ignoreGracePeriod, actor, trigger })
+      summary = await entry.def.run(ctx, {
+        ignoreGracePeriod,
+        allowLargeSweep,
+        actor,
+        trigger,
+      })
     } catch (err) {
       failed = true
       failure = err
@@ -229,7 +253,12 @@ export function createWorkerRegistry(
         action: 'worker.run',
         targetType: 'worker',
         targetId: workerId,
-        after: { ignoreGracePeriod, status: record.status, summary },
+        after: {
+          ignoreGracePeriod,
+          ...(allowLargeSweep && { largeSweepApproved: true }),
+          status: record.status,
+          summary,
+        },
       })
     }
     if (failed) {

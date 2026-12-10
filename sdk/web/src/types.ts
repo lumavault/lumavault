@@ -1,6 +1,7 @@
 import type { ChunkPlan } from './chunking/plan.js'
 import type { UploadInput } from './chunking/source.js'
 import type {
+  GarbageCollectionRefusal,
   Namespace,
   ObjectMetadata,
 } from './gen/lumavault/v1/storage_pb.js'
@@ -107,6 +108,39 @@ export interface DiskUsage {
   /** Free space the Gateway keeps back from uploads. */
   reserveBytes: bigint
   measuredAt: Date
+}
+
+/** Options for a garbage-collection preview. */
+export interface PreviewGarbageCollectionOptions {
+  /** Same meaning and limits as RunGarbageCollectionOptions.gracePeriodMs. */
+  gracePeriodMs?: number
+  signal?: AbortSignal
+}
+
+/** What a garbage-collection sweep would delete, and why it would be refused. */
+export interface GarbageCollectionPreview {
+  /** Every stored chunk, including those still inside the grace period. */
+  totalChunks: bigint
+  /** Chunks at least one object still uses. */
+  referencedChunks: bigint
+  /** Unreferenced chunks older than the grace period, which a sweep would delete. */
+  deleteChunks: bigint
+  /** Total size of the chunks counted in deleteChunks. */
+  deleteBytes: bigint
+  /** Why a sweep without allowLargeSweep would be refused, or UNSPECIFIED if it would run. */
+  refusal: GarbageCollectionRefusal
+}
+
+/** The outcome of one garbage-collection sweep, scheduled or on demand. */
+export interface GarbageCollectionSweep extends GarbageCollectionPreview {
+  finishedAt: Date
+  /** True for a runGarbageCollection call, false for the gateway's scheduled sweep. */
+  onDemand: boolean
+  allowLargeSweep: boolean
+  /** Files removed from disk, including those removed before a failure. */
+  deletedCount: bigint
+  /** Why the sweep failed for a reason other than a refusal. Empty when it did not. */
+  error: string
 }
 
 export interface RunGarbageCollectionOptions {

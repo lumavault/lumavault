@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { Code, ConnectError, LumaVaultClient, Namespace } from '@lumavault/sdk'
+import {
+  Code,
+  ConnectError,
+  GarbageCollectionRefusal,
+  LumaVaultClient,
+  Namespace,
+} from '@lumavault/sdk'
 import { signReadTicket, signUploadTicket } from '#/auth/tickets.js'
 import { STORAGE_GC_MIN_GRACE_MS } from '#/constants.js'
 import { runInRequestScope } from '#/lib/logger.js'
@@ -269,7 +275,24 @@ describe('StorageGateway against a Gateway with ticket checks on', () => {
       })
       await devStorage.delete(uploaded.id)
 
+      expect(await devStorage.getLastGarbageCollection()).toBeUndefined()
+      // The chunk is unreferenced but inside the grace period, so nothing would be deleted.
+      expect(await devStorage.previewGarbageCollection()).toEqual({
+        totalChunks: 1n,
+        referencedChunks: 0n,
+        deleteChunks: 0n,
+        deleteBytes: 0n,
+        refusal: GarbageCollectionRefusal.UNSPECIFIED,
+      })
       expect(await devStorage.runGarbageCollection()).toBe(0)
+      expect(await devStorage.getLastGarbageCollection()).toMatchObject({
+        onDemand: true,
+        allowLargeSweep: false,
+        totalChunks: 1n,
+        deletedCount: 0n,
+        refusal: GarbageCollectionRefusal.UNSPECIFIED,
+        error: '',
+      })
       expect(
         await devStorage.runGarbageCollection({
           gracePeriodMs: STORAGE_GC_MIN_GRACE_MS,
@@ -309,6 +332,12 @@ describe('StorageGateway against a stalled Gateway', () => {
     ['a metadata call', () => stalled.getDiskUsage(), 100],
     ['a data read', () => stalled.readHead('obj', 512), 200],
     ['a garbage collection pass', () => stalled.runGarbageCollection(), 300],
+    [
+      'a garbage collection preview',
+      () => stalled.previewGarbageCollection(),
+      300,
+    ],
+    ['a last sweep read', () => stalled.getLastGarbageCollection(), 100],
   ])(
     'fails %s with deadline_exceeded once its timeout passes',
     async (_, call, ms) => {
