@@ -17,10 +17,7 @@ import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { INFO_HASH_RE } from '#/lib/addons/constants.js'
 import type { AddonPackScope } from '#/lib/addons/index.js'
-import {
-  MAX_DOWNLOAD_ATTEMPTS,
-  RACE_CANDIDATE_COUNT,
-} from '#/routers/cinema-sources/constants.js'
+import { MAX_DOWNLOAD_ATTEMPTS } from '#/routers/cinema-sources/constants.js'
 
 type AttemptFailedDetails = MessageInitShape<typeof AttemptFailedEventSchema>
 
@@ -42,28 +39,45 @@ export type FailAttemptOutcome =
 /**
  * Fails a job's current candidate: records the failed release, drops it from queued sibling
  * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
- * every attempt. FailDownloadJob and the lease sweep both use it. Lock the job first.
+ * every attempt. A race that failed before any winner instead falls back to its candidates one
+ * at a time. FailDownloadJob and the lease sweep both use it. Lock the job first.
  */
 export async function failDownloadAttempt(
   tx: DbOrTx,
   job: DownloadJobRow,
   input: FailAttemptInput,
 ): Promise<FailAttemptOutcome> {
-  const { error } = input.details
-  // A race that failed before any winner means none of its candidates moved bytes.
-  const raceLost = isRelayMode(job.mode) && job.raceWinner === null
-  if (input.recordRelease) {
-    await recordFailedReleases(tx, job, raceLost)
-  }
-
-  const attempts = job.attempts + 1
-  const candidate = job.candidates?.[attempts]
   const failed: NewDownloadJobEvent = {
     jobId: job.id,
     kind: 'attempt_failed',
     details: { ...input.details, candidateIndex: job.attempts },
   }
-  if (raceLost || attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
+  // An empty race is often a local fault, such as a VPN drop or a full temp disk, and no raced
+  // release can be blamed. So nothing is recorded, no attempt is used, and the job tries the
+  // same candidates one at a time. Marking the race won by the current candidate keeps a later
+  // claim from racing again.
+  if (isRelayMode(job.mode) && job.raceWinner === null) {
+    const advance = { ...input.advance, raceWinner: job.attempts }
+    return moveToCandidate(tx, job, { ...input, advance }, failed, job.attempts)
+  }
+  if (input.recordRelease) {
+    await recordFailedReleases(tx, job)
+  }
+  return moveToCandidate(tx, job, input, failed, job.attempts + 1)
+}
+
+// Moves the job to the candidate at attempts, or ends it Unavailable when that is past the
+// attempt limit or the candidate list.
+async function moveToCandidate(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  input: FailAttemptInput,
+  failed: NewDownloadJobEvent,
+  attempts: number,
+): Promise<FailAttemptOutcome> {
+  const { error } = input.details
+  const candidate = job.candidates?.[attempts]
+  if (attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
     await updateDownloadJob(tx, job.id, {
       status: 'unavailable',
       attempts,
@@ -130,12 +144,10 @@ export function isTorrentCandidate(
 async function recordFailedReleases(
   tx: DbOrTx,
   job: DownloadJobRow,
-  raceLost: boolean,
 ): Promise<void> {
-  // A lost race tried every raced candidate at once; otherwise only the current one failed.
   const failedCandidates = (job.candidates ?? []).slice(
     job.attempts,
-    job.attempts + (raceLost ? RACE_CANDIDATE_COUNT : 1),
+    job.attempts + 1,
   )
 
   const seasonHashes: string[] = []
