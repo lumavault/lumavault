@@ -2231,7 +2231,7 @@ describe('queued sibling episode re-ranking on pack failure', () => {
     const res = await sourcesClient(admin.headers).failDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      error: 'file is too large for the temp disk cap',
+      error: 'file is too large for the scratch disk',
       step: DownloadStep.CONNECTING,
       kind: DownloadFailureKind.SKIPPED,
     })

@@ -61,7 +61,7 @@ The relay lets a viewer watch a Play now title while it downloads. It listens on
 - Every request needs a relay token for the job in its path, signed by the API with `LUMAVAULT_RELAY_SECRET`. Anything else gets 403. The downloader refuses to start without the secret; `make dev` sets a development one.
 - The player's reads go first: while the player waits on a part, the rest of that file's download pauses.
 - The relay never logs query strings, since they carry the token.
-- After a Play now job finishes or is cancelled, its file stays for 6 hours, counted against the disk cap, then is deleted.
+- After a Play now job finishes or is cancelled, its file stays for 6 hours, still holding its scratch space, then is deleted.
 
 ## Running it on its own
 
