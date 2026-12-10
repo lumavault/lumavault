@@ -70,7 +70,21 @@ service StorageService {
   rpc DeleteObject(DeleteObjectRequest) returns (DeleteObjectResponse);
 
   // Runs one chunk garbage-collection pass on demand. Service-key only.
+  // The sweep keeps running if the caller cancels or times out, and its outcome shows in
+  // GetLastGarbageCollection.
   rpc RunGarbageCollection(RunGarbageCollectionRequest) returns (RunGarbageCollectionResponse);
+
+  // Counts what one garbage-collection sweep would delete, and whether the safety checks
+  // would refuse it, without deleting anything. Waits while a sweep runs. Service-key only.
+  rpc PreviewGarbageCollection(PreviewGarbageCollectionRequest) returns (PreviewGarbageCollectionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Returns the outcome of the last garbage-collection sweep, scheduled or on demand, since
+  // the Gateway started. Service-key only.
+  rpc GetLastGarbageCollection(GetLastGarbageCollectionRequest) returns (GetLastGarbageCollectionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
   // Reports the size of the disk holding the data directory, its free space, the bytes
   // LumaVault keeps there, and the free space the Gateway holds back. Service-key only.
@@ -157,6 +171,70 @@ message RunGarbageCollectionRequest {
 message RunGarbageCollectionResponse {
   // Number of unreferenced chunk files and stale temp files removed from disk.
   uint64 deleted_count = 1;
+}
+
+// Why a garbage-collection sweep was refused. Nothing is deleted when a sweep is refused.
+enum GarbageCollectionRefusal {
+  // The sweep was not refused.
+  GARBAGE_COLLECTION_REFUSAL_UNSPECIFIED = 0;
+  // The sweep would delete chunks while no object references any chunk, which is what an
+  // empty or missing metadata folder looks like. allow_large_sweep lifts it.
+  GARBAGE_COLLECTION_REFUSAL_NO_REFERENCES = 1;
+  // The sweep would delete more than half of all chunks once past 100. allow_large_sweep
+  // lifts it.
+  GARBAGE_COLLECTION_REFUSAL_TOO_LARGE = 2;
+  // Damaged object manifests sit in quarantine, so any chunk could still be theirs. Nothing
+  // lifts it until each file is repaired or deleted.
+  GARBAGE_COLLECTION_REFUSAL_DAMAGED_MANIFESTS = 3;
+}
+
+message PreviewGarbageCollectionRequest {
+  // Same meaning and limits as RunGarbageCollectionRequest.grace_period.
+  google.protobuf.Duration grace_period = 1;
+}
+
+message PreviewGarbageCollectionResponse {
+  // Every stored chunk, including those still inside the grace period. The four counts are
+  // zero when refusal is GARBAGE_COLLECTION_REFUSAL_DAMAGED_MANIFESTS, since that check runs
+  // before the chunks are counted.
+  uint64 total_chunks = 1;
+  // Chunks at least one object still uses.
+  uint64 referenced_chunks = 2;
+  // Unreferenced chunks older than the grace period, which a sweep would delete.
+  uint64 delete_chunks = 3;
+  // Total size of the chunks counted in delete_chunks.
+  uint64 delete_bytes = 4;
+  // Why a sweep without allow_large_sweep would be refused, or unspecified if it would run.
+  GarbageCollectionRefusal refusal = 5;
+}
+
+message GetLastGarbageCollectionRequest {}
+
+message GetLastGarbageCollectionResponse {
+  // Unset until the first sweep since the Gateway started ends.
+  GarbageCollectionSweep last_sweep = 1;
+}
+
+// The outcome of one garbage-collection sweep.
+message GarbageCollectionSweep {
+  // When the sweep ended, whether it finished, was refused, or failed.
+  google.protobuf.Timestamp finished_at = 1;
+  // True for a RunGarbageCollection call, false for the Gateway's scheduled sweep.
+  bool on_demand = 2;
+  // Whether the sweep ran with allow_large_sweep set.
+  bool allow_large_sweep = 3;
+  // What the sweep counted before deleting, as in PreviewGarbageCollectionResponse.
+  uint64 total_chunks = 4;
+  uint64 referenced_chunks = 5;
+  uint64 delete_chunks = 6;
+  uint64 delete_bytes = 7;
+  // Chunk files and stale temp files removed from disk, including those removed before a failure.
+  uint64 deleted_count = 8;
+  // Why the sweep was refused, or unspecified if it was not.
+  GarbageCollectionRefusal refusal = 9;
+  // Why the sweep failed for any other reason, such as a disk error. Empty when it finished
+  // or was refused. A sweep stopped by the Gateway shutting down is not recorded.
+  string error = 10;
 }
 
 message GetDiskUsageRequest {}

@@ -19,9 +19,34 @@ import (
 	"github.com/lumavault/lumavault/core/internal/metadata"
 )
 
-// GCFunc runs one chunk garbage-collection sweep with the given grace period and returns the
-// number of deleted files. allowLargeSweep lifts chunkstore.SweepGuard's refusals.
-type GCFunc func(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error)
+// ErrDamagedManifests marks a sweep refused because damaged object manifests sit in quarantine.
+// GarbageCollector implementations wrap it together with chunkstore.ErrSweepRefused.
+var ErrDamagedManifests = errors.New("damaged manifests are in quarantine")
+
+// GarbageCollector runs chunk garbage-collection sweeps and remembers how the last one ended.
+// A refused sweep or preview returns an error wrapping chunkstore.ErrSweepRefused and one of
+// chunkstore.ErrNoReferencedChunks, chunkstore.ErrSweepTooLarge or ErrDamagedManifests.
+type GarbageCollector interface {
+	// Sweep runs one on-demand sweep and returns the number of deleted files.
+	// allowLargeSweep lifts chunkstore.SweepGuard's refusals.
+	Sweep(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error)
+	// Preview counts what a sweep without allowLargeSweep would delete and deletes nothing.
+	// A refusal comes back as the error, together with the plan.
+	Preview(ctx context.Context, grace time.Duration) (chunkstore.SweepPlan, error)
+	// LastSweep returns the last sweep's outcome, or false when none has ended yet.
+	LastSweep() (SweepOutcome, bool)
+}
+
+// SweepOutcome is how one garbage-collection sweep ended.
+type SweepOutcome struct {
+	FinishedAt      time.Time
+	OnDemand        bool
+	AllowLargeSweep bool
+	Plan            chunkstore.SweepPlan
+	Deleted         int
+	// Err is nil when the sweep finished. It wraps chunkstore.ErrSweepRefused when refused.
+	Err error
+}
 
 // gateway implements lumavaultv1connect.StorageServiceHandler and the data plane handlers.
 type gateway struct {
@@ -29,10 +54,9 @@ type gateway struct {
 	chunks chunkstore.ChunkStore
 	// auth is nil when storage ticket checks are off.
 	auth *gatewayAuth
-	// onDemandGC is nil when the server was built without WithOnDemandGC.
-	onDemandGC     GCFunc
+	// gc is nil when the server was built without WithOnDemandGC.
+	gc             GarbageCollector
 	defaultGCGrace time.Duration
-	gcMu           sync.Mutex
 	// disk is nil when the server was built without WithDiskUsage.
 	disk         *DiskMeter
 	reserveBytes uint64
@@ -47,23 +71,42 @@ func WithReadinessProbe(dir string) Option {
 	}
 }
 
-// WithOnDemandGC enables the RunGarbageCollection RPC. When run is nil, the handler
-// runs ChunkStore.GarbageCollect directly behind an internal mutex.
-func WithOnDemandGC(defaultGrace time.Duration, run GCFunc) Option {
+// WithOnDemandGC enables the RunGarbageCollection, PreviewGarbageCollection and
+// GetLastGarbageCollection RPCs. When gc is nil, sweeps run ChunkStore.GarbageCollect
+// directly behind an internal mutex and no last sweep is kept.
+func WithOnDemandGC(defaultGrace time.Duration, gc GarbageCollector) Option {
 	return func(g *gateway) {
 		g.defaultGCGrace = defaultGrace
-		if run != nil {
-			g.onDemandGC = run
-			return
-		}
-		g.onDemandGC = func(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error) {
-			g.gcMu.Lock()
-			defer g.gcMu.Unlock()
-			return g.chunks.GarbageCollect(ctx, func(hash string) (bool, error) {
-				return g.meta.IsChunkReferenced(ctx, hash)
-			}, grace, chunkstore.SweepGuard(allowLargeSweep))
+		g.gc = gc
+		if gc == nil {
+			g.gc = &directGC{meta: g.meta, chunks: g.chunks}
 		}
 	}
+}
+
+// directGC is the GarbageCollector for servers built without one, such as tests.
+type directGC struct {
+	mu     sync.Mutex
+	meta   metadata.MetadataStore
+	chunks chunkstore.ChunkStore
+}
+
+func (d *directGC) Sweep(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.chunks.GarbageCollect(ctx, d.isReferenced(ctx), grace, chunkstore.SweepGuard(allowLargeSweep))
+}
+
+func (d *directGC) Preview(ctx context.Context, grace time.Duration) (chunkstore.SweepPlan, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return chunkstore.PreviewSweep(ctx, d.chunks, d.isReferenced(ctx), grace)
+}
+
+func (d *directGC) LastSweep() (SweepOutcome, bool) { return SweepOutcome{}, false }
+
+func (d *directGC) isReferenced(ctx context.Context) func(string) (bool, error) {
+	return func(hash string) (bool, error) { return d.meta.IsChunkReferenced(ctx, hash) }
 }
 
 var _ lumavaultv1connect.StorageServiceHandler = (*gateway)(nil)

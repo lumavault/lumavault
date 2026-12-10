@@ -32,6 +32,12 @@ var (
 	ErrInvalidRange = errors.New("chunkstore: invalid byte range")
 	// ErrSweepRefused is returned when a GC sweep's approve check refuses its plan. Nothing is deleted.
 	ErrSweepRefused = errors.New("chunkstore: gc sweep refused")
+	// ErrNoReferencedChunks marks a sweep SweepGuard refused because it would delete chunks while
+	// no chunk is referenced. It is always wrapped together with ErrSweepRefused.
+	ErrNoReferencedChunks = errors.New("no stored chunk is referenced by any object")
+	// ErrSweepTooLarge marks a sweep SweepGuard refused because it would delete too large a share
+	// of all chunks. It is always wrapped together with ErrSweepRefused.
+	ErrSweepTooLarge = errors.New("sweep too large")
 )
 
 // SweepPlan counts what one GC sweep found before it deletes anything.
@@ -42,6 +48,8 @@ type SweepPlan struct {
 	ReferencedChunks int
 	// DeleteChunks is how many unreferenced chunks are older than the grace period.
 	DeleteChunks int
+	// DeleteBytes is the total size of the chunks counted in DeleteChunks.
+	DeleteBytes int64
 }
 
 // ChunkStore defines the pluggable Data Plane contract for content-addressed single-chunk storage.
@@ -70,6 +78,10 @@ type ChunkStore interface {
 
 	// DeleteChunk removes a chunk by its SHA-256 hash. It is idempotent if the chunk is already absent.
 	DeleteChunk(ctx context.Context, hash string) error
+
+	// PlanSweep counts what GarbageCollect with the same isReferenced and gracePeriod would
+	// delete, without deleting anything.
+	PlanSweep(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration) (SweepPlan, error)
 
 	// GarbageCollect first scans every stored chunk, checking each via isReferenced(hash), and
 	// passes the resulting SweepPlan to approve. If approve returns an error, nothing is deleted

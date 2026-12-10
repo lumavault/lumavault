@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect/v2"
 	lumavaultv1 "github.com/lumavault/lumavault/core/gen/go/lumavault/v1"
 	"github.com/lumavault/lumavault/core/internal/constants"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
@@ -229,6 +230,62 @@ func TestRunGarbageCollectionRefusesWithNoObjects(t *testing.T) {
 	}
 	if res.GetDeletedCount() != 1 {
 		t.Fatalf("deleted_count = %d, want 1", res.GetDeletedCount())
+	}
+}
+
+// After most objects are deleted, the preview counts what a sweep would delete and reports
+// the too-large refusal, without deleting anything.
+func TestPreviewGarbageCollectionAfterLargeDelete(t *testing.T) {
+	h := newHarnessWith(t, []Option{WithOnDemandGC(24*time.Hour, nil)})
+	ctx := context.Background()
+	big := pattern(1500)
+	_, bigHashes := split(big, 10)
+	bigObj := h.upload(big, 10)
+	kept := []byte("kept-object-data")
+	_, keptHashes := split(kept, 8)
+	h.upload(kept, 8)
+	if _, err := h.client.DeleteObject(ctx, &lumavaultv1.DeleteObjectRequest{ObjectId: bigObj.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, hash := range append(slices.Clone(bigHashes), keptHashes...) {
+		h.backdate(hash, 2*constants.MinGCGracePeriod)
+	}
+
+	_, err := h.client.PreviewGarbageCollection(ctx, &lumavaultv1.PreviewGarbageCollectionRequest{GracePeriod: durationpb.New(time.Minute)})
+	wantCode(t, err, connect.CodeInvalidArgument)
+
+	res, err := h.client.PreviewGarbageCollection(ctx, &lumavaultv1.PreviewGarbageCollectionRequest{
+		GracePeriod: durationpb.New(constants.MinGCGracePeriod),
+	})
+	if err != nil {
+		t.Fatalf("PreviewGarbageCollection: %v", err)
+	}
+	want := &lumavaultv1.PreviewGarbageCollectionResponse{
+		TotalChunks:      152,
+		ReferencedChunks: 2,
+		DeleteChunks:     150,
+		DeleteBytes:      1500,
+		Refusal:          lumavaultv1.GarbageCollectionRefusal_GARBAGE_COLLECTION_REFUSAL_TOO_LARGE,
+	}
+	if !proto.Equal(res, want) {
+		t.Fatalf("preview = %v, want %v", res, want)
+	}
+	for _, hash := range bigHashes {
+		if _, err := os.Stat(h.chunkPath(hash)); err != nil {
+			t.Fatalf("preview removed chunk %s: %v", hash, err)
+		}
+	}
+
+	// The default 24h grace keeps every chunk, so nothing would be deleted or refused.
+	res, err = h.client.PreviewGarbageCollection(ctx, &lumavaultv1.PreviewGarbageCollectionRequest{})
+	if err != nil || res.GetDeleteChunks() != 0 || res.GetRefusal() != lumavaultv1.GarbageCollectionRefusal_GARBAGE_COLLECTION_REFUSAL_UNSPECIFIED {
+		t.Fatalf("preview with default grace = %v, %v; want nothing to delete", res, err)
+	}
+
+	// Without a GarbageCollector of its own the Gateway keeps no last sweep.
+	last, err := h.client.GetLastGarbageCollection(ctx, &lumavaultv1.GetLastGarbageCollectionRequest{})
+	if err != nil || last.GetLastSweep() != nil {
+		t.Fatalf("GetLastGarbageCollection = %v, %v; want no last sweep", last, err)
 	}
 }
 
