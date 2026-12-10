@@ -55,6 +55,15 @@ func main() {
 		log.Error("refusing to start without the VPN", "err", err)
 		os.Exit(1)
 	}
+	// A VPN container restart leaves this process in the old, dead network. Exiting once the
+	// control server stays unreachable lets Docker start it again on the new one.
+	ctx, vpnLost := context.WithCancelCause(ctx)
+	defer vpnLost(nil)
+	go func() {
+		if err := tunnel.Watch(ctx, constants.VPNWatchInterval, constants.VPNUnreachableLimit); err != nil {
+			vpnLost(err)
+		}
+	}()
 	guard, err := netguard.New(cfg.allowList)
 	if err != nil {
 		log.Error("invalid allow-list", "err", err)
@@ -118,5 +127,11 @@ func main() {
 
 	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort, "relay_ffmpeg_limit", cfg.relayFFmpegLimit)
 	w.Run(ctx)
+	if err := context.Cause(ctx); errors.Is(err, vpn.ErrUnreachable) {
+		log.Error("exiting so Docker restarts the downloader on the VPN's new network", "err", err)
+		relayServer.Close()
+		torrents.Close()
+		os.Exit(1)
+	}
 	log.Info("downloader stopped")
 }
