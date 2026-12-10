@@ -15,17 +15,11 @@ import (
 // It does not sync folders: a removal undone by a power cut only restores an unreferenced
 // chunk, which the next run deletes again.
 func (s *LocalChunkStore) GarbageCollect(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration, approve func(SweepPlan) error) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	if isReferenced == nil {
-		return 0, errors.New("chunkstore: isReferenced predicate must not be nil")
-	}
 	if approve == nil {
 		return 0, errors.New("chunkstore: approve check must not be nil")
 	}
-	if gracePeriod < 0 {
-		return 0, errors.New("chunkstore: gracePeriod must not be negative")
+	if err := checkSweepArgs(ctx, isReferenced, gracePeriod); err != nil {
+		return 0, err
 	}
 
 	cutoff := time.Now().Add(-gracePeriod)
@@ -77,6 +71,28 @@ func (s *LocalChunkStore) GarbageCollect(ctx context.Context, isReferenced func(
 	return deleted, nil
 }
 
+// PlanSweep runs only the counting walk of GarbageCollect.
+func (s *LocalChunkStore) PlanSweep(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration) (SweepPlan, error) {
+	if err := checkSweepArgs(ctx, isReferenced, gracePeriod); err != nil {
+		return SweepPlan{}, err
+	}
+	plan, _, err := s.planSweep(ctx, isReferenced, time.Now().Add(-gracePeriod))
+	return plan, err
+}
+
+func checkSweepArgs(ctx context.Context, isReferenced func(hash string) (bool, error), gracePeriod time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if isReferenced == nil {
+		return errors.New("chunkstore: isReferenced predicate must not be nil")
+	}
+	if gracePeriod < 0 {
+		return errors.New("chunkstore: gracePeriod must not be negative")
+	}
+	return nil
+}
+
 // planSweep counts every stored chunk and collects the paths of unreferenced chunks older
 // than cutoff. Every chunk is checked for references, not only expired ones, so the plan
 // shows whether the metadata store knows about any chunk at all.
@@ -119,6 +135,7 @@ func (s *LocalChunkStore) planSweep(ctx context.Context, isReferenced func(hash 
 		}
 		if info.ModTime().Before(cutoff) {
 			plan.DeleteChunks++
+			plan.DeleteBytes += info.Size()
 			candidates = append(candidates, path)
 		}
 		return nil
@@ -162,12 +179,12 @@ func SweepGuard(allowLargeSweep bool) func(SweepPlan) error {
 			return nil
 		}
 		if p.ReferencedChunks == 0 {
-			return fmt.Errorf("%w: no stored chunk is referenced by any object, so the metadata folder may be empty or missing; would delete %d of %d chunks",
-				ErrSweepRefused, p.DeleteChunks, p.TotalChunks)
+			return fmt.Errorf("%w: %w, so the metadata folder may be empty or missing; would delete %d of %d chunks",
+				ErrSweepRefused, ErrNoReferencedChunks, p.DeleteChunks, p.TotalChunks)
 		}
 		if p.DeleteChunks > SweepGuardMinChunks && p.DeleteChunks*100 > p.TotalChunks*SweepGuardMaxPercent {
-			return fmt.Errorf("%w: would delete %d of %d chunks, more than %d%%",
-				ErrSweepRefused, p.DeleteChunks, p.TotalChunks, SweepGuardMaxPercent)
+			return fmt.Errorf("%w: %w: would delete %d of %d chunks, more than %d%%",
+				ErrSweepRefused, ErrSweepTooLarge, p.DeleteChunks, p.TotalChunks, SweepGuardMaxPercent)
 		}
 		return nil
 	}

@@ -56,8 +56,8 @@ func TestGarbageCollectRefusesWhenNoChunkIsReferenced(t *testing.T) {
 	hashes := putExpiredChunks(t, store, "orphan", 3)
 
 	deleted, err := store.GarbageCollect(context.Background(), referencedSet(nil), 24*time.Hour, SweepGuard(false))
-	if !errors.Is(err, ErrSweepRefused) {
-		t.Fatalf("GarbageCollect err = %v, want ErrSweepRefused", err)
+	if !errors.Is(err, ErrSweepRefused) || !errors.Is(err, ErrNoReferencedChunks) {
+		t.Fatalf("GarbageCollect err = %v, want ErrSweepRefused and ErrNoReferencedChunks", err)
 	}
 	if deleted != 0 {
 		t.Fatalf("GarbageCollect deleted %d, want 0", deleted)
@@ -118,8 +118,8 @@ func TestGarbageCollectLargeShareGuard(t *testing.T) {
 		gone := putExpiredChunks(t, store, "gone", over)
 
 		deleted, err := store.GarbageCollect(context.Background(), referencedSet(kept), 24*time.Hour, SweepGuard(false))
-		if !errors.Is(err, ErrSweepRefused) {
-			t.Fatalf("GarbageCollect err = %v, want ErrSweepRefused", err)
+		if !errors.Is(err, ErrSweepRefused) || !errors.Is(err, ErrSweepTooLarge) {
+			t.Fatalf("GarbageCollect err = %v, want ErrSweepRefused and ErrSweepTooLarge", err)
 		}
 		if deleted != 0 || countChunks(t, store, gone) != len(gone) {
 			t.Fatalf("refused sweep deleted chunks")
@@ -157,13 +157,23 @@ func TestGarbageCollectLargeShareGuard(t *testing.T) {
 	})
 }
 
-func TestGarbageCollectPassesPlanToApprove(t *testing.T) {
+func TestPlanSweepMatchesGarbageCollectPlan(t *testing.T) {
 	store := newTestStore(t)
 	kept := putExpiredChunks(t, store, "kept", 2)
-	putExpiredChunks(t, store, "gone", 3)
+	gone := putExpiredChunks(t, store, "gone", 3)
 	payload := []byte("fresh")
 	if _, err := store.PutChunk(context.Background(), sha256Hex(payload), bytes.NewReader(payload)); err != nil {
 		t.Fatal(err)
+	}
+
+	// Each "gone-N" payload is 6 bytes.
+	want := SweepPlan{TotalChunks: 6, ReferencedChunks: 2, DeleteChunks: 3, DeleteBytes: 18}
+	planned, err := store.PlanSweep(context.Background(), referencedSet(kept), 24*time.Hour)
+	if err != nil || planned != want {
+		t.Fatalf("PlanSweep = (%+v, %v), want (%+v, nil)", planned, err, want)
+	}
+	if countChunks(t, store, gone) != len(gone) {
+		t.Fatal("PlanSweep deleted chunks")
 	}
 
 	var got SweepPlan
@@ -173,7 +183,6 @@ func TestGarbageCollectPassesPlanToApprove(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := SweepPlan{TotalChunks: 6, ReferencedChunks: 2, DeleteChunks: 3}
 	if got != want {
 		t.Fatalf("plan = %+v, want %+v", got, want)
 	}

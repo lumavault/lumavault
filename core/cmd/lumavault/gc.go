@@ -14,42 +14,123 @@ import (
 	"github.com/lumavault/lumavault/core/internal/metadata"
 )
 
-// errDamagedManifests marks a sweep refused because damaged manifests sit in quarantine.
-// Their chunk lists may be unreadable, so any chunk could still be theirs.
-var errDamagedManifests = errors.New("damaged manifests are in quarantine")
-
-// gcCoordinator serializes periodic and on-demand chunk GC sweeps so two walks never overlap.
+// gcCoordinator serializes periodic and on-demand chunk GC sweeps and previews so two walks
+// never overlap, and remembers how the last sweep ended.
 type gcCoordinator struct {
 	mu     sync.Mutex
 	chunks chunkstore.ChunkStore
 	meta   *metadata.LocalMetadataStore
 	// disk walks again after each sweep so reported usage drops soon after GC frees space.
 	disk *gateway.DiskMeter
+	// ctx bounds on-demand sweeps instead of the request, so they outlive their caller but stop
+	// with the process. detached tracks them so shutdown can wait for them to stop.
+	ctx      context.Context
+	detached sync.WaitGroup
+
+	lastMu  sync.Mutex
+	last    gateway.SweepOutcome
+	hasLast bool
 }
 
-func newGCCoordinator(chunks chunkstore.ChunkStore, meta *metadata.LocalMetadataStore, disk *gateway.DiskMeter) *gcCoordinator {
-	return &gcCoordinator{chunks: chunks, meta: meta, disk: disk}
+var _ gateway.GarbageCollector = (*gcCoordinator)(nil)
+
+func newGCCoordinator(ctx context.Context, chunks chunkstore.ChunkStore, meta *metadata.LocalMetadataStore, disk *gateway.DiskMeter) *gcCoordinator {
+	return &gcCoordinator{ctx: ctx, chunks: chunks, meta: meta, disk: disk}
 }
 
-// sweep runs one GC pass. It is refused while any damaged manifest sits in quarantine, and
-// allowLargeSweep does not lift that, so an admin must repair or delete the file first.
-func (g *gcCoordinator) sweep(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error) {
+// Sweep runs one on-demand sweep that keeps going if the caller stops waiting. A later call
+// waits behind it on the GC lock.
+func (g *gcCoordinator) Sweep(ctx context.Context, grace time.Duration, allowLargeSweep bool) (int, error) {
+	type result struct {
+		deleted int
+		err     error
+	}
+	done := make(chan result, 1)
+	g.detached.Go(func() {
+		deleted, err := g.sweep(g.ctx, grace, allowLargeSweep, true)
+		done <- result{deleted, err}
+		if ctx.Err() != nil {
+			// Nobody receives this outcome, so the log and GetLastGarbageCollection are its only record.
+			slog.InfoContext(ctx, "on-demand gc sweep ended after its caller stopped waiting", "deleted", deleted, "err", err)
+		}
+	})
+	select {
+	case r := <-done:
+		return r.deleted, r.err
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
+// Preview counts what a guarded sweep would delete, under the same lock and refusals as a sweep.
+func (g *gcCoordinator) Preview(ctx context.Context, grace time.Duration) (chunkstore.SweepPlan, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.checkQuarantine(); err != nil {
+		return chunkstore.SweepPlan{}, err
+	}
+	plan, err := g.chunks.PlanSweep(ctx, g.isReferenced(ctx), grace)
+	if err != nil {
+		return plan, err
+	}
+	return plan, chunkstore.SweepGuard(false)(plan)
+}
+
+func (g *gcCoordinator) LastSweep() (gateway.SweepOutcome, bool) {
+	g.lastMu.Lock()
+	defer g.lastMu.Unlock()
+	return g.last, g.hasLast
+}
+
+// wait blocks until every on-demand sweep has stopped.
+func (g *gcCoordinator) wait() { g.detached.Wait() }
+
+// sweep runs one GC pass and records its outcome. It is refused while any damaged manifest
+// sits in quarantine, and allowLargeSweep does not lift that, so an admin must repair or
+// delete the file first.
+func (g *gcCoordinator) sweep(ctx context.Context, grace time.Duration, allowLargeSweep, onDemand bool) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var plan chunkstore.SweepPlan
+	deleted, err := 0, g.checkQuarantine()
+	if err == nil {
+		guard := chunkstore.SweepGuard(allowLargeSweep)
+		deleted, err = g.chunks.GarbageCollect(ctx, g.isReferenced(ctx), grace, func(p chunkstore.SweepPlan) error {
+			plan = p
+			return guard(p)
+		})
+		g.disk.Refresh()
+	}
+
+	g.lastMu.Lock()
+	defer g.lastMu.Unlock()
+	g.last = gateway.SweepOutcome{
+		FinishedAt:      time.Now(),
+		OnDemand:        onDemand,
+		AllowLargeSweep: allowLargeSweep,
+		Plan:            plan,
+		Deleted:         deleted,
+		Err:             err,
+	}
+	g.hasLast = true
+	return deleted, err
+}
+
+func (g *gcCoordinator) checkQuarantine() error {
 	damaged, err := g.meta.QuarantinedManifests()
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if len(damaged) > 0 {
 		// File names only: this text reaches RunGarbageCollection callers.
-		return 0, fmt.Errorf("%w: %w: %s; repair each and move it back to the objects folder, or delete it, then GC resumes",
-			chunkstore.ErrSweepRefused, errDamagedManifests, strings.Join(damaged, ", "))
+		return fmt.Errorf("%w: %w: %s; repair each and move it back to the objects folder, or delete it, then GC resumes",
+			chunkstore.ErrSweepRefused, gateway.ErrDamagedManifests, strings.Join(damaged, ", "))
 	}
-	defer g.disk.Refresh()
-	isReferenced := func(hash string) (bool, error) {
-		return g.meta.IsChunkReferenced(ctx, hash)
-	}
-	return g.chunks.GarbageCollect(ctx, isReferenced, grace, chunkstore.SweepGuard(allowLargeSweep))
+	return nil
+}
+
+func (g *gcCoordinator) isReferenced(ctx context.Context) func(string) (bool, error) {
+	return func(hash string) (bool, error) { return g.meta.IsChunkReferenced(ctx, hash) }
 }
 
 // runGC sweeps unreferenced chunks every interval until ctx ends. The first sweep waits a
@@ -63,8 +144,8 @@ func runGC(ctx context.Context, log *slog.Logger, gc *gcCoordinator, interval, g
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			deleted, err := gc.sweep(ctx, grace, false)
-			if errors.Is(err, errDamagedManifests) {
+			deleted, err := gc.sweep(ctx, grace, false, false)
+			if errors.Is(err, gateway.ErrDamagedManifests) {
 				log.Warn("gc sweep refused, nothing deleted; chunk GC stays paused while damaged manifests are in quarantine", "quarantine_dir", gc.meta.QuarantineDir(), "reason", err)
 				continue
 			}

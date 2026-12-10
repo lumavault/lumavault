@@ -52,8 +52,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 
 	warnDamagedManifests(log, meta)
 
+	var wg sync.WaitGroup
+	gcCtx, stopGC := context.WithCancel(ctx)
 	disk := gateway.NewDiskMeter(cfg.dataDir)
-	gc := newGCCoordinator(chunks, meta, disk)
+	gc := newGCCoordinator(gcCtx, chunks, meta, disk)
+	defer func() {
+		stopGC()
+		wg.Wait()
+		gc.wait()
+	}()
 	warnIfBelowReserve(log, disk, cfg.freeSpaceReserve)
 
 	var opts []gateway.Option
@@ -66,7 +73,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		opts = append(opts, gateway.WithTicketAuth(verifier, cfg.serviceKey))
 	}
-	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc.sweep))
+	opts = append(opts, gateway.WithOnDemandGC(cfg.gcGracePeriod, gc))
 	opts = append(opts, gateway.WithDiskUsage(disk, cfg.freeSpaceReserve))
 	opts = append(opts, gateway.WithReadinessProbe(cfg.dataDir))
 
@@ -84,12 +91,6 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		IdleTimeout:       idleTimeout,
 	}
 
-	var wg sync.WaitGroup
-	gcCtx, stopGC := context.WithCancel(ctx)
-	defer func() {
-		stopGC()
-		wg.Wait()
-	}()
 	wg.Go(func() { disk.Run(gcCtx, log, cfg.diskUsageInterval) })
 	if cfg.gcInterval > 0 {
 		wg.Go(func() { runGC(gcCtx, log, gc, cfg.gcInterval, cfg.gcGracePeriod) })

@@ -118,6 +118,14 @@ func (h *harness) calls(obj *lumavaultv1.ObjectMetadata, commit *lumavaultv1.Com
 			_, err := h.client.RunGarbageCollection(ctx, &lumavaultv1.RunGarbageCollectionRequest{})
 			return err
 		}},
+		{"PreviewGarbageCollection", func(ctx context.Context) error {
+			_, err := h.client.PreviewGarbageCollection(ctx, &lumavaultv1.PreviewGarbageCollectionRequest{})
+			return err
+		}},
+		{"GetLastGarbageCollection", func(ctx context.Context) error {
+			_, err := h.client.GetLastGarbageCollection(ctx, &lumavaultv1.GetLastGarbageCollectionRequest{})
+			return err
+		}},
 		{"GetDiskUsage", func(ctx context.Context) error {
 			_, err := h.client.GetDiskUsage(ctx, &lumavaultv1.GetDiskUsageRequest{})
 			return err
@@ -146,50 +154,50 @@ func TestRPCCredentialTable(t *testing.T) {
 		{"no credential", context.Background(), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
-			"RunGarbageCollection": "unauthenticated",
-			"GetDiskUsage":         "unauthenticated",
+			"RunGarbageCollection": "unauthenticated", "PreviewGarbageCollection": "unauthenticated", "GetLastGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 		{"wrong service key", as(headerServiceKey, "nope"), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
-			"RunGarbageCollection": "unauthenticated",
-			"GetDiskUsage":         "unauthenticated",
+			"RunGarbageCollection": "unauthenticated", "PreviewGarbageCollection": "unauthenticated", "GetLastGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 		{"service key", service(), map[string]string{
 			"HasChunks": "ok", "CommitObject": "ok", "GetObject": "ok",
 			"ListObjects": "ok", "UpdateObjectMetadata": "ok", "DeleteObject": "not_found",
-			"RunGarbageCollection": "ok",
-			"GetDiskUsage":         "ok",
+			"RunGarbageCollection": "ok", "PreviewGarbageCollection": "ok", "GetLastGarbageCollection": "ok",
+			"GetDiskUsage": "ok",
 		}},
 		{"upload ticket", bearer(uploadTicket(t, commit.GetNamespace(), commit.GetSizeBytes(), commit)), map[string]string{
 			"HasChunks": "ok", "CommitObject": "ok", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"read ticket for the object", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ObjectID: obj.GetId()})), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "ok",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"read ticket for another object", bearer(otherObj), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"thumbnail read ticket", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ChunkSHA256: obj.GetChunkHashes()[0]})), map[string]string{
 			"HasChunks": "permission_denied", "CommitObject": "permission_denied", "GetObject": "permission_denied",
 			"ListObjects": "permission_denied", "UpdateObjectMetadata": "permission_denied", "DeleteObject": "permission_denied",
-			"RunGarbageCollection": "permission_denied",
-			"GetDiskUsage":         "permission_denied",
+			"RunGarbageCollection": "permission_denied", "PreviewGarbageCollection": "permission_denied", "GetLastGarbageCollection": "permission_denied",
+			"GetDiskUsage": "permission_denied",
 		}},
 		{"expired ticket", bearer(mint(t, ticket.Claims{Kind: ticket.KindRead, ObjectID: obj.GetId(), Exp: time.Now().Add(-time.Hour).Unix()})), map[string]string{
 			"HasChunks": "unauthenticated", "CommitObject": "unauthenticated", "GetObject": "unauthenticated",
 			"ListObjects": "unauthenticated", "UpdateObjectMetadata": "unauthenticated", "DeleteObject": "unauthenticated",
-			"RunGarbageCollection": "unauthenticated",
-			"GetDiskUsage":         "unauthenticated",
+			"RunGarbageCollection": "unauthenticated", "PreviewGarbageCollection": "unauthenticated", "GetLastGarbageCollection": "unauthenticated",
+			"GetDiskUsage": "unauthenticated",
 		}},
 	}
 	for _, row := range rows {
