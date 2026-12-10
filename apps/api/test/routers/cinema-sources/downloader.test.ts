@@ -1243,15 +1243,43 @@ describe('Play now races', () => {
     expect(again.location?.location.value).toBe('https://cdn.example.com/2.mp4')
   })
 
-  it('ends the job unavailable when the race fails before any winner', async () => {
+  it('falls back to one candidate at a time when the race fails before any winner', async () => {
     const jobId = await queueJob({ mode: 'asap' })
+    const client = sourcesClient(admin.headers)
     const task = await claim()
-    const res = await sourcesClient(admin.headers).failDownloadJob({
+    const res = await client.failDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
       error: 'no candidate moved any bytes',
     })
-    expect(res.next).toBeUndefined()
+    expect(res.next?.race).toEqual([])
+    expect(res.next?.location?.location.value).toBe(
+      'https://cdn.example.com/0.mp4',
+    )
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'downloading',
+      attempts: 0,
+      raceWinner: 0,
+    })
+
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'queued', leaseToken: null })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+    const again = await claim()
+    expect(again.race).toEqual([])
+    expect(again.location?.location.value).toBe('https://cdn.example.com/0.mp4')
+
+    let lease = { jobId, leaseToken: again.leaseToken }
+    for (const index of [1, 2]) {
+      const next = await client.failDownloadJob({ ...lease, error: 'stuck' })
+      expect(next.next?.location?.location.value).toBe(
+        `https://cdn.example.com/${index}.mp4`,
+      )
+      lease = { jobId, leaseToken: next.next!.leaseToken }
+    }
+    const last = await client.failDownloadJob({ ...lease, error: 'stuck' })
+    expect(last.next).toBeUndefined()
     expect((await jobRow(jobId)).status).toBe('unavailable')
   })
 
@@ -1609,7 +1637,7 @@ describe('the job event log', () => {
     expect(events[13]!.details).toMatchObject({ choice: { candidateIndex: 1 } })
   })
 
-  it('records a lost race as a failed attempt and the job unavailable', async () => {
+  it('records a lost race as a failed attempt and starts the top candidate alone', async () => {
     const jobId = await queueJob({ mode: 'asap' })
     const task = await claim()
     await sourcesClient(admin.headers).failDownloadJob({
@@ -1620,11 +1648,15 @@ describe('the job event log', () => {
     })
     const events = await jobEvents(jobId)
     expect(events.slice(-2)).toMatchObject([
-      { kind: 'attempt_failed', details: { step: DownloadStep.CONNECTING } },
       {
-        kind: 'unavailable',
-        details: { error: 'no candidate moved any bytes' },
+        kind: 'attempt_failed',
+        details: {
+          candidateIndex: 0,
+          step: DownloadStep.CONNECTING,
+          error: 'no candidate moved any bytes',
+        },
       },
+      { kind: 'attempt_started', details: { candidateIndex: 0 } },
     ])
   })
 
@@ -1906,7 +1938,7 @@ describe('release history recording', () => {
     })
   })
 
-  it('marks every raced torrent candidate bad when a race loses before any winner', async () => {
+  it('records no raced release when a race loses before any winner', async () => {
     const jobId = await queueJob({
       mode: 'asap',
       candidates: [
@@ -1929,14 +1961,7 @@ describe('release history recording', () => {
       kind: 'movie',
       tmdbMovieId: MOVIE_TMDB_ID,
     })
-    expect(rows.map((r) => r.infoHash).sort()).toEqual([
-      '1'.repeat(40),
-      '2'.repeat(40),
-      '3'.repeat(40),
-    ])
-    expect(rows.every((r) => r.status === 'bad' && r.failureCount === 1)).toBe(
-      true,
-    )
+    expect(rows).toEqual([])
   })
 
   it('ignores non-torrent HTTPS candidates for release history', async () => {
@@ -2140,7 +2165,7 @@ describe('queued sibling episode re-ranking on pack failure', () => {
     ).toMatchObject({ kind: DownloadFailureKind.RELEASE })
   })
 
-  it('clears queued sibling episodes matching any failed info hash from a lost relay race', async () => {
+  it('keeps queued sibling episodes when a relay race loses before any winner', async () => {
     const raced1 = torrentCandidate('1', { packScope: 'season' })
     const raced2 = torrentCandidate('2', { packScope: 'season' })
     const raced3 = torrentCandidate('3', { packScope: 'season' })
@@ -2178,8 +2203,8 @@ describe('queued sibling episode re-ranking on pack failure', () => {
       step: DownloadStep.CONNECTING,
     })
 
-    expect((await jobRow(ep2Id)).candidates).toBeNull()
-    expect((await jobRow(ep3Id)).candidates).toBeNull()
+    expect((await jobRow(ep2Id)).candidates).toEqual([raced2])
+    expect((await jobRow(ep3Id)).candidates).toEqual([raced3])
     expect((await jobRow(ep4Id)).candidates).toEqual([unraced])
   })
 
