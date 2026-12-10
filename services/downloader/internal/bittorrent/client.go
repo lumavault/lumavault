@@ -60,6 +60,8 @@ type shared struct {
 	t     *torrent.Torrent
 	dir   string
 	users int
+	// writeErr is the first error writing downloaded data to disk, such as a full disk.
+	writeErr error
 	// bgWanted and asapWanted count When ready and Play now jobs downloading each file.
 	bgWanted   map[*torrent.File]int
 	asapWanted map[*torrent.File]int
@@ -133,6 +135,7 @@ func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 			bgWanted:   map[*torrent.File]int{},
 			asapWanted: map[*torrent.File]int{},
 		}
+		t.SetOnWriteChunkError(func(err error) { c.writeFailed(s, err) })
 		c.open[ih] = s
 	}
 	s.users++
@@ -144,6 +147,25 @@ func (c *Client) Add(infoHash string, trackers []string) (*Torrent, error) {
 	}
 	s.t.AddTrackers(tiers)
 	return &Torrent{Torrent: s.t, c: c, s: s, ih: ih}, nil
+}
+
+// writeFailed keeps the first write error for the torrent's jobs to fail with, and stops the
+// download as the library's default handler would, until the last job drops the torrent.
+func (c *Client) writeFailed(s *shared, err error) {
+	c.mu.Lock()
+	if s.writeErr == nil {
+		s.writeErr = err
+	}
+	c.mu.Unlock()
+	s.t.DisallowDataDownload()
+}
+
+// WriteErr returns the first error writing this torrent's data to disk, or nil. Once there is
+// one, nothing more downloads.
+func (t *Torrent) WriteErr() error {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	return t.s.writeErr
 }
 
 // Want starts downloading files for a When ready job without changing any other file. While a
