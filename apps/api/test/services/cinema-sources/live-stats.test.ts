@@ -56,21 +56,20 @@ describe('live stats store', () => {
     ])
   })
 
-  it('keeps one average per 5 seconds, with zero for a bucket with no reports', () => {
+  it('keeps one average per closed 5 seconds', () => {
     const { clock, store } = setup()
     for (const [at, speed] of [
       [0, 100],
       [1_000, 300],
       [5_000, 50],
-      // Nothing between 10 and 15 seconds.
-      [15_000, 70],
+      [10_000, 70],
     ] as const) {
       clock.now = at
       store.recordJob(JOB, LEASE, stats(speed))
     }
     expect(store.jobs()[0]!.speedHistory).toEqual({
-      bytesPerSecond: [200, 50, 0],
-      newestAt: new Date(15_000),
+      bytesPerSecond: [200, 50],
+      newestAt: new Date(10_000),
     })
   })
 
@@ -108,6 +107,14 @@ describe('live stats store', () => {
     clock.now = 5_001
     expect(store.version()).not.toBe(before)
     expect(store.jobs()).toEqual([])
+  })
+
+  it('starts a fresh history for a job that reports again after expiring', () => {
+    const { clock, store } = setup()
+    store.recordJob(JOB, LEASE, stats(100))
+    clock.now = 11_000
+    store.recordJob(JOB, LEASE, stats(300))
+    expect(store.jobs()[0]!.speedHistory.bytesPerSecond).toEqual([])
   })
 
   it('expires a job when its lease runs out', () => {

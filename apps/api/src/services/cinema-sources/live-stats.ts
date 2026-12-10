@@ -85,7 +85,9 @@ function pushPoint(entry: JobEntry, value: number): void {
   entry.size = Math.min(entry.size + 1, SPEED_HISTORY_POINTS)
 }
 
-// Closes the open bucket and any empty buckets after it, which count as zero speed.
+// Closes the open bucket and any empty buckets after it, which count as zero speed. With
+// today's expiry a silent bucket expires the entry first, so this only keeps points evenly
+// spaced if the timings change.
 function advanceBucket(entry: JobEntry, bucket: number): void {
   pushPoint(entry, Math.round(entry.bucketSum / entry.bucketCount))
   const skipped = Math.min(
@@ -139,6 +141,9 @@ export function createLiveStatsStore(
 
   return {
     recordJob(jobId, lease, stats) {
+      // Pruned here too, so finished jobs leave memory with no stream open, and a job back
+      // after expiring starts a fresh history.
+      prune()
       const at = now()
       const entry = entries.get(jobId)
       if (!entry || entry.leaseToken !== lease.leaseToken) {
