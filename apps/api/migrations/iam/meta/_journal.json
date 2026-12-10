@@ -43,6 +43,13 @@
       "when": 1796805745574,
       "tag": "0005_worker_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796807068213,
+      "tag": "0006_api_key_kind",
+      "breakpoints": true
     }
   ]
 }

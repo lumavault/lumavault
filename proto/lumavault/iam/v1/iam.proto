@@ -96,7 +96,8 @@ service IamService {
   rpc SetSharedLibraryCap(SetSharedLibraryCapRequest) returns (SetSharedLibraryCapResponse);
 
   // Creates a long-lived API key for background tools, owned by the caller. The key is
-  // returned only here. Super-Admin only, and only from a signed-in session.
+  // returned only here. A downloader key reaches only the RPCs the downloader calls.
+  // Super-Admin only, and only from a signed-in session.
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
 
   // Lists every API key on the server, expired ones included, newest first. Never returns
@@ -587,6 +588,15 @@ message ApiKeyOwner {
   string email = 3;
 }
 
+// ApiKeyKind says which RPCs a key may call.
+enum ApiKeyKind {
+  API_KEY_KIND_UNSPECIFIED = 0;
+  // Acts as its owner on every RPC that accepts a key.
+  API_KEY_KIND_SUPER_ADMIN = 1;
+  // Acts as its owner, but only on the RPCs the downloader calls. Every other RPC refuses it.
+  API_KEY_KIND_DOWNLOADER = 2;
+}
+
 // ApiKey describes a stored API key. The key itself is never stored, so never listed.
 message ApiKey {
   string id = 1;
@@ -600,6 +610,7 @@ message ApiKey {
   google.protobuf.Timestamp expires_at = 7;
   // Unset when the key was never used. Updated at most every few minutes.
   google.protobuf.Timestamp last_used_at = 8;
+  ApiKeyKind kind = 9;
 }
 
 message CreateApiKeyRequest {
@@ -607,6 +618,8 @@ message CreateApiKeyRequest {
   string description = 2;
   // Unset for a key that never expires. Must not be in the past.
   google.protobuf.Timestamp expires_at = 3;
+  // Required.
+  ApiKeyKind kind = 4;
 }
 
 message CreateApiKeyResponse {

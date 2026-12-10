@@ -1,4 +1,5 @@
 import {
+  API_KEY_KINDS,
   API_KEY_SHORT_ID_PATTERN,
   DEFAULT_MEMBER_LIMIT,
   IAM_APPS,
@@ -25,12 +26,14 @@ import { organization, user } from './auth.js'
 import { iamSchema } from './namespaces.js'
 
 // Every table in the iam Postgres schema: household allowances and storage accounting,
-// invites, upload reservations and claims, Apple TV pairing, Super-Admin API keys, the
-// audit trail, and background worker run history.
+// invites, upload reservations and claims, Apple TV pairing, API keys, the audit trail,
+// and background worker run history.
 
 // Enums
 
 export const iamApp = iamSchema.enum('app', IAM_APPS)
+
+export const apiKeyKind = iamSchema.enum('api_key_kind', API_KEY_KINDS)
 
 export const uploadReservationStatus = iamSchema.enum(
   'upload_reservation_status',
@@ -351,6 +354,7 @@ export const iamApiKeys = iamSchema.table(
     ownerId: text('owner_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    kind: apiKeyKind('kind').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

@@ -5,6 +5,7 @@ import {
   API_KEY_NAME_MAX_LENGTH,
 } from '#/auth/constants.js'
 import { MAX_PG_BIGINT, MAX_PG_INT } from '#/db/constants.js'
+import { API_KEY_KINDS } from '#/iam/constants.js'
 import { z } from 'zod'
 
 export const emailSchema = z.email()
@@ -92,6 +93,7 @@ export function newApiKeySchema(now: Date) {
       .date()
       .refine((d) => d > now, 'expires_at must be in the future')
       .nullable(),
+    kind: z.enum(API_KEY_KINDS),
   })
 }
 

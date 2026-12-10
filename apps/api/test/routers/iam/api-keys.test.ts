@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
+import { ApiKeyKind } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { generateApiKey } from '#/auth/api-keys.js'
 import { API_KEY_HEADER, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createApiKey } from '#/data/iam/api-key/create-api-key.js'
@@ -74,7 +75,7 @@ describe('access', () => {
     string,
     (c: ReturnType<typeof iamClient>) => Promise<unknown>,
   ][] = [
-    ['CreateApiKey', (c) => c.createApiKey({ name: 'ingest' })],
+    ['CreateApiKey', (c) => c.createApiKey({ name: 'ingest', kind: ApiKeyKind.SUPER_ADMIN })],
     ['ListApiKeys', (c) => c.listApiKeys({})],
     ['RevokeApiKey', (c) => c.revokeApiKey({ apiKeyId: randomUUID() })],
   ]
@@ -108,9 +109,10 @@ describe('CreateApiKey', () => {
   it('returns a key that works on the next RPC and is listed without its secret', async () => {
     const client = iamClient(app, superAdmin.headers)
     const { key } = await client.createApiKey({
-      name: '  downloader  ',
+      name: '  ingest  ',
       description: 'home server',
       expiresAt: inDays(180),
+      kind: ApiKeyKind.SUPER_ADMIN,
     })
     expect(key).toMatch(/^lvk_[0-9a-f]{16}_/)
 
@@ -120,8 +122,9 @@ describe('CreateApiKey', () => {
     const { apiKeys } = await client.listApiKeys({})
     const listed = apiKeys.find((k) => key.startsWith(`lvk_${k.shortId}_`))
     expect(listed).toMatchObject({
-      name: 'downloader',
+      name: 'ingest',
       description: 'home server',
+      kind: ApiKeyKind.SUPER_ADMIN,
       owner: {
         id: superAdmin.id,
         email: 'root@example.com',
@@ -134,6 +137,7 @@ describe('CreateApiKey', () => {
   it('stores an empty description and no expiry when they are left out', async () => {
     const { key } = await iamClient(app, superAdmin.headers).createApiKey({
       name: 'forever',
+      kind: ApiKeyKind.SUPER_ADMIN,
     })
     const shortId = key.split('_')[1]!
     const [row] = await database.db
@@ -143,11 +147,41 @@ describe('CreateApiKey', () => {
     expect(row).toMatchObject({ description: '', expiresAt: null })
   })
 
+  it('creates a downloader key and lists its kind', async () => {
+    const client = iamClient(app, superAdmin.headers)
+    const { key } = await client.createApiKey({
+      name: 'downloader',
+      kind: ApiKeyKind.DOWNLOADER,
+    })
+    const shortId = key.split('_')[1]!
+    const [row] = await database.db
+      .select()
+      .from(iamApiKeys)
+      .where(eq(iamApiKeys.shortId, shortId))
+    expect(row?.kind).toBe('downloader')
+
+    const { apiKeys } = await client.listApiKeys({})
+    expect(apiKeys.find((k) => k.shortId === shortId)?.kind).toBe(
+      ApiKeyKind.DOWNLOADER,
+    )
+  })
+
   it.each([
-    ['a blank name', { name: '   ' }],
-    ['a long name', { name: 'x'.repeat(51) }],
-    ['a long description', { name: 'ok', description: 'x'.repeat(501) }],
-    ['an expiry in the past', { name: 'ok', expiresAt: inDays(-1) }],
+    ['a blank name', { name: '   ', kind: ApiKeyKind.SUPER_ADMIN }],
+    ['a long name', { name: 'x'.repeat(51), kind: ApiKeyKind.SUPER_ADMIN }],
+    [
+      'a long description',
+      {
+        name: 'ok',
+        description: 'x'.repeat(501),
+        kind: ApiKeyKind.SUPER_ADMIN,
+      },
+    ],
+    [
+      'an expiry in the past',
+      { name: 'ok', expiresAt: inDays(-1), kind: ApiKeyKind.SUPER_ADMIN },
+    ],
+    ['no kind', { name: 'ok' }],
   ])('rejects %s', async (_case, req) => {
     expect(
       await codeOf(iamClient(app, superAdmin.headers).createApiKey(req)),
@@ -180,15 +214,18 @@ describe('RevokeApiKey', () => {
   it("revokes another Super-Admin's key so it fails on the next RPC", async () => {
     const { key } = await iamClient(app, otherAdmin.headers).createApiKey({
       name: 'revoke me',
+      kind: ApiKeyKind.DOWNLOADER,
     })
     const client = iamClient(app, superAdmin.headers)
     const { apiKeys } = await client.listApiKeys({})
     const target = apiKeys.find((k) => key.startsWith(`lvk_${k.shortId}_`))!
 
     await client.revokeApiKey({ apiKeyId: target.id })
-    expect(await codeOf(iamClient(app, withKey(key)).getViewer({}))).toBe(
-      Code.Unauthenticated,
-    )
+    expect(
+      await codeOf(
+        iamClient(app, withKey(key)).cancelUpload({ reservationId: 'x' }),
+      ),
+    ).toBe(Code.Unauthenticated)
     expect(await codeOf(client.revokeApiKey({ apiKeyId: target.id }))).toBe(
       Code.NotFound,
     )
@@ -207,7 +244,7 @@ describe('audit trail', () => {
   it('audits creating and revoking a key, without its secret', async () => {
     const client = iamClient(app, superAdmin.headers)
     const created = await auditDuring(ctx.db, 'api_key.create', () =>
-      client.createApiKey({ name: 'audited' }),
+      client.createApiKey({ name: 'audited', kind: ApiKeyKind.DOWNLOADER }),
     )
     expect(created).toEqual([
       expect.objectContaining({
@@ -217,6 +254,7 @@ describe('audit trail', () => {
         after: expect.objectContaining({
           name: 'audited',
           ownerId: superAdmin.id,
+          kind: 'downloader',
         }),
       }),
     ])

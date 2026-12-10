@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { API_KEY_KIND_SUPER_ADMIN } from '#/iam/constants.js'
 import type { NewApiKey } from '#/data/iam/api-key/types.js'
 import { hashSecret, newSecret } from '#/lib/secrets.js'
 
@@ -13,6 +14,7 @@ export function newApiKeyRow(
     name: 'ingest',
     description: '',
     ownerId,
+    kind: API_KEY_KIND_SUPER_ADMIN,
     expiresAt: null,
     ...overrides,
   }

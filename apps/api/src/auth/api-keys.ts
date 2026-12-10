@@ -11,6 +11,7 @@ import { getApiKeyByHash } from '#/data/iam/api-key/get-api-key.js'
 import type { ApiKeyOwner } from '#/data/iam/api-key/types.js'
 import { touchApiKeyLastUsed } from '#/data/iam/api-key/update-api-key.js'
 import type { DbOrTx } from '#/db/index.js'
+import type { ApiKeyKind } from '#/iam/constants.js'
 import { hashSecret, newSecret } from '#/lib/secrets.js'
 
 export interface GeneratedApiKey {
@@ -27,15 +28,21 @@ export function generateApiKey(): GeneratedApiKey {
   return { key, shortId, keyHash: hashSecret(key) }
 }
 
+export interface AuthenticatedApiKey {
+  /** The Super-Admin the key acts as. */
+  owner: ApiKeyOwner
+  kind: ApiKeyKind
+}
+
 /**
- * The owner a key acts as, after checking the key and its owner may still sign in. Throws
- * Unauthenticated otherwise, and records the use on success.
+ * The owner a key acts as and the key's kind, after checking the key and its owner may still
+ * sign in. Throws Unauthenticated otherwise, and records the use on success.
  */
 export async function authenticateApiKey(
   db: DbOrTx,
   key: string,
   now: Date,
-): Promise<ApiKeyOwner> {
+): Promise<AuthenticatedApiKey> {
   const found = await getApiKeyByHash(db, hashSecret(key))
   if (!found) {
     throw unauthenticated('unknown API key')
@@ -56,7 +63,7 @@ export async function authenticateApiKey(
     now,
     new Date(now.getTime() - API_KEY_LAST_USED_THROTTLE_MS),
   )
-  return owner
+  return { owner, kind: apiKey.kind }
 }
 
 function unauthenticated(message: string): ConnectError {

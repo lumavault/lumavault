@@ -1,3 +1,10 @@
+import type { DescMethod } from '@bufbuild/protobuf'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+
+import type { Permissions } from './roles.js'
+
 // Admin plugin roles on the user. "admin" is the Super-Admin flag; everyone else is "user".
 export const SUPER_ADMIN_ROLE = 'admin'
 export const DEFAULT_USER_ROLE = 'user'
@@ -43,3 +50,37 @@ export const API_KEY_SHORT_ID_BYTES = 8
 export const API_KEY_LAST_USED_THROTTLE_MS = 60 * 1000
 export const API_KEY_NAME_MAX_LENGTH = 50
 export const API_KEY_DESCRIPTION_MAX_LENGTH = 500
+
+// The permission each RPC needs from a caller that has an access-control role. A caller with a
+// role is refused any RPC missing here. Callers without one, today sessions and Super-Admin keys,
+// are judged by the RPC's own guards.
+export const RPC_PERMISSIONS: readonly (readonly [DescMethod, Permissions])[] =
+  [
+    [CinemaSourcesService.method.claimDownloadJob, { downloadJob: ['claim'] }],
+    [CinemaSourcesService.method.reportRaceWinner, { downloadJob: ['report'] }],
+    [
+      CinemaSourcesService.method.reportDownloadProgress,
+      { downloadJob: ['report'] },
+    ],
+    [
+      CinemaSourcesService.method.startServingDownload,
+      { downloadJob: ['report'] },
+    ],
+    [CinemaSourcesService.method.waitForStorage, { downloadJob: ['report'] }],
+    [
+      CinemaSourcesService.method.prepareDownloadUpload,
+      { downloadJob: ['upload'] },
+    ],
+    [
+      CinemaSourcesService.method.finishDownloadJob,
+      { downloadJob: ['finish'] },
+    ],
+    [CinemaSourcesService.method.failDownloadJob, { downloadJob: ['fail'] }],
+    [
+      CinemaSourcesService.method.releaseDownloadJob,
+      { downloadJob: ['release'] },
+    ],
+    [IamService.method.prepareUpload, { sharedLibraryUpload: ['prepare'] }],
+    [IamService.method.cancelUpload, { sharedLibraryUpload: ['cancel'] }],
+    [CinemaService.method.addSubtitleTrack, { subtitleTrack: ['create'] }],
+  ]
