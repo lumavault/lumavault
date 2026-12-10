@@ -100,7 +100,8 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		complete: func() bool {
 			return !slices.ContainsFunc(files, func(w *torrent.File) bool { return !bittorrent.Complete(w) })
 		},
-		paused: t.Paused,
+		paused:  t.Paused,
+		written: t.WriteErr,
 	}, uint64(size), stall, report); err != nil {
 		return "", err
 	}
@@ -145,12 +146,14 @@ func sum(files []*torrent.File, size func(*torrent.File) int64) int64 {
 }
 
 // counters reads one job's download state: its file's bytes, the whole torrent's bytes,
-// whether its file is complete, and whether it is paused for a Play now fetch.
+// whether its file is complete, whether it is paused for a Play now fetch, and any error
+// writing its data to disk.
 type counters struct {
 	file     func() int64
 	torrent  func() int64
 	complete func() bool
 	paused   func() bool
+	written  func() error
 }
 
 // wait polls until the job's file is complete. It fails only when the whole torrent gets no
@@ -171,6 +174,12 @@ func (f Torrent) wait(ctx context.Context, c counters, total uint64, stall time.
 		}
 		if c.complete() {
 			return nil
+		}
+		// A failed write, such as a full disk, stops the download, so fail now rather than stall.
+		if c.written != nil {
+			if err := c.written(); err != nil {
+				return fmt.Errorf("write torrent data: %w", err)
+			}
 		}
 		if time.Since(lastChange) > stall {
 			return fmt.Errorf("%w: no new bytes from peers in %s", errStalled, stall)

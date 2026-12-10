@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"sync"
+	"syscall"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -58,14 +59,14 @@ func (k failureKind) wire() cinemav1.DownloadFailureKind {
 // fit is not retried forever. Any other error while the VPN is down is retryable, since the
 // claim loop waits for the tunnel before trying again. An API rejection of the file itself
 // (InvalidArgument) still blames the release even when the call was marked retryable. A
-// stalled ffmpeg points at the machine, such as a hung disk, so it retries too.
+// stalled ffmpeg or a full scratch disk points at the machine, not the release, so both retry.
 func classify(err error, vpnDown bool) failureKind {
 	switch {
 	case errors.Is(err, tempdisk.ErrTooLarge),
 		errors.Is(err, errNotHigherPreset),
 		errors.Is(err, errDurationOff):
 		return failSkip
-	case vpnDown, errors.Is(err, convert.ErrStalled):
+	case vpnDown, errors.Is(err, convert.ErrStalled), diskFull(err):
 		return failRetry
 	case connect.CodeOf(err) == connect.CodeInvalidArgument:
 		return failRelease
@@ -75,6 +76,12 @@ func classify(err error, vpnDown bool) failureKind {
 		return failRetry
 	}
 	return failRelease
+}
+
+// diskFull reports whether err comes from a disk or quota with no room left, from any step that
+// writes scratch: a fetch, a conversion, or upload staging.
+func diskFull(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
 // backoff pauses claims after retryable failures, doubling the pause each time up to max. A

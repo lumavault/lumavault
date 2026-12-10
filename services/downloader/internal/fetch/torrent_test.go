@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -306,6 +307,21 @@ func TestFileWaitingBehindASiblingIsNotStalled(t *testing.T) {
 	}
 	if reports == 0 {
 		t.Error("no progress reported")
+	}
+}
+
+func TestTorrentWriteErrorFailsWithoutStalling(t *testing.T) {
+	full := &os.PathError{Op: "write", Path: "movie.mkv", Err: syscall.ENOSPC}
+	c := counters{
+		file:     func() int64 { return 10 },
+		torrent:  func() int64 { return 50 },
+		complete: func() bool { return false },
+		written:  func() error { return full },
+	}
+	f := Torrent{PollInterval: 5 * time.Millisecond}
+	err := f.wait(context.Background(), c, 1000, time.Minute, noProgress)
+	if !errors.Is(err, syscall.ENOSPC) || errors.Is(err, errStalled) {
+		t.Errorf("err = %v, want the disk-full write error", err)
 	}
 }
 
