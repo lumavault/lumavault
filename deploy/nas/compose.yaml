@@ -299,7 +299,11 @@ services:
     volumes:
       # Partial downloads and conversions, up to the downloader's 200 GiB disk cap.
       - ${LUMAVAULT_DOWNLOADER_DIR:?set LUMAVAULT_DOWNLOADER_DIR in .env to the downloader's scratch folder}:/data
-    # Bounds how long a stop waits for running jobs to wind down.
+    # The image's own healthcheck runs the VPN check the downloader gates claims on. When the VPN
+    # container restarts, the downloader exits within about 30 seconds and this restart policy
+    # brings it back on the VPN's new network.
+    # Covers shutdown's worst case: 10 seconds finishing a stored job, 5 for its subtitles, then
+    # handing running jobs back.
     stop_grace_period: 30s
 
 configs:
