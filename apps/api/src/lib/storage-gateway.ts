@@ -4,6 +4,8 @@ import {
   ConnectError,
   LumaVaultClient,
   type DiskUsage,
+  type GarbageCollectionPreview,
+  type GarbageCollectionSweep,
   type Namespace,
   type ObjectMetadata,
   type RunGarbageCollectionOptions,
@@ -17,14 +19,15 @@ import {
 } from './constants.js'
 import { currentRequestId } from './logger.js'
 
-export type { DiskUsage }
+export type { DiskUsage, GarbageCollectionPreview, GarbageCollectionSweep }
 
 /** Total time allowed per Gateway call kind. Each defaults to its constant in lib/constants.ts. */
 export interface GatewayTimeouts {
-  /** stat, listObjects, delete, setThumbnail, and getDiskUsage. */
+  /** stat, listObjects, delete, setThumbnail, getDiskUsage, and getLastGarbageCollection. */
   metadataMs: number
   /** readHead and upload. */
   dataMs: number
+  /** runGarbageCollection and previewGarbageCollection, which both walk every chunk. */
   runGarbageCollectionMs: number
 }
 
@@ -91,8 +94,18 @@ export interface StorageGateway {
   setThumbnail(objectId: string, chunkSha256: string): Promise<void>
   /** The Gateway's disk size, free space, and reserve. */
   getDiskUsage(): Promise<DiskUsage>
-  /** Runs one chunk GC pass on the Gateway and returns how many files were removed. */
+  /**
+   * Runs one chunk GC pass on the Gateway and returns how many files were removed. The pass
+   * keeps running on the Gateway if this call times out.
+   */
   runGarbageCollection(options?: RunGarbageCollectionOptions): Promise<number>
+  /**
+   * Counts what a GC pass with the default grace period would delete, and why it would be
+   * refused, without deleting. Waits while a pass runs.
+   */
+  previewGarbageCollection(): Promise<GarbageCollectionPreview>
+  /** The Gateway's last GC pass, or undefined when none has ended since it started. */
+  getLastGarbageCollection(): Promise<GarbageCollectionSweep | undefined>
 }
 
 /**
@@ -223,6 +236,12 @@ export function createStorageGateway(options: {
       return gc((signal) =>
         client.runGarbageCollection({ ...gcOptions, signal }),
       )
+    },
+    async previewGarbageCollection() {
+      return gc((signal) => client.previewGarbageCollection({ signal }))
+    },
+    async getLastGarbageCollection() {
+      return metadata((signal) => client.getLastGarbageCollection({ signal }))
     },
   }
 }

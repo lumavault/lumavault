@@ -97,6 +97,12 @@ class FakeGateway implements StorageGateway {
   async runGarbageCollection() {
     return 0
   }
+  async previewGarbageCollection(): Promise<never> {
+    throw new Error('not used')
+  }
+  async getLastGarbageCollection() {
+    return undefined
+  }
   async getDiskUsage(): Promise<DiskUsage> {
     if (!this.disk) {
       throw new ConnectError('connection refused', Code.Unavailable)

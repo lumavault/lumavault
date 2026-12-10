@@ -128,6 +128,7 @@ describe('createWorkerRegistry', () => {
         description: 'Deletes unreferenced chunks.',
         schedule: 'Every 1 hour',
         supportsIgnoreGracePeriod: true,
+        supportsAllowLargeSweep: false,
         running: false,
         lastRun: undefined,
         lastSuccessAt: undefined,
@@ -180,6 +181,9 @@ describe('createWorkerRegistry', () => {
     expect(await codeOf(registry.run(ctx, 'missing'))).toBe(Code.NotFound)
     expect(
       await codeOf(registry.run(ctx, 'slow', { ignoreGracePeriod: true })),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(registry.run(ctx, 'slow', { allowLargeSweep: true })),
     ).toBe(Code.InvalidArgument)
 
     const first = registry.run(ctx, 'slow')
@@ -298,5 +302,41 @@ describe('createWorkerRegistry', () => {
       [old, recent, now].map((d) => d.getTime()).sort(),
     )
     expect(rows.filter((r) => r.workerId === 'flaky')).toHaveLength(2)
+  })
+})
+
+describe('large sweep approval', () => {
+  it('passes the approval only to a worker that supports it, and never with a short grace', async () => {
+    const seen: boolean[] = []
+    const registry = createWorkerRegistry([
+      {
+        id: 'gc',
+        name: 'Chunk GC',
+        description: 'Deletes unreferenced chunks.',
+        schedule: 'Every 1 hour',
+        supportsIgnoreGracePeriod: true,
+        supportsAllowLargeSweep: true,
+        async run(_ctx, { allowLargeSweep }) {
+          seen.push(allowLargeSweep)
+          return 'ok'
+        },
+      },
+    ])
+
+    expect((await registry.list(ctx))[0]?.supportsAllowLargeSweep).toBe(true)
+    await registry.run(ctx, 'gc', { allowLargeSweep: true })
+    await registry.run(ctx, 'gc')
+    expect(seen).toEqual([true, false])
+
+    // Refused before starting, so the worker never sees it.
+    expect(
+      await codeOf(
+        registry.run(ctx, 'gc', {
+          allowLargeSweep: true,
+          ignoreGracePeriod: true,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(seen).toHaveLength(2)
   })
 })
