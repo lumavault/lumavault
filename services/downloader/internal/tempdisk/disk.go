@@ -103,6 +103,8 @@ type Space struct {
 	fetched atomic.Uint64
 	source  *hold
 	copy    *hold
+	// extra holds room for copies written after conversion while the source stays on disk.
+	extra   *hold
 	copyDir string
 }
 
@@ -110,17 +112,49 @@ type Space struct {
 // holds that space. It fails at once when they could never fit. Call it once per attempt,
 // before writing.
 func (s *Space) Reserve(ctx context.Context, sourceBytes uint64) error {
-	d := s.disk
 	if sourceBytes > math.MaxUint64/constants.ConversionSpaceFactor {
 		return fmt.Errorf("%w: source is %d bytes", ErrTooLarge, sourceBytes)
 	}
 	need := sourceBytes * constants.ConversionSpaceFactor
+	skip := func() (bool, error) {
+		if s.source != nil || s.copy != nil {
+			return true, errors.New("space already reserved for this attempt")
+		}
+		return false, nil
+	}
+	return s.wait(ctx, need, skip, func() {
+		s.source = &hold{bytes: sourceBytes, written: s.sourceWritten}
+		s.copy = &hold{bytes: need - sourceBytes, written: s.copyWritten}
+		s.disk.holds[s.source] = struct{}{}
+		s.disk.holds[s.copy] = struct{}{}
+	})
+}
+
+// ReserveCopies waits for room for n more bytes of copies written after conversion, such as
+// HLS, when the source stays on disk for the relay. A source whose folder was deleted leaves
+// its share for them, so then it returns at once. Call it after SourceDeleted.
+func (s *Space) ReserveCopies(ctx context.Context, n uint64) error {
+	skip := func() (bool, error) {
+		return s.source != nil || s.copy == nil || s.extra != nil, nil
+	}
+	return s.wait(ctx, n, skip, func() {
+		copyBytes := s.copy.bytes
+		s.extra = &hold{bytes: n, written: func() uint64 { return subFloor(s.copyWritten(), copyBytes) }}
+		s.disk.holds[s.extra] = struct{}{}
+	})
+}
+
+// wait loops until need bytes fit above the floor and what running reservations have yet to
+// write, then calls grant to take them. Each pass first asks skip whether to stop early. Both
+// run with disk.mu held. It fails at once when need could never fit.
+func (s *Space) wait(ctx context.Context, need uint64, skip func() (bool, error), grant func()) error {
+	d := s.disk
 	waiting := false
 	for {
 		d.mu.Lock()
-		if s.source != nil || s.copy != nil {
+		if done, err := skip(); done {
 			d.mu.Unlock()
-			return errors.New("space already reserved for this attempt")
+			return err
 		}
 		u, err := d.usage()
 		if err != nil {
@@ -133,10 +167,7 @@ func (s *Space) Reserve(ctx context.Context, sourceBytes uint64) error {
 		}
 		unwritten := d.unwritten()
 		if need <= subFloor(subFloor(u.Free, d.floor), unwritten) {
-			s.source = &hold{bytes: sourceBytes, written: s.sourceWritten}
-			s.copy = &hold{bytes: need - sourceBytes, written: s.copyWritten}
-			d.holds[s.source] = struct{}{}
-			d.holds[s.copy] = struct{}{}
+			grant()
 			d.mu.Unlock()
 			return nil
 		}
@@ -230,11 +261,11 @@ func (s *Space) DetachSource() (release func()) {
 func (s *Space) Close() {
 	s.disk.mu.Lock()
 	defer s.disk.mu.Unlock()
-	if s.source == nil && s.copy == nil {
+	if s.source == nil && s.copy == nil && s.extra == nil {
 		return
 	}
-	s.disk.drop(s.source, s.copy)
-	s.source, s.copy = nil, nil
+	s.disk.drop(s.source, s.copy, s.extra)
+	s.source, s.copy, s.extra = nil, nil, nil
 }
 
 // subFloor subtracts b from a, stopping at zero.

@@ -185,18 +185,18 @@ func TestDeletedSourceLeavesRoomForLaterCopies(t *testing.T) {
 			s.DetachSource()
 		}
 		s.WritingCopy(dir)
-		writeRandom(t, filepath.Join(dir, "movie.mp4"), size/2)
+		// The converted file usually copies the video as is, so it is about the source's size.
+		writeRandom(t, filepath.Join(dir, "movie.mp4"), size)
 		if err := os.RemoveAll(srcDir); err != nil {
 			t.Fatal(err)
 		}
 		s.SourceDeleted()
-		// The HLS copies still to come take the deleted source's place, so all of the
-		// reservation beyond what the folder holds stays promised. A detached source is a kept
-		// file outside the folder, already on disk, so it promises nothing.
-		want := uint64(2*size - size/2)
-		if detached {
-			want = size - size/2
+		if err := s.ReserveCopies(context.Background(), size); err != nil {
+			t.Fatal(err)
 		}
+		// The HLS copies still to come, about the converted file's size, stay promised: in the
+		// deleted source's share, or for a source kept outside the folder, in room of their own.
+		const want = size
 		if got := unwritten(d); got > want || got+8<<10 < want {
 			t.Errorf("detached=%v: unwritten = %d, want about %d", detached, got, want)
 		}
@@ -214,6 +214,48 @@ func writeRandom(t *testing.T, path string, n int) {
 	_, _ = rand.Read(data)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReserveCopiesWaitsOnlyForAKeptSource(t *testing.T) {
+	// 400 free above the floor. The 100 byte source and its copy take 200 of it.
+	d, disk := newFake(1000, 500, 100)
+	d.recheck = 10 * time.Millisecond
+	kept := d.Space("", nil)
+	if err := kept.Reserve(context.Background(), 100); err != nil {
+		t.Fatal(err)
+	}
+	release := kept.DetachSource()
+	defer release()
+	kept.SourceDeleted()
+	// Free space has not moved, so 200 is still promised and a 250 HLS copy must wait.
+	reserved := make(chan error, 1)
+	go func() { reserved <- kept.ReserveCopies(context.Background(), 250) }()
+	waits(t, reserved, "the kept source leaves no room for the HLS copies")
+	disk.setFree(600)
+	if err := <-reserved; err != nil {
+		t.Fatal(err)
+	}
+	if d.held() != 450 {
+		t.Errorf("held = %d, want the source, its copy and the HLS room", d.held())
+	}
+	kept.Close()
+	if d.held() != 100 {
+		t.Errorf("held = %d after Close, want only the kept source", d.held())
+	}
+
+	// A deleted source's share already covers the copies, so nothing waits.
+	d, _ = newFake(1000, 300, 100)
+	s := d.Space("", nil)
+	if err := s.Reserve(context.Background(), 100); err != nil {
+		t.Fatal(err)
+	}
+	s.SourceDeleted()
+	if err := s.ReserveCopies(context.Background(), 1000); err != nil {
+		t.Errorf("ReserveCopies with the source's share free: %v", err)
+	}
+	if d.held() != 200 {
+		t.Errorf("held = %d, want no extra hold", d.held())
 	}
 }
 

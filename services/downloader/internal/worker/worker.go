@@ -599,6 +599,13 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		return nil, retryable(err)
 	}
 	space.SourceDeleted()
+	if probed.AudioTracks >= constants.HLSMinAudioTracks {
+		// A source kept on disk for the relay leaves no room for the HLS copies, which take
+		// about the converted file's size again.
+		if err := space.ReserveCopies(ctx, uint64(probed.SizeBytes)); err != nil {
+			return nil, fmt.Errorf("reserve hls space: %w", err)
+		}
+	}
 	hls, err := w.converter.HLS(ctx, path, filepath.Join(dir, constants.HLSDirName))
 	if err != nil {
 		return nil, fmt.Errorf("hls: %w", err)

@@ -21,6 +21,8 @@ type Quality struct {
 	Codec     string
 	Duration  time.Duration
 	SizeBytes int64
+	// AudioTracks counts the audio streams, which decides whether HLS copies are written.
+	AudioTracks int
 }
 
 // Quality probes a converted file's video stream, duration, and size.
@@ -69,6 +71,11 @@ func parseQuality(raw []byte) (Quality, error) {
 	}
 	if !found {
 		return Quality{}, ErrNoVideo
+	}
+	for _, s := range parsed.Streams {
+		if s.CodecType == "audio" {
+			q.AudioTracks++
+		}
 	}
 	if q.Duration = seconds(parsed.Format.Duration); q.Duration == 0 {
 		return Quality{}, ErrNoDuration
