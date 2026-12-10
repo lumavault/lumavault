@@ -18,6 +18,7 @@ export const STEP_LABELS: Record<DownloadStep, string> = {
   [DownloadStep.PREPARING_PLAYBACK]: 'Preparing playback',
   [DownloadStep.CONVERTING]: 'Converting',
   [DownloadStep.SAVING]: 'Saving',
+  [DownloadStep.WAITING_FOR_DISK]: 'Waiting for disk space',
 }
 
 export const MODE_LABELS: Record<RequestMode, string> = {
