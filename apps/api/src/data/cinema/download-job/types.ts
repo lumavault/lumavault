@@ -61,6 +61,7 @@ export type LeasedDownloadJobChanges = Partial<
     typeof cinemaDownloadJobs.$inferInsert,
     | 'status'
     | 'attempts'
+    | 'leaseExpirations'
     | 'error'
     | 'downloadedBytes'
     | 'totalBytes'

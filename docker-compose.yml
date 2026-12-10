@@ -52,7 +52,7 @@ services:
       TZ: ${TZ:-UTC}
     volumes:
       - ./scripts/backup.sh:/scripts/backup.sh:ro
-      # The Gateway's data folder, the same one make dev and make prod use. Written only by restore.
+      # The Gateway's data folder, the same one make dev uses. Written only by restore.
       - ${LUMAVAULT_DATA_DIR:-./.lumavault}:/data
       - backup-cache:/cache
     depends_on:

@@ -1,6 +1,6 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, eq, lt } from 'drizzle-orm'
+import { and, eq, lt, sql } from 'drizzle-orm'
 
 import type { DownloadJobRow } from './types.js'
 
@@ -19,6 +19,7 @@ export async function requeueExpiredDownloadJobs(
     .update(t)
     .set({
       status: 'queued',
+      leaseExpirations: sql`${t.leaseExpirations} + 1`,
       leaseToken: null,
       leaseExpiresAt: null,
       downloadedBytes: 0n,

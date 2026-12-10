@@ -30,6 +30,7 @@ const (
 	envHomeIP      = "LUMAVAULT_DOWNLOADER_HOME_IP"
 	envTorrentPort = "LUMAVAULT_DOWNLOADER_TORRENT_PORT"
 	envRelayPort   = "LUMAVAULT_RELAY_PORT"
+	envRelayFFmpeg = "LUMAVAULT_RELAY_FFMPEG_LIMIT"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
 	envAPIKey      = "LUMAVAULT_DOWNLOADER_API_KEY"
 	envRelaySecret = "LUMAVAULT_RELAY_SECRET"

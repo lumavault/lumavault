@@ -1,6 +1,7 @@
 # LumaVault on a home NAS: Postgres, the Storage Gateway, the API, the web proxy, the
-# Cloudflare Tunnel and the Postgres backup, all from published images. Start it from the folder
-# holding this file and its .env (copy .env.example beside it):
+# Cloudflare Tunnel and the Postgres backup, all from published images, plus the Cinema
+# downloader behind its VPN once turned on. Start it from the folder holding this file and its
+# .env (copy .env.example beside it):
 #   docker compose up -d
 # See docs/NAS.md for the full setup.
 #
@@ -64,6 +65,10 @@ services:
       LUMAVAULT_FREE_SPACE_RESERVE: ${LUMAVAULT_FREE_SPACE_RESERVE:?set LUMAVAULT_FREE_SPACE_RESERVE in .env, such as 50GB}
     volumes:
       - ${LUMAVAULT_GATEWAY_DIR:?set LUMAVAULT_GATEWAY_DIR in .env to the media folder}:/var/lib/lumavault
+    networks:
+      default:
+        # Fixed, so the downloader reaches it without the VPN's DNS, which is down with the tunnel.
+        ipv4_address: 172.31.250.21
     # The image's own healthcheck asks GET /readyz. The Gateway's shutdown timeout is 10 seconds.
     stop_grace_period: 30s
 
@@ -97,6 +102,10 @@ services:
       HOST: 0.0.0.0
       # Caddy passes Cloudflare's visitor address in X-Forwarded-For; trust it from web alone.
       LUMAVAULT_TRUSTED_PROXIES: 172.31.250.10
+    networks:
+      default:
+        # Fixed, so the downloader reaches it without the VPN's DNS, which is down with the tunnel.
+        ipv4_address: 172.31.250.20
     depends_on:
       # Only speeds up the first start; after a reboot the API's own Postgres retry takes over.
       postgres:
@@ -181,6 +190,76 @@ services:
       - backup-cache:/cache
     # No healthcheck: it serves nothing to probe, and if crond dies the container exits and restarts.
     stop_grace_period: 15s
+
+  # The Surfshark VPN the downloader hides behind. Off until .env sets
+  # COMPOSE_PROFILES=downloader, since its settings only exist after first-time setup. Nothing
+  # else depends on it: when it stops, only Play now and new downloads stop.
+  vpn:
+    image: qmcgaw/gluetun:v3.41.3
+    profiles: [downloader]
+    restart: unless-stopped
+    logging: *logging
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: surfshark
+      VPN_TYPE: wireguard
+      # Empty until the downloader is set up; gluetun refuses to start without them.
+      WIREGUARD_PRIVATE_KEY: ${SURFSHARK_WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_ADDRESSES: ${SURFSHARK_WIREGUARD_ADDRESSES:-}
+      SERVER_COUNTRIES: ${SURFSHARK_SERVER_COUNTRIES:-}
+      # The only destination outside the tunnel is the stack itself. Everything else is dropped
+      # when the tunnel is down (the kill switch).
+      FIREWALL_OUTBOUND_SUBNETS: 172.31.250.0/24
+      # Loopback only, so just the downloader, which shares this network, can read it.
+      HTTP_CONTROL_SERVER_ADDRESS: 127.0.0.1:8000
+      # The Play now relay answers the web container on the stack network, outside the tunnel.
+      FIREWALL_INPUT_PORTS: '8081'
+    configs:
+      - source: gluetun-auth
+        target: /gluetun/auth/config.toml
+    # The image's own healthcheck passes while the tunnel works.
+    stop_grace_period: 15s
+
+  # Fetches and converts Cinema downloads and serves the Play now relay on 8081, which web
+  # proxies as vpn:8081. It shares the VPN's network, so the tunnel is its only way out.
+  downloader:
+    image: ghcr.io/lumavault/downloader:${LUMAVAULT_IMAGE_TAG:?set LUMAVAULT_IMAGE_TAG in .env to the git SHA to run}
+    profiles: [downloader]
+    restart: unless-stopped
+    logging: *logging
+    network_mode: service:vpn
+    depends_on:
+      # Only speeds up the first start; the downloader waits for the tunnel itself.
+      vpn:
+        condition: service_healthy
+    environment:
+      # Addresses, not names: names resolve through the VPN's DNS, which is down with the tunnel.
+      LUMAVAULT_API_URL: http://172.31.250.20:4000
+      LUMAVAULT_GATEWAY_URL: http://172.31.250.21:8080
+      # Empty until the downloader is set up; the downloader refuses to start without them.
+      LUMAVAULT_DOWNLOADER_API_KEY: ${LUMAVAULT_DOWNLOADER_API_KEY:-}
+      LUMAVAULT_DOWNLOADER_HOME_IP: ${LUMAVAULT_DOWNLOADER_HOME_IP:-}
+      # Checks Play now relay links; the API signs them with the same secret.
+      LUMAVAULT_RELAY_SECRET: ${LUMAVAULT_RELAY_SECRET:?set LUMAVAULT_RELAY_SECRET in .env (openssl rand -hex 32)}
+      LUMAVAULT_RELAY_PORT: '8081'
+    volumes:
+      # Partial downloads and conversions, up to the downloader's 200 GiB disk cap.
+      - ${LUMAVAULT_DOWNLOADER_DIR:?set LUMAVAULT_DOWNLOADER_DIR in .env to the downloader's scratch folder}:/data
+    # Bounds how long a stop waits for running jobs to wind down.
+    stop_grace_period: 30s
+
+configs:
+  # gluetun control server roles: the downloader may read the tunnel status and public IP over
+  # loopback before claiming jobs. Every other route stays locked.
+  gluetun-auth:
+    content: |
+      [[roles]]
+      name = "lumavault-downloader"
+      routes = ["GET /v1/vpn/status", "GET /v1/publicip/ip"]
+      auth = "none"
 
 networks:
   default:

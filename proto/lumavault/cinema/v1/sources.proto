@@ -690,8 +690,14 @@ message RankedEvent {
   repeated SourceLookupError source_errors = 4;
 }
 
-// A downloader's lease expired and the job went back in the queue.
-message RequeuedEvent {}
+// A downloader's lease expired and the job went back in the queue. At the limit the candidate
+// fails instead, as if the downloader had reported it, since it likely crashes the downloader.
+message RequeuedEvent {
+  // Lease expirations on the current candidate so far, counting this one.
+  uint32 lease_expirations = 1;
+  // Lease expirations at which the candidate fails.
+  uint32 max_lease_expirations = 2;
+}
 
 // A viewer started the job (requested) or added a request to it (joined).
 message RequestedEvent {

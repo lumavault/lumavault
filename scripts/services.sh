@@ -1,4 +1,4 @@
-# Shared helpers for dev.sh and prod.sh. Source it from the repo root.
+# Shared helpers for dev.sh. Source it from the repo root.
 
 # Loads .env from the repo root, so it can override any default the caller sets after this.
 load_env() {

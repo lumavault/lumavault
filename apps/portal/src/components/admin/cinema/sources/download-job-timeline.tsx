@@ -1,8 +1,9 @@
 import type * as React from 'react'
-import type {
-  DownloadJobEvent,
-  RaceFinishedEvent,
-  TorrentFileChoice,
+import {
+  DownloadStep,
+  type DownloadJobEvent,
+  type RaceFinishedEvent,
+  type TorrentFileChoice,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import {
@@ -163,8 +164,16 @@ function describe(
         ),
       }
     }
-    case 'requeued':
-      return { title: 'Lease expired, back in the queue' }
+    case 'requeued': {
+      const { leaseExpirations: n, maxLeaseExpirations: max } = d.value
+      const count = n > 0 && max > 0 ? ` (${n} of ${max})` : ''
+      return {
+        title:
+          max > 0 && n >= max
+            ? `Lease expired${count}, giving up on this offer`
+            : `Lease expired${count}, back in the queue`,
+      }
+    }
     case 'claimed':
       return { title: 'Claimed by the downloader' }
     case 'attemptStarted':
@@ -186,7 +195,8 @@ function describe(
     }
     case 'attemptFailed':
       return {
-        title: `${offer[0]!.toUpperCase()}${offer.slice(1)} failed while ${STEP_LABELS[d.value.step].toLowerCase()}`,
+        // The lease sweep fails a candidate with no step, as no downloader reported one.
+        title: `${offer[0]!.toUpperCase()}${offer.slice(1)} failed${d.value.step === DownloadStep.UNSPECIFIED ? '' : ` while ${STEP_LABELS[d.value.step].toLowerCase()}`}`,
         body: d.value.error ? (
           <p className="text-destructive">{d.value.error}</p>
         ) : undefined,

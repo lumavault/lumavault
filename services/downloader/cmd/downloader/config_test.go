@@ -3,6 +3,8 @@ package main
 import (
 	"slices"
 	"testing"
+
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
 const testHomeIP = "203.0.113.7"
@@ -21,7 +23,8 @@ func TestParseConfigDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" ||
-		cfg.vpnControlURL != defaultVPNControlURL || cfg.homeIP.String() != testHomeIP || cfg.relayPort != defaultRelayPort {
+		cfg.vpnControlURL != defaultVPNControlURL || cfg.homeIP.String() != testHomeIP || cfg.relayPort != defaultRelayPort ||
+		cfg.relayFFmpegLimit != constants.RelayFFmpegLimit {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
@@ -43,21 +46,22 @@ func TestParseConfigRejects(t *testing.T) {
 		env  map[string]string
 		args []string
 	}{
-		"missing API key":  {env: map[string]string{envAPIKey: ""}},
-		"zero jobs":        {args: []string{"-jobs", "0"}},
-		"bad jobs env":     {env: map[string]string{envJobs: "many"}},
-		"bad api url":      {args: []string{"-api-url", "localhost:4000"}},
-		"zero conversions": {args: []string{"-conversions", "0"}},
-		"bad disk cap":     {args: []string{"-disk-cap", "lots"}},
-		"zero disk cap":    {env: map[string]string{envDiskCap: "0GiB"}},
-		"missing home ip":  {env: map[string]string{envHomeIP: ""}},
-		"bad home ip":      {args: []string{"-home-ip", "home"}},
-		"bad vpn url":      {args: []string{"-vpn-control-url", "127.0.0.1:8000"}},
-		"port too high":    {args: []string{"-torrent-port", "70000"}},
-		"bad port env":     {env: map[string]string{envTorrentPort: "any"}},
-		"no relay secret":  {env: map[string]string{envRelaySecret: ""}},
-		"short secret":     {env: map[string]string{envRelaySecret: "short"}},
-		"zero relay port":  {args: []string{"-relay-port", "0"}},
+		"missing API key":   {env: map[string]string{envAPIKey: ""}},
+		"zero jobs":         {args: []string{"-jobs", "0"}},
+		"bad jobs env":      {env: map[string]string{envJobs: "many"}},
+		"bad api url":       {args: []string{"-api-url", "localhost:4000"}},
+		"zero conversions":  {args: []string{"-conversions", "0"}},
+		"bad disk cap":      {args: []string{"-disk-cap", "lots"}},
+		"zero disk cap":     {env: map[string]string{envDiskCap: "0GiB"}},
+		"missing home ip":   {env: map[string]string{envHomeIP: ""}},
+		"bad home ip":       {args: []string{"-home-ip", "home"}},
+		"bad vpn url":       {args: []string{"-vpn-control-url", "127.0.0.1:8000"}},
+		"port too high":     {args: []string{"-torrent-port", "70000"}},
+		"bad port env":      {env: map[string]string{envTorrentPort: "any"}},
+		"no relay secret":   {env: map[string]string{envRelaySecret: ""}},
+		"short secret":      {env: map[string]string{envRelaySecret: "short"}},
+		"zero relay port":   {args: []string{"-relay-port", "0"}},
+		"zero ffmpeg limit": {env: map[string]string{envRelayFFmpeg: "0"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

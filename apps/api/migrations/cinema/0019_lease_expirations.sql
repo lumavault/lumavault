@@ -1,0 +1,2 @@
+ALTER TABLE "cinema"."download_jobs" ADD COLUMN "lease_expirations" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "cinema"."download_jobs" ADD CONSTRAINT "download_jobs_lease_expirations_nonnegative" CHECK ("cinema"."download_jobs"."lease_expirations" >= 0);

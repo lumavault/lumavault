@@ -58,8 +58,15 @@ type Relay struct {
 	clock  Clock
 	// PollInterval overrides constants.RelayPollInterval when set, for tests.
 	PollInterval time.Duration
-	mu           sync.Mutex
-	jobs         map[string]*job
+	// FFmpegLimit caps how many player requests run ffmpeg at once, constants.RelayFFmpegLimit
+	// when unset. Set it before serving.
+	FFmpegLimit int
+	// SlotWait overrides constants.RelaySlotWait when set, for tests.
+	SlotWait time.Duration
+	mu       sync.Mutex
+	jobs     map[string]*job
+	// ffmpegSlots holds one value per running ffmpeg, sized from FFmpegLimit on first use.
+	ffmpegSlots chan struct{}
 
 	// Internal loopback server so ffprobe and ffmpeg read through trackedReader. Guarded by mu.
 	bridgeURL    string
@@ -514,17 +521,14 @@ func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls 
 		writePlaylist(w, req, hls.renderVideoPlaylist(m, rawToken))
 		return
 	case constants.RelayHLSInitName:
-		data, err := hls.getInit(req.Context(), m)
-		if err != nil {
-			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+		if data := hls.cachedInit(); data != nil {
+			writeMedia(w, req, constants.RelayHLSInitContentType, data)
 			return
 		}
-		w.Header().Set("Content-Type", constants.RelayHLSInitContentType)
-		w.Header().Set("Cache-Control", "private, max-age=3600")
-		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		if req.Method != http.MethodHead {
-			_, _ = w.Write(data)
-		}
+		r.serveGenerated(w, req, constants.RelayHLSInitContentType, func(ctx context.Context) ([]byte, bool, error) {
+			data, err := hls.getInit(ctx, m)
+			return data, true, err
+		})
 		return
 	}
 	if n, i, playlist, ok := parseSubtitleName(name); ok {
@@ -536,21 +540,9 @@ func (r *Relay) serveHLS(w http.ResponseWriter, req *http.Request, m Media, hls 
 		http.NotFound(w, req)
 		return
 	}
-	data, found, err := hls.getSegment(req.Context(), m, segIdx)
-	if !found {
-		http.NotFound(w, req)
-		return
-	}
-	if err != nil {
-		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", constants.RelayHLSSegmentContentType)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	if req.Method != http.MethodHead {
-		_, _ = w.Write(data)
-	}
+	r.serveGenerated(w, req, constants.RelayHLSSegmentContentType, func(ctx context.Context) ([]byte, bool, error) {
+		return hls.getSegment(ctx, m, segIdx)
+	})
 }
 
 // serveSubtitle answers subtitle track n's playlist, or its fragment i as WebVTT.
@@ -564,21 +556,9 @@ func (r *Relay) serveSubtitle(w http.ResponseWriter, req *http.Request, m Media,
 		writePlaylist(w, req, body)
 		return
 	}
-	data, found, err := hls.getSubtitleSegment(req.Context(), m, n, i)
-	if !found {
-		http.NotFound(w, req)
-		return
-	}
-	if err != nil {
-		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", constants.RelayHLSSubtitleContentType)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	if req.Method != http.MethodHead {
-		_, _ = w.Write(data)
-	}
+	r.serveGenerated(w, req, constants.RelayHLSSubtitleContentType, func(ctx context.Context) ([]byte, bool, error) {
+		return hls.getSubtitleSegment(ctx, m, n, i)
+	})
 }
 
 // writePlaylist sends an HLS playlist uncached, since playlists grow while the file downloads.
