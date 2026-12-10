@@ -36,6 +36,8 @@ type config struct {
 	relaySecret string
 	// relayPort is where the relay listens for the player, outside the VPN.
 	relayPort int
+	// relayFFmpegLimit caps how many player requests run ffmpeg at once.
+	relayFFmpegLimit int
 }
 
 func parseConfig(args []string) (config, error) {
@@ -56,6 +58,10 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	relayFFmpegLimit, err := intFromEnv(envRelayFFmpeg, constants.RelayFFmpegLimit)
+	if err != nil {
+		return cfg, err
+	}
 	var diskCap, allowList, homeIP string
 
 	fs := flag.NewFlagSet("downloader", flag.ContinueOnError)
@@ -71,6 +77,7 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&homeIP, "home-ip", stringFromEnv(envHomeIP, ""), "home public IP, which traffic must never leave from (env "+envHomeIP+")")
 	fs.IntVar(&cfg.torrentPort, "torrent-port", torrentPort, "BitTorrent peer listen port, 0 for any free port (env "+envTorrentPort+")")
 	fs.IntVar(&cfg.relayPort, "relay-port", relayPort, "Play now relay listen port (env "+envRelayPort+")")
+	fs.IntVar(&cfg.relayFFmpegLimit, "relay-ffmpeg-limit", relayFFmpegLimit, "HLS requests the relay runs ffmpeg for at once (env "+envRelayFFmpeg+")")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -118,6 +125,8 @@ func parseConfig(args []string) (config, error) {
 		return cfg, errors.New("-torrent-port must be between 0 and 65535")
 	case cfg.relayPort < 1 || cfg.relayPort > maxPort:
 		return cfg, errors.New("-relay-port must be between 1 and 65535")
+	case cfg.relayFFmpegLimit < 1:
+		return cfg, errors.New("-relay-ffmpeg-limit must be at least 1")
 	}
 	return cfg, nil
 }

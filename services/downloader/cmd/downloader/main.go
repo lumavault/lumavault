@@ -71,6 +71,7 @@ func main() {
 		log.Error("invalid relay secret", "err", err)
 		os.Exit(2)
 	}
+	player.FFmpegLimit = cfg.relayFFmpegLimit
 	// The relay port is published to the host outside the tunnel, so the player reaches it
 	// through Caddy. The relay itself never logs requests, since their query strings hold tokens.
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.relayPort))
@@ -78,7 +79,11 @@ func main() {
 		log.Error("could not start the relay", "err", err)
 		os.Exit(1)
 	}
-	relayServer := &http.Server{Handler: player, ReadHeaderTimeout: constants.RelayReadHeaderTimeout}
+	relayServer := &http.Server{
+		Handler:           player,
+		ReadHeaderTimeout: constants.RelayReadHeaderTimeout,
+		IdleTimeout:       constants.RelayIdleTimeout,
+	}
 	go func() {
 		if err := relayServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("relay stopped", "err", err)
@@ -111,7 +116,7 @@ func main() {
 		log,
 	)
 
-	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort)
+	log.Info("downloader started", "api", cfg.apiURL, "gateway", cfg.gatewayURL, "jobs", cfg.jobs, "conversions", cfg.conversions, "disk_cap_bytes", cfg.diskCap, "torrent_port", cfg.torrentPort, "relay_port", cfg.relayPort, "relay_ffmpeg_limit", cfg.relayFFmpegLimit)
 	w.Run(ctx)
 	log.Info("downloader stopped")
 }
