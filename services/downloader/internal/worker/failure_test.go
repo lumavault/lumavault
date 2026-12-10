@@ -3,6 +3,8 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"os"
+	"syscall"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -31,6 +33,11 @@ func TestClassify(t *testing.T) {
 		{"rejected file blames the release", retryable(connect.NewError(connect.CodeInvalidArgument, "unsupported media format")), false, failRelease},
 		{"unavailable api retries", retryable(connect.NewError(connect.CodeUnavailable, "down")), false, failRetry},
 		{"stalled ffmpeg retries", fmt.Errorf("convert: ffmpeg %w for 2m0s", convert.ErrStalled), false, failRetry},
+		{"full disk while fetching retries", fmt.Errorf("candidate 0: %w", &os.PathError{Op: "write", Path: "/scratch/job/movie.mkv", Err: syscall.ENOSPC}), false, failRetry},
+		{"full disk while converting retries", fmt.Errorf("convert: ffmpeg failed: exit status 1 (%w): No space left on device", syscall.ENOSPC), false, failRetry},
+		{"exceeded quota while converting retries", fmt.Errorf("convert: ffmpeg failed: exit status 1 (%w): Disk quota exceeded", syscall.EDQUOT), false, failRetry},
+		{"full disk while staging an upload retries", fmt.Errorf("upload: %w", &os.PathError{Op: "write", Path: "/scratch/job/seg.ts", Err: syscall.ENOSPC}), false, failRetry},
+		{"disk-full text without the error blames the release", errors.New("ffmpeg failed: no space left on device"), false, failRelease},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

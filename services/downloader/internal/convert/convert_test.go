@@ -8,8 +8,21 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+func TestRunMarksAFullDisk(t *testing.T) {
+	full := "echo '[mp4 @ 0x1] Error writing trailer: No space left on device' >&2; exit 1"
+	err := run(context.Background(), "sh", []string{"-c", full}, nil)
+	if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "Error writing trailer") {
+		t.Errorf("run = %v, want a disk-full error that keeps the output", err)
+	}
+	err = run(context.Background(), "sh", []string{"-c", "echo 'Invalid data found' >&2; exit 1"}, nil)
+	if err == nil || errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("run = %v, want a failure that is not disk-full", err)
+	}
+}
 
 func TestArgsCopiesWhatBrowsersPlay(t *testing.T) {
 	args, err := Args("in.mkv", "out.mp4", []Stream{

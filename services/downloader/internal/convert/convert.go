@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
@@ -231,9 +232,26 @@ func run(ctx context.Context, bin string, args []string, stdout io.Writer) error
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
-		return fmt.Errorf("%s failed: %w: %s", bin, err, strings.TrimSpace(string(stderr.buf)))
+		out := strings.TrimSpace(string(stderr.buf))
+		if errno := diskError(out); errno != 0 {
+			return fmt.Errorf("%s failed: %w (%w): %s", bin, err, errno, out)
+		}
+		return fmt.Errorf("%s failed: %w: %s", bin, err, out)
 	}
 	return nil
+}
+
+// diskError finds a full disk or quota in a tool's error output, so the worker retries it rather
+// than blaming the release. A child process reports it only as text, which is the OS message
+// Go also uses for the errno, apart from case.
+func diskError(out string) syscall.Errno {
+	out = strings.ToLower(out)
+	for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT} {
+		if strings.Contains(out, errno.Error()) {
+			return errno
+		}
+	}
+	return 0
 }
 
 // tail keeps the last max bytes written to it.
