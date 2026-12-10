@@ -150,6 +150,10 @@ const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
       },
     },
   ],
+  [
+    20,
+    { case: 'requeued', value: { leaseExpirations: 1, maxLeaseExpirations: 3 } },
+  ],
   [21, { case: 'claimed', value: {} }],
   [21, { case: 'attemptStarted', value: { candidateIndex: 1 } }],
   [22, { case: 'stepChanged', value: { step: DownloadStep.DOWNLOADING } }],
@@ -283,6 +287,9 @@ describe('Download job sheet', () => {
       within(timeline).getByText(
         'Finished with offer #1 (slot 2 after the race), added to the library',
       ),
+    ).toBeInTheDocument()
+    expect(
+      within(timeline).getByText('Lease expired (1 of 3), back in the queue'),
     ).toBeInTheDocument()
     expect(
       within(timeline).getByText('Ada saw the first frame after 2.5 s'),

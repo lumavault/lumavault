@@ -142,6 +142,9 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     originalLanguage: text('original_language'),
     // Failed candidates so far; the next one to try is at this index.
     attempts: integer('attempts').notNull().default(0),
+    // Lease expirations on the current candidate, so one that keeps crashing the downloader is
+    // failed rather than retried forever. Resets when the job moves to another candidate.
+    leaseExpirations: integer('lease_expirations').notNull().default(0),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`'0'`),
@@ -200,6 +203,10 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       sql`${t.episodeNumber} is null or ${t.episodeNumber} >= 1`,
     ),
     check('download_jobs_attempts_range', sql`${t.attempts} between 0 and 3`),
+    check(
+      'download_jobs_lease_expirations_nonnegative',
+      sql`${t.leaseExpirations} >= 0`,
+    ),
     check(
       'download_jobs_race_winner_range',
       sql`${t.raceWinner} is null or ${t.raceWinner} between 0 and 2`,

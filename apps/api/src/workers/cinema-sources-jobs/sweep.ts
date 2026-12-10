@@ -1,5 +1,8 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { RankedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  DownloadFailureKind,
+  type RankedEventSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { getUnrankedDownloadJobs } from '#/data/cinema/download-job/get-unranked-download-job.js'
@@ -17,12 +20,17 @@ import {
   type CandidateRanking,
 } from '#/lib/addons/index.js'
 import {
+  LEASE_EXPIRED_ERROR,
+  MAX_LEASE_EXPIRATIONS,
+} from '#/routers/cinema-sources/constants.js'
+import {
   rankingToWire,
   requestModeToWire,
 } from '#/routers/cinema-sources/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
 import {
   candidateContextFor,
+  failDownloadAttempt,
   fetchSourceStreams,
   loadQualitySettings,
   rankingRulesFor,
@@ -37,7 +45,7 @@ import {
 } from './constants.js'
 
 export interface CandidateSweepSummary {
-  /** Downloading jobs whose lease expired, put back in the queue. */
+  /** Downloading jobs whose lease expired, put back in the queue or failed after too many. */
   requeued: number
   /** Queued jobs that got a ranked candidate list. */
   ranked: number
@@ -78,8 +86,28 @@ export async function chooseCandidatesForQueuedJobs(
     const requeued = await requeueExpiredDownloadJobs(tx, now())
     await createDownloadJobEvents(
       tx,
-      requeued.map((job) => ({ jobId: job.id, kind: 'requeued', details: {} })),
+      requeued.map((job) => ({
+        jobId: job.id,
+        kind: 'requeued',
+        details: {
+          leaseExpirations: job.leaseExpirations,
+          maxLeaseExpirations: MAX_LEASE_EXPIRATIONS,
+        },
+      })),
     )
+    // A candidate whose lease keeps expiring likely crashes the downloader, so fail it rather
+    // than hand it out forever.
+    for (const job of requeued) {
+      if (job.leaseExpirations >= MAX_LEASE_EXPIRATIONS) {
+        await failDownloadAttempt(tx, job, {
+          details: {
+            error: LEASE_EXPIRED_ERROR,
+            kind: DownloadFailureKind.RELEASE,
+          },
+          recordRelease: true,
+        })
+      }
+    }
     return requeued.length
   })
 
