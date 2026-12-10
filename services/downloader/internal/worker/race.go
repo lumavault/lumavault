@@ -199,6 +199,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 	if err != nil {
 		winner.cancel(err)
 		<-winner.done
+		lease.fetchEnded()
 		return nil, fmt.Errorf("report race winner: %w", err)
 	}
 	lease.renewed(res.GetLeaseExpiresAt().AsTime())
