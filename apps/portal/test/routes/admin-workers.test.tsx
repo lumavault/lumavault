@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
 import {
   App,
   GarbageCollectionRefusal,
@@ -270,7 +271,7 @@ describe('Super-Admin workers route (/admin/workers)', () => {
 
     function renderGc(options: {
       sweep: ReturnType<typeof refusedSweep> | undefined
-      preview?: GarbageCollectionRefusal
+      preview?: GarbageCollectionRefusal | 'error'
     }) {
       let lastSweep = options.sweep
       const runCalls: RunCall[] = []
@@ -290,6 +291,9 @@ describe('Super-Admin workers route (/admin/workers)', () => {
           },
           previewGarbageCollection: () => {
             previewCalls()
+            if (options.preview === 'error') {
+              throw new ConnectError('gateway unreachable', Code.Unavailable)
+            }
             return preview(
               options.preview ?? GarbageCollectionRefusal.TOO_LARGE,
             )
@@ -470,6 +474,30 @@ describe('Super-Admin workers route (/admin/workers)', () => {
       ).not.toBeInTheDocument()
       expect(
         within(dialog).queryByRole('button', { name: 'Run now' }),
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+      expect(runCalls).toHaveLength(0)
+    })
+
+    it('shows a failed preview with only Close', async () => {
+      const { runCalls } = renderGc({
+        sweep: refusedSweep(GarbageCollectionRefusal.TOO_LARGE),
+        preview: 'error',
+      })
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Approve sweep' }),
+      )
+      const dialog = await screen.findByRole('alertdialog')
+      expect(
+        await within(dialog).findByText('Could not check the sweep'),
+      ).toBeInTheDocument()
+      expect(
+        within(dialog).getByText('gateway unreachable'),
+      ).toBeInTheDocument()
+      expect(
+        within(dialog).queryByRole('button', { name: 'Approve and sweep' }),
       ).not.toBeInTheDocument()
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
