@@ -283,14 +283,20 @@ func TestRaceWaitsPastItsWindowWhileRacersWaitForDisk(t *testing.T) {
 		w := New(nil, nil, nil, nil, nil, nil, Config{}, nil)
 		racers := waitingRacers(2)
 		defer endRacers(racers)
+		l := newLease(&cinemav1.DownloadTask{Race: []*cinemav1.RaceCandidate{{}, {}}})
+		var stepWhileWaiting cinemav1.DownloadStep
 		go func() {
 			time.Sleep(constants.RaceWindow + 25*time.Second)
+			stepWhileWaiting = l.currentStep()
 			racers[1].waiting.Store(false)
 			racers[1].Progress(10, 100)
 		}()
-		winner, err := w.pickWinner(t.Context(), "job-1", racers)
+		winner, err := w.pickWinner(t.Context(), "job-1", racers, l)
 		if err != nil || winner != racers[1] {
 			t.Fatalf("winner = %v, err = %v, want candidate 1", winner, err)
+		}
+		if stepWhileWaiting != cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_DISK {
+			t.Fatalf("step while every racer waited = %v, want waiting for disk", stepWhileWaiting)
 		}
 	})
 }
@@ -307,7 +313,7 @@ func TestRaceGetsAFreshWindowAfterWaitingForDisk(t *testing.T) {
 			racers[1].waiting.Store(false)
 		}()
 		began := time.Now()
-		_, err := w.pickWinner(t.Context(), "job-1", racers)
+		_, err := w.pickWinner(t.Context(), "job-1", racers, newLease(&cinemav1.DownloadTask{}))
 		if !errors.Is(err, errNoBytes) {
 			t.Fatalf("err = %v, want no bytes", err)
 		}

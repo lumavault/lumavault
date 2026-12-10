@@ -46,6 +46,7 @@ type racer struct {
 	firstByte time.Time
 	ended     time.Time
 	choice    *cinemav1.TorrentFileChoice
+	swarm     func() *cinemav1.TorrentSwarm
 	// lease receives this racer's progress once it wins.
 	lease *lease
 }
@@ -77,17 +78,29 @@ func (r *racer) FileChosen(choice *cinemav1.TorrentFileChoice) {
 	}
 }
 
+// Swarm matches fetch.Reporter. The reader reaches the job's lease only if this racer wins.
+func (r *racer) Swarm(read func() *cinemav1.TorrentSwarm) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.swarm = read
+	if r.lease != nil {
+		r.lease.Swarm(read)
+	}
+}
+
 func (r *racer) bytes() uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.downloaded
 }
 
-// win sends this racer's progress and file choice to the job's lease from now on.
+// win sends this racer's progress, file choice, and swarm to the job's lease from now on, and
+// starts the job's live stats.
 func (r *racer) win(l *lease) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lease = l
+	l.startLive(r.firstByte, r.swarm)
 	l.Progress(r.downloaded, r.total)
 	if r.choice != nil {
 		l.FileChosen(r.choice)
@@ -162,7 +175,8 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 		racers = append(racers, r)
 	}
 
-	winner, err := w.pickWinner(ctx, task.GetJobId(), racers)
+	winner, err := w.pickWinner(ctx, task.GetJobId(), racers, lease)
+	lease.waitingForDisk(false)
 	if winner == nil {
 		stopAll(err, nil)
 		return nil, err
@@ -191,6 +205,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 	w.promote(task, winner.dir)
 
 	<-winner.done
+	lease.fetchEnded()
 	if winner.err != nil {
 		return nil, winner.err
 	}
@@ -239,11 +254,14 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 // file, or the first whose head and tail are ready to serve on the relay, else the one with
 // the most bytes when the race window ends (ties going to the better-ranked candidate). Time
 // spent waiting for temp disk space does not count: while no racer has bytes and one is still
-// waiting, the race goes on, and the racers get a fresh window once none is waiting. It
-// returns no racer when none fetched a byte or ctx ended.
-func (w *Worker) pickWinner(ctx context.Context, jobID string, racers []*racer) (*racer, error) {
+// waiting, the race goes on, and the racers get a fresh window once none is waiting. The job
+// shows waiting for disk while every racer still fetching waits for space. It returns no racer
+// when none fetched a byte or ctx ended.
+func (w *Worker) pickWinner(ctx context.Context, jobID string, racers []*racer, l *lease) (*racer, error) {
 	timer := time.NewTimer(w.cfg.RaceWindow)
 	defer timer.Stop()
+	diskTick := time.NewTicker(w.cfg.CheckInterval)
+	defer diskTick.Stop()
 	var readyCh <-chan time.Time
 	if w.cfg.Relay != nil {
 		readyTick := time.NewTicker(constants.RelayPollInterval)
@@ -269,6 +287,9 @@ wait:
 				return r, nil
 			}
 			errs = append(errs, fmt.Errorf("candidate %d: %w", r.index, r.err))
+		case <-diskTick.C:
+			l.waitingForDisk(anyRacer(racers, func(*racer) bool { return true }) &&
+				!anyRacer(racers, func(r *racer) bool { return !r.waiting.Load() }))
 		case <-readyCh:
 			if best := w.bestReadyRacer(jobID, racers); best != nil {
 				return best, nil

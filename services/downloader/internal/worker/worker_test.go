@@ -79,6 +79,8 @@ type fakeAPI struct {
 	racers    map[string][]*cinemav1.RacerStats
 	choices   map[string][]*cinemav1.TorrentFileChoice
 	failSteps map[string][]cinemav1.DownloadStep
+	// stats holds the live stats each progress report carried, per job.
+	stats map[string][]*cinemav1.DownloadJobStats
 	// failKinds holds the kind each failure reported. A retryable failure requeues nothing and
 	// ends the job, as the API puts it back in its own queue.
 	failKinds map[string][]cinemav1.DownloadFailureKind
@@ -119,6 +121,7 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		racers:        map[string][]*cinemav1.RacerStats{},
 		choices:       map[string][]*cinemav1.TorrentFileChoice{},
 		failSteps:     map[string][]cinemav1.DownloadStep{},
+		stats:         map[string][]*cinemav1.DownloadJobStats{},
 		failKinds:     map[string][]cinemav1.DownloadFailureKind{},
 		waits:         map[string][]string{},
 		manifests:     map[string][]string{},
@@ -182,6 +185,9 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	if id := req.GetJobId(); req.GetStep() != a.lastStep[id] {
 		a.lastStep[id] = req.GetStep()
 		a.events[id] = append(a.events[id], "step:"+req.GetStep().String())
+	}
+	if req.GetStats() != nil {
+		a.stats[req.GetJobId()] = append(a.stats[req.GetJobId()], req.GetStats())
 	}
 	if req.GetFileChoice() != nil {
 		a.choices[req.GetJobId()] = append(a.choices[req.GetJobId()], req.GetFileChoice())

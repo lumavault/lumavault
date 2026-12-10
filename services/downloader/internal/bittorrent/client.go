@@ -450,6 +450,36 @@ func sidecarIndexes(paths []string, video int) []int {
 	})
 }
 
+// Swarm is the torrent's swarm as one job sees it. Pieces count only the job's file, while
+// peer counts cover the whole torrent.
+type Swarm struct {
+	PiecesDone       int
+	PiecesTotal      int
+	ConnectedSeeders int
+	ActivePeers      int
+	KnownPeers       int
+	// Shared is true while another job, or the relay, also holds the torrent open.
+	Shared bool
+}
+
+// Swarm reads the swarm now. A nil file, before one is chosen, counts no pieces.
+func (t *Torrent) Swarm(f *torrent.File) Swarm {
+	st := t.Stats()
+	s := Swarm{ConnectedSeeders: st.ConnectedSeeders, ActivePeers: st.ActivePeers, KnownPeers: st.TotalPeers}
+	if f != nil {
+		for _, p := range f.State() {
+			s.PiecesTotal++
+			if p.Complete {
+				s.PiecesDone++
+			}
+		}
+	}
+	t.c.mu.Lock()
+	s.Shared = t.s.users > 1
+	t.c.mu.Unlock()
+	return s
+}
+
 // Path is where a file of this torrent is written on disk.
 func (t *Torrent) Path(f *torrent.File) string {
 	fi := f.FileInfo()

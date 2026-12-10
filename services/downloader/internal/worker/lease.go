@@ -24,6 +24,11 @@ type lease struct {
 	// serving is set once the current candidate's file is served.
 	relayed bool
 	serving bool
+	// live is set while the candidate's fetch runs and reports stats: from its start, or from
+	// the moment a race picks it. meter and swarm measure it meanwhile; swarm is nil for HTTPS.
+	live  bool
+	meter meter
+	swarm func() *cinemav1.TorrentSwarm
 }
 
 func newLease(task *cinemav1.DownloadTask) *lease {
@@ -43,6 +48,47 @@ func (l *lease) reset(task *cinemav1.DownloadTask) {
 	l.total = task.GetSizeBytes()
 	l.choice = nil
 	l.serving = false
+	// A raced candidate's stats start once it wins.
+	l.live = len(task.GetRace()) == 0
+	l.meter = meter{}
+	l.swarm = nil
+}
+
+// startLive starts stats for a race winner, which fetched before the lease saw it.
+func (l *lease) startLive(firstByte time.Time, swarm func() *cinemav1.TorrentSwarm) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.live = true
+	l.meter.firstByte = firstByte
+	l.swarm = swarm
+}
+
+// fetchEnded stops stats once the candidate's fetch returns.
+func (l *lease) fetchEnded() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.live = false
+	l.swarm = nil
+}
+
+// Swarm keeps the torrent's swarm reader for the stats.
+func (l *lease) Swarm(read func() *cinemav1.TorrentSwarm) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.swarm = read
+}
+
+// waitingForDisk shows a job that has not reached its source yet as waiting for disk while
+// its fetch waits for scratch space, and as connecting again once it has the space.
+func (l *lease) waitingForDisk(on bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case on && l.step == cinemav1.DownloadStep_DOWNLOAD_STEP_CONNECTING:
+		l.step = cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_DISK
+	case !on && l.step == cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_DISK:
+		l.step = cinemav1.DownloadStep_DOWNLOAD_STEP_CONNECTING
+	}
 }
 
 func (l *lease) token() string {
@@ -71,6 +117,9 @@ func (l *lease) Progress(downloaded, total uint64) {
 	l.downloaded = downloaded
 	if total > 0 {
 		l.total = total
+	}
+	if downloaded > 0 && l.meter.firstByte.IsZero() {
+		l.meter.firstByte = time.Now()
 	}
 	if downloaded > 0 && l.step == cinemav1.DownloadStep_DOWNLOAD_STEP_CONNECTING {
 		l.step = cinemav1.DownloadStep_DOWNLOAD_STEP_DOWNLOADING
@@ -133,12 +182,28 @@ type leaseState struct {
 	downloaded uint64
 	total      uint64
 	choice     *cinemav1.TorrentFileChoice
+	// stats is nil while the candidate's fetch is not live.
+	stats *cinemav1.DownloadJobStats
 }
 
-func (l *lease) state() leaseState {
+// state reads the lease at a moment and, while the fetch is live, samples its speed then. Call
+// it once per check, since each call adds a sample.
+func (l *lease) state(at time.Time) leaseState {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	return leaseState{token: l.tok, step: l.step, downloaded: l.downloaded, total: l.total, choice: l.choice}
+	s := leaseState{token: l.tok, step: l.step, downloaded: l.downloaded, total: l.total, choice: l.choice}
+	if !l.live {
+		l.mu.Unlock()
+		return s
+	}
+	l.meter.add(at, l.downloaded)
+	s.stats = jobStats(&l.meter, at, s.downloaded, s.total)
+	read := l.swarm
+	l.mu.Unlock()
+	// The swarm reader takes the torrent client's locks, so it runs outside the lease's.
+	if read != nil {
+		s.stats.Swarm = read()
+	}
+	return s
 }
 
 // choiceSent drops the queued file choice once a report carried it, unless a newer one

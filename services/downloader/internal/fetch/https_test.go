@@ -46,13 +46,15 @@ type progressFunc func(downloaded, total uint64)
 
 func (f progressFunc) Progress(downloaded, total uint64)    { f(downloaded, total) }
 func (progressFunc) FileChosen(*cinemav1.TorrentFileChoice) {}
+func (progressFunc) Swarm(func() *cinemav1.TorrentSwarm)    {}
 
 var noProgress = progressFunc(func(uint64, uint64) {})
 
 // choiceRecorder is a Reporter that keeps every file choice.
 type choiceRecorder struct{ choices []*cinemav1.TorrentFileChoice }
 
-func (*choiceRecorder) Progress(uint64, uint64) {}
+func (*choiceRecorder) Progress(uint64, uint64)             {}
+func (*choiceRecorder) Swarm(func() *cinemav1.TorrentSwarm) {}
 func (c *choiceRecorder) FileChosen(choice *cinemav1.TorrentFileChoice) {
 	c.choices = append(c.choices, choice)
 }
