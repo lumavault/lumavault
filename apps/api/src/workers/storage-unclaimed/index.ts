@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 import { UNCLAIMED_SWEEP_INTERVAL_MS } from './constants.js'
@@ -9,7 +10,7 @@ export { deleteUnclaimedObjects, type UnclaimedSweepSummary } from './sweep.js'
 export const STORAGE_UNCLAIMED_WORKER_ID = 'storage-unclaimed'
 
 const logError = (err: unknown) =>
-  console.error('unclaimed object sweep failed', err)
+  log().error({ err }, 'unclaimed object sweep failed')
 
 export interface UnclaimedSweeper {
   start(): void

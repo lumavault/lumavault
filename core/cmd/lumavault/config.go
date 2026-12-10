@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"time"
@@ -27,6 +28,7 @@ type config struct {
 	ticketSecret   string
 	serviceKey     string
 	insecureNoAuth bool
+	logLevel       slog.Level
 }
 
 func parseConfig(args []string) (config, error) {
@@ -72,6 +74,12 @@ func parseConfig(args []string) (config, error) {
 	}
 	if fs.NArg() > 0 {
 		return cfg, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+
+	if v := os.Getenv(envLogLevel); v != "" {
+		if err := cfg.logLevel.UnmarshalText([]byte(v)); err != nil {
+			return cfg, fmt.Errorf("%s: %w", envLogLevel, err)
+		}
 	}
 
 	cfg.ticketSecret = os.Getenv(envTicketSecret)

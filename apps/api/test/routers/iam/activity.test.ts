@@ -28,6 +28,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -121,12 +122,12 @@ beforeAll(async () => {
     updateMask: { paths: ['member_limit'] },
   })
 
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const logs = captureLogs()
   try {
     await registry.runScheduled(ctx, 'tidy')
     await registry.runScheduled(ctx, 'nightly')
   } finally {
-    errors.mockRestore()
+    logs.restore()
   }
 })
 

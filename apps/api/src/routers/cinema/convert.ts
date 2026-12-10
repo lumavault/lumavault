@@ -64,6 +64,7 @@ import type {
 } from '#/data/cinema/watch-progress/types.js'
 import type { PageCursor } from '#/data/sql.js'
 import { requireApp } from '#/guards.js'
+import { log } from '#/lib/logger.js'
 import {
   TmdbError,
   type TmdbErrorReason,
@@ -759,16 +760,23 @@ export function catalogErrorFromTmdb(err: TmdbError): ConnectError {
   ])
 }
 
-/** Releases every object ID in order without letting one Gateway error leak the rest. */
+/**
+ * Releases every object ID in order without letting one Gateway error leak the rest. A failure
+ * is logged with logFields, such as the media file, plus the request's user and household.
+ */
 export async function releaseObjectsBestEffort(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
   objectIds: readonly string[],
+  logFields: Record<string, unknown> = {},
 ): Promise<void> {
   for (const objectId of objectIds) {
     try {
       await releaseObject(ctx, objectId)
     } catch (err) {
-      console.error(`failed to release cinema object ${objectId}`, err)
+      log().error(
+        { ...logFields, err, object_id: objectId },
+        'failed to release cinema object',
+      )
     }
   }
 }

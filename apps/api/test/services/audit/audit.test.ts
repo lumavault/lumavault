@@ -14,6 +14,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 let database: TestDatabase
@@ -67,7 +68,7 @@ describe('recordAudit', () => {
 
 describe('recordAuditAfter', () => {
   it('logs a failed write instead of throwing', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     const broken = {
       insert: () => {
         throw new Error('db down')
@@ -76,7 +77,7 @@ describe('recordAuditAfter', () => {
     await expect(
       recordAuditAfter(broken, SYSTEM_ACTOR, { action: 'auth.sign_in' }),
     ).resolves.toBeUndefined()
-    expect(error).toHaveBeenCalledOnce()
-    error.mockRestore()
+    expect(logs.lines('error')).toHaveLength(1)
+    logs.restore()
   })
 })

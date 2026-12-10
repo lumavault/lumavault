@@ -50,6 +50,7 @@ import {
   startTestGateway,
   type TestGateway,
 } from '#test/support/gateway.js'
+import { captureLogs } from '#test/support/logs.js'
 import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -663,7 +664,7 @@ describe('cleanup on media file delete and replacement', () => {
       }
       return origDelete(id)
     })
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     try {
       const replaced = await admin.matchMediaFile({
         mediaFileId: second.file.id,
@@ -672,7 +673,7 @@ describe('cleanup on media file delete and replacement', () => {
       expect(replaced.replacedExisting).toBe(true)
     } finally {
       spy.mockRestore()
-      errorSpy.mockRestore()
+      logs.restore()
     }
 
     expect(gateway.objects.has(first.objectId)).toBe(false)

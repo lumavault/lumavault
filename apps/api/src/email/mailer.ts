@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import nodemailer from 'nodemailer'
 
 import { SMTP_TIMEOUT_MS } from './constants.js'
@@ -26,14 +27,14 @@ export interface MailerOptions {
 }
 
 export function createMailer(options: MailerOptions): Mailer {
-  const log = options.log ?? ((line) => console.info(line))
+  const logLine = options.log ?? ((line) => log().info(line))
   if (!options.smtpUrl) {
     if (!options.development) {
       throw new Error('SMTP_URL is required outside development')
     }
     return {
       async send(email) {
-        log(`email to ${email.to}: ${email.subject}\n  link: ${email.link}`)
+        logLine(`email to ${email.to}: ${email.subject}\n  link: ${email.link}`)
       },
       async close() {},
     }
@@ -58,7 +59,7 @@ export function createMailer(options: MailerOptions): Mailer {
       } catch (err) {
         // The code alone, since SMTP error messages can quote the recipient.
         const code = (err as { code?: unknown }).code
-        log(
+        logLine(
           `email send failed: ${typeof code === 'string' ? code : 'unknown error'}`,
         )
         throw err

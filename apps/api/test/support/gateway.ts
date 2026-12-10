@@ -32,6 +32,8 @@ export function createRoomyDiskGateway(): StorageGateway {
 
 export interface TestGateway {
   baseUrl: string
+  /** Every line the Gateway has written to stdout so far. */
+  logLines(): string[]
   stop(): void
 }
 
@@ -65,15 +67,18 @@ export async function startTestGateway(
     proc.kill()
     rmSync(dir, { recursive: true, force: true })
   }
+  const lines: string[] = []
   try {
-    return { baseUrl: `http://${await listeningAddr(proc)}`, stop }
+    const addr = await listeningAddr(proc, lines)
+    return { baseUrl: `http://${addr}`, logLines: () => [...lines], stop }
   } catch (err) {
     stop()
     throw err
   }
 }
 
-function listeningAddr(proc: ChildProcess): Promise<string> {
+// Resolves with the listen address, and keeps appending every stdout line to lines.
+function listeningAddr(proc: ChildProcess, lines: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error('gateway did not log its address')),
@@ -83,7 +88,8 @@ function listeningAddr(proc: ChildProcess): Promise<string> {
       reject(new Error(`gateway exited early with code ${code}`)),
     )
     createInterface({ input: proc.stdout! }).on('line', (line) => {
-      const match = /msg=listening addr=(\S+)/.exec(line)
+      lines.push(line)
+      const match = /"msg":"listening","addr":"([^"]+)"/.exec(line)
       if (match) {
         clearTimeout(timer)
         resolve(match[1]!)

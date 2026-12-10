@@ -6,6 +6,7 @@ import {
 } from '@connectrpc/connect'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { hideUnexpectedErrors } from '#/server/rpc-errors.js'
+import { captureLogs } from '#test/support/logs.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // A client whose GetViewer call runs handler on a server that uses the interceptor.
@@ -34,7 +35,7 @@ describe('hideUnexpectedErrors', () => {
   })
 
   it('logs a plain Error and sends the client a generic internal error', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     const cause = new Error('insert into "iam"."users" failed, params: secret')
 
     const err = await rpcError(() => {
@@ -43,14 +44,17 @@ describe('hideUnexpectedErrors', () => {
 
     expect(err.code).toBe(Code.Internal)
     expect(err.rawMessage).toBe('internal error')
-    expect(log).toHaveBeenCalledWith(
-      'rpc /lumavault.iam.v1.IamService/GetViewer failed',
-      cause,
-    )
+    expect(logs.lines('error')).toEqual([
+      expect.objectContaining({
+        msg: 'rpc failed',
+        rpc: '/lumavault.iam.v1.IamService/GetViewer',
+        err: expect.objectContaining({ message: cause.message }),
+      }),
+    ])
   })
 
   it('passes a deliberate Connect error through unchanged without logging', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
 
     const err = await rpcError(() => {
       throw new ConnectError('household not found', Code.NotFound)
@@ -58,11 +62,11 @@ describe('hideUnexpectedErrors', () => {
 
     expect(err.code).toBe(Code.NotFound)
     expect(err.rawMessage).toBe('household not found')
-    expect(log).not.toHaveBeenCalled()
+    expect(logs.lines()).toEqual([])
   })
 
   it('hides the text of a Connect error coded internal', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
 
     const err = await rpcError(() => {
       throw new ConnectError('relation "x" does not exist', Code.Internal)
@@ -70,11 +74,11 @@ describe('hideUnexpectedErrors', () => {
 
     expect(err.code).toBe(Code.Internal)
     expect(err.rawMessage).toBe('internal error')
-    expect(log).toHaveBeenCalledOnce()
+    expect(logs.lines('error')).toHaveLength(1)
   })
 
   it('reports a Postgres statement timeout as deadline exceeded', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     // Drizzle wraps the node-postgres error, which carries the SQLSTATE code.
     const pgErr = Object.assign(
       new Error('canceling statement due to statement timeout'),
@@ -87,6 +91,6 @@ describe('hideUnexpectedErrors', () => {
 
     expect(err.code).toBe(Code.DeadlineExceeded)
     expect(err.rawMessage).toBe('request timed out')
-    expect(log).toHaveBeenCalledOnce()
+    expect(logs.lines('error')).toHaveLength(1)
   })
 })

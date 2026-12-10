@@ -76,6 +76,7 @@ const (
 	headerCORSAllowMethods   = "Access-Control-Allow-Methods"
 	headerCORSAllowHeaders   = "Access-Control-Allow-Headers"
 	headerCORSExposeHeaders  = "Access-Control-Expose-Headers"
+	headerRequestID          = "X-Request-Id"
 )
 
 // Byte-range tokens from RFC 9110.
@@ -98,4 +99,10 @@ const (
 
 	// queryToken carries a ticket on GET URLs for video and image elements that cannot set headers.
 	queryToken = "token"
+)
+
+// Request ids in logs. An incoming id longer than the cap, or with other characters, is replaced.
+const (
+	logKeyRequestID = "request_id"
+	requestIDMaxLen = 64
 )

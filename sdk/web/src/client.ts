@@ -49,11 +49,13 @@ const UPDATE_MASK_PATHS: Record<keyof UpdateFields, string> = {
 export class LumaVaultClient {
   readonly #baseUrl: string
   readonly #serviceKey: string | undefined
+  readonly #requestHeaders: (() => Record<string, string>) | undefined
   readonly #rpc: Client<typeof StorageService>
 
   constructor(options: LumaVaultClientOptions) {
     this.#baseUrl = options.baseUrl
     this.#serviceKey = options.serviceKey
+    this.#requestHeaders = options.requestHeaders
     this.#rpc = createClient(
       StorageService,
       createConnectTransport({
@@ -276,7 +278,10 @@ export class LumaVaultClient {
   }
 
   #headers(ticket?: string): Record<string, string> {
-    return authHeaders({ ticket, serviceKey: this.#serviceKey })
+    return {
+      ...this.#requestHeaders?.(),
+      ...authHeaders({ ticket, serviceKey: this.#serviceKey }),
+    }
   }
 
   /** Every object in a namespace, fetching pages as the loop asks for them. */

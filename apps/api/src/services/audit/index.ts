@@ -3,6 +3,7 @@ import { UNKNOWN_CLIENT_IP } from '#/constants.js'
 import { createAuditEvent } from '#/data/iam/audit-event/create-audit-event.js'
 import type { AuditAction } from '#/data/iam/audit-event/types.js'
 import type { DbOrTx } from '#/db/index.js'
+import { log } from '#/lib/logger.js'
 import type { Viewer } from '#/server/context.js'
 import { clientIpKey, requestKey } from '#/server/request.js'
 
@@ -76,7 +77,7 @@ export async function recordAuditAfter(
   try {
     await recordAudit(db, actor, entry)
   } catch (err) {
-    console.error(`audit row for ${entry.action} failed to write`, err)
+    log().error({ err, action: entry.action }, 'audit row failed to write')
   }
 }
 

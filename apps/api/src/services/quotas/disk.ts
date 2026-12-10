@@ -1,10 +1,20 @@
 import { Code, ConnectError } from '@connectrpc/connect'
+import { createLogThrottle, log } from '#/lib/logger.js'
 import type { DiskUsage, StorageGateway } from '#/lib/storage-gateway.js'
 import type { ModuleContext } from '#/server/modules.js'
 
-import { DISK_REPORT_CACHE_MS } from './constants.js'
+import { DISK_REPORT_CACHE_MS, DISK_WARNING_INTERVAL_MS } from './constants.js'
 
 const cached = new WeakMap<StorageGateway, { disk: DiskUsage; at: number }>()
+const diskWarnings = createLogThrottle(DISK_WARNING_INTERVAL_MS)
+
+/** Logs that the Gateway's disk report could not be read, at most once per interval per message. */
+export function warnDiskUnavailable(message: string, err: unknown): void {
+  const held = diskWarnings(message)
+  if (held !== null) {
+    log().warn({ err, held_back: held }, message)
+  }
+}
 
 /**
  * The Gateway's disk report, read fresh. Fails with Unavailable when the Gateway cannot be
@@ -16,7 +26,7 @@ export async function readDiskOrRefuse(
   try {
     return await ctx.gateway.getDiskUsage()
   } catch (err) {
-    console.warn('quotas: Gateway disk usage unavailable', err)
+    warnDiskUnavailable('quotas: Gateway disk usage unavailable', err)
     throw new ConnectError(
       'the Gateway cannot be reached to check free disk space',
       Code.Unavailable,

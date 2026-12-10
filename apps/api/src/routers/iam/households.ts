@@ -28,6 +28,7 @@ import {
   requireHouseholdOwner,
 } from '#/guards.js'
 import { MEMBER_INVITE_TTL_MS } from '#/iam/constants.js'
+import { log } from '#/lib/logger.js'
 import { emailSchema } from '#/lib/validation.js'
 import { MEMBER_INVITE_PATH } from '#/routes.js'
 import type { ApiModule } from '#/server/modules.js'
@@ -165,7 +166,10 @@ export const module: ApiModule = {
           inviterName: viewer.name,
         })
       } catch (err) {
-        console.error('member invite created but its email failed to send', err)
+        log().error(
+          { err },
+          'member invite created but its email failed to send',
+        )
       }
       return { invite: memberInviteToWire(invite), inviteUrl }
     })

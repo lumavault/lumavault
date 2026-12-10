@@ -17,6 +17,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs, type LogCapture } from '#test/support/logs.js'
 import { eq } from 'drizzle-orm'
 import {
   afterAll,
@@ -35,7 +36,7 @@ const EXPIRES_AT = new Date('2030-01-01T00:00:00Z')
 let database: TestDatabase
 let ctx: ReturnType<typeof createTestContext>
 let userId: string
-let warn: MockInstance<typeof console.warn>
+let logs: LogCapture
 
 beforeAll(async () => {
   database = await createTestDatabase()
@@ -52,13 +53,13 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  logs = captureLogs()
   await database.db.delete(organization)
   await database.db.delete(iamObjectClaims)
 })
 
 afterEach(() => {
-  warn.mockRestore()
+  logs.restore()
 })
 
 async function createHousehold(usage: {
@@ -133,7 +134,7 @@ describe('reportUsageDrift', () => {
     await createHousehold({ usedBytes: 0n, reservedBytes: 0n })
 
     expect(await reportUsageDrift(ctx)).toEqual({ households: 0, counters: 0 })
-    expect(warn).not.toHaveBeenCalled()
+    expect(logs.lines('warn')).toEqual([])
   })
 
   it('logs and counts skewed counters and leaves them unchanged', async () => {
@@ -152,25 +153,34 @@ describe('reportUsageDrift', () => {
 
     expect(await reportUsageDrift(ctx)).toEqual({ households: 2, counters: 3 })
 
-    expect(warn).toHaveBeenCalledWith('household usage drift', {
-      householdId: skewed,
-      counter: 'used',
-      counterBytes: 500n,
-      expectedBytes: 300n,
-    })
-    expect(warn).toHaveBeenCalledWith('household usage drift', {
-      householdId: skewed,
-      counter: 'reserved',
-      counterBytes: 0n,
-      expectedBytes: 100n,
-    })
-    expect(warn).toHaveBeenCalledWith('household usage drift', {
-      householdId: usedOnly,
-      counter: 'used',
-      counterBytes: 10n,
-      expectedBytes: 0n,
-    })
-    expect(warn).toHaveBeenCalledTimes(3)
+    expect(logs.lines('warn')).toContainEqual(
+      expect.objectContaining({
+        msg: 'household usage drift',
+        household_id: skewed,
+        counter: 'used',
+        counter_bytes: 500,
+        expected_bytes: 300,
+      }),
+    )
+    expect(logs.lines('warn')).toContainEqual(
+      expect.objectContaining({
+        msg: 'household usage drift',
+        household_id: skewed,
+        counter: 'reserved',
+        counter_bytes: 0,
+        expected_bytes: 100,
+      }),
+    )
+    expect(logs.lines('warn')).toContainEqual(
+      expect.objectContaining({
+        msg: 'household usage drift',
+        household_id: usedOnly,
+        counter: 'used',
+        counter_bytes: 10,
+        expected_bytes: 0,
+      }),
+    )
+    expect(logs.lines('warn')).toHaveLength(3)
     expect(await usageOf(skewed)).toEqual({
       usedBytes: 500n,
       reservedBytes: 0n,

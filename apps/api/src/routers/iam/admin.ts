@@ -24,6 +24,7 @@ import {
   MAX_MEMBER_LIMIT,
   MAX_STORAGE_CAP_BYTES,
 } from '#/iam/constants.js'
+import { log } from '#/lib/logger.js'
 import { paged } from '#/lib/paging.js'
 import { hashSecret, newSecret } from '#/lib/secrets.js'
 import { emailSchema, uuidSchema } from '#/lib/validation.js'
@@ -196,9 +197,9 @@ export const module: ApiModule = {
           inviterName: viewer.name,
         })
       } catch (err) {
-        console.error(
+        log().error(
+          { err },
           'household invite created but its email failed to send',
-          err,
         )
       }
       return { invite: householdInviteToWire(invite), inviteUrl }

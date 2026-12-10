@@ -41,6 +41,7 @@ import {
   type TestDatabase,
 } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
+import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -779,7 +780,7 @@ describe('resume position and duration', () => {
     const lookup = vi
       .spyOn(ctx.tmdb!, 'getMovieOriginalLanguage')
       .mockRejectedValue(new Error('down'))
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
 
     const playback = await cinemaClient(alice.headers).getPlayback({
       target: movieRef(movie.id),
@@ -787,7 +788,7 @@ describe('resume position and duration', () => {
     expect(playback.originalLanguage).toBe('')
     expect(playback.sources).toHaveLength(1)
     lookup.mockRestore()
-    errorSpy.mockRestore()
+    logs.restore()
   })
 
   it('describes the episode, its series, and the next playable episode', async () => {
@@ -1131,16 +1132,16 @@ describe('playback events', () => {
     await database.db.execute(
       sql`alter table cinema.playback_events add constraint reject_all check (false) not valid`,
     )
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     try {
       const client = cinemaClient(alice.headers)
       const playback = await client.getPlayback({ target: movieRef(movie.id) })
       expect(playback.sources).toHaveLength(1)
       const download = await client.getDownload({ target: movieRef(movie.id) })
       expect(download.url).not.toBe('')
-      expect(errorSpy).toHaveBeenCalledTimes(2)
+      expect(logs.lines('error')).toHaveLength(2)
     } finally {
-      errorSpy.mockRestore()
+      logs.restore()
       await database.db.execute(
         sql`alter table cinema.playback_events drop constraint reject_all`,
       )

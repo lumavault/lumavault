@@ -17,6 +17,7 @@ import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/ge
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
+import { log } from '#/lib/logger.js'
 import { queueNextEpisode } from '#/routers/cinema-sources/auto-queue.js'
 import type { ApiModule } from '#/server/modules.js'
 import { getOriginalLanguage } from '#/services/cinema-library/index.js'
@@ -87,9 +88,9 @@ async function logPlaybackEvent(
   try {
     await createPlaybackEvent(db, input)
   } catch (err) {
-    console.error(
-      `failed to log cinema ${input.kind} event for media file ${input.mediaFileId}`,
-      err,
+    log().error(
+      { err, kind: input.kind, media_file_id: input.mediaFileId },
+      'failed to log cinema playback event',
     )
   }
 }
@@ -138,9 +139,9 @@ export const module: ApiModule = {
       if (target.kind === 'episode') {
         void queueNextEpisode(ctx, viewer.userId, target.id).catch(
           (err: unknown) =>
-            console.error(
-              `failed to queue the episode after ${target.id}`,
-              err,
+            log().error(
+              { err, episode_id: target.id },
+              'failed to queue the next episode',
             ),
         )
       }

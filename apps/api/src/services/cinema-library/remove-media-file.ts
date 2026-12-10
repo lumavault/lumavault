@@ -86,7 +86,9 @@ export async function removeMediaFile(
   })
 
   if (deleted && deleted.length > 0) {
-    await releaseObjectsBestEffort(ctx, deleted)
+    await releaseObjectsBestEffort(ctx, deleted, {
+      media_file_id: mediaFileId,
+    })
   }
   return deleted !== null
 }

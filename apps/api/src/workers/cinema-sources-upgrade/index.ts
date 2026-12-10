@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 import { UPGRADE_INTERVAL_MS } from './constants.js'
@@ -46,7 +47,7 @@ export function createUpgradeWorker(
   const intervalMs = options.intervalMs ?? UPGRADE_INTERVAL_MS
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema upgrade sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema upgrade sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false
