@@ -91,8 +91,8 @@ describe('failDownloadAttempt on a race with no winner', () => {
     expect(await database.db.select().from(cinemaReleaseHistory)).toEqual([])
     const events = await getDownloadJobEvents(database.db, job.id)
     expect(events.map((e) => e.event)).toMatchObject([
-      { kind: 'attempt_failed', details: { candidateIndex: 0 } },
-      { kind: 'attempt_started', details: { candidateIndex: 0 } },
+      { kind: 'attempt_failed', details: { error: LEASE_EXPIRED_ERROR } },
+      { kind: 'attempt_started' },
     ])
   })
 

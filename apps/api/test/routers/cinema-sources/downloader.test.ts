@@ -1293,8 +1293,9 @@ describe('Play now races', () => {
       leaseToken: task.leaseToken,
       error: 'no candidate moved any bytes',
     })
-    expect(res.next).toBeUndefined()
-    expect((await jobRow(qualityId)).status).toBe('unavailable')
+    expect(res.next?.race).toEqual([])
+    expect(res.next?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
+    expect((await jobRow(qualityId)).status).toBe('downloading')
   })
 
   it('records the winner first, then moves on to the others in rank order', async () => {
