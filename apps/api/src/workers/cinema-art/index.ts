@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 import { ART_SYNC_BATCH_SIZE, ART_SYNC_INTERVAL_MS } from './constants.js'
@@ -67,7 +68,7 @@ export function createCinemaArtWorker(
   const batchSize = options.batchSize ?? ART_SYNC_BATCH_SIZE
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema art sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema art sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false

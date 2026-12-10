@@ -4,6 +4,7 @@ import { updateMovieOriginalLanguage } from '#/data/cinema/movie/update-movie.js
 import { getSeriesLanguageById } from '#/data/cinema/series/get-series.js'
 import { updateSeriesOriginalLanguage } from '#/data/cinema/series/update-series.js'
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
+import { log } from '#/lib/logger.js'
 import { TmdbError } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
 
@@ -62,7 +63,7 @@ async function lookUp(
     if (err instanceof TmdbError && err.reason === 'not_configured') {
       return null
     }
-    console.error('failed to look up original language on TMDB', err)
+    log().error({ err }, 'failed to look up original language on TMDB')
     return null
   }
 }

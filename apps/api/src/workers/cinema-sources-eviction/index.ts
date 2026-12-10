@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import type { AuditActor } from '#/services/audit/index.js'
 
@@ -57,7 +58,7 @@ export function createEvictionWorker(
   const intervalMs = options.intervalMs ?? EVICTION_INTERVAL_MS
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema eviction sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema eviction sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false

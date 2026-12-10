@@ -2,6 +2,7 @@ import { isPostgresNotReady } from '#/db/errors.js'
 import { createDatabase, pingDatabase, waitForDatabase } from '#/db/index.js'
 import { withMigrationLock } from '#/db/migrate.js'
 import { createTestDatabase } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -47,7 +48,7 @@ describe('waitForDatabase', () => {
   })
 
   it('retries while Postgres is starting, then resolves', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    captureLogs()
     const query = vi
       .fn()
       .mockRejectedValueOnce(codeError('ECONNREFUSED'))
@@ -58,7 +59,7 @@ describe('waitForDatabase', () => {
   })
 
   it('throws the last error once the wait runs out', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    captureLogs()
     const database = createDatabase(UNREACHABLE_URL)
     try {
       await expect(
@@ -162,19 +163,22 @@ describe('createDatabase', () => {
   })
 
   it('logs a dropped idle connection instead of crashing', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     const database = createDatabase(UNREACHABLE_URL)
     try {
       database.pool.emit('error', codeError('57P01'))
-      expect(error).toHaveBeenCalledWith(
-        'postgres idle connection lost: failed with 57P01 (57P01)',
-      )
+      expect(logs.lines('error')).toEqual([
+        expect.objectContaining({
+          msg: 'postgres idle connection lost',
+          code: '57P01',
+        }),
+      ])
     } finally {
       await database.close()
     }
   })
   it('keeps serving after Postgres drops its idle connections', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     const db = await createTestDatabase()
     try {
       await db.db.execute(sql`select 1`)
@@ -187,8 +191,8 @@ describe('createDatabase', () => {
         await killer.close()
       }
       await vi.waitFor(() =>
-        expect(error).toHaveBeenCalledWith(
-          expect.stringContaining('postgres idle connection lost'),
+        expect(logs.lines('error')).toContainEqual(
+          expect.objectContaining({ msg: 'postgres idle connection lost' }),
         ),
       )
       const res = await db.db.execute<{ ok: number }>(sql`select 1 as ok`)

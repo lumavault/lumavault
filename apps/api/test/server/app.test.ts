@@ -23,6 +23,7 @@ import {
 import { requestKey } from '#/server/request.js'
 import { createWorkerRegistry } from '#/services/workers/index.js'
 import { createTestDatabase } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const ALLOWED = 'http://localhost:3000'
@@ -87,6 +88,11 @@ const setupModule: ApiModule = {
       throw new Error('select * from secrets')
     })
   },
+  http(app) {
+    app.get('/test/boom', () => {
+      throw new Error('gateway down')
+    })
+  },
 }
 
 describe('createApp', () => {
@@ -114,12 +120,14 @@ describe('createApp', () => {
   })
 
   it('reports not ready while Postgres is unreachable', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const logs = captureLogs()
     const res = await app.request('/readyz')
     expect(res.status).toBe(503)
     expect(await res.json()).toEqual({ status: 'unavailable' })
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('not ready'))
-    warn.mockRestore()
+    expect(logs.lines('warn')).toContainEqual(
+      expect.objectContaining({ msg: 'not ready' }),
+    )
+    logs.restore()
   })
 
   it('reports ready when Postgres answers', async () => {
@@ -161,7 +169,7 @@ describe('createApp', () => {
   })
 
   it('hides an unexpected error from the client and logs it', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     const err = ConnectError.from(
       await client(false)
         .setPassword({})
@@ -169,8 +177,24 @@ describe('createApp', () => {
     )
     expect(err.code).toBe(Code.Internal)
     expect(err.rawMessage).toBe('internal error')
-    expect(log).toHaveBeenCalledOnce()
-    log.mockRestore()
+    expect(logs.lines('error')).toHaveLength(1)
+    logs.restore()
+  })
+
+  it('logs an error from a plain route as JSON with the request id', async () => {
+    const logs = captureLogs()
+    const res = await app.request('/test/boom')
+    expect(res.status).toBe(500)
+    expect(await res.text()).not.toContain('gateway down')
+    expect(logs.lines('error')).toEqual([
+      expect.objectContaining({
+        msg: 'request failed',
+        path: '/test/boom',
+        request_id: res.headers.get('X-Request-Id'),
+        err: expect.objectContaining({ message: 'gateway down' }),
+      }),
+    ])
+    logs.restore()
   })
 
   it('rejects messages over 1 MiB', async () => {

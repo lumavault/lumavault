@@ -16,6 +16,7 @@ import {
   RPC_READ_MAX_BYTES,
 } from '#/constants.js'
 import { pingDatabase } from '#/db/index.js'
+import { log } from '#/lib/logger.js'
 import {
   AUTH_BASE_PATH,
   HEALTH_PATH,
@@ -24,9 +25,11 @@ import {
 } from '#/routes.js'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { HTTPException } from 'hono/http-exception'
 
 import { limitApiKeys } from './context.js'
 import type { ApiModule, ModuleContext } from './modules.js'
+import { requestLog } from './request-log.js'
 import { clientIp, clientIpKey, requestKey } from './request.js'
 import { hideUnexpectedErrors } from './rpc-errors.js'
 
@@ -34,6 +37,21 @@ import { hideUnexpectedErrors } from './rpc-errors.js'
 export function createApp(ctx: ModuleContext, modules: ApiModule[]): Hono {
   const allowed = new Set(ctx.config.webOrigins)
   const app = new Hono()
+
+  // First, so every later line, refusals included, carries the request id.
+  app.use('*', requestLog(ctx.config.trustProxy))
+  // Hono's default handler prints errors from plain routes with console.error, outside the JSON
+  // log. This runs inside the request scope, so the line carries the request id.
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) {
+      return err.getResponse()
+    }
+    log().error(
+      { err, method: c.req.method, path: c.req.path },
+      'request failed',
+    )
+    return c.text('Internal Server Error', 500)
+  })
 
   // Browsers always send Origin on cross-site requests. Refusing unlisted ones stops other
   // sites from using a visitor's cookies, even on GET calls that skip CORS preflight.
@@ -62,7 +80,7 @@ export function createApp(ctx: ModuleContext, modules: ApiModule[]): Hono {
     try {
       await pingDatabase(ctx.db, READY_DB_TIMEOUT_MS)
     } catch (err) {
-      console.warn(`not ready: ${(err as Error).message}`)
+      log().warn({ err }, 'not ready')
       return c.json({ status: 'unavailable' }, 503)
     }
     return c.json({ status: 'ok' })

@@ -32,7 +32,14 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	level, err := logLevelFromEnv()
+	if err != nil {
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("invalid config", "err", err)
+		os.Exit(2)
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	// Packages that log through the default logger write the same JSON lines.
+	slog.SetDefault(log)
 	cfg, err := parseConfig(os.Args[1:])
 	if err != nil {
 		log.Error("invalid config", "err", err)
@@ -106,8 +113,9 @@ func main() {
 		Torrent: fetch.Torrent{Client: torrents, Relay: player},
 	}
 
-	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own.
-	httpClient := &http.Client{}
+	// No client timeout: chunk uploads of large files can take minutes. RPCs set their own. This
+	// client reaches only the API and Gateway, so the request id never goes to outside hosts.
+	httpClient := &http.Client{Transport: requestIDTransport{base: http.DefaultTransport, log: log}}
 	storage := lumavaultv1connect.NewStorageServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.gatewayURL)))
 	uploader := upload.New(storage, httpClient, cfg.gatewayURL)
 	w := worker.New(

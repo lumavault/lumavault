@@ -1,3 +1,4 @@
+import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 import { CANDIDATE_INTERVAL_MS } from './constants.js'
@@ -54,7 +55,7 @@ export function createCandidateWorker(
   const intervalMs = options.intervalMs ?? CANDIDATE_INTERVAL_MS
   const onError =
     options.onError ??
-    ((err: unknown) => console.error('cinema candidate sweep failed', err))
+    ((err: unknown) => log().error({ err }, 'cinema candidate sweep failed'))
 
   let timer: NodeJS.Timeout | undefined
   let started = false

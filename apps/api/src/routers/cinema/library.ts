@@ -31,6 +31,7 @@ import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-r
 import { isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
+import { log } from '#/lib/logger.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import { paged } from '#/lib/paging.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
@@ -643,9 +644,9 @@ export const module: ApiModule = {
           )
         } catch (err) {
           // The pairing error below is what the caller needs; the claim failure only goes to the log.
-          console.error(
+          log().error(
+            { err, media_file_id: mediaFileId },
             'claiming uploads failed while rejecting a mismatched media file audio update',
-            err,
           )
         }
         if (releasable.size > 0) {

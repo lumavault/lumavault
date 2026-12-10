@@ -18,6 +18,7 @@ import {
 import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { generateApiKey } from '#/auth/api-keys.js'
 import { API_KEY_HEADER, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { REQUEST_ID_HEADER } from '#/constants.js'
 import { createApiKey } from '#/data/iam/api-key/create-api-key.js'
 import { user } from '#/db/schemas/auth.js'
 import { cinemaMediaFiles, cinemaSubtitleTracks } from '#/db/schemas/cinema.js'
@@ -42,7 +43,7 @@ import {
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const MOVIE_TMDB_ID = 603
 const SAMPLE_VTT = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.500\nHello, world.\n'
@@ -85,7 +86,7 @@ function mp4Bytes(): Uint8Array {
 beforeAll(async () => {
   ;[database, gw] = await Promise.all([
     createTestDatabase(),
-    startTestGateway(),
+    startTestGateway({ LUMAVAULT_LOG_LEVEL: 'debug' }),
   ])
   await pushAllSchemas(database)
   const tmdb = {
@@ -138,6 +139,41 @@ afterAll(async () => {
 })
 
 describe('a downloader signed in with a Downloader key', () => {
+  it('keeps its own request id through the API and onto the Gateway', async () => {
+    const iam = client(IamService, downloaderKey)
+    // Upload checks reuse a recent disk report, so move the clock past it to reach the Gateway.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 60_000)
+    let echoed: string | null = null
+    try {
+      const reserved = await iam.prepareUpload(
+        {
+          app: App.CINEMA,
+          sizeBytes: 10n,
+          sharedLibrary: true,
+          manifestHash: 'a'.repeat(64),
+        },
+        {
+          headers: { [REQUEST_ID_HEADER]: 'downloader-req-1' },
+          onHeader: (h) => {
+            echoed = h.get(REQUEST_ID_HEADER)
+          },
+        },
+      )
+      await iam.cancelUpload({ reservationId: reserved.reservationId })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(echoed).toBe('downloader-req-1')
+    await vi.waitFor(() =>
+      expect(
+        gw
+          .logLines()
+          .some((l) => l.includes('"request_id":"downloader-req-1"')),
+      ).toBe(true),
+    )
+  })
+
   it('claims, stores, finishes a movie, and attaches a subtitle track', async () => {
     const sources = client(CinemaSourcesService, downloaderKey)
     const iam = client(IamService, downloaderKey)

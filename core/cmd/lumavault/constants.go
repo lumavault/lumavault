@@ -18,6 +18,8 @@ const (
 	envFreeSpaceReserve  = "LUMAVAULT_FREE_SPACE_RESERVE"
 	flagFreeSpaceReserve = "free-space-reserve"
 	envDiskUsageInterval = "LUMAVAULT_DISK_USAGE_INTERVAL"
+	// One of debug, info, warn, or error. Unset means info.
+	envLogLevel = "LUMAVAULT_LOG_LEVEL"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
 	envTicketSecret = "LUMAVAULT_TICKET_SECRET"
 	envServiceKey   = "LUMAVAULT_SERVICE_KEY"

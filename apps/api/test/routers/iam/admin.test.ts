@@ -43,6 +43,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -550,12 +551,12 @@ describe('workers', () => {
       },
     ])
     const failCtx = createTestContext(database, { email, workers: registry })
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
     try {
       await registry.runScheduled(failCtx, 'nightly')
       await registry.runScheduled(failCtx, 'nightly')
     } finally {
-      errors.mockRestore()
+      logs.restore()
     }
 
     const admin = iamClient(

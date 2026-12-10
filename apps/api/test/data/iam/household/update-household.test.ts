@@ -12,6 +12,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { captureLogs, type LogCapture } from '#test/support/logs.js'
 import { eq } from 'drizzle-orm'
 import {
   afterAll,
@@ -21,12 +22,10 @@ import {
   describe,
   expect,
   it,
-  vi,
-  type MockInstance,
 } from 'vitest'
 
 let database: TestDatabase
-let warn: MockInstance<typeof console.warn>
+let logs: LogCapture
 
 beforeAll(async () => {
   database = await createTestDatabase()
@@ -38,11 +37,11 @@ afterAll(async () => {
 })
 
 beforeEach(() => {
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  logs = captureLogs()
 })
 
 afterEach(() => {
-  warn.mockRestore()
+  logs.restore()
 })
 
 async function createHousehold(usage: {
@@ -79,7 +78,7 @@ describe('household refunds', () => {
     await subtractReservedBytes(database.db, id, 200n)
 
     expect(await usageOf(id)).toEqual({ usedBytes: 200n, reservedBytes: 0n })
-    expect(warn).not.toHaveBeenCalled()
+    expect(logs.lines('warn')).toEqual([])
   })
 
   it('floors a used refund below zero and logs the household and amount', async () => {
@@ -88,15 +87,15 @@ describe('household refunds', () => {
     await subtractUsedBytes(database.db, id, 150n)
 
     expect(await usageOf(id)).toEqual({ usedBytes: 0n, reservedBytes: 50n })
-    expect(warn).toHaveBeenCalledExactlyOnceWith(
-      'household usage refund below zero',
-      {
-        householdId: id,
+    expect(logs.lines('warn')).toEqual([
+      expect.objectContaining({
+        msg: 'household usage refund below zero',
+        household_id: id,
         counter: 'used',
-        counterBytes: 100n,
-        refundBytes: 150n,
-      },
-    )
+        counter_bytes: 100,
+        refund_bytes: 150,
+      }),
+    ])
   })
 
   it('floors a reserved refund below zero and logs the household and amount', async () => {
@@ -105,15 +104,15 @@ describe('household refunds', () => {
     await subtractReservedBytes(database.db, id, 30n)
 
     expect(await usageOf(id)).toEqual({ usedBytes: 0n, reservedBytes: 0n })
-    expect(warn).toHaveBeenCalledExactlyOnceWith(
-      'household usage refund below zero',
-      {
-        householdId: id,
+    expect(logs.lines('warn')).toEqual([
+      expect.objectContaining({
+        msg: 'household usage refund below zero',
+        household_id: id,
         counter: 'reserved',
-        counterBytes: 20n,
-        refundBytes: 30n,
-      },
-    )
+        counter_bytes: 20,
+        refund_bytes: 30,
+      }),
+    ])
   })
 
   it('settles a reservation larger than the hold, billing usage and logging the refund', async () => {
@@ -125,20 +124,20 @@ describe('household refunds', () => {
     })
 
     expect(await usageOf(id)).toEqual({ usedBytes: 35n, reservedBytes: 0n })
-    expect(warn).toHaveBeenCalledExactlyOnceWith(
-      'household usage refund below zero',
-      {
-        householdId: id,
+    expect(logs.lines('warn')).toEqual([
+      expect.objectContaining({
+        msg: 'household usage refund below zero',
+        household_id: id,
         counter: 'reserved',
-        counterBytes: 40n,
-        refundBytes: 60n,
-      },
-    )
+        counter_bytes: 40,
+        refund_bytes: 60,
+      }),
+    ])
   })
 
   it('does nothing for a household that does not exist', async () => {
     await subtractUsedBytes(database.db, randomUUID(), 10n)
 
-    expect(warn).not.toHaveBeenCalled()
+    expect(logs.lines('warn')).toEqual([])
   })
 })

@@ -31,10 +31,15 @@ const (
 	envTorrentPort = "LUMAVAULT_DOWNLOADER_TORRENT_PORT"
 	envRelayPort   = "LUMAVAULT_RELAY_PORT"
 	envRelayFFmpeg = "LUMAVAULT_RELAY_FFMPEG_LIMIT"
+	// One of debug, info, warn, or error, shared with the API and Gateway.
+	envLogLevel = "LUMAVAULT_LOG_LEVEL"
 	// Secrets come only from the environment, never flags, so they stay out of process lists.
 	envAPIKey      = "LUMAVAULT_DOWNLOADER_API_KEY"
 	envRelaySecret = "LUMAVAULT_RELAY_SECRET"
 )
+
+// The API and Gateway log this header, so one call can be followed across all three services.
+const headerRequestID = "X-Request-Id"
 
 // Size suffixes accepted by -disk-cap. Longest first, so GiB is not read as B.
 var sizeUnits = []struct {

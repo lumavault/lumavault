@@ -26,7 +26,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "lumavault: %v\n", err)
+		newLogger(os.Stderr, slog.LevelInfo).Error("lumavault stopped", "err", err)
 		os.Exit(1)
 	}
 }
@@ -37,7 +37,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(stdout, nil))
+	log := newLogger(stdout, cfg.logLevel)
+	// Request handlers log through the default logger, so it must write the same JSON lines.
+	slog.SetDefault(log)
 
 	chunks, err := chunkstore.NewLocalChunkStore(filepath.Join(cfg.dataDir, chunkStoreSubdir))
 	if err != nil {
@@ -113,6 +115,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// newLogger writes JSON lines, each tagged with the request id when logged with a request context.
+func newLogger(w io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(gateway.NewLogHandler(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})))
 }
 
 // warnIfBelowReserve says at startup why uploads will be refused, instead of leaving only

@@ -15,6 +15,11 @@ export interface LumaVaultClientOptions {
    * only; never set this in a browser or app.
    */
   serviceKey?: string
+  /**
+   * Extra headers for every call, read again before each one, for example a request id that
+   * ties server logs together. Credential headers set by the client win over these.
+   */
+  requestHeaders?: () => Record<string, string>
 }
 
 export interface UploadProgress {

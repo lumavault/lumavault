@@ -2,6 +2,7 @@ import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { rootLogger } from '#/lib/logger.js'
 import { sql } from 'drizzle-orm'
 import { readMigrationFiles, type MigrationMeta } from 'drizzle-orm/migrator'
 import { drizzle } from 'drizzle-orm/node-postgres'
@@ -196,7 +197,7 @@ export async function migrateAll(
 async function runCli(): Promise<void> {
   const url = process.env.DATABASE_URL
   if (!url) {
-    console.error('DATABASE_URL is required')
+    rootLogger.error('DATABASE_URL is required')
     process.exit(1)
   }
   const { values } = parseArgs({ options: { 'dump-dir': { type: 'string' } } })
@@ -209,21 +210,24 @@ async function runCli(): Promise<void> {
       beforeApply: dumpDir
         ? async () => {
             dumpPath = await dumpDatabase(url, dumpDir)
-            console.info(`dumped postgres to ${dumpPath} before migrating`)
+            rootLogger.info(
+              { dump_path: dumpPath },
+              'dumped postgres before migrating',
+            )
           }
         : undefined,
     })
     if (dumpDir && !dumpPath) {
-      console.info('no migration pending, so no dump was taken')
+      rootLogger.info('no migration pending, so no dump was taken')
     }
-    console.info(`migrated schemas: ${migrated.join(', ')}`)
+    rootLogger.info({ schemas: migrated }, 'migrated schemas')
   } catch (err) {
-    console.error(
+    rootLogger.error(
+      { err, dump_path: dumpPath },
       dumpPath
-        ? `migration failed, so the API will not start; Postgres may be partly migrated, and ${dumpPath} holds it as it was before (docs/NAS.md, Restore the pre-migration dump)`
+        ? 'migration failed, so the API will not start; Postgres may be partly migrated, and the dump at dump_path holds it as it was before (docs/NAS.md, Restore the pre-migration dump)'
         : 'migration failed, so the API will not start',
     )
-    console.error(err)
     process.exitCode = 1
   } finally {
     await database.close()

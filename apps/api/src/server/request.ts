@@ -51,15 +51,24 @@ export function resolveClientIp(
   return client
 }
 
-/** The caller's address, for rate limits. Requests built in memory, as in tests, have no peer. */
-export function clientIp(c: Context, trusted: BlockList): string {
-  let peer: string | undefined
+// Requests built in memory, as in tests, have no peer.
+function socketPeer(c: Context): string | undefined {
   try {
-    peer = getConnInfo(c).remote.address
+    return getConnInfo(c).remote.address
   } catch {
-    peer = undefined
+    return undefined
   }
-  return resolveClientIp(peer, c.req.header(FORWARDED_FOR), trusted)
+}
+
+/** The caller's address, for rate limits. */
+export function clientIp(c: Context, trusted: BlockList): string {
+  return resolveClientIp(socketPeer(c), c.req.header(FORWARDED_FOR), trusted)
+}
+
+/** Whether the socket peer is one of the trusted proxies, so headers it adds can be believed. */
+export function peerIsTrusted(c: Context, trusted: BlockList): boolean {
+  const peer = socketPeer(c)
+  return peer !== undefined && isTrusted(peer, trusted)
 }
 
 type Fetch = (

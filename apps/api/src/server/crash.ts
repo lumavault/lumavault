@@ -1,6 +1,5 @@
 // Process-level crash handling: log what escaped, then exit so the supervisor restarts a clean process.
-import { writeSync } from 'node:fs'
-import { inspect } from 'node:util'
+import { rootLogger } from '#/lib/logger.js'
 
 /**
  * Logs any uncaught exception or unhandled promise rejection with its stack, then exits with
@@ -14,7 +13,7 @@ export function installCrashHandlers(): void {
 }
 
 function crash(kind: string, err: unknown): never {
-  // A synchronous write, so the log is not lost when stderr is a pipe and exit comes next.
-  writeSync(process.stderr.fd, `${kind}: ${inspect(err)}\n`)
+  // The log destination writes synchronously, so the line is out before exit.
+  rootLogger.fatal({ err }, kind)
   process.exit(1)
 }

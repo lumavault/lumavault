@@ -64,6 +64,7 @@ import {
   startTestGateway,
   type TestGateway,
 } from '#test/support/gateway.js'
+import { captureLogs } from '#test/support/logs.js'
 import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -1565,7 +1566,7 @@ describe('UpdateMediaFileAudio', () => {
         sizeBytes: 1_000n,
       }),
     )
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = captureLogs()
 
     const code = await codeOf(
       client.updateMediaFileAudio({
@@ -1585,11 +1586,12 @@ describe('UpdateMediaFileAudio', () => {
     )
 
     expect(code).toBe(Code.InvalidArgument)
-    expect(log).toHaveBeenCalledWith(
-      expect.stringContaining('claiming uploads failed'),
-      expect.anything(),
+    expect(logs.lines('error')).toContainEqual(
+      expect.objectContaining({
+        msg: expect.stringContaining('claiming uploads failed'),
+      }),
     )
-    log.mockRestore()
+    logs.restore()
   })
 
   it('rejects partial swap arguments, bad containers, invalid audio tracks, and missing files while cleaning up new objects', async () => {

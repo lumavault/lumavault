@@ -33,3 +33,7 @@ export const SWEEP_BATCH_SIZE = 500
 
 // Upload checks reuse a Gateway disk report for this long.
 export const DISK_REPORT_CACHE_MS = 5_000
+
+// A Gateway that stays down would log a disk warning on every upload check, so each warning
+// is written at most once per interval, with a count of the ones held back.
+export const DISK_WARNING_INTERVAL_MS = 5 * 60_000
