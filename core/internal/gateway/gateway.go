@@ -100,11 +100,7 @@ func (d *directGC) Sweep(ctx context.Context, grace time.Duration, allowLargeSwe
 func (d *directGC) Preview(ctx context.Context, grace time.Duration) (chunkstore.SweepPlan, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	plan, err := d.chunks.PlanSweep(ctx, d.isReferenced(ctx), grace)
-	if err != nil {
-		return plan, err
-	}
-	return plan, chunkstore.SweepGuard(false)(plan)
+	return chunkstore.PreviewSweep(ctx, d.chunks, d.isReferenced(ctx), grace)
 }
 
 func (d *directGC) LastSweep() (SweepOutcome, bool) { return SweepOutcome{}, false }

@@ -45,13 +45,22 @@ func (g *gcCoordinator) Sweep(ctx context.Context, grace time.Duration, allowLar
 		deleted int
 		err     error
 	}
+	// After shutdown starts, detached.Go would race the Wait in wait.
+	if err := g.ctx.Err(); err != nil {
+		return 0, err
+	}
 	done := make(chan result, 1)
 	g.detached.Go(func() {
 		deleted, err := g.sweep(g.ctx, grace, allowLargeSweep, true)
+		callerGone := ctx.Err() != nil
 		done <- result{deleted, err}
-		if ctx.Err() != nil {
+		if callerGone {
 			// Nobody receives this outcome, so the log and GetLastGarbageCollection are its only record.
-			slog.InfoContext(ctx, "on-demand gc sweep ended after its caller stopped waiting", "deleted", deleted, "err", err)
+			level := slog.LevelInfo
+			if err != nil {
+				level = slog.LevelWarn
+			}
+			slog.Log(ctx, level, "on-demand gc sweep ended after its caller stopped waiting", "deleted", deleted, "err", err)
 		}
 	})
 	select {
@@ -62,18 +71,21 @@ func (g *gcCoordinator) Sweep(ctx context.Context, grace time.Duration, allowLar
 	}
 }
 
-// Preview counts what a guarded sweep would delete, under the same lock and refusals as a sweep.
+// Preview counts what a guarded sweep would delete, under the same lock and refusals as a
+// sweep. It stops when either its caller or the process does.
 func (g *gcCoordinator) Preview(ctx context.Context, grace time.Duration) (chunkstore.SweepPlan, error) {
+	if err := g.ctx.Err(); err != nil {
+		return chunkstore.SweepPlan{}, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(g.ctx, cancel)()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err := g.checkQuarantine(); err != nil {
 		return chunkstore.SweepPlan{}, err
 	}
-	plan, err := g.chunks.PlanSweep(ctx, g.isReferenced(ctx), grace)
-	if err != nil {
-		return plan, err
-	}
-	return plan, chunkstore.SweepGuard(false)(plan)
+	return chunkstore.PreviewSweep(ctx, g.chunks, g.isReferenced(ctx), grace)
 }
 
 func (g *gcCoordinator) LastSweep() (gateway.SweepOutcome, bool) {
@@ -85,7 +97,8 @@ func (g *gcCoordinator) LastSweep() (gateway.SweepOutcome, bool) {
 // wait blocks until every on-demand sweep has stopped.
 func (g *gcCoordinator) wait() { g.detached.Wait() }
 
-// sweep runs one GC pass and records its outcome. It is refused while any damaged manifest
+// sweep runs one GC pass and records its outcome, unless ctx ended, which means the process is
+// stopping and the outcome would only hide the last real one. It is refused while any damaged manifest
 // sits in quarantine, and allowLargeSweep does not lift that, so an admin must repair or
 // delete the file first.
 func (g *gcCoordinator) sweep(ctx context.Context, grace time.Duration, allowLargeSweep, onDemand bool) (int, error) {
@@ -100,6 +113,9 @@ func (g *gcCoordinator) sweep(ctx context.Context, grace time.Duration, allowLar
 			return guard(p)
 		})
 		g.disk.Refresh()
+	}
+	if ctx.Err() != nil {
+		return deleted, err
 	}
 
 	g.lastMu.Lock()

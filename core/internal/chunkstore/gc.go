@@ -168,6 +168,16 @@ func (s *LocalChunkStore) removeIfExpired(path string, cutoff time.Time) (bool, 
 	return true, nil
 }
 
+// PreviewSweep plans a sweep of s and applies SweepGuard without lifting it, so a refusal
+// comes back as the error together with the plan. Nothing is deleted.
+func PreviewSweep(ctx context.Context, s ChunkStore, isReferenced func(hash string) (bool, error), gracePeriod time.Duration) (SweepPlan, error) {
+	plan, err := s.PlanSweep(ctx, isReferenced, gracePeriod)
+	if err != nil {
+		return plan, err
+	}
+	return plan, SweepGuard(false)(plan)
+}
+
 // SweepGuard returns the approve check every GC caller passes to GarbageCollect. It refuses a
 // sweep that would delete chunks while no chunk is referenced, which is what a wrong mount or a
 // partial restore of the metadata folder looks like, and a sweep that would delete more than

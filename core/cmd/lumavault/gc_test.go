@@ -238,8 +238,9 @@ func (c *gatedChunks) GarbageCollect(ctx context.Context, isReferenced func(stri
 	return c.ChunkStore.GarbageCollect(ctx, isReferenced, grace, approve)
 }
 
-// An on-demand sweep keeps going after its caller cancels, and its outcome shows as the last sweep.
-func TestOnDemandSweepOutlivesCaller(t *testing.T) {
+// storeWithOrphan returns stores holding one unreferenced chunk past a 24h grace, and that chunk.
+func storeWithOrphan(t *testing.T) (string, *chunkstore.LocalChunkStore, *metadata.LocalMetadataStore, []byte) {
+	t.Helper()
 	dataDir := t.TempDir()
 	cs, err := chunkstore.NewLocalChunkStore(filepath.Join(dataDir, chunkStoreSubdir))
 	if err != nil {
@@ -257,7 +258,12 @@ func TestOnDemandSweepOutlivesCaller(t *testing.T) {
 	if err := os.Chtimes(chunkFile(dataDir, sha(orphan)), old, old); err != nil {
 		t.Fatal(err)
 	}
+	return dataDir, cs, ms, orphan
+}
 
+// An on-demand sweep keeps going after its caller cancels, and its outcome shows as the last sweep.
+func TestOnDemandSweepOutlivesCaller(t *testing.T) {
+	dataDir, cs, ms, orphan := storeWithOrphan(t)
 	gated := &gatedChunks{ChunkStore: cs, started: make(chan struct{}), release: make(chan struct{})}
 	gc := newGCCoordinator(context.Background(), gated, ms, gateway.NewDiskMeter(dataDir))
 	reqCtx, cancelReq := context.WithCancel(context.Background())
@@ -281,5 +287,39 @@ func TestOnDemandSweepOutlivesCaller(t *testing.T) {
 	if !last.GetOnDemand() || !last.GetAllowLargeSweep() || last.GetDeletedCount() != 1 || last.GetDeleteBytes() != uint64(len(orphan)) ||
 		last.GetRefusal() != lumavaultv1.GarbageCollectionRefusal_GARBAGE_COLLECTION_REFUSAL_UNSPECIFIED || last.GetError() != "" || last.GetFinishedAt() == nil {
 		t.Fatalf("last sweep = %v, want the detached sweep that deleted 1 chunk", last)
+	}
+}
+
+// Shutdown stops a running on-demand sweep, and the stopped sweep does not replace the last
+// sweep result. Later calls are refused.
+func TestShutdownStopsOnDemandSweep(t *testing.T) {
+	dataDir, cs, ms, orphan := storeWithOrphan(t)
+	gated := &gatedChunks{ChunkStore: cs, started: make(chan struct{}), release: make(chan struct{})}
+	procCtx, shutdown := context.WithCancel(context.Background())
+	gc := newGCCoordinator(procCtx, gated, ms, gateway.NewDiskMeter(dataDir))
+	errc := make(chan error, 1)
+	go func() {
+		_, err := gc.Sweep(context.Background(), 24*time.Hour, true)
+		errc <- err
+	}()
+	<-gated.started
+	shutdown()
+	close(gated.release)
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sweep stopped by shutdown = %v, want context.Canceled", err)
+	}
+	gc.wait()
+
+	if _, err := os.Stat(chunkFile(dataDir, sha(orphan))); err != nil {
+		t.Fatalf("sweep stopped by shutdown still removed the chunk: %v", err)
+	}
+	if last, ok := gc.LastSweep(); ok {
+		t.Fatalf("last sweep = %+v, want none recorded for a sweep stopped by shutdown", last)
+	}
+	if _, err := gc.Sweep(context.Background(), 24*time.Hour, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sweep after shutdown = %v, want context.Canceled", err)
+	}
+	if _, err := gc.Preview(context.Background(), 24*time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Preview after shutdown = %v, want context.Canceled", err)
 	}
 }

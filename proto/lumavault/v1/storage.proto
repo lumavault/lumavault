@@ -232,8 +232,8 @@ message GarbageCollectionSweep {
   uint64 deleted_count = 8;
   // Why the sweep was refused, or unspecified if it was not.
   GarbageCollectionRefusal refusal = 9;
-  // Why the sweep failed for any other reason, such as a disk error or the Gateway shutting
-  // down. Empty when it finished or was refused.
+  // Why the sweep failed for any other reason, such as a disk error. Empty when it finished
+  // or was refused. A sweep stopped by the Gateway shutting down is not recorded.
   string error = 10;
 }
 
