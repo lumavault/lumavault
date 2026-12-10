@@ -2,9 +2,9 @@
 
 The downloader claims Cinema download jobs from the API, fetches each file over HTTPS or BitTorrent, converts it with ffmpeg, and stores it on the Storage Gateway. Text subtitles inside the file, and loose subtitle files that come with it in a torrent, are converted to WebVTT and attached to the new media file. Picture subtitles are skipped, and a subtitle that fails never fails the job. The file's audio tracks are recorded with it. A file with two or more audio tracks also gets the same HLS copies the ingest tool builds, a video-only copy and one audio copy per track, so viewers can switch languages in browsers that only play an MP4's first track.
 
-All of its traffic goes through the Surfshark VPN. It runs inside the network of a [gluetun](https://github.com/qdm12/gluetun) container, so the WireGuard tunnel is its only way out. Only the API and Gateway on your host bypass the tunnel. If the tunnel drops, gluetun's firewall (the kill switch) blocks everything else, and the downloader stops claiming jobs until the tunnel is back.
+All of its traffic goes through the Surfshark VPN. It runs inside the network of a [gluetun](https://github.com/qdm12/gluetun) container, so the WireGuard tunnel is its only way out. Only the API and Gateway bypass the tunnel. If the tunnel drops, gluetun's firewall (the kill switch) blocks everything else, and the downloader stops claiming jobs until the tunnel is back.
 
-`make dev` and `make prod` start the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: both refuse to start until the VPN settings below are in `.env`.
+`make dev` and `make prod` start the VPN and the downloader with everything else, and Ctrl-C stops them. There is no way to run the downloader without the VPN: both refuse to start until the VPN settings below are in `.env`. On a NAS, the stack runs them instead; see [Turn on the downloader](../../docs/NAS.md#turn-on-the-downloader).
 
 ## Stored quality and upgrades
 
@@ -15,7 +15,7 @@ An upgrade job carries the stored copy's preset and duration. The downloader fai
 ## How the VPN is enforced
 
 - The downloader shares gluetun's network, so it has no route of its own.
-- gluetun allows one destination outside the tunnel: the host IP running the API and Gateway.
+- gluetun allows one destination outside the tunnel: under `make dev`, the host IP running the API and Gateway; on a NAS, the stack's own Docker network. The NAS stack gives the API and Gateway fixed addresses there, because names would resolve through gluetun's DNS, which is down with the tunnel.
 - On startup the downloader asks gluetun's control server whether the tunnel is running and for its public IP. It exits if the tunnel is not up, if there is no public IP yet, or if the public IP is your home IP. It waits up to 2 minutes for the tunnel first.
 - Before every job claim it checks again, and claims nothing while the check fails.
 - Surfshark has no port forwarding, so no peer can connect in. The downloader also never uploads to peers.
@@ -56,7 +56,7 @@ Never commit `.env`.
 
 ## Play now relay
 
-The relay lets a viewer watch a Play now title while it downloads. It listens on port 8081 inside the container. gluetun publishes that port on the host's loopback only (`RELAY_PORT`, default 8081), outside the tunnel, and Caddy routes `relay.<domain>` to it in production.
+The relay lets a viewer watch a Play now title while it downloads. It listens on port 8081 inside the container, outside the tunnel. Under `make dev`, gluetun publishes that port on the host's loopback only (`RELAY_PORT`, default 8081). On a NAS, nothing is published: the web container reaches it as `vpn:8081` on the stack network and routes `relay.<domain>` to it.
 
 - Every request needs a relay token for the job in its path, signed by the API with `LUMAVAULT_RELAY_SECRET`. Anything else gets 403. The downloader refuses to start without the secret; `make dev` sets a development one.
 - The player's reads go first: while the player waits on a part, the rest of that file's download pauses.
