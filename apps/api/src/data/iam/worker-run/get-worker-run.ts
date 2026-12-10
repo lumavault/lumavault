@@ -1,8 +1,16 @@
+import { keysetBeforeTz, keysetOrderDesc, type PageCursor } from '#/data/sql.js'
+import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
+import { user } from '#/db/schemas/auth.js'
 import { iamWorkerRuns } from '#/db/schemas/iam.js'
-import { and, count, desc, eq, gt, isNull, max, or } from 'drizzle-orm'
+import { and, count, desc, eq, gt, gte, isNull, lt, max, or } from 'drizzle-orm'
 
-import type { WorkerRunHealth, WorkerRunRow } from './types.js'
+import type {
+  WorkerRunFilter,
+  WorkerRunHealth,
+  WorkerRunListItem,
+  WorkerRunRow,
+} from './types.js'
 
 /** Each worker's most recent run, keyed by worker id. Workers with no kept runs are absent. */
 export async function getLatestWorkerRuns(
@@ -59,4 +67,28 @@ export async function getWorkerRunHealth(
     })
   }
   return health
+}
+
+/** One page of kept worker runs, newest first, with the email of whoever started each manual run. */
+export async function getWorkerRunPage(
+  db: DbOrTx,
+  page: WorkerRunFilter & { after?: PageCursor; limit: number },
+): Promise<WorkerRunListItem[]> {
+  const t = iamWorkerRuns
+  return db
+    .select({ run: t, actor: { email: user.email } })
+    .from(t)
+    .leftJoin(user, eq(user.id, t.actorUserId))
+    .where(
+      and(
+        page.workerId ? eq(t.workerId, page.workerId) : undefined,
+        page.status ? eq(t.status, page.status) : undefined,
+        page.since ? gte(t.startedAt, page.since) : undefined,
+        page.until ? lt(t.startedAt, page.until) : undefined,
+        page.after ? keysetBeforeTz(t.startedAt, t.id, page.after) : undefined,
+      ),
+    )
+    .orderBy(...keysetOrderDesc(t.startedAt, t.id))
+    .limit(page.limit)
+    .catch(noRowsOnBadUuid)
 }
