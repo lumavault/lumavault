@@ -22,7 +22,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskCap != 200<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" ||
+	if cfg.jobs != defaultJobs || cfg.conversions != defaultConversions || cfg.diskFloor != 50<<30 || cfg.apiURL != defaultAPIURL || cfg.gatewayURL != defaultGatewayURL || cfg.apiKey != "secret" ||
 		cfg.vpnControlURL != defaultVPNControlURL || cfg.homeIP.String() != testHomeIP || cfg.relayPort != defaultRelayPort ||
 		cfg.relayFFmpegLimit != constants.RelayFFmpegLimit {
 		t.Errorf("cfg = %+v", cfg)
@@ -51,8 +51,8 @@ func TestParseConfigRejects(t *testing.T) {
 		"bad jobs env":      {env: map[string]string{envJobs: "many"}},
 		"bad api url":       {args: []string{"-api-url", "localhost:4000"}},
 		"zero conversions":  {args: []string{"-conversions", "0"}},
-		"bad disk cap":      {args: []string{"-disk-cap", "lots"}},
-		"zero disk cap":     {env: map[string]string{envDiskCap: "0GiB"}},
+		"bad disk floor":    {args: []string{"-disk-floor", "lots"}},
+		"bad floor env":     {env: map[string]string{envDiskFloor: "-5GiB"}},
 		"missing home ip":   {env: map[string]string{envHomeIP: ""}},
 		"bad home ip":       {args: []string{"-home-ip", "home"}},
 		"bad vpn url":       {args: []string{"-vpn-control-url", "127.0.0.1:8000"}},
@@ -88,15 +88,20 @@ func TestParseConfigTorrentPort(t *testing.T) {
 	}
 }
 
-func TestParseConfigDiskCapAndAllowList(t *testing.T) {
+func TestParseConfigDiskFloorAndAllowList(t *testing.T) {
 	setRequired(t)
 	t.Setenv(envAllowList, " 127.0.0.1, ,cdn.lan ,10.0.0.0/8")
-	cfg, err := parseConfig([]string{"-disk-cap", "512MiB"})
+	cfg, err := parseConfig([]string{"-disk-floor", "512MiB"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.diskCap != 512<<20 {
-		t.Errorf("diskCap = %d", cfg.diskCap)
+	if cfg.diskFloor != 512<<20 {
+		t.Errorf("diskFloor = %d", cfg.diskFloor)
+	}
+	// A dedicated scratch disk may be filled to the brim.
+	t.Setenv(envDiskFloor, "0")
+	if cfg, err = parseConfig(nil); err != nil || cfg.diskFloor != 0 {
+		t.Errorf("zero floor = %d, %v; want 0 accepted", cfg.diskFloor, err)
 	}
 	if want := []string{"127.0.0.1", "cdn.lan", "10.0.0.0/8"}; !slices.Equal(cfg.allowList, want) {
 		t.Errorf("allowList = %v, want %v", cfg.allowList, want)

@@ -13,11 +13,12 @@ func TestParseQualitySkipsCoverArt(t *testing.T) {
 	q, err := parseQuality([]byte(`{"format":{"duration":"7200.5"},"streams":[
 		{"codec_type":"video","codec_name":"mjpeg","width":600,"height":900,"disposition":{"attached_pic":1}},
 		{"codec_type":"video","codec_name":"HEVC","width":3840,"height":1600,"disposition":{}},
-		{"codec_type":"audio","codec_name":"aac"}]}`))
+		{"codec_type":"audio","codec_name":"aac"},
+		{"codec_type":"audio","codec_name":"ac3"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond}
+	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond, AudioTracks: 2}
 	if q != want {
 		t.Errorf("quality = %+v, want %+v", q, want)
 	}

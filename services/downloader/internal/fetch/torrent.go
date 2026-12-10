@@ -78,8 +78,6 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	files := append([]*torrent.File{file}, sidecars...)
 	size := sum(files, (*torrent.File).Length)
 	// Pieces at each file's edges are also written into its neighbors, so reserve room for them.
-	// shortcut: the shared copy stays until the last job on the torrent ends, which can be after
-	// this job releases its space, so the cap briefly undercounts while a pack is shared.
 	extra := min(int64(len(files))*constants.TorrentBoundaryPieces*t.Info().PieceLength, t.Length()-size)
 	if err := space.Reserve(ctx, uint64(size+extra)); err != nil {
 		return "", err

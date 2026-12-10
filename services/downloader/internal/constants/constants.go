@@ -41,6 +41,13 @@ const APIKeyHeader = "x-api-key"
 // converted copy sit on disk together until conversion ends.
 const ConversionSpaceFactor = 2
 
+// How often a job waiting for scratch space checks the disk again, so space freed outside
+// the downloader wakes it.
+const ScratchRecheckInterval = 30 * time.Second
+
+// File sizes on disk are counted in blocks of this many bytes on Linux and macOS alike.
+const StatBlockBytes = 512
+
 // Names inside a job's temp folder. The source goes in its own subfolder so its name never
 // clashes with the converted file.
 const (

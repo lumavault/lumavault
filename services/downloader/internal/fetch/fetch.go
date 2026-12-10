@@ -19,7 +19,7 @@ type Reporter interface {
 	FileChosen(choice *cinemav1.TorrentFileChoice)
 }
 
-// Space reserves temp disk for a source before it is written, waiting while the cap is full.
+// Space reserves temp disk for a source before it is written, waiting while the disk is full.
 type Space interface {
 	Reserve(ctx context.Context, sourceBytes uint64) error
 	// DetachSource keeps the source's share held past the attempt, until release is called.

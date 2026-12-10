@@ -32,6 +32,7 @@ func TestClassify(t *testing.T) {
 		{"failed storage wait retries", retryable(fmt.Errorf("%w; could not report the wait for storage: %w", connect.NewError(connect.CodeResourceExhausted, "Cinema is full right now"), connect.NewError(connect.CodeUnavailable, "down"))), false, failRetry},
 		{"rejected file blames the release", retryable(connect.NewError(connect.CodeInvalidArgument, "unsupported media format")), false, failRelease},
 		{"unavailable api retries", retryable(connect.NewError(connect.CodeUnavailable, "down")), false, failRetry},
+		{"unreadable scratch disk retries", fmt.Errorf("fetch: %w", fmt.Errorf("%w: %w", tempdisk.ErrUnreadable, os.ErrNotExist)), false, failRetry},
 		{"stalled ffmpeg retries", fmt.Errorf("convert: ffmpeg %w for 2m0s", convert.ErrStalled), false, failRetry},
 		{"full disk while fetching retries", fmt.Errorf("candidate 0: %w", &os.PathError{Op: "write", Path: "/scratch/job/movie.mkv", Err: syscall.ENOSPC}), false, failRetry},
 		{"full disk while converting retries", fmt.Errorf("convert: ffmpeg failed: exit status 1 (%w): No space left on device", syscall.ENOSPC), false, failRetry},

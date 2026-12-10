@@ -94,8 +94,8 @@ type Config struct {
 	Jobs int
 	// Dir holds one temp folder per running job. Run empties it first.
 	Dir string
-	// DiskCapBytes caps the temp space all running jobs reserve together.
-	DiskCapBytes uint64
+	// DiskFloorBytes is the scratch space running jobs always leave free on Dir's disk.
+	DiskFloorBytes uint64
 	// PollInterval is the wait before asking again when the queue was empty.
 	PollInterval time.Duration
 	// ProgressInterval is how often a running job reports progress when nothing changed, which
@@ -169,7 +169,7 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 	}
 	return &Worker{
 		api: api, uploader: uploader, fetcher: fetcher, converter: converter, subtitles: subtitles, tunnel: tunnel,
-		disk: tempdisk.New(cfg.DiskCapBytes), cfg: cfg, log: log,
+		disk: tempdisk.New(cfg.Dir, cfg.DiskFloorBytes), cfg: cfg, log: log,
 		running:   map[string]*activeJob{},
 		slotFreed: make(chan struct{}, 1),
 		backoff:   &backoff{min: cfg.RetryBackoff, max: cfg.RetryBackoffMax},
@@ -453,10 +453,10 @@ func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir s
 	if err := os.MkdirAll(srcDir, constants.JobDirPerm); err != nil {
 		return nil, retryable(err)
 	}
-	space := w.disk.Space()
+	space := w.disk.Space(srcDir, log)
 	defer space.Close()
 	w.promote(task, srcDir)
-	src, err := w.fetch(ctx, task, srcDir, space, lease, log)
+	src, err := w.fetch(ctx, task, srcDir, space, countWritten{Reporter: lease, space: space}, log)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +487,7 @@ func waitReady(ctx context.Context, ready <-chan struct{}) error {
 
 // fetch gets one candidate's source into srcDir. A Play now or Wait for quality candidate fails
 // once it fetches no new bytes for the Play now stall timeout, so the next one is tried while
-// the viewer waits. Time spent waiting for temp disk space does not count, since a full cap is
+// the viewer waits. Time spent waiting for temp disk space does not count, since a full disk is
 // not the source's fault.
 func (w *Worker) fetch(ctx context.Context, task *cinemav1.DownloadTask, srcDir string, space fetch.Space, report fetch.Reporter, log *slog.Logger) (string, error) {
 	if !relay.Serves(task.GetMode()) {
@@ -576,6 +576,7 @@ type stored struct {
 // uploads the file and its copies, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+	space.WritingCopy(dir)
 	path := filepath.Join(dir, convertedName(src))
 	if err := w.converter.Convert(ctx, src, path, task.GetOriginalLanguage()); err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
@@ -596,6 +597,14 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	}
 	if err := os.RemoveAll(srcDir); err != nil {
 		return nil, retryable(err)
+	}
+	space.SourceDeleted()
+	if probed.AudioTracks >= constants.HLSMinAudioTracks {
+		// A source kept on disk for the relay leaves no room for the HLS copies, which take
+		// about the converted file's size again.
+		if err := space.ReserveCopies(ctx, uint64(probed.SizeBytes)); err != nil {
+			return nil, fmt.Errorf("reserve hls space: %w", err)
+		}
 	}
 	hls, err := w.converter.HLS(ctx, path, filepath.Join(dir, constants.HLSDirName))
 	if err != nil {
