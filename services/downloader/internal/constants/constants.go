@@ -313,3 +313,7 @@ var FinishRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.S
 // FinishShutdownBudget is how long finishing keeps trying after shutdown starts before the job
 // is released, so a short blip still saves the download without stalling the stop.
 const FinishShutdownBudget = 10 * time.Second
+
+// ShutdownBudget is how long handing an unfinished job back, or attaching a finished job's
+// subtitles, may take once shutdown starts, so a restart neither waits out leases nor loses tracks.
+const ShutdownBudget = 5 * time.Second
