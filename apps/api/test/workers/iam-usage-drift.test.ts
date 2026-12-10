@@ -27,8 +27,6 @@ import {
   describe,
   expect,
   it,
-  vi,
-  type MockInstance,
 } from 'vitest'
 
 const EXPIRES_AT = new Date('2030-01-01T00:00:00Z')

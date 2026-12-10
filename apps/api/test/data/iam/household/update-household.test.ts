@@ -22,8 +22,6 @@ import {
   describe,
   expect,
   it,
-  vi,
-  type MockInstance,
 } from 'vitest'
 
 let database: TestDatabase

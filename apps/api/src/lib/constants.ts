@@ -23,6 +23,8 @@ export const GATEWAY_METADATA_TIMEOUT_MS = 10_000
 export const GATEWAY_DATA_TIMEOUT_MS = 60_000
 export const GATEWAY_GC_TIMEOUT_MS = 10 * 60_000
 
-// Log level for every API log line. One of fatal, error, warn, info, debug, trace, or silent.
+// Log level for every API log line. The Gateway and downloader read the same variable, so only
+// the levels all three understand are accepted.
 export const LOG_LEVEL_ENV = 'LUMAVAULT_LOG_LEVEL'
+export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const
 export const DEFAULT_LOG_LEVEL = 'info'

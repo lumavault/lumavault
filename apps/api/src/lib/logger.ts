@@ -3,7 +3,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { pino, type Logger } from 'pino'
 
-import { DEFAULT_LOG_LEVEL, LOG_LEVEL_ENV } from './constants.js'
+import { DEFAULT_LOG_LEVEL, LOG_LEVEL_ENV, LOG_LEVELS } from './constants.js'
 
 export type { Logger }
 
@@ -13,11 +13,19 @@ export type { Logger }
  */
 export const logDestination = pino.destination({ dest: 1, sync: true })
 
+// A typo stops startup instead of hiding logs.
+function levelFromEnv(): string {
+  const level = (process.env[LOG_LEVEL_ENV] || DEFAULT_LOG_LEVEL).toLowerCase()
+  if (!(LOG_LEVELS as readonly string[]).includes(level)) {
+    throw new Error(`${LOG_LEVEL_ENV} must be one of ${LOG_LEVELS.join(', ')}`)
+  }
+  return level
+}
+
 /** The logger for code outside any request, such as startup and background workers. */
 export const rootLogger: Logger = pino(
   {
-    // Pino refuses an unknown level, so a typo stops startup instead of hiding logs.
-    level: (process.env[LOG_LEVEL_ENV] || DEFAULT_LOG_LEVEL).toLowerCase(),
+    level: levelFromEnv(),
     base: undefined,
     timestamp: pino.stdTimeFunctions.isoTime,
     formatters: { level: (label) => ({ level: label }) },
