@@ -5,67 +5,225 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
 
-func TestReserveWaitsUntilSpaceIsFreed(t *testing.T) {
-	d := New(100)
-	a := d.Space()
-	if err := a.Reserve(context.Background(), 40); err != nil {
+// fakeDisk is a filesystem whose free space a test sets by hand.
+type fakeDisk struct {
+	mu          sync.Mutex
+	total, free uint64
+}
+
+func (f *fakeDisk) usage() (Usage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Usage{Total: f.total, Free: f.free}, nil
+}
+
+func (f *fakeDisk) setFree(n uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.free = n
+}
+
+func newFake(total, free, floor uint64) (*Disk, *fakeDisk) {
+	f := &fakeDisk{total: total, free: free}
+	return NewWithUsage(f.usage, floor), f
+}
+
+// held sums every reservation's size.
+func (d *Disk) held() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var n uint64
+	for h := range d.holds {
+		n += h.bytes
+	}
+	return n
+}
+
+func reserveAsync(s *Space, n uint64) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- s.Reserve(context.Background(), n) }()
+	return done
+}
+
+func waits(t *testing.T, reserved <-chan error, why string) {
+	t.Helper()
+	select {
+	case err := <-reserved:
+		t.Fatalf("%s, but the reservation returned: %v", why, err)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestTwoJobsCannotTakeTheSameFreeSpace(t *testing.T) {
+	d, _ := newFake(1000, 300, 100)
+	a := d.Space("", nil)
+	if err := a.Reserve(context.Background(), 50); err != nil {
 		t.Fatal(err)
 	}
-	if d.Used() != 80 {
-		t.Fatalf("used = %d, want twice the source", d.Used())
+	if d.held() != 100 {
+		t.Fatalf("held = %d, want twice the source", d.held())
 	}
 
-	b := d.Space()
-	reserved := make(chan error, 1)
-	go func() { reserved <- b.Reserve(context.Background(), 40) }()
-	select {
-	case err := <-reserved:
-		t.Fatalf("second job did not wait: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
+	// 200 free above the floor, 100 of it promised to a, so a second 200 must wait.
+	b := d.Space("", nil)
+	reserved := reserveAsync(b, 100)
+	waits(t, reserved, "free space was already promised")
 
 	a.ReleaseSource()
-	select {
-	case err := <-reserved:
-		t.Fatalf("second job started with only the source half freed: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
+	waits(t, reserved, "only the source half was freed")
 	a.Close()
 	if err := <-reserved; err != nil {
 		t.Fatal(err)
 	}
 	b.Close()
-	if d.Used() != 0 {
-		t.Errorf("used = %d after every space closed", d.Used())
+	if d.held() != 0 {
+		t.Errorf("held = %d after every space closed", d.held())
+	}
+}
+
+func TestWrittenBytesStopCountingAsPromised(t *testing.T) {
+	d, disk := newFake(1000, 300, 100)
+	a := d.Space("", nil)
+	if err := a.Reserve(context.Background(), 50); err != nil {
+		t.Fatal(err)
+	}
+	// 200 free above the floor, 100 of it promised to a, so b's 120 waits.
+	b := d.Space("", nil)
+	reserved := reserveAsync(b, 60)
+	waits(t, reserved, "a's source is not written yet")
+
+	// a writes its whole source: free space drops by 50 and a's promise shrinks by 50, so the
+	// room b sees stays the same and b must keep waiting.
+	disk.setFree(250)
+	a.Wrote(50)
+	d.mu.Lock()
+	d.drop()
+	d.mu.Unlock()
+	waits(t, reserved, "writing a promised byte frees nothing")
+	a.Close()
+	if err := <-reserved; err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+}
+
+func TestWaitingJobStartsWhenSpaceIsFreedOutsideTheDownloader(t *testing.T) {
+	d, disk := newFake(1000, 150, 100)
+	d.recheck = 10 * time.Millisecond
+	reserved := reserveAsync(d.Space("", nil), 50)
+	waits(t, reserved, "only 50 is free above the floor")
+	disk.setFree(400)
+	select {
+	case err := <-reserved:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the waiting job never saw the freed space")
 	}
 }
 
 func TestReserveStopsWhenCancelled(t *testing.T) {
-	d := New(10)
-	full := d.Space()
-	if err := full.Reserve(context.Background(), 5); err != nil {
-		t.Fatal(err)
-	}
+	d, _ := newFake(100, 10, 0)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := d.Space().Reserve(ctx, 1); !errors.Is(err, context.DeadlineExceeded) {
+	if err := d.Space("", nil).Reserve(ctx, 10); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestReserveRefusesWhatCanNeverFit(t *testing.T) {
-	d := New(100)
-	for _, n := range []uint64{51, 1 << 63} {
-		if err := d.Space().Reserve(context.Background(), n); !errors.Is(err, ErrTooLarge) {
+	// 900 above the floor fits a 450 source and its copy, but not 451, however much is free.
+	d, _ := newFake(1000, 1000, 100)
+	for _, n := range []uint64{451, 1 << 63} {
+		if err := d.Space("", nil).Reserve(context.Background(), n); !errors.Is(err, ErrTooLarge) {
 			t.Errorf("Reserve(%d) = %v, want ErrTooLarge", n, err)
 		}
 	}
-	if d.Used() != 0 {
-		t.Errorf("used = %d", d.Used())
+	if err := d.Space("", nil).Reserve(context.Background(), 450); err != nil {
+		t.Errorf("Reserve(450) = %v, want it to fit", err)
+	}
+	small, _ := newFake(50, 50, 100)
+	if err := small.Space("", nil).Reserve(context.Background(), 1); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("disk below its floor: err = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestDetachSourceOutlivesClose(t *testing.T) {
+	d, _ := newFake(1000, 1000, 0)
+	s := d.Space("", nil)
+	if err := s.Reserve(context.Background(), 30); err != nil {
+		t.Fatal(err)
+	}
+	release := s.DetachSource()
+	s.ReleaseSource()
+	s.Close()
+	if d.held() != 30 {
+		t.Fatalf("held = %d after Close, want the detached source's 30", d.held())
+	}
+	// The kept file is on disk, so free space already shows it and it promises nothing more.
+	s.Wrote(30)
+	d.mu.Lock()
+	unwritten := d.unwritten()
+	d.mu.Unlock()
+	if unwritten != 0 {
+		t.Errorf("unwritten = %d for a fully written kept file, want 0", unwritten)
+	}
+	release()
+	release()
+	if d.held() != 0 {
+		t.Fatalf("held = %d after release, want 0", d.held())
+	}
+}
+
+func TestWrittenCountsFilesInTheJobFolder(t *testing.T) {
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "source")
+	if err := os.MkdirAll(srcDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, n int) {
+		if err := os.WriteFile(path, make([]byte, n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(srcDir, "movie.mkv"), 64<<10)
+	write(filepath.Join(dir, "movie.mp4"), 32<<10)
+
+	d, _ := newFake(1<<30, 1<<30, 0)
+	s := d.Space(srcDir, nil)
+	if got := s.sourceWritten(); got < 64<<10 || got >= 96<<10 {
+		t.Errorf("source written = %d, want the source file alone", got)
+	}
+	s.Wrote(1 << 20)
+	if got := s.sourceWritten(); got != 1<<20 {
+		t.Errorf("source written = %d, want the larger fetch count", got)
+	}
+	d.mu.Lock()
+	if got := s.copyWritten(); got != 0 {
+		t.Errorf("copy written = %d before conversion, want 0", got)
+	}
+	d.mu.Unlock()
+	s.WritingCopy(dir)
+	d.mu.Lock()
+	if got := s.copyWritten(); got < 32<<10 || got >= 64<<10 {
+		t.Errorf("copy written = %d, want the converted file without the source", got)
+	}
+	d.mu.Unlock()
+}
+
+func TestNewReadsTheRealDisk(t *testing.T) {
+	u, err := statfs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Total == 0 || u.Free > u.Total {
+		t.Errorf("usage = %+v", u)
 	}
 }
 
@@ -86,24 +244,5 @@ func TestSweepEmptiesTheFolder(t *testing.T) {
 	}
 	if err := Sweep(filepath.Join(dir, "missing")); err != nil {
 		t.Errorf("Sweep of a missing folder: %v", err)
-	}
-}
-
-func TestDetachSourceOutlivesClose(t *testing.T) {
-	d := New(100)
-	s := d.Space()
-	if err := s.Reserve(context.Background(), 30); err != nil {
-		t.Fatal(err)
-	}
-	release := s.DetachSource()
-	s.ReleaseSource()
-	s.Close()
-	if d.Used() != 30 {
-		t.Fatalf("used = %d after Close, want the detached source's 30", d.Used())
-	}
-	release()
-	release()
-	if d.Used() != 0 {
-		t.Fatalf("used = %d after release, want 0", d.Used())
 	}
 }

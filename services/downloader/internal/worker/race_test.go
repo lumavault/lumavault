@@ -320,7 +320,7 @@ func TestRaceGetsAFreshWindowAfterWaitingForDisk(t *testing.T) {
 
 func TestFailedRacerGivesBackItsSpace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		disk := tempdisk.New(1000)
+		disk := fakeDisk(2000)
 		w := New(nil, nil, fetchFunc(func(ctx context.Context, _ *cinemav1.DownloadTask, _ string, space fetch.Space, _ fetch.Reporter) (string, error) {
 			if err := space.Reserve(ctx, 100); err != nil {
 				return "", err
@@ -334,16 +334,26 @@ func TestFailedRacerGivesBackItsSpace(t *testing.T) {
 			t.Fatal(err)
 		}
 		<-r.done
-		if used := disk.Used(); used != 0 {
-			t.Errorf("disk still holds %d bytes after the racer failed", used)
+		// A second racer can take the whole disk only if the failed one gave its space back.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if err := disk.Space("", discardLog).Reserve(ctx, 1000); err != nil {
+			t.Errorf("whole disk not free after the racer failed: %v", err)
 		}
 	})
 }
 
-// fullDisk returns a disk whose cap is held by a hog until the returned func frees it.
+// fakeDisk returns an empty disk of the given size with no floor, whatever the real disk holds.
+func fakeDisk(size uint64) *tempdisk.Disk {
+	return tempdisk.NewWithUsage(func() (tempdisk.Usage, error) {
+		return tempdisk.Usage{Total: size, Free: size}, nil
+	}, 0)
+}
+
+// fullDisk returns a disk whose space is held by a hog until the returned func frees it.
 func fullDisk(t *testing.T) (*tempdisk.Disk, func()) {
-	disk := tempdisk.New(100)
-	hog := disk.Space()
+	disk := fakeDisk(100)
+	hog := disk.Space("", discardLog)
 	if err := hog.Reserve(t.Context(), 50); err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +383,7 @@ func TestPlayNowCandidateWaitingForDiskIsNotStalled(t *testing.T) {
 		}()
 		asap := &cinemav1.DownloadTask{Mode: cinemav1.RequestMode_REQUEST_MODE_ASAP}
 		began := time.Now()
-		if _, err := w.fetch(t.Context(), asap, t.TempDir(), disk.Space(), newLease(asap), discardLog); err != nil {
+		if _, err := w.fetch(t.Context(), asap, t.TempDir(), disk.Space("", discardLog), newLease(asap), discardLog); err != nil {
 			t.Fatalf("err = %v, want the candidate to finish once space was free", err)
 		}
 		if got, want := time.Since(began), 3*constants.PlayNowStallTimeout; got != want {
@@ -395,7 +405,7 @@ func TestPlayNowCandidateStallsAfterGettingDiskSpace(t *testing.T) {
 		}()
 		asap := &cinemav1.DownloadTask{Mode: cinemav1.RequestMode_REQUEST_MODE_ASAP}
 		began := time.Now()
-		_, err := w.fetch(t.Context(), asap, t.TempDir(), disk.Space(), newLease(asap), discardLog)
+		_, err := w.fetch(t.Context(), asap, t.TempDir(), disk.Space("", discardLog), newLease(asap), discardLog)
 		if !errors.Is(err, errNoProgress) {
 			t.Fatalf("err = %v, want no progress", err)
 		}
@@ -407,7 +417,7 @@ func TestPlayNowCandidateStallsAfterGettingDiskSpace(t *testing.T) {
 }
 
 func TestRaceWaitsForASiblingToFreeDiskSpace(t *testing.T) {
-	// The harness cap is 1 GiB and each reservation is doubled for the converted copy, so the
+	// The harness disk is 1 GiB and each reservation is doubled for the converted copy, so the
 	// second racer waits for disk until the first one stalls out and gives its space back.
 	path, _ := localFile(t, 128)
 	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {

@@ -495,12 +495,13 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 		opt.finishRetryDelays = []time.Duration{}
 	}
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.subtitles, opt.tunnel, Config{
-		Jobs: jobs, Dir: dir, DiskCapBytes: 1 << 30, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
+		Jobs: jobs, Dir: dir, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
 		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
 		FinishRetryDelays: opt.finishRetryDelays,
 		Relay:             opt.relay,
 	}, opt.log)
+	w.disk = fakeDisk(1 << 30)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &harness{api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}

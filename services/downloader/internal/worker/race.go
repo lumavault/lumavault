@@ -202,6 +202,7 @@ func (w *Worker) race(ctx context.Context, task *cinemav1.DownloadTask, dir stri
 
 // startRacer starts fetching one raced candidate into its own folder.
 func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c *cinemav1.RaceCandidate, dir string, started time.Time, log *slog.Logger) (*racer, error) {
+	srcDir := filepath.Join(dir, constants.RaceDirPrefix+strconv.FormatUint(uint64(c.GetCandidateIndex()), 10))
 	r := &racer{
 		index: c.GetCandidateIndex(),
 		task: &cinemav1.DownloadTask{
@@ -209,8 +210,8 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 			Target: task.GetTarget(), Location: c.GetLocation(), SizeBytes: c.SizeBytes, Mode: task.GetMode(),
 			OriginalLanguage: task.GetOriginalLanguage(),
 		},
-		dir:     filepath.Join(dir, constants.RaceDirPrefix+strconv.FormatUint(uint64(c.GetCandidateIndex()), 10)),
-		space:   w.disk.Space(),
+		dir:     srcDir,
+		space:   w.disk.Space(srcDir, log),
 		done:    make(chan struct{}),
 		started: started,
 	}
@@ -222,7 +223,7 @@ func (w *Worker) startRacer(ctx context.Context, task *cinemav1.DownloadTask, c 
 	r.cancel = cancel
 	go func() {
 		defer close(r.done)
-		src, err := w.fetch(fetchCtx, r.task, r.dir, waitSpace{Space: r.space, onWait: r.waiting.Store}, r, log.With("candidate", r.index))
+		src, err := w.fetch(fetchCtx, r.task, r.dir, waitSpace{Space: r.space, onWait: r.waiting.Store}, countWritten{Reporter: r, space: r.space}, log.With("candidate", r.index))
 		if err != nil {
 			// A failed racer gives its space back now, so a sibling waiting for disk can start.
 			r.space.Close()
