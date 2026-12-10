@@ -10,7 +10,7 @@ import { generateApiKey } from '#/auth/api-keys.js'
 import {
   API_KEY_HEADER,
   DEFAULT_USER_ROLE,
-  DOWNLOADER_KEY_RPCS,
+  RPC_PERMISSIONS,
   SUPER_ADMIN_ROLE,
 } from '#/auth/constants.js'
 import { createApiKey } from '#/data/iam/api-key/create-api-key.js'
@@ -143,18 +143,12 @@ describe('API key sign-in', () => {
   })
 
   it('marks session callers as sessions', async () => {
-    const { viewer } = await requestContext(
-      rpcValues(superAdmin.headers),
-      ctx,
-    )
+    const { viewer } = await requestContext(rpcValues(superAdmin.headers), ctx)
     expect(viewer?.authMethod).toBe('session')
   })
 
   it('accepts a key that has not expired yet', async () => {
-    const { key } = await storeKey(
-      superAdmin.id,
-      new Date(Date.now() + 60_000),
-    )
+    const { key } = await storeKey(superAdmin.id, new Date(Date.now() + 60_000))
     await expect(listHouseholds(withKey(key))).resolves.toBeDefined()
   })
 
@@ -270,7 +264,11 @@ describe('session-only RPCs', () => {
 type UnaryCall = (req: object) => Promise<unknown>
 
 /** Every RPC the API serves, as its service and method name, from the loaded modules. */
-function registeredRpcs(): { service: DescService; name: string; localName: string }[] {
+function registeredRpcs(): {
+  service: DescService
+  name: string
+  localName: string
+}[] {
   const router = createConnectRouter()
   for (const m of modules) {
     m.rpc?.(router, ctx)
@@ -311,7 +309,7 @@ async function callEmpty(
 
 describe('downloader keys', () => {
   const allowed = new Set(
-    DOWNLOADER_KEY_RPCS.map((m) => `${m.parent.typeName}/${m.name}`),
+    RPC_PERMISSIONS.map(([m]) => `${m.parent.typeName}/${m.name}`),
   )
 
   it('lists only RPCs the API serves', () => {

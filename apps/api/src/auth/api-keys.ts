@@ -1,11 +1,9 @@
 import { randomBytes } from 'node:crypto'
-import type { DescMethod } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   API_KEY_LAST_USED_THROTTLE_MS,
   API_KEY_PREFIX,
   API_KEY_SHORT_ID_BYTES,
-  DOWNLOADER_KEY_RPCS,
   SUPER_ADMIN_ROLE,
 } from '#/auth/constants.js'
 import { hasUserRole } from '#/auth/role-checks.js'
@@ -13,10 +11,7 @@ import { getApiKeyByHash } from '#/data/iam/api-key/get-api-key.js'
 import type { ApiKeyOwner } from '#/data/iam/api-key/types.js'
 import { touchApiKeyLastUsed } from '#/data/iam/api-key/update-api-key.js'
 import type { DbOrTx } from '#/db/index.js'
-import {
-  API_KEY_KIND_DOWNLOADER,
-  type ApiKeyKind,
-} from '#/iam/constants.js'
+import type { ApiKeyKind } from '#/iam/constants.js'
 import { hashSecret, newSecret } from '#/lib/secrets.js'
 
 export interface GeneratedApiKey {
@@ -69,18 +64,6 @@ export async function authenticateApiKey(
     new Date(now.getTime() - API_KEY_LAST_USED_THROTTLE_MS),
   )
   return { owner, kind: apiKey.kind }
-}
-
-// Matched by name, not object identity, so a second copy of the generated code still matches.
-const downloaderKeyRpcs = new Set(DOWNLOADER_KEY_RPCS.map(rpcName))
-
-function rpcName(method: DescMethod): string {
-  return `${method.parent.typeName}/${method.name}`
-}
-
-/** Whether a key of this kind may call this RPC. A Super-Admin key may call any. */
-export function apiKeyMayCall(kind: ApiKeyKind, method: DescMethod): boolean {
-  return kind !== API_KEY_KIND_DOWNLOADER || downloaderKeyRpcs.has(rpcName(method))
 }
 
 function unauthenticated(message: string): ConnectError {

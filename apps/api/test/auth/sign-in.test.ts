@@ -243,10 +243,11 @@ describe('set password', () => {
     })
     expect(magicReq.status).toBe(200)
     const link = new URL(email.sent[0]!.url)
-    const verify = await allowSignUp(async () =>
-      await app.request(link.pathname + link.search, {
-        headers: { origin: PORTAL },
-      }),
+    const verify = await allowSignUp(
+      async () =>
+        await app.request(link.pathname + link.search, {
+          headers: { origin: PORTAL },
+        }),
     )
     expect(verify.status).toBe(302)
     const cookie = cookieFrom(verify)

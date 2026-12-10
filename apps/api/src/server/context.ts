@@ -5,9 +5,9 @@ import {
   type ContextValues,
   type Interceptor,
 } from '@connectrpc/connect'
-import { apiKeyMayCall, authenticateApiKey } from '#/auth/api-keys.js'
+import { authenticateApiKey } from '#/auth/api-keys.js'
 import { API_KEY_HEADER, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
-import { hasUserRole } from '#/auth/role-checks.js'
+import { callerRole, hasUserRole, roleMayCall } from '#/auth/role-checks.js'
 import { getHouseholdByUserId } from '#/data/iam/household/get-household.js'
 import type { HouseholdMembership } from '#/data/iam/household/types.js'
 import type { ApiKeyKind } from '#/iam/constants.js'
@@ -83,7 +83,7 @@ async function resolveViewer(
       apiKey,
       new Date(),
     )
-    // A downloader key passes Super-Admin guards too; limitApiKeys keeps it to its RPCs.
+    // A Downloader key passes Super-Admin guards too; limitApiKeys holds it to its role.
     return {
       userId: owner.id,
       name: owner.name,
@@ -108,14 +108,16 @@ async function resolveViewer(
 }
 
 /**
- * Refuses an RPC its API key may not call, before the handler runs. It runs on every RPC,
- * public ones included, so a limited key never reaches anything off its list.
+ * Refuses an RPC the caller's access-control role does not grant, before the handler runs. It
+ * runs on every RPC, public ones included, so a limited key never reaches anything else.
  */
 export function limitApiKeys(ctx: ModuleContext): Interceptor {
   return (next) => async (req) => {
+    // Only API keys carry roles today, so sessions skip the lookup until they get roles too.
     if (req.header.has(API_KEY_HEADER)) {
       const { viewer } = await requestContext(req.contextValues, ctx)
-      if (viewer?.apiKeyKind && !apiKeyMayCall(viewer.apiKeyKind, req.method)) {
+      const role = viewer && callerRole(viewer)
+      if (role && !roleMayCall(role, req.method)) {
         throw new ConnectError(
           'this API key may not call this RPC',
           Code.PermissionDenied,
