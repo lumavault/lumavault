@@ -58,12 +58,12 @@ export const module: ApiModule = {
       id: CINEMA_MATCHER_WORKER_ID,
       name: 'Cinema auto-matcher',
       description:
-        'Matches unmatched Cinema media files against TMDB, bypassing the 15-minute uncertain retry backoff.',
+        'Matches unmatched Cinema media files against TMDB. A manual run skips the 15-minute wait for uncertain files and the backoff for files that keep failing.',
       schedule: 'Every 30 seconds (15m retry backoff)',
       async run(ctx, { trigger }) {
         const summary = matcher
           ? await matcher.runOnce({
-              bypassUncertainBackoff: trigger === 'manual',
+              bypassBackoff: trigger === 'manual',
             })
           : await matchUnmatchedMediaFiles(ctx)
         return formatMatchSummary(summary)

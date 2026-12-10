@@ -1,9 +1,9 @@
-import { resolveArtSlotUpdate } from '#/data/cinema/art.js'
+import { resolveArtSlotUpdate, type ArtSlotRetry } from '#/data/cinema/art.js'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
 import type { UpdateMovieArtInput, UpdateMovieArtResult } from './types.js'
 
@@ -77,6 +77,32 @@ export async function updateMovieArt(
     applied: { poster: poster.applied, backdrop: backdrop.applied },
     replacedObjectIds: [...replaced],
   }
+}
+
+/** Stores the backoff state of a movie's poster or backdrop; leaves updatedAt alone, as the art itself did not change. */
+export async function updateMovieArtRetry(
+  db: DbOrTx,
+  movieId: string,
+  slot: 'poster' | 'backdrop',
+  retry: ArtSlotRetry,
+): Promise<void> {
+  const columns =
+    slot === 'poster'
+      ? {
+          posterFailures: retry.failures,
+          posterNextTryAt: retry.nextTryAt,
+          posterGaveUpPath: retry.gaveUpPath,
+        }
+      : {
+          backdropFailures: retry.failures,
+          backdropNextTryAt: retry.nextTryAt,
+          backdropGaveUpPath: retry.gaveUpPath,
+        }
+  await db
+    .update(cinemaMovies)
+    .set({ ...columns, updatedAt: sql`${cinemaMovies.updatedAt}` })
+    .where(eq(cinemaMovies.id, uuid(movieId)))
+    .catch(noRowsOnBadUuid)
 }
 
 /** Stores a movie's original language, for movies added before the column existed. */

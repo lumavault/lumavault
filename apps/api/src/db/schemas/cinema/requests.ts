@@ -145,6 +145,10 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // Lease expirations on the current candidate, so one that keeps crashing the downloader is
     // failed rather than retried forever. Resets when the job moves to another candidate.
     leaseExpirations: integer('lease_expirations').notNull().default(0),
+    // Ranking passes in a row that got no answer while the job had no candidates, and when the
+    // candidate sweep may ask sources again. Both reset once candidates are stored.
+    rankFailures: integer('rank_failures').notNull().default(0),
+    nextRankAt: timestamp('next_rank_at', { withTimezone: true }),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`'0'`),
@@ -206,6 +210,10 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     check(
       'download_jobs_lease_expirations_nonnegative',
       sql`${t.leaseExpirations} >= 0`,
+    ),
+    check(
+      'download_jobs_rank_failures_nonnegative',
+      sql`${t.rankFailures} >= 0`,
     ),
     check(
       'download_jobs_race_winner_range',

@@ -4,6 +4,10 @@ export const ART_SYNC_INTERVAL_MS = 30_000
 // Catalog rows fetched per keyset page during one art sweep.
 export const ART_SYNC_BATCH_SIZE = 50
 
+// Failed copies in a row after which a slot whose image returned 404 is not tried again
+// until TMDB reports a different path. About half an hour with the failure backoff.
+export const ART_GIVE_UP_FAILURES = 5
+
 // Public TMDB image CDN base URL. Image fetches require no API key.
 export const DEFAULT_TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p'
 

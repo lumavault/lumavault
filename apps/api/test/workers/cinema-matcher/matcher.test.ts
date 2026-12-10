@@ -517,6 +517,76 @@ describe('cinema-matcher worker', () => {
     )
   })
 
+  it('backs off a file whose match keeps failing with a non-TMDB error, without blocking others', async () => {
+    const broken = await seedUnmatchedFile('Dune.Part.Two.2024.mp4')
+    const healthy = await seedUnmatchedFile('The Matrix (1999).mp4')
+    let failSearch = true
+    const brokenCtx = {
+      ...ctx,
+      tmdb: {
+        ...ctx.tmdb!,
+        async search(query: string, kind: 'movie' | 'series') {
+          if (failSearch && query.toLowerCase().includes('dune')) {
+            throw new Error('parse failure')
+          }
+          return ctx.tmdb!.search(query, kind)
+        },
+      },
+    }
+    const errors: unknown[] = []
+    let currentTime = FIXED_NOW()
+    const sweep = (options: { ignoreFailureBackoff?: boolean } = {}) =>
+      matchUnmatchedMediaFiles(brokenCtx, {
+        now: () => currentTime,
+        onError: (err) => errors.push(err),
+        ...options,
+      })
+    const retryOf = async () => {
+      const [row] = await database.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.id, broken.id))
+      return row!
+    }
+
+    // The failing file is counted and backed off; the file after it still matches.
+    expect(await sweep()).toEqual({
+      matched: 1,
+      skipped: 1,
+      stoppedByCatalogError: false,
+    })
+    expect(errors).toHaveLength(1)
+    expect(
+      (await getMediaFileById(database.db, healthy.id))?.movie,
+    ).not.toBeNull()
+    const first = await retryOf()
+    expect(first.matchFailures).toBe(1)
+    const waitMs = first.nextMatchAt!.getTime() - currentTime
+    expect(waitMs).toBeGreaterThanOrEqual(48_000)
+    expect(waitMs).toBeLessThanOrEqual(72_000)
+
+    // Thirty seconds later it is not due: no new try, no new log line.
+    currentTime += 30_000
+    expect(await sweep()).toEqual({
+      matched: 0,
+      skipped: 0,
+      stoppedByCatalogError: false,
+    })
+    expect(errors).toHaveLength(1)
+
+    // A manual pass ignores the backoff; once the error is gone the file matches and resets.
+    failSearch = false
+    expect(await sweep({ ignoreFailureBackoff: true })).toEqual({
+      matched: 1,
+      skipped: 0,
+      stoppedByCatalogError: false,
+    })
+    expect(await retryOf()).toMatchObject({
+      matchFailures: 0,
+      nextMatchAt: null,
+    })
+  })
+
   it('skips silently when TMDB_API_KEY is not configured', async () => {
     await seedUnmatchedFile('Dune.Part.Two.2024.mp4')
     const unconfiguredCtx = createTestContext(database, { gateway })
@@ -600,8 +670,8 @@ describe('cinema-matcher worker', () => {
     })
     expect(tmdbRequests.length).toBe(requestsAfterFirst)
 
-    // An on-demand pass with bypassUncertainBackoff retries and matches immediately.
-    expect(await matcher.runOnce({ bypassUncertainBackoff: true })).toEqual({
+    // An on-demand pass with bypassBackoff retries and matches immediately.
+    expect(await matcher.runOnce({ bypassBackoff: true })).toEqual({
       matched: 1,
       skipped: 0,
       stoppedByCatalogError: false,

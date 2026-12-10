@@ -184,3 +184,15 @@ export async function setMediaFileUpgradeCheckedAt(
     .set({ upgradeCheckedAt: checkedAt })
     .where(eq(cinemaMediaFiles.id, mediaFileId))
 }
+
+/** Stores how many match tries in a row failed for a file and when the matcher may try again. */
+export async function updateMediaFileMatchRetry(
+  db: DbOrTx,
+  mediaFileId: string,
+  retry: { matchFailures: number; nextMatchAt: Date | null },
+): Promise<void> {
+  await db
+    .update(cinemaMediaFiles)
+    .set(retry)
+    .where(eq(cinemaMediaFiles.id, mediaFileId))
+}

@@ -1,4 +1,4 @@
-import { artSlotNeedsSync } from '#/data/cinema/art.js'
+import { artSlotDue, artSlotNeedsSync } from '#/data/cinema/art.js'
 import { getSeriesHeadersByIds } from '#/data/cinema/series/get-series.js'
 import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
 import {
@@ -357,7 +357,7 @@ export async function getEpisodeSeriesId(
 /** Keyset-paged episodes whose still needs copying, replacing, or clearing. */
 export async function getEpisodesNeedingArt(
   db: DbOrTx,
-  options: { after?: PageCursor; limit: number },
+  options: { after?: PageCursor; limit: number; now: Date },
 ): Promise<EpisodeArtTarget[]> {
   const rows = await db
     .select({
@@ -371,11 +371,19 @@ export async function getEpisodesNeedingArt(
     )
     .where(
       and(
-        artSlotNeedsSync(
-          cinemaEpisodes.stillPath,
-          cinemaEpisodes.stillSyncedPath,
-          cinemaEpisodes.stillObjectId,
-          stillClaim.objectId,
+        and(
+          artSlotNeedsSync(
+            cinemaEpisodes.stillPath,
+            cinemaEpisodes.stillSyncedPath,
+            cinemaEpisodes.stillObjectId,
+            stillClaim.objectId,
+          ),
+          artSlotDue(
+            cinemaEpisodes.stillPath,
+            cinemaEpisodes.stillNextTryAt,
+            cinemaEpisodes.stillGaveUpPath,
+            options.now,
+          ),
         ),
         options.after
           ? keysetAfterTz(
@@ -396,5 +404,10 @@ export async function getEpisodesNeedingArt(
     stillSyncedPath: row.episode.stillSyncedPath,
     stillObjectId: row.episode.stillObjectId,
     stillClaimActive: row.stillClaim !== null,
+    stillRetry: {
+      failures: row.episode.stillFailures,
+      nextTryAt: row.episode.stillNextTryAt,
+      gaveUpPath: row.episode.stillGaveUpPath,
+    },
   }))
 }
