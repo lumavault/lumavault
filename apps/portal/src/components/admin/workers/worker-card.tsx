@@ -68,14 +68,15 @@ export function WorkerCard({
   onRequestApprove,
   lastSweep,
 }: WorkerCardProps) {
-  const [ignoreGraceChecked, setIgnoreGrace] = React.useState(false)
+  const [ignoreGrace, setIgnoreGrace] = React.useState(false)
   const checkboxId = `ignore-grace-${worker.id}`
   const isRunning = isPending || worker.running
   const failed = worker.lastRun?.status === WorkerRunStatus.FAILED
   const approveOffered =
     lastSweep?.sweep?.refusal === GarbageCollectionRefusal.TOO_LARGE
-  // RunWorker rejects the minimum grace period together with an approval.
-  const ignoreGrace = ignoreGraceChecked && !approveOffered
+  // RunWorker rejects the minimum grace period together with an approval, so drop any
+  // earlier tick rather than letting it come back once the approved sweep lands.
+  if (approveOffered && ignoreGrace) setIgnoreGrace(false)
 
   function handleRunClick() {
     if (worker.supportsIgnoreGracePeriod && ignoreGrace) {

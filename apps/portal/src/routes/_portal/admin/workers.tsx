@@ -95,7 +95,10 @@ function AdminWorkersPage() {
             variant="outline"
             size="sm"
             disabled={workersQuery.isFetching}
-            onClick={() => void workersQuery.refetch()}
+            onClick={() => {
+              void workersQuery.refetch()
+              if (hasGc) void sweepQuery.refetch()
+            }}
           >
             <RefreshCwIcon data-icon="inline-start" />
             Refresh

@@ -17,7 +17,7 @@ import {
   WorkerSchema,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -323,8 +323,8 @@ describe('Super-Admin workers route (/admin/workers)', () => {
       return { runCalls, sweepReads, previewCalls }
     }
 
-    it('says when the Gateway has not finished a sweep yet', async () => {
-      renderGc({ sweep: undefined })
+    it('says when the Gateway has not finished a sweep yet, and Refresh rereads it', async () => {
+      const { sweepReads } = renderGc({ sweep: undefined })
       expect(
         await screen.findByText(
           'The Gateway has not finished a sweep since it started.',
@@ -333,6 +333,12 @@ describe('Super-Admin workers route (/admin/workers)', () => {
       expect(
         screen.queryByRole('button', { name: 'Approve sweep' }),
       ).not.toBeInTheDocument()
+
+      const reads = sweepReads.mock.calls.length
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+      await waitFor(() =>
+        expect(sweepReads.mock.calls.length).toBeGreaterThan(reads),
+      )
     })
 
     it('warns to check the data folder mounts on a no-references refusal, with no approval', async () => {

@@ -38,8 +38,11 @@ function sweepOutcome(sweep: GarbageCollectionSweep): string {
   if (sweep.deletedCount === 0n) {
     return 'Finished with nothing to delete.'
   }
+  // deleted_count also counts stale temp files, which delete_bytes does not cover.
+  const bytes =
+    sweep.deleteChunks > 0n ? ` (${formatBytes(sweep.deleteBytes)})` : ''
   const approved = sweep.allowLargeSweep ? ' Large sweep approved.' : ''
-  return `Deleted ${sweep.deletedCount.toString()} unused files (${formatBytes(sweep.deleteBytes)}).${approved}`
+  return `Deleted ${sweep.deletedCount.toString()} unused files${bytes}.${approved}`
 }
 
 export function GcSweepSummary({ state }: { state: LastSweepState }) {
