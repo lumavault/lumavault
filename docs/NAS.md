@@ -63,8 +63,11 @@ The stack keeps its data in four folders you choose.
 - Postgres must be on a disk inside the NAS, never a network share. A database on a network
   share can be corrupted by a dropped connection.
 - The Gateway folder holds every photo, movie and game, so put it on your big storage pool.
-- The downloader folder holds partial downloads while they convert, up to 200 GiB. Create it
-  even if you never turn the downloader on.
+- The downloader folder holds partial downloads while they convert. Put it on a disk of its
+  own, apart from the Gateway folder, so a big download cannot fill the disk your media lives
+  on. A 500 GB SSD works, and so does a 2 TB one: a job holds room for twice its source file,
+  and more space just lets more jobs run at once. Create the folder even if you never turn the
+  downloader on.
 - The dumps folder holds a copy of Postgres from before each upgrade that changed it, the
   newest 5. Each copy is about the size of the database. Keep it outside the Postgres folder.
 
@@ -219,6 +222,20 @@ If the `vpn` container restarts, the downloader loses its network with it. About
 it exits, and Docker starts it again on the VPN's new network. Docker cannot start it while the
 VPN is stopped, so after you stop the VPN yourself, bring both back with `docker compose up -d`.
 `docker compose ps` shows the downloader as unhealthy while the tunnel is down.
+
+### Scratch space
+
+The downloader checks the real free space on its disk before each job, and keeps
+`LUMAVAULT_DOWNLOADER_DISK_FLOOR` free. The default is `50GiB`. A job that does not fit waits
+until space frees up. A file bigger than the whole disk minus the floor is skipped.
+
+Write the floor in B, MiB, GiB or TiB. It does not read `GB`. To change it, uncomment the line
+in `.env` and run `docker compose up -d`.
+
+If the downloader folder is on the same disk as the Gateway folder, raise the floor to at least
+`LUMAVAULT_FREE_SPACE_RESERVE`. Otherwise a download can use the space the Gateway holds back
+and stop uploads. Moving to a bigger disk later needs no change: the floor does not depend on
+the disk's size.
 
 ## Turn on backups
 

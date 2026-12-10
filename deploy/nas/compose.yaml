@@ -296,8 +296,10 @@ services:
       # Checks Play now relay links; the API signs them with the same secret.
       LUMAVAULT_RELAY_SECRET: ${LUMAVAULT_RELAY_SECRET:?set LUMAVAULT_RELAY_SECRET in .env (openssl rand -hex 32)}
       LUMAVAULT_RELAY_PORT: '8081'
+      # Scratch space always left free. Jobs wait when a download would eat into it.
+      LUMAVAULT_DOWNLOADER_DISK_FLOOR: ${LUMAVAULT_DOWNLOADER_DISK_FLOOR:-50GiB}
     volumes:
-      # Partial downloads and conversions, up to the downloader's 200 GiB disk cap.
+      # Partial downloads and conversions. Best on a disk of its own (docs/NAS.md).
       - ${LUMAVAULT_DOWNLOADER_DIR:?set LUMAVAULT_DOWNLOADER_DIR in .env to the downloader's scratch folder}:/data
     # The image's own healthcheck runs the VPN check the downloader gates claims on. When the VPN
     # container restarts, the downloader exits within about 30 seconds and this restart policy
