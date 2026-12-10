@@ -45,9 +45,9 @@ export function isPostgresNotReady(err: unknown): boolean {
   if (code !== undefined) {
     return POSTGRES_NOT_READY_CODES.has(code)
   }
-  return (
-    err instanceof Error &&
-    err.message.startsWith(CONNECTION_TERMINATED_MESSAGE)
+  return [err, (err as { cause?: unknown }).cause].some(
+    (e) =>
+      e instanceof Error && e.message.startsWith(CONNECTION_TERMINATED_MESSAGE),
   )
 }
 
