@@ -1,100 +1,63 @@
-# Serving LumaVault on your own domain
+# Running prod on a Mac
 
-These steps put a home LumaVault server on the internet under a domain you own. A free Cloudflare
-Tunnel carries visitors to this machine, so you never open ports on your router, and it keeps
-working behind a VPN or a changing home IP. Cloudflare handles HTTPS. On this machine, Caddy sends
-each subdomain to the right service.
+LumaVault's real home is a NAS, set up with [the NAS guide](NAS.md). `make prod` runs that same
+stack on a Mac, from images built out of your checkout, so you can try a change in the exact
+prod setup before it ships. It is the same Docker Compose stack, with the same settings and the
+same Cloudflare Tunnel setup.
 
-| Subdomain               | Serves                                         |
-| :---------------------- | :--------------------------------------------- |
-| `portal.<your domain>`  | The Portal web app                             |
-| `cinema.<your domain>`  | The Cinema web app                             |
-| `api.<your domain>`     | The API on port 4000                           |
-| `storage.<your domain>` | The Storage Gateway on port 8080 (media bytes) |
-| `relay.<your domain>`   | The downloader's Play now relay on port 8081   |
+## How it differs from the NAS
 
-The Storage Gateway must be public too: browsers stream video and download files from it
-directly, using short-lived signed links that the API hands out.
+- The images are built from your checkout and tagged `local`, instead of pulled at a published
+  commit. `make prod-build` builds them without starting anything.
+- The settings live in `deploy/nas/.env` in your checkout. It is gitignored.
+- The Mac needs a tunnel of its own. Two machines running one tunnel split visitors between
+  them, so never reuse the NAS's token. Cloudflare lets each hostname point at one tunnel only,
+  so the Mac also needs a different domain from the NAS.
+- It starts with an empty database and empty data folders. Nothing is copied from `make dev`.
 
-Cloudflare's free plan terms discourage serving lots of video through it. Light, personal use is
-usually fine; heavy streaming may get flagged.
+## Set it up
 
-## 1. Move your domain's DNS to Cloudflare
+1. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) or
+   [OrbStack](https://orbstack.dev).
+2. Copy the settings template:
 
-1. Create a free account at https://dash.cloudflare.com and choose "Add a domain".
-2. Pick the Free plan. Cloudflare shows two nameservers.
-3. At the company you bought the domain from, replace its nameservers with those two.
-4. Wait until Cloudflare emails that the domain is active. This is often minutes, sometimes hours.
+   ```bash
+   cp deploy/nas/.env.example deploy/nas/.env
+   ```
 
-## 2. Install the tools
+3. Follow the NAS guide's steps 2 (data folders), 4 (DNS), 5 (tunnel) and 6 (settings), using
+   folders on the Mac and `deploy/nas/.env`. Set `LUMAVAULT_IMAGE_TAG=local`, so plain
+   `docker compose` commands find the images `make prod` built.
+4. Build and start everything:
 
-```bash
-brew install caddy cloudflared
-```
+   ```bash
+   make prod
+   ```
 
-## 3. Settings
+Open `https://portal.<your domain>` and finish first-time setup. The downloader stays off until
+you turn it on in `deploy/nas/.env`, as in the NAS guide.
 
-Add these to `.env` at the repo root. Generate each secret with `openssl rand -hex 32`.
+The stack keeps running in the background. Keep the Mac awake while it serves, for example with
+`caffeinate -s` in a spare terminal.
 
-```
-LUMAVAULT_DOMAIN=example.com
-LUMAVAULT_TICKET_SECRET=...
-LUMAVAULT_SERVICE_KEY=...
-BETTER_AUTH_SECRET=...
-LUMAVAULT_RELAY_SECRET=...
-SMTP_URL=smtps://user:password@smtp.example.com:465
-```
+## Everyday tasks
 
-`SMTP_URL` is the mail server that sends invites, sign-in links and password resets, for example
-your email provider's SMTP relay. The API refuses to start without it outside development.
-
-Everything else is derived from the domain: the public URLs of each app, the sign-in cookie
-shared across subdomains, and trusting the forwarded visitor address. Any of them can still be
-overridden in `.env` (see `scripts/prod.sh`).
-
-If you have not finished first-time setup yet, also set `LUMAVAULT_ADMIN_EMAIL` to your email,
-or finish setup before going public. Until setup is done, whoever opens the Portal first becomes
-the Super-Admin, and this setting limits that to your address.
-
-Optional settings:
-
-- `TMDB_API_KEY` turns on Cinema catalog lookups.
-
-`make prod` also starts the Cinema downloader behind the VPN, so it needs the VPN settings from
-[the downloader setup](../services/downloader/README.md#setup) too.
-
-## 4. Create the tunnel, once
+The NAS guide's everyday commands work from the repo root once you add the compose file:
 
 ```bash
-make prod-tunnel
-```
-
-A browser opens: sign in to Cloudflare and pick your domain. The command then creates a tunnel
-named `lumavault` and the five subdomain records pointing at it. Running it again is harmless,
-and adds any record a newer version needs.
-
-## 5. Run
-
-Start Postgres and Mailpit, then build and serve everything:
-
-```bash
-docker compose up -d
+docker compose -f deploy/nas/compose.yaml ps
 ```
 
 ```bash
-make prod
+docker compose -f deploy/nas/compose.yaml logs --tail 200 api
 ```
 
-Open `https://portal.<your domain>`. Ctrl-C stops everything. `make prod-build` builds without
-starting anything.
+```bash
+docker compose -f deploy/nas/compose.yaml stop
+```
 
-Keep the Mac awake while serving, for example with `caffeinate -s make prod`.
+To run your latest code, run `make prod` again. It rebuilds the images and restarts the
+containers whose image changed.
 
-## Notes
-
-The API signs browser links with the public storage address, but makes its own Gateway calls on
-`http://127.0.0.1:8080` (`LUMAVAULT_GATEWAY_INTERNAL_URL`). Those calls never leave the machine,
-so they keep working when a network filter or an outage blocks the domain from home.
-
-Passkeys are tied to the Portal's hostname, so passkeys created on `localhost` do not carry over.
-Sign in with an email link first and add a new passkey.
+Passkeys are tied to the Portal's hostname, so passkeys created on `localhost` with `make dev`
+do not carry over. Sign in with an email link first and add a new passkey.

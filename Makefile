@@ -18,7 +18,7 @@ JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
 SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
-.PHONY: proto build test lint ci check-api-dist run dev prod prod-build prod-tunnel flows flows-ui clean \
+.PHONY: proto build test lint ci check-api-dist run dev prod prod-build flows flows-ui clean \
 	backup backup-init backup-check restore \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
@@ -79,7 +79,7 @@ test-swift: $(PROTO_STAMP)
 	swift test --package-path packages/apple
 	swift test --package-path apps/cinema/apple/Cinema
 
-# Verifies the compiled API loads every module under plain Node ESM (same loader as make prod).
+# Verifies the compiled API loads every module under plain Node ESM (same loader as the API image).
 check-api-dist: $(SDK_BUILD)
 	$(PNPM) --filter @lumavault/api run build
 	node --conditions=@lumavault/dist --input-type=module -e "import { loadModules } from './apps/api/dist/server/modules.js'; const mods = await loadModules(); if (mods.length === 0) throw new Error('no modules loaded');"
@@ -104,15 +104,19 @@ run: $(PROTO_STAMP)
 dev:
 	$(DEV_FREE_SPACE_RESERVE) ./scripts/dev.sh
 
-# Build for LUMAVAULT_DOMAIN and serve it through a Cloudflare Tunnel. See docs/CUSTOM_DOMAIN.md.
-prod:
-	./scripts/prod.sh
+# Run the NAS stack from deploy/nas/compose.yaml on this machine, with images built from this
+# checkout and tagged local instead of the published ones. Settings live in deploy/nas/.env, and
+# the tunnel token must be this machine's own so it never splits visitors with the NAS. See
+# docs/CUSTOM_DOMAIN.md.
+prod: prod-build
+	LUMAVAULT_IMAGE_TAG=local docker compose -f deploy/nas/compose.yaml up -d
 
-prod-build:
-	./scripts/prod.sh build
-
-prod-tunnel:
-	./scripts/prod.sh tunnel
+# The Dockerfiles copy the generated stubs from the build context, as in CI's publish job.
+prod-build: $(PROTO_STAMP)
+	docker build -t ghcr.io/lumavault/gateway:local -f deploy/docker/gateway.Dockerfile .
+	docker build -t ghcr.io/lumavault/api:local -f deploy/docker/api.Dockerfile .
+	docker build -t ghcr.io/lumavault/web:local -f deploy/docker/web.Dockerfile .
+	docker build -t ghcr.io/lumavault/downloader:local -f deploy/docker/downloader.Dockerfile services/downloader
 
 # Run the nightly backup now, create the restic repository once, or fill an empty Postgres and an
 # empty Gateway data folder from a snapshot (the latest unless SNAPSHOT is set). See docs/BACKUPS.md.
