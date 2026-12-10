@@ -23,6 +23,10 @@ import (
 // would never end.
 var ErrTooLarge = errors.New("file is too large for the scratch disk")
 
+// ErrUnreadable marks a scratch disk whose size and free space could not be read, a problem
+// with the machine rather than the file.
+var ErrUnreadable = errors.New("could not read the scratch disk's free space")
+
 // Usage is a filesystem's size and the bytes still free on it.
 type Usage struct {
 	Total, Free uint64
@@ -121,7 +125,7 @@ func (s *Space) Reserve(ctx context.Context, sourceBytes uint64) error {
 		u, err := d.usage()
 		if err != nil {
 			d.mu.Unlock()
-			return fmt.Errorf("read scratch disk usage: %w", err)
+			return fmt.Errorf("%w: %w", ErrUnreadable, err)
 		}
 		if u.Total < d.floor || need > u.Total-d.floor {
 			d.mu.Unlock()
@@ -166,6 +170,20 @@ func (s *Space) WritingCopy(dir string) {
 	s.disk.mu.Lock()
 	defer s.disk.mu.Unlock()
 	s.copyDir = dir
+}
+
+// SourceDeleted says the source folder is gone while its share is still held, because later
+// copies such as HLS take its place on disk. From then on the share counts as written only
+// what the job folder holds beyond the copy's share. A detached share keeps counting its
+// fetched bytes, since that file lives on outside the folder.
+func (s *Space) SourceDeleted() {
+	s.disk.mu.Lock()
+	defer s.disk.mu.Unlock()
+	if s.source == nil || s.copy == nil {
+		return
+	}
+	copyBytes := s.copy.bytes
+	s.source.written = func() uint64 { return subFloor(s.copyWritten(), copyBytes) }
 }
 
 func (s *Space) sourceWritten() uint64 {

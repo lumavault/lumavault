@@ -59,14 +59,15 @@ func (k failureKind) wire() cinemav1.DownloadFailureKind {
 // fit is not retried forever. Any other error while the VPN is down is retryable, since the
 // claim loop waits for the tunnel before trying again. An API rejection of the file itself
 // (InvalidArgument) still blames the release even when the call was marked retryable. A
-// stalled ffmpeg or a full scratch disk points at the machine, not the release, so both retry.
+// stalled ffmpeg, a full scratch disk, or one whose free space cannot be read points at the
+// machine, not the release, so all retry.
 func classify(err error, vpnDown bool) failureKind {
 	switch {
 	case errors.Is(err, tempdisk.ErrTooLarge),
 		errors.Is(err, errNotHigherPreset),
 		errors.Is(err, errDurationOff):
 		return failSkip
-	case vpnDown, errors.Is(err, convert.ErrStalled), diskFull(err):
+	case vpnDown, errors.Is(err, convert.ErrStalled), diskFull(err), errors.Is(err, tempdisk.ErrUnreadable):
 		return failRetry
 	case connect.CodeOf(err) == connect.CodeInvalidArgument:
 		return failRelease

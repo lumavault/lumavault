@@ -45,6 +45,9 @@ const ConversionSpaceFactor = 2
 // the downloader wakes it.
 const ScratchRecheckInterval = 30 * time.Second
 
+// File sizes on disk are counted in blocks of this many bytes on Linux and macOS alike.
+const StatBlockBytes = 512
+
 // Names inside a job's temp folder. The source goes in its own subfolder so its name never
 // clashes with the converted file.
 const (

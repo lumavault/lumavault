@@ -2,6 +2,7 @@ package tempdisk
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -137,6 +138,14 @@ func TestReserveStopsWhenCancelled(t *testing.T) {
 	}
 }
 
+func TestReserveReportsAnUnreadableDisk(t *testing.T) {
+	d := NewWithUsage(func() (Usage, error) { return Usage{}, os.ErrNotExist }, 0)
+	err := d.Space("", nil).Reserve(context.Background(), 1)
+	if !errors.Is(err, ErrUnreadable) || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("err = %v, want ErrUnreadable wrapping the cause", err)
+	}
+}
+
 func TestReserveRefusesWhatCanNeverFit(t *testing.T) {
 	// 900 above the floor fits a 450 source and its copy, but not 451, however much is free.
 	d, _ := newFake(1000, 1000, 100)
@@ -151,6 +160,60 @@ func TestReserveRefusesWhatCanNeverFit(t *testing.T) {
 	small, _ := newFake(50, 50, 100)
 	if err := small.Space("", nil).Reserve(context.Background(), 1); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("disk below its floor: err = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestDeletedSourceLeavesRoomForLaterCopies(t *testing.T) {
+	const size = 64 << 10
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "source")
+	writeRandom(t, filepath.Join(srcDir, "movie.mkv"), size)
+	unwritten := func(d *Disk) uint64 {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.unwritten()
+	}
+
+	for _, detached := range []bool{false, true} {
+		d, _ := newFake(1<<30, 1<<30, 0)
+		s := d.Space(srcDir, nil)
+		if err := s.Reserve(context.Background(), size); err != nil {
+			t.Fatal(err)
+		}
+		s.Wrote(size)
+		if detached {
+			s.DetachSource()
+		}
+		s.WritingCopy(dir)
+		writeRandom(t, filepath.Join(dir, "movie.mp4"), size/2)
+		if err := os.RemoveAll(srcDir); err != nil {
+			t.Fatal(err)
+		}
+		s.SourceDeleted()
+		// The HLS copies still to come take the deleted source's place, so all of the
+		// reservation beyond what the folder holds stays promised. A detached source is a kept
+		// file outside the folder, already on disk, so it promises nothing.
+		want := uint64(2*size - size/2)
+		if detached {
+			want = size - size/2
+		}
+		if got := unwritten(d); got > want || got+8<<10 < want {
+			t.Errorf("detached=%v: unwritten = %d, want about %d", detached, got, want)
+		}
+		writeRandom(t, filepath.Join(srcDir, "movie.mkv"), size)
+	}
+}
+
+func writeRandom(t *testing.T, path string, n int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Random bytes, since a compressing filesystem stores zeros in almost no blocks.
+	data := make([]byte, n)
+	_, _ = rand.Read(data)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -187,13 +250,8 @@ func TestWrittenCountsFilesInTheJobFolder(t *testing.T) {
 	if err := os.MkdirAll(srcDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	write := func(path string, n int) {
-		if err := os.WriteFile(path, make([]byte, n), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(filepath.Join(srcDir, "movie.mkv"), 64<<10)
-	write(filepath.Join(dir, "movie.mp4"), 32<<10)
+	writeRandom(t, filepath.Join(srcDir, "movie.mkv"), 64<<10)
+	writeRandom(t, filepath.Join(dir, "movie.mp4"), 32<<10)
 
 	d, _ := newFake(1<<30, 1<<30, 0)
 	s := d.Space(srcDir, nil)
@@ -217,7 +275,7 @@ func TestWrittenCountsFilesInTheJobFolder(t *testing.T) {
 	d.mu.Unlock()
 }
 
-func TestNewReadsTheRealDisk(t *testing.T) {
+func TestStatfsReadsTheRealDisk(t *testing.T) {
 	u, err := statfs(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -598,6 +598,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	if err := os.RemoveAll(srcDir); err != nil {
 		return nil, retryable(err)
 	}
+	space.SourceDeleted()
 	hls, err := w.converter.HLS(ctx, path, filepath.Join(dir, constants.HLSDirName))
 	if err != nil {
 		return nil, fmt.Errorf("hls: %w", err)

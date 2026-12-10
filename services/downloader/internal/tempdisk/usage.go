@@ -4,19 +4,19 @@ import (
 	"io/fs"
 	"path/filepath"
 	"syscall"
+
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
-// Stat_t counts allocated blocks in these units on Linux and macOS alike.
-const statBlockBytes = 512
-
-// statfs reads the size and the space unprivileged writers may still use on dir's filesystem.
+// statfs reads the size and free space of dir's filesystem as an unprivileged writer sees
+// them, leaving out the blocks only root may use, so a file under Total can really fit.
 func statfs(dir string) (Usage, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return Usage{}, err
 	}
 	bsize := uint64(st.Bsize)
-	return Usage{Total: st.Blocks * bsize, Free: st.Bavail * bsize}, nil
+	return Usage{Total: (st.Blocks - st.Bfree + st.Bavail) * bsize, Free: st.Bavail * bsize}, nil
 }
 
 // allocated sums the disk blocks files under dir take, skipping the folder skip. It counts
@@ -45,7 +45,7 @@ func allocated(dir, skip string) uint64 {
 			return nil
 		}
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			n += uint64(st.Blocks) * statBlockBytes
+			n += uint64(st.Blocks) * constants.StatBlockBytes
 		}
 		return nil
 	})
