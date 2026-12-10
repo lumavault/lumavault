@@ -215,8 +215,10 @@ Check that the VPN's public IP is a Surfshark address, not your home IP:
 docker compose exec vpn wget -qO- http://127.0.0.1:8000/v1/publicip/ip
 ```
 
-If the `vpn` container restarts, restart the downloader too, since it loses its network with it:
-`docker compose restart downloader`.
+If the `vpn` container restarts, the downloader loses its network with it. About 30 seconds later
+it exits, and Docker starts it again on the VPN's new network. Docker cannot start it while the
+VPN is stopped, so after you stop the VPN yourself, bring both back with `docker compose up -d`.
+`docker compose ps` shows the downloader as unhealthy while the tunnel is down.
 
 ## Turn on backups
 
