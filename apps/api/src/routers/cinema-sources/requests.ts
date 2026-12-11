@@ -21,7 +21,7 @@ import {
   getMyRequests,
   getRemainingRequests,
 } from '#/data/cinema/request/get-request.js'
-import type { DbOrTx } from '#/db/index.js'
+import type { Db, DbOrTx } from '#/db/index.js'
 import { log } from '#/lib/logger.js'
 import {
   parseInput,
@@ -118,7 +118,7 @@ interface RequestJobs {
 // The viewer's newest requested job per title, as GetRequestStatuses reads it, plus the place
 // in line of the queued ones.
 async function loadRequestJobs(
-  db: DbOrTx,
+  db: Db,
   userId: string,
   targets: DownloadTarget[],
 ): Promise<RequestJobs> {
@@ -156,7 +156,7 @@ function messageKey(message: RequestStatsMessage): string {
  * not cut the heartbeat short.
  */
 async function* watchRequestStats(
-  db: DbOrTx,
+  db: Db,
   userId: string,
   targets: DownloadTarget[],
   signal: AbortSignal,
