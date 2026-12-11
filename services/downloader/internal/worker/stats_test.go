@@ -74,7 +74,7 @@ func TestJobStatsAverageAndTimeLeft(t *testing.T) {
 func TestLiveStatsReportEverySecondUntilTheFetchEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := &reportClient{start: time.Now()}
-		w := New(client, nil, nil, nil, nil, nil, Config{ProgressInterval: 15 * time.Second}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		w := New(client, nil, nil, copyConverter{}, nil, &fakeTunnel{}, Config{ProgressInterval: 15 * time.Second}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		l := newLease(&cinemav1.DownloadTask{JobId: "job-1", LeaseToken: "lease", LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)), SizeBytes: ptr(uint64(100_000))})
 		ctx, cancel := context.WithCancelCause(t.Context())
 		defer cancel(nil)
