@@ -8,6 +8,7 @@ import {
   RequestStatus,
   RequestTargetSchema,
   SourceTargetSchema,
+  ViewerStep,
   type SourceTarget,
   type TitleRequestStatus,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -19,7 +20,12 @@ import {
 } from '@lumavault/ui/rpc'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
 import { useRefreshCatalogResults } from '#/components/sources/discover'
+import { isActiveStep } from '#/components/sources/my-requests'
 import type { JobProgress } from '#/components/sources/request-progress'
+import {
+  targetKey,
+  useRequestStats,
+} from '#/components/sources/use-request-stats'
 import { toast } from 'sonner'
 
 export function movieTarget(tmdbMovieId: number): SourceTarget {
@@ -41,19 +47,6 @@ export function episodeTarget(
   })
 }
 
-function targetKey(target: SourceTarget | undefined): string {
-  switch (target?.target.case) {
-    case 'tmdbMovieId':
-      return `movie:${target.target.value}`
-    case 'episode': {
-      const { tmdbSeriesId, seasonNumber, episodeNumber } = target.target.value
-      return `episode:${tmdbSeriesId}:${seasonNumber}:${episodeNumber}`
-    }
-    default:
-      return ''
-  }
-}
-
 function isActive(status: RequestStatus): boolean {
   return (
     status === RequestStatus.REQUESTED || status === RequestStatus.PREPARING
@@ -63,34 +56,82 @@ function isActive(status: RequestStatus): boolean {
 export interface RequestStatuses {
   // Undefined while the first answer loads or after it failed.
   statusOf: (target: SourceTarget) => RequestStatus | undefined
-  // The mode, step, and percent of the title's job, undefined when none is known.
+  // The mode, step, percent, and live stats of the title's job, undefined when none is known.
   progressOf: (target: SourceTarget) => JobProgress | undefined
   anyReady: boolean
 }
 
-// Loads the status of each target, and keeps refreshing while any of them is on its way.
+function anyActive(titles: TitleRequestStatus[] | undefined): boolean {
+  return titles?.some((title) => isActive(title.status)) ?? false
+}
+
+/**
+ * Loads the status of each target. While any of them is on its way, one live stats stream
+ * covers them all, and polling takes over only while that stream is down.
+ */
 export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
+  // Set below once the stream hook has run; the interval callback reads it after render.
+  let streaming = false
   const query = useQuery(
     CinemaSourcesService.method.getRequestStatuses,
     { targets },
     {
       enabled: targets.length > 0,
       refetchInterval: (current) =>
-        current.state.data?.titles.some((title) => isActive(title.status))
+        !streaming && anyActive(current.state.data?.titles)
           ? REQUEST_STATUS_REFRESH_MS
           : false,
     },
   )
+  const stats = useRequestStats(targets, anyActive(query.data?.titles))
+  streaming = stats.connected
+
   const byKey = new Map<string, TitleRequestStatus>(
     (query.data?.titles ?? []).map((title) => [targetKey(title.target), title]),
   )
+  // The stream carries steps but not statuses, so a title it shows finished, or no longer
+  // requested (withdrawn elsewhere), reloads the statuses.
+  const settled = [...byKey.values()]
+    .filter((title) => {
+      const step = title.target && stats.statsOf(title.target)?.step
+      return (
+        isActive(title.status) &&
+        step !== undefined &&
+        (step === ViewerStep.UNSPECIFIED || !isActiveStep(step))
+      )
+    })
+    .map((title) => targetKey(title.target))
+    .join(',')
+  const { refetch } = query
+  React.useEffect(() => {
+    if (settled) {
+      void refetch()
+    }
+  }, [settled, refetch])
+
   return {
     // The server reports only the caller's requests, including a next episode queued for them.
     statusOf: (target) =>
       query.data
         ? (byKey.get(targetKey(target))?.status ?? RequestStatus.NOT_REQUESTED)
         : undefined,
-    progressOf: (target) => byKey.get(targetKey(target)),
+    progressOf: (target) => {
+      const status = byKey.get(targetKey(target))
+      if (!status) {
+        return undefined
+      }
+      const live = isActive(status.status) ? stats.statsOf(target) : undefined
+      if (!live || live.step === ViewerStep.UNSPECIFIED) {
+        return status
+      }
+      return {
+        mode: status.mode,
+        step: live.step,
+        percent: live.percent,
+        placeInLine: live.placeInLine,
+        live: live.live,
+      }
+    },
     anyReady: [...byKey.values()].some(
       (title) => title.status === RequestStatus.READY,
     ),

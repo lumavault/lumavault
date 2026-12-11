@@ -1,9 +1,11 @@
 import {
   RequestMode,
   ViewerStep,
+  type TitleLiveStats,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
+import { DownloadStats } from '#/components/sources/download-stats'
 import {
   isActiveStep,
   overallProgress,
@@ -15,6 +17,10 @@ export interface JobProgress {
   mode: RequestMode
   step: ViewerStep
   percent?: number
+  // Set only while queued, from the live stats stream.
+  placeInLine?: number
+  // Set only while downloading, from the live stats stream.
+  live?: TitleLiveStats
 }
 
 export const MODE_TEXT: Record<RequestMode, string> = {
@@ -59,6 +65,11 @@ export function RequestProgress({
         value={overallProgress(step, progress?.percent)}
         aria-label="Downloading to library"
         className="w-28 sm:w-32"
+      />
+      <DownloadStats
+        placeInLine={progress?.placeInLine}
+        live={progress?.live}
+        className="text-xs font-normal"
       />
     </span>
   )
