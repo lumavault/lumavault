@@ -280,11 +280,22 @@ describe('a downloader signed in with a Downloader key', () => {
   })
 
   it('cannot reach the admin RPCs beside them', async () => {
-    try {
-      await client(CinemaSourcesService, downloaderKey).listDownloadJobs({})
-      expect.fail('expected the call to be refused')
-    } catch (err) {
-      expect(ConnectError.from(err).code).toBe(Code.PermissionDenied)
+    const sources = client(CinemaSourcesService, downloaderKey)
+    const calls: (() => Promise<unknown>)[] = [
+      () => sources.listDownloadJobs({}),
+      async () => {
+        for await (const _ of sources.watchDownloadStats({})) {
+          break
+        }
+      },
+    ]
+    for (const call of calls) {
+      try {
+        await call()
+        expect.fail('expected the call to be refused')
+      } catch (err) {
+        expect(ConnectError.from(err).code).toBe(Code.PermissionDenied)
+      }
     }
   })
 })

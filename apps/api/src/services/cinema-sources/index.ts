@@ -13,3 +13,17 @@ export {
   type SourceStreams,
 } from './fan-out.js'
 export { loadQualitySettings, presetForMode } from './quality-settings.js'
+export {
+  createLiveStatsStore,
+  liveDownloadStats,
+  type LiveJob,
+  type LiveJobLease,
+  type LiveStatsStore,
+} from './live-stats.js'
+export {
+  LIVE_STREAM_TIMING,
+  startLiveStreams,
+  stopLiveStreams,
+  watchLive,
+  type LiveStreamTiming,
+} from './live-stream.js'

@@ -261,7 +261,8 @@ describe('session-only RPCs', () => {
   })
 })
 
-type UnaryCall = (req: object) => Promise<unknown>
+// A server-streaming method returns its messages instead of a promise.
+type AnyCall = (req: object) => Promise<unknown> | AsyncIterable<unknown>
 
 /** Every RPC the API serves, as its service and method name, from the loaded modules. */
 function registeredRpcs(): {
@@ -298,9 +299,16 @@ async function callEmpty(
         },
       ],
     }),
-  ) as unknown as Record<string, UnaryCall>
+  ) as unknown as Record<string, AnyCall>
   try {
-    await client[localName]!({})
+    const result = client[localName]!({})
+    if (Symbol.asyncIterator in result) {
+      for await (const _ of result) {
+        break
+      }
+    } else {
+      await result
+    }
     return 'ok'
   } catch (err) {
     return ConnectError.from(err).code

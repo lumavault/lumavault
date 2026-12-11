@@ -18,3 +18,19 @@ export const RESOLUTION_HEIGHTS: Record<AddonResolution, number> = {
   '400p': 400,
   '360p': 360,
 }
+
+// A job's live stats expire this long after its last report that carried stats.
+export const LIVE_JOB_EXPIRY_MS = 5_000
+
+// The downloader reports at least every 15 seconds even when every slot is busy converting.
+export const DOWNLOADER_STATUS_FRESH_MS = 30_000
+
+// Speed history keeps one average per bucket for the last 10 minutes.
+export const SPEED_HISTORY_BUCKET_MS = 5_000
+export const SPEED_HISTORY_POINTS = 120
+
+// Live stat streams push changes this often, resend unchanged state as a heartbeat, and close
+// after a while so the client reconnects and its access is checked again.
+export const LIVE_STREAM_PUSH_MS = 1_000
+export const LIVE_STREAM_HEARTBEAT_MS = 15_000
+export const LIVE_STREAM_MAX_OPEN_MS = 5 * 60 * 1000

@@ -9,14 +9,40 @@ import { requireSuperAdmin } from '#/guards.js'
 import { paged } from '#/lib/paging.js'
 import { parseInput, requiredUuidSchema, uuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
+import {
+  liveDownloadStats,
+  startLiveStreams,
+  stopLiveStreams,
+  watchLive,
+} from '#/services/cinema-sources/index.js'
 
-import { downloadJobEventToWire, downloadJobToWire } from './convert.js'
+import {
+  downloadJobEventToWire,
+  downloadJobToWire,
+  downloadStatsToWire,
+} from './convert.js'
 
 const jobIdSchema = requiredUuidSchema('job_id')
 
 export const module: ApiModule = {
   name: 'cinema-sources-job-admin',
   rpc(router, ctx) {
+    router.rpc(
+      CinemaSourcesService.method.watchDownloadStats,
+      async function* (_req, call) {
+        await requireSuperAdmin(call, ctx)
+        yield* watchLive(
+          call.signal,
+          () => liveDownloadStats.version(),
+          () =>
+            downloadStatsToWire(
+              liveDownloadStats.jobs(),
+              liveDownloadStats.downloader(),
+            ),
+        )
+      },
+    )
+
     router.rpc(
       CinemaSourcesService.method.listDownloadJobs,
       async (req, call) => {
@@ -86,5 +112,12 @@ export const module: ApiModule = {
         return { events: events.map(downloadJobEventToWire) }
       },
     )
+  },
+  start() {
+    startLiveStreams()
+  },
+  // Open streams end at once, so shutdown never waits out their 5 minutes.
+  stop() {
+    stopLiveStreams()
   },
 }
