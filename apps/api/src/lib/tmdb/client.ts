@@ -5,16 +5,21 @@ import { isBearerToken } from '#/lib/secrets.js'
 import {
   IMDB_ID_CACHE_MAX_ENTRIES,
   IMDB_ID_CACHE_TTL_MS,
+  MOVIE_APPEND_TO_RESPONSE,
   ORIGINAL_LANGUAGE_CACHE_MAX_ENTRIES,
   ORIGINAL_LANGUAGE_CACHE_TTL_MS,
+  SERIES_APPEND_TO_RESPONSE,
+  VIDEO_LANGUAGE_ENGLISH,
 } from './constants.js'
 import {
   normalizeImdbId,
   normalizeMovieDetails,
+  normalizeMovieTitleDetails,
   normalizeOriginalLanguage,
   normalizeSearchResults,
   normalizeSeasonDetails,
   normalizeSeriesDetails,
+  normalizeSeriesTitleDetails,
 } from './normalize.js'
 import {
   DEFAULT_TIMEOUT_MS,
@@ -22,6 +27,7 @@ import {
   TmdbError,
   type TmdbClient,
   type TmdbClientOptions,
+  type TmdbTitleDetailsOptions,
 } from './types.js'
 
 export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
@@ -152,6 +158,21 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
     return value
   }
 
+  function detailsQuery(
+    appendToResponse: string,
+    options: TmdbTitleDetailsOptions | undefined,
+  ): Record<string, string> {
+    const languages = [VIDEO_LANGUAGE_ENGLISH]
+    const original = options?.originalLanguage?.trim().toLowerCase()
+    if (original && !languages.includes(original)) {
+      languages.push(original)
+    }
+    return {
+      append_to_response: appendToResponse,
+      include_video_language: languages.join(','),
+    }
+  }
+
   return {
     async search(query, kind) {
       requireApiKey()
@@ -196,6 +217,32 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
         return null
       }
       return normalizeSeriesDetails(body)
+    },
+
+    async getMovieTitleDetails(tmdbId, options) {
+      requireApiKey()
+      if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+        return null
+      }
+      const body = await requestJson(
+        `/movie/${tmdbId}`,
+        detailsQuery(MOVIE_APPEND_TO_RESPONSE, options),
+        true,
+      )
+      return body === null ? null : normalizeMovieTitleDetails(body)
+    },
+
+    async getSeriesTitleDetails(tmdbId, options) {
+      requireApiKey()
+      if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+        return null
+      }
+      const body = await requestJson(
+        `/tv/${tmdbId}`,
+        detailsQuery(SERIES_APPEND_TO_RESPONSE, options),
+        true,
+      )
+      return body === null ? null : normalizeSeriesTitleDetails(body)
     },
 
     async getSeason(tmdbSeriesId, seasonNumber) {

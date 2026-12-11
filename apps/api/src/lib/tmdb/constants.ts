@@ -16,3 +16,47 @@ export const TMDB_NO_LANGUAGE = 'xx'
 export const TMDB_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   cn: 'zh',
 }
+
+// Details kept per title, matching the approved Cinema Discovery defaults.
+export const DETAILS_CAST_LIMIT = 12
+export const DETAILS_TRAILER_LIMIT = 3
+export const DETAILS_SIMILAR_LIMIT = 20
+
+// Sections folded into the single details request. Movies read release dates for the age rating
+// and plain credits; series read content ratings and whole-run aggregate credits.
+export const MOVIE_APPEND_TO_RESPONSE =
+  'credits,release_dates,videos,recommendations,similar'
+export const SERIES_APPEND_TO_RESPONSE =
+  'aggregate_credits,content_ratings,videos,recommendations,similar'
+
+// Videos are listed in these languages. TMDB's default is English only, which hides trailers
+// for titles whose original language is not English.
+export const VIDEO_LANGUAGE_ENGLISH = 'en'
+
+export const AGE_RATING_COUNTRY = 'US'
+// TMDB release date type 3 is the theatrical release, the one the MPA rating belongs to.
+export const RELEASE_TYPE_THEATRICAL = 3
+
+export const YOUTUBE_SITE = 'YouTube'
+export const VIDEO_TYPE_TRAILER = 'Trailer'
+export const VIDEO_TYPE_TEASER = 'Teaser'
+export const CREW_JOB_DIRECTOR = 'Director'
+
+// TMDB lists some TV genres as combined entries that do not exist for movies. Each maps onto
+// the movie genres so one genre filter covers both. Other TV genres keep their own ID.
+export const SERIES_GENRE_MAP: Readonly<
+  Record<number, readonly { tmdbId: number; name: string }[]>
+> = {
+  // Action & Adventure
+  10759: [
+    { tmdbId: 28, name: 'Action' },
+    { tmdbId: 12, name: 'Adventure' },
+  ],
+  // Sci-Fi & Fantasy
+  10765: [
+    { tmdbId: 878, name: 'Science Fiction' },
+    { tmdbId: 14, name: 'Fantasy' },
+  ],
+  // War & Politics
+  10768: [{ tmdbId: 10752, name: 'War' }],
+}

@@ -236,6 +236,12 @@ const fakeTmdb: TmdbClient = {
   async getSeriesOriginalLanguage() {
     return null
   },
+  async getMovieTitleDetails() {
+    return null
+  },
+  async getSeriesTitleDetails() {
+    return null
+  },
 }
 
 async function addMp4(filename = 'Arrival.2016.mp4') {

@@ -83,6 +83,63 @@ export interface TmdbSeasonDetails {
   episodes: TmdbEpisodeDetails[]
 }
 
+export interface TmdbGenre {
+  tmdbId: number
+  name: string
+}
+
+export interface TmdbPerson {
+  tmdbId: number
+  name: string
+  /** Relative TMDB image path, or null when TMDB has no photo. */
+  profilePath: string | null
+}
+
+export interface TmdbCastMember extends TmdbPerson {
+  /** Empty when TMDB lists no character. */
+  character: string
+}
+
+export interface TmdbTrailer {
+  /** YouTube video key. */
+  key: string
+  name: string
+}
+
+export interface TmdbSimilarTitle {
+  tmdbId: number
+  kind: TmdbMediaKind
+  title: string
+  overview: string
+  releaseYear: number | null
+  posterPath: string | null
+  backdropPath: string | null
+}
+
+/** Everything Cinema Discovery stores for one title, from a single TMDB request. */
+export interface TmdbTitleDetails {
+  tmdbId: number
+  /** Movie genres only: series genres are mapped onto them. */
+  genres: TmdbGenre[]
+  /** US age rating such as PG-13 or TV-MA, or null when there is none. */
+  ageRating: string | null
+  /** TMDB vote average, or null when nobody has voted. */
+  score: number | null
+  /** First 12 billed (movies) or most episodes across the run (series). */
+  cast: TmdbCastMember[]
+  /** Directors for a movie, creators for a series. */
+  crew: TmdbPerson[]
+  /** Official YouTube trailers newest first, or teasers when there are no trailers. */
+  trailers: TmdbTrailer[]
+  /** Recommendations first, topped up from similar titles, up to 20. */
+  similar: TmdbSimilarTitle[]
+}
+
+export interface TmdbTitleDetailsOptions {
+  /** ISO 639-1 original language of the title, so its trailers are included besides English ones. */
+  originalLanguage?: string | null
+}
+
 /** Server-side client for TMDB metadata lookups. Keeps API credentials off clients. */
 export interface TmdbClient {
   /** Searches TMDB for movies, TV series, or both when kind is omitted. */
@@ -91,6 +148,16 @@ export interface TmdbClient {
   getMovie(tmdbId: number): Promise<TmdbMovieDetails | null>
   /** Fetches details and season summaries for one TV series, or null when TMDB reports 404. */
   getSeries(tmdbId: number): Promise<TmdbSeriesDetails | null>
+  /** Fetches full details for one movie in one request, or null when TMDB reports 404. */
+  getMovieTitleDetails(
+    tmdbId: number,
+    options?: TmdbTitleDetailsOptions,
+  ): Promise<TmdbTitleDetails | null>
+  /** Fetches full details for one TV series in one request, or null when TMDB reports 404. */
+  getSeriesTitleDetails(
+    tmdbId: number,
+    options?: TmdbTitleDetailsOptions,
+  ): Promise<TmdbTitleDetails | null>
   /** Fetches episodes for one season of a TV series, or null when TMDB reports 404. */
   getSeason(
     tmdbSeriesId: number,
