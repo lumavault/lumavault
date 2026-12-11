@@ -11,6 +11,7 @@ export interface AuthMethodTabsProps {
   magicLinkLabel?: string
   passwordContent: React.ReactNode
   magicLinkContent: React.ReactNode
+  onValueChange?: () => void
 }
 
 export function AuthMethodTabs({
@@ -18,9 +19,10 @@ export function AuthMethodTabs({
   magicLinkLabel = 'Magic link',
   passwordContent,
   magicLinkContent,
+  onValueChange,
 }: AuthMethodTabsProps) {
   return (
-    <Tabs defaultValue="password">
+    <Tabs defaultValue="password" onValueChange={onValueChange}>
       <TabsList className="w-full">
         <TabsTrigger value="password" className="flex-1">
           {passwordLabel}

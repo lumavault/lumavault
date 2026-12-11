@@ -6,7 +6,7 @@ import {
   GetViewerResponseSchema,
   Role,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { describe, expect, it } from 'vitest'
 
@@ -161,5 +161,48 @@ describe('Setup route (/setup)', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/')
     })
+  })
+
+  it('groups the form into sections and checks the new password as it is typed', async () => {
+    renderPortal({
+      initialPath: '/setup',
+      unauthenticated: true,
+      iamHandlers: {
+        getSetupStatus: () =>
+          create(GetSetupStatusResponseSchema, { needsSetup: true }),
+      },
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Set up LumaVault',
+      }),
+    ).toBeInTheDocument()
+
+    const account = screen.getByRole('group', { name: 'Your account' })
+    expect(within(account).getByLabelText('Your name')).toHaveFocus()
+    expect(
+      within(screen.getByRole('group', { name: 'Household' })).getByLabelText(
+        'Household name',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('group', { name: 'Storage' })).getByLabelText(
+        'Storage limit',
+      ),
+    ).toBeInTheDocument()
+
+    expect(screen.queryByText(/^Strength:/)).toBeNull()
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'Correct-horse-9' },
+    })
+    expect(screen.getByText('Strength: Strong')).toBeInTheDocument()
+
+    expect(screen.queryByText('Passwords match')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Confirm password'), {
+      target: { value: 'Correct-horse-9' },
+    })
+    expect(screen.getByText('Passwords match')).toBeInTheDocument()
   })
 })

@@ -1,11 +1,11 @@
 import type * as React from 'react'
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
-  CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { AuthLayout } from '#/layout/auth-layout'
 
@@ -26,16 +26,13 @@ export function AuthCard({
 }: AuthCardProps) {
   return (
     <AuthLayout>
-      <Card>
+      <Card className="shadow-lg shadow-foreground/5">
         <CardHeader>
-          {headerAction ? (
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle>{title}</CardTitle>
-              {headerAction}
-            </div>
-          ) : (
-            <CardTitle>{title}</CardTitle>
-          )}
+          {/* Auth pages sit outside the portal shell, so the card title is the page heading. */}
+          <h1 className="font-heading text-lg/snug font-semibold tracking-tight">
+            {title}
+          </h1>
+          {headerAction ? <CardAction>{headerAction}</CardAction> : null}
           {description ? (
             <CardDescription>{description}</CardDescription>
           ) : null}

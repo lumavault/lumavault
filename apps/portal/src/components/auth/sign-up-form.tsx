@@ -12,6 +12,7 @@ import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Separator } from '@lumavault/ui/components/ui/separator'
 import { useAppForm } from '@lumavault/ui/form'
 import { Link } from '@tanstack/react-router'
+import { LockKeyholeIcon, MailIcon, UserRoundIcon } from 'lucide-react'
 
 import { AuthMethodTabs } from './auth-method-tabs'
 import { MagicLinkForm } from './magic-link-form'
@@ -149,6 +150,12 @@ export function SignUpForm({
               label="Email"
               type="email"
               autoComplete="email"
+              icon={MailIcon}
+              description={
+                isEmailLocked
+                  ? 'This invite only works for this address.'
+                  : undefined
+              }
               disabled={isEmailLocked || pendingAction !== null}
             />
           )}
@@ -159,6 +166,8 @@ export function SignUpForm({
             <field.TextField
               label="Your name"
               autoComplete="name"
+              icon={UserRoundIcon}
+              autoFocus
               disabled={pendingAction !== null}
             />
           )}
@@ -181,6 +190,8 @@ export function SignUpForm({
                   <field.PasswordField
                     label="Password"
                     autoComplete="new-password"
+                    icon={LockKeyholeIcon}
+                    showStrength
                     disabled={pendingAction !== null}
                   />
                 )}

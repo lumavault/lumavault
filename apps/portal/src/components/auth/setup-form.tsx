@@ -6,13 +6,22 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
+  FieldSeparator,
 } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { ByteAmountInput } from '#/components/storage/byte-amount-input'
 import { floorBytesToAmount, parseByteAmount } from '#/lib/storage-cap'
-import { InfoIcon } from 'lucide-react'
+import {
+  HouseIcon,
+  InfoIcon,
+  LockKeyholeIcon,
+  MailIcon,
+  UserRoundIcon,
+} from 'lucide-react'
 import { z } from 'zod'
+
+import { SetupSection } from './setup-section'
 
 function setupSchema(ceilingBytes: bigint | undefined) {
   return signUpPasswordSchema
@@ -119,88 +128,118 @@ export function SetupForm({
         noValidate
       >
         <form.AppForm>
-          <FieldGroup>
-            <form.AppField name="name">
-              {(field) => (
-                <field.TextField
-                  label="Your name"
-                  autoComplete="name"
-                  disabled={isSubmitting}
-                />
-              )}
-            </form.AppField>
+          <FieldGroup className="gap-6">
+            <SetupSection
+              step={1}
+              title="Your account"
+              description="This account runs the whole server as its Super-Admin."
+            >
+              <form.AppField name="name">
+                {(field) => (
+                  <field.TextField
+                    label="Your name"
+                    autoComplete="name"
+                    icon={UserRoundIcon}
+                    autoFocus
+                    disabled={isSubmitting}
+                  />
+                )}
+              </form.AppField>
 
-            <form.AppField name="email">
-              {(field) => (
-                <field.TextField
-                  label="Email"
-                  type="email"
-                  autoComplete="email"
-                  disabled={isSubmitting}
-                />
-              )}
-            </form.AppField>
+              <form.AppField name="email">
+                {(field) => (
+                  <field.TextField
+                    label="Email"
+                    type="email"
+                    autoComplete="email"
+                    icon={MailIcon}
+                    disabled={isSubmitting}
+                  />
+                )}
+              </form.AppField>
 
-            <form.AppField name="password">
-              {(field) => (
-                <field.PasswordField
-                  label="Password"
-                  autoComplete="new-password"
-                  disabled={isSubmitting}
-                />
-              )}
-            </form.AppField>
+              <form.AppField name="password">
+                {(field) => (
+                  <field.PasswordField
+                    label="Password"
+                    autoComplete="new-password"
+                    icon={LockKeyholeIcon}
+                    showStrength
+                    disabled={isSubmitting}
+                  />
+                )}
+              </form.AppField>
 
-            <form.AppField name="confirmPassword">
-              {(field) => (
-                <field.PasswordField
-                  label="Confirm password"
-                  autoComplete="new-password"
-                  disabled={isSubmitting}
-                />
-              )}
-            </form.AppField>
+              <form.AppField name="confirmPassword">
+                {(field) => (
+                  <field.ConfirmPasswordField
+                    matchField="password"
+                    label="Confirm password"
+                    autoComplete="new-password"
+                    icon={LockKeyholeIcon}
+                    disabled={isSubmitting}
+                  />
+                )}
+              </form.AppField>
+            </SetupSection>
 
-            <form.AppField name="householdName">
-              {(field) => (
-                <field.TextField
-                  label="Household name"
-                  placeholder="For example, Smith Family"
-                  disabled={isSubmitting}
-                />
-              )}
-            </form.AppField>
+            <FieldSeparator />
 
-            <form.AppField name="storageLimit">
-              {(field) => {
-                const inputId = `${field.form.formId}-${field.name}`
-                const isInvalid =
-                  field.state.meta.isTouched && !field.state.meta.isValid
-                return (
-                  <Field data-invalid={isInvalid || undefined}>
-                    <FieldLabel htmlFor={inputId}>Storage limit</FieldLabel>
-                    <ByteAmountInput
-                      id={inputId}
-                      name={field.name}
-                      amount={field.state.value.amount}
-                      unit={field.state.value.unit}
-                      onBlur={field.handleBlur}
-                      onChange={field.handleChange}
-                      invalid={isInvalid}
-                      disabled={isSubmitting}
-                    />
-                    <FieldDescription>
-                      {storageLimitCeilingBytes === undefined
-                        ? 'The storage Gateway cannot be reached, so free disk space is unknown.'
-                        : `Everything stored on this server shares this limit. The disk allows up to ${formatBytes(storageLimitCeilingBytes)} today.`}
-                    </FieldDescription>
-                    {isInvalid ? (
-                      <FieldError errors={field.state.meta.errors} />
-                    ) : null}
-                  </Field>
-                )
-              }}
-            </form.AppField>
+            <SetupSection
+              step={2}
+              title="Household"
+              description="The people who share your media. You can invite more later."
+            >
+              <form.AppField name="householdName">
+                {(field) => (
+                  <field.TextField
+                    label="Household name"
+                    placeholder="For example, Smith Family"
+                    icon={HouseIcon}
+                    disabled={isSubmitting}
+                  />
+                )}
+              </form.AppField>
+            </SetupSection>
+
+            <FieldSeparator />
+
+            <SetupSection
+              step={3}
+              title="Storage"
+              description="Everything stored on this server shares this limit."
+            >
+              <form.AppField name="storageLimit">
+                {(field) => {
+                  const inputId = `${field.form.formId}-${field.name}`
+                  const isInvalid =
+                    field.state.meta.isTouched && !field.state.meta.isValid
+                  return (
+                    <Field data-invalid={isInvalid || undefined}>
+                      <FieldLabel htmlFor={inputId}>Storage limit</FieldLabel>
+                      <ByteAmountInput
+                        id={inputId}
+                        name={field.name}
+                        amount={field.state.value.amount}
+                        unit={field.state.value.unit}
+                        onBlur={field.handleBlur}
+                        onChange={field.handleChange}
+                        invalid={isInvalid}
+                        disabled={isSubmitting}
+                      />
+                      <FieldDescription>
+                        {storageLimitCeilingBytes === undefined
+                          ? 'The storage Gateway cannot be reached, so free disk space is unknown.'
+                          : `The disk allows up to ${formatBytes(storageLimitCeilingBytes)} today.`}
+                      </FieldDescription>
+                      {isInvalid ? (
+                        <FieldError errors={field.state.meta.errors} />
+                      ) : null}
+                    </Field>
+                  )
+                }}
+              </form.AppField>
+            </SetupSection>
 
             <form.SubmitButton loading={isSubmitting} className="w-full">
               Complete setup

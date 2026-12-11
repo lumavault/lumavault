@@ -10,7 +10,7 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { Link } from '@tanstack/react-router'
-import { MailIcon } from 'lucide-react'
+import { ArrowLeftIcon, MailCheckIcon, MailIcon } from 'lucide-react'
 
 export function ForgotPasswordForm() {
   const authClient = useAuthClient()
@@ -59,11 +59,13 @@ export function ForgotPasswordForm() {
     return (
       <div className="flex flex-col gap-3">
         <StatusAlert
-          icon={<MailIcon />}
+          variant="success"
+          icon={<MailCheckIcon />}
           title="Check your email"
           description={`If an account exists for ${sentEmail}, we sent a password reset link. Open it to set a new password.`}
         />
         <Link to="/login" className={buttonVariants({ variant: 'outline' })}>
+          <ArrowLeftIcon data-icon="inline-start" />
           Back to sign in
         </Link>
       </div>
@@ -91,6 +93,8 @@ export function ForgotPasswordForm() {
                 label="Email"
                 type="email"
                 autoComplete="email"
+                icon={MailIcon}
+                autoFocus
                 disabled={isSubmitting}
               />
             )}
@@ -109,8 +113,9 @@ export function ForgotPasswordForm() {
       <div className="text-center">
         <Link
           to="/login"
-          className="text-xs text-muted-foreground underline-offset-4 hover:underline"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
         >
+          <ArrowLeftIcon aria-hidden="true" className="size-3" />
           Back to sign in
         </Link>
       </div>

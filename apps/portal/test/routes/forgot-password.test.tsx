@@ -15,7 +15,13 @@ describe('Forgot password route (/forgot-password)', () => {
       authClient,
     })
 
-    expect(await screen.findByText('Reset your password')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Reset your password',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveFocus()
 
     fireEvent.change(screen.getByLabelText('Email'), {
       target: { value: 'ada@example.com' },
@@ -23,6 +29,9 @@ describe('Forgot password route (/forgot-password)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
 
     expect(await screen.findByText('Check your email')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Back to sign in' }),
+    ).toHaveAttribute('href', '/login')
     expect(requestPasswordReset).toHaveBeenCalledWith({
       email: 'ada@example.com',
       redirectTo: 'http://localhost:3000/reset-password',
