@@ -210,8 +210,8 @@ message Movie {
   google.protobuf.Timestamp added_at = 10;
   // True when the movie has a media file to play. False when its file was removed, for example
   // evicted to free space: metadata, art, and progress stay, added_at is unset, and GetPlayback
-  // fails until the movie is back in the library. Only GetMovie and GetHome's continue_watching
-  // return movies that are not available.
+  // fails until the movie is back in the library. GetMovie, Continue Watching, and My List return
+  // movies that are not available.
   bool available = 11;
   // US age rating, for example "PG-13", or empty when TMDB has none.
   string age_rating = 12;

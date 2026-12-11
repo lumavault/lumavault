@@ -37,6 +37,30 @@ describe('shelfItemToWire', () => {
     })
   })
 
+  it('carries the library ID of an outside title that joined the library', () => {
+    const item = shelfItemToWire(
+      {
+        kind: 'outsideTitle',
+        title: {
+          tmdbId: 603,
+          kind: 'movie',
+          title: 'The Matrix',
+          overview: '',
+          releaseYear: 1999,
+          posterPath: null,
+          backdropPath: null,
+        },
+        libraryId: 'm1',
+      },
+      artUrl,
+      imageUrl,
+    )
+    expect(item.item).toMatchObject({
+      case: 'outsideTitle',
+      value: { inLibrary: true, libraryId: 'm1' },
+    })
+  })
+
   it('marks a series with no playable episode as not available', () => {
     const item = shelfItemToWire(
       {

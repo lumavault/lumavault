@@ -81,7 +81,7 @@ export function shelfItemToWire(
   entry:
     | { kind: 'movie'; movie: CatalogMovie }
     | { kind: 'series'; series: CatalogSeriesSummary }
-    | { kind: 'outsideTitle'; title: TmdbSearchResult }
+    | { kind: 'outsideTitle'; title: TmdbSearchResult; libraryId?: string }
     | { kind: 'continueWatching'; entry: ContinueWatchingEntry },
   artUrl: ArtUrlSigner,
   imageUrl: CatalogImageUrlSigner,
@@ -102,7 +102,11 @@ export function shelfItemToWire(
       return {
         item: {
           case: 'outsideTitle',
-          value: catalogSearchResultToWire(entry.title, undefined, imageUrl),
+          value: catalogSearchResultToWire(
+            entry.title,
+            entry.libraryId,
+            imageUrl,
+          ),
         },
       }
     case 'continueWatching':
