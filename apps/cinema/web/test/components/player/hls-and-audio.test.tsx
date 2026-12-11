@@ -10,7 +10,7 @@ import {
   AUDIO_LANGUAGE_STORAGE_KEY,
   TOUCH_ONLY_QUERY,
 } from '#/components/player/constants'
-import { makeMovie, makeSeries } from '#test/support/cinema-data'
+import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import {
   findVideo,
   playbackResponse,

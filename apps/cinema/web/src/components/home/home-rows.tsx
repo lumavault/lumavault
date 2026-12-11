@@ -2,11 +2,10 @@ import type { GetHomeResponse } from '@lumavault/sdk/gen/lumavault/cinema/v1/cin
 import {
   CatalogCard,
   ContinueCard,
-  MovieCard,
   SeeAllCard,
-  SeriesCard,
 } from '#/components/home/home-cards'
 import { MediaRow } from '#/components/home/media-row'
+import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
 
 // The rows under the hero. Rows with nothing in them are left out.
 export function HomeRows({ home }: { home: GetHomeResponse }) {

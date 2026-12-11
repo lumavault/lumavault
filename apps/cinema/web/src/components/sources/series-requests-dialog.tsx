@@ -111,10 +111,7 @@ function CompactEpisodeRow({
     request.step === ViewerStep.DOWNLOADING && request.percent !== undefined
 
   return (
-    <li
-      aria-label={label}
-      className="flex items-center gap-3 py-2.5 sm:gap-4"
-    >
+    <li aria-label={label} className="flex items-center gap-3 py-2.5 sm:gap-4">
       <TitleArt
         title={title}
         src={request.stillUrl}

@@ -5,7 +5,7 @@ import {
   SUBTITLE_PREF_STORAGE_KEY,
   TOUCH_ONLY_QUERY,
 } from '#/components/player/constants'
-import { makeMovie, makeSeries } from '#test/support/cinema-data'
+import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import {
   findVideo,
   makeSubtitleTrack,
