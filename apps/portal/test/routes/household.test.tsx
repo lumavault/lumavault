@@ -131,6 +131,17 @@ describe('Household management route (/household)', () => {
     expect(await screen.findByText('1 seat remaining')).toBeInTheDocument()
     expect(screen.getByText('pending@example.com')).toBeInTheDocument()
 
+    // Invalid email keeps the invite field group top-aligned instead of dropping controls down.
+    fireEvent.click(screen.getByRole('button', { name: 'Send invite' }))
+    expect(
+      await screen.findByText('Enter a valid email address.'),
+    ).toBeInTheDocument()
+    const inviteFieldGroup = screen
+      .getByLabelText('Email')
+      .closest('[data-slot="field-group"]')
+    expect(inviteFieldGroup).toHaveClass('sm:items-start')
+    expect(inviteFieldGroup).not.toHaveClass('sm:items-end')
+
     // Existing member error.
     fireEvent.change(screen.getByLabelText('Email'), {
       target: { value: 'vishrut@example.com' },
