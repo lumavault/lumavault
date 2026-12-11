@@ -48,11 +48,7 @@ function parseBoxHeader(
   if (offset + 8 > endLimit) {
     return null
   }
-  const view = new DataView(
-    bytes.buffer,
-    bytes.byteOffset + offset,
-    endLimit - offset,
-  )
+  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, endLimit - offset)
   const rawSize = view.getUint32(0, false)
   const type = readAsciiType(bytes, offset + 4)
 
@@ -84,7 +80,11 @@ function parseFullBoxTimescale(boxBytes: Uint8Array): number {
   if (offset + 4 > boxBytes.byteLength) {
     return 0
   }
-  const view = new DataView(boxBytes.buffer, boxBytes.byteOffset + offset, 4)
+  const view = new DataView(
+    boxBytes.buffer,
+    boxBytes.byteOffset + offset,
+    4,
+  )
   return view.getUint32(0, false)
 }
 
@@ -113,45 +113,30 @@ function extractMoovTimescale(moovBytes: Uint8Array): number {
   let movieTimescale = 0
   let trackTimescale = 0
 
-  walkChildBoxes(
-    moovBytes,
-    header.headerSize,
-    moovBytes.byteLength,
-    (type, child) => {
-      if (type === 'mvhd' && movieTimescale === 0) {
-        movieTimescale = parseFullBoxTimescale(child)
-      } else if (type === 'trak' && trackTimescale === 0) {
-        const trakHeader = parseBoxHeader(child, 0, child.byteLength)
-        if (!trakHeader) {
+  walkChildBoxes(moovBytes, header.headerSize, moovBytes.byteLength, (type, child) => {
+    if (type === 'mvhd' && movieTimescale === 0) {
+      movieTimescale = parseFullBoxTimescale(child)
+    } else if (type === 'trak' && trackTimescale === 0) {
+      const trakHeader = parseBoxHeader(child, 0, child.byteLength)
+      if (!trakHeader) {
+        return
+      }
+      walkChildBoxes(child, trakHeader.headerSize, child.byteLength, (tType, tChild) => {
+        if (tType !== 'mdia') {
           return
         }
-        walkChildBoxes(
-          child,
-          trakHeader.headerSize,
-          child.byteLength,
-          (tType, tChild) => {
-            if (tType !== 'mdia') {
-              return
-            }
-            const mdiaHeader = parseBoxHeader(tChild, 0, tChild.byteLength)
-            if (!mdiaHeader) {
-              return
-            }
-            walkChildBoxes(
-              tChild,
-              mdiaHeader.headerSize,
-              tChild.byteLength,
-              (mType, mChild) => {
-                if (mType === 'mdhd' && trackTimescale === 0) {
-                  trackTimescale = parseFullBoxTimescale(mChild)
-                }
-              },
-            )
-          },
-        )
-      }
-    },
-  )
+        const mdiaHeader = parseBoxHeader(tChild, 0, tChild.byteLength)
+        if (!mdiaHeader) {
+          return
+        }
+        walkChildBoxes(tChild, mdiaHeader.headerSize, tChild.byteLength, (mType, mChild) => {
+          if (mType === 'mdhd' && trackTimescale === 0) {
+            trackTimescale = parseFullBoxTimescale(mChild)
+          }
+        })
+      })
+    }
+  })
 
   return trackTimescale > 0 ? trackTimescale : movieTimescale
 }
@@ -160,11 +145,7 @@ function extractTfhdDefaultDuration(tfhdBytes: Uint8Array): number {
   if (tfhdBytes.byteLength < 16) {
     return 0
   }
-  const view = new DataView(
-    tfhdBytes.buffer,
-    tfhdBytes.byteOffset,
-    tfhdBytes.byteLength,
-  )
+  const view = new DataView(tfhdBytes.buffer, tfhdBytes.byteOffset, tfhdBytes.byteLength)
   const flags = view.getUint32(8, false) & 0x00ffffff
   let cursor = 16
   if (flags & 0x000001) cursor += 8
@@ -185,11 +166,7 @@ function extractTrunDurationTicks(
   if (trunBytes.byteLength < 16) {
     return 0
   }
-  const view = new DataView(
-    trunBytes.buffer,
-    trunBytes.byteOffset,
-    trunBytes.byteLength,
-  )
+  const view = new DataView(trunBytes.buffer, trunBytes.byteOffset, trunBytes.byteLength)
   const flags = view.getUint32(8, false) & 0x00ffffff
   const sampleCount = view.getUint32(12, false)
   let cursor = 16
@@ -224,37 +201,27 @@ function extractMoofDurationTicks(moofBytes: Uint8Array): number {
     return 0
   }
   let ticks = 0
-  walkChildBoxes(
-    moofBytes,
-    header.headerSize,
-    moofBytes.byteLength,
-    (type, traf) => {
-      if (type !== 'traf' || ticks > 0) {
-        return
+  walkChildBoxes(moofBytes, header.headerSize, moofBytes.byteLength, (type, traf) => {
+    if (type !== 'traf' || ticks > 0) {
+      return
+    }
+    const trafHeader = parseBoxHeader(traf, 0, traf.byteLength)
+    if (!trafHeader) {
+      return
+    }
+    let defaultDuration = 0
+    const truns: Uint8Array[] = []
+    walkChildBoxes(traf, trafHeader.headerSize, traf.byteLength, (cType, child) => {
+      if (cType === 'tfhd') {
+        defaultDuration = extractTfhdDefaultDuration(child)
+      } else if (cType === 'trun') {
+        truns.push(child)
       }
-      const trafHeader = parseBoxHeader(traf, 0, traf.byteLength)
-      if (!trafHeader) {
-        return
-      }
-      let defaultDuration = 0
-      const truns: Uint8Array[] = []
-      walkChildBoxes(
-        traf,
-        trafHeader.headerSize,
-        traf.byteLength,
-        (cType, child) => {
-          if (cType === 'tfhd') {
-            defaultDuration = extractTfhdDefaultDuration(child)
-          } else if (cType === 'trun') {
-            truns.push(child)
-          }
-        },
-      )
-      for (const trun of truns) {
-        ticks += extractTrunDurationTicks(trun, defaultDuration)
-      }
-    },
-  )
+    })
+    for (const trun of truns) {
+      ticks += extractTrunDurationTicks(trun, defaultDuration)
+    }
+  })
   return ticks
 }
 
@@ -328,13 +295,7 @@ export async function parseFmp4Layout(
   while (offset + 8 <= sizeBytes) {
     const probeLen = Math.min(HLS_BOX_HEADER_PROBE_BYTES, sizeBytes - offset)
     const probe = await readRange(objectId, offset, probeLen)
-    const header = parseBoxHeader(
-      probe,
-      0,
-      offset + probe.byteLength > sizeBytes
-        ? sizeBytes - offset
-        : probe.byteLength,
-    )
+    const header = parseBoxHeader(probe, 0, offset + probe.byteLength > sizeBytes ? sizeBytes - offset : probe.byteLength)
     if (!header || offset + header.boxSize > sizeBytes) {
       break
     }
