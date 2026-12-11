@@ -86,17 +86,16 @@ func (c *Converter) acquire(ctx context.Context) error {
 	c.mu.Lock()
 	c.waiting[&since] = struct{}{}
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		delete(c.waiting, &since)
-		c.mu.Unlock()
-	}()
+	var err error
 	select {
 	case c.slots <- struct{}{}:
-		return nil
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		err = context.Cause(ctx)
 	}
+	c.mu.Lock()
+	delete(c.waiting, &since)
+	c.mu.Unlock()
+	return err
 }
 
 // CheckTools reports an error when ffmpeg or ffprobe is not on PATH.

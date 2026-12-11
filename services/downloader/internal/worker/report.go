@@ -20,8 +20,8 @@ type reported struct {
 // keepLease checks the job every check interval and reports progress when its bytes, stall
 // flag, step, or the downloader's status changed, a file choice is waiting, or its fetch is
 // live, so live stats go out every check, and otherwise once per progress interval so the
-// lease is renewed while nothing moves. It stops the job when the API says it was cancelled or the lease runs out before a
-// renewal gets through.
+// lease is renewed while nothing moves. It stops the job when the API says it was cancelled
+// or the lease runs out before a renewal gets through.
 func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jobID string, l *lease, log *slog.Logger) {
 	ticker := time.NewTicker(w.cfg.CheckInterval)
 	defer ticker.Stop()
