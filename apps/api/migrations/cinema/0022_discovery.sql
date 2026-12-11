@@ -112,9 +112,9 @@ CREATE INDEX "similar_titles_kind_tmdb_id_idx" ON "cinema"."similar_titles" USIN
 CREATE UNIQUE INDEX "title_genres_movie_genre_unique" ON "cinema"."title_genres" USING btree ("movie_id","genre_id") WHERE "cinema"."title_genres"."movie_id" is not null;--> statement-breakpoint
 CREATE UNIQUE INDEX "title_genres_series_genre_unique" ON "cinema"."title_genres" USING btree ("series_id","genre_id") WHERE "cinema"."title_genres"."series_id" is not null;--> statement-breakpoint
 CREATE INDEX "title_genres_genre_id_idx" ON "cinema"."title_genres" USING btree ("genre_id");--> statement-breakpoint
-CREATE INDEX "movies_details_never_fetched_idx" ON "cinema"."movies" USING btree ("created_at" DESC NULLS LAST,"id") WHERE "cinema"."movies"."details_next_fetch_at" is null;--> statement-breakpoint
+CREATE INDEX "movies_details_never_fetched_idx" ON "cinema"."movies" USING btree ("created_at" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "cinema"."movies"."details_next_fetch_at" is null;--> statement-breakpoint
 CREATE INDEX "movies_details_next_fetch_at_idx" ON "cinema"."movies" USING btree ("details_next_fetch_at") WHERE "cinema"."movies"."details_next_fetch_at" is not null;--> statement-breakpoint
-CREATE INDEX "series_details_never_fetched_idx" ON "cinema"."series" USING btree ("created_at" DESC NULLS LAST,"id") WHERE "cinema"."series"."details_next_fetch_at" is null;--> statement-breakpoint
+CREATE INDEX "series_details_never_fetched_idx" ON "cinema"."series" USING btree ("created_at" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "cinema"."series"."details_next_fetch_at" is null;--> statement-breakpoint
 CREATE INDEX "series_details_next_fetch_at_idx" ON "cinema"."series" USING btree ("details_next_fetch_at") WHERE "cinema"."series"."details_next_fetch_at" is not null;--> statement-breakpoint
 ALTER TABLE "cinema"."movies" ADD CONSTRAINT "movies_age_rating_nonempty" CHECK ("cinema"."movies"."age_rating" is null or length(btrim("cinema"."movies"."age_rating")) > 0);--> statement-breakpoint
 ALTER TABLE "cinema"."movies" ADD CONSTRAINT "movies_tmdb_score_range" CHECK ("cinema"."movies"."tmdb_score" is null or "cinema"."movies"."tmdb_score" between 0 and 10);--> statement-breakpoint

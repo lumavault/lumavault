@@ -142,7 +142,7 @@ export const cinemaMovies = cinemaSchema.table(
     ),
     // The details worker's due query: never fetched first, newest first, then by next fetch.
     index('movies_details_never_fetched_idx')
-      .on(t.createdAt.desc(), t.id)
+      .on(t.createdAt.desc(), t.id.desc())
       .where(sql`${t.detailsNextFetchAt} is null`),
     index('movies_details_next_fetch_at_idx')
       .on(t.detailsNextFetchAt)
@@ -228,7 +228,7 @@ export const cinemaSeries = cinemaSchema.table(
     ),
     // The details worker's due query: never fetched first, newest first, then by next fetch.
     index('series_details_never_fetched_idx')
-      .on(t.createdAt.desc(), t.id)
+      .on(t.createdAt.desc(), t.id.desc())
       .where(sql`${t.detailsNextFetchAt} is null`),
     index('series_details_next_fetch_at_idx')
       .on(t.detailsNextFetchAt)
