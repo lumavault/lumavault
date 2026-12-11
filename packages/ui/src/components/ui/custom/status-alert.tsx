@@ -1,13 +1,28 @@
 import type * as React from 'react'
 import { Alert, AlertDescription, AlertTitle } from '#components/ui/alert'
-import { AlertCircleIcon } from 'lucide-react'
+import {
+  AlertCircleIcon,
+  CircleCheckIcon,
+  TriangleAlertIcon,
+} from 'lucide-react'
+
+type StatusAlertVariant = NonNullable<
+  React.ComponentProps<typeof Alert>['variant']
+>
 
 interface StatusAlertProps {
-  variant?: React.ComponentProps<typeof Alert>['variant']
+  variant?: StatusAlertVariant
   icon?: React.ReactNode
   title?: React.ReactNode
   description: React.ReactNode
   className?: string
+}
+
+function defaultIcon(variant: StatusAlertVariant): React.ReactNode {
+  if (variant === 'destructive') return <AlertCircleIcon />
+  if (variant === 'success') return <CircleCheckIcon />
+  if (variant === 'warning') return <TriangleAlertIcon />
+  return null
 }
 
 function StatusAlert({
@@ -17,12 +32,9 @@ function StatusAlert({
   description,
   className,
 }: StatusAlertProps) {
-  const resolvedIcon =
-    icon ?? (variant === 'destructive' ? <AlertCircleIcon /> : null)
-
   return (
     <Alert variant={variant} className={className}>
-      {resolvedIcon}
+      {icon ?? defaultIcon(variant)}
       {title ? <AlertTitle>{title}</AlertTitle> : null}
       <AlertDescription>{description}</AlertDescription>
     </Alert>

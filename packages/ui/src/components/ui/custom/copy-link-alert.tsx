@@ -2,8 +2,8 @@ import * as React from 'react'
 import { Alert, AlertDescription, AlertTitle } from '#components/ui/alert'
 import { Button } from '#components/ui/button'
 import { Input } from '#components/ui/input'
+import { copyText } from '#lib/clipboard'
 import { CheckIcon, CopyIcon, LinkIcon } from 'lucide-react'
-import { toast } from 'sonner'
 
 interface CopyLinkAlertProps {
   title: React.ReactNode
@@ -29,13 +29,7 @@ function CopyLinkAlert({
   }, [url])
 
   async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-      toast.success(copiedMessage)
-    } catch {
-      toast.error('Could not copy to clipboard.')
-    }
+    if (await copyText(url, { success: copiedMessage })) setCopied(true)
   }
 
   return (

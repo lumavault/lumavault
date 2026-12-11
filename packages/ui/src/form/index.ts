@@ -1,5 +1,9 @@
 export { formOptions } from '@tanstack/react-form'
 export {
+  ConfirmPasswordField,
+  type ConfirmPasswordFieldProps,
+} from './confirm-password-field'
+export {
   fieldContext,
   formContext,
   useFieldContext,
@@ -8,12 +12,14 @@ export {
 export {
   CheckboxField,
   DateField,
+  normalizeFieldErrors,
   PasswordField,
   SelectField,
   TextareaField,
   TextField,
   type CheckboxFieldProps,
   type DateFieldProps,
+  type FieldIcon,
   type PasswordFieldProps,
   type SelectFieldItem,
   type SelectFieldProps,
