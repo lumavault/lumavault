@@ -1,6 +1,7 @@
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { ListUsersResponseSchema } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
 import { describe, expect, it } from 'vitest'
@@ -95,5 +96,78 @@ describe('Super-Admin users route (/admin/users)', () => {
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
     expect(await screen.findByText('First Page User')).toBeInTheDocument()
+  })
+
+  it('focuses the search with the slash key and offers the full table view', async () => {
+    renderPortal({
+      initialPath: '/admin/users',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listUsers: () =>
+          create(ListUsersResponseSchema, {
+            users: [
+              {
+                id: 'u-maya',
+                name: 'Maya Patel',
+                email: 'maya@example.com',
+                isSuperAdmin: false,
+              },
+            ],
+          }),
+      },
+    })
+
+    expect(await screen.findByText('Maya Patel')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Maximize Users' }),
+    ).toBeInTheDocument()
+
+    const search = screen.getByLabelText('Search users')
+    expect(search).not.toHaveFocus()
+    fireEvent.keyDown(window, { key: '/' })
+    expect(search).toHaveFocus()
+
+    // The full view keeps the server search, so it can find users beyond this page.
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize Users' }))
+    const fullView = await screen.findByRole('dialog', { name: 'Users' })
+    expect(within(fullView).getByLabelText('Search users')).toBeInTheDocument()
+  })
+
+  it('keeps the same search box, and its focus, when a search fails', async () => {
+    renderPortal({
+      initialPath: '/admin/users',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listUsers: (req) => {
+          if (req.query === 'boom') {
+            throw new ConnectError(
+              'Search is unavailable.',
+              Code.InvalidArgument,
+            )
+          }
+          return create(ListUsersResponseSchema, {
+            users: [
+              {
+                id: 'u-maya',
+                name: 'Maya Patel',
+                email: 'maya@example.com',
+                isSuperAdmin: false,
+              },
+            ],
+          })
+        },
+      },
+    })
+
+    expect(await screen.findByText('Maya Patel')).toBeInTheDocument()
+    const search = screen.getByLabelText('Search users')
+    search.focus()
+    fireEvent.change(search, { target: { value: 'boom' } })
+
+    expect(
+      await screen.findByText('Search is unavailable.'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Search users')).toBe(search)
+    expect(search).toHaveFocus()
   })
 })

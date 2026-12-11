@@ -5,6 +5,8 @@ import {
   ListHouseholdInvitesResponseSchema,
   RevokeHouseholdInviteResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import type { CreateHouseholdInviteRequest } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
+import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
@@ -95,6 +97,86 @@ describe('Super-Admin invites route (/admin/invites)', () => {
 
     await waitFor(() => {
       expect(screen.queryByText('parents@example.com')).not.toBeInTheDocument()
+    })
+  })
+
+  it('opens the invite form with C and sends preset caps and stepped seats', async () => {
+    const requests: CreateHouseholdInviteRequest[] = []
+    renderPortal({
+      initialPath: '/admin/invites',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listHouseholdInvites: () =>
+          create(ListHouseholdInvitesResponseSchema, {
+            invites: [
+              {
+                id: 'inv-old',
+                email: 'parents@example.com',
+                allowance: {
+                  storageCapBytes: 200n * 1024n ** 3n,
+                  enabledApps: [App.PHOTOS],
+                  memberLimit: 4,
+                },
+              },
+            ],
+          }),
+        createHouseholdInvite: (req) => {
+          requests.push(req)
+          return create(CreateHouseholdInviteResponseSchema, {
+            invite: { id: 'inv-new', email: req.email },
+            inviteUrl: 'http://localhost:3000/invite/household/secret-two',
+          })
+        },
+      },
+    })
+
+    expect(
+      await screen.findByRole('button', { name: 'Maximize Household invites' }),
+    ).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'c' })
+    await screen.findByRole('button', { name: 'Create invite' })
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'cousin@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    expect(screen.getByLabelText('Custom storage cap')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Unlimited' }))
+    expect(screen.getByRole('button', { name: 'Unlimited' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(
+      screen.queryByLabelText('Custom storage cap'),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Arcade' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Increase member limit' }),
+    )
+    expect(screen.getByLabelText('Member limit')).toHaveValue(5)
+    fireEvent.click(screen.getByRole('button', { name: 'Create invite' }))
+
+    expect(
+      await screen.findByDisplayValue(
+        'http://localhost:3000/invite/household/secret-two',
+      ),
+    ).toBeInTheDocument()
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.allowance?.storageCapBytes).toBe(MAX_STORAGE_CAP_BYTES)
+    expect(requests[0]!.allowance?.memberLimit).toBe(5)
+    expect(requests[0]!.allowance?.enabledApps).toEqual([
+      App.PHOTOS,
+      App.CINEMA,
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss invite link' }))
+    await waitFor(() => {
+      expect(
+        screen.queryByDisplayValue(
+          'http://localhost:3000/invite/household/secret-two',
+        ),
+      ).not.toBeInTheDocument()
     })
   })
 })

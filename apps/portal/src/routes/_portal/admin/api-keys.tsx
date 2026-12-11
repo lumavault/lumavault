@@ -14,14 +14,20 @@ import {
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
+import { ShortcutButton } from '@lumavault/ui/components/ui/custom/shortcut-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
-import { createApiKeysColumns } from '#/components/admin/api-keys/api-keys-columns'
+import {
+  API_KEYS_INITIAL_VISIBILITY,
+  createApiKeysColumns,
+} from '#/components/admin/api-keys/api-keys-columns'
+import { ApiKeysStats } from '#/components/admin/api-keys/api-keys-stats'
 import { CreateApiKeyDialog } from '#/components/admin/api-keys/create-api-key-dialog'
 import { CreatedApiKeyDialog } from '#/components/admin/api-keys/created-api-key-dialog'
+import { RefreshButton } from '#/components/admin/refresh-button'
+import { TableSkeleton } from '#/components/admin/table-skeleton'
 import { rpcErrorMessage } from '#/lib/format'
 import { KeyRoundIcon, PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -66,15 +72,35 @@ function AdminApiKeysPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        icon={KeyRoundIcon}
         title="API keys"
         description="Long-lived keys that let tools such as Cinema ingest and the downloader sign in."
         actions={
-          <Button type="button" onClick={() => setCreateOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            New API key
-          </Button>
+          <>
+            <RefreshButton
+              id="admin.api-keys.refresh"
+              label="Refresh API keys"
+              isFetching={keysQuery.isFetching}
+              onRefresh={() => void keysQuery.refetch()}
+            />
+            <ShortcutButton
+              shortcut={{
+                id: 'admin.api-keys.create',
+                label: 'New API key',
+                keys: 'c',
+                icon: KeyRoundIcon,
+                keywords: ['api', 'key', 'token', 'create'],
+              }}
+              onClick={() => setCreateOpen(true)}
+            >
+              <PlusIcon data-icon="inline-start" />
+              New API key
+            </ShortcutButton>
+          </>
         }
       />
+
+      {keysQuery.isSuccess ? <ApiKeysStats keys={keys} /> : null}
 
       <Card>
         <CardHeader>
@@ -87,10 +113,7 @@ function AdminApiKeysPage() {
         </CardHeader>
         <CardContent>
           {keysQuery.isPending ? (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
+            <TableSkeleton columns={7} />
           ) : keysQuery.error ? (
             <StatusAlert
               variant="destructive"
@@ -101,15 +124,28 @@ function AdminApiKeysPage() {
             />
           ) : (
             <DataTable
+              title="API keys"
+              rowNoun={{ singular: 'key', plural: 'keys' }}
               columns={columns}
               data={keys}
               getRowId={(row) => row.id}
+              initialColumnVisibility={API_KEYS_INITIAL_VISIBILITY}
               emptyState={
                 <EmptyState
                   icon={<KeyRoundIcon />}
                   title="No API keys"
                   description="Create a key to let a tool sign in without a session token."
-                />
+                >
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCreateOpen(true)}
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    Create a key
+                  </Button>
+                </EmptyState>
               }
             />
           )}

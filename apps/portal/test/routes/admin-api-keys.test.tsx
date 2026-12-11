@@ -213,4 +213,62 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
     })
     expect(screen.getByText('Cinema ingest')).toBeInTheDocument()
   })
+
+  it('opens the key form with C, picks an expiry preset, and masks only the secret', async () => {
+    const { createRequests } = renderApiKeysPage()
+    await screen.findByText('Cinema ingest')
+    expect(
+      screen.getByRole('button', { name: 'Maximize API keys' }),
+    ).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'c' })
+    await pickKind('Super-Admin')
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Short lived' },
+    })
+    const sixMonths = screen.getByRole('button', { name: '6 months' })
+    expect(sixMonths).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '30 days' }))
+    expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(sixMonths).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
+
+    const keyBox = await screen.findByLabelText('API key')
+    expect(keyBox).toHaveTextContent('lvk_newkey01_')
+    expect(keyBox).not.toHaveTextContent('full-secret-value')
+
+    const expected = new Date()
+    expected.setDate(expected.getDate() + 30)
+    const expires = timestampDate(createRequests[0]!.expiresAt!)
+    expect(expires.toDateString()).toBe(expected.toDateString())
+  })
+
+  it('searches the full view by visible text, not raw timestamps', async () => {
+    renderApiKeysPage()
+    await screen.findByText('Cinema ingest')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize API keys' }))
+    const fullView = await screen.findByRole('dialog', { name: 'API keys' })
+    const search = within(fullView).getByRole('textbox', {
+      name: 'Search API keys',
+    })
+
+    // These digits appear only in the raw epoch seconds behind the date cells.
+    const epochDigits = String(daysFromNow(-30).seconds).slice(0, 5)
+    fireEvent.change(search, { target: { value: epochDigits } })
+    expect(
+      await within(fullView).findByText('No rows match these filters.'),
+    ).toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 'ingest' } })
+    expect(
+      await within(fullView).findByText('Cinema ingest'),
+    ).toBeInTheDocument()
+    expect(
+      within(fullView).queryByText('Old downloader'),
+    ).not.toBeInTheDocument()
+  })
 })

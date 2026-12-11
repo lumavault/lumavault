@@ -17,37 +17,81 @@ import {
 import { Checkbox } from '@lumavault/ui/components/ui/checkbox'
 import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { Label } from '@lumavault/ui/components/ui/label'
+import { cn } from '@lumavault/ui/lib/utils'
+import { ShortcutRegistration } from '@lumavault/ui/shortcuts'
+import { formatRelativeTime } from '#/components/admin/format'
 import {
   GcSweepSummary,
   type LastSweepState,
 } from '#/components/admin/workers/gc-sweep-summary'
 import { formatDateTime, formatDurationMs } from '#/lib/format'
-import { ClockIcon, PlayIcon, ShieldCheckIcon } from 'lucide-react'
+import { ClockIcon, PlayIcon, ShieldCheckIcon, TimerIcon } from 'lucide-react'
+
+type WorkerState = 'running' | 'idle' | 'failed' | 'succeeded'
+
+const STATE_LABELS: Record<WorkerState, string> = {
+  running: 'Running',
+  idle: 'Not run yet',
+  failed: 'Failed',
+  succeeded: 'Succeeded',
+}
+
+const DOT_CLASSES: Record<WorkerState, string> = {
+  running: 'bg-primary',
+  idle: 'bg-muted-foreground/50',
+  failed: 'bg-destructive',
+  succeeded: 'bg-emerald-500',
+}
+
+const CARD_CLASSES: Record<WorkerState, string> = {
+  running: 'ring-primary/40 shadow-[0_0_0_4px_var(--glow)]',
+  idle: '',
+  failed: 'ring-destructive/30',
+  succeeded: '',
+}
+
+function workerState(worker: Worker, isRunning: boolean): WorkerState {
+  if (isRunning) return 'running'
+  if (!worker.lastRun) return 'idle'
+  return worker.lastRun.status === WorkerRunStatus.FAILED
+    ? 'failed'
+    : 'succeeded'
+}
+
+function StatusDot({ state }: { state: WorkerState }) {
+  return (
+    <span aria-hidden="true" className="relative flex size-1.5">
+      {state === 'running' ? (
+        <span className="absolute inline-flex size-full rounded-full bg-primary opacity-70 motion-safe:animate-ping" />
+      ) : null}
+      <span
+        className={cn(
+          'relative inline-flex size-1.5 rounded-full',
+          DOT_CLASSES[state],
+        )}
+      />
+    </span>
+  )
+}
 
 function WorkerStatusBadge({
-  worker,
-  isRunning,
+  state,
+  consecutiveFailures,
 }: {
-  worker: Worker
-  isRunning: boolean
+  state: WorkerState
+  consecutiveFailures: number
 }) {
-  if (isRunning) {
-    return <Badge variant="secondary">Running</Badge>
-  }
-  if (!worker.lastRun) {
-    return <Badge variant="outline">Not run yet</Badge>
-  }
-  if (worker.consecutiveFailures > 1) {
-    return (
-      <Badge variant="destructive">
-        Failed {worker.consecutiveFailures} times in a row
-      </Badge>
-    )
-  }
-  if (worker.lastRun.status === WorkerRunStatus.FAILED) {
-    return <Badge variant="destructive">Failed</Badge>
-  }
-  return <Badge variant="secondary">Succeeded</Badge>
+  return (
+    <Badge
+      variant={state === 'failed' ? 'destructive' : 'outline'}
+      className="gap-1.5"
+    >
+      <StatusDot state={state} />
+      {state === 'failed' && consecutiveFailures > 1
+        ? `Failed ${consecutiveFailures} times in a row`
+        : STATE_LABELS[state]}
+    </Badge>
+  )
 }
 
 interface WorkerCardProps {
@@ -69,11 +113,18 @@ export function WorkerCard({
   lastSweep,
 }: WorkerCardProps) {
   const [ignoreGrace, setIgnoreGrace] = React.useState(false)
+  const [wasRunning, setWasRunning] = React.useState(false)
   const checkboxId = `ignore-grace-${worker.id}`
   const isRunning = isPending || worker.running
-  const failed = worker.lastRun?.status === WorkerRunStatus.FAILED
+  const state = workerState(worker, isRunning)
   const approveOffered =
     lastSweep?.sweep?.refusal === GarbageCollectionRefusal.TOO_LARGE
+
+  // A forced run is a one-off, so the box clears once the run finishes.
+  if (wasRunning !== isRunning) {
+    setWasRunning(isRunning)
+    if (!isRunning) setIgnoreGrace(false)
+  }
   // RunWorker rejects the minimum grace period together with an approval, so drop any
   // earlier tick rather than letting it come back once the approved sweep lands.
   if (approveOffered && ignoreGrace) setIgnoreGrace(false)
@@ -86,12 +137,30 @@ export function WorkerCard({
     onRun(worker.id, false)
   }
 
+  const lastRun = worker.lastRun
+  const failed = lastRun?.status === WorkerRunStatus.FAILED
+
   return (
-    <Card className="flex flex-col">
+    <Card
+      data-state={state}
+      className={cn('flex flex-col transition-shadow', CARD_CLASSES[state])}
+    >
+      <ShortcutRegistration
+        id={`admin.workers.run.${worker.id}`}
+        label={`Run ${worker.name}`}
+        group="Actions"
+        icon={PlayIcon}
+        keywords={['worker', 'job']}
+        enabled={!isRunning}
+        run={() => onRun(worker.id, false)}
+      />
       <CardHeader>
         <div className="flex items-start justify-between gap-2">
           <CardTitle>{worker.name}</CardTitle>
-          <WorkerStatusBadge worker={worker} isRunning={isRunning} />
+          <WorkerStatusBadge
+            state={state}
+            consecutiveFailures={worker.consecutiveFailures}
+          />
         </div>
         <CardDescription>{worker.description}</CardDescription>
       </CardHeader>
@@ -104,22 +173,37 @@ export function WorkerCard({
 
         {lastSweep ? <GcSweepSummary state={lastSweep} /> : null}
 
-        {worker.lastRun ? (
+        {lastRun ? (
           <div
-            className={
-              failed
-                ? 'rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm'
-                : 'rounded-md border bg-muted/40 p-3 text-sm'
-            }
+            className={cn(
+              'rounded-md border bg-muted/40 p-3 text-sm',
+              failed && 'border-destructive/30 bg-destructive/5',
+            )}
           >
-            <p className="font-medium break-words">{worker.lastRun.summary}</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {worker.lastRun.trigger === WorkerRunTrigger.SCHEDULED
-                ? 'Scheduled run'
-                : 'Manual run'}{' '}
-              finished {formatDateTime(worker.lastRun.finishedAt)} in{' '}
-              {formatDurationMs(worker.lastRun.durationMs)}
-            </p>
+            <p className="font-medium break-words">{lastRun.summary}</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {lastRun.finishedAt ? (
+                <span>
+                  {lastRun.trigger === WorkerRunTrigger.SCHEDULED
+                    ? 'Scheduled run'
+                    : 'Manual run'}{' '}
+                  finished {formatRelativeTime(lastRun.finishedAt)}
+                  <span aria-hidden="true"> · </span>
+                  <time
+                    className="lv-num"
+                    dateTime={new Date(
+                      Number(lastRun.finishedAt.seconds) * 1000,
+                    ).toISOString()}
+                  >
+                    {formatDateTime(lastRun.finishedAt)}
+                  </time>
+                </span>
+              ) : null}
+              <span className="lv-num inline-flex items-center gap-1">
+                <TimerIcon aria-hidden="true" className="size-3" />
+                {formatDurationMs(lastRun.durationMs)}
+              </span>
+            </div>
             {failed ? (
               <p className="mt-1 text-xs text-muted-foreground">
                 {worker.lastSuccessAt
@@ -131,7 +215,7 @@ export function WorkerCard({
         ) : null}
 
         {worker.supportsIgnoreGracePeriod ? (
-          <div className="flex items-start gap-2.5 rounded-md border border-dashed p-3">
+          <div className="flex items-start gap-2.5 rounded-md border p-3 transition-colors has-data-checked:border-destructive/40 has-data-checked:bg-destructive/5">
             <Checkbox
               id={checkboxId}
               checked={ignoreGrace}

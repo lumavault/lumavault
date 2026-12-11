@@ -19,6 +19,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { formatDateTime } from '#/lib/format'
 import { renderPortal } from '#test/support/render-portal'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -136,6 +137,10 @@ describe('Super-Admin workers route (/admin/workers)', () => {
     fireEvent.click(runButtons[1]!)
 
     expect(await screen.findByText('Expired 1 reservation')).toBeInTheDocument()
+    // The exact finish time stays visible beside the relative one.
+    expect(
+      screen.getByText(formatDateTime(new Date('2026-12-01T20:00:00Z'))),
+    ).toBeInTheDocument()
     expect(runCalls).toEqual([
       { workerId: 'iam-reservation-sweeper', ignoreGracePeriod: false },
     ])
@@ -164,6 +169,51 @@ describe('Super-Admin workers route (/admin/workers)', () => {
       { workerId: 'iam-reservation-sweeper', ignoreGracePeriod: false },
       { workerId: 'storage-gc', ignoreGracePeriod: true },
     ])
+
+    // A forced run is one-off, so the grace override clears afterwards.
+    await waitFor(() => {
+      expect(
+        screen.getByRole('checkbox', {
+          name: 'Use 1-hour minimum grace period',
+        }),
+      ).not.toBeChecked()
+    })
+    expect(screen.getAllByRole('button', { name: 'Run now' })).toHaveLength(2)
+  })
+
+  it('refreshes the worker list with R', async () => {
+    let listCalls = 0
+    renderPortal({
+      initialPath: '/admin/workers',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listWorkers: () => {
+          listCalls += 1
+          return create(ListWorkersResponseSchema, {
+            workers: [
+              create(WorkerSchema, {
+                id: 'iam-reservation-sweeper',
+                name: 'Upload reservation sweeper',
+                description: 'Expires abandoned upload reservations.',
+                schedule: 'Every 15 minutes',
+              }),
+            ],
+          })
+        },
+      },
+    })
+
+    expect(
+      await screen.findByText('Upload reservation sweeper'),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
+    })
+    const callsBefore = listCalls
+    fireEvent.keyDown(window, { key: 'r' })
+    await waitFor(() => {
+      expect(listCalls).toBeGreaterThan(callsBefore)
+    })
   })
 
   it('shows a failing scheduled worker with its error and failure count', async () => {

@@ -19,6 +19,7 @@ import { useAppForm } from '@lumavault/ui/form'
 import { useMutation } from '@lumavault/ui/rpc'
 import { rpcErrorMessage } from '#/lib/format'
 import { parseMemberLimit, parseStorageCapDraft } from '#/lib/storage-cap'
+import { MailIcon, MailPlusIcon, StickyNoteIcon } from 'lucide-react'
 import { z } from 'zod'
 
 import {
@@ -26,6 +27,7 @@ import {
   allowanceSchema,
   defaultAllowanceValues,
 } from './allowance-fields'
+import { DialogIconTitle } from './dialog-icon-title'
 
 const createInviteSchema = z.object({
   email: emailSchema,
@@ -46,11 +48,14 @@ export function CreateInviteDialog({
 }: CreateInviteDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>New household invite</DialogTitle>
+          <DialogIconTitle icon={MailPlusIcon}>
+            <DialogTitle>New household invite</DialogTitle>
+          </DialogIconTitle>
           <DialogDescription>
-            Create a single-use invite bound to one email address.
+            Emails a single-use link that lets one person start their own
+            household with this allowance.
           </DialogDescription>
         </DialogHeader>
 
@@ -117,18 +122,17 @@ function CreateInviteForm({
       noValidate
       className="flex flex-col gap-4"
     >
-      {formError ? (
-        <StatusAlert variant="destructive" description={formError} />
-      ) : null}
-
       <form.AppForm>
         <FieldGroup>
-          <form.AppField name="email">
+          {/* Checks the address as soon as focus leaves it, not only on submit. */}
+          <form.AppField name="email" validators={{ onBlur: emailSchema }}>
             {(field) => (
               <field.TextField
                 label="Email"
                 type="email"
+                icon={MailIcon}
                 placeholder="friend@example.com"
+                autoComplete="off"
                 disabled={createInvite.isPending}
               />
             )}
@@ -138,18 +142,25 @@ function CreateInviteForm({
             form={form}
             fields="allowance"
             disabled={createInvite.isPending}
+            usage={undefined}
           />
 
           <form.AppField name="note">
             {(field) => (
               <field.TextField
                 label="Note (optional)"
+                icon={StickyNoteIcon}
                 placeholder="For example, Parents"
+                description="Helps you remember who the invite is for."
                 disabled={createInvite.isPending}
               />
             )}
           </form.AppField>
         </FieldGroup>
+
+        {formError ? (
+          <StatusAlert variant="destructive" description={formError} />
+        ) : null}
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>

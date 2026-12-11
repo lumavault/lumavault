@@ -17,8 +17,12 @@ import {
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { useMutation } from '@lumavault/ui/rpc'
+import { DialogIconTitle } from '#/components/admin/dialog-icon-title'
 import { rpcErrorMessage } from '#/lib/format'
+import { KeyRoundIcon } from 'lucide-react'
 import { z } from 'zod'
+
+import { ExpiryPresets, presetDate } from './expiry-presets'
 
 const DEFAULT_EXPIRY_MONTHS = 6
 
@@ -39,9 +43,12 @@ const createApiKeySchema = z
     kind: z
       .enum(ApiKeyKind)
       .nullable()
-      .refine((k) => k === ApiKeyKind.DOWNLOADER || k === ApiKeyKind.SUPER_ADMIN, {
-        message: 'Pick a kind.',
-      }),
+      .refine(
+        (k) => k === ApiKeyKind.DOWNLOADER || k === ApiKeyKind.SUPER_ADMIN,
+        {
+          message: 'Pick a kind.',
+        },
+      ),
     name: z
       .string()
       .trim()
@@ -57,10 +64,7 @@ const createApiKeySchema = z
   })
 
 function defaultExpiry(): Date {
-  const date = new Date()
-  date.setHours(0, 0, 0, 0)
-  date.setMonth(date.getMonth() + DEFAULT_EXPIRY_MONTHS)
-  return date
+  return presetDate({ months: DEFAULT_EXPIRY_MONTHS })
 }
 
 // The picker returns midnight, so the key lasts through the whole chosen day.
@@ -83,9 +87,11 @@ export function CreateApiKeyDialog({
 }: CreateApiKeyDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>New API key</DialogTitle>
+          <DialogIconTitle icon={KeyRoundIcon}>
+            <DialogTitle>New API key</DialogTitle>
+          </DialogIconTitle>
           <DialogDescription>
             A long-lived key that lets a tool sign in as you. A downloader key
             reaches only what the downloader needs.
@@ -154,10 +160,6 @@ function CreateApiKeyForm({
       noValidate
       className="flex flex-col gap-4"
     >
-      {formError ? (
-        <StatusAlert variant="destructive" description={formError} />
-      ) : null}
-
       <form.AppForm>
         <FieldGroup>
           <form.AppField
@@ -190,7 +192,9 @@ function CreateApiKeyForm({
             {(field) => (
               <field.TextField
                 label="Name"
+                icon={KeyRoundIcon}
                 placeholder="For example, Cinema ingest"
+                autoComplete="off"
                 disabled={createApiKey.isPending}
               />
             )}
@@ -210,11 +214,21 @@ function CreateApiKeyForm({
               neverExpires ? null : (
                 <form.AppField name="expiresAt">
                   {(field) => (
-                    <field.DateField
-                      label="Expires"
-                      disablePast
-                      disabled={createApiKey.isPending}
-                    />
+                    <div className="flex flex-col gap-2">
+                      <field.DateField
+                        label="Expires"
+                        disablePast
+                        disabled={createApiKey.isPending}
+                      />
+                      <ExpiryPresets
+                        value={field.state.value}
+                        disabled={createApiKey.isPending}
+                        onChange={(date) => {
+                          field.handleChange(date)
+                          field.handleBlur()
+                        }}
+                      />
+                    </div>
                   )}
                 </form.AppField>
               )
@@ -229,7 +243,22 @@ function CreateApiKeyForm({
               />
             )}
           </form.AppField>
+
+          <form.Subscribe selector={(state) => state.values.neverExpires}>
+            {(neverExpires) =>
+              neverExpires ? (
+                <StatusAlert
+                  variant="warning"
+                  description="This key keeps working until someone revokes it."
+                />
+              ) : null
+            }
+          </form.Subscribe>
         </FieldGroup>
+
+        {formError ? (
+          <StatusAlert variant="destructive" description={formError} />
+        ) : null}
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>

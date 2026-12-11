@@ -3,7 +3,6 @@ import {
   IamService,
   type Worker,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
@@ -11,10 +10,11 @@ import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
+import { RefreshButton } from '#/components/admin/refresh-button'
 import { ApproveSweepDialog } from '#/components/admin/workers/approve-sweep-dialog'
 import { WorkerCard } from '#/components/admin/workers/worker-card'
 import { rpcErrorMessage } from '#/lib/format'
-import { RefreshCwIcon, WrenchIcon } from 'lucide-react'
+import { WrenchIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 function AdminWorkersPage() {
@@ -87,31 +87,28 @@ function AdminWorkersPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        icon={WrenchIcon}
         title="Workers"
         description="Trigger background maintenance workers on demand."
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={workersQuery.isFetching}
-            onClick={() => {
+          <RefreshButton
+            id="admin.workers.refresh"
+            label="Refresh workers"
+            isFetching={workersQuery.isFetching}
+            onRefresh={() => {
               void workersQuery.refetch()
               if (hasGc) void sweepQuery.refetch()
             }}
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            Refresh
-          </Button>
+          />
         }
       />
 
       {workersQuery.isPending ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          <Skeleton className="h-48 w-full" />
-          <Skeleton className="h-48 w-full" />
-          <Skeleton className="h-48 w-full" />
-          <Skeleton className="h-48 w-full" />
+        <div aria-hidden="true" className="grid gap-4 md:grid-cols-2">
+          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-48 w-full rounded-xl" />
         </div>
       ) : workersQuery.error ? (
         <StatusAlert

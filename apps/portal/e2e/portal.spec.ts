@@ -195,7 +195,11 @@ test.describe.serial('LumaVault Portal end-to-end', () => {
     const row = page.locator('tr', { hasText: 'Friend Home' })
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: 'Edit allowance' }).click()
-    await page.getByRole('dialog').getByLabel('Member limit').fill('6')
+    // The stepper buttons beside the field also mention the member limit, so target the number field.
+    await page
+      .getByRole('dialog')
+      .getByRole('spinbutton', { name: 'Member limit' })
+      .fill('6')
     await page.getByRole('button', { name: 'Save changes' }).click()
     await expect(row).toContainText('1 / 6')
 

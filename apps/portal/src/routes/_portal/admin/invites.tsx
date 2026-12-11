@@ -13,16 +13,19 @@ import {
   CardTitle,
 } from '@lumavault/ui/components/ui/card'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
-import { CopyLinkAlert } from '@lumavault/ui/components/ui/custom/copy-link-alert'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
+import { ShortcutButton } from '@lumavault/ui/components/ui/custom/shortcut-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { DataTable } from '@lumavault/ui/data-table'
 import { useMutation, useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import { CreateInviteDialog } from '#/components/admin/create-invite-dialog'
+import { CreatedInviteLink } from '#/components/admin/created-invite-link'
 import { createHouseholdInvitesColumns } from '#/components/admin/household-invites-columns'
+import { InvitesStats } from '#/components/admin/invites-stats'
+import { RefreshButton } from '#/components/admin/refresh-button'
+import { TableSkeleton } from '#/components/admin/table-skeleton'
 import { rpcErrorMessage } from '#/lib/format'
 import { MailIcon, MailPlusIcon, PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -72,26 +75,43 @@ function AdminInvitesPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        icon={MailIcon}
         title="Household invites"
         description="Invite people to create their own household with a preset storage cap and app allowance."
         actions={
-          <Button type="button" onClick={() => setCreateOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            New household invite
-          </Button>
+          <>
+            <RefreshButton
+              id="admin.invites.refresh"
+              label="Refresh household invites"
+              isFetching={invitesQuery.isFetching}
+              onRefresh={() => void invitesQuery.refetch()}
+            />
+            <ShortcutButton
+              shortcut={{
+                id: 'admin.invites.create',
+                label: 'New household invite',
+                keys: 'c',
+                icon: MailPlusIcon,
+                keywords: ['invite', 'household', 'create'],
+              }}
+              onClick={() => setCreateOpen(true)}
+            >
+              <PlusIcon data-icon="inline-start" />
+              New household invite
+            </ShortcutButton>
+          </>
         }
       />
 
       {createdLink ? (
-        <CopyLinkAlert
-          icon={<MailPlusIcon />}
-          title={`One-time invite link for ${createdLink.invite?.email ?? ''}`}
-          description="This link was emailed and will not be shown again because the server only stores its hash. Copy it now if you want to share it directly."
+        <CreatedInviteLink
+          email={createdLink.invite?.email ?? ''}
           url={createdLink.inviteUrl}
-          inputLabel="One-time household invite link"
-          copiedMessage="Invite link copied."
+          onDismiss={() => setCreatedLink(null)}
         />
       ) : null}
+
+      {invitesQuery.isSuccess ? <InvitesStats invites={invites} /> : null}
 
       <Card>
         <CardHeader>
@@ -103,10 +123,7 @@ function AdminInvitesPage() {
         </CardHeader>
         <CardContent>
           {invitesQuery.isPending ? (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
+            <TableSkeleton columns={6} />
           ) : invitesQuery.error ? (
             <StatusAlert
               variant="destructive"
@@ -117,6 +134,8 @@ function AdminInvitesPage() {
             />
           ) : (
             <DataTable
+              title="Household invites"
+              rowNoun={{ singular: 'invite', plural: 'invites' }}
               columns={columns}
               data={invites}
               getRowId={(row) => row.id}
@@ -125,7 +144,17 @@ function AdminInvitesPage() {
                   icon={<MailIcon />}
                   title="No open household invites"
                   description="Create an invite to let a new person start their own household."
-                />
+                >
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCreateOpen(true)}
+                  >
+                    <MailPlusIcon data-icon="inline-start" />
+                    Create an invite
+                  </Button>
+                </EmptyState>
               }
             />
           )}

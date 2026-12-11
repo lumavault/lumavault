@@ -1,6 +1,7 @@
 import { AuthGuard } from '@lumavault/ui/auth'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
+import { ShortcutKeys } from '@lumavault/ui/components/ui/custom/shortcut-keys'
 import { createFileRoute, Link, Outlet } from '@tanstack/react-router'
 import { ShieldAlertIcon } from 'lucide-react'
 
@@ -23,6 +24,9 @@ function AdminLayoutRoute() {
             >
               Back to Home
             </Button>
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              Or press <ShortcutKeys keys="g h" announce /> from anywhere.
+            </p>
           </EmptyState>
         </div>
       }

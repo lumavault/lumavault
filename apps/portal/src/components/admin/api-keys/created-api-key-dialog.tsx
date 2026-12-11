@@ -9,10 +9,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@lumavault/ui/components/ui/dialog'
-import { CheckIcon, CopyIcon, EyeIcon, EyeOffIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { copyText } from '@lumavault/ui/lib/clipboard'
+import { COPIED_RESET_MS } from '#/components/admin/constants'
+import { DialogIconTitle } from '#/components/admin/dialog-icon-title'
+import {
+  CheckIcon,
+  CopyIcon,
+  EyeIcon,
+  EyeOffIcon,
+  KeyRoundIcon,
+} from 'lucide-react'
 
-const MASKED_KEY = '•'.repeat(24)
+const MASK_LENGTH = 24
+
+// The lvk_ prefix and short id are already public in the key list, so only the secret is masked.
+const KEY_PREFIX = /^(lvk_[^_]+_)/
+
+function maskKey(apiKey: string): string {
+  const prefix = KEY_PREFIX.exec(apiKey)?.[1] ?? ''
+  return `${prefix}${'•'.repeat(MASK_LENGTH)}`
+}
 
 export interface CreatedApiKeyDialogProps {
   apiKey: string | null
@@ -30,9 +46,11 @@ export function CreatedApiKeyDialog({
         if (!open) onClose()
       }}
     >
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Your new API key</DialogTitle>
+          <DialogIconTitle icon={KeyRoundIcon} tone="success">
+            <DialogTitle>Your new API key</DialogTitle>
+          </DialogIconTitle>
           <DialogDescription>
             Use it in the x-api-key header. It acts as you.
           </DialogDescription>
@@ -52,32 +70,32 @@ function CreatedApiKeyValue({ apiKey }: { apiKey: string }) {
   const [visible, setVisible] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
 
+  React.useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), COPIED_RESET_MS)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
   async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(apiKey)
-      setCopied(true)
-      toast.success('API key copied.')
-    } catch {
-      toast.error('Could not copy to clipboard. Copy the key by hand.')
-    }
+    const ok = await copyText(apiKey, {
+      success: 'API key copied.',
+      failure: 'Could not copy to clipboard. Copy the key by hand.',
+    })
+    if (ok) setCopied(true)
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <StatusAlert
-        variant="destructive"
-        description="Store this key somewhere safe. It will not be shown again."
-      />
-      <div className="flex items-center gap-2">
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-1.5 rounded-lg border bg-muted/40 py-1 pr-1 pl-3 has-[button:focus-visible]:border-ring">
         <div
           aria-label="API key"
-          className="bg-muted min-h-9 flex-1 rounded-md px-3 py-2 font-mono text-sm break-all"
+          className="min-h-7 flex-1 py-1 font-mono text-xs break-all select-all"
         >
-          {visible ? apiKey : MASKED_KEY}
+          {visible ? apiKey : maskKey(apiKey)}
         </div>
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="icon"
           aria-label={visible ? 'Hide API key' : 'Show API key'}
           onClick={() => setVisible((v) => !v)}
@@ -86,14 +104,22 @@ function CreatedApiKeyValue({ apiKey }: { apiKey: string }) {
         </Button>
         <Button
           type="button"
-          variant="outline"
-          size="icon"
+          variant={copied ? 'outline' : 'default'}
           aria-label="Copy API key"
           onClick={() => void handleCopy()}
         >
-          {copied ? <CheckIcon /> : <CopyIcon />}
+          {copied ? (
+            <CheckIcon data-icon="inline-start" />
+          ) : (
+            <CopyIcon data-icon="inline-start" />
+          )}
+          {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
+      <StatusAlert
+        variant="warning"
+        description="Store this key somewhere safe. It will not be shown again."
+      />
     </div>
   )
 }
