@@ -1,3 +1,4 @@
+import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { getPlayableMoviesPage } from '#/data/cinema/movie/get-movie.js'
 import { getPlayableSeriesPage } from '#/data/cinema/series/get-series.js'
@@ -59,6 +60,13 @@ export const module: ApiModule = {
         series: rows.map((s) => seriesSummaryToWire(s, artUrl)),
         nextPageToken,
       }
+    })
+
+    router.rpc(CinemaService.method.listGenres, () => {
+      throw new ConnectError(
+        'ListGenres is not implemented',
+        Code.Unimplemented,
+      )
     })
   },
 }
