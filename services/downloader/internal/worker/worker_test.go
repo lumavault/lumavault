@@ -36,6 +36,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
+	"github.com/lumavault/lumavault/services/downloader/internal/vpn"
 )
 
 const (
@@ -88,6 +89,10 @@ type fakeAPI struct {
 	refuseFinish int
 	// claims counts ClaimDownloadJob calls that handed out a task.
 	claims int
+	// claimStatus is the downloader status the last claim carried, and statuses those each
+	// progress report carried.
+	claimStatus *cinemav1.DownloaderStatus
+	statuses    []*cinemav1.DownloaderStatus
 	// onPrepare runs, outside mu, before PrepareDownloadUpload answers.
 	onPrepare func(jobID string)
 	// refusePrepare is how many PrepareDownloadUpload calls to refuse for space.
@@ -152,6 +157,7 @@ func (a *fakeAPI) ClaimDownloadJob(ctx context.Context, req *cinemav1.ClaimDownl
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.claimStatus = req.GetDownloader()
 	for i, task := range a.queue {
 		if req.GetAsapOnly() && task.GetMode() != cinemav1.RequestMode_REQUEST_MODE_ASAP {
 			continue
@@ -180,6 +186,7 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reports++
+	a.statuses = append(a.statuses, req.GetDownloader())
 	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
 	a.stalled[req.GetJobId()] = req.GetStalled()
 	if id := req.GetJobId(); req.GetStep() != a.lastStep[id] {
@@ -348,6 +355,10 @@ func (copyConverter) HLS(context.Context, string, string) (convert.HLS, error) {
 	return convert.HLS{Tracks: []convert.AudioTrack{copyAudio}}, nil
 }
 
+func (copyConverter) Queue() convert.Queue {
+	return convert.Queue{}
+}
+
 // subtitleConverter copies the source and writes the given subtitle tracks into dir, then
 // reports err as some tracks having failed.
 type subtitleConverter struct {
@@ -443,14 +454,26 @@ type options struct {
 	relay        Relay
 	gateway      *fakegateway.Gateway
 	retryBackoff time.Duration
+	// progressInterval defaults to 10ms.
+	progressInterval time.Duration
 	// finishRetryDelays defaults to none, so a refused finish fails the attempt at once.
 	finishRetryDelays []time.Duration
 	// log defaults to discarding every line.
 	log *slog.Logger
 }
 
-// fakeTunnel is up until set down.
-type fakeTunnel struct{ down atomic.Bool }
+// fakeTunnel is up until set down, and leaves through exit while up.
+type fakeTunnel struct {
+	down atomic.Bool
+	exit atomic.Pointer[vpn.Exit]
+}
+
+func (f *fakeTunnel) Exit() vpn.Exit {
+	if e := f.exit.Load(); e != nil && !f.down.Load() {
+		return *e
+	}
+	return vpn.Exit{}
+}
 
 func (f *fakeTunnel) Check(context.Context) error {
 	if f.down.Load() {
@@ -500,8 +523,11 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	if opt.finishRetryDelays == nil {
 		opt.finishRetryDelays = []time.Duration{}
 	}
+	if opt.progressInterval == 0 {
+		opt.progressInterval = 10 * time.Millisecond
+	}
 	w := New(client, upload.New(storage, gw.Server.Client(), gw.Server.URL), fetcher, opt.converter, opt.subtitles, opt.tunnel, Config{
-		Jobs: jobs, Dir: dir, PollInterval: 10 * time.Millisecond, ProgressInterval: 10 * time.Millisecond, CheckInterval: 10 * time.Millisecond,
+		Jobs: jobs, Dir: dir, PollInterval: 10 * time.Millisecond, ProgressInterval: opt.progressInterval, CheckInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
 		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
 		FinishRetryDelays: opt.finishRetryDelays,

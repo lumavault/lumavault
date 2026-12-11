@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -44,11 +45,57 @@ type Stream struct {
 type Converter struct {
 	slots  chan struct{}
 	limits limits
+
+	mu sync.Mutex
+	// waiting holds when each conversion still waiting for a slot started to wait.
+	waiting map[*time.Time]struct{}
+}
+
+// Queue is how many conversions run and wait for a slot, and how long the one waiting longest
+// has waited.
+type Queue struct {
+	Running    int
+	Waiting    int
+	OldestWait time.Duration
 }
 
 // New returns a Converter that runs at most n conversions at once.
 func New(n int) *Converter {
-	return &Converter{slots: make(chan struct{}, n), limits: defaultLimits}
+	return &Converter{slots: make(chan struct{}, n), limits: defaultLimits, waiting: map[*time.Time]struct{}{}}
+}
+
+// Queue reads the conversion queue now.
+func (c *Converter) Queue() Queue {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	q := Queue{Running: len(c.slots), Waiting: len(c.waiting)}
+	for since := range c.waiting {
+		q.OldestWait = max(q.OldestWait, time.Since(*since))
+	}
+	return q
+}
+
+// acquire takes a conversion slot, counting the conversion as waiting while none is free.
+func (c *Converter) acquire(ctx context.Context) error {
+	select {
+	case c.slots <- struct{}{}:
+		return nil
+	default:
+	}
+	since := time.Now()
+	c.mu.Lock()
+	c.waiting[&since] = struct{}{}
+	c.mu.Unlock()
+	var err error
+	select {
+	case c.slots <- struct{}{}:
+	case <-ctx.Done():
+		err = context.Cause(ctx)
+	}
+	c.mu.Lock()
+	delete(c.waiting, &since)
+	c.mu.Unlock()
+	return err
 }
 
 // CheckTools reports an error when ffmpeg or ffprobe is not on PATH.
@@ -64,10 +111,8 @@ func CheckTools() error {
 // Convert waits for a free slot, then writes src to dst as the standard MP4, with the audio
 // track in language, an ISO 639-1 code or empty, first.
 func (c *Converter) Convert(ctx context.Context, src, dst, language string) error {
-	select {
-	case c.slots <- struct{}{}:
-	case <-ctx.Done():
-		return context.Cause(ctx)
+	if err := c.acquire(ctx); err != nil {
+		return err
 	}
 	defer func() { <-c.slots }()
 
