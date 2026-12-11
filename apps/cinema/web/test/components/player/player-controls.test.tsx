@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import { EpisodeSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { TOUCH_ONLY_QUERY } from '#/components/player/constants'
-import { makeMovie, makeSeries } from '#test/support/cinema-data'
+import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import {
   findVideo,
   playbackResponse,

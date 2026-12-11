@@ -1,3 +1,4 @@
+import type * as React from 'react'
 import type { Movie } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { MovieRequest } from '#/components/sources/movie-request'
 import { ProgressBar } from '#/components/title/progress-bar'
@@ -10,7 +11,14 @@ import { TitleHeader } from '#/components/title/title-header'
 import { formatRuntime } from '#/lib/format'
 import { canResume } from '#/lib/progress'
 
-export function MovieDetails({ movie }: { movie: Movie }) {
+// extraAction renders at the end of the button row, for actions other features add.
+export function MovieDetails({
+  movie,
+  extraAction,
+}: {
+  movie: Movie
+  extraAction?: React.ReactNode
+}) {
   const playable = { case: 'movieId', value: movie.id } as const
   const resume = canResume(movie.progress)
 
@@ -38,6 +46,7 @@ export function MovieDetails({ movie }: { movie: Movie }) {
             watched={Boolean(movie.progress?.finished)}
           />
           {movie.available ? <DownloadButton playable={playable} /> : null}
+          {extraAction}
           {resume ? (
             <ProgressBar
               progress={movie.progress}

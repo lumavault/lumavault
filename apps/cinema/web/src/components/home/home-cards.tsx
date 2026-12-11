@@ -1,8 +1,6 @@
 import type {
   CatalogItem,
   ContinueWatchingItem,
-  Movie,
-  SeriesSummary,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { buttonVariants } from '@lumavault/ui/components/ui/button'
 import {
@@ -13,69 +11,21 @@ import {
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
 import {
+  ART_HOVER_CLASS,
+  CARD_LINK_CLASS,
+  POSTER_WIDTH_CLASS,
+} from '#/components/title/card-classes'
+import {
   NOT_AVAILABLE_ART_CLASS,
   NotAvailableLabel,
 } from '#/components/title/not-available'
 import { PlayLink, type PlayTarget } from '#/components/title/play-link'
+import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
 import type { BrowseTab } from '#/lib/browse'
 import { episodeCode } from '#/lib/format'
 import { ChevronRightIcon, PlayIcon } from 'lucide-react'
-
-const CARD_LINK_CLASS =
-  'group/card block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
-
-const ART_HOVER_CLASS =
-  'transition-[filter] duration-200 group-hover/card:brightness-115 motion-reduce:transition-none'
-
-const POSTER_WIDTH_CLASS = 'w-36 sm:w-40 2xl:w-50'
-
-// Width defaults to the fixed row size; grids pass their own so cards fill a column.
-interface PosterCardProps {
-  widthClassName?: string
-}
-
-export function MovieCard({
-  movie,
-  widthClassName = POSTER_WIDTH_CLASS,
-}: PosterCardProps & { movie: Movie }) {
-  return (
-    <PlayLink
-      playable={{ case: 'movieId', value: movie.id }}
-      aria-label={`Play ${movie.title}`}
-      className={`${CARD_LINK_CLASS} ${widthClassName}`}
-    >
-      <TitleArt
-        title={movie.title}
-        src={movie.posterUrl}
-        aspect="poster"
-        className={ART_HOVER_CLASS}
-      />
-    </PlayLink>
-  )
-}
-
-export function SeriesCard({
-  series,
-  widthClassName = POSTER_WIDTH_CLASS,
-}: PosterCardProps & { series: SeriesSummary }) {
-  return (
-    <Link
-      to="/series/$seriesId"
-      params={{ seriesId: series.id }}
-      aria-label={series.title}
-      className={`${CARD_LINK_CLASS} ${widthClassName}`}
-    >
-      <TitleArt
-        title={series.title}
-        src={series.posterUrl}
-        aspect="poster"
-        className={ART_HOVER_CLASS}
-      />
-    </Link>
-  )
-}
 
 export function CatalogCard({ item }: { item: CatalogItem }) {
   switch (item.item.case) {

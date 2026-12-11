@@ -7,7 +7,7 @@ import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useInfiniteQuery } from '@lumavault/ui/rpc'
 import { Link } from '@tanstack/react-router'
 import { useLoadMore } from '#/components/browse/use-load-more'
-import { MovieCard, SeriesCard } from '#/components/home/home-cards'
+import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
 import { BROWSE_PAGE_SIZE, type BrowseTab } from '#/lib/browse'
 import { FilmIcon, SearchXIcon } from 'lucide-react'
 

@@ -5,12 +5,8 @@ import {
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import {
-  makeEpisode,
-  makeFullSeries,
-  partWatched,
-  watched,
-} from '#test/support/cinema-data'
+import { partWatched, watched } from '#test/support/cinema-progress'
+import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
 import {
   renderCinema,
   type RenderCinemaOptions,

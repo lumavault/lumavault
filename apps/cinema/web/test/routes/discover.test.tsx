@@ -14,7 +14,7 @@ import {
   type CheckRequestableRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { makeMovie } from '#test/support/cinema-data'
+import { makeMovie } from '#test/support/cinema-catalog'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 

@@ -13,17 +13,18 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import {
-  continueEpisode,
-  continueMovie,
-  makeEpisode,
-  makeFullSeries,
-  makeHome,
   makeMovie,
   makeSeries,
   movieItem,
-  partWatched,
   seriesItem,
-} from '#test/support/cinema-data'
+} from '#test/support/cinema-catalog'
+import {
+  continueEpisode,
+  continueMovie,
+  makeHome,
+} from '#test/support/cinema-home'
+import { partWatched } from '#test/support/cinema-progress'
+import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
