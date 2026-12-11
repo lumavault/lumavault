@@ -1,5 +1,3 @@
--- Hand-added: drizzle-kit does not emit extensions. people_name_trgm_idx needs pg_trgm.
-CREATE EXTENSION IF NOT EXISTS pg_trgm;--> statement-breakpoint
 CREATE TYPE "cinema"."credit_role" AS ENUM('cast', 'director', 'creator');--> statement-breakpoint
 CREATE TYPE "cinema"."title_kind" AS ENUM('movie', 'series');--> statement-breakpoint
 CREATE TABLE "cinema"."credits" (
