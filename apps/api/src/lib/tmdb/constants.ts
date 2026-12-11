@@ -60,3 +60,6 @@ export const SERIES_GENRE_MAP: Readonly<
   // War & Politics
   10768: [{ tmdbId: 10752, name: 'War' }],
 }
+
+// Sort position for cast with no billing order; finite so comparisons never give NaN.
+export const DETAILS_MISSING_ORDER = Number.MAX_SAFE_INTEGER

@@ -206,6 +206,25 @@ describe('getMovieTitleDetails', () => {
     })
   })
 
+  it('keeps billing order when cast entries lack an order', async () => {
+    const { client } = clientFor(200, {
+      id: 7,
+      title: 'x',
+      credits: {
+        cast: [
+          { id: 1, name: 'A', order: 2 },
+          { id: 2, name: 'B' },
+          { id: 3, name: 'C' },
+          { id: 4, name: 'D', order: 0 },
+        ],
+      },
+    })
+    const names = (await client.getMovieTitleDetails(7))!.cast.map(
+      (c) => c.name,
+    )
+    expect(names).toEqual(['D', 'A', 'B', 'C'])
+  })
+
   it('asks for English videos only without an original language', async () => {
     const { client, calls } = clientFor(200, fullMovie)
     await client.getMovieTitleDetails(603, { originalLanguage: 'en' })

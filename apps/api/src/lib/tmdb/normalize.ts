@@ -4,6 +4,7 @@ import {
   AGE_RATING_COUNTRY,
   CREW_JOB_DIRECTOR,
   DETAILS_CAST_LIMIT,
+  DETAILS_MISSING_ORDER,
   DETAILS_SIMILAR_LIMIT,
   DETAILS_TRAILER_LIMIT,
   RELEASE_TYPE_THEATRICAL,
@@ -149,7 +150,8 @@ type PersonFields = {
 export function normalizeMovieTitleDetails(body: unknown): TmdbTitleDetails {
   const movie = parseOrUnavailable(movieFullDetailsSchema, body)
   const cast = [...(movie.credits?.cast ?? [])].sort(
-    (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity),
+    (a, b) =>
+      (a.order ?? DETAILS_MISSING_ORDER) - (b.order ?? DETAILS_MISSING_ORDER),
   )
   return {
     tmdbId: movie.id,
@@ -172,7 +174,10 @@ export function normalizeSeriesTitleDetails(body: unknown): TmdbTitleDetails {
   const series = parseOrUnavailable(seriesFullDetailsSchema, body)
   // Array.sort is stable, so equal episode counts keep TMDB's billing order.
   const cast = [...(series.aggregate_credits?.cast ?? [])]
-    .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity))
+    .sort(
+      (a, b) =>
+        (a.order ?? DETAILS_MISSING_ORDER) - (b.order ?? DETAILS_MISSING_ORDER),
+    )
     .sort((a, b) => (b.total_episode_count ?? 0) - (a.total_episode_count ?? 0))
   return {
     tmdbId: series.id,
