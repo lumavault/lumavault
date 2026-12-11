@@ -158,7 +158,7 @@ export function normalizeMovieTitleDetails(body: unknown): TmdbTitleDetails {
     genres: movie.genres.map((g) => ({ tmdbId: g.id, name: g.name })),
     ageRating: movieAgeRating(movie.release_dates?.results ?? []),
     score: parseScore(movie.vote_average, movie.vote_count),
-    cast: toCast(cast.map((c) => ({ ...c, character: c.character }))),
+    cast: toCast(cast),
     crew: uniquePeople(
       (movie.credits?.crew ?? []).filter((c) => c.job === CREW_JOB_DIRECTOR),
     ),

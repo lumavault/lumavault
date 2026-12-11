@@ -119,7 +119,7 @@ export interface TmdbSimilarTitle {
 /** Everything Cinema Discovery stores for one title, from a single TMDB request. */
 export interface TmdbTitleDetails {
   tmdbId: number
-  /** Movie genres only: series genres are mapped onto them. */
+  /** Series genres that have a movie equivalent are mapped onto it; the rest keep their own ID. */
   genres: TmdbGenre[]
   /** US age rating such as PG-13 or TV-MA, or null when there is none. */
   ageRating: string | null
