@@ -30,18 +30,19 @@ export function cinemaSeed(getCtx: () => ModuleContext) {
     householdName: string,
     enabledApps: IamApp[],
   ): Promise<TestUser> {
-    const account = await signUp(getCtx(), email)
-    const org = await createOrganization(getCtx().db, {
+    const ctx = getCtx()
+    const account = await signUp(ctx, email)
+    const org = await createOrganization(ctx.db, {
       name: householdName,
       createdAt: new Date(),
     })
-    await createMember(getCtx().db, {
+    await createMember(ctx.db, {
       organizationId: org.id,
       userId: account.id,
       role: HOUSEHOLD_OWNER_ROLE,
       createdAt: new Date(),
     })
-    await createHousehold(getCtx().db, {
+    await createHousehold(ctx.db, {
       householdId: org.id,
       storageCapBytes: 10n * 2n ** 30n,
       enabledApps,
