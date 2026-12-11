@@ -6,6 +6,7 @@ import {
   SourceTargetSchema,
   ViewerStep,
   type SourceTarget,
+  type TitleLiveStats,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
@@ -17,6 +18,7 @@ import {
   PlayerBackButton,
   useLeavePlayer,
 } from '#/components/player/player-message'
+import { DownloadStats } from '#/components/sources/download-stats'
 import {
   isActiveStep,
   loadingSteps,
@@ -84,6 +86,9 @@ interface PreparingScreenProps {
   // The mode of the job being prepared, so a viewer who joined it sees what is running.
   mode?: RequestMode
   requestId?: string
+  // From the live stats stream: place in line while queued, speed while downloading.
+  placeInLine?: number
+  live?: TitleLiveStats
 }
 
 // Shown while a Play now or Wait for quality title is on its way, with overall progress and steps.
@@ -92,6 +97,8 @@ export function PreparingScreen({
   percent,
   mode,
   requestId,
+  placeInLine,
+  live,
 }: PreparingScreenProps) {
   const downloading = step === ViewerStep.DOWNLOADING && percent !== undefined
   const steps = loadingSteps(step)
@@ -113,6 +120,12 @@ export function PreparingScreen({
           value={overallProgress(step, percent)}
           aria-label="Overall progress"
           className="mt-1 w-full [&_[data-slot=progress-indicator]]:bg-white [&_[data-slot=progress-track]]:bg-white/20"
+        />
+        <DownloadStats
+          placeInLine={placeInLine}
+          live={live}
+          className="justify-center text-sm text-white/75"
+          buttonClassName="text-white/90"
         />
       </div>
       <ol

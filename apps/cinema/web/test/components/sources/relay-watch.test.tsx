@@ -28,7 +28,9 @@ import {
   RequestMode,
   RequestStatus,
   RequestTitleResponseSchema,
+  TitleLiveStatsSchema,
   ViewerStep,
+  WatchRequestStatsResponseSchema,
   type CancelMyRequestRequest,
   type GetRelayPlaybackRequest,
   type ReportPlayNowPlaybackRequest,
@@ -105,6 +107,16 @@ function renderPlayNow(
   const reports: ReportProgressRequest[] = []
   const cancels: CancelMyRequestRequest[] = []
   const relay = { answer }
+  // Live stats the stream adds to each title's job, keyed like jobs.
+  const live = new Map<
+    string,
+    {
+      step?: ViewerStep
+      percent?: number
+      placeInLine?: number
+      live?: MessageInitShape<typeof TitleLiveStatsSchema>
+    }
+  >()
   const mine = { requests: [] as MessageInitShape<typeof MyRequestSchema>[] }
   // The library file once the download is stored, empty before.
   const library = { fileId: '' }
@@ -210,6 +222,18 @@ function renderPlayNow(
       },
       listMyRequests: () =>
         create(ListMyRequestsResponseSchema, { requests: mine.requests }),
+      async *watchRequestStats(req, ctx) {
+        while (!ctx.signal.aborted) {
+          yield create(WatchRequestStatsResponseSchema, {
+            titles: req.targets.map((target) => ({
+              target,
+              ...jobs.get(keyOf(target)),
+              ...live.get(keyOf(target)),
+            })),
+          })
+          await new Promise((resolve) => setTimeout(resolve, 1_000))
+        }
+      },
       cancelMyRequest: (req) => {
         cancels.push(req)
         mine.requests = mine.requests.filter(
@@ -230,6 +254,7 @@ function renderPlayNow(
     mine,
     cancels,
     library,
+    live,
   }
 }
 
@@ -423,6 +448,38 @@ describe('Play now', () => {
     expect(
       screen.getByRole('progressbar', { name: 'Overall progress' }),
     ).toBeInTheDocument()
+  })
+
+  it('shows live speed and the place in line on the Preparing screen', async () => {
+    const { live } = renderPlayNow('/discover/watch/movie/693134', {
+      state: 'preparing',
+      step: ViewerStep.WAITING_IN_LINE,
+    })
+    const key = `movie:${MOVIE.tmdbId}`
+    live.set(key, { step: ViewerStep.WAITING_IN_LINE, placeInLine: 2 })
+
+    expect(await screen.findByTestId('download-stats')).toHaveTextContent(
+      '2nd in line',
+    )
+
+    live.set(key, {
+      step: ViewerStep.DOWNLOADING,
+      percent: 10,
+      live: {
+        bytesPerSecond: 3n * 1024n * 1024n,
+        secondsLeft: 300,
+        connectedSources: 8,
+        speedHistory: { bytesPerSecond: [3n * 1024n * 1024n] },
+      },
+    })
+    await advance(1_000)
+    await waitFor(() =>
+      expect(screen.getByTestId('download-stats')).toHaveTextContent(
+        '3 MB/s · 5 min left · 8 connections',
+      ),
+    )
+    expect(screen.getByRole('button', { name: 'Show graph' })).toBeEnabled()
+    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
   })
 
   it('shows the step while a title that started playing is held up', async () => {

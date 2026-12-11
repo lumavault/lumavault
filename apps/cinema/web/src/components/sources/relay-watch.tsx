@@ -31,6 +31,7 @@ import {
   PreparingScreen,
   useMyActiveRequestId,
 } from '#/components/sources/relay-preparing'
+import { useRequestStats } from '#/components/sources/use-request-stats'
 import { episodeCode } from '#/lib/format'
 
 function toPlayerSource(
@@ -97,6 +98,9 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   const { mutate: reportProgress } = useMutation(
     CinemaService.method.reportProgress,
   )
+  // The relay poll above says when the link is ready; the stream adds live stats meanwhile.
+  const preparing = !playback.data || !toPlayerSource(playback.data)
+  const stats = useRequestStats([target], preparing).statsOf(target)
 
   if (playback.isPending) {
     return (
@@ -128,6 +132,8 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
         percent={playback.data.percent}
         mode={playback.data.mode}
         requestId={requestId}
+        placeInLine={stats?.placeInLine}
+        live={stats?.live}
       />
     )
   }
