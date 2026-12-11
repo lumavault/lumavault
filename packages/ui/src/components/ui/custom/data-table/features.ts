@@ -1,8 +1,10 @@
 import {
   columnFacetingFeature,
   columnFilteringFeature,
+  columnOrderingFeature,
   columnVisibilityFeature,
   createColumnHelper,
+  createFacetedMinMaxValues,
   createFacetedRowModel,
   createFacetedUniqueValues,
   createFilteredRowModel,
@@ -15,6 +17,7 @@ import {
   filterFn_equals,
   filterFn_equalsString,
   filterFn_includesString,
+  globalFilteringFeature,
   metaHelper,
   rowPaginationFeature,
   rowSelectionFeature,
@@ -32,18 +35,34 @@ import {
   type RowData,
 } from '@tanstack/react-table'
 
+import type { DataTableFacetedFilterOption } from './faceted-filter'
+import {
+  filterFn_dataTable,
+  type DataTableFilterUnit,
+  type DataTableFilterVariant,
+} from './filters'
+
 export interface DataTableColumnMeta {
   label?: string
   headerClassName?: string
   cellClassName?: string
+  /** Filter control used in the maximized view. Guessed from the column values when unset. */
+  filterVariant?: DataTableFilterVariant
+  /** Choices for a select filter. Without them the values present in the column are offered. */
+  filterOptions?: readonly DataTableFacetedFilterOption[]
+  /** Unit for a number filter, so byte counts are typed in GB and shown as sizes. */
+  filterUnit?: DataTableFilterUnit
 }
 
 export const dataTableFeatures = tableFeatures({
   columnMeta: metaHelper<DataTableColumnMeta>(),
   columnVisibilityFeature,
+  columnOrderingFeature,
   columnFilteringFeature,
+  globalFilteringFeature,
   filteredRowModel: createFilteredRowModel(),
   filterFns: {
+    dataTable: filterFn_dataTable,
     includesString: filterFn_includesString,
     equalsString: filterFn_equalsString,
     equals: filterFn_equals,
@@ -55,6 +74,7 @@ export const dataTableFeatures = tableFeatures({
   columnFacetingFeature,
   facetedRowModel: createFacetedRowModel(),
   facetedUniqueValues: createFacetedUniqueValues(),
+  facetedMinMaxValues: createFacetedMinMaxValues(),
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
   sortFns: {

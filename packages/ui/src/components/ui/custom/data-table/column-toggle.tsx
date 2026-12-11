@@ -11,14 +11,8 @@ import {
 } from '#components/ui/dropdown-menu'
 import { Settings2Icon } from 'lucide-react'
 
+import { columnLabel } from './column-label'
 import type { DataTableInstance } from './features'
-
-function formatColumnLabel(id: string): string {
-  return id
-    .replace(/[_-]+/g, ' ')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .trim()
-}
 
 export interface DataTableViewOptionsProps<TData extends RowData> {
   table: DataTableInstance<TData>
@@ -50,25 +44,17 @@ export function DataTableViewOptions<TData extends RowData>({
         <DropdownMenuGroup>
           <DropdownMenuLabel>Toggle columns</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {hideableColumns.map((column) => {
-            const label =
-              column.columnDef.meta?.label ?? formatColumnLabel(column.id)
-
-            return (
-              <DropdownMenuCheckboxItem
-                key={column.id}
-                className={
-                  column.columnDef.meta?.label ? undefined : 'capitalize'
-                }
-                checked={column.getIsVisible()}
-                onCheckedChange={(value) =>
-                  column.toggleVisibility(Boolean(value))
-                }
-              >
-                {label}
-              </DropdownMenuCheckboxItem>
-            )
-          })}
+          {hideableColumns.map((column) => (
+            <DropdownMenuCheckboxItem
+              key={column.id}
+              checked={column.getIsVisible()}
+              onCheckedChange={(value) =>
+                column.toggleVisibility(Boolean(value))
+              }
+            >
+              {columnLabel(column)}
+            </DropdownMenuCheckboxItem>
+          ))}
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -1,26 +1,33 @@
 import type { RowData } from '@tanstack/react-table'
 import { Checkbox } from '#components/ui/checkbox'
 
-import type { DataTableColumnDef } from './features'
+import { SELECT_COLUMN_ID } from './constants'
+import type { DataTableColumnDef, DataTableInstance } from './features'
 
-const DATA_TABLE_SELECT_COLUMN_ID = 'select'
+/** True when the table has the selection column. Checked without getColumn, which warns about missing ids. */
+export function hasDataTableSelectColumn<TData extends RowData>(
+  table: DataTableInstance<TData>,
+): boolean {
+  return table
+    .getAllLeafColumns()
+    .some((column) => column.id === SELECT_COLUMN_ID)
+}
 
 /** A leading checkbox column that selects rows one at a time or the whole page at once. */
 export function createDataTableSelectColumn<
   TData extends RowData,
 >(): DataTableColumnDef<TData> {
   return {
-    id: DATA_TABLE_SELECT_COLUMN_ID,
+    id: SELECT_COLUMN_ID,
     enableSorting: false,
     enableHiding: false,
-    meta: { headerClassName: 'w-10' },
+    meta: { headerClassName: 'w-10 min-w-10', cellClassName: 'w-10 min-w-10' },
     header: ({ table }) => (
       <Checkbox
         aria-label="Select all rows on this page"
         checked={table.getIsAllPageRowsSelected()}
         indeterminate={
-          table.getIsSomePageRowsSelected() &&
-          !table.getIsAllPageRowsSelected()
+          table.getIsSomePageRowsSelected() && !table.getIsAllPageRowsSelected()
         }
         onCheckedChange={(checked) => table.toggleAllPageRowsSelected(checked)}
       />

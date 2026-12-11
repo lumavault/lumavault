@@ -32,13 +32,25 @@ export interface DataTableFacetedFilterProps<
   column?: DataTableColumn<TData, TValue>
   title: string
   options: readonly DataTableFacetedFilterOption[]
+  /** Trigger size, so it can line up with the controls beside it. */
+  size?: 'sm' | 'default'
 }
 
 export function DataTableFacetedFilter<
   TData extends RowData,
   TValue = unknown,
->({ column, title, options }: DataTableFacetedFilterProps<TData, TValue>) {
-  const facets = column?.getFacetedUniqueValues()
+>({
+  column,
+  title,
+  options,
+  size = 'sm',
+}: DataTableFacetedFilterProps<TData, TValue>) {
+  // Facets key on raw cell values, while options and filters use strings, so true matches "true".
+  const counts = new Map<string, number>()
+  for (const [value, count] of column?.getFacetedUniqueValues() ?? []) {
+    const key = String(value)
+    counts.set(key, (counts.get(key) ?? 0) + count)
+  }
   const rawFilterValue = column?.getFilterValue()
   const selectedValues = new Set(
     Array.isArray(rawFilterValue) ? (rawFilterValue as string[]) : [],
@@ -51,7 +63,7 @@ export function DataTableFacetedFilter<
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size={size}
             className="border-dashed"
           />
         }
@@ -100,7 +112,7 @@ export function DataTableFacetedFilter<
             <CommandGroup>
               {options.map((option) => {
                 const isSelected = selectedValues.has(option.value)
-                const count = facets?.get(option.value)
+                const count = counts.get(option.value)
 
                 return (
                   <CommandItem
