@@ -1,10 +1,6 @@
 import { nextEpisode, sortedSeasons } from '#/lib/series'
-import {
-  makeEpisode,
-  makeFullSeries,
-  partWatched,
-  watched,
-} from '#test/support/cinema-data'
+import { partWatched, watched } from '#test/support/cinema-progress'
+import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
 import { describe, expect, it } from 'vitest'
 
 const show = { id: 's-show', title: 'Show' }

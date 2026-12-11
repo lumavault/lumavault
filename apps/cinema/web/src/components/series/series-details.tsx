@@ -24,7 +24,14 @@ import { TitleHeader } from '#/components/title/title-header'
 import { episodeCode } from '#/lib/format'
 import { nextEpisode, seasonLabel, sortedSeasons } from '#/lib/series'
 
-export function SeriesDetails({ series }: { series: Series }) {
+// extraAction renders at the end of the button row, for actions other features add.
+export function SeriesDetails({
+  series,
+  extraAction,
+}: {
+  series: Series
+  extraAction?: React.ReactNode
+}) {
   const seasons = sortedSeasons(series)
   const next = nextEpisode(series)
   const [seasonNumber, setSeasonNumber] = React.useState(
@@ -64,6 +71,26 @@ export function SeriesDetails({ series }: { series: Series }) {
       ? stepLabel(nextProgress.step)
       : 'Preparing'
 
+  const nextAction = next ? (
+    next.episode.available ? (
+      <PlayButton playable={{ case: 'episodeId', value: next.episode.id }}>
+        {next.resume ? 'Resume' : 'Play'} {nextCode}
+      </PlayButton>
+    ) : nextActive ? (
+      <span
+        data-testid="next-episode-status"
+        className="text-base font-medium text-muted-foreground"
+      >
+        {`${nextCode} · ${nextStepText}`}
+      </span>
+    ) : (
+      // Its episode row below holds the Request button.
+      <NotAvailableLabel className="text-base">
+        {`${nextCode} not available`}
+      </NotAvailableLabel>
+    )
+  ) : null
+
   return (
     <>
       <TitleHeader
@@ -76,27 +103,10 @@ export function SeriesDetails({ series }: { series: Series }) {
         posterUrl={series.posterUrl}
         backdropUrl={series.backdropUrl}
         actions={
-          next ? (
-            next.episode.available ? (
-              <PlayButton
-                playable={{ case: 'episodeId', value: next.episode.id }}
-              >
-                {next.resume ? 'Resume' : 'Play'} {nextCode}
-              </PlayButton>
-            ) : nextActive ? (
-              <span
-                data-testid="next-episode-status"
-                className="text-base font-medium text-muted-foreground"
-              >
-                {`${nextCode} · ${nextStepText}`}
-              </span>
-            ) : (
-              // Its episode row below holds the Request button.
-              <NotAvailableLabel className="text-base">
-                {`${nextCode} not available`}
-              </NotAvailableLabel>
-            )
-          ) : null
+          <>
+            {nextAction}
+            {extraAction}
+          </>
         }
       />
 

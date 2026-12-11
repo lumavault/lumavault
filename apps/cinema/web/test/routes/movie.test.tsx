@@ -9,7 +9,8 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { goToUrl } from '#/lib/navigation'
-import { makeMovie, partWatched, watched } from '#test/support/cinema-data'
+import { makeMovie } from '#test/support/cinema-catalog'
+import { partWatched, watched } from '#test/support/cinema-progress'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 

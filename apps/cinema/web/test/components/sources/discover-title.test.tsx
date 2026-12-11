@@ -20,7 +20,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
-import { makeMovie } from '#test/support/cinema-data'
+import { makeMovie } from '#test/support/cinema-catalog'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

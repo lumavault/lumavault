@@ -6,7 +6,7 @@ import {
   type ListSeriesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { makeMovie, makeSeries } from '#test/support/cinema-data'
+import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import {
   scrollObservedIntoView,
   useFakeIntersectionObserver,

@@ -1,14 +1,21 @@
 export { createTmdbClient } from './client.js'
 export { DEFAULT_TMDB_BASE_URL, TmdbError } from './types.js'
 export type {
+  TmdbCastMember,
   TmdbClient,
   TmdbClientOptions,
   TmdbEpisodeDetails,
   TmdbErrorReason,
+  TmdbGenre,
   TmdbMediaKind,
   TmdbMovieDetails,
+  TmdbPerson,
   TmdbSearchResult,
   TmdbSeasonDetails,
   TmdbSeasonSummary,
   TmdbSeriesDetails,
+  TmdbSimilarTitle,
+  TmdbTitleDetails,
+  TmdbTitleDetailsOptions,
+  TmdbTrailer,
 } from './types.js'
