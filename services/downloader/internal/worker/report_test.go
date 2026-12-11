@@ -58,7 +58,8 @@ func TestProgressReportsFollowChangesWithHeartbeatsWhileIdle(t *testing.T) {
 		client := &reportClient{start: time.Now()}
 		relay := &stallRelay{}
 		w := New(client, nil, nil, nil, nil, nil, Config{ProgressInterval: 15 * time.Second, Relay: relay}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		l := newLease(&cinemav1.DownloadTask{JobId: "job-1", LeaseToken: "lease", LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute))})
+		// A raced job has no live stats before it has a winner, so only changes and heartbeats report.
+		l := newLease(&cinemav1.DownloadTask{JobId: "job-1", LeaseToken: "lease", LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute)), Race: []*cinemav1.RaceCandidate{{}}})
 		ctx, cancel := context.WithCancelCause(t.Context())
 		defer cancel(nil)
 		go w.keepLease(ctx, cancel, "job-1", l, w.log)

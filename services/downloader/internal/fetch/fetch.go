@@ -17,6 +17,9 @@ type Reporter interface {
 	// FileChosen receives a torrent's file list and the file the fetch takes, once its metadata
 	// arrives. The candidate index is left for the caller to fill in.
 	FileChosen(choice *cinemav1.TorrentFileChoice)
+	// Swarm receives a reader for a torrent's swarm as the job sees it, once the torrent is
+	// added. HTTPS fetches never call it. The reader is safe to call from any goroutine.
+	Swarm(read func() *cinemav1.TorrentSwarm)
 }
 
 // Space reserves temp disk for a source before it is written, waiting while the disk is full.

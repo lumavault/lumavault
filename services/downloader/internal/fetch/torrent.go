@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -49,6 +50,8 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if err != nil {
 		return "", err
 	}
+	var chosen atomic.Pointer[torrent.File]
+	report.Swarm(func() *cinemav1.TorrentSwarm { return swarm(t.Swarm(chosen.Load())) })
 	var offered *torrentMedia
 	defer func() {
 		switch {
@@ -73,6 +76,7 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if file.Length() <= 0 {
 		return "", errors.New("chosen torrent file is empty")
 	}
+	chosen.Store(file)
 	report.FileChosen(fileChoice(t, file, loc.FileIndex))
 	sidecars := t.Sidecars(file)
 	files := append([]*torrent.File{file}, sidecars...)
@@ -133,6 +137,15 @@ func fileChoice(t *bittorrent.Torrent, file *torrent.File, sourceIndex *uint32) 
 		reason = cinemav1.FileChoiceReason_FILE_CHOICE_REASON_SOURCE_INDEX
 	}
 	return &cinemav1.TorrentFileChoice{Files: files, ChosenIndex: chosen, Reason: reason}
+}
+
+// swarm converts a job's view of a torrent's swarm to the wire.
+func swarm(s bittorrent.Swarm) *cinemav1.TorrentSwarm {
+	return &cinemav1.TorrentSwarm{
+		PiecesDone: uint32(s.PiecesDone), PiecesTotal: uint32(s.PiecesTotal),
+		ConnectedSeeders: uint32(s.ConnectedSeeders), ActivePeers: uint32(s.ActivePeers),
+		KnownPeers: uint32(s.KnownPeers), PeersShared: s.Shared,
+	}
 }
 
 func sum(files []*torrent.File, size func(*torrent.File) int64) int64 {

@@ -456,7 +456,8 @@ func (w *Worker) attempt(ctx context.Context, task *cinemav1.DownloadTask, dir s
 	space := w.disk.Space(srcDir, log)
 	defer space.Close()
 	w.promote(task, srcDir)
-	src, err := w.fetch(ctx, task, srcDir, space, countWritten{Reporter: lease, space: space}, log)
+	src, err := w.fetch(ctx, task, srcDir, waitSpace{Space: space, onWait: lease.waitingForDisk}, countWritten{Reporter: lease, space: space}, log)
+	lease.fetchEnded()
 	if err != nil {
 		return nil, err
 	}
