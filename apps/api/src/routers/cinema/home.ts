@@ -3,8 +3,8 @@ import { getContinueWatchingEpisodes } from '#/data/cinema/episode/get-episode.j
 import {
   getContinueWatchingMovies,
   getRecentlyAddedMovies,
-} from '#/data/cinema/movie/get-movie.js'
-import { getRecentlyAddedSeries } from '#/data/cinema/series/get-series.js'
+} from '#/data/cinema/movie/get-home-movies.js'
+import { getRecentlyAddedSeries } from '#/data/cinema/series/get-home-series.js'
 import type { ApiModule } from '#/server/modules.js'
 
 import { HOME_HERO_LIMIT, HOME_ROW_LIMIT } from './constants.js'
