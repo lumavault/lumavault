@@ -99,7 +99,8 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     CinemaService.method.reportProgress,
   )
   // The relay poll above says when the link is ready; the stream adds live stats meanwhile.
-  const preparing = !playback.data || !toPlayerSource(playback.data)
+  const preparing =
+    playback.data !== undefined && !toPlayerSource(playback.data)
   const stats = useRequestStats([target], preparing).statsOf(target)
 
   if (playback.isPending) {
