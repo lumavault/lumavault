@@ -73,3 +73,125 @@ export const externalIdsSchema = z.object({
 export const originalLanguageSchema = z.object({
   original_language: z.string().nullish(),
 })
+
+// Optional sections of a details response. A section that is missing or malformed reads as
+// empty so one bad part never fails the whole title.
+function lenientList<T extends z.ZodType>(item: T) {
+  return z
+    .array(z.unknown())
+    .catch([])
+    .default([])
+    .transform((raw): z.output<T>[] =>
+      raw.flatMap((entry) => {
+        const parsed = item.safeParse(entry)
+        return parsed.success ? [parsed.data as z.output<T>] : []
+      }),
+    )
+}
+
+const genreSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().min(1),
+})
+
+const personFields = {
+  id: z.number().int().positive(),
+  name: z.string().min(1),
+  profile_path: z.string().nullish(),
+}
+
+const movieCastSchema = z.object({
+  ...personFields,
+  character: z.string().nullish(),
+  order: z.number().nullish(),
+})
+
+const crewSchema = z.object({
+  ...personFields,
+  job: z.string().nullish(),
+})
+
+const aggregateCastSchema = z.object({
+  ...personFields,
+  order: z.number().nullish(),
+  total_episode_count: z.number().nullish(),
+  roles: lenientList(
+    z.object({
+      character: z.string().nullish(),
+      episode_count: z.number().nullish(),
+    }),
+  ),
+})
+
+const videoSchema = z.object({
+  key: z.string().min(1),
+  name: z.string().nullish(),
+  site: z.string().nullish(),
+  type: z.string().nullish(),
+  official: z.boolean().nullish(),
+  published_at: z.string().nullish(),
+})
+
+const releaseDatesSchema = z.object({
+  iso_3166_1: z.string(),
+  release_dates: lenientList(
+    z.object({
+      certification: z.string().nullish(),
+      type: z.number().nullish(),
+    }),
+  ),
+})
+
+const contentRatingSchema = z.object({
+  iso_3166_1: z.string(),
+  rating: z.string().nullish(),
+})
+
+const section = <T extends z.ZodRawShape>(shape: T) =>
+  z.object(shape).nullish().catch(undefined)
+
+const similarMovieSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string(),
+  overview: z.string().nullish(),
+  release_date: z.string().nullish(),
+  poster_path: z.string().nullish(),
+  backdrop_path: z.string().nullish(),
+})
+
+const similarSeriesSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  overview: z.string().nullish(),
+  first_air_date: z.string().nullish(),
+  poster_path: z.string().nullish(),
+  backdrop_path: z.string().nullish(),
+})
+
+const detailsCommonShape = {
+  id: z.number().int().positive(),
+  vote_average: z.number().nullish().catch(undefined),
+  vote_count: z.number().nullish().catch(undefined),
+  genres: lenientList(genreSchema),
+  videos: section({ results: lenientList(videoSchema) }),
+}
+
+export const movieFullDetailsSchema = z.object({
+  ...detailsCommonShape,
+  credits: section({
+    cast: lenientList(movieCastSchema),
+    crew: lenientList(crewSchema),
+  }),
+  release_dates: section({ results: lenientList(releaseDatesSchema) }),
+  recommendations: section({ results: lenientList(similarMovieSchema) }),
+  similar: section({ results: lenientList(similarMovieSchema) }),
+})
+
+export const seriesFullDetailsSchema = z.object({
+  ...detailsCommonShape,
+  created_by: lenientList(z.object(personFields)),
+  aggregate_credits: section({ cast: lenientList(aggregateCastSchema) }),
+  content_ratings: section({ results: lenientList(contentRatingSchema) }),
+  recommendations: section({ results: lenientList(similarSeriesSchema) }),
+  similar: section({ results: lenientList(similarSeriesSchema) }),
+})

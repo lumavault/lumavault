@@ -1,23 +1,45 @@
 import type { z } from 'zod'
 
-import { TMDB_LANGUAGE_ALIASES, TMDB_NO_LANGUAGE } from './constants.js'
+import {
+  AGE_RATING_COUNTRY,
+  CREW_JOB_DIRECTOR,
+  DETAILS_CAST_LIMIT,
+  DETAILS_MISSING_ORDER,
+  DETAILS_SIMILAR_LIMIT,
+  DETAILS_TRAILER_LIMIT,
+  RELEASE_TYPE_THEATRICAL,
+  SERIES_GENRE_MAP,
+  TMDB_LANGUAGE_ALIASES,
+  TMDB_NO_LANGUAGE,
+  VIDEO_TYPE_TEASER,
+  VIDEO_TYPE_TRAILER,
+  YOUTUBE_SITE,
+} from './constants.js'
 import {
   externalIdsSchema,
   movieDetailsSchema,
+  movieFullDetailsSchema,
   movieSearchItemSchema,
   originalLanguageSchema,
   searchEnvelopeSchema,
   seasonDetailsSchema,
   seriesDetailsSchema,
+  seriesFullDetailsSchema,
   tvSearchItemSchema,
 } from './schemas.js'
 import {
   TmdbError,
+  type TmdbCastMember,
+  type TmdbGenre,
   type TmdbMediaKind,
   type TmdbMovieDetails,
+  type TmdbPerson,
   type TmdbSearchResult,
   type TmdbSeasonDetails,
   type TmdbSeriesDetails,
+  type TmdbSimilarTitle,
+  type TmdbTitleDetails,
+  type TmdbTrailer,
 } from './types.js'
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -113,6 +135,232 @@ export function normalizeSeasonDetails(
       stillPath: parseRelativePath(ep.still_path),
     })),
   }
+}
+
+type MovieFull = z.infer<typeof movieFullDetailsSchema>
+type SeriesFull = z.infer<typeof seriesFullDetailsSchema>
+type Video = NonNullable<MovieFull['videos']>['results'][number]
+type ReleaseCountry = NonNullable<MovieFull['release_dates']>['results'][number]
+type PersonFields = {
+  id: number
+  name: string
+  profile_path?: string | null | undefined
+}
+
+export function normalizeMovieTitleDetails(body: unknown): TmdbTitleDetails {
+  const movie = parseOrUnavailable(movieFullDetailsSchema, body)
+  const cast = [...(movie.credits?.cast ?? [])].sort(
+    (a, b) =>
+      (a.order ?? DETAILS_MISSING_ORDER) - (b.order ?? DETAILS_MISSING_ORDER),
+  )
+  return {
+    tmdbId: movie.id,
+    genres: movie.genres.map((g) => ({ tmdbId: g.id, name: g.name })),
+    ageRating: movieAgeRating(movie.release_dates?.results ?? []),
+    score: parseScore(movie.vote_average, movie.vote_count),
+    cast: toCast(cast),
+    crew: uniquePeople(
+      (movie.credits?.crew ?? []).filter((c) => c.job === CREW_JOB_DIRECTOR),
+    ),
+    trailers: toTrailers(movie.videos?.results ?? []),
+    similar: toSimilarTitles('movie', [
+      ...(movie.recommendations?.results ?? []),
+      ...(movie.similar?.results ?? []),
+    ]),
+  }
+}
+
+export function normalizeSeriesTitleDetails(body: unknown): TmdbTitleDetails {
+  const series = parseOrUnavailable(seriesFullDetailsSchema, body)
+  // Array.sort is stable, so equal episode counts keep TMDB's billing order.
+  const cast = [...(series.aggregate_credits?.cast ?? [])]
+    .sort(
+      (a, b) =>
+        (a.order ?? DETAILS_MISSING_ORDER) - (b.order ?? DETAILS_MISSING_ORDER),
+    )
+    .sort((a, b) => (b.total_episode_count ?? 0) - (a.total_episode_count ?? 0))
+  return {
+    tmdbId: series.id,
+    genres: mapSeriesGenres(series.genres),
+    ageRating: seriesAgeRating(series.content_ratings?.results ?? []),
+    score: parseScore(series.vote_average, series.vote_count),
+    cast: toCast(cast.map((c) => ({ ...c, character: topCharacter(c.roles) }))),
+    crew: uniquePeople(series.created_by),
+    trailers: toTrailers(series.videos?.results ?? []),
+    similar: toSimilarTitles('series', [
+      ...(series.recommendations?.results ?? []),
+      ...(series.similar?.results ?? []),
+    ]),
+  }
+}
+
+function mapSeriesGenres(genres: { id: number; name: string }[]): TmdbGenre[] {
+  const seen = new Set<number>()
+  const out: TmdbGenre[] = []
+  for (const genre of genres) {
+    const mapped = SERIES_GENRE_MAP[genre.id] ?? [
+      { tmdbId: genre.id, name: genre.name },
+    ]
+    for (const entry of mapped) {
+      if (!seen.has(entry.tmdbId)) {
+        seen.add(entry.tmdbId)
+        out.push({ tmdbId: entry.tmdbId, name: entry.name })
+      }
+    }
+  }
+  return out
+}
+
+// Prefers the theatrical release's certification, then any non-empty one.
+function movieAgeRating(results: ReleaseCountry[]): string | null {
+  const us = results.filter((r) => r.iso_3166_1 === AGE_RATING_COUNTRY)
+  const entries = us.flatMap((r) => r.release_dates)
+  const theatrical = entries.find(
+    (e) => e.type === RELEASE_TYPE_THEATRICAL && e.certification?.trim(),
+  )
+  const any = theatrical ?? entries.find((e) => e.certification?.trim())
+  return any?.certification?.trim() || null
+}
+
+function seriesAgeRating(
+  results: { iso_3166_1: string; rating?: string | null | undefined }[],
+): string | null {
+  const us = results.find(
+    (r) => r.iso_3166_1 === AGE_RATING_COUNTRY && r.rating?.trim(),
+  )
+  return us?.rating?.trim() || null
+}
+
+function parseScore(
+  average: number | null | undefined,
+  count: number | null | undefined,
+): number | null {
+  if (!count || count <= 0 || typeof average !== 'number') {
+    return null
+  }
+  return Number.isFinite(average) ? average : null
+}
+
+function toPerson(p: PersonFields): TmdbPerson {
+  return {
+    tmdbId: p.id,
+    name: p.name,
+    profilePath: parseRelativePath(p.profile_path),
+  }
+}
+
+function uniquePeople(people: PersonFields[]): TmdbPerson[] {
+  const seen = new Set<number>()
+  return people.flatMap((p) => {
+    if (seen.has(p.id)) {
+      return []
+    }
+    seen.add(p.id)
+    return [toPerson(p)]
+  })
+}
+
+function toCast(
+  members: (PersonFields & { character?: string | null | undefined })[],
+): TmdbCastMember[] {
+  const seen = new Set<number>()
+  const out: TmdbCastMember[] = []
+  for (const m of members) {
+    if (seen.has(m.id)) {
+      continue
+    }
+    seen.add(m.id)
+    out.push({ ...toPerson(m), character: m.character?.trim() ?? '' })
+    if (out.length === DETAILS_CAST_LIMIT) {
+      break
+    }
+  }
+  return out
+}
+
+// The role played in the most episodes is the one shown.
+function topCharacter(
+  roles: {
+    character?: string | null | undefined
+    episode_count?: number | null | undefined
+  }[],
+): string {
+  const named = roles.filter((r) => r.character?.trim())
+  const top = [...named].sort(
+    (a, b) => (b.episode_count ?? 0) - (a.episode_count ?? 0),
+  )[0]
+  return top?.character?.trim() ?? ''
+}
+
+function toTrailers(videos: Video[]): TmdbTrailer[] {
+  const newestFirst = (a: Video, b: Video) =>
+    (b.published_at ?? '').localeCompare(a.published_at ?? '')
+  const official = videos.filter(
+    (v) => v.site === YOUTUBE_SITE && v.official === true,
+  )
+  const ofType = (type: string) =>
+    official.filter((v) => v.type === type).sort(newestFirst)
+  const trailers = ofType(VIDEO_TYPE_TRAILER)
+  const chosen = trailers.length > 0 ? trailers : ofType(VIDEO_TYPE_TEASER)
+  const seen = new Set<string>()
+  const out: TmdbTrailer[] = []
+  for (const v of chosen) {
+    if (seen.has(v.key)) {
+      continue
+    }
+    seen.add(v.key)
+    out.push({ key: v.key, name: v.name?.trim() ?? '' })
+    if (out.length === DETAILS_TRAILER_LIMIT) {
+      break
+    }
+  }
+  return out
+}
+
+// Input is recommendations followed by similar titles; the first occurrence of an ID wins.
+function toSimilarTitles(
+  kind: TmdbMediaKind,
+  items: (
+    | {
+        id: number
+        title: string
+        release_date?: string | null | undefined
+        overview?: string | null | undefined
+        poster_path?: string | null | undefined
+        backdrop_path?: string | null | undefined
+      }
+    | {
+        id: number
+        name: string
+        first_air_date?: string | null | undefined
+        overview?: string | null | undefined
+        poster_path?: string | null | undefined
+        backdrop_path?: string | null | undefined
+      }
+  )[],
+): TmdbSimilarTitle[] {
+  const seen = new Set<number>()
+  const out: TmdbSimilarTitle[] = []
+  for (const item of items) {
+    if (seen.has(item.id)) {
+      continue
+    }
+    seen.add(item.id)
+    const isMovie = 'title' in item
+    out.push({
+      tmdbId: item.id,
+      kind,
+      title: isMovie ? item.title : item.name,
+      overview: item.overview ?? '',
+      releaseYear: parseYear(isMovie ? item.release_date : item.first_air_date),
+      posterPath: parseRelativePath(item.poster_path),
+      backdropPath: parseRelativePath(item.backdrop_path),
+    })
+    if (out.length === DETAILS_SIMILAR_LIMIT) {
+      break
+    }
+  }
+  return out
 }
 
 // TMDB sends null or an empty string when a title has no IMDb ID.
