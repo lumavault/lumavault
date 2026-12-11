@@ -89,11 +89,16 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
   const byKey = new Map<string, TitleRequestStatus>(
     (query.data?.titles ?? []).map((title) => [targetKey(title.target), title]),
   )
-  // The stream carries steps but not statuses, so a title it shows finished reloads the statuses.
+  // The stream carries steps but not statuses, so a title it shows finished, or no longer
+  // requested (withdrawn elsewhere), reloads the statuses.
   const settled = [...byKey.values()]
     .filter((title) => {
       const step = title.target && stats.statsOf(title.target)?.step
-      return isActive(title.status) && step !== undefined && !isActiveStep(step)
+      return (
+        isActive(title.status) &&
+        step !== undefined &&
+        (step === ViewerStep.UNSPECIFIED || !isActiveStep(step))
+      )
     })
     .map((title) => targetKey(title.target))
     .join(',')

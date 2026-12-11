@@ -6,7 +6,10 @@ import {
   type TitleDownloadStats,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useTransport } from '@lumavault/ui/rpc'
-import { REQUEST_STATS_RETRY_MS } from '#/components/sources/constants'
+import {
+  REQUEST_STATS_RETRY_MS,
+  REQUEST_STATS_STALL_MS,
+} from '#/components/sources/constants'
 
 export function targetKey(target: SourceTarget | undefined): string {
   switch (target?.target.case) {
@@ -30,8 +33,8 @@ export interface RequestStats {
 
 /**
  * Opens one WatchRequestStats stream for all the given titles while enabled. The server closes
- * it every 5 minutes, so it reopens at once; after a failure it waits a few seconds, and the
- * caller polls meanwhile.
+ * it every 5 minutes, so it reopens at once; after a failure or a stall it waits a few seconds,
+ * and the caller polls meanwhile.
  */
 export function useRequestStats(
   targets: SourceTarget[],
@@ -60,12 +63,19 @@ export function useRequestStats(
 
     async function open(): Promise<void> {
       let received = false
+      // A half-open connection never errors, so a stream quiet past the heartbeat is dropped.
+      const attempt = new AbortController()
+      const abortAttempt = () => attempt.abort()
+      controller.signal.addEventListener('abort', abortAttempt)
+      let stall = setTimeout(abortAttempt, REQUEST_STATS_STALL_MS)
       try {
         for await (const message of client.watchRequestStats(
           { targets: streamTargets },
-          { signal: controller.signal },
+          { signal: attempt.signal },
         )) {
           received = true
+          clearTimeout(stall)
+          stall = setTimeout(abortAttempt, REQUEST_STATS_STALL_MS)
           setTitles(
             new Map(
               message.titles.map((title) => [targetKey(title.target), title]),
@@ -74,6 +84,9 @@ export function useRequestStats(
         }
       } catch {
         received = false
+      } finally {
+        clearTimeout(stall)
+        controller.signal.removeEventListener('abort', abortAttempt)
       }
       if (controller.signal.aborted) {
         return

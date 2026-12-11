@@ -20,6 +20,7 @@ import {
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import {
   REQUEST_STATS_RETRY_MS,
+  REQUEST_STATS_STALL_MS,
   REQUEST_STATUS_REFRESH_MS,
 } from '#/components/sources/constants'
 import { renderCinema } from '#test/support/render-cinema'
@@ -66,8 +67,9 @@ function renderLive(initialPath: string) {
   const live = new Map<string, LiveTitle>()
   const polls: GetRequestStatusesRequest[] = []
   const opens: WatchRequestStatsRequest[] = []
-  // Set by a test to make the stream fail, as when the network drops.
-  const server = { down: false }
+  // Set by a test to make the stream fail, as when the network drops, or go quiet, as when
+  // the connection is half-open.
+  const server = { down: false, stalled: false }
 
   const rendered = renderCinema({
     initialPath,
@@ -104,6 +106,12 @@ function renderLive(initialPath: string) {
         while (!ctx.signal.aborted) {
           if (server.down) {
             throw new ConnectError('down', Code.Unavailable)
+          }
+          if (server.stalled) {
+            await new Promise((resolve) =>
+              ctx.signal.addEventListener('abort', resolve),
+            )
+            return
           }
           yield create(WatchRequestStatsResponseSchema, {
             titles: req.targets.map((target) => ({
@@ -244,7 +252,42 @@ describe('Live download stats', () => {
     )
     await advance(3_000)
     expect(opens).toHaveLength(1)
-    expect(opens[0]?.targets.length).toBeGreaterThanOrEqual(4)
+    expect(opens[0]?.targets.map(keyOf)).toEqual([
+      'episode:1:1',
+      'episode:1:2',
+      'episode:1:3',
+      'episode:1:4',
+    ])
+  })
+
+  it('polls again when the stream goes quiet', async () => {
+    const { statuses, live, polls, server } = renderLive('/discover?q=dune')
+    statuses.set(MOVIE_KEY, RequestStatus.PREPARING)
+    live.set(MOVIE_KEY, downloading(4n * MB))
+    await openTitle('Dune: Part Two')
+    await screen.findByTestId('download-stats')
+
+    server.stalled = true
+    const pollsBefore = polls.length
+    await advance(REQUEST_STATS_STALL_MS)
+    await advance(REQUEST_STATUS_REFRESH_MS)
+    await waitFor(() => expect(polls.length).toBeGreaterThan(pollsBefore))
+    expect(screen.queryByTestId('download-stats')).toBeNull()
+  })
+
+  it('reloads the status when the request is withdrawn elsewhere', async () => {
+    const { statuses, live } = renderLive('/discover?q=dune')
+    statuses.set(MOVIE_KEY, RequestStatus.PREPARING)
+    live.set(MOVIE_KEY, downloading(4n * MB))
+    await openTitle('Dune: Part Two')
+    await screen.findByTestId('download-stats')
+
+    statuses.delete(MOVIE_KEY)
+    live.delete(MOVIE_KEY)
+    await advance(1_000)
+    expect(
+      await screen.findByRole('button', { name: 'When ready' }),
+    ).toBeEnabled()
   })
 
   it('opens no stream while nothing is on its way', async () => {

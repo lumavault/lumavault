@@ -19,11 +19,17 @@ import {
 } from '@lumavault/ui/components/ui/dialog'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { cn } from '@lumavault/ui/lib/utils'
+import {
+  SPEED_GRAPH_SPAN_SECONDS,
+  SPEED_GRAPH_TICK_SECONDS,
+  SPEED_HISTORY_STEP_SECONDS,
+} from '#/components/sources/constants'
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 
-// Seconds between speed history points, and the span the graph always shows.
-const HISTORY_STEP_SECONDS = 5
-const GRAPH_SPAN_SECONDS = 600
+const GRAPH_TICKS = Array.from(
+  { length: SPEED_GRAPH_SPAN_SECONDS / SPEED_GRAPH_TICK_SECONDS + 1 },
+  (_, i) => i * SPEED_GRAPH_TICK_SECONDS - SPEED_GRAPH_SPAN_SECONDS,
+)
 
 export function formatSpeed(bytesPerSecond: bigint): string {
   return `${formatBytes(bytesPerSecond)}/s`
@@ -80,7 +86,7 @@ const chartConfig = {
 function SpeedGraph({ history }: { history: SpeedHistory }) {
   const points = history.bytesPerSecond
   const data = points.map((speed, index) => ({
-    at: -(points.length - 1 - index) * HISTORY_STEP_SECONDS,
+    at: -(points.length - 1 - index) * SPEED_HISTORY_STEP_SECONDS,
     speed: Number(speed),
   }))
   return (
@@ -94,8 +100,8 @@ function SpeedGraph({ history }: { history: SpeedHistory }) {
         <XAxis
           dataKey="at"
           type="number"
-          domain={[-GRAPH_SPAN_SECONDS, 0]}
-          ticks={[-600, -480, -360, -240, -120, 0]}
+          domain={[-SPEED_GRAPH_SPAN_SECONDS, 0]}
+          ticks={GRAPH_TICKS}
           tickFormatter={(at: number) =>
             at === 0 ? 'Now' : `${-at / 60} min ago`
           }
@@ -151,6 +157,11 @@ export function DownloadStats({
   const [open, setOpen] = React.useState(false)
   const parts = statsParts(placeInLine, live)
   const history = live?.speedHistory
+  const hasHistory = (history?.bytesPerSecond.length ?? 0) > 0
+  // Close the graph when its data goes away, so it does not pop open again when stats return.
+  if (open && (!hasHistory || parts.length === 0)) {
+    setOpen(false)
+  }
   if (parts.length === 0) {
     return null
   }
@@ -160,7 +171,7 @@ export function DownloadStats({
       className={cn('inline-flex flex-wrap items-center gap-x-2', className)}
     >
       <span>{parts.join(' · ')}</span>
-      {history && history.bytesPerSecond.length > 0 ? (
+      {history && hasHistory ? (
         <>
           <Button
             type="button"
