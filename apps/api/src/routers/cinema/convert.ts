@@ -15,7 +15,9 @@ import {
   PlayableRefSchema,
   UnsupportedMediaFormatErrorSchema,
   type AudioTrackSchema,
+  type CatalogItemSchema,
   type CatalogSearchResultSchema,
+  type ContinueWatchingItemSchema,
   type EpisodeSchema,
   type GetCatalogSeasonResponseSchema,
   type GetCatalogSeriesResponseSchema,
@@ -26,13 +28,18 @@ import {
   type PlayableRef,
   type PlaybackCapabilities,
   type PlaybackSourceSchema,
+  type SeasonSchema,
+  type SeriesSchema,
   type SeriesSummarySchema,
   type SubtitleTrackSchema,
   type WatchProgressSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { signReadTicket } from '#/auth/tickets.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
-import type { CatalogEpisode } from '#/data/cinema/episode/types.js'
+import type {
+  CatalogEpisode,
+  ContinueWatchingEpisodeRow,
+} from '#/data/cinema/episode/types.js'
 import type {
   MediaContainerValue,
   MediaFileDetails,
@@ -41,7 +48,11 @@ import type {
   MediaFileRow,
   PlayableOriginalFile,
 } from '#/data/cinema/media-file/types.js'
-import type { CatalogMovie } from '#/data/cinema/movie/types.js'
+import type {
+  CatalogMovie,
+  ContinueWatchingMovie,
+  PlayableMovie,
+} from '#/data/cinema/movie/types.js'
 import type {
   CatalogSeriesSummary,
   PlayableSeriesSummary,
@@ -51,6 +62,7 @@ import type {
   WatchProgressRow,
   WatchProgressTarget,
 } from '#/data/cinema/watch-progress/types.js'
+import type { PageCursor } from '#/data/sql.js'
 import { requireApp } from '#/guards.js'
 import { log } from '#/lib/logger.js'
 import {
@@ -66,6 +78,7 @@ import {
   parseInput,
   positiveIntSchema,
   requiredUuidSchema,
+  uuidSchema,
 } from '#/lib/validation.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { releaseObject } from '#/services/quotas/index.js'
@@ -154,6 +167,13 @@ export function requireCinemaAccess(
   return requireApp(call, ctx, 'cinema', {
     allowSuperAdminWithoutHousehold: true,
   })
+}
+
+/** Validates that a decoded page cursor carries a UUID ID. */
+export function assertUuidCursor(after: PageCursor | undefined): void {
+  if (after) {
+    parseInput(uuidSchema, after.id, 'page_token is not valid')
+  }
 }
 
 export function mediaFileKindToWire(kind: MediaFileKindValue): MediaFileKind {
@@ -445,11 +465,7 @@ export function movieToWire(
   }
 }
 
-/** Fields a series summary and a series page share. */
-export function seriesBaseFields(
-  series: CatalogSeriesSummary,
-  artUrl: ArtUrlSigner,
-) {
+function seriesBaseFields(series: CatalogSeriesSummary, artUrl: ArtUrlSigner) {
   return {
     id: series.id,
     tmdbId: series.tmdbId,
@@ -494,6 +510,87 @@ export function episodeToWire(
     progress: episode.progress ? progressToWire(episode.progress) : undefined,
     addedAt: episode.addedAt ? timestampFromDate(episode.addedAt) : undefined,
     available: episode.addedAt !== null,
+  }
+}
+
+function groupSeasons(
+  episodes: CatalogEpisode[],
+  artUrl: ArtUrlSigner,
+): MessageInitShape<typeof SeasonSchema>[] {
+  const seasons: {
+    seasonNumber: number
+    episodes: MessageInitShape<typeof EpisodeSchema>[]
+  }[] = []
+  for (const ep of episodes) {
+    const last = seasons[seasons.length - 1]
+    if (last && last.seasonNumber === ep.seasonNumber) {
+      last.episodes.push(episodeToWire(ep, artUrl))
+    } else {
+      seasons.push({
+        seasonNumber: ep.seasonNumber,
+        episodes: [episodeToWire(ep, artUrl)],
+      })
+    }
+  }
+  return seasons
+}
+
+/** A series with its episodes, file or not, grouped into ascending seasons. */
+export function seriesToWire(
+  series: CatalogSeriesSummary,
+  episodes: CatalogEpisode[],
+  artUrl: ArtUrlSigner,
+): MessageInitShape<typeof SeriesSchema> {
+  return {
+    ...seriesBaseFields(series, artUrl),
+    seasons: groupSeasons(episodes, artUrl),
+  }
+}
+
+/** A movie or series summary wrapped as a CinemaService CatalogItem. */
+export function catalogItemToWire(
+  entry:
+    | { kind: 'movie'; movie: PlayableMovie }
+    | { kind: 'series'; series: PlayableSeriesSummary },
+  artUrl: ArtUrlSigner,
+): MessageInitShape<typeof CatalogItemSchema> {
+  if (entry.kind === 'movie') {
+    return {
+      item: { case: 'movie', value: movieToWire(entry.movie, artUrl) },
+    }
+  }
+  return {
+    item: { case: 'series', value: seriesSummaryToWire(entry.series, artUrl) },
+  }
+}
+
+/** An in-progress movie or episode entry, file or not, wrapped as a CinemaService ContinueWatchingItem. */
+export function continueWatchingItemToWire(
+  entry:
+    | { kind: 'movie'; item: ContinueWatchingMovie }
+    | { kind: 'episode'; item: ContinueWatchingEpisodeRow },
+  artUrl: ArtUrlSigner,
+): MessageInitShape<typeof ContinueWatchingItemSchema> {
+  if (entry.kind === 'movie') {
+    return {
+      item: { case: 'movie', value: movieToWire(entry.item.movie, artUrl) },
+      progress: progressToWire(entry.item.progress),
+    }
+  }
+  return {
+    item: {
+      case: 'episode',
+      value: {
+        seriesId: entry.item.seriesId,
+        seriesTitle: entry.item.seriesTitle,
+        seriesPosterUrl: artUrl(entry.item.seriesPosterObjectId),
+        seriesBackdropUrl: artUrl(entry.item.seriesBackdropObjectId),
+        episode: episodeToWire(entry.item.episode, artUrl),
+      },
+    },
+    progress: entry.item.progress
+      ? progressToWire(entry.item.progress)
+      : undefined,
   }
 }
 

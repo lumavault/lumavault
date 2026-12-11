@@ -71,13 +71,6 @@ export function nonNegativeIntSchema(field: string) {
     .max(MAX_PG_INT, `${field} must be at most ${MAX_PG_INT}`)
 }
 
-/** Schema for a repeated field with at most max entries. */
-export function maxItemsSchema(field: string, max: number) {
-  return z
-    .array(z.unknown())
-    .max(max, `${field} must have at most ${max} entries`)
-}
-
 /** Schema for a new API key. An expiry, when set, must be after now; null means never. */
 export function newApiKeySchema(now: Date) {
   return z.object({

@@ -75,24 +75,6 @@ func (d *Disk) Space(srcDir string, log *slog.Logger) *Space {
 	return &Space{disk: d, srcDir: srcDir, log: log}
 }
 
-// Status is the disk's size and free space, what running reservations have yet to write, and
-// the floor it always keeps free.
-type Status struct {
-	Usage
-	Unwritten, Floor uint64
-}
-
-// Status reads the disk now.
-func (d *Disk) Status() (Status, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	u, err := d.usage()
-	if err != nil {
-		return Status{}, fmt.Errorf("%w: %w", ErrUnreadable, err)
-	}
-	return Status{Usage: u, Unwritten: d.unwritten(), Floor: d.floor}, nil
-}
-
 // unwritten sums what running reservations have yet to write. Callers hold d.mu.
 func (d *Disk) unwritten() uint64 {
 	var n uint64

@@ -2,9 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
 import {
   and,
+  asc,
+  desc,
   eq,
   exists,
   gt,
@@ -19,7 +24,7 @@ import {
 } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import { isActiveJob, jobHasRequests, queueOrder } from './get-download-job.js'
+import { isActiveJob, whenReadyLast } from './get-download-job.js'
 import type { RelayModeValue } from './modes.js'
 import type {
   DownloadJobLease,
@@ -98,7 +103,12 @@ export async function lockNextQueuedDownloadJob(
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   const waiting = alias(cinemaDownloadJobs, 'waiting')
-  const hasRequests = jobHasRequests(tx)
+  const hasRequests = exists(
+    tx
+      .select({ one: sql`1` })
+      .from(cinemaRequests)
+      .where(eq(cinemaRequests.jobId, t.id)),
+  )
   const storageIsLow = exists(
     tx
       .select({ one: sql`1` })
@@ -123,7 +133,13 @@ export async function lockNextQueuedDownloadJob(
         options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
       ),
     )
-    .orderBy(...queueOrder(hasRequests))
+    .orderBy(
+      desc(hasRequests),
+      whenReadyLast(),
+      asc(t.priority),
+      asc(t.createdAt),
+      asc(t.id),
+    )
     .limit(1)
     .for('update', { skipLocked: true })
   return next ?? null

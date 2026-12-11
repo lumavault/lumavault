@@ -1,19 +1,6 @@
 import type { DbOrTx } from '#/db/index.js'
-import {
-  cinemaDownloadJobs,
-  cinemaRequests,
-} from '#/db/schemas/cinema/requests.js'
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  exists,
-  inArray,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm'
+import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
 
 import type { DownloadJobRow, DownloadTarget } from './types.js'
 
@@ -53,32 +40,6 @@ export function isActiveJob(): SQL {
  */
 export function whenReadyLast(): SQL {
   return sql`(${cinemaDownloadJobs.mode} = 'when_ready')`
-}
-
-/** Matches jobs a viewer asked for. Jobs with none are upgrades. */
-export function jobHasRequests(db: DbOrTx): SQL {
-  return exists(
-    db
-      .select({ one: sql`1` })
-      .from(cinemaRequests)
-      .where(eq(cinemaRequests.jobId, cinemaDownloadJobs.id)),
-  )
-}
-
-/**
- * The order queued jobs are claimed in: jobs a viewer asked for before upgrades, then Play now
- * and Wait for quality in one tier, then the highest priority, then the oldest. The claim and
- * the place in line both sort by it, so they never disagree.
- */
-export function queueOrder(hasRequests: SQL): SQL[] {
-  const t = cinemaDownloadJobs
-  return [
-    desc(hasRequests),
-    whenReadyLast(),
-    asc(t.priority),
-    asc(t.createdAt),
-    asc(t.id),
-  ]
 }
 
 /** The title's queued or downloading job, or null. */

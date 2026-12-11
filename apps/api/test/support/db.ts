@@ -90,6 +90,8 @@ async function withServer<T>(
 
 /** Creates every schema and table declared under src/db/schemas in a test database. */
 export async function pushAllSchemas(database: Database): Promise<void> {
+  // pushSchema skips migration SQL, so create the extensions the migrations create.
+  await database.pool.query('create extension if not exists pg_trgm')
   const push = await pushSchema(await loadSchemaModules(), database.db, [
     ...DB_SCHEMAS,
   ])

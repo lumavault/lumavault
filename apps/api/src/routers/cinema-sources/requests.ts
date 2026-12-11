@@ -1,17 +1,9 @@
-import type { MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import {
-  CinemaSourcesService,
-  type WatchRequestStatsResponseSchema,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
-import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-download-job-place.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
-import type {
-  DownloadJobRow,
-  DownloadTarget,
-} from '#/data/cinema/download-job/types.js'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
 import { lowerQueuedDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
 import { deleteMyRequest } from '#/data/cinema/request/delete-request.js'
@@ -21,7 +13,7 @@ import {
   getMyRequests,
   getRemainingRequests,
 } from '#/data/cinema/request/get-request.js'
-import type { Db, DbOrTx } from '#/db/index.js'
+import type { DbOrTx } from '#/db/index.js'
 import { log } from '#/lib/logger.js'
 import {
   parseInput,
@@ -37,24 +29,16 @@ import {
 } from '#/routers/cinema/convert.js'
 import type { ApiModule } from '#/server/modules.js'
 import { resolveTmdb } from '#/services/cinema-library/index.js'
-import {
-  liveDownloadStats,
-  watchLive,
-} from '#/services/cinema-sources/index.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import { chooseCandidatesForJob } from '#/workers/cinema-sources-jobs/index.js'
 
-import {
-  MY_FINISHED_REQUESTS_MS,
-  REQUEST_STATS_REFRESH_MS,
-} from './constants.js'
+import { MY_FINISHED_REQUESTS_MS } from './constants.js'
 import {
   libraryFullError,
   myRequestToWire,
   requestModeFromWire,
   requestTargetFromWire,
-  statusTargetsFromWire,
-  titleDownloadStatsToWire,
+  sourceTargetFromWire,
   titleRequestStatusToWire,
 } from './convert.js'
 import { joinOrQueueJob, lockActiveJob } from './join-job.js'
@@ -104,121 +88,6 @@ async function cancelMyRequest(
       whenReady: isRelayMode(job.mode) && !remaining.hasRelayMode,
     })
   }
-}
-
-type RequestStatsMessage = MessageInitShape<
-  typeof WatchRequestStatsResponseSchema
->
-
-interface RequestJobs {
-  byTarget: Map<string, DownloadJobRow>
-  places: Map<string, number>
-}
-
-// The viewer's newest requested job per title, as GetRequestStatuses reads it, plus the place
-// in line of the queued ones.
-async function loadRequestJobs(
-  db: Db,
-  userId: string,
-  targets: DownloadTarget[],
-): Promise<RequestJobs> {
-  // One snapshot, so a claim between the reads cannot leave a queued job without a place.
-  const { jobs, places } = await db.transaction(
-    async (tx) => {
-      const jobs = await getMyLatestRequestedJobs(tx, userId, targets)
-      const places = await getQueuedDownloadJobPlaces(
-        tx,
-        jobs.filter((job) => job.status === 'queued').map((job) => job.id),
-      )
-      return { jobs, places }
-    },
-    { isolationLevel: 'repeatable read', accessMode: 'read only' },
-  )
-  return {
-    byTarget: new Map(
-      jobs.map((job) => [targetKey(downloadJobTarget(job)), job]),
-    ),
-    places,
-  }
-}
-
-// Speed history and timestamps carry bigints, which JSON cannot write as is.
-function messageKey(message: RequestStatsMessage): string {
-  return JSON.stringify(message, (_key, value: unknown) =>
-    typeof value === 'bigint' ? value.toString() : value,
-  )
-}
-
-/**
- * The viewer's live stats for the given titles. Job rows and places in line come from Postgres,
- * reread in the background every few seconds; speed comes from the in-memory store each push.
- * The version moves only when this viewer's message changes, so other viewers' downloads do
- * not cut the heartbeat short.
- */
-async function* watchRequestStats(
-  db: Db,
-  userId: string,
-  targets: DownloadTarget[],
-  signal: AbortSignal,
-): AsyncGenerator<RequestStatsMessage> {
-  let loadStartedAt = Date.now()
-  let jobs = await loadRequestJobs(db, userId, targets)
-  let loading = false
-
-  function reloadWhenStale(): void {
-    if (loading || Date.now() - loadStartedAt < REQUEST_STATS_REFRESH_MS) {
-      return
-    }
-    loading = true
-    loadStartedAt = Date.now()
-    loadRequestJobs(db, userId, targets)
-      .then(
-        (next) => {
-          jobs = next
-        },
-        (err: unknown) =>
-          log().error({ err }, 'cinema request stats refresh failed'),
-      )
-      .finally(() => {
-        loading = false
-      })
-  }
-
-  function message(): RequestStatsMessage {
-    const live = new Map(
-      liveDownloadStats.jobs().map((entry) => [entry.jobId, entry]),
-    )
-    return {
-      titles: targets.map((target) => {
-        const job = jobs.byTarget.get(targetKey(target))
-        return titleDownloadStatsToWire(
-          target,
-          job,
-          job ? (live.get(job.id) ?? null) : null,
-          job ? (jobs.places.get(job.id) ?? null) : null,
-        )
-      }),
-    }
-  }
-
-  let current = message()
-  let key = messageKey(current)
-  let version = 0
-  yield* watchLive(
-    signal,
-    () => {
-      reloadWhenStale()
-      const next = message()
-      const nextKey = messageKey(next)
-      if (nextKey !== key) {
-        current = next
-        key = nextKey
-        version++
-      }
-      return version
-    },
-    () => current,
-  )
 }
 
 export const module: ApiModule = {
@@ -272,7 +141,7 @@ export const module: ApiModule = {
       CinemaSourcesService.method.getRequestStatuses,
       async (req, call) => {
         const { viewer } = await requireCinemaAccess(call, ctx)
-        const targets = statusTargetsFromWire(req.targets)
+        const targets = req.targets.map(sourceTargetFromWire)
         // Only the caller's own requests count; others' look untouched.
         const [library, jobs] = await Promise.all([
           inLibraryKeys(ctx.db, targets, viewer.userId),
@@ -291,15 +160,6 @@ export const module: ApiModule = {
             )
           }),
         }
-      },
-    )
-
-    router.rpc(
-      CinemaSourcesService.method.watchRequestStats,
-      async function* (req, call) {
-        const { viewer } = await requireCinemaAccess(call, ctx)
-        const targets = statusTargetsFromWire(req.targets)
-        yield* watchRequestStats(ctx.db, viewer.userId, targets, call.signal)
       },
     )
 

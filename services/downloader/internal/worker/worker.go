@@ -25,7 +25,6 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
-	"github.com/lumavault/lumavault/services/downloader/internal/vpn"
 )
 
 var (
@@ -49,13 +48,12 @@ type Uploader interface {
 // first, and its text subtitles, with loose subtitle files under its folder, to WebVTT in dir.
 // Subtitles returns the tracks it wrote even when some failed. Quality probes the converted file.
 // HLS lists the converted file's audio tracks and, when it has several, writes its HLS copies
-// to dir. Queue reads how many conversions run and wait.
+// to dir.
 type Converter interface {
 	Convert(ctx context.Context, src, dst, language string) error
 	Quality(ctx context.Context, path string) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
 	HLS(ctx context.Context, path, dir string) (convert.HLS, error)
-	Queue() convert.Queue
 }
 
 // SubtitleAttacher adds a WebVTT track to a media file.
@@ -64,10 +62,8 @@ type SubtitleAttacher interface {
 }
 
 // Tunnel reports whether traffic leaves through the VPN. Check returns nil only when it does.
-// Exit returns where traffic left at the last check, empty when it failed.
 type Tunnel interface {
 	Check(ctx context.Context) error
-	Exit() vpn.Exit
 }
 
 // Relay serves Play now and Wait for quality files to the player. The torrent fetcher offers it
@@ -342,7 +338,7 @@ func (w *Worker) claim(ctx context.Context, asapOnly bool) *cinemav1.DownloadTas
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	defer cancel()
-	res, err := w.api.ClaimDownloadJob(rpcCtx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly, Downloader: w.status()})
+	res, err := w.api.ClaimDownloadJob(rpcCtx, &cinemav1.ClaimDownloadJobRequest{AsapOnly: asapOnly})
 	switch {
 	case err == nil:
 		w.claimLog.ok()

@@ -10,35 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
-
-func TestQueueCountsWaitingConversions(t *testing.T) {
-	c := New(1)
-	c.slots <- struct{}{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error)
-	go func() { done <- c.Convert(ctx, "in.mkv", "out.mp4", "") }()
-	deadline := time.Now().Add(5 * time.Second)
-	for c.Queue().Waiting == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("conversion never showed as waiting")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(20 * time.Millisecond)
-	q := c.Queue()
-	if q.Running != 1 || q.Waiting != 1 || q.OldestWait < 20*time.Millisecond {
-		t.Errorf("Queue() = %+v, want 1 running, 1 waiting for at least 20ms", q)
-	}
-	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("Convert() = %v, want context.Canceled", err)
-	}
-	if q := c.Queue(); q.Waiting != 0 || q.OldestWait != 0 {
-		t.Errorf("Queue() after the wait ended = %+v, want none waiting", q)
-	}
-}
 
 func TestRunMarksAFullDisk(t *testing.T) {
 	full := "echo '[mp4 @ 0x1] Error writing trailer: No space left on device' >&2; exit 1"

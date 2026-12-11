@@ -13,7 +13,6 @@ import {
   RequestMode,
   RequestStatus,
   ViewerStep,
-  WatchRequestStatsResponseSchema,
   type RequestTarget,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { RequestTargetSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -25,11 +24,7 @@ import {
   getDownloadJobByIdForUpdate,
   getLeasedDownloadJobForUpdate,
 } from '#/data/cinema/download-job/get-download-job-by-id.js'
-import {
-  claimQueuedDownloadJob,
-  lockNextQueuedDownloadJob,
-  updateLeasedDownloadJob,
-} from '#/data/cinema/download-job/update-download-job.js'
+import { updateLeasedDownloadJob } from '#/data/cinema/download-job/update-download-job.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { setSharedLibraryCapBytes } from '#/data/iam/shared-library-cap/update-shared-library-cap.js'
@@ -61,7 +56,6 @@ import {
   loadModules,
   type ModuleContext,
 } from '#/server/modules.js'
-import { liveDownloadStats } from '#/services/cinema-sources/index.js'
 import {
   createTestContext,
   signUp,
@@ -1154,202 +1148,6 @@ describe('viewer steps on GetRequestStatuses', () => {
 
     await setJob({ status: 'cancelled' })
     expect((await movie(alice)).step).toBe(ViewerStep.UNAVAILABLE)
-  })
-})
-
-describe('WatchRequestStats', () => {
-  const movieStatsTarget = {
-    target: { case: 'tmdbMovieId' as const, value: MOVIE_TMDB_ID },
-  }
-
-  // A job for the title, requested by the given viewer, created the given minutes ago.
-  async function jobFor(
-    account: TestUser,
-    title: { tmdbMovieId: number } | { episodeNumber: number },
-    minutesAgo: number,
-    values: Partial<typeof cinemaDownloadJobs.$inferInsert> = {},
-  ) {
-    const [row] = await ctx.db
-      .insert(cinemaDownloadJobs)
-      .values({
-        ...('tmdbMovieId' in title
-          ? title
-          : {
-              tmdbSeriesId: SERIES_TMDB_ID,
-              seasonNumber: 1,
-              episodeNumber: title.episodeNumber,
-            }),
-        displayTitle: 'Title',
-        priority: 'high',
-        candidates: [WHEN_READY_PICK],
-        createdAt: new Date(Date.now() - minutesAgo * 60_000),
-        ...values,
-      })
-      .returning()
-    await ctx.db
-      .insert(cinemaRequests)
-      .values({ userId: account.id, jobId: row!.id, priority: 'high' })
-    return row!
-  }
-
-  function open(account: TestUser) {
-    const abort = new AbortController()
-    const stream = sourcesClient(account.headers)
-      .watchRequestStats(
-        { targets: [movieStatsTarget] },
-        { signal: abort.signal },
-      )
-      [Symbol.asyncIterator]()
-    return { stream, close: () => abort.abort() }
-  }
-
-  it('carries speed and connected sources but none of the admin-only fields', async () => {
-    const leaseToken = randomUUID()
-    const leaseExpiresAt = new Date(Date.now() + 60_000)
-    const job = await jobFor(alice, { tmdbMovieId: MOVIE_TMDB_ID }, 1, {
-      status: 'downloading',
-      downloaderStep: 'downloading',
-      downloadedBytes: 420n,
-      totalBytes: 1000n,
-      leaseToken,
-      leaseExpiresAt,
-    })
-    liveDownloadStats.recordJob(
-      job.id,
-      { leaseToken, leaseExpiresAt },
-      {
-        bytesPerSecond: 100,
-        averageBytesPerSecond: 90,
-        secondsLeft: 6,
-        swarm: {
-          piecesDone: 7,
-          piecesTotal: 10,
-          connectedSeeders: 4,
-          activePeers: 6,
-          knownPeers: 50,
-          peersShared: true,
-        },
-      },
-    )
-    liveDownloadStats.recordDownloader({
-      vpnCountry: 'Iceland',
-      vpnServer: 'is-rey-001',
-      publicIp: '203.0.113.7',
-      diskTotalBytes: 100n,
-      diskFreeBytes: 50n,
-      diskUnwrittenBytes: 10n,
-      diskFloorBytes: 5n,
-      slotsInUse: 1,
-      slotCount: 6,
-      conversionsRunning: 0,
-      conversionsWaiting: 0,
-      oldestConversionWaitSeconds: 0,
-    })
-
-    const { stream, close } = open(alice)
-    try {
-      const first = (await stream.next()).value!
-      const [title] = first.titles
-      expect(title?.step).toBe(ViewerStep.DOWNLOADING)
-      expect(title?.percent).toBe(42)
-      expect(title?.placeInLine).toBeUndefined()
-      expect(title?.live?.bytesPerSecond).toBe(100n)
-      expect(title?.live?.secondsLeft).toBe(6)
-      expect(title?.live?.connectedSources).toBe(6)
-      expect(title?.live?.speedHistory).toBeDefined()
-
-      const json = toJsonString(WatchRequestStatsResponseSchema, first)
-      for (const hidden of [
-        'seeder',
-        'peer',
-        'piece',
-        'vpn',
-        'Iceland',
-        'is-rey-001',
-        '203.0.113.7',
-        'disk',
-        'swarm',
-        'Test Source',
-        'when-ready',
-        'cdn.example.com',
-      ]) {
-        expect(json.toLowerCase()).not.toContain(hidden.toLowerCase())
-      }
-    } finally {
-      close()
-    }
-
-    // Another viewer who did not ask for the title sees it as not requested.
-    const other = open(bob)
-    try {
-      const [title] = (await other.stream.next()).value!.titles
-      expect(title?.step).toBe(ViewerStep.UNSPECIFIED)
-      expect(title?.live).toBeUndefined()
-    } finally {
-      other.close()
-    }
-  })
-
-  it('reports place in line, which moves within 5 seconds of the job ahead being claimed', async () => {
-    // Still finding a copy, so it counts in line but cannot be claimed yet.
-    await jobFor(bob, { episodeNumber: 1 }, 3, { candidates: null })
-    const ahead = await jobFor(bob, { episodeNumber: 2 }, 2)
-    await jobFor(alice, { tmdbMovieId: MOVIE_TMDB_ID }, 1)
-
-    const { stream, close } = open(alice)
-    try {
-      const [first] = (await stream.next()).value!.titles
-      expect(first?.step).toBe(ViewerStep.WAITING_IN_LINE)
-      expect(first?.placeInLine).toBe(3)
-
-      const claimed = await ctx.db.transaction(async (tx) => {
-        const next = await lockNextQueuedDownloadJob(tx, { now: new Date() })
-        return (
-          next &&
-          claimQueuedDownloadJob(tx, next.id, new Date(Date.now() + 60_000))
-        )
-      })
-      expect(claimed?.id).toBe(ahead.id)
-      const started = Date.now()
-      for (;;) {
-        const [title] = (await stream.next()).value!.titles
-        if (title?.placeInLine === 2) {
-          break
-        }
-      }
-      expect(Date.now() - started).toBeLessThan(5_500)
-    } finally {
-      close()
-    }
-  }, 15_000)
-
-  it('refuses more than 1000 titles, as GetRequestStatuses does', async () => {
-    const targets = Array.from({ length: 1001 }, (_, i) => ({
-      target: { case: 'tmdbMovieId' as const, value: i + 1 },
-    }))
-    const stream = sourcesClient(alice.headers)
-      .watchRequestStats({ targets })
-      [Symbol.asyncIterator]()
-    expect(await codeOf(stream.next())).toBe(Code.InvalidArgument)
-    expect(
-      await codeOf(
-        sourcesClient(alice.headers).getRequestStatuses({ targets }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(
-      await codeOf(
-        sourcesClient(alice.headers).getRequestStatuses({
-          targets: targets.slice(0, 1000),
-        }),
-      ),
-    ).toBe('ok')
-  })
-
-  it('refuses a caller without Cinema access', async () => {
-    const stream = sourcesClient(outsider.headers)
-      .watchRequestStats({ targets: [movieStatsTarget] })
-      [Symbol.asyncIterator]()
-    expect(await codeOf(stream.next())).toBe(Code.FailedPrecondition)
   })
 })
 
