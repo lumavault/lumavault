@@ -7,11 +7,8 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { verifyTicket } from '#/auth/tickets.js'
-import { createMember } from '#/data/auth/member/create-member.js'
-import { createOrganization } from '#/data/auth/organization/create-organization.js'
-import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -21,11 +18,11 @@ import {
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import type { IamApp } from '#/iam/constants.js'
 import { encodePageToken } from '#/lib/paging.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { cinemaSeed } from '#test/support/cinema.js'
 import {
   createTestContext,
   signUp,
@@ -48,7 +45,16 @@ let bob: TestUser
 let photosOnlyUser: TestUser
 let homelessUser: TestUser
 let homelessSuperAdmin: TestUser
-let nextTmdbId = 5000
+
+const {
+  makeUserInHousehold,
+  claimObject,
+  insertMovie,
+  insertSeries,
+  insertEpisode,
+  attachFile,
+  setProgress,
+} = cinemaSeed(() => ctx)
 
 function cinemaClient(
   headers?: Headers,
@@ -77,130 +83,6 @@ async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
   } catch (err) {
     return ConnectError.from(err).code
   }
-}
-
-function uniqueTmdbId(): number {
-  nextTmdbId += 1
-  return nextTmdbId
-}
-
-async function makeUserInHousehold(
-  email: string,
-  householdName: string,
-  enabledApps: IamApp[],
-): Promise<TestUser> {
-  const account = await signUp(ctx, email)
-  const org = await createOrganization(ctx.db, {
-    name: householdName,
-    createdAt: new Date(),
-  })
-  await createMember(ctx.db, {
-    organizationId: org.id,
-    userId: account.id,
-    role: HOUSEHOLD_OWNER_ROLE,
-    createdAt: new Date(),
-  })
-  await createHousehold(ctx.db, {
-    householdId: org.id,
-    storageCapBytes: 10n * 2n ** 30n,
-    enabledApps,
-    memberLimit: 5,
-  })
-  return account
-}
-
-async function claimObject(
-  options: { releasedAt?: Date } = {},
-): Promise<string> {
-  const objectId = `obj-${randomUUID()}`
-  await ctx.db.insert(iamObjectClaims).values({
-    objectId,
-    app: 'cinema',
-    bytes: 1024n,
-    releasedAt: options.releasedAt ?? null,
-  })
-  return objectId
-}
-
-async function insertMovie(
-  overrides: Partial<typeof cinemaMovies.$inferInsert> = {},
-) {
-  const [row] = await ctx.db
-    .insert(cinemaMovies)
-    .values({
-      tmdbId: uniqueTmdbId(),
-      title: 'Arrival',
-      overview: 'A linguist works with the military.',
-      releaseYear: 2016,
-      runtimeMinutes: 116,
-      ...overrides,
-    })
-    .returning()
-  return row!
-}
-
-async function insertSeries(
-  overrides: Partial<typeof cinemaSeries.$inferInsert> = {},
-) {
-  const [row] = await ctx.db
-    .insert(cinemaSeries)
-    .values({
-      tmdbId: uniqueTmdbId(),
-      title: 'Andor',
-      overview: 'Rebel spy origin.',
-      firstAirYear: 2022,
-      ...overrides,
-    })
-    .returning()
-  return row!
-}
-
-async function insertEpisode(
-  seriesId: string,
-  overrides: Partial<typeof cinemaEpisodes.$inferInsert> = {},
-) {
-  const [row] = await ctx.db
-    .insert(cinemaEpisodes)
-    .values({
-      seriesId,
-      tmdbId: uniqueTmdbId(),
-      seasonNumber: 1,
-      episodeNumber: 1,
-      title: 'Kassa',
-      overview: 'Cassian searches for his sister.',
-      runtimeMinutes: 42,
-      airDate: '2022-09-21',
-      ...overrides,
-    })
-    .returning()
-  return row!
-}
-
-async function attachFile(options: {
-  movieId?: string
-  episodeId?: string
-  addedAt?: Date
-  filename?: string
-}) {
-  const objectId = await claimObject()
-  const [row] = await ctx.db
-    .insert(cinemaMediaFiles)
-    .values({
-      objectId,
-      filename: options.filename ?? 'video.mp4',
-      movieId: options.movieId ?? null,
-      episodeId: options.episodeId ?? null,
-      container: 'mp4',
-      addedAt: options.addedAt ?? new Date(),
-    })
-    .returning()
-  return row!
-}
-
-async function setProgress(
-  values: typeof cinemaWatchProgress.$inferInsert,
-): Promise<void> {
-  await ctx.db.insert(cinemaWatchProgress).values(values)
 }
 
 function expectSignedStreamUrl(url: string, expectedObjectId: string): void {

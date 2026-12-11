@@ -24,7 +24,7 @@ func fakeGluetun(t *testing.T, status, publicIP string, code int) *httptest.Serv
 		_, _ = w.Write([]byte(`{"status":"` + status + `"}`))
 	})
 	mux.HandleFunc("GET "+constants.VPNPublicIPPath, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"public_ip":"` + publicIP + `"}`))
+		_, _ = w.Write([]byte(`{"public_ip":"` + publicIP + `","country":"Netherlands","city":"Amsterdam","hostname":"exit.example"}`))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -55,6 +55,40 @@ func TestCheck(t *testing.T) {
 				t.Fatalf("Check() = %v, want ErrDown", err)
 			}
 		})
+	}
+}
+
+// The exit a good check saw is kept, and a failed check clears it.
+func TestCheckKeepsExit(t *testing.T) {
+	var status atomic.Value
+	status.Store("running")
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+constants.VPNStatusPath, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"` + status.Load().(string) + `"}`))
+	})
+	mux.HandleFunc("GET "+constants.VPNPublicIPPath, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"public_ip":"::ffff:185.1.2.3","country":"Netherlands","city":"Amsterdam"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := New(srv.Client(), srv.URL, netip.MustParseAddr(homeIP))
+
+	if got := c.Exit(); got != (Exit{}) {
+		t.Fatalf("Exit() before any check = %+v, want empty", got)
+	}
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatalf("Check() = %v", err)
+	}
+	want := Exit{Country: "Netherlands", City: "Amsterdam", IP: "185.1.2.3"}
+	if got := c.Exit(); got != want {
+		t.Fatalf("Exit() = %+v, want %+v", got, want)
+	}
+	status.Store("stopped")
+	if err := c.Check(context.Background()); err == nil {
+		t.Fatal("Check() = nil with the tunnel stopped")
+	}
+	if got := c.Exit(); got != (Exit{}) {
+		t.Fatalf("Exit() after a failed check = %+v, want empty", got)
 	}
 }
 

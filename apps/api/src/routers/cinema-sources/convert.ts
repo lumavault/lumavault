@@ -83,6 +83,7 @@ import {
   type RankedCandidate,
 } from '#/lib/addons/index.js'
 import {
+  maxItemsSchema,
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
   normalizeLanguageCode,
@@ -98,6 +99,8 @@ import {
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
 import type { LibraryStorage } from '#/services/quotas/index.js'
 import { z } from 'zod'
+
+import { MAX_STATUS_TARGETS } from './constants.js'
 
 // A link the add-on refuses or cannot serve needs fixing; a slow or down add-on may recover.
 const ADDON_ERROR_CODES: Record<AddonErrorReason, Code> = {
@@ -147,6 +150,16 @@ export function sourceTargetFromWire(
   target: SourceTarget | undefined,
 ): CatalogMatchTarget {
   return matchTargetFromWire(target?.target ?? { case: undefined })
+}
+
+const statusTargetsSchema = maxItemsSchema('targets', MAX_STATUS_TARGETS)
+
+/** Validates the titles a status call asks about, refusing more than MAX_STATUS_TARGETS. */
+export function statusTargetsFromWire(
+  targets: SourceTarget[],
+): CatalogMatchTarget[] {
+  parseInput(statusTargetsSchema, targets)
+  return targets.map(sourceTargetFromWire)
 }
 
 /** One add-on stream as a SourceCandidate message, for Super-Admins only. */

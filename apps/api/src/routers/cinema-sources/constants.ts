@@ -48,3 +48,11 @@ export const FINISH_RETRY_CODES: ReadonlySet<Code> = new Set([
   Code.DeadlineExceeded,
   Code.ResourceExhausted,
 ])
+
+// The viewer stats stream rereads its jobs and their places in line once its copy is this old,
+// so with the 1 second push a change reaches the viewer within 5 seconds.
+export const REQUEST_STATS_REFRESH_MS = 4_000
+
+// Titles one GetRequestStatuses call or WatchRequestStats stream may ask about. Well above the
+// longest season, since daily shows and long anime run past 100 episodes in one season.
+export const MAX_STATUS_TARGETS = 1000

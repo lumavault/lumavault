@@ -113,6 +113,25 @@ func TestWrittenBytesStopCountingAsPromised(t *testing.T) {
 	b.Close()
 }
 
+func TestStatusShowsUnwrittenSpace(t *testing.T) {
+	d, disk := newFake(1000, 300, 100)
+	a := d.Space("", nil)
+	if err := a.Reserve(context.Background(), 50); err != nil {
+		t.Fatal(err)
+	}
+	disk.setFree(280)
+	a.Wrote(20)
+	got, err := d.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Status{Usage: Usage{Total: 1000, Free: 280}, Unwritten: 80, Floor: 100}
+	if got != want {
+		t.Errorf("Status() = %+v, want %+v", got, want)
+	}
+	a.Close()
+}
+
 func TestWaitingJobStartsWhenSpaceIsFreedOutsideTheDownloader(t *testing.T) {
 	d, disk := newFake(1000, 150, 100)
 	d.recheck = 10 * time.Millisecond
