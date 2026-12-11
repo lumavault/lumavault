@@ -65,10 +65,7 @@ export function AccountMenu() {
           <LayoutGridIcon />
           Open Portal
         </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={isPending}
-          onClick={() => void handleSignOut()}
-        >
+        <DropdownMenuItem disabled={isPending} onClick={() => void handleSignOut()}>
           <LogOutIcon />
           Sign out
         </DropdownMenuItem>

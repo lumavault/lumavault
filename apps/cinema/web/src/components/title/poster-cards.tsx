@@ -24,13 +24,10 @@ function CardFrame({
   action,
   children,
 }: PosterCardProps & { widthClassName: string; children: React.ReactNode }) {
-  if (!action) {
-    return children
-  }
   return (
     <div className={`relative ${widthClassName}`}>
       {children}
-      <div className="absolute top-2 right-2">{action}</div>
+      {action ? <div className="absolute top-2 right-2">{action}</div> : null}
     </div>
   )
 }
@@ -40,13 +37,12 @@ export function MovieCard({
   widthClassName = POSTER_WIDTH_CLASS,
   action,
 }: PosterCardProps & { movie: Movie }) {
-  const wrapped = Boolean(action)
   return (
     <CardFrame widthClassName={widthClassName} action={action}>
       <PlayLink
         playable={{ case: 'movieId', value: movie.id }}
         aria-label={`Play ${movie.title}`}
-        className={`${CARD_LINK_CLASS} ${wrapped ? 'w-full' : widthClassName}`}
+        className={`${CARD_LINK_CLASS} w-full`}
       >
         <TitleArt
           title={movie.title}
@@ -64,14 +60,13 @@ export function SeriesCard({
   widthClassName = POSTER_WIDTH_CLASS,
   action,
 }: PosterCardProps & { series: SeriesSummary }) {
-  const wrapped = Boolean(action)
   return (
     <CardFrame widthClassName={widthClassName} action={action}>
       <Link
         to="/series/$seriesId"
         params={{ seriesId: series.id }}
         aria-label={series.title}
-        className={`${CARD_LINK_CLASS} ${wrapped ? 'w-full' : widthClassName}`}
+        className={`${CARD_LINK_CLASS} w-full`}
       >
         <TitleArt
           title={series.title}

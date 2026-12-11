@@ -103,12 +103,10 @@ export function SeriesDetails({
         posterUrl={series.posterUrl}
         backdropUrl={series.backdropUrl}
         actions={
-          next || extraAction ? (
-            <>
-              {nextAction}
-              {extraAction}
-            </>
-          ) : null
+          <>
+            {nextAction}
+            {extraAction}
+          </>
         }
       />
 
