@@ -1,6 +1,6 @@
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { getPlayableMoviesPage } from '#/data/cinema/movie/get-movie.js'
-import { getPlayableSeriesPage } from '#/data/cinema/series/get-series.js'
+import { getPlayableMoviesPage } from '#/data/cinema/movie/get-movie-list.js'
+import { getPlayableSeriesPage } from '#/data/cinema/series/get-series-list.js'
 import { paged } from '#/lib/paging.js'
 import type { ApiModule } from '#/server/modules.js'
 

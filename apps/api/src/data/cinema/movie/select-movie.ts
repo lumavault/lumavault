@@ -1,0 +1,93 @@
+import type { WatchProgressRow } from '#/data/cinema/watch-progress/types.js'
+import { activeClaimOn, asDate } from '#/data/sql.js'
+import type { DbOrTx } from '#/db/index.js'
+import {
+  cinemaMediaFiles,
+  cinemaMovies,
+  cinemaWatchProgress,
+} from '#/db/schemas/cinema.js'
+import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { and, eq, isNotNull, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
+
+import type { CatalogMovie, PlayableMovie } from './types.js'
+
+export const posterClaim = alias(iamObjectClaims, 'movie_poster_claim')
+export const backdropClaim = alias(iamObjectClaims, 'movie_backdrop_claim')
+
+function playableMovieFiles(db: DbOrTx) {
+  return db
+    .select({
+      movieId: cinemaMediaFiles.movieId,
+      addedAt: sql<Date | string>`max(${cinemaMediaFiles.addedAt})`.as(
+        'movie_added_at',
+      ),
+    })
+    .from(cinemaMediaFiles)
+    .where(isNotNull(cinemaMediaFiles.movieId))
+    .groupBy(cinemaMediaFiles.movieId)
+    .as('movie_files')
+}
+
+interface MovieQueryRow {
+  movie: typeof cinemaMovies.$inferSelect
+  posterObjectId: string | null
+  backdropObjectId: string | null
+  addedAt: Date | string | null
+  progress: WatchProgressRow | null
+}
+
+export function toCatalogMovie(row: MovieQueryRow): CatalogMovie {
+  return {
+    id: row.movie.id,
+    tmdbId: row.movie.tmdbId,
+    title: row.movie.title,
+    overview: row.movie.overview,
+    releaseYear: row.movie.releaseYear,
+    runtimeMinutes: row.movie.runtimeMinutes,
+    posterObjectId: row.posterObjectId,
+    backdropObjectId: row.backdropObjectId,
+    createdAt: row.movie.createdAt,
+    addedAt: row.addedAt === null ? null : asDate(row.addedAt),
+    progress: row.progress,
+  }
+}
+
+// Narrows rows from a query filtered on hasMovieFile to playable movies.
+export function toPlayableMovies(rows: MovieQueryRow[]): PlayableMovie[] {
+  return rows.flatMap((row) => {
+    const movie = toCatalogMovie(row)
+    return movie.addedAt ? [{ ...movie, addedAt: movie.addedAt }] : []
+  })
+}
+
+// Catalog movies left joined to their files; library reads add hasFile so movies with no file stay hidden.
+export function selectMovies(db: DbOrTx, userId: string) {
+  const movieFiles = playableMovieFiles(db)
+  const query = db
+    .select({
+      movie: cinemaMovies,
+      posterObjectId: posterClaim.objectId,
+      backdropObjectId: backdropClaim.objectId,
+      addedAt: movieFiles.addedAt,
+      progress: cinemaWatchProgress,
+    })
+    .from(cinemaMovies)
+    .leftJoin(movieFiles, eq(movieFiles.movieId, cinemaMovies.id))
+    .leftJoin(
+      cinemaWatchProgress,
+      and(
+        eq(cinemaWatchProgress.movieId, cinemaMovies.id),
+        eq(cinemaWatchProgress.userId, userId),
+      ),
+    )
+    .leftJoin(
+      posterClaim,
+      activeClaimOn(posterClaim, cinemaMovies.posterObjectId),
+    )
+    .leftJoin(
+      backdropClaim,
+      activeClaimOn(backdropClaim, cinemaMovies.backdropObjectId),
+    )
+  return { query, movieFiles, hasFile: isNotNull(movieFiles.movieId) }
+}

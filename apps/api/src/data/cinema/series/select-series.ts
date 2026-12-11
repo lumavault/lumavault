@@ -1,0 +1,123 @@
+import { activeClaimOn, asDate } from '#/data/sql.js'
+import type { DbOrTx } from '#/db/index.js'
+import {
+  cinemaEpisodes,
+  cinemaMediaFiles,
+  cinemaSeries,
+  cinemaWatchProgress,
+} from '#/db/schemas/cinema.js'
+import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { and, eq, isNotNull, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
+
+import type { CatalogSeriesSummary, PlayableSeriesSummary } from './types.js'
+
+export const posterClaim = alias(iamObjectClaims, 'series_poster_claim')
+export const backdropClaim = alias(iamObjectClaims, 'series_backdrop_claim')
+
+// Per-series episode counts and latest file time. withFile counts only episodes with a file,
+// which also drops series with none; otherwise every episode once in the library counts.
+function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
+  return db
+    .select({
+      seriesId: cinemaEpisodes.seriesId,
+      addedAt: sql<Date | string>`max(${cinemaMediaFiles.addedAt})`.as(
+        'series_added_at',
+      ),
+      totalEpisodeCount:
+        sql<number>`count(distinct ${cinemaEpisodes.id})::int`.as(
+          'total_episode_count',
+        ),
+      watchedEpisodeCount:
+        sql<number>`count(distinct ${cinemaEpisodes.id}) filter (where ${cinemaWatchProgress.finished} is true)::int`.as(
+          'watched_episode_count',
+        ),
+      totalSizeBytes:
+        sql<string>`coalesce(sum(${iamObjectClaims.bytes}), 0)::bigint`.as(
+          'total_size_bytes',
+        ),
+    })
+    .from(cinemaEpisodes)
+    .leftJoin(
+      cinemaMediaFiles,
+      eq(cinemaMediaFiles.episodeId, cinemaEpisodes.id),
+    )
+    .leftJoin(
+      iamObjectClaims,
+      eq(iamObjectClaims.objectId, cinemaMediaFiles.objectId),
+    )
+    .leftJoin(
+      cinemaWatchProgress,
+      and(
+        eq(cinemaWatchProgress.episodeId, cinemaEpisodes.id),
+        eq(cinemaWatchProgress.userId, userId),
+      ),
+    )
+    .where(withFile ? isNotNull(cinemaMediaFiles.id) : undefined)
+    .groupBy(cinemaEpisodes.seriesId)
+    .as('series_stats')
+}
+
+interface SeriesQueryRow {
+  series: typeof cinemaSeries.$inferSelect
+  posterObjectId: string | null
+  backdropObjectId: string | null
+  watchedEpisodeCount: number
+  totalEpisodeCount: number
+  totalSizeBytes: string | bigint
+  addedAt: Date | string | null
+}
+
+export function toCatalogSeriesSummary(
+  row: SeriesQueryRow,
+): CatalogSeriesSummary {
+  return {
+    id: row.series.id,
+    tmdbId: row.series.tmdbId,
+    title: row.series.title,
+    overview: row.series.overview,
+    firstAirYear: row.series.firstAirYear,
+    posterObjectId: row.posterObjectId,
+    backdropObjectId: row.backdropObjectId,
+    watchedEpisodeCount: Number(row.watchedEpisodeCount),
+    totalEpisodeCount: Number(row.totalEpisodeCount),
+    totalSizeBytes: BigInt(row.totalSizeBytes),
+    createdAt: row.series.createdAt,
+    addedAt: row.addedAt === null ? null : asDate(row.addedAt),
+  }
+}
+
+// Narrows rows from a query on stats with withFile to playable series.
+export function toPlayableSeries(
+  rows: SeriesQueryRow[],
+): PlayableSeriesSummary[] {
+  return rows.flatMap((row) => {
+    const series = toCatalogSeriesSummary(row)
+    return series.addedAt ? [{ ...series, addedAt: series.addedAt }] : []
+  })
+}
+
+export function selectSeries(db: DbOrTx, userId: string, withFile: boolean) {
+  const stats = seriesStats(db, userId, withFile)
+  const query = db
+    .select({
+      series: cinemaSeries,
+      posterObjectId: posterClaim.objectId,
+      backdropObjectId: backdropClaim.objectId,
+      watchedEpisodeCount: stats.watchedEpisodeCount,
+      totalEpisodeCount: stats.totalEpisodeCount,
+      totalSizeBytes: stats.totalSizeBytes,
+      addedAt: stats.addedAt,
+    })
+    .from(cinemaSeries)
+    .innerJoin(stats, eq(stats.seriesId, cinemaSeries.id))
+    .leftJoin(
+      posterClaim,
+      activeClaimOn(posterClaim, cinemaSeries.posterObjectId),
+    )
+    .leftJoin(
+      backdropClaim,
+      activeClaimOn(backdropClaim, cinemaSeries.backdropObjectId),
+    )
+  return { query, stats }
+}

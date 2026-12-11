@@ -1,8 +1,8 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { getLibraryEpisodesBySeriesId } from '#/data/cinema/episode/get-episode.js'
-import { getLibraryMovieById } from '#/data/cinema/movie/get-movie.js'
-import { getLibrarySeriesById } from '#/data/cinema/series/get-series.js'
+import { getLibraryMovieById } from '#/data/cinema/movie/get-movie-page.js'
+import { getLibrarySeriesById } from '#/data/cinema/series/get-series-page.js'
 import { parseInput, requiredUuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 
