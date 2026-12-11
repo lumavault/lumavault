@@ -813,20 +813,26 @@ describe('migrations', () => {
       `)
       expect(res.rows.map((r) => r.table_name)).toEqual([
         'audio_tracks',
+        'credits',
         'download_job_events',
         'download_jobs',
         'episodes',
         'evictions',
+        'genres',
         'media_files',
         'movies',
+        'my_list',
         'pending_releases',
+        'people',
         'playback_events',
         'quality_settings',
         'release_history',
         'requests',
         'series',
+        'similar_titles',
         'sources',
         'subtitle_tracks',
+        'title_genres',
         'watch_progress',
       ])
     } finally {
