@@ -83,7 +83,7 @@ export function UploadDialog({
                     <span className="min-w-0 flex-1 truncate">
                       {item.file.name}
                     </span>
-                    <span className="text-muted-foreground tabular-nums">
+                    <span className="text-muted-foreground lv-num">
                       {formatBytes(BigInt(item.file.size))}
                     </span>
                     <Button
@@ -196,9 +196,7 @@ function CurrentUpload({
         value={progressValue(item)}
         aria-label={`Upload progress for ${item.file.name}`}
       />
-      <span className="text-muted-foreground tabular-nums">
-        {phaseLabel(item)}
-      </span>
+      <span className="text-muted-foreground lv-num">{phaseLabel(item)}</span>
     </div>
   )
 }

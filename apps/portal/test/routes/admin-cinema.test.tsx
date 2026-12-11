@@ -372,6 +372,107 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
   })
 
+  it('opens the upload dialog with the U key', async () => {
+    renderCinema()
+    const upload = await screen.findByRole('button', { name: 'Upload files' })
+    expect(upload).toHaveAttribute('aria-keyshortcuts', 'U')
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Cinema library' }),
+    ).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'u' })
+
+    expect(
+      await screen.findByRole('dialog', {
+        name: 'Upload to the Cinema library',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('switches library tabs with 1, 2, and 3 and focuses the search box with /', async () => {
+    renderCinema()
+    expect(await screen.findByText('Dune')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: '/' })
+    expect(
+      screen.getByRole('searchbox', { name: 'Search movies' }),
+    ).toHaveFocus()
+    // Page keys are ignored while typing, so the 2 lands in the search box instead.
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: '2' })
+    expect(screen.getByRole('tab', { name: 'Movies' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    screen.getByRole('searchbox').blur()
+
+    fireEvent.keyDown(window, { key: '2' })
+    expect(await screen.findByText('The Bear')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Series' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+
+    fireEvent.keyDown(window, { key: '3' })
+    expect(await screen.findByText('home-movie.mp4')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Maximize Unmatched files' }),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: '/' })
+    expect(
+      screen.getByRole('searchbox', { name: 'Search by filename' }),
+    ).toHaveFocus()
+    screen.getByRole('searchbox').blur()
+
+    fireEvent.keyDown(window, { key: '1' })
+    expect(await screen.findByText('Dune')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Movies' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+  })
+
+  it('opens the match dialog for the highlighted unmatched file in the full table view', async () => {
+    renderCinema()
+    fireEvent.click(await screen.findByRole('tab', { name: 'Unmatched' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Maximize Unmatched files' }),
+    )
+    const view = await screen.findByRole('dialog', { name: 'Unmatched files' })
+    expect(within(view).getByText('home-movie.mp4')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'j' })
+    fireEvent.keyDown(window, { key: 'Enter' })
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Match home-movie.mp4' }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the Unmatched full view open when a tab key is pressed inside it', async () => {
+    const { listSeries } = renderCinema()
+    fireEvent.click(await screen.findByRole('tab', { name: 'Unmatched' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Maximize Unmatched files' }),
+    )
+    const view = await screen.findByRole('dialog', { name: 'Unmatched files' })
+
+    fireEvent.keyDown(window, { key: '2' })
+
+    expect(view).toBeInTheDocument()
+    expect(listSeries).toHaveLength(0)
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(view).not.toBeInTheDocument())
+    expect(screen.getByRole('tab', { name: 'Unmatched' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+
+    // Once the view is closed the tab keys work again.
+    fireEvent.keyDown(window, { key: '2' })
+    expect(await screen.findByText('The Bear')).toBeInTheDocument()
+  })
+
   it('refuses files that are not MP4 or MOV before uploading', async () => {
     const { prepare } = renderCinema()
     const dialog = await openUploadDialog()

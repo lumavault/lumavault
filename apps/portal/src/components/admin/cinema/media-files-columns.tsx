@@ -76,29 +76,46 @@ export function createUnmatchedFilesColumns(
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Filename" />
       ),
-      meta: { label: 'Filename', cellClassName: 'font-medium' },
+      meta: {
+        label: 'Filename',
+        cellClassName: 'font-medium',
+        filterVariant: 'text',
+      },
     },
     {
       id: 'size',
       accessorFn: (row) => Number(row.sizeBytes),
+      // Raw byte counts and epoch seconds never appear on screen, so search skips them.
+      enableGlobalFilter: false,
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Size" />
       ),
-      meta: { label: 'Size', cellClassName: 'tabular-nums' },
+      meta: {
+        label: 'Size',
+        cellClassName: 'lv-num',
+        filterVariant: 'number',
+        filterUnit: 'bytes',
+      },
       cell: ({ row }) => formatBytes(row.original.sizeBytes),
     },
     {
       id: 'addedAt',
       accessorFn: (row) => Number(row.addedAt?.seconds ?? 0n),
+      enableGlobalFilter: false,
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Added" />
       ),
-      meta: { label: 'Added', cellClassName: 'text-muted-foreground' },
+      meta: {
+        label: 'Added',
+        cellClassName: 'lv-num text-muted-foreground',
+        filterVariant: 'date',
+      },
       cell: ({ row }) => formatDate(row.original.addedAt),
     },
     {
       id: 'actions',
       enableHiding: false,
+      enableColumnFilter: false,
       header: () => <span className="sr-only">Actions</span>,
       meta: { headerClassName: 'w-12', cellClassName: 'text-right' },
       cell: ({ row }) => (

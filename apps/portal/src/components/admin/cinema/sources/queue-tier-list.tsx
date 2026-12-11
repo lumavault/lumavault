@@ -41,7 +41,7 @@ export function QueueTierList({
         <div className="flex items-center gap-2">
           <LayersIcon className="size-4 text-muted-foreground" />
           <h3 className="text-sm font-semibold">Priority queue</h3>
-          <Badge variant="secondary" className="tabular-nums">
+          <Badge variant="secondary" className="lv-num">
             {totalQueued} queued
           </Badge>
         </div>
@@ -76,7 +76,7 @@ export function QueueTierList({
                 </span>
                 <Badge
                   variant="outline"
-                  className="border-current/25 bg-background/50 px-1.5 text-[11px] tabular-nums"
+                  className="border-current/25 bg-background/50 px-1.5 text-[11px] lv-num"
                 >
                   {items.length}
                 </Badge>

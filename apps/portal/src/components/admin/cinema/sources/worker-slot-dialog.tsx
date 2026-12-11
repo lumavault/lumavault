@@ -220,7 +220,7 @@ export function WorkerSlotDialog({
                     })}
                   </ol>
                   <div className="mt-1 flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-xs tabular-nums">
+                    <div className="flex items-center justify-between text-xs lv-num">
                       <span className="text-muted-foreground">
                         {job.totalBytes && job.totalBytes > 0n
                           ? `${formatBytes(job.downloadedBytes)} of ${formatBytes(job.totalBytes)}`
@@ -293,7 +293,7 @@ export function WorkerSlotDialog({
                   </span>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-muted-foreground">Candidates</span>
-                    <span className="font-medium tabular-nums">
+                    <span className="font-medium lv-num">
                       {job.candidates.length} ranked · {job.attempts} failed
                     </span>
                   </div>
@@ -315,7 +315,7 @@ export function WorkerSlotDialog({
                   {job.createdAt ? (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-muted-foreground">Queued at</span>
-                      <span className="font-medium tabular-nums">
+                      <span className="font-medium lv-num">
                         {timestampDate(job.createdAt).toLocaleTimeString()}
                       </span>
                     </div>
@@ -409,19 +409,19 @@ export function WorkerInfoDialog({
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-lg border bg-muted/25 p-3">
               <div className="text-xs text-muted-foreground">Active slots</div>
-              <div className="mt-0.5 text-lg font-semibold tabular-nums">
+              <div className="mt-0.5 text-lg font-semibold lv-num">
                 {occupied.length} / {slots.length}
               </div>
             </div>
             <div className="rounded-lg border bg-muted/25 p-3">
               <div className="text-xs text-muted-foreground">Idle slots</div>
-              <div className="mt-0.5 text-lg font-semibold tabular-nums">
+              <div className="mt-0.5 text-lg font-semibold lv-num">
                 {idleCount}
               </div>
             </div>
             <div className="rounded-lg border bg-muted/25 p-3">
               <div className="text-xs text-muted-foreground">Queued jobs</div>
-              <div className="mt-0.5 text-lg font-semibold tabular-nums">
+              <div className="mt-0.5 text-lg font-semibold lv-num">
                 {totalQueued}
               </div>
             </div>
@@ -433,7 +433,7 @@ export function WorkerInfoDialog({
                 <HardDriveDownloadIcon className="size-3.5 text-muted-foreground" />
                 Slot utilization & in-flight transfer
               </span>
-              <span className="text-muted-foreground tabular-nums">
+              <span className="text-muted-foreground lv-num">
                 {utilization}% busy
               </span>
             </div>
@@ -441,7 +441,7 @@ export function WorkerInfoDialog({
               value={utilization}
               aria-label="Worker slot utilization"
             />
-            <div className="text-xs text-muted-foreground tabular-nums">
+            <div className="text-xs text-muted-foreground lv-num">
               {expectedTotal > 0n
                 ? `${formatBytes(downloadedTotal)} downloaded of ${formatBytes(expectedTotal)} in flight`
                 : 'No bytes currently in flight'}
@@ -472,7 +472,7 @@ export function WorkerInfoDialog({
                       {tier.subtitle}
                     </span>
                   </div>
-                  <Badge variant="secondary" className="tabular-nums">
+                  <Badge variant="secondary" className="lv-num">
                     {items.length}
                   </Badge>
                 </div>

@@ -4,15 +4,17 @@ import {
   MediaFileFilter,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
+import { ShortcutButton } from '@lumavault/ui/components/ui/custom/shortcut-button'
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
+import { CinemaStatStrip } from '#/components/admin/cinema/cinema-stat-strip'
 import {
-  LibraryFilesCard,
+  CINEMA_SHORTCUTS,
   type LibraryTabKey,
-} from '#/components/admin/cinema/library-files-card'
+} from '#/components/admin/cinema/constants'
+import { LibraryFilesCard } from '#/components/admin/cinema/library-files-card'
 import { DownloadsCard } from '#/components/admin/cinema/sources/downloads-card'
 import { EvictionsCard } from '#/components/admin/cinema/sources/evictions-card'
 import { QualityCard } from '#/components/admin/cinema/sources/quality-card'
@@ -20,7 +22,7 @@ import { SourcesCard } from '#/components/admin/cinema/sources/sources-card'
 import { StorageCard } from '#/components/admin/cinema/sources/storage-card'
 import { cinemaUploads } from '#/components/admin/cinema/upload-queue'
 import { rpcErrorMessage } from '#/lib/format'
-import { UploadIcon } from 'lucide-react'
+import { FilmIcon, UploadIcon } from 'lucide-react'
 
 const PAGE_SIZE = 25
 const DOWNLOADS_REFRESH_MS = 5000
@@ -85,6 +87,14 @@ function AdminCinemaPage() {
     },
   )
 
+  // The header counts live work from the newest jobs whichever history page is open.
+  // On the first page it shares the history query's cache entry and fetches.
+  const latestJobsQuery = useQuery(
+    CinemaSourcesService.method.listDownloadJobs,
+    { pageSize: PAGE_SIZE, pageToken: '' },
+    { refetchInterval: DOWNLOADS_REFRESH_MS },
+  )
+
   const storageQuery = useQuery(
     CinemaSourcesService.method.getLibraryStorage,
     {},
@@ -120,19 +130,40 @@ function AdminCinemaPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Cinema library"
-        description="Upload movie and episode files to the shared library that every household with Cinema can watch."
-        actions={
-          <Button
-            type="button"
-            onClick={() => cinemaUploads.setManagerOpen(true)}
-          >
-            <UploadIcon data-icon="inline-start" />
-            Upload files
-          </Button>
-        }
-      />
+      <div className="flex flex-col gap-4">
+        <PageHeader
+          icon={FilmIcon}
+          title="Cinema library"
+          description="Upload movie and episode files to the shared library that every household with Cinema can watch."
+          actions={
+            <ShortcutButton
+              shortcut={{
+                id: 'admin.cinema.upload',
+                label: 'Upload files to the Cinema library',
+                keys: CINEMA_SHORTCUTS.upload,
+                icon: UploadIcon,
+                keywords: ['add', 'movie', 'episode', 'video'],
+              }}
+              onClick={() => cinemaUploads.setManagerOpen(true)}
+            >
+              <UploadIcon data-icon="inline-start" />
+              Upload files
+            </ShortcutButton>
+          }
+        />
+
+        <CinemaStatStrip
+          storage={storageQuery.data?.storage}
+          jobs={latestJobsQuery.data?.jobs}
+          jobsPartial={(latestJobsQuery.data?.nextPageToken ?? '') !== ''}
+          sources={sourcesQuery.data?.sources}
+          isPending={
+            storageQuery.isPending ||
+            latestJobsQuery.isPending ||
+            sourcesQuery.isPending
+          }
+        />
+      </div>
 
       <LibraryFilesCard
         tab={tab}

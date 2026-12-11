@@ -11,6 +11,7 @@ import {
   FileActionsMenu,
   type MediaFileActions,
 } from '#/components/admin/cinema/media-files-columns'
+import { MediaPoster } from '#/components/admin/cinema/media-poster'
 import { formatDate } from '#/lib/format'
 import { FilmIcon, XIcon } from 'lucide-react'
 
@@ -25,27 +26,6 @@ interface LibraryMoviesListProps {
   onPrevious: () => void
   onNext: (token: string) => void
   actions: MediaFileActions
-}
-
-function MoviePoster({ url, title }: { url: string; title: string }) {
-  if (url) {
-    return (
-      <img
-        src={url}
-        alt=""
-        aria-label={title}
-        className="h-14 w-10 shrink-0 rounded border object-cover"
-      />
-    )
-  }
-  return (
-    <div
-      aria-hidden="true"
-      className="flex h-14 w-10 shrink-0 items-center justify-center rounded border bg-muted text-muted-foreground"
-    >
-      <FilmIcon className="size-4" />
-    </div>
-  )
 }
 
 export function LibraryMoviesList({
@@ -110,6 +90,11 @@ export function LibraryMoviesList({
               ? 'No movies match this search.'
               : 'No matched movies in the library yet.'
           }
+          description={
+            query
+              ? 'Try another title, or clear the search.'
+              : 'Upload MP4 or MOV files, then match them to a movie.'
+          }
         />
       ) : (
         <ul className="divide-y rounded-md border">
@@ -120,22 +105,28 @@ export function LibraryMoviesList({
             const year = movie?.releaseYear
             return (
               <li key={file.id} className="flex items-center gap-3 px-4 py-3">
-                <MoviePoster url={movie?.posterUrl ?? ''} title={title} />
+                <MediaPoster
+                  title={title}
+                  kind="movie"
+                  posterUrl={movie?.posterUrl}
+                  compact
+                  className="w-10 rounded"
+                />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex items-baseline gap-1.5">
                     <span className="truncate font-medium">{title}</span>
                     {year ? (
-                      <span className="shrink-0 text-sm text-muted-foreground">
+                      <span className="lv-num shrink-0 text-sm text-muted-foreground">
                         ({year})
                       </span>
                     ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                    <span className="tabular-nums">
+                    <span className="lv-num">
                       {formatBytes(file.sizeBytes)}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>{formatDate(file.addedAt)}</span>
+                    <span className="lv-num">{formatDate(file.addedAt)}</span>
                     {movie ? (
                       <>
                         <span aria-hidden="true">·</span>

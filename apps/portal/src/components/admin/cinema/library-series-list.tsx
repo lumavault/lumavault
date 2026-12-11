@@ -25,6 +25,7 @@ import {
   FileActionsMenu,
   type MediaFileActions,
 } from '#/components/admin/cinema/media-files-columns'
+import { MediaPoster } from '#/components/admin/cinema/media-poster'
 import { formatDate, rpcErrorMessage } from '#/lib/format'
 import {
   ChevronDownIcon,
@@ -74,27 +75,6 @@ function seasonLabel(seasonNumber: number): string {
 
 function episodeCountLabel(count: number): string {
   return count === 1 ? '1 episode' : `${count} episodes`
-}
-
-function SeriesPoster({ url, title }: { url: string; title: string }) {
-  if (url) {
-    return (
-      <img
-        src={url}
-        alt=""
-        aria-label={title}
-        className="h-14 w-10 shrink-0 rounded border object-cover"
-      />
-    )
-  }
-  return (
-    <div
-      aria-hidden="true"
-      className="flex h-14 w-10 shrink-0 items-center justify-center rounded border bg-muted text-muted-foreground"
-    >
-      <TvIcon className="size-4" />
-    </div>
-  )
 }
 
 function SeriesEpisodesPanel({
@@ -280,7 +260,7 @@ function SeriesEpisodesPanel({
                     <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
                   )}
                   <span className="text-sm font-medium">{label}</span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="lv-num text-xs text-muted-foreground">
                     {episodeCountLabel(season.files.length)}
                   </span>
                   <span
@@ -289,7 +269,7 @@ function SeriesEpisodesPanel({
                   >
                     ·
                   </span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
+                  <span className="lv-num text-xs text-muted-foreground">
                     {formatBytes(season.totalBytes)}
                   </span>
                 </button>
@@ -323,7 +303,7 @@ function SeriesEpisodesPanel({
                           {code ? (
                             <Badge
                               variant="secondary"
-                              className="shrink-0 font-mono tabular-nums"
+                              className="lv-num shrink-0 font-mono"
                             >
                               {code}
                             </Badge>
@@ -333,11 +313,13 @@ function SeriesEpisodesPanel({
                               {ep?.episodeTitle || file.filename}
                             </span>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                              <span className="tabular-nums">
+                              <span className="lv-num">
                                 {formatBytes(file.sizeBytes)}
                               </span>
                               <span aria-hidden="true">·</span>
-                              <span>{formatDate(file.addedAt)}</span>
+                              <span className="lv-num">
+                                {formatDate(file.addedAt)}
+                              </span>
                               <span aria-hidden="true">·</span>
                               <span className="truncate">{file.filename}</span>
                             </div>
@@ -538,6 +520,11 @@ export function LibrarySeriesList({
               ? 'No series match this search.'
               : 'No matched series in the library yet.'
           }
+          description={
+            query
+              ? 'Try another title, or clear the search.'
+              : 'Upload episode files, then match each one to its series.'
+          }
         />
       ) : (
         <div className="flex flex-col gap-2">
@@ -581,28 +568,36 @@ export function LibrarySeriesList({
                       ) : (
                         <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
                       )}
-                      <SeriesPoster url={item.posterUrl} title={item.title} />
+                      <MediaPoster
+                        title={item.title}
+                        kind="series"
+                        posterUrl={item.posterUrl}
+                        compact
+                        className="w-10 rounded"
+                      />
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="flex items-baseline gap-1.5">
                           <span className="truncate font-medium">
                             {item.title}
                           </span>
                           {item.firstAirYear ? (
-                            <span className="shrink-0 text-sm text-muted-foreground">
+                            <span className="lv-num shrink-0 text-sm text-muted-foreground">
                               ({item.firstAirYear})
                             </span>
                           ) : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground tabular-nums">
+                          <span className="lv-num font-medium text-foreground">
                             {formatBytes(item.totalSizeBytes)}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>
+                          <span className="lv-num">
                             {episodeCountLabel(item.totalEpisodeCount)}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{formatDate(item.addedAt)}</span>
+                          <span className="lv-num">
+                            {formatDate(item.addedAt)}
+                          </span>
                         </div>
                       </div>
                     </button>

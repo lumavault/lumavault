@@ -14,6 +14,7 @@ import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { useMutation } from '@lumavault/ui/rpc'
 import { rpcErrorMessage } from '#/lib/format'
+import { LinkIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
@@ -103,6 +104,7 @@ function AddSourceForm({
                 label="Manifest link"
                 type="url"
                 placeholder="https://example.com/manifest.json"
+                icon={LinkIcon}
                 disabled={addSource.isPending}
               />
             )}

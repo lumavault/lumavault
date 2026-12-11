@@ -22,10 +22,12 @@ import {
 } from '@lumavault/ui/components/ui/tabs'
 import { DataTable } from '@lumavault/ui/data-table'
 import { createConnectQueryKey, useQueryClient } from '@lumavault/ui/rpc'
+import { useShortcutAction } from '@lumavault/ui/shortcuts'
 import { CancelDownloadDialog } from '#/components/admin/cinema/sources/cancel-download-dialog'
 import { DownloadJobSheet } from '#/components/admin/cinema/sources/download-job-sheet'
 import {
   createDownloadJobsColumns,
+  DOWNLOAD_JOBS_HIDDEN_COLUMNS,
   DOWNLOAD_STATUS_OPTIONS,
 } from '#/components/admin/cinema/sources/download-jobs-columns'
 import {
@@ -42,7 +44,14 @@ import {
   type InspectedJob,
 } from '#/components/admin/cinema/sources/worker-slot-dialog'
 import { WorkerSlotsPanel } from '#/components/admin/cinema/sources/worker-slots-panel'
-import { ActivityIcon, DownloadIcon, HistoryIcon } from 'lucide-react'
+import {
+  ActivityIcon,
+  DownloadIcon,
+  HistoryIcon,
+  ServerCogIcon,
+} from 'lucide-react'
+
+type DownloadsView = 'live' | 'history'
 
 interface DownloadsCardProps {
   jobs: DownloadJob[]
@@ -73,6 +82,42 @@ export function DownloadsCard({
     fallback: EnrichedJob
   } | null>(null)
   const [workerInfoOpen, setWorkerInfoOpen] = React.useState(false)
+  const [view, setView] = React.useState<DownloadsView>('live')
+  const isReady = !isPending && !errorMessage
+  const cardRef = React.useRef<HTMLDivElement>(null)
+
+  function showView(next: DownloadsView) {
+    setView(next)
+    cardRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  useShortcutAction({
+    id: 'admin.cinema.downloads.live',
+    label: 'Show live downloads',
+    group: 'Actions',
+    icon: ActivityIcon,
+    keywords: ['queue', 'workers', 'slots'],
+    enabled: isReady && view !== 'live',
+    run: () => showView('live'),
+  })
+  useShortcutAction({
+    id: 'admin.cinema.downloads.history',
+    label: 'Show download history',
+    group: 'Actions',
+    icon: HistoryIcon,
+    keywords: ['jobs', 'finished', 'failed'],
+    enabled: isReady && view !== 'history',
+    run: () => showView('history'),
+  })
+  useShortcutAction({
+    id: 'admin.cinema.downloads.workers',
+    label: 'Show downloader worker pool',
+    group: 'Actions',
+    icon: ServerCogIcon,
+    keywords: ['workers', 'slots', 'downloader'],
+    enabled: isReady,
+    run: () => setWorkerInfoOpen(true),
+  })
 
   const columns = React.useMemo(
     () =>
@@ -151,7 +196,7 @@ export function DownloadsCard({
   }
 
   return (
-    <Card>
+    <Card ref={cardRef}>
       <CardHeader>
         <CardTitle>Downloads</CardTitle>
         <CardDescription>
@@ -169,14 +214,18 @@ export function DownloadsCard({
         ) : errorMessage ? (
           <StatusAlert variant="destructive" description={errorMessage} />
         ) : (
-          <Tabs defaultValue="live" className="gap-4">
+          <Tabs
+            value={view}
+            onValueChange={(next) => setView(next as DownloadsView)}
+            className="gap-4"
+          >
             <TabsList>
               <TabsTrigger value="live">
                 <ActivityIcon data-icon="inline-start" />
                 Live
                 <Badge
                   variant={activeCount > 0 ? 'default' : 'secondary'}
-                  className="ml-0.5 h-4 px-1.5 text-[10px] tabular-nums"
+                  className="lv-num ml-0.5 h-4 px-1.5 text-[10px]"
                 >
                   {activeCount}
                 </Badge>
@@ -186,7 +235,7 @@ export function DownloadsCard({
                 History
                 <Badge
                   variant="secondary"
-                  className="ml-0.5 h-4 px-1.5 text-[10px] tabular-nums"
+                  className="lv-num ml-0.5 h-4 px-1.5 text-[10px]"
                 >
                   {jobs.length}
                 </Badge>
@@ -211,9 +260,13 @@ export function DownloadsCard({
 
             <TabsContent value="history">
               <DataTable
+                title="Download history"
+                rowNoun={{ singular: 'download', plural: 'downloads' }}
                 columns={columns}
                 data={jobs}
                 getRowId={(row) => row.id}
+                initialColumnVisibility={DOWNLOAD_JOBS_HIDDEN_COLUMNS}
+                onRowOpen={setOpenJob}
                 facetedFilterInformation={{
                   columnId: 'status',
                   title: 'Status',
@@ -223,6 +276,7 @@ export function DownloadsCard({
                   <EmptyState
                     icon={<DownloadIcon />}
                     title="No downloads yet."
+                    description="Titles viewers request from a source show up here."
                   />
                 }
                 emptyMessage="No downloads with this status on this page."
