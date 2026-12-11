@@ -53,7 +53,7 @@ import {
   myRequestToWire,
   requestModeFromWire,
   requestTargetFromWire,
-  sourceTargetFromWire,
+  statusTargetsFromWire,
   titleDownloadStatsToWire,
   titleRequestStatusToWire,
 } from './convert.js'
@@ -122,10 +122,17 @@ async function loadRequestJobs(
   userId: string,
   targets: DownloadTarget[],
 ): Promise<RequestJobs> {
-  const jobs = await getMyLatestRequestedJobs(db, userId, targets)
-  const places = await getQueuedDownloadJobPlaces(
-    db,
-    jobs.filter((job) => job.status === 'queued').map((job) => job.id),
+  // One snapshot, so a claim between the reads cannot leave a queued job without a place.
+  const { jobs, places } = await db.transaction(
+    async (tx) => {
+      const jobs = await getMyLatestRequestedJobs(tx, userId, targets)
+      const places = await getQueuedDownloadJobPlaces(
+        tx,
+        jobs.filter((job) => job.status === 'queued').map((job) => job.id),
+      )
+      return { jobs, places }
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
   )
   return {
     byTarget: new Map(
@@ -154,8 +161,8 @@ async function* watchRequestStats(
   targets: DownloadTarget[],
   signal: AbortSignal,
 ): AsyncGenerator<RequestStatsMessage> {
-  let jobs = await loadRequestJobs(db, userId, targets)
   let loadStartedAt = Date.now()
+  let jobs = await loadRequestJobs(db, userId, targets)
   let loading = false
 
   function reloadWhenStale(): void {
@@ -265,7 +272,7 @@ export const module: ApiModule = {
       CinemaSourcesService.method.getRequestStatuses,
       async (req, call) => {
         const { viewer } = await requireCinemaAccess(call, ctx)
-        const targets = req.targets.map(sourceTargetFromWire)
+        const targets = statusTargetsFromWire(req.targets)
         // Only the caller's own requests count; others' look untouched.
         const [library, jobs] = await Promise.all([
           inLibraryKeys(ctx.db, targets, viewer.userId),
@@ -291,7 +298,7 @@ export const module: ApiModule = {
       CinemaSourcesService.method.watchRequestStats,
       async function* (req, call) {
         const { viewer } = await requireCinemaAccess(call, ctx)
-        const targets = req.targets.map(sourceTargetFromWire)
+        const targets = statusTargetsFromWire(req.targets)
         yield* watchRequestStats(ctx.db, viewer.userId, targets, call.signal)
       },
     )

@@ -1323,6 +1323,28 @@ describe('WatchRequestStats', () => {
     }
   }, 15_000)
 
+  it('refuses more than 100 titles, as GetRequestStatuses does', async () => {
+    const targets = Array.from({ length: 101 }, (_, i) => ({
+      target: { case: 'tmdbMovieId' as const, value: i + 1 },
+    }))
+    const stream = sourcesClient(alice.headers)
+      .watchRequestStats({ targets })
+      [Symbol.asyncIterator]()
+    expect(await codeOf(stream.next())).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(
+        sourcesClient(alice.headers).getRequestStatuses({ targets }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(
+        sourcesClient(alice.headers).getRequestStatuses({
+          targets: targets.slice(0, 100),
+        }),
+      ),
+    ).toBe('ok')
+  })
+
   it('refuses a caller without Cinema access', async () => {
     const stream = sourcesClient(outsider.headers)
       .watchRequestStats({ targets: [movieStatsTarget] })
