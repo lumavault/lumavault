@@ -43,9 +43,12 @@ const createApiKeySchema = z
     kind: z
       .enum(ApiKeyKind)
       .nullable()
-      .refine((k) => k === ApiKeyKind.DOWNLOADER || k === ApiKeyKind.SUPER_ADMIN, {
-        message: 'Pick a kind.',
-      }),
+      .refine(
+        (k) => k === ApiKeyKind.DOWNLOADER || k === ApiKeyKind.SUPER_ADMIN,
+        {
+          message: 'Pick a kind.',
+        },
+      ),
     name: z
       .string()
       .trim()
