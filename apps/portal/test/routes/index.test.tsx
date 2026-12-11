@@ -7,8 +7,9 @@ import {
   Role,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { portalConfig } from '#/config'
 import { renderPortal } from '#test/support/render-portal'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 describe('Portal shell and Home route', () => {
   it('renders only enabled apps, storage usage, and hides Server Admin nav for regular users', async () => {
@@ -23,6 +24,35 @@ describe('Portal shell and Home route', () => {
     expect(screen.getByText(/25 GB used/)).toBeInTheDocument()
     expect(screen.getByText(/5 GB reserved/)).toBeInTheDocument()
     expect(screen.queryByText('Server Admin')).not.toBeInTheDocument()
+  })
+
+  it('opens enabled apps with their number keys', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+
+    try {
+      renderPortal({ initialPath: '/' })
+      expect(
+        await screen.findByRole('heading', { name: 'Agrawal Home' }),
+      ).toBeInTheDocument()
+
+      expect(screen.getByRole('link', { name: 'Open Cinema' })).toHaveAttribute(
+        'aria-keyshortcuts',
+        '2',
+      )
+
+      fireEvent.keyDown(window, { key: '2' })
+      expect(assign).toHaveBeenLastCalledWith(portalConfig.appUrls[App.CINEMA])
+
+      fireEvent.keyDown(window, { key: '1' })
+      expect(assign).toHaveBeenLastCalledWith(portalConfig.appUrls[App.PHOTOS])
+
+      // Arcade is not enabled, so there is no third app to open.
+      fireEvent.keyDown(window, { key: '3' })
+      expect(assign).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows Server Admin navigation for Super-Admins', async () => {

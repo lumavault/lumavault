@@ -59,9 +59,11 @@ describe('Account route (/account)', () => {
     fireEvent.change(screen.getByLabelText('New password'), {
       target: { value: 'new-secure-password' },
     })
+    expect(screen.queryByText('Passwords match')).toBeNull()
     fireEvent.change(screen.getByLabelText('Confirm new password'), {
       target: { value: 'new-secure-password' },
     })
+    expect(screen.getByText('Passwords match')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Update password' }))
 
     await waitFor(() => {
@@ -105,6 +107,7 @@ describe('Account route (/account)', () => {
       screen.getByLabelText('Confirm new password', { selector: 'input' }),
       { target: { value: 'initial-secure-password' } },
     )
+    expect(screen.getByText('Passwords match')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Create password' }))
 
     await waitFor(() => {
@@ -114,9 +117,21 @@ describe('Account route (/account)', () => {
       )
     })
 
-    expect(
-      await screen.findByLabelText('Current password'),
-    ).toBeInTheDocument()
+    expect(await screen.findByLabelText('Current password')).toBeInTheDocument()
+  })
+
+  it('jumps to the passkey name with C and rates a new password as it is typed', async () => {
+    renderPortal({ initialPath: '/account' })
+
+    const passkeyName = await screen.findByLabelText('Passkey name')
+    expect(passkeyName).not.toHaveFocus()
+    fireEvent.keyDown(window, { key: 'c' })
+    expect(passkeyName).toHaveFocus()
+
+    fireEvent.change(await screen.findByLabelText('New password'), {
+      target: { value: 'Correct-Horse-9' },
+    })
+    expect(screen.getByText('Strength: Strong')).toBeInTheDocument()
   })
 
   it('requires a passkey name before starting registration', async () => {

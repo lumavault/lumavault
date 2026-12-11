@@ -1,12 +1,13 @@
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
-import { roleLabel, useViewer } from '@lumavault/ui/household'
+import { useViewer } from '@lumavault/ui/household'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { AppLauncher } from '#/components/home/app-launcher'
+import { HomeGreeting } from '#/components/home/home-greeting'
 import { StorageSummaryCard } from '#/components/household/storage-summary-card'
 import { portalConfig } from '#/config'
-import { HomeIcon } from 'lucide-react'
+import { ArrowRightIcon, HomeIcon } from 'lucide-react'
 
 function HomePage() {
   const viewer = useViewer()
@@ -15,6 +16,7 @@ function HomePage() {
     return (
       <div className="flex flex-1 flex-col gap-6">
         <PageHeader
+          icon={HomeIcon}
           title={`Welcome${viewer.user?.name ? `, ${viewer.user.name}` : ''}`}
           description="Your LumaVault account is active, but you are not in a household yet."
         />
@@ -32,8 +34,11 @@ function HomePage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        icon={HomeIcon}
         title={viewer.household.name}
-        description={`Signed in as ${viewer.user?.name ?? ''} (${roleLabel(viewer.role)})`}
+        description={
+          <HomeGreeting name={viewer.user?.name} role={viewer.role} />
+        }
       />
 
       {viewer.usage ? (
@@ -48,6 +53,7 @@ function HomePage() {
               render={<Link to="/household" />}
             >
               Manage household
+              <ArrowRightIcon data-icon="inline-end" />
             </Button>
           }
         />

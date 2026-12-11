@@ -69,6 +69,122 @@ describe('Apple TV pairing route (/pair)', () => {
     })
   })
 
+  it('focuses the code with C and pastes a normalized code from the clipboard', async () => {
+    let receivedCode = ''
+    const readText = vi.fn(async () => ' ab-23 cd ')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText },
+    })
+    // The code input probes for password manager badges on focus, which jsdom cannot lay out.
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: () => null,
+    })
+
+    try {
+      renderPortal({
+        initialPath: '/pair',
+        iamHandlers: {
+          approvePairing: (req) => {
+            receivedCode = req.code
+            return create(ApprovePairingResponseSchema, {
+              deviceName: 'Den',
+            })
+          },
+        },
+      })
+
+      const input = await screen.findByLabelText('Pairing code')
+      expect(input).not.toHaveFocus()
+      fireEvent.keyDown(window, { key: 'c' })
+      expect(input).toHaveFocus()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Paste code' }))
+      await waitFor(() => {
+        expect(input).toHaveValue('AB23CD')
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Approve Apple TV' }))
+
+      expect(await screen.findByText('TV signed in')).toBeInTheDocument()
+      expect(readText).toHaveBeenCalled()
+      expect(receivedCode).toBe('AB23CD')
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard')
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
+  })
+
+  it('hides Paste code when the clipboard API is missing, as on plain http hosts', async () => {
+    // The palette list scrolls its active item into view, which jsdom does not implement.
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    })
+    try {
+      renderPortal({ initialPath: '/pair' })
+
+      await screen.findByLabelText('Pairing code')
+      expect(screen.queryByRole('button', { name: 'Paste code' })).toBeNull()
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Open command palette' }),
+      )
+      expect(await screen.findByText('Enter pairing code')).toBeInTheDocument()
+      expect(screen.queryByText('Paste pairing code')).toBeNull()
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+  })
+
+  it('drops the pairing actions from the palette while an approval is in flight', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: vi.fn(async () => 'ZZZZZZ') },
+    })
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    })
+    let finishApproval: () => void = () => {}
+    try {
+      renderPortal({
+        initialPath: '/pair?code=AB23CD',
+        iamHandlers: {
+          approvePairing: () =>
+            new Promise((resolve) => {
+              finishApproval = () =>
+                resolve(
+                  create(ApprovePairingResponseSchema, { deviceName: 'Den' }),
+                )
+            }),
+        },
+      })
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Approve Apple TV' }),
+      )
+      await waitFor(() => {
+        expect(
+          screen.getByRole('button', { name: 'Paste code' }),
+        ).toBeDisabled()
+      })
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Open command palette' }),
+      )
+      expect(await screen.findByText('Use light theme')).toBeInTheDocument()
+      expect(screen.queryByText('Paste pairing code')).toBeNull()
+      expect(screen.queryByText('Enter pairing code')).toBeNull()
+
+      finishApproval()
+      expect(await screen.findByText('TV signed in')).toBeInTheDocument()
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard')
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+  })
+
   it('shows an empty state when a non-admin user has no household', async () => {
     renderPortal({
       initialPath: '/pair',
