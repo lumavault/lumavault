@@ -42,6 +42,38 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Lists the genres that have at least one library title, for the browse filter.
+  rpc ListGenres(ListGenresRequest) returns (ListGenresResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Returns one title outside the library by kind and TMDB ID, read only from stored similar
+  // titles, never from TMDB. Carries the library ID when the title has since joined the library.
+  // NotFound when no stored similar title has it.
+  rpc GetOutsideTitle(GetOutsideTitleRequest) returns (GetOutsideTitleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // My List. Per-person saved movies and series. Require Cinema access.
+
+  // Saves a movie or series to the caller's My List.
+  rpc AddToMyList(AddToMyListRequest) returns (AddToMyListResponse);
+
+  // Removes a movie or series from the caller's My List.
+  rpc RemoveFromMyList(RemoveFromMyListRequest) returns (RemoveFromMyListResponse);
+
+  // Lists the caller's saved titles with cursor pagination, including titles that are not
+  // available.
+  rpc ListMyList(ListMyListRequest) returns (ListMyListResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Returns the IDs of every title on the caller's My List, so a client can mark cards and
+  // title pages from one set.
+  rpc GetMyListIds(GetMyListIdsRequest) returns (GetMyListIdsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Playback and download. Require Cinema access.
 
   // Returns signed playback sources and the caller's resume position for a movie or episode.
@@ -141,6 +173,14 @@ message PlayableRef {
   }
 }
 
+// TitleRef identifies either a library movie or a library series.
+message TitleRef {
+  oneof target {
+    string movie_id = 1;
+    string series_id = 2;
+  }
+}
+
 // WatchProgress holds one person's playback state for a single movie or episode.
 message WatchProgress {
   uint64 position_ms = 1;
@@ -173,6 +213,10 @@ message Movie {
   // fails until the movie is back in the library. Only GetMovie and GetHome's continue_watching
   // return movies that are not available.
   bool available = 11;
+  // US age rating, for example "PG-13", or empty when TMDB has none.
+  string age_rating = 12;
+  // TMDB vote average from 0 to 10, unset when no one has voted.
+  optional float score = 13;
 }
 
 message SeriesSummary {
@@ -188,6 +232,13 @@ message SeriesSummary {
   google.protobuf.Timestamp added_at = 10;
   // Combined size in bytes of stored media files across all episodes of this series.
   uint64 total_size_bytes = 11;
+  // True when at least one episode has a media file to play. False when every file was removed,
+  // for example evicted to free space: metadata, art, and progress stay, and added_at is unset.
+  bool available = 12;
+  // US age rating, for example "TV-MA", or empty when TMDB has none.
+  string age_rating = 13;
+  // TMDB vote average from 0 to 10, unset when no one has voted.
+  optional float score = 14;
 }
 
 message Episode {
@@ -232,6 +283,51 @@ message Series {
   google.protobuf.Timestamp added_at = 11;
   // Combined size in bytes of stored media files across all episodes of this series.
   uint64 total_size_bytes = 12;
+  // US age rating, for example "TV-MA", or empty when TMDB has none.
+  string age_rating = 13;
+  // TMDB vote average from 0 to 10, unset when no one has voted.
+  optional float score = 14;
+}
+
+// Title details.
+
+message Genre {
+  string id = 1;
+  string name = 2;
+}
+
+message Person {
+  string id = 1;
+  string name = 2;
+  // Signed Gateway URL for the stored photo, or empty while no photo is stored.
+  string photo_url = 3;
+}
+
+// CastMember is one billed actor, in billing order.
+message CastMember {
+  Person person = 1;
+  // Character name, or empty when TMDB has none.
+  string character = 2;
+}
+
+enum CrewRole {
+  CREW_ROLE_UNSPECIFIED = 0;
+  // Director of a movie.
+  CREW_ROLE_DIRECTOR = 1;
+  // Creator of a series.
+  CREW_ROLE_CREATOR = 2;
+}
+
+message CrewMember {
+  Person person = 1;
+  CrewRole role = 2;
+}
+
+// Trailer is one YouTube trailer or teaser, in display order.
+message Trailer {
+  // YouTube video key, for example the v query parameter of a watch link.
+  string youtube_key = 1;
+  string name = 2;
 }
 
 message CatalogItem {
@@ -257,6 +353,17 @@ message ContinueWatchingItem {
   WatchProgress progress = 3;
   reserved 4;
   reserved "available";
+}
+
+// ShelfItem is one entry on a Home shelf.
+message ShelfItem {
+  oneof item {
+    Movie movie = 1;
+    SeriesSummary series = 2;
+    // A title outside the library, from stored similar titles.
+    CatalogSearchResult outside_title = 3;
+    ContinueWatchingItem continue_watching = 4;
+  }
 }
 
 message GetHomeRequest {}
@@ -300,6 +407,14 @@ message GetMovieRequest {
 
 message GetMovieResponse {
   Movie movie = 1;
+  repeated Genre genres = 2;
+  // Top billed cast, in billing order.
+  repeated CastMember cast = 3;
+  // The movie's directors.
+  repeated CrewMember crew = 4;
+  repeated Trailer trailers = 5;
+  // Similar titles in display order, in the library or not. Library titles carry library_id.
+  repeated CatalogSearchResult similar_titles = 6;
 }
 
 message GetSeriesRequest {
@@ -308,6 +423,62 @@ message GetSeriesRequest {
 
 message GetSeriesResponse {
   Series series = 1;
+  repeated Genre genres = 2;
+  // Top cast across the whole run, by episode count.
+  repeated CastMember cast = 3;
+  // The series' creators.
+  repeated CrewMember crew = 4;
+  repeated Trailer trailers = 5;
+  // Similar titles in display order, in the library or not. Library titles carry library_id.
+  repeated CatalogSearchResult similar_titles = 6;
+}
+
+message ListGenresRequest {}
+
+message ListGenresResponse {
+  // Sorted by name.
+  repeated Genre genres = 1;
+}
+
+message GetOutsideTitleRequest {
+  CatalogKind kind = 1;
+  int32 tmdb_id = 2;
+}
+
+message GetOutsideTitleResponse {
+  CatalogSearchResult title = 1;
+}
+
+// My List messages.
+
+message AddToMyListRequest {
+  TitleRef title = 1;
+}
+
+message AddToMyListResponse {}
+
+message RemoveFromMyListRequest {
+  TitleRef title = 1;
+}
+
+message RemoveFromMyListResponse {}
+
+message ListMyListRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListMyListResponse {
+  // Most recently saved first. Titles whose file was removed are listed, marked not available.
+  repeated CatalogItem items = 1;
+  string next_page_token = 2;
+}
+
+message GetMyListIdsRequest {}
+
+message GetMyListIdsResponse {
+  repeated string movie_ids = 1;
+  repeated string series_ids = 2;
 }
 
 // Playback and download messages.
@@ -546,6 +717,8 @@ enum CatalogKind {
   CATALOG_KIND_SERIES = 2;
 }
 
+// CatalogSearchResult is a TMDB title as a catalog search hit, a similar title, or a title
+// outside the library.
 message CatalogSearchResult {
   int32 tmdb_id = 1;
   CatalogKind kind = 2;

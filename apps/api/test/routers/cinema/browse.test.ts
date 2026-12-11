@@ -6,7 +6,10 @@ import {
   type Client,
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CinemaService,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { verifyTicket } from '#/auth/tickets.js'
 import { user } from '#/db/schemas/auth.js'
@@ -769,5 +772,27 @@ describe('ListMovies and ListSeries search and cursor pagination', () => {
         }),
       ),
     ).toBe(Code.InvalidArgument)
+  })
+})
+
+describe('Cinema Discovery RPCs not built yet', () => {
+  it('answer Unimplemented', async () => {
+    const client = cinemaClient(alice.headers)
+    const titleId = randomUUID()
+    const calls = [
+      client.listGenres({}),
+      client.getOutsideTitle({ kind: CatalogKind.MOVIE, tmdbId: 603 }),
+      client.addToMyList({
+        title: { target: { case: 'movieId', value: titleId } },
+      }),
+      client.removeFromMyList({
+        title: { target: { case: 'seriesId', value: titleId } },
+      }),
+      client.listMyList({}),
+      client.getMyListIds({}),
+    ]
+    for (const call of calls) {
+      expect(await codeOf(call)).toBe(Code.Unimplemented)
+    }
   })
 })

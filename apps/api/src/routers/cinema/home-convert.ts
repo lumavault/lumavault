@@ -3,15 +3,23 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type {
   CatalogItemSchema,
   ContinueWatchingItemSchema,
+  ShelfItemSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import type { ContinueWatchingEpisodeRow } from '#/data/cinema/episode/types.js'
 import type {
+  CatalogMovie,
   ContinueWatchingMovie,
   PlayableMovie,
 } from '#/data/cinema/movie/types.js'
-import type { PlayableSeriesSummary } from '#/data/cinema/series/types.js'
+import type {
+  CatalogSeriesSummary,
+  PlayableSeriesSummary,
+} from '#/data/cinema/series/types.js'
+import type { TmdbSearchResult } from '#/lib/tmdb/index.js'
 
+import type { CatalogImageUrlSigner } from './catalog-images.js'
 import {
+  catalogSearchResultToWire,
   episodeToWire,
   movieToWire,
   progressToWire,
@@ -36,11 +44,13 @@ export function catalogItemToWire(
   }
 }
 
+type ContinueWatchingEntry =
+  | { kind: 'movie'; item: ContinueWatchingMovie }
+  | { kind: 'episode'; item: ContinueWatchingEpisodeRow }
+
 /** An in-progress movie or episode entry, file or not, wrapped as a CinemaService ContinueWatchingItem. */
 export function continueWatchingItemToWire(
-  entry:
-    | { kind: 'movie'; item: ContinueWatchingMovie }
-    | { kind: 'episode'; item: ContinueWatchingEpisodeRow },
+  entry: ContinueWatchingEntry,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof ContinueWatchingItemSchema> {
   if (entry.kind === 'movie') {
@@ -63,5 +73,44 @@ export function continueWatchingItemToWire(
     progress: entry.item.progress
       ? progressToWire(entry.item.progress)
       : undefined,
+  }
+}
+
+/** One Home shelf entry, file or not, wrapped as a CinemaService ShelfItem. */
+export function shelfItemToWire(
+  entry:
+    | { kind: 'movie'; movie: CatalogMovie }
+    | { kind: 'series'; series: CatalogSeriesSummary }
+    | { kind: 'outsideTitle'; title: TmdbSearchResult }
+    | { kind: 'continueWatching'; entry: ContinueWatchingEntry },
+  artUrl: ArtUrlSigner,
+  imageUrl: CatalogImageUrlSigner,
+): MessageInitShape<typeof ShelfItemSchema> {
+  switch (entry.kind) {
+    case 'movie':
+      return {
+        item: { case: 'movie', value: movieToWire(entry.movie, artUrl) },
+      }
+    case 'series':
+      return {
+        item: {
+          case: 'series',
+          value: seriesSummaryToWire(entry.series, artUrl),
+        },
+      }
+    case 'outsideTitle':
+      return {
+        item: {
+          case: 'outsideTitle',
+          value: catalogSearchResultToWire(entry.title, undefined, imageUrl),
+        },
+      }
+    case 'continueWatching':
+      return {
+        item: {
+          case: 'continueWatching',
+          value: continueWatchingItemToWire(entry.entry, artUrl),
+        },
+      }
   }
 }
