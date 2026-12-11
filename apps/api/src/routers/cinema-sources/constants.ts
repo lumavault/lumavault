@@ -48,3 +48,7 @@ export const FINISH_RETRY_CODES: ReadonlySet<Code> = new Set([
   Code.DeadlineExceeded,
   Code.ResourceExhausted,
 ])
+
+// The viewer stats stream rereads its jobs and their places in line once its copy is this old,
+// so with the 1 second push a change reaches the viewer within 5 seconds.
+export const REQUEST_STATS_REFRESH_MS = 4_000
