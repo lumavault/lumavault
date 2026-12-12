@@ -17,12 +17,12 @@ import {
   type SourceTarget,
   type WatchRequestStatsRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import {
-  REQUEST_STATS_RETRY_MS,
-  REQUEST_STATS_STALL_MS,
-  REQUEST_STATUS_REFRESH_MS,
-} from '#/components/sources/constants'
+  LIVE_STREAM_RETRY_MS,
+  LIVE_STREAM_STALL_MS,
+} from '@lumavault/ui/hooks/use-live-stream'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -198,7 +198,7 @@ describe('Live download stats', () => {
     await waitFor(() => expect(polls.length).toBeGreaterThan(pollsBefore))
 
     server.down = false
-    await advance(REQUEST_STATS_RETRY_MS)
+    await advance(LIVE_STREAM_RETRY_MS)
     expect(await screen.findByTestId('download-stats')).toHaveTextContent(
       '4 MB/s · 12 connections',
     )
@@ -269,7 +269,7 @@ describe('Live download stats', () => {
 
     server.stalled = true
     const pollsBefore = polls.length
-    await advance(REQUEST_STATS_STALL_MS)
+    await advance(LIVE_STREAM_STALL_MS)
     await advance(REQUEST_STATUS_REFRESH_MS)
     await waitFor(() => expect(polls.length).toBeGreaterThan(pollsBefore))
     expect(screen.queryByTestId('download-stats')).toBeNull()

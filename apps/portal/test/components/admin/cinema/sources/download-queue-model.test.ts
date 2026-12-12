@@ -8,12 +8,12 @@ import {
   RequestMode,
   RequestPriority,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { DEFAULT_WORKER_SLOTS } from '#/components/admin/cinema/sources/constants'
 import {
   buildQueueTiers,
   buildWorkerSlots,
   catalogLookupForJob,
   classifyQueueTier,
-  DEFAULT_WORKER_SLOTS,
   EMPTY_ENRICHMENT,
   summarizeJobEvents,
   type EnrichedJob,
