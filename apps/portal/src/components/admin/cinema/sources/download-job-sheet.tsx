@@ -4,6 +4,7 @@ import {
   DownloadStep,
   RequestMode,
   type DownloadJob,
+  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Separator } from '@lumavault/ui/components/ui/separator'
@@ -27,12 +28,14 @@ import {
   PRIORITY_LABELS,
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
+import { DownloadJobLive } from '#/components/admin/cinema/sources/download-job-live'
 import { DownloadJobTimeline } from '#/components/admin/cinema/sources/download-job-timeline'
 import { DownloadJobTimings } from '#/components/admin/cinema/sources/download-job-timings'
 import {
   JobProgress,
   JobStatusBadge,
 } from '#/components/admin/cinema/sources/download-jobs-columns'
+import { isDownloadingJob } from '#/components/admin/cinema/sources/download-queue-model'
 import { rpcErrorMessage } from '#/lib/format'
 
 const EVENTS_REFRESH_MS = 5000
@@ -55,21 +58,33 @@ function Section({
 interface DownloadJobSheetProps {
   /** Job to show. The sheet is open while this is set. */
   job: DownloadJob | null
+  /** The job's live stats from the admin stream, unset until the download reports them. */
+  live: LiveDownloadJob | undefined
   onClose: () => void
 }
 
 /** A download job's step, progress, timings, and everything recorded about it. */
-export function DownloadJobSheet({ job, onClose }: DownloadJobSheetProps) {
+export function DownloadJobSheet({
+  job,
+  live,
+  onClose,
+}: DownloadJobSheetProps) {
   return (
     <Sheet open={job !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full overflow-y-auto data-[side=right]:sm:max-w-3xl">
-        {job ? <JobDetail job={job} /> : null}
+        {job ? <JobDetail job={job} live={live} /> : null}
       </SheetContent>
     </Sheet>
   )
 }
 
-function JobDetail({ job }: { job: DownloadJob }) {
+function JobDetail({
+  job,
+  live,
+}: {
+  job: DownloadJob
+  live: LiveDownloadJob | undefined
+}) {
   const active = isActive(job)
   const eventsQuery = useQuery(
     CinemaSourcesService.method.getDownloadJobEvents,
@@ -102,6 +117,11 @@ function JobDetail({ job }: { job: DownloadJob }) {
         </div>
         {job.error ? (
           <StatusAlert variant="destructive" description={job.error} />
+        ) : null}
+        {isDownloadingJob(job) ? (
+          <Section title="Live">
+            <DownloadJobLive live={live} />
+          </Section>
         ) : null}
 
         {eventsQuery.isPending ? (

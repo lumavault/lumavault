@@ -16,20 +16,66 @@ import {
   ListSourcesResponseSchema,
   RequestMode,
   RequestPriority,
+  WatchDownloadStatsResponseSchema,
   type CancelDownloadJobRequest,
   type DownloadJobEventSchema,
   type ListDownloadJobsRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 const GIB = 1024n * 1024n * 1024n
+const MIB = 1024n * 1024n
 const T0 = Date.UTC(2026, 11, 3, 20, 0, 0)
 
 type JobInit = MessageInitShape<typeof DownloadJobSchema>
 type EventInit = MessageInitShape<typeof DownloadJobEventSchema>
+type StatsInit = MessageInitShape<typeof WatchDownloadStatsResponseSchema>
+
+const DOWNLOADER = {
+  vpnCountry: 'Netherlands',
+  vpnServer: 'Amsterdam',
+  publicIp: '185.65.134.10',
+  diskTotalBytes: 500n * GIB,
+  diskFreeBytes: 120n * GIB,
+  diskUnwrittenBytes: 3n * GIB,
+  diskFloorBytes: 10n * GIB,
+  slotsInUse: 1,
+  slotCount: 6,
+  conversionsRunning: 1,
+  conversionsWaiting: 2,
+  oldestConversionWaitSeconds: 95,
+}
+
+function arrivalLive(bytesPerSecond: bigint, secondsLeft: number) {
+  return {
+    jobId: 'job-arrival',
+    stats: {
+      bytesPerSecond,
+      averageBytesPerSecond: 3n * MIB,
+      secondsLeft,
+      swarm: {
+        piecesDone: 120,
+        piecesTotal: 800,
+        connectedSeeders: 9,
+        activePeers: 14,
+        knownPeers: 60,
+        peersShared: true,
+      },
+    },
+    speedHistory: { bytesPerSecond: [2n * MIB, 4n * MIB] },
+  }
+}
 
 const DOWNLOADING: JobInit = {
   id: 'job-arrival',
@@ -105,13 +151,22 @@ function renderDownloads(
     secondPage?: JobInit[]
     eventsByJobId?: Record<string, EventInit[]>
     cancelError?: ConnectError
+    /** What the live stats stream sends each second; change it to move the stream on. */
+    stats?: StatsInit
   } = {},
 ) {
+  const stream = {
+    message: options.stats ?? { downloader: DOWNLOADER },
+    opens: 0,
+    // When set, the server ends each stream after one message, as at its 5 minute limit.
+    closing: false,
+  }
   let jobs = options.jobs ?? [DOWNLOADING, QUEUED, READY]
   const eventsByJobId = options.eventsByJobId ?? {}
   const calls = {
     list: [] as ListDownloadJobsRequest[],
     cancel: [] as CancelDownloadJobRequest[],
+    stream,
   }
   renderPortal({
     initialPath: '/admin/cinema',
@@ -154,6 +209,14 @@ function renderDownloads(
         create(GetDownloadJobEventsResponseSchema, {
           events: eventsByJobId[req.jobId] ?? [],
         }),
+      async *watchDownloadStats(_req, ctx) {
+        stream.opens += 1
+        while (!ctx.signal.aborted) {
+          yield create(WatchDownloadStatsResponseSchema, stream.message)
+          await new Promise((resolve) => setTimeout(resolve, 1_000))
+          if (stream.closing) return
+        }
+      },
       cancelDownloadJob: (req) => {
         calls.cancel.push(req)
         if (options.cancelError) throw options.cancelError
@@ -429,5 +492,109 @@ describe('Cinema downloads card', () => {
     )
     expect(screen.getByText('Dune S01E02')).toBeInTheDocument()
     expect(screen.queryByText('Heat (1995)')).not.toBeInTheDocument()
+  })
+})
+
+describe('Live download stats', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function advance(ms: number) {
+    await act(() => vi.advanceTimersByTimeAsync(ms))
+  }
+
+  it('shows downloader health and slot speed, updating each second from one stream', async () => {
+    const calls = renderDownloads({
+      stats: { jobs: [arrivalLive(4n * MIB, 180)], downloader: DOWNLOADER },
+    })
+
+    const workers = await screen.findByRole('region', {
+      name: 'Downloader workers',
+    })
+    expect(await within(workers).findByText('1 of 6')).toBeInTheDocument()
+    expect(within(workers).getByText('Working')).toBeInTheDocument()
+    expect(
+      within(workers).getByText('Netherlands · Amsterdam'),
+    ).toBeInTheDocument()
+    expect(within(workers).getByText('185.65.134.10')).toBeInTheDocument()
+    expect(
+      within(workers).getByText('120 GB free of 500 GB'),
+    ).toBeInTheDocument()
+    expect(
+      within(workers).getByText('3 GB held for running jobs · 10 GB floor'),
+    ).toBeInTheDocument()
+    expect(
+      within(workers).getByText('1 running · 2 waiting'),
+    ).toBeInTheDocument()
+    expect(
+      within(workers).getByText('Oldest waited 1m 35s'),
+    ).toBeInTheDocument()
+
+    const slot = within(workers).getByRole('article', {
+      name: 'Slot 1: Arrival (2016)',
+    })
+    expect(within(slot).getByText('4 MB/s · 3 min left')).toBeInTheDocument()
+
+    calls.stream.message = {
+      jobs: [arrivalLive(5n * MIB, 30)],
+      downloader: { ...DOWNLOADER, slotsInUse: 2 },
+    }
+    await advance(1_000)
+    await waitFor(() =>
+      expect(
+        within(slot).getByText('5 MB/s · Under 1 min left'),
+      ).toBeInTheDocument(),
+    )
+    expect(within(workers).getByText('2 of 6')).toBeInTheDocument()
+
+    // The job sheet reads the same stream rather than opening its own.
+    fireEvent.click(
+      within(slot).getByRole('button', { name: 'Timeline for Arrival (2016)' }),
+    )
+    const sheet = await screen.findByRole('dialog', { name: 'Arrival (2016)' })
+    const live = within(sheet).getByRole('region', { name: 'Live' })
+    expect(within(live).getByText('5 MB/s')).toBeInTheDocument()
+    expect(within(live).getByText('Under 1 min left')).toBeInTheDocument()
+    await advance(5_000)
+    expect(calls.stream.opens).toBe(1)
+  })
+
+  it('shows the downloader as unknown when it has not reported', async () => {
+    renderDownloads({ stats: {} })
+
+    const workers = await screen.findByRole('region', {
+      name: 'Downloader workers',
+    })
+    expect(await within(workers).findByText('Unknown')).toBeInTheDocument()
+    expect(within(workers).getAllByText('—')).toHaveLength(4)
+    // The grid keeps its default size until the downloader reports one.
+    expect(within(workers).getAllByText(/^Slot \d$/)).toHaveLength(6)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Worker details' }))
+    const workerDialog = await screen.findByRole('dialog', {
+      name: 'Downloader worker pool',
+    })
+    expect(
+      within(workerDialog).getByText(
+        'The downloader has not reported in the last 30 seconds.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('reopens the stream when the server closes it', async () => {
+    const calls = renderDownloads()
+    await screen.findByText('1 of 6')
+    expect(calls.stream.opens).toBe(1)
+
+    calls.stream.closing = true
+    await advance(1_000)
+    await waitFor(() => expect(calls.stream.opens).toBeGreaterThan(1))
+    calls.stream.closing = false
+    calls.stream.message = { downloader: { ...DOWNLOADER, slotsInUse: 3 } }
+    expect(await screen.findByText('3 of 6')).toBeInTheDocument()
   })
 })

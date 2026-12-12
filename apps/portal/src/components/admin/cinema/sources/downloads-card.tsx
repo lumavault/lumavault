@@ -38,6 +38,7 @@ import {
 } from '#/components/admin/cinema/sources/download-queue-model'
 import { QueueTierList } from '#/components/admin/cinema/sources/queue-tier-list'
 import { useActiveJobMedia } from '#/components/admin/cinema/sources/use-active-job-media'
+import { useDownloadStats } from '#/components/admin/cinema/sources/use-download-stats'
 import {
   WorkerInfoDialog,
   WorkerSlotDialog,
@@ -125,10 +126,12 @@ export function DownloadsCard({
     [],
   )
 
+  // The Portal's one live stats stream: the slot panel, worker dialog, and job sheet read it.
+  const liveStats = useDownloadStats()
   const activeMedia = useActiveJobMedia(jobs)
   const slots = React.useMemo(
-    () => buildWorkerSlots(activeMedia.downloading),
-    [activeMedia.downloading],
+    () => buildWorkerSlots(activeMedia.downloading, liveStats.slotCount),
+    [activeMedia.downloading, liveStats.slotCount],
   )
   const tiers = React.useMemo(
     () => buildQueueTiers(activeMedia.queued),
@@ -245,6 +248,8 @@ export function DownloadsCard({
             <TabsContent value="live" className="flex flex-col gap-6">
               <WorkerSlotsPanel
                 slots={slots}
+                downloader={liveStats.downloader}
+                liveJobs={liveStats.jobs}
                 nextQueued={nextQueued}
                 onInspectWorker={() => setWorkerInfoOpen(true)}
                 onInspectSlot={handleInspectSlot}
@@ -301,9 +306,14 @@ export function DownloadsCard({
         open={workerInfoOpen}
         onClose={() => setWorkerInfoOpen(false)}
         slots={slots}
+        downloader={liveStats.downloader}
         tiers={tiers}
       />
-      <DownloadJobSheet job={shownJob} onClose={() => setOpenJob(null)} />
+      <DownloadJobSheet
+        job={shownJob}
+        live={shownJob ? liveStats.jobs.get(shownJob.id) : undefined}
+        onClose={() => setOpenJob(null)}
+      />
       <CancelDownloadDialog
         job={cancelJob}
         onCancelled={refreshJobs}

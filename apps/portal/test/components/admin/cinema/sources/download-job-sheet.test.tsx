@@ -15,6 +15,7 @@ import {
   RequestMode,
   RequestPriority,
   SourceTransport,
+  WatchDownloadStatsResponseSchema,
   type DownloadJobEventSchema,
   type GetDownloadJobEventsRequest,
   type ListCandidatesRequest,
@@ -152,7 +153,10 @@ const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
   ],
   [
     20,
-    { case: 'requeued', value: { leaseExpirations: 1, maxLeaseExpirations: 3 } },
+    {
+      case: 'requeued',
+      value: { leaseExpirations: 1, maxLeaseExpirations: 3 },
+    },
   ],
   [21, { case: 'claimed', value: {} }],
   [21, { case: 'attemptStarted', value: { candidateIndex: 1 } }],
@@ -338,5 +342,100 @@ describe('Download job sheet', () => {
     await waitFor(() =>
       expect(calls.candidates.at(-1)?.mode).toBe(RequestMode.WHEN_READY),
     )
+  })
+})
+
+describe('Download job sheet live stats', () => {
+  function renderRunning(live: boolean) {
+    renderPortal({
+      initialPath: '/admin/cinema',
+      iamHandlers: { getViewer: () => superAdminViewer() },
+      cinemaHandlers: {
+        listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
+      },
+      sourcesHandlers: {
+        listSources: () => create(ListSourcesResponseSchema, {}),
+        listDownloadJobs: () =>
+          create(ListDownloadJobsResponseSchema, {
+            jobs: [
+              {
+                id: 'job-arrival',
+                target: { target: { case: 'tmdbMovieId', value: 329865 } },
+                displayTitle: 'Arrival (2016)',
+                priority: RequestPriority.HIGH,
+                status: DownloadJobStatus.DOWNLOADING,
+                step: DownloadStep.DOWNLOADING,
+                downloadedBytes: 1_000_000_000n,
+                totalBytes: 4_000_000_000n,
+                createdAt: timestampFromMs(T0),
+              },
+            ],
+          }),
+        getDownloadJobEvents: () =>
+          create(GetDownloadJobEventsResponseSchema, {}),
+        async *watchDownloadStats(_req, ctx) {
+          while (!ctx.signal.aborted) {
+            yield create(WatchDownloadStatsResponseSchema, {
+              jobs: live
+                ? [
+                    {
+                      jobId: 'job-arrival',
+                      stats: {
+                        bytesPerSecond: 4n * 1024n * 1024n,
+                        averageBytesPerSecond: 3n * 1024n * 1024n,
+                        secondsLeft: 3900,
+                        swarm: {
+                          piecesDone: 120,
+                          piecesTotal: 800,
+                          connectedSeeders: 9,
+                          activePeers: 14,
+                          knownPeers: 60,
+                          peersShared: true,
+                        },
+                      },
+                      speedHistory: {
+                        bytesPerSecond: [
+                          2n * 1024n * 1024n,
+                          4n * 1024n * 1024n,
+                        ],
+                      },
+                    },
+                  ]
+                : [],
+            })
+            await new Promise((resolve) => setTimeout(resolve, 1_000))
+          }
+        },
+      },
+    })
+  }
+
+  it('shows speed, time left, swarm, pieces, and the speed graph', async () => {
+    renderRunning(true)
+    const sheet = await openJob()
+    const live = within(sheet).getByRole('region', { name: 'Live' })
+    expect(await within(live).findByText('4 MB/s')).toBeInTheDocument()
+    expect(timing(live, 'Average speed')).toBe('3 MB/s')
+    expect(timing(live, 'Time left')).toBe('1 h 5 min left')
+    expect(timing(live, 'Seeders')).toBe('9')
+    expect(timing(live, 'Peers')).toBe('14 active of 60')
+    expect(timing(live, 'Pieces')).toBe('120 of 800')
+    expect(
+      within(live).getByText(
+        'Other jobs fetch from this torrent too, so they show the same peers.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(live).getByTestId('speed-graph')).toBeInTheDocument()
+  })
+
+  it('says when a running job has no live stats yet', async () => {
+    renderRunning(false)
+    const sheet = await openJob()
+    const live = within(sheet).getByRole('region', { name: 'Live' })
+    expect(
+      within(live).getByText(
+        'Live stats start once the download picks a copy.',
+      ),
+    ).toBeInTheDocument()
   })
 })
