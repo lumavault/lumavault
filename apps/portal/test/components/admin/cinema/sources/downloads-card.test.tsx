@@ -160,6 +160,8 @@ function renderDownloads(
     opens: 0,
     // When set, the server ends each stream after one message, as at its 5 minute limit.
     closing: false,
+    // When set, the server fails every open.
+    down: false,
   }
   let jobs = options.jobs ?? [DOWNLOADING, QUEUED, READY]
   const eventsByJobId = options.eventsByJobId ?? {}
@@ -211,8 +213,16 @@ function renderDownloads(
         }),
       async *watchDownloadStats(_req, ctx) {
         stream.opens += 1
+        if (stream.down) {
+          throw new ConnectError('down', Code.Unavailable)
+        }
+        // Sends only when the test changes the message, so quiet tests do not re-render each second.
+        let sent: StatsInit | undefined
         while (!ctx.signal.aborted) {
-          yield create(WatchDownloadStatsResponseSchema, stream.message)
+          if (stream.message !== sent) {
+            sent = stream.message
+            yield create(WatchDownloadStatsResponseSchema, sent)
+          }
           await new Promise((resolve) => setTimeout(resolve, 1_000))
           if (stream.closing) return
         }
@@ -530,9 +540,7 @@ describe('Live download stats', () => {
     expect(
       within(workers).getByText('1 running · 2 waiting'),
     ).toBeInTheDocument()
-    expect(
-      within(workers).getByText('Oldest waited 1m 35s'),
-    ).toBeInTheDocument()
+    expect(within(workers).getByText('Oldest waited 1 min')).toBeInTheDocument()
 
     const slot = within(workers).getByRole('article', {
       name: 'Slot 1: Arrival (2016)',
@@ -596,5 +604,23 @@ describe('Live download stats', () => {
     calls.stream.closing = false
     calls.stream.message = { downloader: { ...DOWNLOADER, slotsInUse: 3 } }
     expect(await screen.findByText('3 of 6')).toBeInTheDocument()
+  })
+
+  it('shows the downloader as unknown while the stream is down and recovers', async () => {
+    const calls = renderDownloads()
+    const workers = await screen.findByRole('region', {
+      name: 'Downloader workers',
+    })
+    expect(await within(workers).findByText('1 of 6')).toBeInTheDocument()
+
+    calls.stream.down = true
+    calls.stream.closing = true
+    await advance(1_000)
+    expect(await within(workers).findByText('Unknown')).toBeInTheDocument()
+
+    calls.stream.down = false
+    calls.stream.closing = false
+    await advance(5_000)
+    expect(await within(workers).findByText('1 of 6')).toBeInTheDocument()
   })
 })

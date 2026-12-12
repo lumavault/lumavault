@@ -40,6 +40,12 @@ import { rpcErrorMessage } from '#/lib/format'
 
 const EVENTS_REFRESH_MS = 5000
 
+// Steps after the fetch ends, when the downloader stops sending live stats.
+const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
+  DownloadStep.CONVERTING,
+  DownloadStep.SAVING,
+])
+
 function Section({
   title,
   children,
@@ -86,6 +92,9 @@ function JobDetail({
   live: LiveDownloadJob | undefined
 }) {
   const active = isActive(job)
+  const showLive =
+    isDownloadingJob(job) &&
+    (live?.stats !== undefined || !FETCH_DONE_STEPS.has(job.step))
   const eventsQuery = useQuery(
     CinemaSourcesService.method.getDownloadJobEvents,
     { jobId: job.id },
@@ -118,7 +127,7 @@ function JobDetail({
         {job.error ? (
           <StatusAlert variant="destructive" description={job.error} />
         ) : null}
-        {isDownloadingJob(job) ? (
+        {showLive ? (
           <Section title="Live">
             <DownloadJobLive live={live} />
           </Section>

@@ -346,7 +346,7 @@ describe('Download job sheet', () => {
 })
 
 describe('Download job sheet live stats', () => {
-  function renderRunning(live: boolean) {
+  function renderRunning(live: boolean, step = DownloadStep.DOWNLOADING) {
     renderPortal({
       initialPath: '/admin/cinema',
       iamHandlers: { getViewer: () => superAdminViewer() },
@@ -364,7 +364,7 @@ describe('Download job sheet live stats', () => {
                 displayTitle: 'Arrival (2016)',
                 priority: RequestPriority.HIGH,
                 status: DownloadJobStatus.DOWNLOADING,
-                step: DownloadStep.DOWNLOADING,
+                step,
                 downloadedBytes: 1_000_000_000n,
                 totalBytes: 4_000_000_000n,
                 createdAt: timestampFromMs(T0),
@@ -437,5 +437,14 @@ describe('Download job sheet live stats', () => {
         'Live stats start once the download picks a copy.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('hides the live section once the download converts', async () => {
+    renderRunning(false, DownloadStep.CONVERTING)
+    const sheet = await openJob()
+    await within(sheet).findByRole('region', { name: 'Timings' })
+    expect(
+      within(sheet).queryByRole('region', { name: 'Live' }),
+    ).not.toBeInTheDocument()
   })
 })
