@@ -27,7 +27,6 @@
     "lucide-react": "^1.66.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "recharts": "^3.8.0",
     "sonner": "^2.0.7",
     "zod": "^4.6.7"
   },

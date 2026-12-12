@@ -5,6 +5,7 @@ import {
   DownloadStep,
   RequestMode,
   SourceTransport,
+  type DownloaderStatus,
   type DownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
@@ -368,6 +369,8 @@ interface WorkerInfoDialogProps {
   open: boolean
   onClose: () => void
   slots: WorkerSlot[]
+  /** Unset while the downloader's status is unknown. */
+  downloader: DownloaderStatus | undefined
   tiers: QueuedTierGroup[]
 }
 
@@ -375,10 +378,10 @@ export function WorkerInfoDialog({
   open,
   onClose,
   slots,
+  downloader,
   tiers,
 }: WorkerInfoDialogProps) {
   const occupied = slots.filter((slot) => slot.job !== null)
-  const idleCount = slots.length - occupied.length
   const totalQueued = tiers.reduce((sum, group) => sum + group.items.length, 0)
 
   let downloadedTotal = 0n
@@ -389,7 +392,9 @@ export function WorkerInfoDialog({
     expectedTotal += slot.job.job.totalBytes ?? slot.job.job.downloadedBytes
   }
   const utilization =
-    slots.length > 0 ? Math.round((occupied.length / slots.length) * 100) : 0
+    downloader && downloader.slotCount > 0
+      ? Math.round((downloader.slotsInUse / downloader.slotCount) * 100)
+      : null
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -400,8 +405,9 @@ export function WorkerInfoDialog({
             Downloader worker pool
           </DialogTitle>
           <DialogDescription>
-            Live slot utilization inferred from active download jobs. Default
-            worker concurrency is 6 slots (1 concurrent conversion).
+            {downloader
+              ? 'Slot use as the downloader last reported it.'
+              : 'The downloader has not reported in the last 30 seconds.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -410,13 +416,17 @@ export function WorkerInfoDialog({
             <div className="rounded-lg border bg-muted/25 p-3">
               <div className="text-xs text-muted-foreground">Active slots</div>
               <div className="mt-0.5 text-lg font-semibold lv-num">
-                {occupied.length} / {slots.length}
+                {downloader
+                  ? `${downloader.slotsInUse} / ${downloader.slotCount}`
+                  : '—'}
               </div>
             </div>
             <div className="rounded-lg border bg-muted/25 p-3">
               <div className="text-xs text-muted-foreground">Idle slots</div>
               <div className="mt-0.5 text-lg font-semibold lv-num">
-                {idleCount}
+                {downloader
+                  ? Math.max(downloader.slotCount - downloader.slotsInUse, 0)
+                  : '—'}
               </div>
             </div>
             <div className="rounded-lg border bg-muted/25 p-3">
@@ -434,11 +444,11 @@ export function WorkerInfoDialog({
                 Slot utilization & in-flight transfer
               </span>
               <span className="text-muted-foreground lv-num">
-                {utilization}% busy
+                {utilization === null ? '—' : `${utilization}% busy`}
               </span>
             </div>
             <Progress
-              value={utilization}
+              value={utilization ?? 0}
               aria-label="Worker slot utilization"
             />
             <div className="text-xs text-muted-foreground lv-num">

@@ -2,12 +2,15 @@
 import {
   DownloadStep,
   RequestMode,
+  type DownloaderStatus,
   type DownloadJob,
+  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { formatSpeed, formatTimeLeft } from '@lumavault/ui/lib/format-speed'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
   MODE_LABELS,
@@ -22,6 +25,7 @@ import {
   type QueuedJobEntry,
   type WorkerSlot,
 } from '#/components/admin/cinema/sources/download-queue-model'
+import { DownloaderHealth } from '#/components/admin/cinema/sources/downloader-health'
 import { JobPoster } from '#/components/admin/cinema/sources/job-poster'
 import {
   AlertTriangleIcon,
@@ -35,6 +39,9 @@ import {
 
 interface WorkerSlotsPanelProps {
   slots: WorkerSlot[]
+  /** Unset while the downloader's status is unknown. */
+  downloader: DownloaderStatus | undefined
+  liveJobs: ReadonlyMap<string, LiveDownloadJob>
   nextQueued: QueuedJobEntry | null
   onInspectWorker: () => void
   onInspectSlot: (entry: EnrichedJob, slotNumber: number) => void
@@ -44,13 +51,14 @@ interface WorkerSlotsPanelProps {
 
 export function WorkerSlotsPanel({
   slots,
+  downloader,
+  liveJobs,
   nextQueued,
   onInspectWorker,
   onInspectSlot,
   onOpenTimeline,
   onCancel,
 }: WorkerSlotsPanelProps) {
-  const occupiedCount = slots.filter((slot) => slot.job !== null).length
   const firstIdleIndex = slots.findIndex((slot) => slot.job === null)
 
   let inFlightDownloaded = 0n
@@ -71,26 +79,12 @@ export function WorkerSlotsPanel({
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold">Downloader worker</span>
-              <Badge
-                variant={occupiedCount > 0 ? 'default' : 'outline'}
-                className="gap-1.5"
-              >
-                <span
-                  className={cn(
-                    'size-1.5 rounded-full',
-                    occupiedCount > 0
-                      ? 'animate-pulse bg-emerald-400'
-                      : 'bg-muted-foreground/60',
-                  )}
-                />
-                {occupiedCount > 0 ? 'Working' : 'Idle'}
-              </Badge>
+              <WorkerStateBadge downloader={downloader} />
             </div>
             <span className="text-xs text-muted-foreground lv-num">
-              {occupiedCount} of {slots.length} slots occupied
               {inFlightTotal > 0n
-                ? ` · ${formatBytes(inFlightDownloaded)} / ${formatBytes(inFlightTotal)} in flight`
-                : ''}
+                ? `${formatBytes(inFlightDownloaded)} / ${formatBytes(inFlightTotal)} in flight`
+                : 'Nothing in flight'}
             </span>
           </div>
         </div>
@@ -104,6 +98,8 @@ export function WorkerSlotsPanel({
           Worker details
         </Button>
       </div>
+
+      <DownloaderHealth downloader={downloader} />
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {slots.map((slot) => {
@@ -149,6 +145,7 @@ export function WorkerSlotsPanel({
               key={slot.job.job.id}
               slotNumber={slotNumber}
               entry={slot.job}
+              live={liveJobs.get(slot.job.job.id)}
               onInspect={() => onInspectSlot(slot.job!, slotNumber)}
               onOpenTimeline={() => onOpenTimeline(slot.job!.job)}
               onCancel={() => onCancel(slot.job!.job)}
@@ -160,9 +157,37 @@ export function WorkerSlotsPanel({
   )
 }
 
+function WorkerStateBadge({
+  downloader,
+}: {
+  downloader: DownloaderStatus | undefined
+}) {
+  if (!downloader) {
+    return (
+      <Badge variant="outline" className="gap-1.5">
+        <span className="size-1.5 rounded-full bg-amber-500" />
+        Unknown
+      </Badge>
+    )
+  }
+  const working = downloader.slotsInUse > 0
+  return (
+    <Badge variant={working ? 'default' : 'outline'} className="gap-1.5">
+      <span
+        className={cn(
+          'size-1.5 rounded-full',
+          working ? 'animate-pulse bg-emerald-400' : 'bg-muted-foreground/60',
+        )}
+      />
+      {working ? 'Working' : 'Idle'}
+    </Badge>
+  )
+}
+
 interface OccupiedSlotCardProps {
   slotNumber: number
   entry: EnrichedJob
+  live: LiveDownloadJob | undefined
   onInspect: () => void
   onOpenTimeline: () => void
   onCancel: () => void
@@ -171,11 +196,13 @@ interface OccupiedSlotCardProps {
 function OccupiedSlotCard({
   slotNumber,
   entry,
+  live,
   onInspect,
   onOpenTimeline,
   onCancel,
 }: OccupiedSlotCardProps) {
   const { job, enrichment, artwork } = entry
+  const stats = live?.stats
   const tier = tierMetaFor(classifyQueueTier(job, enrichment))
   const percent = jobProgressPercent(job)
   const candidate = job.candidates[job.attempts]
@@ -292,6 +319,14 @@ function OccupiedSlotCard({
               value={percent ?? 0}
               aria-label={`Slot ${slotNumber} ${job.displayTitle} progress`}
             />
+            {stats ? (
+              <span className="text-[11px] text-muted-foreground lv-num">
+                {formatSpeed(stats.bytesPerSecond)}
+                {stats.secondsLeft === undefined
+                  ? ''
+                  : ` · ${formatTimeLeft(stats.secondsLeft)}`}
+              </span>
+            ) : null}
           </div>
         </div>
       </div>

@@ -8,9 +8,7 @@ import {
   type DownloadJob,
   type DownloadJobEvent,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-
-// Matches defaultJobs in services/downloader/cmd/downloader/constants.go.
-export const DEFAULT_WORKER_SLOTS = 6
+import { DEFAULT_WORKER_SLOTS } from '#/components/admin/cinema/sources/constants'
 
 export type QueueTierKey = 'instant' | 'high' | 'medium' | 'low' | 'upgrade'
 
