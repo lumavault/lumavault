@@ -4,6 +4,11 @@ import { DownloadStep } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 // services/downloader/cmd/downloader/constants.go.
 export const DEFAULT_WORKER_SLOTS = 6
 
+export const DOWNLOADS_REFRESH_MS = 5000
+
+// The API's largest page, so the live view sees every running job and the front of the queue.
+export const ACTIVE_JOBS_PAGE_SIZE = 200
+
 // Steps after the fetch ends, when the downloader stops sending live stats.
 export const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
   DownloadStep.CONVERTING,

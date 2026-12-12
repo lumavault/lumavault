@@ -55,7 +55,10 @@ import {
 type DownloadsView = 'live' | 'history'
 
 interface DownloadsCardProps {
+  /** The open history page. */
   jobs: DownloadJob[]
+  /** Every running job and the front of the queue, for the live view. */
+  activeJobs: DownloadJob[]
   isPending: boolean
   errorMessage: string | undefined
   hasPrevious: boolean
@@ -66,6 +69,7 @@ interface DownloadsCardProps {
 
 export function DownloadsCard({
   jobs,
+  activeJobs,
   isPending,
   errorMessage,
   hasPrevious,
@@ -128,7 +132,7 @@ export function DownloadsCard({
 
   // The Portal's one live stats stream: the slot panel, worker dialog, and job sheet read it.
   const liveStats = useDownloadStats()
-  const activeMedia = useActiveJobMedia(jobs)
+  const activeMedia = useActiveJobMedia(activeJobs)
   const slots = React.useMemo(
     () => buildWorkerSlots(activeMedia.downloading, liveStats.slotCount),
     [activeMedia.downloading, liveStats.slotCount],
@@ -150,7 +154,9 @@ export function DownloadsCard({
 
   // Follows the list's refreshes so the open job's step and progress stay current.
   const shownJob = openJob
-    ? (jobs.find((job) => job.id === openJob.id) ?? openJob)
+    ? (activeJobs.find((job) => job.id === openJob.id) ??
+      jobs.find((job) => job.id === openJob.id) ??
+      openJob)
     : null
 
   const inspectedJob: InspectedJob | null = React.useMemo(() => {
@@ -163,7 +169,9 @@ export function DownloadsCard({
         queuePosition: inspectedTarget.queuePosition,
       }
     }
-    const latest = jobs.find((job) => job.id === inspectedTarget.jobId)
+    const latest =
+      activeJobs.find((job) => job.id === inspectedTarget.jobId) ??
+      jobs.find((job) => job.id === inspectedTarget.jobId)
     return {
       entry: latest
         ? { ...inspectedTarget.fallback, job: latest }
@@ -171,7 +179,7 @@ export function DownloadsCard({
       slotNumber: inspectedTarget.slotNumber,
       queuePosition: inspectedTarget.queuePosition,
     }
-  }, [inspectedTarget, activeMedia.byJobId, jobs])
+  }, [inspectedTarget, activeMedia.byJobId, activeJobs, jobs])
 
   function refreshJobs() {
     void queryClient.invalidateQueries({

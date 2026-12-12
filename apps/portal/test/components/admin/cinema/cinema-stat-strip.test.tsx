@@ -115,7 +115,7 @@ describe('CinemaStatStrip', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('notes that the active count covers only the newest jobs when more exist', () => {
+  it('notes that the active count covers only the loaded jobs when more exist', () => {
     const { rerender } = render(
       <CinemaStatStrip
         storage={undefined}
@@ -126,7 +126,7 @@ describe('CinemaStatStrip', () => {
       />,
     )
     expect(
-      screen.getByText('Active downloads counts the newest 4 jobs.'),
+      screen.getByText('Active downloads counts the first 4 active jobs.'),
     ).toBeInTheDocument()
 
     rerender(
@@ -138,7 +138,9 @@ describe('CinemaStatStrip', () => {
         isPending={false}
       />,
     )
-    expect(screen.queryByText(/counts the newest/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Active downloads counts/),
+    ).not.toBeInTheDocument()
   })
 
   it('says when the library has no cap', () => {

@@ -605,6 +605,8 @@ message DownloadJob {
 message ListDownloadJobsRequest {
   uint32 page_size = 1;
   string page_token = 2;
+  // Only jobs in these statuses. Empty lists jobs in every status.
+  repeated DownloadJobStatus statuses = 3;
 }
 
 message ListDownloadJobsResponse {
