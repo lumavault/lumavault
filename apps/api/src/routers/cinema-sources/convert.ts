@@ -22,9 +22,9 @@ import {
   ViewerStep,
   CandidateDropReason as WireDropReason,
   type CandidateVerdictSchema,
+  type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
-  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
@@ -470,6 +470,25 @@ const JOB_STATUS_TO_WIRE: Record<DownloadJobStatusValue, DownloadJobStatus> = {
   ready: DownloadJobStatus.READY,
   unavailable: DownloadJobStatus.UNAVAILABLE,
   cancelled: DownloadJobStatus.CANCELLED,
+}
+
+const JOB_STATUS_FROM_WIRE = new Map(
+  Object.entries(JOB_STATUS_TO_WIRE).map(
+    ([value, wire]) => [wire, value as DownloadJobStatusValue] as const,
+  ),
+)
+
+/** The stored statuses for a list filter; InvalidArgument for unspecified or unknown values. */
+export function jobStatusesFromWire(
+  statuses: readonly DownloadJobStatus[],
+): DownloadJobStatusValue[] {
+  return statuses.map((status) => {
+    const value = JOB_STATUS_FROM_WIRE.get(status)
+    if (!value) {
+      throw new ConnectError('statuses is not valid', Code.InvalidArgument)
+    }
+    return value
+  })
 }
 
 const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
@@ -1047,7 +1066,9 @@ export function speedHistoryToWire(
 ): MessageInitShape<typeof SpeedHistorySchema> {
   return {
     bytesPerSecond: history.bytesPerSecond.map((s) => BigInt(s)),
-    newestAt: history.newestAt ? timestampFromDate(history.newestAt) : undefined,
+    newestAt: history.newestAt
+      ? timestampFromDate(history.newestAt)
+      : undefined,
   }
 }
 

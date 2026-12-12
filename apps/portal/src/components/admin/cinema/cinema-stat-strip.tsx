@@ -20,9 +20,9 @@ import { DownloadIcon, HardDriveIcon, PlugIcon } from 'lucide-react'
 
 interface CinemaStatStripProps {
   storage: LibraryStorage | undefined
-  /** The newest page of download jobs. */
+  /** Running and queued download jobs. */
   jobs: readonly DownloadJob[] | undefined
-  /** True when older jobs exist beyond that page, so the count says it may be short. */
+  /** True when more jobs are active than were loaded, so the count says it may be short. */
   jobsPartial: boolean
   sources: readonly Source[] | undefined
   isPending: boolean
@@ -66,7 +66,7 @@ export function CinemaStatStrip({
       items={items}
       note={
         jobs && jobsPartial
-          ? `Active downloads counts the newest ${jobs.length} jobs.`
+          ? `Active downloads counts the first ${jobs.length} active jobs.`
           : undefined
       }
     />
