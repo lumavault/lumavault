@@ -18,6 +18,7 @@ import {
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useQuery } from '@lumavault/ui/rpc'
 import { CheckSourcesPanel } from '#/components/admin/cinema/sources/check-sources-panel'
+import { FETCH_DONE_STEPS } from '#/components/admin/cinema/sources/constants'
 import {
   isActive,
   jobMode,
@@ -39,12 +40,6 @@ import { isDownloadingJob } from '#/components/admin/cinema/sources/download-que
 import { rpcErrorMessage } from '#/lib/format'
 
 const EVENTS_REFRESH_MS = 5000
-
-// Steps after the fetch ends, when the downloader stops sending live stats.
-const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
-  DownloadStep.CONVERTING,
-  DownloadStep.SAVING,
-])
 
 function Section({
   title,

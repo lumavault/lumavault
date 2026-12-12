@@ -2,6 +2,7 @@ import type * as React from 'react'
 import type { DownloaderStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { StatStrip } from '@lumavault/ui/components/ui/custom/stat-strip'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { formatMinutes } from '@lumavault/ui/lib/format-speed'
 
 function Value({ main, detail }: { main: string; detail?: string }) {
   return (
@@ -17,17 +18,7 @@ function Value({ main, detail }: { main: string; detail?: string }) {
 }
 
 function formatWait(seconds: number): string {
-  if (seconds < 60) {
-    return `${seconds} s`
-  }
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) {
-    return `${minutes} min`
-  }
-  const rest = minutes % 60
-  return rest === 0
-    ? `${minutes / 60} h`
-    : `${Math.floor(minutes / 60)} h ${rest} min`
+  return seconds < 60 ? `${seconds} s` : formatMinutes(Math.floor(seconds / 60))
 }
 
 function vpnValue(status: DownloaderStatus): React.ReactNode {
