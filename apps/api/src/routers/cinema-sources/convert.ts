@@ -22,9 +22,9 @@ import {
   ViewerStep,
   CandidateDropReason as WireDropReason,
   type CandidateVerdictSchema,
-  type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
+  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
@@ -1066,9 +1066,7 @@ export function speedHistoryToWire(
 ): MessageInitShape<typeof SpeedHistorySchema> {
   return {
     bytesPerSecond: history.bytesPerSecond.map((s) => BigInt(s)),
-    newestAt: history.newestAt
-      ? timestampFromDate(history.newestAt)
-      : undefined,
+    newestAt: history.newestAt ? timestampFromDate(history.newestAt) : undefined,
   }
 }
 
