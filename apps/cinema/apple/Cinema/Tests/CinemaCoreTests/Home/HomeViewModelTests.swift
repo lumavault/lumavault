@@ -119,6 +119,25 @@ struct HomeViewModelTests {
         #expect(posterCards(content.shelves[0]).map(\.title) == ["Arrival", "Andor"])
     }
 
+    @Test @MainActor func picksCardStyleFromAShelfsFirstItem() {
+        var movie = Lumavault_Cinema_V1_Movie()
+        movie.id = "m-1"
+        movie.title = "Arrival"
+        var inProgress = Lumavault_Cinema_V1_ContinueWatchingItem()
+        inProgress.movie = movie
+
+        // Items that do not match the first item's card style are left out.
+        var response = Lumavault_Cinema_V1_GetHomeResponse()
+        response.shelves = [
+            makeShelf(.myList, "Mixed", [shelfItem(inProgress), shelfItem(movie)]),
+            makeShelf(.myList, "Mixed Posters", [shelfItem(movie), shelfItem(inProgress)]),
+        ]
+
+        let content = CinemaHomeViewModel.buildContent(from: response)
+        #expect(continueWatchingCards(content.shelves[0]).map(\.id) == ["cw:movie:m-1"])
+        #expect(posterCards(content.shelves[1]).map(\.title) == ["Arrival"])
+    }
+
     @Test @MainActor func marksNotAvailableItemsAndDisablesPlay() async {
         var response = Lumavault_Cinema_V1_GetHomeResponse()
 

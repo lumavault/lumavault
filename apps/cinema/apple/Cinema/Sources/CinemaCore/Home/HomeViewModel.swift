@@ -267,7 +267,8 @@ public final class CinemaHomeViewModel {
         return HomeContent(heroes: heroes, shelves: shelves)
     }
 
-    // A shelf led by an in-progress entry renders as landscape cards, any other as posters.
+    // A shelf led by an in-progress entry renders as landscape cards, any other as posters. Items of
+    // the other style are left out; the server never mixes them on one shelf.
     private static func shelfCards(
         _ items: [Lumavault_Cinema_V1_ShelfItem],
         shelfIndex: Int

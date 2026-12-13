@@ -21,12 +21,17 @@ function shelfItemKey(entry: ShelfItem, index: number): string {
   }
 }
 
+// Outside titles have no card yet, so a shelf of only those is left out.
+function hasCard(entry: ShelfItem): boolean {
+  return entry.item.case !== undefined && entry.item.case !== 'outsideTitle'
+}
+
 // The shelves under the hero, in the order the server sent them. Every shelf renders the same way.
 export function HomeRows({ home }: { home: GetHomeResponse }) {
   return (
     <div className="flex flex-col gap-8 pb-16 sm:gap-10">
       {home.shelves.map((shelf, shelfIndex) =>
-        shelf.items.length > 0 ? (
+        shelf.items.some(hasCard) ? (
           <MediaRow key={`${shelf.kind}:${shelfIndex}`} title={shelf.title}>
             {shelf.items.map((entry, index) => (
               <ShelfCard key={shelfItemKey(entry, index)} entry={entry} />
