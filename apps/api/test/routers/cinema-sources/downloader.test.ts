@@ -36,10 +36,8 @@ import { createOrganization } from '#/data/auth/organization/create-organization
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
-import {
-  getPlayableMovieIdsByTmdbIds,
-  getRecentlyAddedMovies,
-} from '#/data/cinema/movie/get-movie.js'
+import { getRecentlyAddedMovies } from '#/data/cinema/movie/get-home-movies.js'
+import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
