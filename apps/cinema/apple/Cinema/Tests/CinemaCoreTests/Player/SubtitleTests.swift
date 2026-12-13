@@ -99,6 +99,25 @@ struct SubtitleTests {
         #expect(preference.preferredTrack(in: tracks) == nil)
     }
 
+    @Test func remembersWhetherTheChosenTrackWasForced() throws {
+        let suite = "subtitle-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SubtitlePreference(defaults: defaults)
+        let tracks = PlaybackSubtitleTrack.tracks(from: [
+            wireTrack(id: "full", language: "en"),
+            wireTrack(id: "forced", language: "en", isForced: true),
+        ])
+
+        preference.save(tracks[1])
+        #expect(preference.preferredTrack(in: tracks)?.id == "forced")
+        #expect(preference.preferredTrack(in: [tracks[0]]) == nil)
+
+        preference.save(tracks[0])
+        #expect(preference.preferredTrack(in: tracks)?.id == "full")
+        #expect(preference.preferredTrack(in: [tracks[1]]) == nil)
+    }
+
     private func wireTrack(
         id: String,
         language: String,

@@ -6,12 +6,15 @@ public struct PlaybackSubtitleTrack: Equatable, Sendable, Identifiable {
     public let id: String
     public let language: String
     public let displayName: String
+    // A forced track holds only the lines spoken in another language.
+    public let isForced: Bool
     public let url: URL
 
-    public init(id: String, language: String, displayName: String, url: URL) {
+    public init(id: String, language: String, displayName: String, isForced: Bool, url: URL) {
         self.id = id
         self.language = language
         self.displayName = displayName
+        self.isForced = isForced
         self.url = url
     }
 
@@ -26,6 +29,7 @@ public struct PlaybackSubtitleTrack: Equatable, Sendable, Identifiable {
                 id: track.id,
                 language: track.language,
                 displayName: displayName(for: track, locale: locale),
+                isForced: track.isForced,
                 url: url
             )
         }
@@ -49,9 +53,11 @@ public struct PlaybackSubtitleTrack: Equatable, Sendable, Identifiable {
     }
 }
 
-// Remembers the subtitle language the viewer last chose, so the next title starts with it.
+// Remembers the subtitle language the viewer last chose, and whether it was a forced track, so
+// the next title starts with the same kind.
 public struct SubtitlePreference: Sendable {
     public static let languageKey = "cinema.subtitleLanguage"
+    public static let forcedKey = "cinema.subtitleForced"
 
     private nonisolated(unsafe) let defaults: UserDefaults
 
@@ -68,20 +74,26 @@ public struct SubtitlePreference: Sendable {
     public func save(_ track: PlaybackSubtitleTrack?) {
         if let language = track?.language, !language.isEmpty {
             defaults.set(language, forKey: Self.languageKey)
+            defaults.set(track?.isForced ?? false, forKey: Self.forcedKey)
         } else {
             defaults.removeObject(forKey: Self.languageKey)
+            defaults.removeObject(forKey: Self.forcedKey)
         }
     }
 
     // The saved language's track, falling back to one that shares its base language, so a
-    // saved "en" still picks "en-US". The first match in the server's order wins.
+    // saved "en" still picks "en-US". The first match in the server's order wins. Only tracks
+    // of the saved kind count: a viewer who chose a forced track gets nothing rather than
+    // every line subtitled, and the other way round.
     public func preferredTrack(in tracks: [PlaybackSubtitleTrack]) -> PlaybackSubtitleTrack? {
         guard let language else { return nil }
-        if let exact = tracks.first(where: { $0.language == language }) {
+        let forced = defaults.bool(forKey: Self.forcedKey)
+        let candidates = tracks.filter { $0.isForced == forced }
+        if let exact = candidates.first(where: { $0.language == language }) {
             return exact
         }
         let base = Self.baseLanguage(language)
-        return tracks.first { Self.baseLanguage($0.language) == base }
+        return candidates.first { Self.baseLanguage($0.language) == base }
     }
 
     private static func baseLanguage(_ tag: String) -> String {
