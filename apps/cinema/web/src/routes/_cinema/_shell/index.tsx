@@ -6,7 +6,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { HeroCarousel } from '#/components/home/hero-carousel'
 import { HomeRows } from '#/components/home/home-rows'
 import { HomeSkeleton } from '#/components/home/home-skeleton'
-import { isEmptyHome } from '#/lib/home'
+import { continueWatchingEntries, isEmptyHome } from '#/lib/home'
 import { FilmIcon } from 'lucide-react'
 
 function HomePage() {
@@ -38,7 +38,7 @@ function HomePage() {
           {home.heroes.length > 0 ? (
             <HeroCarousel
               heroes={home.heroes}
-              continueWatching={home.continueWatching}
+              continueWatching={continueWatchingEntries(home)}
             />
           ) : (
             <div className="h-24" />

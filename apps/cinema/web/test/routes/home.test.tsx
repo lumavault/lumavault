@@ -3,6 +3,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   GetMovieResponseSchema,
   GetSeriesResponseSchema,
+  ShelfKind,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CheckRequestableResponseSchema,
@@ -21,7 +22,10 @@ import {
 import {
   continueEpisode,
   continueMovie,
+  continueWatchingShelf,
   makeHome,
+  makeShelf,
+  recentlyAddedShelf,
 } from '#test/support/cinema-home'
 import { partWatched } from '#test/support/cinema-progress'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
@@ -35,18 +39,18 @@ const andor = makeSeries({ id: 's-andor', title: 'Andor' })
 
 const fullHome = makeHome({
   heroes: [movieItem(arrival), seriesItem(severance), seriesItem(andor)],
-  continueWatching: [
-    continueEpisode(severance, {
-      id: 'e-sev-1-3',
-      season: 1,
-      episode: 3,
-      title: 'In Perpetuity',
-    }),
-    continueMovie(arrival),
+  shelves: [
+    continueWatchingShelf([
+      continueEpisode(severance, {
+        id: 'e-sev-1-3',
+        season: 1,
+        episode: 3,
+        title: 'In Perpetuity',
+      }),
+      continueMovie(arrival),
+    ]),
+    recentlyAddedShelf([arrival, dune, severance, andor]),
   ],
-  recentlyAdded: [movieItem(arrival), seriesItem(severance)],
-  movies: [arrival, dune],
-  series: [severance, andor],
 })
 
 function renderHome(home = fullHome) {
@@ -185,29 +189,37 @@ describe('Cinema home', () => {
     expect(
       row('Recently Added').getByRole('link', { name: 'Severance' }),
     ).toHaveAttribute('href', '/series/s-severance')
-    expect(row('Series').getByRole('link', { name: 'Andor' })).toHaveAttribute(
-      'href',
-      '/series/s-andor',
-    )
   })
 
-  it('ends Movies and Series with a link to browse', async () => {
-    renderHome()
+  it('renders every shelf the server sends, in its order, under its title', async () => {
+    renderHome(
+      makeHome({
+        shelves: [
+          makeShelf(ShelfKind.GENRE, 'Science Fiction', [arrival, andor]),
+          recentlyAddedShelf([dune]),
+        ],
+      }),
+    )
 
-    await screen.findByRole('region', { name: 'Movies' })
+    await screen.findByRole('region', { name: 'Science Fiction' })
     expect(
-      row('Movies').getByRole('link', { name: 'See all movies' }),
-    ).toHaveAttribute('href', '/browse?tab=movies')
+      screen
+        .getAllByRole('heading', { level: 2 })
+        .map((heading) => heading.textContent),
+    ).toEqual(['Science Fiction', 'Recently Added'])
     expect(
-      row('Series').getByRole('link', { name: 'See all series' }),
-    ).toHaveAttribute('href', '/browse?tab=series')
+      row('Science Fiction').getByRole('link', { name: 'Play Arrival' }),
+    ).toHaveAttribute('href', '/watch/movie/m-arrival')
+    expect(
+      row('Science Fiction').getByRole('link', { name: 'Andor' }),
+    ).toHaveAttribute('href', '/series/s-andor')
   })
 
   it('shows the title when a poster is missing', async () => {
     renderHome()
 
-    await screen.findByRole('region', { name: 'Movies' })
-    const card = row('Movies').getByRole('link', { name: 'Play Dune' })
+    await screen.findByRole('region', { name: 'Recently Added' })
+    const card = row('Recently Added').getByRole('link', { name: 'Play Dune' })
     const art = within(card).getByRole('img', { name: 'Dune' })
     expect(art.tagName).toBe('DIV')
     expect(art).toHaveTextContent('Dune')
@@ -216,36 +228,33 @@ describe('Cinema home', () => {
   it('moves between cards with the arrow keys', async () => {
     renderHome()
 
-    await screen.findByRole('region', { name: 'Movies' })
-    const first = row('Movies').getByRole('link', { name: 'Play Arrival' })
+    await screen.findByRole('region', { name: 'Recently Added' })
+    const recent = row('Recently Added')
+    const first = recent.getByRole('link', { name: 'Play Arrival' })
     first.focus()
 
     fireEvent.keyDown(first, { key: 'ArrowRight' })
-    expect(row('Movies').getByRole('link', { name: 'Play Dune' })).toHaveFocus()
+    expect(recent.getByRole('link', { name: 'Play Dune' })).toHaveFocus()
 
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
-    expect(
-      row('Movies').getByRole('link', { name: 'See all movies' }),
-    ).toHaveFocus()
+    expect(recent.getByRole('link', { name: 'Severance' })).toHaveFocus()
 
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
-    expect(row('Movies').getByRole('link', { name: 'Play Dune' })).toHaveFocus()
+    expect(recent.getByRole('link', { name: 'Play Dune' })).toHaveFocus()
   })
 
   it('leaves out empty rows', async () => {
     renderHome(
       makeHome({
         heroes: [movieItem(arrival)],
-        recentlyAdded: [movieItem(arrival)],
-        movies: [arrival],
+        shelves: [continueWatchingShelf([]), recentlyAddedShelf([arrival])],
       }),
     )
 
-    await screen.findByRole('region', { name: 'Movies' })
+    await screen.findByRole('region', { name: 'Recently Added' })
     expect(
       screen.queryByRole('region', { name: 'Continue Watching' }),
     ).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Series' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Show / })).toBeNull()
   })
 
@@ -310,17 +319,19 @@ describe('Not available titles in Continue Watching', () => {
       cinemaHandlers: {
         getHome: () =>
           makeHome({
-            continueWatching: [
-              continueMovie(evictedMovie),
-              continueEpisode(severance, {
-                id: 'e-sev-1-2',
-                season: 1,
-                episode: 2,
-                title: 'Half Loop',
-                available: false,
-              }),
+            shelves: [
+              continueWatchingShelf([
+                continueMovie(evictedMovie),
+                continueEpisode(severance, {
+                  id: 'e-sev-1-2',
+                  season: 1,
+                  episode: 2,
+                  title: 'Half Loop',
+                  available: false,
+                }),
+              ]),
+              recentlyAddedShelf([severance]),
             ],
-            series: [severance],
           }),
         getMovie: () => create(GetMovieResponseSchema, { movie: evictedMovie }),
         getSeries: () =>
@@ -439,14 +450,16 @@ describe('Not available titles in Continue Watching', () => {
         getHome: () =>
           makeHome({
             heroes: [seriesItem(severance)],
-            continueWatching: [
-              continueEpisode(severance, {
-                id: 'e-sev-1-2',
-                season: 1,
-                episode: 2,
-                title: 'Half Loop',
-                available: false,
-              }),
+            shelves: [
+              continueWatchingShelf([
+                continueEpisode(severance, {
+                  id: 'e-sev-1-2',
+                  season: 1,
+                  episode: 2,
+                  title: 'Half Loop',
+                  available: false,
+                }),
+              ]),
             ],
           }),
       },

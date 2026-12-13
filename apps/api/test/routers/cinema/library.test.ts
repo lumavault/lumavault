@@ -49,6 +49,10 @@ import {
   storeServerObject,
 } from '#/services/quotas/index.js'
 import {
+  continueWatchingOf,
+  recentlyAddedOf,
+} from '#test/support/cinema-home.js'
+import {
   createTestContext,
   signUp,
   TEST_ENV,
@@ -2080,9 +2084,11 @@ describe('DeleteMediaFile', () => {
     })
 
     const beforeHome = await viewer.getHome({})
-    expect(beforeHome.movies.map((m) => m.id)).toEqual([movie!.id])
-    expect(beforeHome.continueWatching).toHaveLength(1)
-    expect(cwMovie(beforeHome.continueWatching[0])?.available).toBe(true)
+    expect(recentlyAddedOf(beforeHome).map((entry) => entry.value.id)).toEqual([
+      movie!.id,
+    ])
+    expect(continueWatchingOf(beforeHome)).toHaveLength(1)
+    expect(cwMovie(continueWatchingOf(beforeHome)[0])?.available).toBe(true)
 
     await cinemaClient(app, superAdmin.headers).deleteMediaFile({
       mediaFileId: file.id,
@@ -2092,8 +2098,8 @@ describe('DeleteMediaFile', () => {
 
     // Continue Watching keeps the movie with its metadata and progress, marked not available.
     const afterHome = await viewer.getHome({})
-    expect(afterHome.continueWatching).toHaveLength(1)
-    const evicted = afterHome.continueWatching[0]!
+    expect(continueWatchingOf(afterHome)).toHaveLength(1)
+    const evicted = continueWatchingOf(afterHome)[0]!
     expect(evicted.progress?.positionMs).toBe(1_800_000n)
     expect(evicted.item.case).toBe('movie')
     if (evicted.item.case === 'movie') {
@@ -2112,8 +2118,7 @@ describe('DeleteMediaFile', () => {
 
     // Library lists and Recently added hide the movie once no files remain.
     expect(afterHome.heroes).toHaveLength(0)
-    expect(afterHome.recentlyAdded).toHaveLength(0)
-    expect(afterHome.movies).toHaveLength(0)
+    expect(recentlyAddedOf(afterHome)).toHaveLength(0)
     expect((await viewer.listMovies({})).movies).toHaveLength(0)
 
     // The title page still loads the movie, marked not available, so it can be requested again.
@@ -2157,8 +2162,8 @@ describe('DeleteMediaFile', () => {
       watchCount: 0,
     })
     const restoredHome = await viewer.getHome({})
-    expect(restoredHome.continueWatching).toHaveLength(1)
-    expect(cwMovie(restoredHome.continueWatching[0])?.available).toBe(true)
+    expect(continueWatchingOf(restoredHome)).toHaveLength(1)
+    expect(cwMovie(continueWatchingOf(restoredHome)[0])?.available).toBe(true)
     expect(restored.movie?.available).toBe(true)
   })
 
@@ -2231,10 +2236,10 @@ describe('DeleteMediaFile', () => {
     ])
 
     // The in-progress episode stays in Continue Watching, marked not available.
-    const partialHome = await viewer.getHome({})
-    expect(partialHome.continueWatching).toHaveLength(1)
-    if (partialHome.continueWatching[0]?.item.case === 'episode') {
-      const entry = partialHome.continueWatching[0].item.value
+    const partialCw = continueWatchingOf(await viewer.getHome({}))
+    expect(partialCw).toHaveLength(1)
+    if (partialCw[0]?.item.case === 'episode') {
+      const entry = partialCw[0].item.value
       expect(entry.seriesTitle).toBe('Severance')
       expect(entry.episode?.id).toBe(ep2!.id)
       expect(entry.episode?.title).toBe('Half Loop')
@@ -2243,7 +2248,7 @@ describe('DeleteMediaFile', () => {
     } else {
       expect.fail('expected an episode entry')
     }
-    expect(partialHome.continueWatching[0]?.progress?.positionMs).toBe(600_000n)
+    expect(partialCw[0]?.progress?.positionMs).toBe(600_000n)
     expect(
       await codeOf(
         viewer.getPlayback({
@@ -2257,9 +2262,8 @@ describe('DeleteMediaFile', () => {
     await admin.deleteMediaFile({ mediaFileId: file1.id })
     const afterHome = await viewer.getHome({})
     expect(afterHome.heroes).toHaveLength(0)
-    expect(afterHome.continueWatching).toHaveLength(1)
-    expect(afterHome.recentlyAdded).toHaveLength(0)
-    expect(afterHome.series).toHaveLength(0)
+    expect(continueWatchingOf(afterHome)).toHaveLength(1)
+    expect(recentlyAddedOf(afterHome)).toHaveLength(0)
     expect((await viewer.listSeries({})).series).toHaveLength(0)
     const evictedSeries = (await viewer.getSeries({ seriesId: series!.id }))
       .series

@@ -110,15 +110,39 @@ public struct HomePosterCard: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct HomeContent: Equatable, Sendable {
-    public let heroes: [HeroSlide]
-    public let continueWatching: [ContinueWatchingCard]
-    public let recentlyAdded: [HomePosterCard]
-    public let movies: [HomePosterCard]
-    public let series: [HomePosterCard]
+// A shelf's cards. In-progress entries use landscape cards and every other title a poster card,
+// whatever the shelf's kind.
+public enum HomeShelfCards: Equatable, Sendable {
+    case continueWatching([ContinueWatchingCard])
+    case posters([HomePosterCard])
 
     public var isEmpty: Bool {
-        heroes.isEmpty && continueWatching.isEmpty && recentlyAdded.isEmpty && movies.isEmpty && series.isEmpty
+        switch self {
+        case .continueWatching(let cards): cards.isEmpty
+        case .posters(let cards): cards.isEmpty
+        }
+    }
+}
+
+public struct HomeShelf: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let cards: HomeShelfCards
+
+    public init(id: String, title: String, cards: HomeShelfCards) {
+        self.id = id
+        self.title = title
+        self.cards = cards
+    }
+}
+
+public struct HomeContent: Equatable, Sendable {
+    public let heroes: [HeroSlide]
+    // In server order, with shelves that have no cards left out.
+    public let shelves: [HomeShelf]
+
+    public var isEmpty: Bool {
+        heroes.isEmpty && shelves.isEmpty
     }
 }
 
@@ -184,7 +208,13 @@ public final class CinemaHomeViewModel {
     }
 
     public static func buildContent(from response: Lumavault_Cinema_V1_GetHomeResponse) -> HomeContent {
-        let resumeEpisodesBySeries = resumeEpisodeMap(from: response.continueWatching)
+        let continueWatchingItems = response.shelves.flatMap { shelf in
+            shelf.items.compactMap { entry -> Lumavault_Cinema_V1_ContinueWatchingItem? in
+                if case .continueWatching(let item) = entry.item { return item }
+                return nil
+            }
+        }
+        let resumeEpisodesBySeries = resumeEpisodeMap(from: continueWatchingItems)
 
         let heroes = response.heroes.prefix(maxHeroes).compactMap { item -> HeroSlide? in
             switch item.item {
@@ -228,77 +258,89 @@ public final class CinemaHomeViewModel {
             }
         }
 
-        let continueWatching = response.continueWatching.compactMap { entry -> ContinueWatchingCard? in
-            let progress = entry.hasProgress ? entry.progress : nil
-            let fraction = CinemaFormatting.progressFraction(for: progress)
-            switch entry.item {
-            case .movie(let movie):
-                let subtitle = [
-                    movie.releaseYear > 0 ? String(movie.releaseYear) : "",
-                    CinemaFormatting.runtime(minutes: movie.runtimeMinutes),
-                ].filter { !$0.isEmpty }.joined(separator: " • ")
-                let artURL = movie.backdropURL.isEmpty ? movie.posterURL : movie.backdropURL
-                return ContinueWatchingCard(
-                    id: "cw:movie:\(movie.id)",
-                    title: movie.title,
-                    subtitle: subtitle,
-                    artURL: artURL,
-                    progressFraction: fraction,
-                    target: .movie(id: movie.id),
-                    detailRoute: .movie(id: movie.id),
-                    isAvailable: movie.available
-                )
-
-            case .episode(let cwEpisode):
-                guard cwEpisode.hasEpisode else { return nil }
-                let episode = cwEpisode.episode
-                let code = CinemaFormatting.episodeCode(
-                    season: episode.seasonNumber,
-                    episode: episode.episodeNumber
-                )
-                let subtitle = episode.title.isEmpty ? code : "\(code) • \(episode.title)"
-                let artURL = firstNonEmpty([
-                    episode.stillURL,
-                    cwEpisode.seriesBackdropURL,
-                    cwEpisode.seriesPosterURL,
-                ])
-                return ContinueWatchingCard(
-                    id: "cw:episode:\(episode.id)",
-                    title: cwEpisode.seriesTitle,
-                    subtitle: subtitle,
-                    artURL: artURL,
-                    progressFraction: fraction,
-                    target: .episode(id: episode.id),
-                    detailRoute: cwEpisode.seriesID.isEmpty ? nil : .series(id: cwEpisode.seriesID),
-                    isAvailable: episode.available
-                )
-
-            case nil:
-                return nil
-            }
+        let shelves = response.shelves.enumerated().compactMap { index, shelf -> HomeShelf? in
+            let cards = shelfCards(shelf.items, shelfIndex: index)
+            guard !cards.isEmpty else { return nil }
+            return HomeShelf(id: "shelf:\(index)", title: shelf.title, cards: cards)
         }
 
-        let recentlyAdded = response.recentlyAdded.compactMap { item -> HomePosterCard? in
+        return HomeContent(heroes: heroes, shelves: shelves)
+    }
+
+    // A shelf led by an in-progress entry renders as landscape cards, any other as posters.
+    private static func shelfCards(
+        _ items: [Lumavault_Cinema_V1_ShelfItem],
+        shelfIndex: Int
+    ) -> HomeShelfCards {
+        let prefix = "shelf\(shelfIndex)"
+        if case .continueWatching = items.first?.item {
+            return .continueWatching(items.compactMap { item in
+                guard case .continueWatching(let entry) = item.item else { return nil }
+                return continueWatchingCard(entry)
+            })
+        }
+        return .posters(items.compactMap { item in
             switch item.item {
             case .movie(let movie):
-                return moviePosterCard(movie, prefix: "recent")
+                return moviePosterCard(movie, prefix: prefix)
             case .series(let series):
-                return seriesPosterCard(series, prefix: "recent")
-            case nil:
+                return seriesPosterCard(series, prefix: prefix)
+            case .outsideTitle, .continueWatching, nil:
                 return nil
             }
+        })
+    }
+
+    private static func continueWatchingCard(
+        _ entry: Lumavault_Cinema_V1_ContinueWatchingItem
+    ) -> ContinueWatchingCard? {
+        let progress = entry.hasProgress ? entry.progress : nil
+        let fraction = CinemaFormatting.progressFraction(for: progress)
+        switch entry.item {
+        case .movie(let movie):
+            let subtitle = [
+                movie.releaseYear > 0 ? String(movie.releaseYear) : "",
+                CinemaFormatting.runtime(minutes: movie.runtimeMinutes),
+            ].filter { !$0.isEmpty }.joined(separator: " • ")
+            let artURL = movie.backdropURL.isEmpty ? movie.posterURL : movie.backdropURL
+            return ContinueWatchingCard(
+                id: "cw:movie:\(movie.id)",
+                title: movie.title,
+                subtitle: subtitle,
+                artURL: artURL,
+                progressFraction: fraction,
+                target: .movie(id: movie.id),
+                detailRoute: .movie(id: movie.id),
+                isAvailable: movie.available
+            )
+
+        case .episode(let cwEpisode):
+            guard cwEpisode.hasEpisode else { return nil }
+            let episode = cwEpisode.episode
+            let code = CinemaFormatting.episodeCode(
+                season: episode.seasonNumber,
+                episode: episode.episodeNumber
+            )
+            let subtitle = episode.title.isEmpty ? code : "\(code) • \(episode.title)"
+            let artURL = firstNonEmpty([
+                episode.stillURL,
+                cwEpisode.seriesBackdropURL,
+                cwEpisode.seriesPosterURL,
+            ])
+            return ContinueWatchingCard(
+                id: "cw:episode:\(episode.id)",
+                title: cwEpisode.seriesTitle,
+                subtitle: subtitle,
+                artURL: artURL,
+                progressFraction: fraction,
+                target: .episode(id: episode.id),
+                detailRoute: cwEpisode.seriesID.isEmpty ? nil : .series(id: cwEpisode.seriesID),
+                isAvailable: episode.available
+            )
+
+        case nil:
+            return nil
         }
-
-        let movies = response.movies.map { moviePosterCard($0, prefix: "movies") }
-        let series = response.series.map { seriesPosterCard($0, prefix: "series") }
-
-        return HomeContent(
-            heroes: heroes,
-            continueWatching: continueWatching,
-            recentlyAdded: recentlyAdded,
-            movies: movies,
-            series: series
-        )
     }
 
     private static func resumeEpisodeMap(
