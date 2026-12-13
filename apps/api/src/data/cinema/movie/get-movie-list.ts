@@ -8,7 +8,7 @@ import type { DbOrTx } from '#/db/index.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
 import { and, ilike } from 'drizzle-orm'
 
-import { selectMovies, toPlayableMovies } from './select-movie.js'
+import { getMovieQuery, toPlayableMovies } from './get-movie-query.js'
 import type { PlayableMovie } from './types.js'
 
 /** A cursor-paged slice of playable movies ordered by creation time and ID, with optional title search. */
@@ -21,7 +21,7 @@ export async function getPlayableMoviesPage(
     limit: number
   },
 ): Promise<PlayableMovie[]> {
-  const { query, hasFile } = selectMovies(db, options.userId)
+  const { query, hasFile } = getMovieQuery(db, options.userId)
   const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(

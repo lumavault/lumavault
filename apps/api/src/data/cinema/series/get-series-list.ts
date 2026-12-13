@@ -8,7 +8,7 @@ import type { DbOrTx } from '#/db/index.js'
 import { cinemaSeries } from '#/db/schemas/cinema.js'
 import { and, ilike } from 'drizzle-orm'
 
-import { selectSeries, toPlayableSeries } from './select-series.js'
+import { getSeriesQuery, toPlayableSeries } from './get-series-query.js'
 import type { PlayableSeriesSummary } from './types.js'
 
 /** A cursor-paged slice of playable series ordered by creation time and ID, with optional title search. */
@@ -21,7 +21,7 @@ export async function getPlayableSeriesPage(
     limit: number
   },
 ): Promise<PlayableSeriesSummary[]> {
-  const { query } = selectSeries(db, options.userId, true)
+  const { query } = getSeriesQuery(db, options.userId, true)
   const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(

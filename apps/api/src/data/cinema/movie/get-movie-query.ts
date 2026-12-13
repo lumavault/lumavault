@@ -62,7 +62,7 @@ export function toPlayableMovies(rows: MovieQueryRow[]): PlayableMovie[] {
 }
 
 // Catalog movies left joined to their files; library reads add hasFile so movies with no file stay hidden.
-export function selectMovies(db: DbOrTx, userId: string) {
+export function getMovieQuery(db: DbOrTx, userId: string) {
   const movieFiles = playableMovieFiles(db)
   const query = db
     .select({

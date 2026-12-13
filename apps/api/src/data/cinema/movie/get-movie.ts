@@ -13,10 +13,10 @@ import { and, eq, inArray, isNotNull, or } from 'drizzle-orm'
 
 import {
   backdropClaim,
+  getMovieQuery,
   posterClaim,
-  selectMovies,
   toPlayableMovies,
-} from './select-movie.js'
+} from './get-movie-query.js'
 import type { MovieArtTarget, PlayableMovie } from './types.js'
 
 /** One playable movie with the caller's progress, or null when missing or it has no files. */
@@ -25,7 +25,7 @@ export async function getPlayableMovieById(
   movieId: string,
   userId: string,
 ): Promise<PlayableMovie | null> {
-  const { query, hasFile } = selectMovies(db, userId)
+  const { query, hasFile } = getMovieQuery(db, userId)
   const rows = await query
     .where(and(hasFile, eq(cinemaMovies.id, uuid(movieId))))
     .limit(1)

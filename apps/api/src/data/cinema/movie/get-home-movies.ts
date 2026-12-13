@@ -4,10 +4,10 @@ import { cinemaMovies, cinemaWatchProgress } from '#/db/schemas/cinema.js'
 import { and, desc, eq, gt } from 'drizzle-orm'
 
 import {
-  selectMovies,
+  getMovieQuery,
   toCatalogMovie,
   toPlayableMovies,
-} from './select-movie.js'
+} from './get-movie-query.js'
 import type { ContinueWatchingMovie, PlayableMovie } from './types.js'
 
 /** Playable movies ordered by most recently added media file first. */
@@ -15,7 +15,7 @@ export async function getRecentlyAddedMovies(
   db: DbOrTx,
   options: { userId: string; limit: number },
 ): Promise<PlayableMovie[]> {
-  const { query, movieFiles, hasFile } = selectMovies(db, options.userId)
+  const { query, movieFiles, hasFile } = getMovieQuery(db, options.userId)
   const rows = await query
     .where(hasFile)
     .orderBy(desc(movieFiles.addedAt), desc(cinemaMovies.id))
@@ -31,7 +31,7 @@ export async function getContinueWatchingMovies(
   db: DbOrTx,
   options: { userId: string; limit: number },
 ): Promise<ContinueWatchingMovie[]> {
-  const { query } = selectMovies(db, options.userId)
+  const { query } = getMovieQuery(db, options.userId)
   const rows = await query
     .where(
       and(

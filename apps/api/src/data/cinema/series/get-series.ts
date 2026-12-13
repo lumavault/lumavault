@@ -17,10 +17,10 @@ import { and, eq, inArray, or } from 'drizzle-orm'
 
 import {
   backdropClaim,
+  getSeriesQuery,
   posterClaim,
-  selectSeries,
   toPlayableSeries,
-} from './select-series.js'
+} from './get-series-query.js'
 import type {
   PlayableSeriesSummary,
   SeriesArtTarget,
@@ -61,7 +61,7 @@ export async function getPlayableSeriesById(
   seriesId: string,
   userId: string,
 ): Promise<PlayableSeriesSummary | null> {
-  const { query } = selectSeries(db, userId, true)
+  const { query } = getSeriesQuery(db, userId, true)
   const rows = await query
     .where(eq(cinemaSeries.id, uuid(seriesId)))
     .limit(1)

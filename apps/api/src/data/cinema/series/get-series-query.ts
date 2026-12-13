@@ -97,7 +97,7 @@ export function toPlayableSeries(
   })
 }
 
-export function selectSeries(db: DbOrTx, userId: string, withFile: boolean) {
+export function getSeriesQuery(db: DbOrTx, userId: string, withFile: boolean) {
   const stats = seriesStats(db, userId, withFile)
   const query = db
     .select({
