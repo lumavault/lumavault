@@ -27,11 +27,22 @@ struct SubtitleTests {
 
         1:00:00.000 --> 1:00:02.000
         <v Ada>
+
+        00:00:10.000 --> inf
+        Never ends
+
+        02:00.000 --> 02:01.000
+        Before a spaced line
+        \u{20}\t
+        02:02.000 --> 02:03.000
+        After a spaced line
         """.replacingOccurrences(of: "\n", with: "\r\n")
 
         #expect(WebVTT.parse(source) == [
             SubtitleCue(start: 1, end: 3.5, text: "Hello & welcome\nsecond line"),
             SubtitleCue(start: 62, end: 64.25, text: "No hours here"),
+            SubtitleCue(start: 120, end: 121, text: "Before a spaced line"),
+            SubtitleCue(start: 122, end: 123, text: "After a spaced line"),
         ])
     }
 

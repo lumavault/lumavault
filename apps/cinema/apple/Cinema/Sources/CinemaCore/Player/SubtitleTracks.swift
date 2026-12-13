@@ -74,7 +74,7 @@ public struct SubtitlePreference: Sendable {
     }
 
     // The saved language's track, falling back to one that shares its base language, so a
-    // saved "en" still picks "en-US". Tracks arrive with regular ones ahead of forced ones.
+    // saved "en" still picks "en-US". The first match in the server's order wins.
     public func preferredTrack(in tracks: [PlaybackSubtitleTrack]) -> PlaybackSubtitleTrack? {
         guard let language else { return nil }
         if let exact = tracks.first(where: { $0.language == language }) {

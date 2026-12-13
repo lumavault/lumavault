@@ -13,24 +13,28 @@ public struct SubtitleCue: Equatable, Sendable {
 }
 
 public enum WebVTT {
+    // The ampersand comes last, so an escaped entity such as &amp;lt; is not decoded twice.
     private static let entities = [
-        "&lt;": "<",
-        "&gt;": ">",
-        "&nbsp;": " ",
-        "&lrm;": "",
-        "&rlm;": "",
-        "&amp;": "&",
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&nbsp;", " "),
+        ("&lrm;", ""),
+        ("&rlm;", ""),
+        ("&amp;", "&"),
     ]
 
     // Reads the cues of a WebVTT file as plain text. Styling tags, cue settings and regions are
     // dropped, and a cue the parser cannot read is skipped rather than failing the whole file.
     public static func parse(_ source: String) -> [SubtitleCue] {
-        let normalized = source
+        // A line holding only spaces or tabs ends a cue just as an empty one does.
+        let blocks = source
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .split { $0.allSatisfy(\.isWhitespace) }
         var cues: [SubtitleCue] = []
-        for block in normalized.components(separatedBy: "\n\n") {
-            let lines = block.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        for block in blocks {
+            let lines = block.map(String.init)
             guard let timingIndex = lines.firstIndex(where: { $0.contains("-->") }),
                   let (start, end) = parseTiming(lines[timingIndex]) else {
                 continue
@@ -73,7 +77,7 @@ public enum WebVTT {
         guard parts.count == 2 || parts.count == 3 else { return nil }
         var total: TimeInterval = 0
         for part in parts {
-            guard let value = TimeInterval(part), value >= 0 else { return nil }
+            guard let value = TimeInterval(part), value.isFinite, value >= 0 else { return nil }
             total = total * 60 + value
         }
         return total
@@ -81,7 +85,7 @@ public enum WebVTT {
 
     private static func plainText(_ raw: String) -> String {
         var text = raw.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
-        for (entity, replacement) in entities.sorted(by: { $0.key > $1.key }) {
+        for (entity, replacement) in entities {
             text = text.replacingOccurrences(of: entity, with: replacement)
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)

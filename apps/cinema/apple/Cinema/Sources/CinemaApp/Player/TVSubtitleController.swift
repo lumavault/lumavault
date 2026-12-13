@@ -44,10 +44,12 @@ final class TVSubtitleController {
         configureLabel()
     }
 
-    // Called for every new stream. Starts the track in the viewer's saved language, if any.
+    // Called for every new stream. A refreshed link for the same title keeps the playing track,
+    // and a new title starts in the viewer's saved language, if any.
     func setTracks(_ newTracks: [PlaybackSubtitleTrack]) {
         tracks = newTracks
-        activate(preference.preferredTrack(in: newTracks))
+        let current = newTracks.first { $0.id == activeTrackID }
+        activate(current ?? preference.preferredTrack(in: newTracks))
     }
 
     func teardown() {
@@ -71,13 +73,18 @@ final class TVSubtitleController {
 
         guard let track else { return }
         loadTask = Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: track.url),
-                  !Task.isCancelled,
-                  let self,
-                  self.activeTrackID == track.id else {
+            let loaded = try? await URLSession.shared.data(from: track.url)
+            guard !Task.isCancelled, let self, self.activeTrackID == track.id else { return }
+            // A track that fails to load goes back to Off, so the menu never shows a track
+            // as playing while nothing is drawn. The saved language is left alone.
+            guard let (data, response) = loaded,
+                  (response as? HTTPURLResponse)?.statusCode == 200 else {
+                self.activate(nil)
                 return
             }
             self.cues = WebVTT.parse(String(decoding: data, as: UTF8.self))
+            // The time observer is silent while paused, so draw the current cue once now.
+            self.render(at: CMTimeGetSeconds(self.player.currentTime()))
             self.startObservingTime()
         }
     }
@@ -137,12 +144,16 @@ final class TVSubtitleController {
         let interval = CMTime(seconds: Self.cueRefreshSeconds, preferredTimescale: 600)
         timeObserver = Self.addPeriodicTimeObserver(player: player, interval: interval) { [weak self] seconds in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let text = WebVTT.text(at: seconds, in: self.cues)
-                if self.label.text != text {
-                    self.label.text = text
-                }
+                self?.render(at: seconds)
             }
+        }
+    }
+
+    private func render(at seconds: TimeInterval) {
+        guard seconds.isFinite else { return }
+        let text = WebVTT.text(at: seconds, in: cues)
+        if label.text != text {
+            label.text = text
         }
     }
 
