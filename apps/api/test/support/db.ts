@@ -9,6 +9,9 @@ import { pushSchema } from 'drizzle-kit/api'
 import pg from 'pg'
 import { inject } from 'vitest'
 
+// Databases dropped at once by the global teardown, well under Postgres's default 100 connections.
+const DROP_BATCH_SIZE = 20
+
 // Postgres error code sent to connections ended by drop database with (force).
 const ADMIN_SHUTDOWN = '57P01'
 
@@ -53,14 +56,19 @@ export async function dropRunDatabases(runId: string): Promise<void> {
       [runPrefix(runId)],
     ),
   )
-  // Drops running together share one checkpoint instead of waiting on one each.
-  await Promise.all(
-    res.rows.map(({ datname }) =>
-      withServer(serverUrl, (c) =>
-        c.query(`drop database if exists "${datname}" with (force)`),
-      ),
-    ),
-  )
+  // Drops running together share one checkpoint instead of waiting on one each. They run in
+  // batches, since one connection per database would pass the server's connection limit.
+  for (let i = 0; i < res.rows.length; i += DROP_BATCH_SIZE) {
+    await Promise.all(
+      res.rows
+        .slice(i, i + DROP_BATCH_SIZE)
+        .map(({ datname }) =>
+          withServer(serverUrl, (c) =>
+            c.query(`drop database if exists "${datname}" with (force)`),
+          ),
+        ),
+    )
+  }
 }
 
 function testServerUrl(): string {
