@@ -6,6 +6,8 @@ import {
   date,
   index,
   integer,
+  jsonb,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -47,6 +49,13 @@ export const cinemaVideoCodec = cinemaSchema.enum('video_codec', [
   'av1',
 ])
 
+// One official YouTube trailer or teaser of a movie or series. The trailers column keeps
+// them in display order.
+export type StoredTrailer = {
+  youtubeKey: string
+  name: string
+}
+
 // Catalog
 
 // One row per TMDB movie ID. Art paths are internal TMDB relative paths for the art worker;
@@ -84,6 +93,17 @@ export const cinemaMovies = cinemaSchema.table(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
     ),
+    // TMDB details kept by the details worker. Age rating is the US certification, and the
+    // score is the TMDB vote average, null when no one has voted.
+    ageRating: text('age_rating'),
+    tmdbScore: real('tmdb_score'),
+    trailers: jsonb('trailers').$type<StoredTrailer[]>().notNull().default([]),
+    // Failed details fetches in a row, and when the details worker fetches next. Null means
+    // never fetched, which the worker handles first.
+    detailsFailures: integer('details_failures').notNull().default(0),
+    detailsNextFetchAt: timestamp('details_next_fetch_at', {
+      withTimezone: true,
+    }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -108,6 +128,25 @@ export const cinemaMovies = cinemaSchema.table(
       sql`${t.backdropFailures} >= 0`,
     ),
     index('movies_created_at_id_idx').on(t.createdAt, t.id),
+    check(
+      'movies_age_rating_nonempty',
+      sql`${t.ageRating} is null or length(btrim(${t.ageRating})) > 0`,
+    ),
+    check(
+      'movies_tmdb_score_range',
+      sql`${t.tmdbScore} is null or ${t.tmdbScore} between 0 and 10`,
+    ),
+    check(
+      'movies_details_failures_nonnegative',
+      sql`${t.detailsFailures} >= 0`,
+    ),
+    // The details worker's due query: never fetched first, newest first, then by next fetch.
+    index('movies_details_never_fetched_idx')
+      .on(t.createdAt.desc(), t.id.desc())
+      .where(sql`${t.detailsNextFetchAt} is null`),
+    index('movies_details_next_fetch_at_idx')
+      .on(t.detailsNextFetchAt)
+      .where(sql`${t.detailsNextFetchAt} is not null`),
   ],
 )
 
@@ -144,6 +183,17 @@ export const cinemaSeries = cinemaSchema.table(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
     ),
+    // TMDB details kept by the details worker. Age rating is the US certification, and the
+    // score is the TMDB vote average, null when no one has voted.
+    ageRating: text('age_rating'),
+    tmdbScore: real('tmdb_score'),
+    trailers: jsonb('trailers').$type<StoredTrailer[]>().notNull().default([]),
+    // Failed details fetches in a row, and when the details worker fetches next. Null means
+    // never fetched, which the worker handles first.
+    detailsFailures: integer('details_failures').notNull().default(0),
+    detailsNextFetchAt: timestamp('details_next_fetch_at', {
+      withTimezone: true,
+    }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -164,6 +214,25 @@ export const cinemaSeries = cinemaSchema.table(
       sql`${t.firstAirYear} is null or ${t.firstAirYear} > 0`,
     ),
     index('series_created_at_id_idx').on(t.createdAt, t.id),
+    check(
+      'series_age_rating_nonempty',
+      sql`${t.ageRating} is null or length(btrim(${t.ageRating})) > 0`,
+    ),
+    check(
+      'series_tmdb_score_range',
+      sql`${t.tmdbScore} is null or ${t.tmdbScore} between 0 and 10`,
+    ),
+    check(
+      'series_details_failures_nonnegative',
+      sql`${t.detailsFailures} >= 0`,
+    ),
+    // The details worker's due query: never fetched first, newest first, then by next fetch.
+    index('series_details_never_fetched_idx')
+      .on(t.createdAt.desc(), t.id.desc())
+      .where(sql`${t.detailsNextFetchAt} is null`),
+    index('series_details_next_fetch_at_idx')
+      .on(t.detailsNextFetchAt)
+      .where(sql`${t.detailsNextFetchAt} is not null`),
   ],
 )
 
