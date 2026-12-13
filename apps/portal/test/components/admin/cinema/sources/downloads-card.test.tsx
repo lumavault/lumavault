@@ -375,22 +375,48 @@ describe('Cinema downloads card', () => {
     )
   })
 
-  it('shows the front of a long queue, not its newest jobs', async () => {
+  it('groups a long series queue into one card that opens to every episode in claim order', async () => {
     // The API lists newest first, so the job that runs next arrives last.
     const queue: JobInit[] = Array.from({ length: 30 }, (_, index) => ({
       ...QUEUED,
       id: `job-dune-${index}`,
+      target: {
+        target: {
+          case: 'episode' as const,
+          value: {
+            tmdbSeriesId: 90210,
+            seasonNumber: 1,
+            episodeNumber: 30 - index,
+          },
+        },
+      },
       displayTitle: `Dune S01E${String(30 - index).padStart(2, '0')}`,
       createdAt: timestampFromMs(T0 + (30 - index) * 1000),
     }))
     renderDownloads({ jobs: [DOWNLOADING, ...queue] })
 
+    const card = await screen.findByRole('article', {
+      name: 'Dune: 30 episodes queued',
+    })
+    expect(within(card).getByText('#1–30')).toBeInTheDocument()
+    expect(within(card).getByText('S01E01 to S01E30')).toBeInTheDocument()
+    // Closed, the card stands in for all thirty jobs.
     expect(
-      await screen.findByRole('article', { name: 'Queue #1: Dune S01E01' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('article', { name: /Dune S01E30/ }),
+      screen.queryByRole('article', { name: /^Queue #/ }),
     ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Episodes of Dune' }))
+    const episodes = within(
+      screen.getByRole('list', { name: 'Queued episodes of Dune' }),
+    ).getAllByRole('article')
+    expect(episodes).toHaveLength(30)
+    expect(episodes[0]).toHaveAccessibleName('Queue #1: Dune S01E01')
+    expect(episodes[29]).toHaveAccessibleName('Queue #30: Dune S01E30')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Dune S01E30' }))
+    expect(
+      await screen.findByRole('alertdialog', { name: 'Cancel Dune S01E30?' }),
+    ).toBeInTheDocument()
   })
 
   it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
