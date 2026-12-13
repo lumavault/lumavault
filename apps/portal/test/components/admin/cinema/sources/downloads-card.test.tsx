@@ -419,6 +419,32 @@ describe('Cinema downloads card', () => {
     ).toBeInTheDocument()
   })
 
+  it("gives only the first position when another title sits between a show's episodes", async () => {
+    renderDownloads({
+      jobs: [
+        QUEUED,
+        {
+          ...READY,
+          id: 'job-heat-queued',
+          priority: RequestPriority.MEDIUM,
+          status: DownloadJobStatus.QUEUED,
+          createdAt: timestampFromMs(T0 + 3000),
+        },
+        {
+          ...QUEUED,
+          id: 'job-dune-3',
+          displayTitle: 'Dune S01E03',
+          createdAt: timestampFromMs(T0 + 4000),
+        },
+      ],
+    })
+
+    const card = await screen.findByRole('article', {
+      name: 'Dune: 2 episodes queued',
+    })
+    expect(within(card).getByText('from #1')).toBeInTheDocument()
+  })
+
   it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
     const calls = renderDownloads()
     await openHistoryTab()
