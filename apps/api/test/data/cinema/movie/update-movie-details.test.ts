@@ -225,6 +225,34 @@ describe('updateMovieDetails', () => {
     expect(await database.db.select().from(cinemaPeople)).toHaveLength(3)
   })
 
+  it('skips people and genres with a blank name instead of failing the save', async () => {
+    const movieId = await createMovie()
+    const details = titleDetails()
+    await updateMovieDetails(
+      database.db,
+      movieId,
+      titleDetails({
+        genres: [...details.genres, { tmdbId: 99, name: '  ' }],
+        cast: [
+          { tmdbId: 1, name: '   ', profilePath: null, character: 'Extra' },
+          ...details.cast,
+        ],
+      }),
+      NOW,
+    )
+
+    const stored = await storedDetails(movieId)
+    expect(stored.genres.map((g) => g.tmdbId)).toEqual([28, 878])
+    expect(
+      stored.credits
+        .filter((c) => c.role === 'cast')
+        .map((c) => [c.tmdbId, c.position]),
+    ).toEqual([
+      [6384, 0],
+      [2975, 1],
+    ])
+  })
+
   it('stores a person shared by two titles once', async () => {
     const first = await createMovie(603)
     const second = await createMovie(604)

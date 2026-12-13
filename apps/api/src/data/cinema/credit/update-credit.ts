@@ -12,7 +12,8 @@ import type { CreditRole } from './types.js'
 
 /**
  * Replaces a title's cast and crew, storing each person once. Crew are directors of a movie
- * or creators of a series. List order is the stored position within each role.
+ * or creators of a series. List order is the stored position within each role. A person
+ * createPeople skipped is left out.
  */
 export async function updateTitleCredits(
   db: DbOrTx,
@@ -24,15 +25,17 @@ export async function updateTitleCredits(
 
   const owner = titleOwner(title)
   const crewRole: CreditRole = title.kind === 'movie' ? 'director' : 'creator'
+  const cast = credits.cast.filter((c) => personIds.has(c.tmdbId))
+  const crew = credits.crew.filter((c) => personIds.has(c.tmdbId))
   const rows = [
-    ...credits.cast.map((c, position) => ({
+    ...cast.map((c, position) => ({
       ...owner,
       personId: personIds.get(c.tmdbId)!,
       role: 'cast' as const,
       character: c.character || null,
       position,
     })),
-    ...credits.crew.map((c, position) => ({
+    ...crew.map((c, position) => ({
       ...owner,
       personId: personIds.get(c.tmdbId)!,
       role: crewRole,

@@ -5,13 +5,19 @@ import { inArray, or, sql } from 'drizzle-orm'
 
 /**
  * Inserts each TMDB person or refreshes their name and photo path, and returns the stored
- * person ID for each TMDB person ID. A person credited twice is stored once.
+ * person ID for each TMDB person ID. A person credited twice is stored once, and a person
+ * with a blank name is skipped.
  */
 export async function createPeople(
   db: DbOrTx,
   people: TmdbPerson[],
 ): Promise<Map<number, string>> {
-  const byTmdbId = new Map(people.map((p) => [p.tmdbId, p]))
+  const byTmdbId = new Map(
+    people
+      .map((p) => ({ ...p, name: p.name.trim() }))
+      .filter((p) => p.name)
+      .map((p) => [p.tmdbId, p]),
+  )
   if (byTmdbId.size === 0) {
     return new Map()
   }
