@@ -14,10 +14,11 @@ export async function createGenres(
   const values = genres
     .map((g) => ({ tmdbId: g.tmdbId, name: g.name.trim() }))
     .filter((g) => g.name)
+    .sort((a, b) => a.tmdbId - b.tmdbId)
   if (values.length === 0) {
     return new Map()
   }
-  // Do nothing on conflict takes no lock on existing genres, so saves sharing genres never deadlock.
+  // Do nothing takes no lock on existing genres, and sorting keeps new ones in one lock order.
   await db.insert(cinemaGenres).values(values).onConflictDoNothing()
   const rows = await db
     .select({ id: cinemaGenres.id, tmdbId: cinemaGenres.tmdbId })
