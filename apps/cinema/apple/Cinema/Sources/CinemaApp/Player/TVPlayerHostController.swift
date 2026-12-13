@@ -15,6 +15,7 @@ final class TVPlayerHostController {
     let player: AVPlayer
     let controller: AVPlayerViewController
 
+    private let subtitles: TVSubtitleController
     private weak var coordinator: CinemaPlayerCoordinator?
     private var loadedGeneration: Int?
     private var isTornDown = false
@@ -46,6 +47,7 @@ final class TVPlayerHostController {
         self.coordinator = coordinator
         self.player = AVPlayer()
         self.controller = AVPlayerViewController()
+        self.subtitles = TVSubtitleController(player: player, controller: controller)
 
         configureAudioSession()
         controller.player = player
@@ -65,6 +67,7 @@ final class TVPlayerHostController {
         )
         observeItem(item, generation: stream.generation)
         player.replaceCurrentItem(with: item)
+        subtitles.setTracks(stream.subtitleTracks)
 
         artworkTask?.cancel()
         if !stream.artworkURL.isEmpty {
@@ -119,6 +122,7 @@ final class TVPlayerHostController {
 
         await model.handleDismiss()
 
+        subtitles.teardown()
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemStatusObservation?.invalidate()
