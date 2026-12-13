@@ -109,7 +109,7 @@ export function QueueTierList({
                   No jobs waiting in Tier {tier.rank}.
                 </span>
               ) : (
-                <div className="flex flex-wrap gap-2.5">
+                <div className="flex w-full flex-wrap gap-2.5">
                   {groupQueuedByTitle(items).map((group) => {
                     const first = group.items[0]!
                     if (group.items.length === 1) {

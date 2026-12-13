@@ -26,6 +26,9 @@ export function QueuedSeriesCard({
   const last = group.items[group.items.length - 1]!
   const firstLabel = targetBadgeLabel(first.job)
   const lastLabel = targetBadgeLabel(last.job)
+  // Other titles can sit between a show's episodes, so a range would overstate its place.
+  const isContiguous =
+    last.queuePosition - first.queuePosition === group.items.length - 1
 
   return (
     <article
@@ -38,7 +41,9 @@ export function QueuedSeriesCard({
         className="w-full rounded-none border-0 border-b"
       >
         <span className="absolute top-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white shadow-xs">
-          #{first.queuePosition}–{last.queuePosition}
+          {isContiguous
+            ? `#${first.queuePosition}–${last.queuePosition}`
+            : `from #${first.queuePosition}`}
         </span>
         <span className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1 py-0.5 text-[10px] font-semibold text-white">
           {group.items.length} episodes
