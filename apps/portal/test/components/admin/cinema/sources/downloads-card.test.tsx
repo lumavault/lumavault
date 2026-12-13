@@ -375,6 +375,24 @@ describe('Cinema downloads card', () => {
     )
   })
 
+  it('shows the front of a long queue, not its newest jobs', async () => {
+    // The API lists newest first, so the job that runs next arrives last.
+    const queue: JobInit[] = Array.from({ length: 30 }, (_, index) => ({
+      ...QUEUED,
+      id: `job-dune-${index}`,
+      displayTitle: `Dune S01E${String(30 - index).padStart(2, '0')}`,
+      createdAt: timestampFromMs(T0 + (30 - index) * 1000),
+    }))
+    renderDownloads({ jobs: [DOWNLOADING, ...queue] })
+
+    expect(
+      await screen.findByRole('article', { name: 'Queue #1: Dune S01E01' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('article', { name: /Dune S01E30/ }),
+    ).not.toBeInTheDocument()
+  })
+
   it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
     const calls = renderDownloads()
     await openHistoryTab()

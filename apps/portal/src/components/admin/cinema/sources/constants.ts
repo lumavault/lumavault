@@ -6,7 +6,7 @@ export const DEFAULT_WORKER_SLOTS = 6
 
 export const DOWNLOADS_REFRESH_MS = 5000
 
-// The API's largest page, so the live view sees every running job and the front of the queue.
+// The API's largest page, so the live view sees every running job and up to 200 queued jobs.
 export const ACTIVE_JOBS_PAGE_SIZE = 200
 
 // Steps after the fetch ends, when the downloader stops sending live stats.
