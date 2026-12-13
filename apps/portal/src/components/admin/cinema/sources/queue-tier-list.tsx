@@ -1,4 +1,5 @@
 // Tier-list style priority queue displaying queued download jobs in claim order with poster art.
+import * as React from 'react'
 import {
   RequestMode,
   type DownloadJob,
@@ -8,11 +9,16 @@ import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
 import { MODE_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
 import {
+  groupQueuedByTitle,
   targetBadgeLabel,
   type QueuedJobEntry,
   type QueuedTierGroup,
 } from '#/components/admin/cinema/sources/download-queue-model'
 import { JobPoster } from '#/components/admin/cinema/sources/job-poster'
+import {
+  QueuedEpisodeList,
+  QueuedSeriesCard,
+} from '#/components/admin/cinema/sources/queue-series-group'
 import {
   ClockIcon,
   InfoIcon,
@@ -34,6 +40,19 @@ export function QueueTierList({
   onCancel,
 }: QueueTierListProps) {
   const totalQueued = tiers.reduce((sum, group) => sum + group.items.length, 0)
+  const [openGroups, setOpenGroups] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+
+  function toggleGroup(key: string) {
+    setOpenGroups((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) {
+        next.add(key)
+      }
+      return next
+    })
+  }
 
   return (
     <section aria-label="Priority queue" className="flex flex-col gap-3">
@@ -51,7 +70,8 @@ export function QueueTierList({
         </span>
       </div>
 
-      <div className="flex flex-col divide-y overflow-hidden rounded-lg border">
+      {/* A fixed height, so a long queue scrolls here and never stretches the page. */}
+      <div className="flex max-h-[26rem] flex-col divide-y overflow-y-auto rounded-lg border">
         {tiers.map(({ tier, items }) => (
           <div
             key={tier.key}
@@ -90,14 +110,37 @@ export function QueueTierList({
                 </span>
               ) : (
                 <div className="flex flex-wrap gap-2.5">
-                  {items.map((entry) => (
-                    <QueuedPosterCard
-                      key={entry.job.id}
-                      entry={entry}
-                      onInspect={() => onInspect(entry)}
-                      onCancel={() => onCancel(entry.job)}
-                    />
-                  ))}
+                  {groupQueuedByTitle(items).map((group) => {
+                    const first = group.items[0]!
+                    if (group.items.length === 1) {
+                      return (
+                        <QueuedPosterCard
+                          key={group.key}
+                          entry={first}
+                          onInspect={() => onInspect(first)}
+                          onCancel={() => onCancel(first.job)}
+                        />
+                      )
+                    }
+                    const groupKey = `${tier.key}:${group.key}`
+                    const isOpen = openGroups.has(groupKey)
+                    return (
+                      <React.Fragment key={group.key}>
+                        <QueuedSeriesCard
+                          group={group}
+                          isOpen={isOpen}
+                          onToggle={() => toggleGroup(groupKey)}
+                        />
+                        {isOpen ? (
+                          <QueuedEpisodeList
+                            group={group}
+                            onInspect={onInspect}
+                            onCancel={onCancel}
+                          />
+                        ) : null}
+                      </React.Fragment>
+                    )
+                  })}
                 </div>
               )}
             </div>

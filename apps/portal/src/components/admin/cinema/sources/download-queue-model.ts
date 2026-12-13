@@ -134,6 +134,13 @@ export interface QueuedTierGroup {
   items: QueuedJobEntry[]
 }
 
+/** One title's queued jobs in a tier: a movie, or every waiting episode of one series. */
+export interface QueuedTitleGroup {
+  key: string
+  title: string
+  items: QueuedJobEntry[]
+}
+
 export interface CatalogLookup {
   key: string
   query: string
@@ -325,6 +332,34 @@ export function buildQueueTiers(queued: EnrichedJob[]): QueuedTierGroup[] {
     tier,
     items: buckets.get(tier.key) ?? [],
   }))
+}
+
+/** Groups a tier's jobs by title, keeping each group where its first job sits in claim order. */
+export function groupQueuedByTitle(
+  items: QueuedJobEntry[],
+): QueuedTitleGroup[] {
+  const groups = new Map<string, QueuedTitleGroup>()
+  for (const entry of items) {
+    const target = entry.job.target?.target
+    const key =
+      target?.case === 'episode'
+        ? `series:${target.value.tmdbSeriesId}`
+        : `job:${entry.job.id}`
+    const group = groups.get(key)
+    if (group) {
+      group.items.push(entry)
+    } else {
+      groups.set(key, {
+        key,
+        title:
+          target?.case === 'episode'
+            ? (catalogLookupForJob(entry.job)?.query ?? entry.job.displayTitle)
+            : entry.job.displayTitle,
+        items: [entry],
+      })
+    }
+  }
+  return [...groups.values()]
 }
 
 /** Whole or one-decimal percent downloaded, or null when total size is not yet known. */
