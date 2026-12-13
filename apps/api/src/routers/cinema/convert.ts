@@ -17,6 +17,7 @@ import {
   type AudioTrackSchema,
   type CatalogSearchResultSchema,
   type EpisodeSchema,
+  type GenreSchema,
   type GetCatalogSeasonResponseSchema,
   type GetCatalogSeriesResponseSchema,
   type GetDownloadResponseSchema,
@@ -42,10 +43,7 @@ import type {
   PlayableOriginalFile,
 } from '#/data/cinema/media-file/types.js'
 import type { CatalogMovie } from '#/data/cinema/movie/types.js'
-import type {
-  CatalogSeriesSummary,
-  PlayableSeriesSummary,
-} from '#/data/cinema/series/types.js'
+import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
 import type { SubtitleTrackRow } from '#/data/cinema/subtitle/types.js'
 import type {
   WatchProgressRow,
@@ -465,15 +463,24 @@ export function seriesBaseFields(
   }
 }
 
-/** A playable series summary as a CinemaService SeriesSummary message. */
+/** A series summary as a CinemaService SeriesSummary message, not available when no episode has a file. */
 export function seriesSummaryToWire(
-  series: PlayableSeriesSummary,
+  series: CatalogSeriesSummary,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof SeriesSummarySchema> {
   return {
     ...seriesBaseFields(series, artUrl),
     totalSizeBytes: series.totalSizeBytes,
+    available: series.addedAt !== null,
   }
+}
+
+/** A genre as a CinemaService Genre message. */
+export function genreToWire(genre: {
+  id: string
+  name: string
+}): MessageInitShape<typeof GenreSchema> {
+  return { id: genre.id, name: genre.name }
 }
 
 /** An episode row as a CinemaService Episode message, not available with added_at unset when it has no file. */

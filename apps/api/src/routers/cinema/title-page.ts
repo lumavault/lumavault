@@ -48,5 +48,12 @@ export const module: ApiModule = {
       }
       return { series: seriesToWire(series, episodes, artUrl) }
     })
+
+    router.rpc(CinemaService.method.getOutsideTitle, () => {
+      throw new ConnectError(
+        'GetOutsideTitle is not implemented',
+        Code.Unimplemented,
+      )
+    })
   },
 }
