@@ -139,6 +139,7 @@ final class AVPlayerHostController {
             assetOptions[AVURLAssetOverrideMIMETypeKey] = stream.mimeType
         }
         let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
+        PlaybackFailureLog.recordLoad(url: stream.url, mimeType: stream.mimeType)
         let item = AVPlayerItem(asset: asset)
         // Keep initial buffering responsive over remote connections and tunnels.
         item.preferredForwardBufferDuration = 5
@@ -423,6 +424,9 @@ final class AVPlayerHostController {
         onChange: @escaping @Sendable (AVPlayerItem.Status, CMTime, Bool) -> Void
     ) -> NSKeyValueObservation {
         item.observe(\.status, options: [.initial, .new]) { observedItem, _ in
+            if observedItem.status == .failed {
+                PlaybackFailureLog.record(item: observedItem, error: observedItem.error)
+            }
             onChange(observedItem.status, observedItem.duration, isDecodeFailure(observedItem.error))
         }
     }
@@ -460,6 +464,9 @@ final class AVPlayerHostController {
             queue: .main
         ) { notification in
             let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            if let item = notification.object as? AVPlayerItem {
+                PlaybackFailureLog.record(item: item, error: error)
+            }
             onFailure(isDecodeFailure(error))
         }
     }
