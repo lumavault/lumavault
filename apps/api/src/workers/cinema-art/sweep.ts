@@ -38,7 +38,7 @@ export interface ArtSweepSummary {
   replaced: number
   cleared: number
   failed: number
-  /** Slots whose image kept returning 404, left alone until TMDB reports a new path. */
+  /** Slots whose image kept returning 404 or is too large, left alone until TMDB reports a new path. */
   gaveUp: number
   stoppedByRateLimit: boolean
 }
