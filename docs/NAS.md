@@ -112,7 +112,9 @@ mkdir -p ~/lumavault && cd ~/lumavault
 SHA=<full commit hash>
 curl -fsSLo compose.yaml "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/compose.yaml"
 curl -fsSLo .env "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/.env.example"
+curl -fsSLo upgrade.sh "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/upgrade.sh"
 chmod 600 .env
+chmod +x upgrade.sh
 ```
 
 The images are public, so pulling them needs no sign-in. If a pull answers "denied" or
@@ -382,20 +384,35 @@ docker compose stop
 
 ## Upgrade
 
-1. Set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit. Download that commit's
-   `compose.yaml` as in step 3, and compare its `.env.example` with your `.env` for new
-   settings.
-2. Stop the API, so nothing writes to the database while it is copied and upgraded:
+Sign in to the NAS over SSH and run the upgrade script in the stack folder:
 
-   ```bash
-   docker compose stop api
-   ```
+```bash
+cd ~/lumavault && ./upgrade.sh
+```
 
-3. Start the stack again. It pulls the new images, runs the migrations, then starts the API:
+It upgrades to the newest commit on `main` whose images are published. To pick the version
+yourself, add its commit hash, full or short:
 
-   ```bash
-   docker compose up -d
-   ```
+```bash
+./upgrade.sh 28335bd
+```
+
+The script does the risky checks while the old version is still serving:
+
+- It downloads that commit's `compose.yaml` and lists any settings its `.env.example` has that
+  your `.env` does not.
+- It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
+  fails, it puts the old files back and the stack keeps running, untouched.
+- Only then does it stop the API, so nothing writes to the database while it is copied and
+  upgraded, and start the stack again. It waits until every container is healthy.
+
+It ends by saying whether newer commits on `main` are still waiting for their images. A commit
+gets its images a few minutes after it lands, once its tests pass, so run the script again later
+to pick those up.
+
+To upgrade by hand instead, set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit, download
+that commit's `compose.yaml` as in step 3, run `docker compose stop api`, then
+`docker compose up -d`.
 
 When the new version changes the database, `migrate` first saves a copy of Postgres in the
 dumps folder, named by the time it was taken, such as `lumavault-2026-12-10T06-43-43Z.dump`.

@@ -20,6 +20,7 @@ public struct ActivePlaybackStream: Equatable, Sendable {
     public let subtitle: String?
     public let artworkURL: String
     public let nextEpisode: Lumavault_Cinema_V1_Episode?
+    public let subtitleTracks: [PlaybackSubtitleTrack]
 
     public func isExpired(now: Date) -> Bool {
         guard let expiresAt else {
@@ -286,7 +287,8 @@ public final class CinemaPlayerSessionModel {
                 title: metadata.title,
                 subtitle: metadata.subtitle,
                 artworkURL: metadata.artworkURL,
-                nextEpisode: response.hasNextEpisode ? response.nextEpisode : nil
+                nextEpisode: response.hasNextEpisode ? response.nextEpisode : nil,
+                subtitleTracks: PlaybackSubtitleTrack.tracks(from: response.subtitles)
             )
             state = .ready(stream)
         } catch let error as ConnectError {
