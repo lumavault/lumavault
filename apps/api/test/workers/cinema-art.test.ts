@@ -261,28 +261,29 @@ describe('cinema-art worker with fake Gateway', () => {
     res: ServerResponse,
   ): void {
     const map: Record<string, { bytes: Uint8Array; type: string }> = {
-      '/t/p/original/poster-a.jpg': {
+      '/poster-a.jpg': {
         bytes: SAMPLE_JPEG_A,
         type: 'image/jpeg',
       },
-      '/t/p/original/poster-b.png': {
+      '/poster-b.png': {
         bytes: SAMPLE_PNG_A,
         type: 'image/png',
       },
-      '/t/p/original/backdrop-a.jpg': {
+      '/backdrop-a.jpg': {
         bytes: SAMPLE_JPEG_B,
         type: 'image/jpeg',
       },
-      '/t/p/original/still-a.webp': {
+      '/still-a.webp': {
         bytes: SAMPLE_WEBP,
         type: 'image/webp',
       },
-      '/t/p/original/still-b.png': {
+      '/still-b.png': {
         bytes: SAMPLE_PNG_B,
         type: 'image/png',
       },
     }
-    const found = map[req.path]
+    // Served at any size tier, since tests reuse one file for different art slots.
+    const found = map[req.path.slice(req.path.lastIndexOf('/'))]
     if (found) {
       sendImage(res, found.bytes, found.type)
       return
@@ -347,7 +348,7 @@ describe('cinema-art worker with fake Gateway', () => {
       }
     }
     const deadRequests = () =>
-      imageServer.requests.filter((r) => r.path === '/t/p/original/dead.jpg')
+      imageServer.requests.filter((r) => r.path === '/t/p/w500/dead.jpg')
         .length
 
     // The poster 404s while the backdrop on the same row is still copied.
@@ -494,7 +495,7 @@ describe('cinema-art worker with fake Gateway', () => {
     // Only movieA was requested (1 initial attempt + 1 retry), not movieB.
     expect(
       imageServer.requests.every(
-        (r) => r.path === '/t/p/original/poster-a.jpg',
+        (r) => r.path === '/t/p/w500/poster-a.jpg',
       ),
     ).toBe(true)
 
@@ -523,94 +524,6 @@ describe('cinema-art worker with fake Gateway', () => {
     expect(afterA?.posterSyncedPath).toBe('/poster-a.jpg')
     expect(afterB?.posterObjectId).toBeTruthy()
     expect(afterB?.posterSyncedPath).toBe('/poster-b.png')
-  })
-
-  it('falls back to largest fixed TMDB size when an original image exceeds maxBytes', async () => {
-    const hugeBody = new Uint8Array(64).fill(0xab)
-    const [movie] = await database.db
-      .insert(cinemaMovies)
-      .values({
-        tmdbId: uniqueTmdbId(),
-        title: 'Big Art Movie',
-        posterPath: '/big-poster.jpg',
-        backdropPath: '/big-backdrop.jpg',
-      })
-      .returning()
-    const [series] = await database.db
-      .insert(cinemaSeries)
-      .values({ tmdbId: uniqueTmdbId(), title: 'Big Show' })
-      .returning()
-    const [episode] = await database.db
-      .insert(cinemaEpisodes)
-      .values({
-        seriesId: series!.id,
-        tmdbId: uniqueTmdbId(),
-        seasonNumber: 1,
-        episodeNumber: 1,
-        title: 'Pilot',
-        stillPath: '/big-still.png',
-      })
-      .returning()
-
-    imageHandler = (req, res) => {
-      if (req.path.startsWith('/t/p/original/')) {
-        sendImage(res, hugeBody, 'image/jpeg')
-        return
-      }
-      if (req.path === '/t/p/w780/big-poster.jpg') {
-        sendImage(res, SAMPLE_JPEG_A, 'image/jpeg')
-        return
-      }
-      if (req.path === '/t/p/w1280/big-backdrop.jpg') {
-        sendImage(res, SAMPLE_JPEG_B, 'image/jpeg')
-        return
-      }
-      if (req.path === '/t/p/w300/big-still.png') {
-        sendImage(res, SAMPLE_WEBP, 'image/webp')
-        return
-      }
-      res.writeHead(404)
-      res.end('not found')
-    }
-
-    const summary = await copyPendingCinemaArt(ctx, {
-      imageBaseUrl: imageServer.imageBaseUrl,
-      maxBytes: 32,
-      onError: () => {},
-    })
-    expect(summary).toEqual({
-      copied: 3,
-      replaced: 0,
-      cleared: 0,
-      failed: 0,
-      gaveUp: 0,
-      stoppedByRateLimit: false,
-    })
-
-    expect(imageServer.requests.map((r) => r.path)).toEqual([
-      '/t/p/original/big-poster.jpg',
-      '/t/p/w780/big-poster.jpg',
-      '/t/p/original/big-backdrop.jpg',
-      '/t/p/w1280/big-backdrop.jpg',
-      '/t/p/original/big-still.png',
-      '/t/p/w300/big-still.png',
-    ])
-
-    const [movieAfter] = await database.db
-      .select()
-      .from(cinemaMovies)
-      .where(eq(cinemaMovies.id, movie!.id))
-    const [epAfter] = await database.db
-      .select()
-      .from(cinemaEpisodes)
-      .where(eq(cinemaEpisodes.id, episode!.id))
-    expect(gateway.blobs.get(movieAfter!.posterObjectId!)).toEqual(
-      SAMPLE_JPEG_A,
-    )
-    expect(gateway.blobs.get(movieAfter!.backdropObjectId!)).toEqual(
-      SAMPLE_JPEG_B,
-    )
-    expect(gateway.blobs.get(epAfter!.stillObjectId!)).toEqual(SAMPLE_WEBP)
   })
 
   it('rejects non-image content types, SVG, empty bodies, and unsafe paths without blocking other titles', async () => {
@@ -645,17 +558,17 @@ describe('cinema-art worker with fake Gateway', () => {
       .returning()
 
     imageHandler = (req, res) => {
-      if (req.path === '/t/p/original/html-page.jpg') {
+      if (req.path === '/t/p/w500/html-page.jpg') {
         res.writeHead(200, { 'content-type': 'text/html' })
         res.end('<html>error</html>')
         return
       }
-      if (req.path === '/t/p/original/svg-image.svg') {
+      if (req.path === '/t/p/w1280/svg-image.svg') {
         res.writeHead(200, { 'content-type': 'image/svg+xml' })
         res.end('<svg></svg>')
         return
       }
-      if (req.path === '/t/p/original/empty-body.jpg') {
+      if (req.path === '/t/p/w1280/empty-body.jpg') {
         res.writeHead(200, { 'content-type': 'image/jpeg' })
         res.end()
         return
@@ -763,13 +676,13 @@ describe('cinema-art worker with fake Gateway', () => {
       .returning()
 
     imageHandler = async (req, res) => {
-      if (req.path === '/t/p/original/poster-a.jpg') {
+      if (req.path === '/t/p/w500/poster-a.jpg') {
         await database.db
           .update(cinemaMovies)
           .set({ posterPath: '/poster-b.png' })
           .where(eq(cinemaMovies.id, changingMovie!.id))
       }
-      if (req.path === '/t/p/original/backdrop-a.jpg') {
+      if (req.path === '/t/p/w500/backdrop-a.jpg') {
         await database.db
           .delete(cinemaMovies)
           .where(eq(cinemaMovies.id, deletingMovie!.id))
@@ -880,7 +793,7 @@ describe('cinema-art worker with fake Gateway', () => {
       .returning()
 
     imageHandler = (req, res) => {
-      if (req.path === '/t/p/original/poster-no-ct.webp') {
+      if (req.path === '/t/p/w500/poster-no-ct.webp') {
         res.writeHead(200, { 'content-type': 'application/octet-stream' })
         res.end(Buffer.from(SAMPLE_WEBP))
         return
@@ -929,35 +842,35 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     res: ServerResponse,
   ): void {
     const assets: Record<string, { bytes: Uint8Array; type: string }> = {
-      '/t/p/original/dune-poster-v1.jpg': {
+      '/t/p/w500/dune-poster-v1.jpg': {
         bytes: SAMPLE_JPEG_A,
         type: 'image/jpeg',
       },
-      '/t/p/original/dune-poster-v2.png': {
+      '/t/p/w500/dune-poster-v2.png': {
         bytes: SAMPLE_PNG_B,
         type: 'image/png',
       },
-      '/t/p/original/dune-backdrop.jpg': {
+      '/t/p/w1280/dune-backdrop.jpg': {
         bytes: SAMPLE_JPEG_B,
         type: 'image/jpeg',
       },
-      '/t/p/original/andor-poster.png': {
+      '/t/p/w500/andor-poster.png': {
         bytes: SAMPLE_PNG_A,
         type: 'image/png',
       },
-      '/t/p/original/andor-poster-v2.jpg': {
+      '/t/p/w500/andor-poster-v2.jpg': {
         bytes: SAMPLE_JPEG_B,
         type: 'image/jpeg',
       },
-      '/t/p/original/andor-backdrop.webp': {
+      '/t/p/w1280/andor-backdrop.webp': {
         bytes: SAMPLE_WEBP,
         type: 'image/webp',
       },
-      '/t/p/original/andor-s01e01-v1.jpg': {
+      '/t/p/w300/andor-s01e01-v1.jpg': {
         bytes: SAMPLE_JPEG_A,
         type: 'image/jpeg',
       },
-      '/t/p/original/andor-s01e01-v2.webp': {
+      '/t/p/w300/andor-s01e01-v2.webp': {
         bytes: SAMPLE_WEBP,
         type: 'image/webp',
       },
@@ -1114,7 +1027,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     expect(serializedBefore).not.toContain('dune-poster-v1')
     expect(serializedBefore).not.toContain('andor-s01e01-v1')
 
-    // First sweep copies all 5 original-resolution art assets into the running Gateway.
+    // First sweep copies all 5 art assets into the running Gateway.
     const firstSweep = await copyPendingCinemaArt(ctx, {
       imageBaseUrl: imageServer.imageBaseUrl,
     })
@@ -1127,13 +1040,13 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       stoppedByRateLimit: false,
     })
 
-    // Image requests target TMDB original resolution and never carry API credentials.
+    // Image requests target each slot's fixed TMDB size and never carry API credentials.
     expect(imageServer.requests.map((r) => r.path)).toEqual([
-      '/t/p/original/dune-poster-v1.jpg',
-      '/t/p/original/dune-backdrop.jpg',
-      '/t/p/original/andor-poster.png',
-      '/t/p/original/andor-backdrop.webp',
-      '/t/p/original/andor-s01e01-v1.jpg',
+      '/t/p/w500/dune-poster-v1.jpg',
+      '/t/p/w1280/dune-backdrop.jpg',
+      '/t/p/w500/andor-poster.png',
+      '/t/p/w1280/andor-backdrop.webp',
+      '/t/p/w300/andor-s01e01-v1.jpg',
     ])
     for (const req of imageServer.requests) {
       expect(req.search).toBe('')
@@ -1284,7 +1197,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     let releaseReplacement!: () => void
     const replacementStarted = new Promise<void>((resolve) => {
       imageHandler = async (req, res) => {
-        if (req.path === '/t/p/original/dune-poster-v2.png') {
+        if (req.path === '/t/p/w500/dune-poster-v2.png') {
           resolve()
           await new Promise<void>((done) => {
             releaseReplacement = done
