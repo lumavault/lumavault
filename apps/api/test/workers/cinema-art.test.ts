@@ -1117,6 +1117,16 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       'image/webp',
     )
     await expectGatewayImage(
+      afterMovie.movie!.backdropFullUrl,
+      SAMPLE_PNG_A,
+      'image/png',
+    )
+    await expectGatewayImage(
+      afterSeries.series!.backdropFullUrl,
+      SAMPLE_PNG_B,
+      'image/png',
+    )
+    await expectGatewayImage(
       afterSeries.series!.seasons[0]!.episodes[0]!.stillUrl,
       SAMPLE_JPEG_A,
       'image/jpeg',
@@ -1286,6 +1296,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       'image/jpeg',
     )
     expect(updatedSeries.series!.backdropUrl).toBe('')
+    expect(updatedSeries.series!.backdropFullUrl).toBe('')
     await expectGatewayImage(
       updatedSeries.series!.seasons[0]!.episodes[0]!.stillUrl,
       SAMPLE_WEBP,

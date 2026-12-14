@@ -25,6 +25,7 @@ export interface SeriesHeader {
 
 /** A series once in the library, with active art and the caller's episode counts. addedAt is null when no episode has a file. */
 export interface CatalogSeriesSummary extends SeriesHeader {
+  backdropFullObjectId: string | null
   tmdbId: number
   overview: string
   firstAirYear: number | null

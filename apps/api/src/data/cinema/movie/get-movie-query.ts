@@ -37,6 +37,7 @@ interface MovieQueryRow {
   movie: typeof cinemaMovies.$inferSelect
   posterObjectId: string | null
   backdropObjectId: string | null
+  backdropFullObjectId: string | null
   addedAt: Date | string | null
   progress: WatchProgressRow | null
 }
@@ -51,6 +52,7 @@ export function toCatalogMovie(row: MovieQueryRow): CatalogMovie {
     runtimeMinutes: row.movie.runtimeMinutes,
     posterObjectId: row.posterObjectId,
     backdropObjectId: row.backdropObjectId,
+    backdropFullObjectId: row.backdropFullObjectId,
     createdAt: row.movie.createdAt,
     addedAt: row.addedAt === null ? null : asDate(row.addedAt),
     progress: row.progress,
@@ -73,6 +75,7 @@ export function getMovieQuery(db: DbOrTx, userId: string) {
       movie: cinemaMovies,
       posterObjectId: posterClaim.objectId,
       backdropObjectId: backdropClaim.objectId,
+      backdropFullObjectId: backdropFullClaim.objectId,
       addedAt: movieFiles.addedAt,
       progress: cinemaWatchProgress,
     })
@@ -92,6 +95,10 @@ export function getMovieQuery(db: DbOrTx, userId: string) {
     .leftJoin(
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaMovies.backdropObjectId),
+    )
+    .leftJoin(
+      backdropFullClaim,
+      activeClaimOn(backdropFullClaim, cinemaMovies.backdropFullObjectId),
     )
   return { query, movieFiles, hasFile: isNotNull(movieFiles.movieId) }
 }
