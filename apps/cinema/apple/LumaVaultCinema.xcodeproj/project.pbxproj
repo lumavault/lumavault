@@ -25,6 +25,7 @@
 		BB2000020000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB2000040000000000000001 /* LumaVaultCinemaTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaVaultCinemaTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC2000010000000000000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -54,6 +55,7 @@
 			children = (
 				AA4000020000000000000001 /* App */,
 				BB4000020000000000000001 /* AppTV */,
+				CC4000010000000000000001 /* Config */,
 				AA4000030000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -84,6 +86,14 @@
 				BB2000040000000000000001 /* LumaVaultCinemaTV.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		CC4000010000000000000001 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				CC2000010000000000000001 /* Signing.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -205,6 +215,7 @@
 /* Begin XCBuildConfiguration section */
 		AA9000010000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = CC2000010000000000000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
@@ -225,6 +236,7 @@
 		};
 		AA9000020000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = CC2000010000000000000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;

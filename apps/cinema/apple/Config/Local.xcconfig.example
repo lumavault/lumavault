@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig and set your Apple Developer team ID to sign builds for devices,
+// TestFlight and the App Store. Find it at developer.apple.com under Membership details.
+DEVELOPMENT_TEAM =

@@ -1,0 +1,4 @@
+// Shared signing settings for the Cinema iOS and tvOS apps.
+// Each developer puts their Apple team in Local.xcconfig, which git ignores,
+// so no personal account details live in the repo. Copy Local.xcconfig.example to start.
+#include? "Local.xcconfig"
