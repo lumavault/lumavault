@@ -96,9 +96,17 @@ export function getMovieQuery(db: DbOrTx, userId: string) {
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaMovies.backdropObjectId),
     )
+    // A full copy from an older backdrop path would swap a different picture in over the
+    // current one, so it only counts once it matches the smaller copy.
     .leftJoin(
       backdropFullClaim,
-      activeClaimOn(backdropFullClaim, cinemaMovies.backdropFullObjectId),
+      and(
+        activeClaimOn(backdropFullClaim, cinemaMovies.backdropFullObjectId),
+        eq(
+          cinemaMovies.backdropFullSyncedPath,
+          cinemaMovies.backdropSyncedPath,
+        ),
+      ),
     )
   return { query, movieFiles, hasFile: isNotNull(movieFiles.movieId) }
 }

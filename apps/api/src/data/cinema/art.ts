@@ -19,7 +19,7 @@ export type ArtSlot = 'poster' | 'backdrop' | 'backdropFull'
 export interface ArtSlotRetry {
   failures: number
   nextTryAt: Date | null
-  /** The TMDB path the art worker stopped trying after repeated 404s. */
+  /** The TMDB path the art worker stopped trying after repeated 404s or one image too large to store. */
   gaveUpPath: string | null
 }
 
