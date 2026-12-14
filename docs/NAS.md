@@ -113,8 +113,9 @@ SHA=<full commit hash>
 curl -fsSLo compose.yaml "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/compose.yaml"
 curl -fsSLo .env "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/.env.example"
 curl -fsSLo upgrade.sh "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/upgrade.sh"
+curl -fsSLo restart.sh "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/restart.sh"
 chmod 600 .env
-chmod +x upgrade.sh
+chmod +x upgrade.sh restart.sh
 ```
 
 The images are public, so pulling them needs no sign-in. If a pull answers "denied" or
@@ -374,6 +375,13 @@ Read a service's logs, for example the API's. Docker keeps the last 100 MB per c
 
 ```bash
 docker compose logs --tail 200 api
+```
+
+Restart everything, for example after changing `.env`. The script checks `.env` first, takes
+every container down, brings them back up, and waits until all are healthy:
+
+```bash
+./restart.sh
 ```
 
 Stop everything. Stopped containers stay stopped across reboots until the next `up`:
