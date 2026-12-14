@@ -1,5 +1,6 @@
 import {
   NO_ART_RETRY,
+  type ArtRetrySlot,
   type ArtSlotRetry,
   type ArtSlotUpdate,
 } from '#/data/cinema/art.js'
@@ -274,23 +275,67 @@ interface PosterBackdropRow {
   backdropObjectId: string | null
   backdropClaimActive: boolean
   backdropRetry: ArtSlotRetry
+  backdropFullSyncedPath: string | null
+  backdropFullObjectId: string | null
+  backdropFullClaimActive: boolean
+  backdropFullRetry: ArtSlotRetry
 }
+
+type PosterBackdropSlot = ArtRetrySlot
 
 type UpdatePosterBackdropFn = (
   tx: DbOrTx,
   id: string,
-  input: { poster?: ArtSlotUpdate; backdrop?: ArtSlotUpdate },
+  input: Partial<Record<PosterBackdropSlot, ArtSlotUpdate>>,
 ) => Promise<{
-  applied: { poster: boolean; backdrop: boolean }
+  applied: Record<PosterBackdropSlot, boolean>
   replacedObjectIds: string[]
 } | null>
 
 type UpdatePosterBackdropRetryFn = (
   db: DbOrTx,
   id: string,
-  slot: 'poster' | 'backdrop',
+  slot: PosterBackdropSlot,
   retry: ArtSlotRetry,
 ) => Promise<void>
+
+// Both backdrop slots copy the same TMDB path at different sizes.
+function posterBackdropSlots(
+  row: PosterBackdropRow,
+): [PosterBackdropSlot, SlotState][] {
+  return [
+    [
+      'poster',
+      {
+        path: row.posterPath,
+        syncedPath: row.posterSyncedPath,
+        objectId: row.posterObjectId,
+        claimActive: row.posterClaimActive,
+        retry: row.posterRetry,
+      },
+    ],
+    [
+      'backdrop',
+      {
+        path: row.backdropPath,
+        syncedPath: row.backdropSyncedPath,
+        objectId: row.backdropObjectId,
+        claimActive: row.backdropClaimActive,
+        retry: row.backdropRetry,
+      },
+    ],
+    [
+      'backdropFull',
+      {
+        path: row.backdropPath,
+        syncedPath: row.backdropFullSyncedPath,
+        objectId: row.backdropFullObjectId,
+        claimActive: row.backdropFullClaimActive,
+        retry: row.backdropFullRetry,
+      },
+    ],
+  ]
+}
 
 async function syncPosterAndBackdrop(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
@@ -300,55 +345,32 @@ async function syncPosterAndBackdrop(
   options: ArtSweepOptions,
   summary: ArtSweepSummary,
 ): Promise<boolean> {
-  const okPoster = await runSlot(
-    ctx,
-    'poster',
-    {
-      path: row.posterPath,
-      syncedPath: row.posterSyncedPath,
-      objectId: row.posterObjectId,
-      claimActive: row.posterClaimActive,
-      retry: row.posterRetry,
-    },
-    async (tx, poster) => {
-      const res = await updateArt(tx, row.id, { poster })
-      return res
-        ? {
-            applied: res.applied.poster,
-            replacedObjectIds: res.replacedObjectIds,
-          }
-        : null
-    },
-    (retry) => updateRetry(ctx.db, row.id, 'poster', retry),
-    options,
-    summary,
-  )
-  if (!okPoster || options.shouldStop?.()) {
-    return false
+  for (const [slot, state] of posterBackdropSlots(row)) {
+    if (options.shouldStop?.()) {
+      return false
+    }
+    const keepGoing = await runSlot(
+      ctx,
+      slot,
+      state,
+      async (tx, update) => {
+        const res = await updateArt(tx, row.id, { [slot]: update })
+        return res
+          ? {
+              applied: res.applied[slot],
+              replacedObjectIds: res.replacedObjectIds,
+            }
+          : null
+      },
+      (retry) => updateRetry(ctx.db, row.id, slot, retry),
+      options,
+      summary,
+    )
+    if (!keepGoing) {
+      return false
+    }
   }
-  return runSlot(
-    ctx,
-    'backdrop',
-    {
-      path: row.backdropPath,
-      syncedPath: row.backdropSyncedPath,
-      objectId: row.backdropObjectId,
-      claimActive: row.backdropClaimActive,
-      retry: row.backdropRetry,
-    },
-    async (tx, backdrop) => {
-      const res = await updateArt(tx, row.id, { backdrop })
-      return res
-        ? {
-            applied: res.applied.backdrop,
-            replacedObjectIds: res.replacedObjectIds,
-          }
-        : null
-    },
-    (retry) => updateRetry(ctx.db, row.id, 'backdrop', retry),
-    options,
-    summary,
-  )
+  return true
 }
 
 /**

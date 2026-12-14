@@ -348,11 +348,10 @@ describe('cinema-art worker with fake Gateway', () => {
       }
     }
     const deadRequests = () =>
-      imageServer.requests.filter((r) => r.path === '/t/p/w500/dead.jpg')
-        .length
+      imageServer.requests.filter((r) => r.path === '/t/p/w500/dead.jpg').length
 
     // The poster 404s while the backdrop on the same row is still copied.
-    expect(await sweep()).toMatchObject({ copied: 1, failed: 1, gaveUp: 0 })
+    expect(await sweep()).toMatchObject({ copied: 2, failed: 1, gaveUp: 0 })
     const first = await posterRetry()
     expect(first.failures).toBe(1)
     const waitMs = first.nextTryAt!.getTime() - clock
@@ -494,9 +493,7 @@ describe('cinema-art worker with fake Gateway', () => {
     })
     // Only movieA was requested (1 initial attempt + 1 retry), not movieB.
     expect(
-      imageServer.requests.every(
-        (r) => r.path === '/t/p/w500/poster-a.jpg',
-      ),
+      imageServer.requests.every((r) => r.path === '/t/p/w500/poster-a.jpg'),
     ).toBe(true)
 
     // Third sweep: TMDB recovers and both movies get copied.
@@ -587,11 +584,11 @@ describe('cinema-art worker with fake Gateway', () => {
       copied: 1,
       replaced: 0,
       cleared: 0,
-      failed: 4,
+      failed: 6,
       gaveUp: 0,
       stoppedByRateLimit: false,
     })
-    expect(errors).toHaveLength(4)
+    expect(errors).toHaveLength(6)
 
     const [afterBad] = await database.db
       .select()
@@ -653,6 +650,35 @@ describe('cinema-art worker with fake Gateway', () => {
     expect(after?.posterObjectId).toBeTruthy()
     expect(after?.posterObjectId).not.toBe(releasedId)
     expect(gateway.deleted).toContain(releasedId)
+  })
+
+  it('copies each backdrop at two sizes from the same TMDB path', async () => {
+    const [movie] = await database.db
+      .insert(cinemaMovies)
+      .values({
+        tmdbId: uniqueTmdbId(),
+        title: 'Two Sizes',
+        backdropPath: '/backdrop-a.jpg',
+      })
+      .returning()
+
+    const summary = await copyPendingCinemaArt(ctx, {
+      imageBaseUrl: imageServer.imageBaseUrl,
+    })
+    expect(summary).toMatchObject({ copied: 2, failed: 0 })
+    expect(imageServer.requests.map((r) => r.path)).toEqual([
+      '/t/p/w1280/backdrop-a.jpg',
+      '/t/p/original/backdrop-a.jpg',
+    ])
+
+    const [after] = await database.db
+      .select()
+      .from(cinemaMovies)
+      .where(eq(cinemaMovies.id, movie!.id))
+    expect(after?.backdropSyncedPath).toBe('/backdrop-a.jpg')
+    expect(after?.backdropFullSyncedPath).toBe('/backdrop-a.jpg')
+    expect(after?.backdropFullObjectId).toBeTruthy()
+    expect(after?.backdropFullObjectId).not.toBe(after?.backdropObjectId)
   })
 
   it('releases the newly uploaded object without clobbering if the TMDB path changes or row is deleted mid-fetch', async () => {
@@ -866,6 +892,14 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
         bytes: SAMPLE_WEBP,
         type: 'image/webp',
       },
+      '/t/p/original/dune-backdrop.jpg': {
+        bytes: SAMPLE_PNG_A,
+        type: 'image/png',
+      },
+      '/t/p/original/andor-backdrop.webp': {
+        bytes: SAMPLE_PNG_B,
+        type: 'image/png',
+      },
       '/t/p/w300/andor-s01e01-v1.jpg': {
         bytes: SAMPLE_JPEG_A,
         type: 'image/jpeg',
@@ -1027,12 +1061,12 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     expect(serializedBefore).not.toContain('dune-poster-v1')
     expect(serializedBefore).not.toContain('andor-s01e01-v1')
 
-    // First sweep copies all 5 art assets into the running Gateway.
+    // First sweep copies all 7 art assets, two sizes of each backdrop, into the running Gateway.
     const firstSweep = await copyPendingCinemaArt(ctx, {
       imageBaseUrl: imageServer.imageBaseUrl,
     })
     expect(firstSweep).toEqual({
-      copied: 5,
+      copied: 7,
       replaced: 0,
       cleared: 0,
       failed: 0,
@@ -1044,8 +1078,10 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     expect(imageServer.requests.map((r) => r.path)).toEqual([
       '/t/p/w500/dune-poster-v1.jpg',
       '/t/p/w1280/dune-backdrop.jpg',
+      '/t/p/original/dune-backdrop.jpg',
       '/t/p/w500/andor-poster.png',
       '/t/p/w1280/andor-backdrop.webp',
+      '/t/p/original/andor-backdrop.webp',
       '/t/p/w300/andor-s01e01-v1.jpg',
     ])
     for (const req of imageServer.requests) {
@@ -1225,7 +1261,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     expect(replaceSummary).toEqual({
       copied: 0,
       replaced: 3,
-      cleared: 1,
+      cleared: 2,
       failed: 0,
       gaveUp: 0,
       stoppedByRateLimit: false,

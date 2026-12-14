@@ -14,6 +14,10 @@ import type { CatalogSeriesSummary, PlayableSeriesSummary } from './types.js'
 
 export const posterClaim = alias(iamObjectClaims, 'series_poster_claim')
 export const backdropClaim = alias(iamObjectClaims, 'series_backdrop_claim')
+export const backdropFullClaim = alias(
+  iamObjectClaims,
+  'series_backdrop_full_claim',
+)
 
 // Per-series episode counts and latest file time. withFile counts only episodes with a file,
 // which also drops series with none; otherwise every episode once in the library counts.

@@ -12,6 +12,9 @@ export interface ArtSlotUpdate {
   syncedPath: string | null
 }
 
+/** A movie or series art slot with its own backoff state. */
+export type ArtRetrySlot = 'poster' | 'backdrop' | 'backdropFull'
+
 /** Backoff state for one art slot whose copies keep failing. */
 export interface ArtSlotRetry {
   failures: number
