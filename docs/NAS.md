@@ -207,7 +207,7 @@ enforced.
 2. Create a Super-Admin API key in the Portal at `/admin/api-keys`.
 3. In `.env`, fill in `SURFSHARK_WIREGUARD_PRIVATE_KEY`, `SURFSHARK_WIREGUARD_ADDRESSES`,
    `LUMAVAULT_DOWNLOADER_HOME_IP` (your home public IP, from `curl https://api.ipify.org`) and
-   `LUMAVAULT_DOWNLOADER_API_KEY`, and optionally `SURFSHARK_SERVER_COUNTRIES`.
+   `LUMAVAULT_DOWNLOADER_API_KEY`, and optionally `SURFSHARK_SERVER_COUNTRIES` and `SURFSHARK_SERVER_CITIES`.
 4. Uncomment `COMPOSE_PROFILES=downloader` in `.env`, then start them:
 
 ```bash

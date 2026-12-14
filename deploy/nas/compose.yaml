@@ -261,6 +261,7 @@ services:
       WIREGUARD_PRIVATE_KEY: ${SURFSHARK_WIREGUARD_PRIVATE_KEY:-}
       WIREGUARD_ADDRESSES: ${SURFSHARK_WIREGUARD_ADDRESSES:-}
       SERVER_COUNTRIES: ${SURFSHARK_SERVER_COUNTRIES:-}
+      SERVER_CITIES: ${SURFSHARK_SERVER_CITIES:-}
       # The only destination outside the tunnel is the stack itself. Everything else is dropped
       # when the tunnel is down (the kill switch).
       FIREWALL_OUTBOUND_SUBNETS: 172.31.250.0/24
