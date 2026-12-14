@@ -1,6 +1,6 @@
 import {
   resolveArtSlotUpdate,
-  type ArtRetrySlot,
+  type ArtSlot,
   type ArtSlotRetry,
 } from '#/data/cinema/art.js'
 import { uuid } from '#/data/sql.js'
@@ -12,7 +12,7 @@ import { eq, sql } from 'drizzle-orm'
 import type { UpdateSeriesArtInput, UpdateSeriesArtResult } from './types.js'
 
 /**
- * Locks a series row and updates its stored poster or backdrop object IDs and synced paths.
+ * Locks a series row and updates its stored poster or backdrop object IDs, at either backdrop size, and synced paths.
  * Returns any prior art object IDs that were replaced or cleared so the caller can release
  * them after the transaction commits, or null when the series does not exist.
  */
@@ -109,7 +109,7 @@ export async function updateSeriesArt(
 export async function updateSeriesArtRetry(
   db: DbOrTx,
   seriesId: string,
-  slot: ArtRetrySlot,
+  slot: ArtSlot,
   retry: ArtSlotRetry,
 ): Promise<void> {
   const columns = {
