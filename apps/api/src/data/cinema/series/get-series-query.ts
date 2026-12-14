@@ -126,9 +126,17 @@ export function getSeriesQuery(db: DbOrTx, userId: string, withFile: boolean) {
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaSeries.backdropObjectId),
     )
+    // A full copy from an older backdrop path would swap a different picture in over the
+    // current one, so it only counts once it matches the smaller copy.
     .leftJoin(
       backdropFullClaim,
-      activeClaimOn(backdropFullClaim, cinemaSeries.backdropFullObjectId),
+      and(
+        activeClaimOn(backdropFullClaim, cinemaSeries.backdropFullObjectId),
+        eq(
+          cinemaSeries.backdropFullSyncedPath,
+          cinemaSeries.backdropSyncedPath,
+        ),
+      ),
     )
   return { query, stats }
 }
