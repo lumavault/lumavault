@@ -681,6 +681,43 @@ describe('cinema-art worker with fake Gateway', () => {
     expect(after?.backdropFullObjectId).not.toBe(after?.backdropObjectId)
   })
 
+  it('gives up at once on an original backdrop too large to store, keeping the smaller copy', async () => {
+    const [movie] = await database.db
+      .insert(cinemaMovies)
+      .values({
+        tmdbId: uniqueTmdbId(),
+        title: 'Huge Original',
+        backdropPath: '/backdrop-a.jpg',
+      })
+      .returning()
+    imageHandler = (req, res) => {
+      if (req.path.startsWith('/t/p/original/')) {
+        sendImage(res, new Uint8Array(64).fill(0xab), 'image/jpeg')
+        return
+      }
+      defaultImageHandler(req, res)
+    }
+
+    const summary = await copyPendingCinemaArt(ctx, {
+      imageBaseUrl: imageServer.imageBaseUrl,
+      maxBytes: SAMPLE_JPEG_B.byteLength,
+      onError: () => {},
+    })
+    expect(summary).toMatchObject({ copied: 1, failed: 1, gaveUp: 1 })
+
+    const [after] = await database.db
+      .select()
+      .from(cinemaMovies)
+      .where(eq(cinemaMovies.id, movie!.id))
+    expect(after).toMatchObject({
+      backdropSyncedPath: '/backdrop-a.jpg',
+      backdropFailures: 0,
+      backdropFullObjectId: null,
+      backdropFullFailures: 0,
+      backdropFullGaveUpPath: '/backdrop-a.jpg',
+    })
+  })
+
   it('releases the newly uploaded object without clobbering if the TMDB path changes or row is deleted mid-fetch', async () => {
     const [changingMovie] = await database.db
       .insert(cinemaMovies)

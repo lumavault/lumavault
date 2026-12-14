@@ -94,7 +94,8 @@ function hasRetryState(retry: ArtSlotRetry): boolean {
 }
 
 // Each failure doubles the wait before the next copy. A path that keeps returning 404 is
-// dropped after ART_GIVE_UP_FAILURES tries, with the count reset so a new path starts fresh.
+// dropped after ART_GIVE_UP_FAILURES tries, and one too large to store is dropped at once,
+// since TMDB serves the same bytes on every try. The count resets so a new path starts fresh.
 function retryAfterFailure(
   slot: SlotState,
   err: unknown,
@@ -102,7 +103,8 @@ function retryAfterFailure(
 ): ArtSlotRetry {
   const failures = slot.retry.failures + 1
   const notFound = err instanceof ArtFetchError && err.status === 404
-  if (notFound && failures >= ART_GIVE_UP_FAILURES) {
+  const tooLarge = err instanceof ArtFetchError && err.reason === 'too_large'
+  if (tooLarge || (notFound && failures >= ART_GIVE_UP_FAILURES)) {
     return { ...NO_ART_RETRY, gaveUpPath: slot.path }
   }
   return {
