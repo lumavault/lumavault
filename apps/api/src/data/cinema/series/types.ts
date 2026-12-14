@@ -60,7 +60,7 @@ export interface SeriesArtTarget {
   backdropFullRetry: ArtSlotRetry
 }
 
-/** Poster and backdrop updates written by updateSeriesArt. */
+/** Poster and both backdrop updates written by updateSeriesArt. */
 export interface UpdateSeriesArtInput {
   poster?: ArtSlotUpdate
   backdrop?: ArtSlotUpdate

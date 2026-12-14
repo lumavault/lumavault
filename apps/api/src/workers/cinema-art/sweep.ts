@@ -1,6 +1,6 @@
 import {
   NO_ART_RETRY,
-  type ArtRetrySlot,
+  type ArtSlot,
   type ArtSlotRetry,
   type ArtSlotUpdate,
 } from '#/data/cinema/art.js'
@@ -283,28 +283,24 @@ interface PosterBackdropRow {
   backdropFullRetry: ArtSlotRetry
 }
 
-type PosterBackdropSlot = ArtRetrySlot
-
 type UpdatePosterBackdropFn = (
   tx: DbOrTx,
   id: string,
-  input: Partial<Record<PosterBackdropSlot, ArtSlotUpdate>>,
+  input: Partial<Record<ArtSlot, ArtSlotUpdate>>,
 ) => Promise<{
-  applied: Record<PosterBackdropSlot, boolean>
+  applied: Record<ArtSlot, boolean>
   replacedObjectIds: string[]
 } | null>
 
 type UpdatePosterBackdropRetryFn = (
   db: DbOrTx,
   id: string,
-  slot: PosterBackdropSlot,
+  slot: ArtSlot,
   retry: ArtSlotRetry,
 ) => Promise<void>
 
 // Both backdrop slots copy the same TMDB path at different sizes.
-function posterBackdropSlots(
-  row: PosterBackdropRow,
-): [PosterBackdropSlot, SlotState][] {
+function posterBackdropSlots(row: PosterBackdropRow): [ArtSlot, SlotState][] {
   return [
     [
       'poster',

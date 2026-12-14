@@ -573,6 +573,7 @@ describe('cinema-art worker with fake Gateway', () => {
       defaultImageHandler(req, res)
     }
 
+    // The two full-size backdrop copies 404 here, which still counts as a failed slot.
     const errors: unknown[] = []
     // batchSize: 1 also verifies keyset pagination advances past failing rows.
     const summary = await copyPendingCinemaArt(ctx, {
