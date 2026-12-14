@@ -13,6 +13,7 @@ import {
   DownloadStep,
   GetDownloadJobEventsResponseSchema,
   ListDownloadJobsResponseSchema,
+  ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
   RequestMode,
   RequestPriority,
@@ -169,6 +170,7 @@ function renderDownloads(
   const eventsByJobId = options.eventsByJobId ?? {}
   const calls = {
     list: [] as ListDownloadJobsRequest[],
+    queued: 0,
     cancel: [] as CancelDownloadJobRequest[],
     stream,
   }
@@ -214,6 +216,12 @@ function renderDownloads(
         return create(ListDownloadJobsResponseSchema, {
           jobs: options.history ?? jobs,
           nextPageToken: options.secondPage ? SECOND_PAGE_TOKEN : '',
+        })
+      },
+      listQueuedDownloadJobs: () => {
+        calls.queued += 1
+        return create(ListQueuedDownloadJobsResponseSchema, {
+          jobs: jobs.filter((job) => job.status === DownloadJobStatus.QUEUED),
         })
       },
       getDownloadJobEvents: (req) =>
@@ -279,7 +287,7 @@ beforeAll(() => {
 describe('Cinema downloads card', () => {
   it('shows live worker slots, poster art, tier-list queue, and inspection dialogs', async () => {
     renderDownloads({
-      jobs: [DOWNLOADING, QUEUED, QUEUED_PLAY_NOW, READY],
+      jobs: [DOWNLOADING, QUEUED_PLAY_NOW, QUEUED, READY],
       eventsByJobId: {
         'job-arrival': [
           {
@@ -368,15 +376,13 @@ describe('Cinema downloads card', () => {
       await screen.findByRole('article', { name: 'Slot 1: Arrival (2016)' }),
     ).toBeInTheDocument()
     expect(calls.list.map((req) => req.statuses)).toEqual(
-      expect.arrayContaining([
-        [DownloadJobStatus.DOWNLOADING],
-        [DownloadJobStatus.QUEUED],
-      ]),
+      expect.arrayContaining([[DownloadJobStatus.DOWNLOADING]]),
     )
+    expect(calls.queued).toBeGreaterThan(0)
   })
 
   it('groups a long series queue into one card that opens to every episode in claim order', async () => {
-    // The API lists newest first, so the job that runs next arrives last.
+    // The API lists the queue in claim order, which the Portal keeps.
     const queue: JobInit[] = Array.from({ length: 30 }, (_, index) => ({
       ...QUEUED,
       id: `job-dune-${index}`,
@@ -386,11 +392,11 @@ describe('Cinema downloads card', () => {
           value: {
             tmdbSeriesId: 90210,
             seasonNumber: 1,
-            episodeNumber: 30 - index,
+            episodeNumber: index + 1,
           },
         },
       },
-      displayTitle: `Dune S01E${String(30 - index).padStart(2, '0')}`,
+      displayTitle: `Dune S01E${String(index + 1).padStart(2, '0')}`,
       createdAt: timestampFromMs(T0 + (30 - index) * 1000),
     }))
     renderDownloads({ jobs: [DOWNLOADING, ...queue] })
