@@ -3,6 +3,7 @@
 # .env:
 #   ./upgrade.sh          upgrades to the newest commit on main whose images are published
 #   ./upgrade.sh <sha>    upgrades to that commit, given as a full or short hash
+# A commit older than the running one is refused, since migrations only go forward.
 # It ends by saying whether newer commits on main are still waiting for their images.
 #
 # Everything that can fail cheaply happens before the API stops: the images are checked and
@@ -88,6 +89,16 @@ if [ "$target" = "$current" ]; then
   [ "$target" != "$latest" ] || report_pending
   exit 0
 fi
+
+# Migrations only go forward, so an older API would run on tables a newer one already changed.
+# Diverged means the target is not on the history leading from what runs now.
+direction=$(curl -fsS "https://api.github.com/repos/$REPO/compare/$current...$target" | jq -r .status) ||
+  fail "could not ask GitHub how ${target:0:7} relates to ${current:0:7}"
+case "$direction" in
+  ahead) ;;
+  behind) fail "${target:0:7} is older than ${current:0:7}, which is running now. Downgrades are refused." ;;
+  *) fail "${target:0:7} does not come after ${current:0:7} on main (GitHub says $direction)" ;;
+esac
 echo "upgrade: ${current:0:7} -> ${target:0:7}"
 
 staging=$(mktemp -d)

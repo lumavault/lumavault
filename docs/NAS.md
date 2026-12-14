@@ -397,6 +397,9 @@ yourself, add its commit hash, full or short:
 ./upgrade.sh 28335bd
 ```
 
+It refuses a commit older than the one running now, since the database cannot go back to an
+older version.
+
 The script does the risky checks while the old version is still serving:
 
 - It downloads that commit's `compose.yaml` and lists any settings its `.env.example` has that
