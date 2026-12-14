@@ -64,7 +64,7 @@ export interface MovieArtTarget {
   backdropFullRetry: ArtSlotRetry
 }
 
-/** Poster and backdrop updates written by updateMovieArt. */
+/** Poster and both backdrop updates written by updateMovieArt. */
 export interface UpdateMovieArtInput {
   poster?: ArtSlotUpdate
   backdrop?: ArtSlotUpdate
