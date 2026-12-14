@@ -10,6 +10,7 @@ import { useTransport } from '@lumavault/ui/rpc'
 import { useQueries } from '@tanstack/react-query'
 import {
   catalogLookupForJob,
+  compareJobsByPriorityAge,
   EMPTY_ENRICHMENT,
   isDownloadingJob,
   isQueuedJob,
@@ -31,11 +32,14 @@ export interface ActiveJobMedia {
 export function useActiveJobMedia(jobs: DownloadJob[]): ActiveJobMedia {
   const transport = useTransport()
 
+  // Running jobs first, then the queue from its front. The API lists newest first, which
+  // would keep the jobs that run last and drop the ones that run next.
   const activeJobs = React.useMemo(
     () =>
-      jobs
-        .filter((job) => isDownloadingJob(job) || isQueuedJob(job))
-        .slice(0, MAX_ENRICHED_ACTIVE_JOBS),
+      [
+        ...jobs.filter(isDownloadingJob),
+        ...jobs.filter(isQueuedJob).sort(compareJobsByPriorityAge),
+      ].slice(0, MAX_ENRICHED_ACTIVE_JOBS),
     [jobs],
   )
 

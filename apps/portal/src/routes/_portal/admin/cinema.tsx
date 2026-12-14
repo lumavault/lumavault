@@ -15,17 +15,18 @@ import {
   type LibraryTabKey,
 } from '#/components/admin/cinema/constants'
 import { LibraryFilesCard } from '#/components/admin/cinema/library-files-card'
+import { DOWNLOADS_REFRESH_MS } from '#/components/admin/cinema/sources/constants'
 import { DownloadsCard } from '#/components/admin/cinema/sources/downloads-card'
 import { EvictionsCard } from '#/components/admin/cinema/sources/evictions-card'
 import { QualityCard } from '#/components/admin/cinema/sources/quality-card'
 import { SourcesCard } from '#/components/admin/cinema/sources/sources-card'
 import { StorageCard } from '#/components/admin/cinema/sources/storage-card'
+import { useActiveDownloadJobs } from '#/components/admin/cinema/sources/use-active-download-jobs'
 import { cinemaUploads } from '#/components/admin/cinema/upload-queue'
 import { rpcErrorMessage } from '#/lib/format'
 import { FilmIcon, UploadIcon } from 'lucide-react'
 
 const PAGE_SIZE = 25
-const DOWNLOADS_REFRESH_MS = 5000
 
 function AdminCinemaPage() {
   const pagination = useCursorPagination()
@@ -87,13 +88,7 @@ function AdminCinemaPage() {
     },
   )
 
-  // The header counts live work from the newest jobs whichever history page is open.
-  // On the first page it shares the history query's cache entry and fetches.
-  const latestJobsQuery = useQuery(
-    CinemaSourcesService.method.listDownloadJobs,
-    { pageSize: PAGE_SIZE, pageToken: '' },
-    { refetchInterval: DOWNLOADS_REFRESH_MS },
-  )
+  const activeJobs = useActiveDownloadJobs()
 
   const storageQuery = useQuery(
     CinemaSourcesService.method.getLibraryStorage,
@@ -154,12 +149,12 @@ function AdminCinemaPage() {
 
         <CinemaStatStrip
           storage={storageQuery.data?.storage}
-          jobs={latestJobsQuery.data?.jobs}
-          jobsPartial={(latestJobsQuery.data?.nextPageToken ?? '') !== ''}
+          jobs={activeJobs.jobs}
+          jobsPartial={activeJobs.partial}
           sources={sourcesQuery.data?.sources}
           isPending={
             storageQuery.isPending ||
-            latestJobsQuery.isPending ||
+            activeJobs.isPending ||
             sourcesQuery.isPending
           }
         />
@@ -206,10 +201,14 @@ function AdminCinemaPage() {
 
       <DownloadsCard
         jobs={jobsQuery.data?.jobs ?? []}
-        isPending={jobsQuery.isPending}
+        activeJobs={activeJobs.jobs ?? []}
+        isPending={jobsQuery.isPending || activeJobs.isPending}
         errorMessage={
-          jobsQuery.error
-            ? rpcErrorMessage(jobsQuery.error, 'Could not load downloads.')
+          (jobsQuery.error ?? activeJobs.error)
+            ? rpcErrorMessage(
+                jobsQuery.error ?? activeJobs.error,
+                'Could not load downloads.',
+              )
             : undefined
         }
         hasPrevious={downloadsPagination.hasPrevious}
