@@ -410,6 +410,41 @@ The first prints the `lan-storage` address, and the second prints `200`.
 The Apple TV can only have one DNS server. When the NAS is off, it loses the internet too: set
 Configure DNS back to Automatic until the NAS is back.
 
+## Reach the NAS from anywhere
+
+The tunnel only carries the web apps. To sign in over SSH when you are away from home, for
+example to run `./upgrade.sh` or fix a broken container, put the NAS on
+[Tailscale](https://tailscale.com), a free private network between your own devices. It opens no
+ports on your router and runs outside the stack, so it still works when the stack is down.
+
+1. Turn on SSH on the NAS. On UGOS Pro it is under Terminal in the Control Panel.
+2. Install Tailscale on the NAS from its app store and sign in. If the app store has no
+   Tailscale, run the `tailscale/tailscale` image with host networking instead.
+3. In the [Tailscale admin console](https://login.tailscale.com/admin/machines), open the NAS's
+   menu and choose "Disable key expiry". Otherwise its key runs out after a few months and the
+   NAS drops off your network until someone at home signs it in again.
+4. Install Tailscale on your laptop and phone, and sign in to the same account.
+
+Then sign in from anywhere with the NAS's name from the admin console:
+
+```bash
+ssh <nas user>@<nas name>
+```
+
+The NAS's own web UI answers on the same name, on UGOS Pro at `http://<nas name>:9999`.
+
+Use an SSH key rather than a password, and never forward port 22 on your router. Keep an SSH app
+with your key on your phone for emergencies.
+
+As a second way in, turn on your NAS maker's own remote access, such as UGREENlink on UGOS Pro.
+It has no SSH, but its web UI can restart containers in the Docker app.
+
+### Before you travel
+
+- Check SSH from outside your home network, for example on your phone's hotspot.
+- Set the NAS to power on again after a power cut, in its power settings.
+- Run [Test your alerts](#test-your-alerts), so problems reach your phone.
+
 ## Everyday tasks
 
 See what is running and whether it is healthy:
