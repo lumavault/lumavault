@@ -118,6 +118,33 @@ struct SubtitleTests {
         #expect(preference.preferredTrack(in: [tracks[1]]) == nil)
     }
 
+    @Test func foreignAudioShowsEnglishUntilTurnedOffDuringOne() throws {
+        let suite = "subtitle-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SubtitlePreference(defaults: defaults)
+        let tracks = PlaybackSubtitleTrack.tracks(from: [
+            wireTrack(id: "en-forced", language: "en", isForced: true),
+            wireTrack(id: "en-us", language: "en-US"),
+            wireTrack(id: "es", language: "es"),
+        ])
+
+        // Regular audio stays off; foreign audio starts on a full English track.
+        #expect(preference.preferredTrack(in: tracks) == nil)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: true)?.id == "en-us")
+
+        // A pick during foreign audio carries to the next foreign title only.
+        preference.save(tracks[2], foreignAudio: true)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: true)?.id == "es")
+        #expect(preference.preferredTrack(in: tracks) == nil)
+
+        // Turning them off during foreign audio keeps them off for foreign titles.
+        preference.save(nil, foreignAudio: true)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: true) == nil)
+        preference.save(tracks[1], foreignAudio: true)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: true)?.id == "en-us")
+    }
+
     private func wireTrack(
         id: String,
         language: String,

@@ -15,9 +15,11 @@ final class TVPlayerHostController {
     let player: AVPlayer
     let controller: AVPlayerViewController
 
-    private let subtitles: TVSubtitleController
+    private let subtitles: SubtitleOverlayController
+    private let audio = AudioTrackSelector()
     private weak var coordinator: CinemaPlayerCoordinator?
     private var loadedGeneration: Int?
+    private var loadedTitleKey: String?
     private var isTornDown = false
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
@@ -47,11 +49,14 @@ final class TVPlayerHostController {
         self.coordinator = coordinator
         self.player = AVPlayer()
         self.controller = AVPlayerViewController()
-        self.subtitles = TVSubtitleController(player: player, controller: controller)
+        self.subtitles = SubtitleOverlayController(player: player, controller: controller)
 
         configureAudioSession()
         controller.player = player
         installPlayerObservers()
+        audio.onViewerSwitch = { [weak self] language in
+            self?.subtitles.audioLanguageChanged(language)
+        }
     }
 
     func applyStreamIfNeeded(_ stream: ActivePlaybackStream) {
@@ -65,9 +70,14 @@ final class TVPlayerHostController {
             subtitle: stream.subtitle,
             artworkData: nil
         )
-        observeItem(item, generation: stream.generation)
+        observeItem(item, stream: stream)
         player.replaceCurrentItem(with: item)
-        subtitles.setTracks(stream.subtitleTracks)
+        subtitles.setTracks(
+            stream.subtitleTracks,
+            audioLanguage: stream.fileAudioLanguage,
+            sameTitle: loadedTitleKey == stream.titleKey
+        )
+        loadedTitleKey = stream.titleKey
 
         artworkTask?.cancel()
         if !stream.artworkURL.isEmpty {
@@ -123,6 +133,8 @@ final class TVPlayerHostController {
         await model.handleDismiss()
 
         subtitles.teardown()
+        audio.reset()
+        loadedTitleKey = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemStatusObservation?.invalidate()
@@ -177,7 +189,8 @@ final class TVPlayerHostController {
         }
     }
 
-    private func observeItem(_ item: AVPlayerItem, generation: Int) {
+    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream) {
+        let generation = stream.generation
         itemStatusObservation?.invalidate()
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
@@ -193,6 +206,12 @@ final class TVPlayerHostController {
                 }
                 switch status {
                 case .readyToPlay:
+                    guard let playingItem = self.player.currentItem else { return }
+                    let audioLanguage = await self.audio.applyPreferred(to: playingItem, stream: stream)
+                    guard !self.isTornDown, self.loadedGeneration == generation, self.player.currentItem != nil else {
+                        return
+                    }
+                    self.subtitles.audioLanguageChanged(audioLanguage)
                     let durationMs = Self.milliseconds(from: duration)
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {

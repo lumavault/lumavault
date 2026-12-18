@@ -54,10 +54,14 @@ public struct PlaybackSubtitleTrack: Equatable, Sendable, Identifiable {
 }
 
 // Remembers the subtitle language the viewer last chose, and whether it was a forced track, so
-// the next title starts with the same kind.
+// the next title starts with the same kind. Choices made while the audio is in another
+// language are kept apart: such titles show English subtitles until the viewer turns them off
+// during one.
 public struct SubtitlePreference: Sendable {
     public static let languageKey = "cinema.subtitleLanguage"
     public static let forcedKey = "cinema.subtitleForced"
+    public static let foreignAudioLanguageKey = "cinema.subtitleForeignAudioLanguage"
+    public static let foreignAudioOffKey = "cinema.subtitleForeignAudioOff"
 
     private nonisolated(unsafe) let defaults: UserDefaults
 
@@ -71,8 +75,16 @@ public struct SubtitlePreference: Sendable {
     }
 
     // A track with no language cannot be matched on the next title, so choosing it saves off.
-    public func save(_ track: PlaybackSubtitleTrack?) {
-        if let language = track?.language, !language.isEmpty {
+    public func save(_ track: PlaybackSubtitleTrack?, foreignAudio: Bool = false) {
+        let language = track?.language ?? ""
+        if foreignAudio {
+            defaults.set(language.isEmpty, forKey: Self.foreignAudioOffKey)
+            if !language.isEmpty {
+                defaults.set(language, forKey: Self.foreignAudioLanguageKey)
+            }
+            return
+        }
+        if !language.isEmpty {
             defaults.set(language, forKey: Self.languageKey)
             defaults.set(track?.isForced ?? false, forKey: Self.forcedKey)
         } else {
@@ -84,19 +96,27 @@ public struct SubtitlePreference: Sendable {
     // The saved language's track, falling back to one that shares its base language, so a
     // saved "en" still picks "en-US". The first match in the server's order wins. Only tracks
     // of the saved kind count: a viewer who chose a forced track gets nothing rather than
-    // every line subtitled, and the other way round.
-    public func preferredTrack(in tracks: [PlaybackSubtitleTrack]) -> PlaybackSubtitleTrack? {
+    // every line subtitled, and the other way round. Foreign audio picks a full track.
+    public func preferredTrack(
+        in tracks: [PlaybackSubtitleTrack],
+        foreignAudio: Bool = false
+    ) -> PlaybackSubtitleTrack? {
+        if foreignAudio {
+            guard !defaults.bool(forKey: Self.foreignAudioOffKey) else { return nil }
+            let language = defaults.string(forKey: Self.foreignAudioLanguageKey) ?? CinemaLanguage.fallback
+            return Self.match(language, in: tracks.filter { !$0.isForced })
+        }
         guard let language else { return nil }
         let forced = defaults.bool(forKey: Self.forcedKey)
-        let candidates = tracks.filter { $0.isForced == forced }
+        return Self.match(language, in: tracks.filter { $0.isForced == forced })
+    }
+
+    private static func match(_ language: String, in candidates: [PlaybackSubtitleTrack]) -> PlaybackSubtitleTrack? {
         if let exact = candidates.first(where: { $0.language == language }) {
             return exact
         }
-        let base = Self.baseLanguage(language)
-        return candidates.first { Self.baseLanguage($0.language) == base }
-    }
-
-    private static func baseLanguage(_ tag: String) -> String {
-        tag.split(separator: "-").first.map { $0.lowercased() } ?? ""
+        let base = CinemaLanguage.base(language)
+        guard !base.isEmpty else { return nil }
+        return candidates.first { CinemaLanguage.base($0.language) == base }
     }
 }

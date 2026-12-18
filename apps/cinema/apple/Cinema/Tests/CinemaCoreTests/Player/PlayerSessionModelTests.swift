@@ -200,12 +200,96 @@ struct PlayerSessionModelTests {
         #expect(decodeModel.state == .failed(.unsupportedFormat))
     }
 
+    @Test @MainActor func switchesToABetterCopyAtTheCurrentPosition() async throws {
+        let clock = MutableClock(Date(timeIntervalSince1970: 20_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/old?token=t1",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 0,
+                durationMs: 600_000,
+                movieTitle: "Heat",
+                mediaFileID: "file-old"
+            )
+        )
+        let model = CinemaPlayerSessionModel(target: .movie(id: "m-1"), client: client, clock: { clock.now })
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 600_000)
+        #expect(model.currentStream?.titleKey == "movie:m-1")
+
+        // The first tick starts the minute; nothing is asked until it passes.
+        await model.handleTimeTick(positionMs: 1_000, durationMs: 600_000, isPlaying: true)
+        clock.advance(by: 30)
+        await model.handleTimeTick(positionMs: 31_000, durationMs: 600_000, isPlaying: true)
+        #expect(client.fileCheckCount() == 0)
+
+        // Same file: keep playing.
+        client.enqueueFileID("file-old")
+        clock.advance(by: 30)
+        await model.handleTimeTick(positionMs: 61_000, durationMs: 600_000, isPlaying: true)
+        #expect(client.fileCheckCount() == 1)
+        #expect(model.currentStream?.mediaFileID == "file-old")
+
+        // A new file whose playback fetch fails keeps the current stream playing.
+        client.enqueueFileID("file-new")
+        client.enqueueError(ConnectError(code: .unavailable, message: "down"))
+        clock.advance(by: 60)
+        await model.handleTimeTick(positionMs: 121_000, durationMs: 600_000, isPlaying: true)
+        #expect(model.currentStream?.mediaFileID == "file-old")
+        #expect(model.isItemReady)
+        #expect(model.qualityUpgradedAt == nil)
+
+        // A new file moves playback to it at the current position.
+        client.enqueueFileID("file-new")
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/new?token=t2",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 0,
+                durationMs: 600_000,
+                movieTitle: "Heat",
+                mediaFileID: "file-new"
+            )
+        )
+        clock.advance(by: 60)
+        await model.handleTimeTick(positionMs: 181_000, durationMs: 600_000, isPlaying: true)
+        let stream = try #require(model.currentStream)
+        #expect(stream.mediaFileID == "file-new")
+        #expect(stream.url.absoluteString.contains("token=t2"))
+        #expect(model.pendingSeekMs == 181_000)
+        #expect(model.qualityUpgradedAt == clock.now)
+    }
+
+    @Test @MainActor func doesNotCheckTheFileWhilePaused() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 30_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m?token=t",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 0,
+                durationMs: 600_000,
+                movieTitle: "Heat",
+                mediaFileID: "file-1"
+            )
+        )
+        let model = CinemaPlayerSessionModel(target: .movie(id: "m-1"), client: client, clock: { clock.now })
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 600_000)
+        await model.handleTimeTick(positionMs: 0, durationMs: 600_000, isPlaying: true)
+        clock.advance(by: 120)
+        await model.handleTimeTick(positionMs: 0, durationMs: 600_000, isPlaying: false)
+        #expect(client.fileCheckCount() == 0)
+    }
+
     private func makePlaybackResponse(
         url: String,
         expiresAt: Date,
         resumePositionMs: UInt64,
         durationMs: UInt64,
-        movieTitle: String?
+        movieTitle: String?,
+        mediaFileID: String = ""
     ) -> Lumavault_Cinema_V1_GetPlaybackResponse {
         var source = Lumavault_Cinema_V1_PlaybackSource()
         source.url = url
@@ -216,6 +300,7 @@ struct PlayerSessionModelTests {
         response.sources = [source]
         response.resumePositionMs = resumePositionMs
         response.durationMs = durationMs
+        response.mediaFileID = mediaFileID
         if let movieTitle {
             response.movie.id = "m-1"
             response.movie.title = movieTitle
@@ -249,6 +334,20 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     private let lock = NSLock()
     private var playbackQueue: [Result<Lumavault_Cinema_V1_GetPlaybackResponse, Error>] = []
     private var reports: [RecordedProgress] = []
+    private var fileIDs: [Result<String, Error>] = []
+    private var fileChecks = 0
+
+    func enqueueFileID(_ id: String) {
+        lock.withLock { fileIDs.append(.success(id)) }
+    }
+
+    func enqueueFileError(_ error: Error) {
+        lock.withLock { fileIDs.append(.failure(error)) }
+    }
+
+    func fileCheckCount() -> Int {
+        lock.withLock { fileChecks }
+    }
 
     func enqueuePlayback(_ response: Lumavault_Cinema_V1_GetPlaybackResponse) {
         lock.withLock { playbackQueue.append(.success(response)) }
@@ -288,6 +387,14 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse {
         let next: Result<Lumavault_Cinema_V1_GetPlaybackResponse, Error> = lock.withLock {
             playbackQueue.isEmpty ? .success(Lumavault_Cinema_V1_GetPlaybackResponse()) : playbackQueue.removeFirst()
+        }
+        return try next.get()
+    }
+
+    func getPlaybackFile(target: PlaybackTarget) async throws -> String {
+        let next: Result<String, Error> = lock.withLock {
+            fileChecks += 1
+            return fileIDs.isEmpty ? .success("") : fileIDs.removeFirst()
         }
         return try next.get()
     }

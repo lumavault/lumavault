@@ -11,6 +11,8 @@
 		AA1000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000001 /* Assets.xcassets */; };
 		AA1000030000000000000001 /* CinemaApp in Frameworks */ = {isa = PBXBuildFile; productRef = AA6000010000000000000001 /* CinemaApp */; };
 		AA1000040000000000000001 /* LumaVaultApple in Frameworks */ = {isa = PBXBuildFile; productRef = AA6000020000000000000001 /* LumaVaultApple */; };
+		AA1000050000000000000001 /* LumaVaultCinema.icon in Resources */ = {isa = PBXBuildFile; fileRef = AA2000050000000000000001 /* LumaVaultCinema.icon */; };
+		AA1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2000060000000000000001 /* PrivacyInfo.xcprivacy */; };
 		BB1000010000000000000001 /* LumaVaultCinemaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000010000000000000001 /* LumaVaultCinemaApp.swift */; };
 		BB1000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000020000000000000001 /* Assets.xcassets */; };
 		BB1000030000000000000001 /* CinemaApp in Frameworks */ = {isa = PBXBuildFile; productRef = BB6000010000000000000001 /* CinemaApp */; };
@@ -22,6 +24,8 @@
 		AA2000020000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA2000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA2000040000000000000001 /* LumaVaultCinema.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaVaultCinema.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA2000050000000000000001 /* LumaVaultCinema.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = LumaVaultCinema.icon; path = ../assets/LumaVaultCinema.icon; sourceTree = SOURCE_ROOT; };
+		AA2000060000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		BB2000020000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB2000040000000000000001 /* LumaVaultCinemaTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaVaultCinemaTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -64,6 +68,8 @@
 				AA2000010000000000000001 /* LumaVaultCinemaApp.swift */,
 				AA2000020000000000000001 /* Assets.xcassets */,
 				AA2000030000000000000001 /* Info.plist */,
+				AA2000060000000000000001 /* PrivacyInfo.xcprivacy */,
+				AA2000050000000000000001 /* LumaVaultCinema.icon */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -170,6 +176,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA1000020000000000000001 /* Assets.xcassets in Resources */,
+				AA1000050000000000000001 /* LumaVaultCinema.icon in Resources */,
+				AA1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -243,8 +251,9 @@
 		AA9000030000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = LumaVaultCinema;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 9FU2WGJCN3;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
@@ -267,8 +276,9 @@
 		AA9000040000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = LumaVaultCinema;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 9FU2WGJCN3;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
@@ -293,6 +303,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9FU2WGJCN3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AppTV/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -316,6 +327,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9FU2WGJCN3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AppTV/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
