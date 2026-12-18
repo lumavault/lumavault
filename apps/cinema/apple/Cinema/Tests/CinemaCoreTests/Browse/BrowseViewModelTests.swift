@@ -155,6 +155,10 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
         Lumavault_Cinema_V1_GetPlaybackResponse()
     }
 
+    func getPlaybackFile(target: PlaybackTarget) async throws -> String {
+        ""
+    }
+
     func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,

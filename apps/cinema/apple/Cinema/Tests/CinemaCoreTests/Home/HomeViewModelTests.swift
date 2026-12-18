@@ -218,6 +218,10 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
         Lumavault_Cinema_V1_GetPlaybackResponse()
     }
 
+    func getPlaybackFile(target: PlaybackTarget) async throws -> String {
+        ""
+    }
+
     func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,

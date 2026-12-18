@@ -35,10 +35,13 @@ final class AVPlayerHostController {
     let model: CinemaPlayerSessionModel
     let player: AVPlayer
     let controller: AVPlayerViewController
+    let subtitles: SubtitleOverlayController
 
     private weak var coordinator: CinemaPlayerCoordinator?
     private let delegateProxy = PlayerControllerDelegateProxy()
+    private let audio = AudioTrackSelector()
     private var loadedGeneration: Int?
+    private var loadedTitleKey: String?
     private var handledReadyGeneration: Int?
     private var wantsAutoPlay = true
     private var itemStatusObservation: NSKeyValueObservation?
@@ -98,6 +101,7 @@ final class AVPlayerHostController {
         self.coordinator = coordinator
         self.player = AVPlayer()
         self.controller = AVPlayerViewController()
+        self.subtitles = SubtitleOverlayController(player: player, controller: controller)
 
         delegateProxy.owner = self
         Self.prepareAudioSessionAsync()
@@ -114,6 +118,9 @@ final class AVPlayerHostController {
         controller.exitsFullScreenWhenPlaybackEnds = false
 
         installObservers()
+        audio.onViewerSwitch = { [weak self] language in
+            self?.subtitles.audioLanguageChanged(language)
+        }
     }
 
     var needsAutoPlayStart: Bool {
@@ -128,7 +135,12 @@ final class AVPlayerHostController {
         guard loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
         handledReadyGeneration = nil
-        wantsAutoPlay = true
+        // A swap to another copy keeps the viewer's play or pause, and holds the new item still
+        // until it has sought to where the old one was.
+        wantsAutoPlay = stream.continuesPlayback ? player.rate != 0 : true
+        if stream.continuesPlayback {
+            player.pause()
+        }
         hasTornDown = false
         coordinator?.replaceTarget(stream.target)
 
@@ -147,12 +159,18 @@ final class AVPlayerHostController {
             subtitle: stream.subtitle,
             artwork: nil
         )
-        observeItem(item, generation: stream.generation)
+        observeItem(item, stream: stream)
         player.replaceCurrentItem(with: item)
+        subtitles.setTracks(
+            stream.subtitleTracks,
+            audioLanguage: audio.expectedLanguage(for: stream),
+            sameTitle: loadedTitleKey == stream.titleKey
+        )
+        loadedTitleKey = stream.titleKey
 
         // Start buffering and playback immediately when starting from 0 so the player never
         // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
-        if model.pendingSeekMs == 0 {
+        if model.pendingSeekMs == 0 && !stream.continuesPlayback {
             player.play()
         }
 
@@ -217,11 +235,14 @@ final class AVPlayerHostController {
         hasTornDown = true
         wantsAutoPlay = false
         loadedGeneration = nil
+        loadedTitleKey = nil
         handledReadyGeneration = nil
         countdownTask?.cancel()
         countdownTask = nil
         artworkTask?.cancel()
         artworkTask = nil
+        subtitles.teardown()
+        audio.reset()
 
         // Stop playback and release media resources immediately before waiting on progress RPC.
         player.pause()
@@ -275,6 +296,7 @@ final class AVPlayerHostController {
                 guard let self else { return }
                 if newStatus == .playing {
                     self.wantsAutoPlay = false
+                    self.subtitles.playbackResumed()
                 }
                 if oldStatus == .playing && newStatus == .paused {
                     await self.model.handlePause()
@@ -299,7 +321,8 @@ final class AVPlayerHostController {
         }
     }
 
-    private func observeItem(_ item: AVPlayerItem, generation: Int) {
+    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream) {
+        let generation = stream.generation
         itemStatusObservation?.invalidate()
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
@@ -315,6 +338,10 @@ final class AVPlayerHostController {
                 case .readyToPlay:
                     guard self.handledReadyGeneration != generation else { return }
                     self.handledReadyGeneration = generation
+                    guard let playingItem = self.player.currentItem else { return }
+                    let audioLanguage = await self.audio.applyPreferred(to: playingItem, stream: stream)
+                    guard self.loadedGeneration == generation, self.player.currentItem != nil else { return }
+                    self.subtitles.audioLanguageChanged(audioLanguage)
                     let durationMs = Self.milliseconds(from: duration)
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {
