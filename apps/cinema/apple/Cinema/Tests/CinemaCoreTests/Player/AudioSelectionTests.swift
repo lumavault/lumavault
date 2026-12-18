@@ -9,6 +9,8 @@ struct AudioSelectionTests {
         #expect(CinemaLanguage.base("pt-BR") == "pt")
         #expect(CinemaLanguage.base("eng") == "en")
         #expect(CinemaLanguage.base("ja_JP") == "ja")
+        #expect(CinemaLanguage.base("ger") == "de")
+        #expect(CinemaLanguage.base("fre") == "fr")
         #expect(CinemaLanguage.base("und") == "")
         #expect(CinemaLanguage.base("") == "")
         #expect(CinemaLanguage.isForeign("jpn"))
@@ -42,6 +44,17 @@ struct AudioSelectionTests {
         // Counts that differ cannot be lined up, so the player's own tags stand.
         let unmatched = AudioSelection.choices(playerLanguages: ["", "en", "fr"], recorded: recorded)
         #expect(unmatched.map(\.language) == ["", "en", "fr"])
+
+        // Undetermined tags count as untagged.
+        let undetermined = AudioSelection.choices(playerLanguages: ["und", "en"], recorded: recorded)
+        #expect(undetermined.first?.language == "ja")
+    }
+
+    @Test func expectsTheLanguageThePickWillLandOn() {
+        let recorded = [track(language: "en", isDefault: true), track(language: "ja", isDefault: false)]
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: nil, originalLanguage: "ja") == "ja")
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: "en", originalLanguage: "ja") == "en")
+        #expect(AudioSelection.expectedLanguage(recorded: [], titleChoice: nil, originalLanguage: "ko") == "ko")
     }
 
     @Test func fileLanguageFollowsDefaultTrackThenOriginal() {

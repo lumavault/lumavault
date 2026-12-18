@@ -74,7 +74,7 @@ final class TVPlayerHostController {
         player.replaceCurrentItem(with: item)
         subtitles.setTracks(
             stream.subtitleTracks,
-            audioLanguage: stream.fileAudioLanguage,
+            audioLanguage: audio.expectedLanguage(for: stream),
             sameTitle: loadedTitleKey == stream.titleKey
         )
         loadedTitleKey = stream.titleKey

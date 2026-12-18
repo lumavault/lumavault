@@ -78,15 +78,13 @@ final class SubtitleOverlayController {
         if !sameTitle {
             viewerPicked = false
         }
-        let kept = previous.flatMap { old in
-            newTracks.first { $0.id == old.id }
-                ?? newTracks.first { $0.language == old.language && $0.isForced == old.isForced }
-        }
-        if sameTitle, previous != nil || viewerPicked {
-            activate(kept)
-        } else {
-            activate(preference.preferredTrack(in: newTracks, foreignAudio: foreignAudio))
-        }
+        activate(preference.trackForNewStream(
+            newTracks,
+            previous: previous,
+            sameTitle: sameTitle,
+            viewerPicked: viewerPicked,
+            foreignAudio: foreignAudio
+        ))
     }
 
     // Follows the audio language unless the viewer already chose subtitles for this title.
@@ -123,10 +121,17 @@ final class SubtitleOverlayController {
         }
     }
 
+    // Restarts the hide timer, which only hides while playing, when playback starts again.
+    func playbackResumed() {
+        if isButtonVisible {
+            showButton()
+        }
+    }
+
     private func installTapToShow() {
         guard let view = controller?.view else { return }
         let toggle = TapToggle { [weak self] in
-            self?.toggleButton()
+            self?.showButton()
         }
         let tap = UITapGestureRecognizer(target: toggle, action: #selector(TapToggle.handle))
         tap.cancelsTouchesInView = false
@@ -136,14 +141,6 @@ final class SubtitleOverlayController {
         showButton()
     }
 
-    private func toggleButton() {
-        if isButtonVisible {
-            hideTask?.cancel()
-            isButtonVisible = false
-        } else {
-            showButton()
-        }
-    }
     #endif
 
     private func activate(_ track: PlaybackSubtitleTrack?) {
@@ -268,7 +265,7 @@ final class SubtitleOverlayController {
 }
 
 #if os(iOS)
-// Lets a tap on the player toggle the captions button without taking the tap from AVKit.
+// Lets a tap on the player show the captions button without taking the tap from AVKit.
 private final class TapToggle: NSObject, UIGestureRecognizerDelegate {
     private let action: @MainActor () -> Void
 

@@ -7,6 +7,11 @@ public enum CinemaLanguage {
     public static let fallback = "en"
 
     private static let unknownCodes: Set<String> = ["und", "unk", "zxx", "mul", "mis"]
+    // ISO 639-2/B codes, which Locale only knows by their /T spelling.
+    private static let bibliographicCodes = [
+        "fre": "fra", "ger": "deu", "chi": "zho", "dut": "nld",
+        "cze": "ces", "gre": "ell", "per": "fas", "rum": "ron",
+    ]
 
     // The lowercase two-letter primary language (pt-BR and por both give pt), or empty when
     // the tag is missing or undetermined.
@@ -16,7 +21,8 @@ public enum CinemaLanguage {
             .first
             .map { $0.lowercased() } ?? ""
         guard !primary.isEmpty, !unknownCodes.contains(primary) else { return "" }
-        if primary.count == 3, let alpha2 = Locale.LanguageCode(primary).identifier(.alpha2) {
+        if primary.count == 3,
+           let alpha2 = Locale.LanguageCode(bibliographicCodes[primary] ?? primary).identifier(.alpha2) {
             return alpha2
         }
         return primary
@@ -68,10 +74,25 @@ public enum AudioSelection {
         playerLanguages.enumerated().map { index, language in
             let meta = recorded.count == playerLanguages.count ? recorded[index] : nil
             return AudioChoice(
-                language: language.isEmpty ? (meta?.language ?? "") : language,
+                language: CinemaLanguage.base(language).isEmpty ? (meta?.language ?? language) : language,
                 isDefault: meta?.isDefault ?? (index == 0)
             )
         }
+    }
+
+    // The language the player is expected to start in, worked out from the server's recorded
+    // tracks before the file's own options load.
+    public static func expectedLanguage(
+        recorded: [Lumavault_Cinema_V1_AudioTrack],
+        titleChoice: String?,
+        originalLanguage: String
+    ) -> String {
+        let choices = recorded.map { AudioChoice(language: $0.language, isDefault: $0.isDefault) }
+        if let index = preferredIndex(in: choices, titleChoice: titleChoice, originalLanguage: originalLanguage),
+           !choices[index].language.isEmpty {
+            return choices[index].language
+        }
+        return fileLanguage(recorded: recorded, originalLanguage: originalLanguage)
     }
 
     // The language a file plays before any switch: its default track's, else its first

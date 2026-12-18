@@ -158,7 +158,7 @@ final class AVPlayerHostController {
         player.replaceCurrentItem(with: item)
         subtitles.setTracks(
             stream.subtitleTracks,
-            audioLanguage: stream.fileAudioLanguage,
+            audioLanguage: audio.expectedLanguage(for: stream),
             sameTitle: loadedTitleKey == stream.titleKey
         )
         loadedTitleKey = stream.titleKey
@@ -291,6 +291,7 @@ final class AVPlayerHostController {
                 guard let self else { return }
                 if newStatus == .playing {
                     self.wantsAutoPlay = false
+                    self.subtitles.playbackResumed()
                 }
                 if oldStatus == .playing && newStatus == .paused {
                     await self.model.handlePause()

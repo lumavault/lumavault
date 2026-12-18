@@ -11,7 +11,7 @@ public enum PlayerFailureKind: Equatable, Sendable {
 }
 
 public struct ActivePlaybackStream: Equatable, Sendable {
-    public let generation: Int
+    public internal(set) var generation: Int
     public let target: PlaybackTarget
     public let url: URL
     public let mimeType: String
@@ -28,11 +28,6 @@ public struct ActivePlaybackStream: Equatable, Sendable {
     public let titleKey: String
     // The stored file the sources point at, compared with GetPlaybackFile to spot a better copy.
     public let mediaFileID: String
-
-    // The language the file plays before the viewer switches audio.
-    public var fileAudioLanguage: String {
-        AudioSelection.fileLanguage(recorded: audioTracks, originalLanguage: originalLanguage)
-    }
 
     public func isExpired(now: Date) -> Bool {
         guard let expiresAt else {
@@ -85,6 +80,10 @@ public final class CinemaPlayerSessionModel {
     private var lastReportedKey: (PlaybackTarget, UInt64, UInt64)?
     private var lastFileCheckAt: Date?
     private var isCheckingFile = false
+    // Whether the latest time tick saw the player playing, so a pause stops a pending swap.
+    private var isPlaybackActive = false
+    // The stream a swap replaced, restored if the better copy fails before it plays.
+    private var swapFallback: (generation: Int, previous: ActivePlaybackStream)?
 
     public init(
         target: PlaybackTarget,
@@ -118,14 +117,14 @@ public final class CinemaPlayerSessionModel {
         lastFileCheckAt = nil
         state = .loading
 
-        await fetchPlayback(overrideStartPositionMs: nil)
+        await fetchPlayback(start: .resume)
     }
 
     public func retry() async {
-        let resumeMs = lastKnownPositionMs > 0 ? lastKnownPositionMs : nil
+        let resumeMs = lastKnownPositionMs
         isItemReady = false
         state = .loading
-        await fetchPlayback(overrideStartPositionMs: resumeMs)
+        await fetchPlayback(start: resumeMs > 0 ? .at(resumeMs) : .resume)
     }
 
     // Called once AVPlayerItem reaches .readyToPlay. Returns the seek target in milliseconds
@@ -140,6 +139,10 @@ public final class CinemaPlayerSessionModel {
     // Marks the player ready only after the initial or recovery seek has completed so an unready
     // load can never overwrite saved progress with zero.
     public func markReadyAfterSeek(positionMs: UInt64, durationMs: UInt64) {
+        if let swapFallback, currentStream?.generation == swapFallback.generation {
+            self.swapFallback = nil
+            qualityUpgradedAt = clock()
+        }
         isItemReady = true
         hasRefreshedCurrentExpiry = false
         lastKnownPositionMs = positionMs
@@ -152,6 +155,7 @@ public final class CinemaPlayerSessionModel {
     // Captures live playback time, manages the Next Episode prompt, and sends periodic progress
     // every 10 seconds while playing.
     public func handleTimeTick(positionMs: UInt64, durationMs: UInt64, isPlaying: Bool) async {
+        isPlaybackActive = isPlaying
         guard isItemReady else { return }
 
         lastKnownPositionMs = positionMs
@@ -197,18 +201,20 @@ public final class CinemaPlayerSessionModel {
 
         guard let fileID = try? await client.getPlaybackFile(target: stream.target),
               !fileID.isEmpty,
-              fileID != stream.mediaFileID,
-              isItemReady,
-              currentStream?.generation == stream.generation else {
+              fileID != stream.mediaFileID else {
             return
         }
+        // The old file keeps playing and reporting while the new link is fetched, and the swap
+        // is dropped if the viewer paused or something else replaced the stream meanwhile.
+        let stillPlaying = { [weak self] in
+            guard let self else { return false }
+            return self.isPlaybackActive && self.isItemReady && self.currentStream?.generation == stream.generation
+        }
+        guard stillPlaying() else { return }
         await flushProgress()
-        isItemReady = false
-        let switched = await fetchPlayback(overrideStartPositionMs: lastKnownPositionMs, keepingCurrentOnFailure: true)
-        if switched {
-            qualityUpgradedAt = clock()
-        } else {
-            isItemReady = true
+        if await fetchPlayback(start: .current, keepingCurrentOnFailure: true, commitIf: stillPlaying),
+           let generation = currentStream?.generation {
+            swapFallback = (generation, stream)
         }
     }
 
@@ -253,6 +259,17 @@ public final class CinemaPlayerSessionModel {
     // Handles both AVPlayerItem.status == .failed and AVPlayerItemFailedToPlayToEndTime.
     // Refreshes the stream URL once per expiry while preserving the current playback position.
     public func handlePlaybackFailure(isUnsupportedDecode: Bool) async {
+        if let swapFallback, currentStream?.generation == swapFallback.generation {
+            // The better copy would not play, so go back to the file that did.
+            self.swapFallback = nil
+            isItemReady = false
+            pendingSeekMs = lastKnownPositionMs
+            streamGeneration += 1
+            var previous = swapFallback.previous
+            previous.generation = streamGeneration
+            state = .ready(previous)
+            return
+        }
         if let stream = currentStream,
            !hasRefreshedCurrentExpiry,
            stream.isExpired(now: clock()) {
@@ -260,7 +277,7 @@ public final class CinemaPlayerSessionModel {
             isItemReady = false
             let preservedPosition = lastKnownPositionMs > 0 ? lastKnownPositionMs : pendingSeekMs
             state = .recovering(stream)
-            await fetchPlayback(overrideStartPositionMs: preservedPosition)
+            await fetchPlayback(start: .at(preservedPosition))
             return
         }
 
@@ -291,7 +308,7 @@ public final class CinemaPlayerSessionModel {
         target = .episode(id: next.id)
         state = .loading
 
-        await fetchPlayback(overrideStartPositionMs: nil)
+        await fetchPlayback(start: .resume)
     }
 
     public func flushProgress() async {
@@ -316,19 +333,33 @@ public final class CinemaPlayerSessionModel {
         )
     }
 
+    private enum StartPosition {
+        // The server's saved resume position.
+        case resume
+        case at(UInt64)
+        // Wherever the current stream has reached when the new one arrives.
+        case current
+    }
+
     // Returns whether a new stream is now playing. When keepingCurrentOnFailure is set, a
-    // failed fetch leaves the current stream alone instead of showing an error.
+    // failed fetch leaves the current stream alone instead of showing an error. A response
+    // that arrives after the target changed or another stream replaced this one is dropped.
     @discardableResult
     private func fetchPlayback(
-        overrideStartPositionMs: UInt64?,
-        keepingCurrentOnFailure: Bool = false
+        start: StartPosition,
+        keepingCurrentOnFailure: Bool = false,
+        commitIf shouldCommit: () -> Bool = { true }
     ) async -> Bool {
         let activeTarget = target
+        let startGeneration = streamGeneration
         do {
             let response = try await client.getPlayback(
                 target: activeTarget,
                 capabilities: capabilitiesProvider()
             )
+            guard target == activeTarget, streamGeneration == startGeneration, shouldCommit() else {
+                return false
+            }
             guard let source = response.sources.first,
                   let url = URL(string: source.url) else {
                 if !keepingCurrentOnFailure {
@@ -337,7 +368,13 @@ public final class CinemaPlayerSessionModel {
                 return false
             }
 
-            let startMs = overrideStartPositionMs ?? response.resumePositionMs
+            let startMs: UInt64
+            switch start {
+            case .resume: startMs = response.resumePositionMs
+            case .at(let position): startMs = position
+            case .current: startMs = lastKnownPositionMs
+            }
+            isItemReady = false
             pendingSeekMs = startMs
             lastKnownPositionMs = startMs
             lastKnownDurationMs = response.durationMs
@@ -363,7 +400,7 @@ public final class CinemaPlayerSessionModel {
             state = .ready(stream)
             return true
         } catch {
-            if !keepingCurrentOnFailure {
+            if !keepingCurrentOnFailure, target == activeTarget, streamGeneration == startGeneration {
                 state = .failed(Self.failure(for: error))
             }
             return false

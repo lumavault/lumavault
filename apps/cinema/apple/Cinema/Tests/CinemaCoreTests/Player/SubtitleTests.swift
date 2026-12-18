@@ -145,6 +145,33 @@ struct SubtitleTests {
         #expect(preference.preferredTrack(in: tracks, foreignAudio: true)?.id == "en-us")
     }
 
+    @Test func picksTheTrackForANewStream() throws {
+        let suite = "subtitle-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SubtitlePreference(defaults: defaults)
+        let oldFile = PlaybackSubtitleTrack.tracks(from: [
+            wireTrack(id: "old-en", language: "en"),
+            wireTrack(id: "old-es", language: "es"),
+        ])
+        let newFile = PlaybackSubtitleTrack.tracks(from: [
+            wireTrack(id: "new-en", language: "en"),
+            wireTrack(id: "new-es", language: "es"),
+        ])
+
+        // A new foreign-language title starts on English.
+        let first = preference.trackForNewStream(newFile, previous: nil, sameTitle: false, viewerPicked: false, foreignAudio: true)
+        #expect(first?.id == "new-en")
+
+        // A better copy of the same title keeps the language that was showing.
+        let kept = preference.trackForNewStream(newFile, previous: oldFile[1], sameTitle: true, viewerPicked: false, foreignAudio: true)
+        #expect(kept?.id == "new-es")
+
+        // Off chosen by the viewer survives a swap, even for foreign audio.
+        let off = preference.trackForNewStream(newFile, previous: nil, sameTitle: true, viewerPicked: true, foreignAudio: true)
+        #expect(off == nil)
+    }
+
     private func wireTrack(
         id: String,
         language: String,

@@ -6,6 +6,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 build_dir="$(mktemp -d)"
+trap 'rm -rf "$build_dir"' EXIT
 archive="$build_dir/LumaVaultCinema.xcarchive"
 build_number="$(date -u +%Y%m%d%H%M)"
 

@@ -111,6 +111,23 @@ public struct SubtitlePreference: Sendable {
         return Self.match(language, in: tracks.filter { $0.isForced == forced })
     }
 
+    // The track a new stream starts on. A new link or a better copy of the same title keeps the
+    // playing track, or Off when the viewer chose Off, and a new title starts from the saved choice.
+    public func trackForNewStream(
+        _ tracks: [PlaybackSubtitleTrack],
+        previous: PlaybackSubtitleTrack?,
+        sameTitle: Bool,
+        viewerPicked: Bool,
+        foreignAudio: Bool
+    ) -> PlaybackSubtitleTrack? {
+        guard sameTitle, previous != nil || viewerPicked else {
+            return preferredTrack(in: tracks, foreignAudio: foreignAudio)
+        }
+        guard let previous else { return nil }
+        return tracks.first { $0.id == previous.id }
+            ?? tracks.first { $0.language == previous.language && $0.isForced == previous.isForced }
+    }
+
     private static func match(_ language: String, in candidates: [PlaybackSubtitleTrack]) -> PlaybackSubtitleTrack? {
         if let exact = candidates.first(where: { $0.language == language }) {
             return exact

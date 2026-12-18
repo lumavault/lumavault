@@ -27,11 +27,20 @@ final class AudioTrackSelector {
         self.preference = preference
     }
 
+    // The language the stream should start in, before its audio options have loaded.
+    func expectedLanguage(for stream: ActivePlaybackStream) -> String {
+        AudioSelection.expectedLanguage(
+            recorded: stream.audioTracks,
+            titleChoice: preference.language(forTitle: stream.titleKey),
+            originalLanguage: stream.originalLanguage
+        )
+    }
+
     // Selects the starting audio option and returns the language now playing.
     func applyPreferred(to item: AVPlayerItem, stream: ActivePlaybackStream) async -> String {
         reset()
         titleKey = stream.titleKey
-        currentLanguage = stream.fileAudioLanguage
+        currentLanguage = expectedLanguage(for: stream)
         guard let loaded = try? await item.asset.loadMediaSelectionGroup(for: .audible),
               !loaded.options.isEmpty else {
             return currentLanguage

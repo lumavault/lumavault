@@ -224,11 +224,18 @@ struct PlayerSessionModelTests {
         await model.handleTimeTick(positionMs: 31_000, durationMs: 600_000, isPlaying: true)
         #expect(client.fileCheckCount() == 0)
 
-        // Same file: keep playing.
-        client.enqueueFileID("file-old")
+        // A failed check keeps playing and asks again next minute.
+        client.enqueueFileError(ConnectError(code: .unavailable, message: "down"))
         clock.advance(by: 30)
         await model.handleTimeTick(positionMs: 61_000, durationMs: 600_000, isPlaying: true)
         #expect(client.fileCheckCount() == 1)
+        #expect(model.currentStream?.mediaFileID == "file-old")
+
+        // Same file: keep playing.
+        client.enqueueFileID("file-old")
+        clock.advance(by: 60)
+        await model.handleTimeTick(positionMs: 61_000, durationMs: 600_000, isPlaying: true)
+        #expect(client.fileCheckCount() == 2)
         #expect(model.currentStream?.mediaFileID == "file-old")
 
         // A new file whose playback fetch fails keeps the current stream playing.
@@ -258,7 +265,53 @@ struct PlayerSessionModelTests {
         #expect(stream.mediaFileID == "file-new")
         #expect(stream.url.absoluteString.contains("token=t2"))
         #expect(model.pendingSeekMs == 181_000)
+        #expect(!model.isItemReady)
+
+        // The notice waits until the better copy actually plays.
+        #expect(model.qualityUpgradedAt == nil)
+        model.markReadyAfterSeek(positionMs: 181_000, durationMs: 600_000)
         #expect(model.qualityUpgradedAt == clock.now)
+    }
+
+    @Test @MainActor func goesBackToTheOldFileWhenTheBetterCopyFails() async throws {
+        let clock = MutableClock(Date(timeIntervalSince1970: 40_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/old?token=t1",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 0,
+                durationMs: 600_000,
+                movieTitle: "Heat",
+                mediaFileID: "file-old"
+            )
+        )
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/new?token=t2",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 0,
+                durationMs: 600_000,
+                movieTitle: "Heat",
+                mediaFileID: "file-new"
+            )
+        )
+        client.enqueueFileID("file-new")
+        let model = CinemaPlayerSessionModel(target: .movie(id: "m-1"), client: client, clock: { clock.now })
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 600_000)
+        await model.handleTimeTick(positionMs: 0, durationMs: 600_000, isPlaying: true)
+        clock.advance(by: 60)
+        await model.handleTimeTick(positionMs: 60_000, durationMs: 600_000, isPlaying: true)
+        let upgraded = try #require(model.currentStream)
+        #expect(upgraded.mediaFileID == "file-new")
+
+        await model.handlePlaybackFailure(isUnsupportedDecode: true)
+        let restored = try #require(model.currentStream)
+        #expect(restored.mediaFileID == "file-old")
+        #expect(restored.generation > upgraded.generation)
+        #expect(model.pendingSeekMs == 60_000)
+        #expect(model.qualityUpgradedAt == nil)
     }
 
     @Test @MainActor func doesNotCheckTheFileWhilePaused() async {

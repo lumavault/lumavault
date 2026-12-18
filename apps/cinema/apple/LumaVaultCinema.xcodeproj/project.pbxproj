@@ -13,6 +13,7 @@
 		AA1000040000000000000001 /* LumaVaultApple in Frameworks */ = {isa = PBXBuildFile; productRef = AA6000020000000000000001 /* LumaVaultApple */; };
 		AA1000050000000000000001 /* LumaVaultCinema.icon in Resources */ = {isa = PBXBuildFile; fileRef = AA2000050000000000000001 /* LumaVaultCinema.icon */; };
 		AA1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2000060000000000000001 /* PrivacyInfo.xcprivacy */; };
+		BB1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2000060000000000000001 /* PrivacyInfo.xcprivacy */; };
 		BB1000010000000000000001 /* LumaVaultCinemaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000010000000000000001 /* LumaVaultCinemaApp.swift */; };
 		BB1000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000020000000000000001 /* Assets.xcassets */; };
 		BB1000030000000000000001 /* CinemaApp in Frameworks */ = {isa = PBXBuildFile; productRef = BB6000010000000000000001 /* CinemaApp */; };
@@ -186,6 +187,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB1000020000000000000001 /* Assets.xcassets in Resources */,
+				BB1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
