@@ -5,7 +5,8 @@ domain. Everything runs in Docker from published images, so the NAS needs no sou
 no build tools. The stack starts itself after a reboot and restarts any container that crashes.
 
 Visitors reach the NAS through a free Cloudflare Tunnel, so you never open ports on your router
-and nothing listens on your home network. Cloudflare handles HTTPS.
+and nothing listens on your home network. Cloudflare handles HTTPS. To stream at full speed at
+home, you can add a home-network entrance for media (see Fast playback at home).
 
 | Subdomain               | Serves                                      |
 | :---------------------- | :------------------------------------------ |
@@ -37,6 +38,8 @@ project `lumavault`.
   attention, and another when it is fixed.
 - `vpn` and `downloader` fetch Cinema downloads through a Surfshark VPN, once you turn them on.
   Nothing else depends on them, so the site keeps working when they stop.
+- `lan-storage` and `lan-dns` let home devices stream media without going through the tunnel,
+  once you turn them on.
 
 ## 1. Install Docker
 
@@ -362,6 +365,50 @@ Try each of these once. Each one should send a push, and undoing it a "resolved"
    with `docker compose start vpn`, then `docker compose restart downloader`.
 5. Unplug the NAS's network cable. healthchecks.io alerts within about 15 minutes. Plug it back
    in, and the monitor's next ping clears it.
+
+## Fast playback at home
+
+Without this, a device at home streams from the NAS out through the internet and back down
+the tunnel. That caps every stream at your internet upload speed, so 4K movies buffer.
+
+Turning it on adds two small services, each with its own address on your home network:
+
+- `lan-storage` serves `storage.<your domain>` straight from the NAS, with a real HTTPS
+  certificate.
+- `lan-dns` is a DNS server that answers `storage.<your domain>` with that address, and passes
+  every other name on to the internet as usual.
+
+A device uses the fast path once its DNS is set to `lan-dns`. Everything else keeps using the
+tunnel, and the device still works away from home. Point routers that allow local DNS records
+at `lan-storage` instead. Xfinity's gateway cannot, so set DNS on each device by hand.
+
+1. In Cloudflare, go to My Profile, API Tokens, Create Token, and use the "Edit zone DNS"
+   template with your domain as the zone. The NAS uses it to prove it owns the domain to Let's
+   Encrypt. Treat it like a password.
+2. Pick two free addresses on your home network for the two services. They must sit outside the
+   range your router hands out. On Xfinity, open `http://10.0.0.1`, go to Gateway, Connection,
+   Local IP Network, and lower the DHCP ending address, such as to `10.0.0.249`. Then use
+   `10.0.0.250` and `10.0.0.251`.
+3. Fill in the Fast playback settings in `.env`. `ip -4 route show default` on the NAS shows
+   the interface after `dev` and the router's address after `via`. Add `lan` to
+   `COMPOSE_PROFILES`, such as `COMPOSE_PROFILES=downloader,lan`.
+4. Run `docker compose up -d`. `docker compose logs lan-storage` says
+   `certificate obtained successfully` within a minute or two.
+5. On the Apple TV, go to Settings, Network, pick the connection, then Configure DNS, Manual, and
+   enter the `lan-dns` address.
+
+Check it from a computer at home. The NAS cannot reach these two addresses itself, so run these
+elsewhere:
+
+```bash
+dig +short @10.0.0.251 storage.example.com
+curl -sS -o /dev/null -w '%{http_code}\n' --resolve storage.example.com:443:10.0.0.250 https://storage.example.com/readyz
+```
+
+The first prints the `lan-storage` address, and the second prints `200`.
+
+The Apple TV can only have one DNS server. When the NAS is off, it loses the internet too: set
+Configure DNS back to Automatic until the NAS is back.
 
 ## Reach the NAS from anywhere
 

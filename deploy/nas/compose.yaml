@@ -12,9 +12,10 @@
 # order: the API waits for Postgres at boot and exits to be restarted if it never comes, Caddy
 # and cloudflared retry their upstreams per request.
 #
-# Nothing listens on the LAN. The only way in is the tunnel, which reaches the monitor's status
-# page and the web container, which proxies the api, storage and relay subdomains to their
-# containers.
+# Nothing listens on the LAN unless the lan profile is on. The way in is the tunnel, which reaches
+# the monitor's status page and the web container, which proxies the api, storage and relay
+# subdomains to their containers. The lan profile adds a home-network entrance to the storage
+# subdomain and a DNS server that points home devices at it (docs/NAS.md, Fast playback at home).
 name: lumavault
 
 x-logging: &logging
@@ -242,6 +243,55 @@ services:
     # No healthcheck: the image has no shell or HTTP client to run one.
     stop_grace_period: 15s
 
+  # The home-network entrance to the storage subdomain, so a device at home streams straight from
+  # the Gateway instead of out and back through the tunnel. Off until .env adds lan to
+  # COMPOSE_PROFILES. It has its own address on the home network, since UGOS holds ports 80 and
+  # 443 on the NAS's own.
+  lan-storage:
+    image: ghcr.io/lumavault/web:${LUMAVAULT_IMAGE_TAG:?set LUMAVAULT_IMAGE_TAG in .env to the git SHA to run}
+    profiles: [lan]
+    restart: unless-stopped
+    logging: *logging
+    command:
+      [
+        'caddy',
+        'run',
+        '--config',
+        '/etc/caddy/lan.Caddyfile',
+        '--adapter',
+        'caddyfile',
+      ]
+    environment:
+      LUMAVAULT_DOMAIN: ${LUMAVAULT_DOMAIN:?set LUMAVAULT_DOMAIN in .env, such as example.com}
+      # Empty until the lan profile is set up; Caddy cannot get a certificate without it.
+      LUMAVAULT_CLOUDFLARE_DNS_TOKEN: ${LUMAVAULT_CLOUDFLARE_DNS_TOKEN:-}
+    networks:
+      default: {}
+      lan:
+        ipv4_address: ${LUMAVAULT_LAN_STORAGE_IP:-}
+    volumes:
+      # The certificate survives restarts, so Let's Encrypt is asked only when it nears expiry.
+      - lan-certs:/data
+    # The image's own healthcheck asks the loopback-only /healthz.
+    stop_grace_period: 30s
+
+  # Answers storage.LUMAVAULT_DOMAIN with lan-storage's home address and passes every other name
+  # on. Home devices use it by setting their DNS to its address by hand, since the router cannot.
+  lan-dns:
+    image: coredns/coredns:1.15.0
+    profiles: [lan]
+    restart: unless-stopped
+    logging: *logging
+    command: ['-conf', '/etc/coredns/Corefile']
+    configs:
+      - source: lan-dns
+        target: /etc/coredns/Corefile
+    networks:
+      lan:
+        ipv4_address: ${LUMAVAULT_LAN_DNS_IP:-}
+    # No healthcheck: the image has no shell or HTTP client to run one.
+    stop_grace_period: 15s
+
   # The Surfshark VPN the downloader hides behind. Off until .env sets
   # COMPOSE_PROFILES=downloader, since its settings only exist after first-time setup. Nothing
   # else depends on it: when it stops, only Play now and new downloads stop.
@@ -394,6 +444,23 @@ configs:
               failure-threshold: 1
               success-threshold: 1
 
+  # The lan-dns answers. The storage zone gets no fallthrough, so an IPv6 lookup comes back
+  # empty instead of with Cloudflare's address, which would send the device back to the tunnel.
+  lan-dns:
+    content: |
+      storage.${LUMAVAULT_DOMAIN}:53 {
+        hosts {
+          ${LUMAVAULT_LAN_STORAGE_IP:-} storage.${LUMAVAULT_DOMAIN}
+        }
+        errors
+      }
+
+      .:53 {
+        forward . ${LUMAVAULT_LAN_DNS_UPSTREAM:-1.1.1.1 1.0.0.1}
+        cache 300
+        errors
+      }
+
   # gluetun control server roles: the downloader may read the tunnel status and public IP over
   # loopback before claiming jobs. Every other route stays locked.
   gluetun-auth:
@@ -409,7 +476,18 @@ networks:
       config:
         # Fixed, so the web container's address is known. Clear of Surfshark's 10.14.0.0/16.
         - subnet: 172.31.250.0/24
+  # The home network itself, for the lan profile. Docker creates it only when that profile is on.
+  # The NAS cannot reach these containers' addresses itself, only other devices can.
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: ${LUMAVAULT_LAN_INTERFACE:-eth0}
+    ipam:
+      config:
+        - subnet: ${LUMAVAULT_LAN_SUBNET:-}
+          gateway: ${LUMAVAULT_LAN_GATEWAY:-}
 
 volumes:
   backup-cache:
   gatus-data:
+  lan-certs:
