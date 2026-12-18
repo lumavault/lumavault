@@ -9,8 +9,10 @@ public enum CinemaLanguage {
     private static let unknownCodes: Set<String> = ["und", "unk", "zxx", "mul", "mis"]
     // ISO 639-2/B codes, which Locale only knows by their /T spelling.
     private static let bibliographicCodes = [
-        "fre": "fra", "ger": "deu", "chi": "zho", "dut": "nld",
-        "cze": "ces", "gre": "ell", "per": "fas", "rum": "ron",
+        "alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "chi": "zho", "cze": "ces",
+        "dut": "nld", "fre": "fra", "geo": "kat", "ger": "deu", "gre": "ell", "ice": "isl",
+        "mac": "mkd", "mao": "mri", "may": "msa", "per": "fas", "rum": "ron", "slo": "slk",
+        "tib": "bod", "wel": "cym",
     ]
 
     // The lowercase two-letter primary language (pt-BR and por both give pt), or empty when
@@ -91,19 +93,6 @@ public enum AudioSelection {
         if let index = preferredIndex(in: choices, titleChoice: titleChoice, originalLanguage: originalLanguage),
            !choices[index].language.isEmpty {
             return choices[index].language
-        }
-        return fileLanguage(recorded: recorded, originalLanguage: originalLanguage)
-    }
-
-    // The language a file plays before any switch: its default track's, else its first
-    // track's, else the title's original language.
-    public static func fileLanguage(
-        recorded: [Lumavault_Cinema_V1_AudioTrack],
-        originalLanguage: String
-    ) -> String {
-        let track = recorded.first(where: \.isDefault) ?? recorded.first
-        if let language = track?.language, !language.isEmpty {
-            return language
         }
         return originalLanguage
     }

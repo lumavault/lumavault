@@ -28,6 +28,9 @@ public struct ActivePlaybackStream: Equatable, Sendable {
     public let titleKey: String
     // The stored file the sources point at, compared with GetPlaybackFile to spot a better copy.
     public let mediaFileID: String
+    // Set when this stream replaces one that was already playing the same title, so the player
+    // keeps the viewer's play or pause state instead of starting playback itself.
+    public internal(set) var continuesPlayback = false
 
     public func isExpired(now: Date) -> Bool {
         guard let expiresAt else {
@@ -59,6 +62,8 @@ public final class CinemaPlayerSessionModel {
     public static let fileCheckIntervalSeconds: TimeInterval = 60
     // How long the quality notice stays up after switching to a better copy.
     public static let qualityNoticeSeconds: TimeInterval = 5
+    // How far a better copy must play before the old file is let go as its fallback.
+    public static let swapSettleMs: UInt64 = 3_000
 
     public private(set) var target: PlaybackTarget
     public private(set) var state: PlaybackSessionState = .loading
@@ -84,6 +89,8 @@ public final class CinemaPlayerSessionModel {
     private var isPlaybackActive = false
     // The stream a swap replaced, restored if the better copy fails before it plays.
     private var swapFallback: (generation: Int, previous: ActivePlaybackStream)?
+    // A better copy that would not play, so the check stops swapping to it every minute.
+    private var rejectedFileID: String?
 
     public init(
         target: PlaybackTarget,
@@ -139,10 +146,6 @@ public final class CinemaPlayerSessionModel {
     // Marks the player ready only after the initial or recovery seek has completed so an unready
     // load can never overwrite saved progress with zero.
     public func markReadyAfterSeek(positionMs: UInt64, durationMs: UInt64) {
-        if let swapFallback, currentStream?.generation == swapFallback.generation {
-            self.swapFallback = nil
-            qualityUpgradedAt = clock()
-        }
         isItemReady = true
         hasRefreshedCurrentExpiry = false
         lastKnownPositionMs = positionMs
@@ -161,6 +164,14 @@ public final class CinemaPlayerSessionModel {
         lastKnownPositionMs = positionMs
         if durationMs > 0 {
             lastKnownDurationMs = durationMs
+        }
+
+        if isPlaying,
+           let swapFallback,
+           currentStream?.generation == swapFallback.generation,
+           positionMs >= pendingSeekMs + Self.swapSettleMs {
+            self.swapFallback = nil
+            qualityUpgradedAt = clock()
         }
 
         updateNextEpisodePromptVisibility(positionMs: positionMs, durationMs: lastKnownDurationMs)
@@ -201,14 +212,14 @@ public final class CinemaPlayerSessionModel {
 
         guard let fileID = try? await client.getPlaybackFile(target: stream.target),
               !fileID.isEmpty,
-              fileID != stream.mediaFileID else {
+              fileID != stream.mediaFileID,
+              fileID != rejectedFileID else {
             return
         }
         // The old file keeps playing and reporting while the new link is fetched, and the swap
         // is dropped if the viewer paused or something else replaced the stream meanwhile.
-        let stillPlaying = { [weak self] in
-            guard let self else { return false }
-            return self.isPlaybackActive && self.isItemReady && self.currentStream?.generation == stream.generation
+        let stillPlaying = {
+            self.isPlaybackActive && self.isItemReady && self.currentStream?.generation == stream.generation
         }
         guard stillPlaying() else { return }
         await flushProgress()
@@ -260,15 +271,20 @@ public final class CinemaPlayerSessionModel {
     // Refreshes the stream URL once per expiry while preserving the current playback position.
     public func handlePlaybackFailure(isUnsupportedDecode: Bool) async {
         if let swapFallback, currentStream?.generation == swapFallback.generation {
-            // The better copy would not play, so go back to the file that did.
+            // The better copy would not play, so go back to the file that did. An expired old
+            // link cannot be replayed, so that case fails like any other.
             self.swapFallback = nil
-            isItemReady = false
-            pendingSeekMs = lastKnownPositionMs
-            streamGeneration += 1
-            var previous = swapFallback.previous
-            previous.generation = streamGeneration
-            state = .ready(previous)
-            return
+            rejectedFileID = currentStream?.mediaFileID
+            if !swapFallback.previous.isExpired(now: clock()) {
+                isItemReady = false
+                pendingSeekMs = lastKnownPositionMs
+                streamGeneration += 1
+                var previous = swapFallback.previous
+                previous.generation = streamGeneration
+                previous.continuesPlayback = true
+                state = .ready(previous)
+                return
+            }
         }
         if let stream = currentStream,
            !hasRefreshedCurrentExpiry,
@@ -381,7 +397,7 @@ public final class CinemaPlayerSessionModel {
             streamGeneration += 1
 
             let metadata = Self.extractMetadata(from: response)
-            let stream = ActivePlaybackStream(
+            var stream = ActivePlaybackStream(
                 generation: streamGeneration,
                 target: activeTarget,
                 url: url,
@@ -397,6 +413,9 @@ public final class CinemaPlayerSessionModel {
                 titleKey: Self.titleKey(of: response),
                 mediaFileID: response.mediaFileID
             )
+            if case .current = start {
+                stream.continuesPlayback = true
+            }
             state = .ready(stream)
             return true
         } catch {

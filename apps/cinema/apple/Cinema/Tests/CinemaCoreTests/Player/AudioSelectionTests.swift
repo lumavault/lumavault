@@ -57,12 +57,6 @@ struct AudioSelectionTests {
         #expect(AudioSelection.expectedLanguage(recorded: [], titleChoice: nil, originalLanguage: "ko") == "ko")
     }
 
-    @Test func fileLanguageFollowsDefaultTrackThenOriginal() {
-        #expect(AudioSelection.fileLanguage(recorded: [track(language: "ja", isDefault: false), track(language: "en", isDefault: true)], originalLanguage: "ja") == "en")
-        #expect(AudioSelection.fileLanguage(recorded: [track(language: "", isDefault: false)], originalLanguage: "ko") == "ko")
-        #expect(AudioSelection.fileLanguage(recorded: [], originalLanguage: "ko") == "ko")
-    }
-
     @Test func remembersAudioChoicePerTitleAndDropsOldest() throws {
         let suite = "audio-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

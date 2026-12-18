@@ -20,6 +20,7 @@ final class TVPlayerHostController {
     private weak var coordinator: CinemaPlayerCoordinator?
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
+    private var playsWhenReady = true
     private var isTornDown = false
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
@@ -62,6 +63,12 @@ final class TVPlayerHostController {
     func applyStreamIfNeeded(_ stream: ActivePlaybackStream) {
         guard !isTornDown, loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
+        // A swap to another copy keeps the viewer's play or pause, and holds the new item still
+        // until it has sought to where the old one was.
+        playsWhenReady = stream.continuesPlayback ? player.rate != 0 : true
+        if stream.continuesPlayback {
+            player.pause()
+        }
         coordinator?.replaceTarget(stream.target)
 
         let item = AVPlayerItem(url: stream.url)
@@ -223,7 +230,9 @@ final class TVPlayerHostController {
                     }
                     let actualMs = Self.milliseconds(from: self.player.currentTime())
                     self.model.markReadyAfterSeek(positionMs: actualMs, durationMs: durationMs)
-                    self.player.play()
+                    if self.playsWhenReady {
+                        self.player.play()
+                    }
 
                 case .failed:
                     await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)

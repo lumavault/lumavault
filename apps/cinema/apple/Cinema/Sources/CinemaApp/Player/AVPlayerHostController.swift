@@ -135,7 +135,12 @@ final class AVPlayerHostController {
         guard loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
         handledReadyGeneration = nil
-        wantsAutoPlay = true
+        // A swap to another copy keeps the viewer's play or pause, and holds the new item still
+        // until it has sought to where the old one was.
+        wantsAutoPlay = stream.continuesPlayback ? player.rate != 0 : true
+        if stream.continuesPlayback {
+            player.pause()
+        }
         hasTornDown = false
         coordinator?.replaceTarget(stream.target)
 
@@ -165,7 +170,7 @@ final class AVPlayerHostController {
 
         // Start buffering and playback immediately when starting from 0 so the player never
         // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
-        if model.pendingSeekMs == 0 {
+        if model.pendingSeekMs == 0 && !stream.continuesPlayback {
             player.play()
         }
 
