@@ -2,7 +2,7 @@ import { keysetBeforeTz, keysetOrderDesc, type PageCursor } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMovies, cinemaSeries } from '#/db/schemas/cinema.js'
 import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNotNull, or } from 'drizzle-orm'
 
 import type { MyListEntry, MyListSave, MyListTitle } from './types.js'
 
@@ -55,7 +55,10 @@ export async function getMyListSaves(
   }))
 }
 
-/** A cursor-paged slice of the user's My List, newest save first, then row ID descending. */
+/**
+ * A cursor-paged slice of the user's My List saves of library titles, newest save first, then row
+ * ID descending. Saves with no library title are left out before paging, so pages stay full.
+ */
 export async function getMyListPage(
   db: DbOrTx,
   options: { userId: string; after?: PageCursor; limit: number },
@@ -68,9 +71,12 @@ export async function getMyListPage(
       tmdbId: cinemaMyList.tmdbId,
     })
     .from(cinemaMyList)
+    .leftJoin(cinemaMovies, myListMovieJoin)
+    .leftJoin(cinemaSeries, myListSeriesJoin)
     .where(
       and(
         eq(cinemaMyList.userId, options.userId),
+        or(isNotNull(cinemaMovies.id), isNotNull(cinemaSeries.id)),
         options.after
           ? keysetBeforeTz(cinemaMyList.addedAt, cinemaMyList.id, options.after)
           : undefined,

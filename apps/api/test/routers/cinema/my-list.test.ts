@@ -400,6 +400,23 @@ describe('ListMyList', () => {
     expect(res.nextPageToken).toBe('')
   })
 
+  it('fills a page past saves whose library title is gone', async () => {
+    const kept = await insertMovie({ title: 'Kept' })
+    const base = Date.UTC(2026, 0, 1)
+    await saveAt(alice, { movieId: kept.id }, new Date(base))
+    for (let i = 0; i < 3; i++) {
+      await ctx.db.insert(cinemaMyList).values({
+        userId: alice.id,
+        kind: 'movie',
+        tmdbId: 900_000 + i,
+        addedAt: new Date(base + (i + 1) * 1000),
+      })
+    }
+    const res = await cinemaClient(alice.headers).listMyList({ pageSize: 2 })
+    expect(itemsOf(res)).toEqual([[`movie:${kept.id}`, false]])
+    expect(res.nextPageToken).toBe('')
+  })
+
   it('pages with no gaps or repeats when a save lands between pages', async () => {
     const base = Date.UTC(2026, 0, 1)
     const movies = []
