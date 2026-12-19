@@ -1,9 +1,14 @@
 import {
-  keysetBeforeTz,
-  keysetOrderDesc,
-  likeContains,
-  type PageCursor,
-} from '#/data/sql.js'
+  titleCursorOf,
+  titleSortAfter,
+  titleSortKey,
+  titleSortOrder,
+  titleSortValue,
+  type TitleCursor,
+  type TitleSortColumns,
+  type TitleSortKind,
+} from '#/data/cinema/title-sort.js'
+import { likeContains } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaSeries } from '#/db/schemas/cinema.js'
 import { cinemaTitleGenres } from '#/db/schemas/cinema/discovery.js'
@@ -13,20 +18,33 @@ import { getSeriesQuery, toPlayableSeries } from './get-series-query.js'
 import type { PlayableSeriesSummary } from './types.js'
 
 /**
- * A cursor-paged slice of playable series, newest episode media file first, with optional title
- * search and genre filter. The cursor's createdAt is the series' latest file time.
+ * A cursor-paged slice of playable series in the chosen sort, with optional title search and
+ * genre filter. Each series comes with its cursor, so the caller can merge it with movies.
  */
-export async function getRecentlyAddedSeriesPage(
+export async function getSeriesPage(
   db: DbOrTx,
   options: {
     userId: string
     query?: string
     genreId?: string
-    after?: PageCursor
+    sort: TitleSortKind
+    after?: TitleCursor
     limit: number
   },
-): Promise<PlayableSeriesSummary[]> {
-  const { query, stats } = getSeriesQuery(db, options.userId, true)
+): Promise<{ series: PlayableSeriesSummary; cursor: TitleCursor }[]> {
+  const titleKey = titleSortKey(cinemaSeries.title)
+  const { query, stats } = getSeriesQuery(db, options.userId, true, {
+    titleKey,
+  })
+  const columns: TitleSortColumns = {
+    value: titleSortValue(options.sort, {
+      addedAt: stats.addedAt,
+      year: cinemaSeries.firstAirYear,
+      score: cinemaSeries.tmdbScore,
+    }),
+    titleKey,
+    id: cinemaSeries.id,
+  }
   const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(
@@ -41,12 +59,21 @@ export async function getRecentlyAddedSeriesPage(
                 .where(eq(cinemaTitleGenres.genreId, options.genreId)),
             )
           : undefined,
-        options.after
-          ? keysetBeforeTz(stats.addedAt, cinemaSeries.id, options.after)
-          : undefined,
+        options.after ? titleSortAfter(columns, options.after) : undefined,
       ),
     )
-    .orderBy(...keysetOrderDesc(stats.addedAt, cinemaSeries.id))
+    .orderBy(...titleSortOrder(columns))
     .limit(options.limit)
-  return toPlayableSeries(rows)
+  return rows.flatMap((row) =>
+    toPlayableSeries([row]).map((series) => ({
+      series,
+      cursor: titleCursorOf(options.sort, {
+        id: series.id,
+        addedAt: series.addedAt,
+        year: series.firstAirYear,
+        score: series.tmdbScore,
+        titleKey: row.titleKey,
+      }),
+    })),
+  )
 }

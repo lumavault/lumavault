@@ -72,3 +72,6 @@ export const HLS_MAX_MOOF_BYTES = 4 * 1024 * 1024
 
 // Bounded in-memory LRU cache capacity for parsed immutable fMP4 object layouts.
 export const HLS_LAYOUT_CACHE_MAX_ENTRIES = 128
+
+// Characters of the filter hash a title list page token carries.
+export const TITLE_LIST_FINGERPRINT_LENGTH = 16
