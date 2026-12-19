@@ -68,7 +68,7 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 	for i, path := range sidecars {
 		loose[i] = sidecar(path, src)
 	}
-	pictures := ocrStreams(streams, slices.Concat(embedded, loose))
+	pictures := ocrStreams(streams)
 	read := make([]Subtitle, len(pictures))
 	for i, s := range pictures {
 		read[i] = Subtitle{Language: CleanLanguage(s.Language), Label: s.Title, Default: s.Default, Forced: s.Forced}
@@ -115,7 +115,12 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 		}
 		ok[len(embedded)+i] = true
 	}
-	if len(pictures) > 0 {
+	// A text track is always more accurate, so OCR runs only when no English one was written.
+	hasEnglish := false
+	for i := range len(embedded) + len(loose) {
+		hasEnglish = hasEnglish || ok[i] && SameLanguage(all[i].Language, constants.OCRLanguage)
+	}
+	if len(pictures) > 0 && !hasEnglish {
 		done, err := c.readPictures(ctx, src, pictures, read)
 		errs = append(errs, err)
 		copy(ok[len(embedded)+len(loose):], done)

@@ -29,12 +29,8 @@ func IsOCRSubtitle(s Stream) bool {
 	return s.Type == "subtitle" && slices.Contains(constants.OCRSubtitleCodecs, s.Codec)
 }
 
-// ocrStreams picks the picture subtitles to read with OCR: the English ones, and only when no
-// text track is English, since a text track is always more accurate.
-func ocrStreams(streams []Stream, text []Subtitle) []Stream {
-	if slices.ContainsFunc(text, func(s Subtitle) bool { return SameLanguage(s.Language, constants.OCRLanguage) }) {
-		return nil
-	}
+// ocrStreams picks the English picture subtitles, the ones OCR can read.
+func ocrStreams(streams []Stream) []Stream {
 	var picked []Stream
 	for _, s := range streams {
 		if IsOCRSubtitle(s) && SameLanguage(s.Language, constants.OCRLanguage) {
@@ -94,7 +90,7 @@ func (c *Converter) readPicture(ctx context.Context, src string, s Stream, sub S
 // returns the file to give it. A DVD track becomes an idx and sub pair, which only mkvextract
 // writes, so the track is first copied alone into a Matroska file.
 func (c *Converter) extractPictures(ctx context.Context, src string, s Stream, tmp string) (string, error) {
-	if s.Codec != "dvd_subtitle" {
+	if s.Codec != constants.DVDSubtitleCodec {
 		return "", fmt.Errorf("no ocr input for %s", s.Codec)
 	}
 	mks := filepath.Join(tmp, "track.mks")
@@ -102,7 +98,13 @@ func (c *Converter) extractPictures(ctx context.Context, src string, s Stream, t
 	if err := runFFmpeg(ctx, c.limits, watch{sizeOf: src}, args); err != nil {
 		return "", err
 	}
-	if err := run(ctx, constants.MKVExtractBinary, []string{mks, "tracks", "0:" + filepath.Join(tmp, "track.sub")}, nil); err != nil {
+	err := run(ctx, constants.MKVExtractBinary, []string{mks, "tracks", "0:" + filepath.Join(tmp, "track.sub")}, nil)
+	// mkvextract exits with 1 when it only printed warnings; its files are still whole.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		err = nil
+	}
+	if err != nil {
 		return "", err
 	}
 	return filepath.Join(tmp, "track.idx"), nil

@@ -31,6 +31,9 @@ COPY --from=build /out/downloader /out/healthcheck /usr/local/bin/
 COPY --from=ocr /out/bin/subtile-ocr /usr/local/bin/
 USER downloader
 ENV LUMAVAULT_DOWNLOADER_DIR=/data
+# subtile-ocr already runs one Tesseract per core, so Tesseract's own OpenMP threads would only
+# oversubscribe the CPU.
+ENV OMP_THREAD_LIMIT=1
 VOLUME /data
 # Unhealthy while the tunnel is down or traffic would leave from the home IP. The start period
 # covers the downloader's own two-minute wait for the tunnel.
