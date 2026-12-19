@@ -163,9 +163,9 @@ service CinemaSourcesService {
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
   // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
-  // the requested movie or episode, and marks the job ready. A file with two or more audio
-  // tracks also carries its HLS video copy and one HLS audio copy per track. An upgrade job's
-  // file replaces the stored copy.
+  // the requested movie or episode, and marks the job ready. The file also carries its HLS
+  // video copy and one HLS audio copy per audio track. An upgrade job's file replaces the
+  // stored copy.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task

@@ -1,6 +1,7 @@
 // Package tempdisk keeps the downloader's temp files from filling the scratch disk. A job
-// reserves space for its source and everything converted from it before it downloads, and waits until the
-// disk's free space, less the floor and what running jobs have yet to write, can hold it.
+// reserves space for its source and everything converted from it before it downloads, and waits
+// until the disk's free space, less the floor and what running jobs have yet to write, can hold
+// it.
 // Any source, HTTPS or BitTorrent, draws on the same disk.
 package tempdisk
 

@@ -34,26 +34,18 @@ type HLS struct {
 	Tracks    []AudioTrack
 }
 
-// hls writes the HLS pieces of src, already converted to mp4, into dir: a video-only copy of
-// the MP4's video and one audio copy per audio stream of src, in the MP4's track order. The
-// caller holds a conversion slot.
-func (c *Converter) hls(ctx context.Context, src, mp4, dir string, streams []Stream, language string, duration time.Duration) (HLS, error) {
-	video, ok := firstVideo(streams)
-	if !ok {
-		return HLS{}, ErrNoVideo
-	}
+// hls writes the HLS pieces of src, already converted to mp4 with video in codec, into dir: a
+// video-only copy of the MP4's video and one audio copy per stream of audio, which is in the
+// MP4's track order. The caller holds a conversion slot.
+func (c *Converter) hls(ctx context.Context, src, mp4, dir, codec string, audio []Stream, duration time.Duration) (HLS, error) {
 	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
 		return HLS{}, err
 	}
 	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt)}
-	codec := "h264"
-	if CanCopyVideo(video) {
-		codec = video.Codec
-	}
 	if err := runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: out.VideoPath}, VideoCopyArgs(mp4, out.VideoPath, codec)); err != nil {
 		return HLS{}, fmt.Errorf("hls video: %w", err)
 	}
-	for i, a := range audioOrder(streams, language) {
+	for i, a := range audio {
 		// The MP4 holds its video first, then the audio in this order.
 		index := i + 1
 		path := filepath.Join(dir, "audio."+strconv.Itoa(index)+constants.ConvertedExt)
@@ -66,7 +58,7 @@ func (c *Converter) hls(ctx context.Context, src, mp4, dir string, streams []Str
 			Codec: a.Codec, Channels: sourceChannels(a), Default: i == 0, Path: path,
 		}
 		if !slices.Contains(constants.HLSAudioCopyCodecs, a.Codec) {
-			track.Codec = "aac"
+			track.Codec = constants.EncodedAudioCodec
 			track.Channels, _ = aacSettings(a)
 		}
 		out.Tracks = append(out.Tracks, track)

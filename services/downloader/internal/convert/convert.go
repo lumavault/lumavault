@@ -130,7 +130,12 @@ func (c *Converter) Convert(ctx context.Context, src, dst, hlsDir, language stri
 	if err := runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: dst}, args); err != nil {
 		return HLS{}, err
 	}
-	return c.hls(ctx, src, dst, hlsDir, streams, language, duration)
+	video, _ := firstVideo(streams)
+	codec := constants.EncodedVideoCodec
+	if CanCopyVideo(video) {
+		codec = video.Codec
+	}
+	return c.hls(ctx, src, dst, hlsDir, codec, audioOrder(streams, language), duration)
 }
 
 // Probe reads a media file's streams with ffprobe.

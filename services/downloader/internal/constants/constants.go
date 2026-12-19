@@ -166,8 +166,11 @@ const (
 
 // Settings for streams that must be re-encoded.
 const (
-	H264Preset = "veryfast"
-	H264CRF    = "20"
+	// Codec names ffprobe gives the encoders' output.
+	EncodedVideoCodec = "h264"
+	EncodedAudioCodec = "aac"
+	H264Preset        = "veryfast"
+	H264CRF           = "20"
 	// A keyframe every 2 seconds, so encoded video splits into 2-second fragments.
 	H264KeyframeExpr   = "expr:gte(t,n_forced*2)"
 	AACStereoBitrate   = "192k"
