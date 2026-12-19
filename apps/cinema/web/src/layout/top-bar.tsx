@@ -81,6 +81,11 @@ function MobileNavMenu() {
           Series
         </DropdownMenuItem>
         <DropdownMenuItem
+          render={<Link to="/my-list" className={MOBILE_ITEM_CLASS} />}
+        >
+          My List
+        </DropdownMenuItem>
+        <DropdownMenuItem
           render={<Link to="/discover" className={MOBILE_ITEM_CLASS} />}
         >
           Discover
@@ -143,6 +148,9 @@ export function TopBar() {
             className={NAV_LINK_CLASS}
           >
             Series
+          </Link>
+          <Link to="/my-list" className={NAV_LINK_CLASS}>
+            My List
           </Link>
           <Link to="/discover" className={NAV_LINK_CLASS}>
             Discover
