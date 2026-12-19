@@ -2,7 +2,6 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
-  GetDownloadResponseSchema,
   GetMovieResponseSchema,
   GetMyListIdsResponseSchema,
   SetWatchedResponseSchema,
@@ -11,17 +10,10 @@ import {
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { goToUrl } from '#/lib/navigation'
 import { makeMovie } from '#test/support/cinema-catalog'
 import { partWatched, watched } from '#test/support/cinema-progress'
 import { renderCinema } from '#test/support/render-cinema'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-
-vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
-
-afterEach(() => {
-  vi.mocked(goToUrl).mockReset()
-})
+import { describe, expect, it } from 'vitest'
 
 function renderMovie(movie: Movie, handlers = {}) {
   return renderCinema({
@@ -109,23 +101,6 @@ describe('Movie page', () => {
       case: 'movieId',
       value: 'm-arrival',
     })
-  })
-
-  it('downloads the original file', async () => {
-    renderMovie(makeMovie({ id: 'm-arrival', title: 'Arrival' }), {
-      getDownload: () =>
-        create(GetDownloadResponseSchema, {
-          url: 'http://gateway.test/download/m-arrival',
-        }),
-    })
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
-
-    await waitFor(() =>
-      expect(goToUrl).toHaveBeenCalledWith(
-        'http://gateway.test/download/m-arrival',
-      ),
-    )
   })
 
   it('says when the movie is not in the library', async () => {

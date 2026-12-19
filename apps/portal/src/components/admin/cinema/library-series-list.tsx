@@ -523,7 +523,7 @@ export function LibrarySeriesList({
           description={
             query
               ? 'Try another title, or clear the search.'
-              : 'Upload episode files, then match each one to its series.'
+              : 'Series appear here once their episodes are in the library.'
           }
         />
       ) : (

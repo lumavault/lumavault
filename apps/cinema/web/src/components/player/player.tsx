@@ -438,7 +438,7 @@ export function Player({
     return (
       <PlayerMessage
         title="Your browser can't play this file."
-        description="Try Safari, or download it from the title page."
+        description="Try Safari."
       />
     )
   }

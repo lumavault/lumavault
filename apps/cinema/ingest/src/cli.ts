@@ -2,8 +2,7 @@ import { existsSync } from 'node:fs'
 import { createElement } from 'react'
 import { render } from 'ink'
 
-import { parseBackfillArgs, runBackfillAudio } from './backfill-audio.js'
-import { loadConfig, loadLibraryConfig } from './config.js'
+import { loadConfig } from './config.js'
 import { createLibraryFromConfig } from './library.js'
 import { runIngest } from './runner.js'
 import type { IngestEvent } from './types.js'
@@ -14,30 +13,6 @@ import { createViewStore, stoppingMessage } from './view/state.js'
 // Settings can also live in a .env file next to package.json. Real environment variables win.
 if (existsSync('.env')) {
   process.loadEnvFile('.env')
-}
-
-async function runBackfillCommand(argv: string[]): Promise<void> {
-  const args = parseBackfillArgs(argv)
-  const config = loadLibraryConfig(process.env)
-  const controller = new AbortController()
-  const quit = () => {
-    if (controller.signal.aborted) return
-    console.log('Stopping backfill...')
-    controller.abort()
-  }
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(sig, quit)
-  }
-
-  const library = createLibraryFromConfig(config)
-  await library.checkSuperAdmin(controller.signal)
-  const summary = await runBackfillAudio(library, {
-    ...args,
-    signal: controller.signal,
-  })
-  if (summary.failed > 0) {
-    process.exitCode = 1
-  }
 }
 
 async function runWatchCommand(): Promise<void> {
@@ -86,13 +61,4 @@ async function runWatchCommand(): Promise<void> {
   }
 }
 
-if (process.argv[2] === 'backfill-audio') {
-  try {
-    await runBackfillCommand(process.argv.slice(3))
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : err)
-    process.exitCode = 1
-  }
-} else {
-  await runWatchCommand()
-}
+await runWatchCommand()

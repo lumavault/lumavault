@@ -388,7 +388,6 @@ describe('Not available titles in Continue Watching', () => {
       'Not available',
     )
     expect(screen.queryByRole('link', { name: /^(Play|Resume)$/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
 
     const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())

@@ -2,11 +2,7 @@ import type * as React from 'react'
 import type { Movie } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { MovieRequest } from '#/components/sources/movie-request'
 import { ProgressBar } from '#/components/title/progress-bar'
-import {
-  DownloadButton,
-  PlayButton,
-  WatchedButton,
-} from '#/components/title/title-buttons'
+import { PlayButton, WatchedButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
 import { formatRuntime } from '#/lib/format'
 import { canResume } from '#/lib/progress'
@@ -46,7 +42,6 @@ export function MovieDetails({
             playable={playable}
             watched={Boolean(movie.progress?.finished)}
           />
-          {movie.available ? <DownloadButton playable={playable} /> : null}
           {extraAction}
           {resume ? (
             <ProgressBar

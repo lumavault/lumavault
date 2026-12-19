@@ -259,9 +259,7 @@ describe('WatchPlayer', () => {
         name: "Your browser can't play this file.",
       }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByText('Try Safari, or download it from the title page.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Try Safari.')).toBeInTheDocument()
   })
 
   it('offers a retry when playback fails for another reason', async () => {

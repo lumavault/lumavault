@@ -23,24 +23,14 @@ import {
 import { PlayLink } from '#/components/title/play-link'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
-import {
-  useDownload,
-  useSetWatched,
-} from '#/components/title/use-title-actions'
+import { useSetWatched } from '#/components/title/use-title-actions'
 import { formatRuntime } from '#/lib/format'
-import {
-  CheckIcon,
-  DownloadIcon,
-  EllipsisIcon,
-  PlayIcon,
-  RotateCcwIcon,
-} from 'lucide-react'
+import { CheckIcon, EllipsisIcon, PlayIcon, RotateCcwIcon } from 'lucide-react'
 
 function EpisodeMenu({ episode }: { episode: Episode }) {
   const playable = { case: 'episodeId', value: episode.id } as const
   const watched = Boolean(episode.progress?.finished)
   const { setWatched } = useSetWatched()
-  const { download } = useDownload()
 
   return (
     <DropdownMenu>
@@ -60,12 +50,6 @@ function EpisodeMenu({ episode }: { episode: Episode }) {
           {watched ? <RotateCcwIcon /> : <CheckIcon />}
           {watched ? 'Mark unwatched' : 'Mark watched'}
         </DropdownMenuItem>
-        {episode.available ? (
-          <DropdownMenuItem onClick={() => download(playable)}>
-            <DownloadIcon />
-            Download
-          </DropdownMenuItem>
-        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )

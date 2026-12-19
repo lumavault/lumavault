@@ -4,9 +4,9 @@ package lumavault.cinema.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// CinemaService serves the shared movie and TV library, playback and download URLs,
+// CinemaService serves the shared movie and TV library, playback URLs,
 // per-user watch progress, and library management. Read-only calls are marked
-// side-effect-free so browsers can send them as GET. All art, stream, and download URLs
+// side-effect-free so browsers can send them as GET. All art and stream URLs
 // are short-lived signed Storage Gateway URLs, never third-party metadata URLs.
 service CinemaService {
   // Browse. Require a signed-in user in a household with Cinema enabled, or a Super-Admin.
@@ -69,7 +69,7 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Playback and download. Require Cinema access.
+  // Playback. Require Cinema access.
 
   // Returns signed playback sources and the caller's resume position for a movie or episode.
   // Clients send what they can decode; v1 ignores capabilities and returns the original file.
@@ -81,11 +81,6 @@ service CinemaService {
   // Returns the ID of the file a movie or episode plays now, so a player can tell when a
   // better copy replaced it. Mints no link and logs no playback. Empty when no file is stored.
   rpc GetPlaybackFile(GetPlaybackFileRequest) returns (GetPlaybackFileResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
-
-  // Returns a signed download URL for the original file of a movie or episode.
-  rpc GetDownload(GetDownloadRequest) returns (GetDownloadResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
@@ -134,15 +129,6 @@ service CinemaService {
   // Deletes a media file and releases its stored object. Deleting an already-deleted file
   // succeeds. Titles with no remaining files disappear from browse while keeping progress.
   rpc DeleteMediaFile(DeleteMediaFileRequest) returns (DeleteMediaFileResponse);
-
-  // Returns a short-lived signed stream URL and recorded audio tracks for one media file.
-  rpc GetMediaFileStream(GetMediaFileStreamRequest) returns (GetMediaFileStreamResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
-
-  // Replaces a media file's recorded audio tracks in place, optionally swapping its stored
-  // video object while preserving its ID, catalog match, and subtitle tracks.
-  rpc UpdateMediaFileAudio(UpdateMediaFileAudioRequest) returns (UpdateMediaFileAudioResponse);
 
   // Finishes a shared-library Cinema upload reservation, verifies the stored object is valid
   // WebVTT with MIME type text/vtt, and attaches it as a subtitle track on a media file.
@@ -515,7 +501,7 @@ message GetMyListIdsResponse {
   repeated string series_ids = 2;
 }
 
-// Playback and download messages.
+// Playback messages.
 
 // PlaybackCapabilities describes what the client player can decode. v1 ignores these fields
 // and always returns the original file; transcoding uses them later without contract changes.
@@ -605,19 +591,6 @@ message GetPlaybackFileRequest {
 message GetPlaybackFileResponse {
   // Empty when the movie or episode has no stored file yet.
   string media_file_id = 1;
-}
-
-message GetDownloadRequest {
-  PlayableRef target = 1;
-}
-
-message GetDownloadResponse {
-  // Storage Gateway stream URL configured for file download, with a short-lived read ticket
-  // minted by CinemaService embedded in the token query parameter.
-  string url = 1;
-  string filename = 2;
-  uint64 size_bytes = 3;
-  google.protobuf.Timestamp expires_at = 4;
 }
 
 // Watch progress messages.
@@ -847,42 +820,6 @@ message DeleteMediaFileRequest {
 }
 
 message DeleteMediaFileResponse {}
-
-message GetMediaFileStreamRequest {
-  string media_file_id = 1;
-}
-
-message GetMediaFileStreamResponse {
-  // Storage Gateway stream URL supporting HTTP 206 byte-range requests, with a short-lived
-  // read ticket minted by CinemaService embedded in the token query parameter.
-  string url = 1;
-  google.protobuf.Timestamp expires_at = 2;
-  repeated AudioTrack audio_tracks = 3;
-  // True when a demuxed video-only fMP4 object is already stored for HLS playback.
-  bool has_hls_video = 4;
-}
-
-message UpdateMediaFileAudioRequest {
-  string media_file_id = 1;
-  // Optional reservation ID from IamService.PrepareUpload when swapping the video object.
-  // Must be paired with object_id.
-  string reservation_id = 2;
-  // Optional object ID returned by StorageService.CommitObject when swapping the video object.
-  // Must be paired with reservation_id.
-  string object_id = 3;
-  repeated AudioTrackInput audio_tracks = 4;
-  // Optional reservation ID from IamService.PrepareUpload for a demuxed video-only fMP4
-  // used for HLS playback. Must be paired with hls_video_object_id.
-  string hls_video_reservation_id = 5;
-  // Optional object ID returned by StorageService.CommitObject for the demuxed HLS video.
-  // Must be paired with hls_video_reservation_id.
-  string hls_video_object_id = 6;
-}
-
-message UpdateMediaFileAudioResponse {
-  MediaFile file = 1;
-  repeated AudioTrack audio_tracks = 2;
-}
 
 message AddSubtitleTrackRequest {
   string media_file_id = 1;

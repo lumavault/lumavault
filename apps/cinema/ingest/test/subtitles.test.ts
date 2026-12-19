@@ -60,13 +60,6 @@ describe('uploadPreparedSubtitles and drainArchivedSubtitles', () => {
       },
       hasMediaFile: overrides.hasMediaFile ?? (async () => true),
       addSubtitle: overrides.addSubtitle ?? (async () => 'sub-id'),
-      async listMediaFiles() {
-        return []
-      },
-      async getMediaFileStream() {
-        return { url: '', audioTracks: [], hasHlsVideo: false }
-      },
-      async updateMediaFileAudio() {},
     }
   }
 

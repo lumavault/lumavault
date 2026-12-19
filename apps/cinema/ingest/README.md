@@ -1,6 +1,6 @@
 # Cinema ingest
 
-A small tool that watches a downloads folder and adds new videos to the shared Cinema library. Run it on whichever machine holds the downloads. It talks to the API and the Storage Gateway like the Portal does, so it never needs the service key.
+A small tool that watches a downloads folder and adds new videos to the shared Cinema library. Run it on whichever machine holds the downloads. It talks to the API and the Storage Gateway with a Super-Admin API key, so it never needs the service key.
 
 ## What it does
 

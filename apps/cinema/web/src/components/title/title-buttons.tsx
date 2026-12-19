@@ -1,11 +1,8 @@
 import type * as React from 'react'
 import { Button, buttonVariants } from '@lumavault/ui/components/ui/button'
 import { PlayLink, type PlayTarget } from '#/components/title/play-link'
-import {
-  useDownload,
-  useSetWatched,
-} from '#/components/title/use-title-actions'
-import { CheckIcon, DownloadIcon, PlayIcon, PlusIcon } from 'lucide-react'
+import { useSetWatched } from '#/components/title/use-title-actions'
+import { CheckIcon, PlayIcon, PlusIcon } from 'lucide-react'
 
 // Real links styled as buttons, so screen readers announce them as navigation.
 export const PLAY_BUTTON_CLASS = buttonVariants({
@@ -53,22 +50,6 @@ export function WatchedButton({
         <PlusIcon className="size-4" />
       )}
       Watched
-    </Button>
-  )
-}
-
-export function DownloadButton({ playable }: { playable: PlayTarget }) {
-  const { download, isPending } = useDownload()
-  return (
-    <Button
-      variant="secondary"
-      size="icon-lg"
-      aria-label="Download"
-      disabled={isPending}
-      onClick={() => download(playable)}
-      className="size-11"
-    >
-      <DownloadIcon className="size-4" />
     </Button>
   )
 }

@@ -210,11 +210,11 @@ async function lookupOriginalForTarget(
   }
   return {
     status: 'ok',
-    source: { file: row.file, sizeBytes: row.claim.bytes },
+    source: { file: row.file },
   }
 }
 
-/** Resolves a movie or episode and its active original media file with claimed byte size. */
+/** Resolves a movie or episode and its active original media file. */
 export function getOriginalMediaFileByTarget(
   db: DbOrTx,
   target: MediaFileTarget,

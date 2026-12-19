@@ -1,17 +1,11 @@
-import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaService,
   type AudioTrackInput,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { createAudioTracks } from '#/data/cinema/audio/create-audio-tracks.js'
-import {
-  getAudioTrackByObjectId,
-  listAudioTrackObjectIdsByMediaFileIds,
-  listAudioTracksByMediaFileId,
-} from '#/data/cinema/audio/get-audio-tracks.js'
+import { getAudioTrackByObjectId } from '#/data/cinema/audio/get-audio-tracks.js'
 import type { NewAudioTrack } from '#/data/cinema/audio/types.js'
-import { replaceAudioTracks } from '#/data/cinema/audio/update-audio-tracks.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
 import {
   getMediaFileByHlsVideoObjectId,
@@ -20,18 +14,12 @@ import {
   getMediaFilePage,
 } from '#/data/cinema/media-file/get-media-file.js'
 import type { MediaContainerValue } from '#/data/cinema/media-file/types.js'
-import {
-  lockMediaFileById,
-  updateMediaFileHlsVideo,
-  updateMediaFileObjectId,
-} from '#/data/cinema/media-file/update-media-file.js'
 import { getSubtitleTrackByObjectId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { getActiveObjectClaim } from '#/data/iam/object-claim/get-object-claim.js'
 import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-reservation.js'
 import { isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
-import { log } from '#/lib/logger.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import { paged } from '#/lib/paging.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
@@ -50,9 +38,7 @@ import { removeMediaFile } from '#/services/cinema-library/index.js'
 import { finishUpload, type FinishedUpload } from '#/services/quotas/index.js'
 
 import {
-  audioTrackToWire,
   createArtUrlSigner,
-  createMediaUrlSigner,
   mediaFileFilterFromWire,
   mediaFileToWire,
   releaseObjectsBestEffort,
@@ -143,7 +129,6 @@ async function claimOptionalHlsVideoUpload(
   rawObjectId: string,
   releasable: Set<string>,
   disallowedObjectId?: string,
-  currentMediaFileId?: string,
 ): Promise<string | null> {
   const hasReservation = rawReservationId.length > 0
   const hasObject = rawObjectId.length > 0
@@ -182,7 +167,7 @@ async function claimOptionalHlsVideoUpload(
       Code.AlreadyExists,
     )
   }
-  if (existingHlsVideo && existingHlsVideo.file.id !== currentMediaFileId) {
+  if (existingHlsVideo) {
     throw new ConnectError(
       'HLS video object already belongs to another media file',
       Code.AlreadyExists,
@@ -200,9 +185,7 @@ async function claimOptionalHlsVideoUpload(
       Code.AlreadyExists,
     )
   }
-  if (!existingHlsVideo) {
-    releasable.add(objectId)
-  }
+  releasable.add(objectId)
   return objectId
 }
 
@@ -215,7 +198,6 @@ async function claimAudioTrackUploads(
   userId: string,
   tracks: readonly AudioTrackInput[],
   releasable: Set<string>,
-  currentMediaFileId?: string,
 ): Promise<void> {
   for (const track of tracks) {
     const rawReservationId = track.reservationId.trim()
@@ -255,15 +237,13 @@ async function claimAudioTrackUploads(
           Code.AlreadyExists,
         )
       }
-      if (existingAudio && existingAudio.mediaFileId !== currentMediaFileId) {
+      if (existingAudio) {
         throw new ConnectError(
           'audio track object already belongs to another audio track',
           Code.AlreadyExists,
         )
       }
-      if (!existingAudio) {
-        releasable.add(objectId)
-      }
+      releasable.add(objectId)
     }
   }
 }
@@ -272,7 +252,6 @@ async function validateAudioTracks(
   ctx: Pick<ModuleContext, 'db'>,
   tracks: readonly AudioTrackInput[],
   mainObjectId: string,
-  currentMediaFileId?: string,
   hlsVideoObjectId?: string | null,
 ): Promise<NewAudioTrack[]> {
   const seenStreamIndices = new Set<number>()
@@ -361,17 +340,17 @@ async function validateAudioTracks(
           Code.AlreadyExists,
         )
       }
-      if (existingAudio && existingAudio.mediaFileId !== currentMediaFileId) {
+      if (existingAudio) {
         throw new ConnectError(
           'audio track object already belongs to another audio track',
           Code.AlreadyExists,
         )
       }
-      // Without a reservation the object must be one of this file's renditions, so an unrelated
-      // object such as catalog art can never be adopted and later released.
-      if (!rawReservationId && !existingAudio) {
+      // Without a reservation the object is not a fresh upload, so an unrelated object such as
+      // catalog art can never be adopted and later released.
+      if (!rawReservationId) {
         throw new ConnectError(
-          'audio track object_id without reservation_id must be an existing audio track of this media file',
+          'audio track object_id requires reservation_id',
           Code.InvalidArgument,
         )
       }
@@ -394,7 +373,6 @@ async function validateAudioTracks(
 export const module: ApiModule = {
   name: 'cinema-library',
   rpc(router, ctx) {
-    const signMediaUrl = createMediaUrlSigner(ctx)
     const artUrl = createArtUrlSigner(ctx)
 
     router.rpc(CinemaService.method.addMediaFile, async (req, call) => {
@@ -484,7 +462,6 @@ export const module: ApiModule = {
           ctx,
           req.audioTracks,
           objectId,
-          undefined,
           hlsVideoObjectId,
         )
 
@@ -544,336 +521,6 @@ export const module: ApiModule = {
       return {
         files: rows.map((row) => mediaFileToWire(row, artUrl)),
         nextPageToken,
-      }
-    })
-
-    router.rpc(CinemaService.method.getMediaFileStream, async (req, call) => {
-      await requireSuperAdmin(call, ctx)
-      const mediaFileId = parseInput(mediaFileIdSchema, req.mediaFileId)
-
-      const existing = await getMediaFileById(ctx.db, mediaFileId)
-      if (!existing) {
-        throw new ConnectError('media file not found', Code.NotFound)
-      }
-
-      const audioTracks = await listAudioTracksByMediaFileId(
-        ctx.db,
-        mediaFileId,
-      )
-      const signed = signMediaUrl(existing.file.objectId)
-      return {
-        url: signed.url,
-        expiresAt: timestampFromDate(signed.expiresAt),
-        audioTracks: audioTracks.map(audioTrackToWire),
-        hasHlsVideo: existing.file.hlsVideoObjectId !== null,
-      }
-    })
-
-    router.rpc(CinemaService.method.updateMediaFileAudio, async (req, call) => {
-      const viewer = await requireSuperAdmin(call, ctx)
-      const mediaFileId = parseInput(mediaFileIdSchema, req.mediaFileId)
-      const rawReservationId = req.reservationId.trim()
-      const rawObjectId = req.objectId.trim()
-      const hasReservation = rawReservationId.length > 0
-      const hasObject = rawObjectId.length > 0
-      const rawHlsRes = req.hlsVideoReservationId.trim()
-      const rawHlsObj = req.hlsVideoObjectId.trim()
-      const hasHlsRes = rawHlsRes.length > 0
-      const hasHlsObj = rawHlsObj.length > 0
-      const releasable = new Set<string>()
-
-      if (hasReservation !== hasObject || hasHlsRes !== hasHlsObj) {
-        try {
-          if (hasReservation && hasObject) {
-            const reservationId = parseInput(
-              reservationIdSchema,
-              rawReservationId,
-            )
-            const objectId = parseInput(objectIdSchema, rawObjectId)
-            await finishSharedCinemaReservation(
-              ctx,
-              viewer.userId,
-              reservationId,
-              objectId,
-            )
-            const [
-              existingMediaFile,
-              existingHlsVideo,
-              existingSubtitle,
-              existingAudio,
-            ] = await Promise.all([
-              getMediaFileByObjectId(ctx.db, objectId),
-              getMediaFileByHlsVideoObjectId(ctx.db, objectId),
-              getSubtitleTrackByObjectId(ctx.db, objectId),
-              getAudioTrackByObjectId(ctx.db, objectId),
-            ])
-            if (
-              !existingMediaFile &&
-              !existingHlsVideo &&
-              !existingSubtitle &&
-              !existingAudio
-            ) {
-              releasable.add(objectId)
-            }
-          }
-          if (hasHlsRes && hasHlsObj) {
-            await claimOptionalHlsVideoUpload(
-              ctx,
-              viewer.userId,
-              rawHlsRes,
-              rawHlsObj,
-              releasable,
-              undefined,
-              mediaFileId,
-            )
-          }
-          await claimAudioTrackUploads(
-            ctx,
-            viewer.userId,
-            req.audioTracks,
-            releasable,
-            mediaFileId,
-          )
-        } catch (err) {
-          // The pairing error below is what the caller needs; the claim failure only goes to the log.
-          log().error(
-            { err, media_file_id: mediaFileId },
-            'claiming uploads failed while rejecting a mismatched media file audio update',
-          )
-        }
-        if (releasable.size > 0) {
-          await releaseObjectsBestEffort(ctx, [...releasable])
-        }
-        throw new ConnectError(
-          hasReservation !== hasObject
-            ? 'reservation_id and object_id must both be provided or both be empty'
-            : 'hls_video_reservation_id and hls_video_object_id must both be provided or both be empty',
-          Code.InvalidArgument,
-        )
-      }
-
-      let swappedObjectId: string | null = null
-      if (hasReservation && hasObject) {
-        const reservationId = parseInput(reservationIdSchema, rawReservationId)
-        const objectId = parseInput(objectIdSchema, rawObjectId)
-        await finishSharedCinemaReservation(
-          ctx,
-          viewer.userId,
-          reservationId,
-          objectId,
-        )
-
-        const [
-          existingMediaFile,
-          existingHlsVideo,
-          existingSubtitle,
-          existingAudio,
-        ] = await Promise.all([
-          getMediaFileByObjectId(ctx.db, objectId),
-          getMediaFileByHlsVideoObjectId(ctx.db, objectId),
-          getSubtitleTrackByObjectId(ctx.db, objectId),
-          getAudioTrackByObjectId(ctx.db, objectId),
-        ])
-        if (existingMediaFile && existingMediaFile.file.id !== mediaFileId) {
-          throw new ConnectError(
-            'object already belongs to another media file',
-            Code.AlreadyExists,
-          )
-        }
-        if (existingHlsVideo) {
-          throw new ConnectError(
-            'object already belongs to a media file',
-            Code.AlreadyExists,
-          )
-        }
-        if (existingSubtitle) {
-          throw new ConnectError(
-            'object already belongs to a subtitle track',
-            Code.AlreadyExists,
-          )
-        }
-        if (existingAudio) {
-          throw new ConnectError(
-            'object already belongs to an audio track',
-            Code.AlreadyExists,
-          )
-        }
-        if (!existingMediaFile) {
-          releasable.add(objectId)
-        }
-        swappedObjectId = objectId
-      }
-
-      let txResult
-      try {
-        const swappedHlsVideoObjectId = await claimOptionalHlsVideoUpload(
-          ctx,
-          viewer.userId,
-          rawHlsRes,
-          rawHlsObj,
-          releasable,
-          swappedObjectId ?? undefined,
-          mediaFileId,
-        )
-        await claimAudioTrackUploads(
-          ctx,
-          viewer.userId,
-          req.audioTracks,
-          releasable,
-          mediaFileId,
-        )
-
-        let newVideo: {
-          objectId: string
-          container: MediaContainerValue
-        } | null = null
-        if (swappedObjectId) {
-          const { container } = await inspectStoredVideo(ctx, swappedObjectId)
-          newVideo = { objectId: swappedObjectId, container }
-        }
-        if (swappedHlsVideoObjectId) {
-          await inspectStoredHlsVideo(ctx, swappedHlsVideoObjectId)
-        }
-
-        const existing = await getMediaFileById(ctx.db, mediaFileId)
-        if (!existing) {
-          throw new ConnectError('media file not found', Code.NotFound)
-        }
-
-        const mainObjectId = newVideo?.objectId ?? existing.file.objectId
-        if (
-          swappedHlsVideoObjectId &&
-          swappedHlsVideoObjectId === mainObjectId
-        ) {
-          throw new ConnectError(
-            'hls_video_object_id cannot match object_id',
-            Code.InvalidArgument,
-          )
-        }
-        // A new main video without a new HLS video drops the old demuxed copy, since it was cut from the old file.
-        const clearsHlsVideo =
-          newVideo !== null &&
-          newVideo.objectId !== existing.file.objectId &&
-          !swappedHlsVideoObjectId
-        const effectiveHlsVideoObjectId = clearsHlsVideo
-          ? null
-          : (swappedHlsVideoObjectId ?? existing.file.hlsVideoObjectId)
-        const normalizedTracks = await validateAudioTracks(
-          ctx,
-          req.audioTracks,
-          mainObjectId,
-          mediaFileId,
-          effectiveHlsVideoObjectId,
-        )
-
-        try {
-          txResult = await ctx.db.transaction(async (tx) => {
-            const locked = await lockMediaFileById(tx, mediaFileId)
-            if (!locked) {
-              throw new ConnectError('media file not found', Code.NotFound)
-            }
-            const oldVideoObjectId =
-              newVideo && locked.objectId !== newVideo.objectId
-                ? locked.objectId
-                : null
-            const replacesHlsVideo =
-              swappedHlsVideoObjectId !== null || clearsHlsVideo
-            const oldHlsVideoObjectId =
-              replacesHlsVideo &&
-              locked.hlsVideoObjectId &&
-              locked.hlsVideoObjectId !== swappedHlsVideoObjectId
-                ? locked.hlsVideoObjectId
-                : null
-            const oldAudioObjectIds =
-              await listAudioTrackObjectIdsByMediaFileIds(tx, [mediaFileId])
-
-            // Kept renditions were checked before the lock; a concurrent update may have released them since.
-            const currentAudio = new Set(oldAudioObjectIds)
-            for (const track of normalizedTracks) {
-              if (
-                track.objectId &&
-                !releasable.has(track.objectId) &&
-                !currentAudio.has(track.objectId)
-              ) {
-                throw new ConnectError(
-                  'audio track object changed during the update, retry',
-                  Code.Aborted,
-                )
-              }
-            }
-
-            if (newVideo) {
-              await updateMediaFileObjectId(
-                tx,
-                mediaFileId,
-                newVideo.objectId,
-                newVideo.container,
-              )
-            }
-            if (swappedHlsVideoObjectId || oldHlsVideoObjectId) {
-              await updateMediaFileHlsVideo(
-                tx,
-                mediaFileId,
-                swappedHlsVideoObjectId,
-              )
-            }
-            await replaceAudioTracks(tx, mediaFileId, normalizedTracks)
-
-            const [refreshed, audioTracks] = await Promise.all([
-              getMediaFileById(tx, mediaFileId),
-              listAudioTracksByMediaFileId(tx, mediaFileId),
-            ])
-            if (!refreshed) {
-              throw new ConnectError('media file not found', Code.NotFound)
-            }
-            return {
-              refreshed,
-              audioTracks,
-              oldVideoObjectId,
-              oldHlsVideoObjectId,
-              oldAudioObjectIds,
-            }
-          })
-        } catch (err) {
-          if (isUniqueViolation(err)) {
-            throw new ConnectError(
-              'object_id is already in use',
-              Code.AlreadyExists,
-            )
-          }
-          throw err
-        }
-      } catch (err) {
-        if (releasable.size > 0) {
-          await releaseObjectsBestEffort(ctx, [...releasable])
-        }
-        throw err
-      }
-
-      const retainedAudioObjectIds = new Set(
-        txResult.audioTracks.flatMap((track) =>
-          track.objectId ? [track.objectId] : [],
-        ),
-      )
-      const replacedObjectIds: string[] = []
-      if (txResult.oldVideoObjectId) {
-        replacedObjectIds.push(txResult.oldVideoObjectId)
-      }
-      if (txResult.oldHlsVideoObjectId) {
-        replacedObjectIds.push(txResult.oldHlsVideoObjectId)
-      }
-      for (const oldAudioId of txResult.oldAudioObjectIds) {
-        if (!retainedAudioObjectIds.has(oldAudioId)) {
-          replacedObjectIds.push(oldAudioId)
-        }
-      }
-      if (replacedObjectIds.length > 0) {
-        await releaseObjectsBestEffort(ctx, replacedObjectIds)
-      }
-
-      return {
-        file: mediaFileToWire(txResult.refreshed),
-        audioTracks: txResult.audioTracks.map(audioTrackToWire),
       }
     })
 

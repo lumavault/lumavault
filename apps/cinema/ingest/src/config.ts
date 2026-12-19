@@ -31,22 +31,6 @@ function formatConfigError(error: z.ZodError): Error {
   return new Error(`invalid config:\n  ${problems.join('\n  ')}`)
 }
 
-/** Reads API, Gateway, and API key settings from the environment for library CLI commands. */
-export function loadLibraryConfig(
-  env: Record<string, string | undefined>,
-): LibraryConfig {
-  const parsed = librarySchema.safeParse(env)
-  if (!parsed.success) {
-    throw formatConfigError(parsed.error)
-  }
-  const e = parsed.data
-  return {
-    apiUrl: e.LUMAVAULT_API_URL,
-    gatewayUrl: e.LUMAVAULT_GATEWAY_URL,
-    apiKey: e.LUMAVAULT_INGEST_API_KEY,
-  }
-}
-
 /** Reads and checks config from the environment. Throws one error listing every problem. */
 export function loadConfig(
   env: Record<string, string | undefined>,

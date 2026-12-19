@@ -8,7 +8,6 @@ import { and, eq, ne } from 'drizzle-orm'
 
 import type {
   LinkMediaFileResult,
-  MediaContainerValue,
   MediaFileMatchTarget,
   MediaFileRow,
 } from './types.js'
@@ -25,37 +24,6 @@ export async function lockMediaFileById(
     .for('update')
     .catch(noRowsOnBadUuid)
   return row ?? null
-}
-
-/** Replaces a media file's stored object ID and container in place, returning null when missing. */
-export async function updateMediaFileObjectId(
-  db: DbOrTx,
-  mediaFileId: string,
-  objectId: string,
-  container: MediaContainerValue,
-): Promise<MediaFileRow | null> {
-  const [updated] = await db
-    .update(cinemaMediaFiles)
-    .set({ objectId, container })
-    .where(eq(cinemaMediaFiles.id, uuid(mediaFileId)))
-    .returning()
-    .catch(noRowsOnBadUuid)
-  return updated ?? null
-}
-
-/** Replaces a media file's demuxed HLS video object ID in place, returning null when missing. */
-export async function updateMediaFileHlsVideo(
-  db: DbOrTx,
-  mediaFileId: string,
-  hlsVideoObjectId: string | null,
-): Promise<MediaFileRow | null> {
-  const [updated] = await db
-    .update(cinemaMediaFiles)
-    .set({ hlsVideoObjectId })
-    .where(eq(cinemaMediaFiles.id, uuid(mediaFileId)))
-    .returning()
-    .catch(noRowsOnBadUuid)
-  return updated ?? null
 }
 
 export interface LinkMediaFileInput {
