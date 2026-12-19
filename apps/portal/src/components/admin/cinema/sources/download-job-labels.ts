@@ -33,8 +33,8 @@ export const MODE_LABELS: Record<RequestMode, string> = {
 export const AUTOMATIC_JOB_LABELS: Record<DownloadJobKind, string> = {
   [DownloadJobKind.UNSPECIFIED]: '',
   [DownloadJobKind.REQUEST]: '',
-  [DownloadJobKind.UPGRADE]: 'Upgrade',
-  [DownloadJobKind.REDOWNLOAD]: 'Re-download',
+  [DownloadJobKind.UPGRADE]: 'Automatic upgrade',
+  [DownloadJobKind.REDOWNLOAD]: 'Automatic re-download',
 }
 
 export const PRIORITY_LABELS: Record<RequestPriority, string> = {

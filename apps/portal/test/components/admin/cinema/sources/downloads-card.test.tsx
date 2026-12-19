@@ -385,7 +385,9 @@ describe('Cinema downloads card', () => {
     await waitFor(() => {
       const tierE = screen.getByLabelText('Tier E: Re-downloads')
       expect(within(tierE).getByText('Dune S01E02')).toBeInTheDocument()
-      expect(within(tierE).getByText('Re-download')).toBeInTheDocument()
+      expect(
+        within(tierE).getByText('Automatic re-download'),
+      ).toBeInTheDocument()
     })
   })
 

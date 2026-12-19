@@ -150,7 +150,7 @@ export function WorkerSlotDialog({
                     <JobStatusBadge status={job.status} />
                     <span>
                       {isAutomaticJob(job)
-                        ? `Automatic ${AUTOMATIC_JOB_LABELS[job.kind].toLowerCase()}`
+                        ? AUTOMATIC_JOB_LABELS[job.kind]
                         : enrichment.mode === RequestMode.UNSPECIFIED
                           ? `${PRIORITY_LABELS[job.priority]} priority`
                           : `${MODE_LABELS[enrichment.mode]} · ${PRIORITY_LABELS[job.priority]} priority`}
@@ -309,7 +309,7 @@ export function WorkerSlotDialog({
                           {enrichment.requesters.join(', ')}
                         </>
                       ) : isAutomaticJob(job) ? (
-                        `Automatic ${AUTOMATIC_JOB_LABELS[job.kind].toLowerCase()}`
+                        AUTOMATIC_JOB_LABELS[job.kind]
                       ) : (
                         '—'
                       )}
