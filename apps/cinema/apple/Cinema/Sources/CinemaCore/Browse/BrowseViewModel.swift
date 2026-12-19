@@ -178,9 +178,14 @@ public final class CinemaBrowseViewModel {
         query: String,
         pageToken: String
     ) async throws -> (cards: [BrowseCard], nextToken: String) {
+        let kind: Lumavault_Cinema_V1_CatalogKind
+        switch segment {
+        case .movies: kind = .movie
+        case .series: kind = .series
+        }
         let response = try await client.listTitles(
             query: query,
-            kind: segment == .movies ? .movie : .series,
+            kind: kind,
             pageSize: pageSize,
             pageToken: pageToken
         )
