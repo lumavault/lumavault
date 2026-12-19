@@ -63,3 +63,7 @@ export const SERIES_GENRE_MAP: Readonly<
 
 // Sort position for cast with no billing order; finite so comparisons never give NaN.
 export const DETAILS_MISSING_ORDER = Number.MAX_SAFE_INTEGER
+
+// Title details read when a page opens are kept briefly, so repeat opens and Retry cost no call.
+export const TITLE_DETAILS_CACHE_TTL_MS = 10 * 60 * 1000
+export const TITLE_DETAILS_CACHE_MAX_ENTRIES = 1_000

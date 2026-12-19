@@ -6,7 +6,11 @@ import {
   backdropClaim as seriesBackdropClaim,
   posterClaim as seriesPosterClaim,
 } from '#/data/cinema/series/get-series-query.js'
-import { belongsToTitle, type TitleRef } from '#/data/cinema/title.js'
+import {
+  belongsToTitle,
+  type TitleKind,
+  type TitleRef,
+} from '#/data/cinema/title.js'
 import { activeClaimOn } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
@@ -16,9 +20,13 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { cinemaSimilarTitles } from '#/db/schemas/cinema/discovery.js'
-import { asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 
-import type { SimilarTitle, SimilarTitleWithArt } from './types.js'
+import type {
+  SimilarTitle,
+  SimilarTitleBasics,
+  SimilarTitleWithArt,
+} from './types.js'
 
 interface LibraryArt {
   id: string
@@ -127,4 +135,33 @@ export async function getSimilarTitles(
       backdropObjectId: library?.backdropObjectId ?? null,
     }
   })
+}
+
+/**
+ * The basics of a title as some library title stores it among its similar titles, or null when
+ * none does. Several may store it; they come from the same TMDB data, so any one serves.
+ */
+export async function getStoredSimilarTitleBasics(
+  db: DbOrTx,
+  kind: TitleKind,
+  tmdbId: number,
+): Promise<SimilarTitleBasics | null> {
+  const [row] = await db
+    .select({
+      title: cinemaSimilarTitles.title,
+      year: cinemaSimilarTitles.year,
+      overview: cinemaSimilarTitles.overview,
+      posterPath: cinemaSimilarTitles.posterPath,
+      backdropPath: cinemaSimilarTitles.backdropPath,
+    })
+    .from(cinemaSimilarTitles)
+    .where(
+      and(
+        eq(cinemaSimilarTitles.kind, kind),
+        eq(cinemaSimilarTitles.tmdbId, tmdbId),
+      ),
+    )
+    .orderBy(asc(cinemaSimilarTitles.id))
+    .limit(1)
+  return row ?? null
 }

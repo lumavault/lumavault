@@ -27,3 +27,9 @@ export interface SimilarTitleWithArt extends SimilarTitle {
   posterObjectId: string | null
   backdropObjectId: string | null
 }
+
+/** What a stored similar title knows about itself: enough for a page header. */
+export type SimilarTitleBasics = Pick<
+  SimilarTitle,
+  'title' | 'year' | 'overview' | 'posterPath' | 'backdropPath'
+>

@@ -33,6 +33,7 @@ export const CATALOG_IMAGE_SIZES = {
   poster: 'w500',
   backdrop: 'w1280',
   still: 'w300',
+  photo: 'w185',
 } as const
 
 // Largest single image the proxy will fetch and hold.

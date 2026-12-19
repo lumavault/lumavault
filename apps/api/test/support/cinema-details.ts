@@ -6,6 +6,11 @@ export function titleDetails(
 ): TmdbTitleDetails {
   return {
     tmdbId: 603,
+    title: 'The Matrix',
+    overview: 'A hacker learns the truth.',
+    releaseYear: 1999,
+    posterPath: '/m.jpg',
+    backdropPath: '/mb.jpg',
     genres: [
       { tmdbId: 28, name: 'Action' },
       { tmdbId: 878, name: 'Science Fiction' },
