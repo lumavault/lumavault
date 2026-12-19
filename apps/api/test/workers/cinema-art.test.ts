@@ -1043,6 +1043,50 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     await imageServer?.close()
   })
 
+  it('stops sending a full backdrop left over from an older backdrop path', async () => {
+    const upsertDune = (backdropPath: string) =>
+      upsertMovie(database.db, {
+        tmdbId: 693134,
+        title: 'Dune: Part Two',
+        overview: 'Paul unites with the Fremen.',
+        releaseYear: 2024,
+        runtimeMinutes: 166,
+        posterPath: null,
+        backdropPath,
+        originalLanguage: null,
+      })
+    const movie = await upsertDune('/dune-backdrop.jpg')
+    await attachPlayableFile({ movieId: movie.id })
+    const client = cinemaClient(app, viewer.headers)
+
+    await copyPendingCinemaArt(ctx, { imageBaseUrl: imageServer.imageBaseUrl })
+    const synced = await client.getMovie({ movieId: movie.id })
+    expect(synced.movie!.backdropFullUrl).not.toBe('')
+
+    // TMDB moves to a new backdrop whose original cannot be copied.
+    await upsertDune('/dune-backdrop-v2.jpg')
+    imageHandler = (req, res) => {
+      if (req.path === '/t/p/w1280/dune-backdrop-v2.jpg') {
+        sendImage(res, SAMPLE_WEBP, 'image/webp')
+        return
+      }
+      res.writeHead(404)
+      res.end('not found')
+    }
+    await copyPendingCinemaArt(ctx, {
+      imageBaseUrl: imageServer.imageBaseUrl,
+      onError: () => {},
+    })
+
+    const moved = await client.getMovie({ movieId: movie.id })
+    await expectGatewayImage(
+      moved.movie!.backdropUrl,
+      SAMPLE_WEBP,
+      'image/webp',
+    )
+    expect(moved.movie!.backdropFullUrl).toBe('')
+  })
+
   it('copies movie, series, and episode art into Gateway, serves signed URLs in browse, and releases replaced or cleared art', async () => {
     const movie = await upsertMovie(database.db, {
       tmdbId: 693134,
@@ -1153,6 +1197,16 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       afterSeries.series!.backdropUrl,
       SAMPLE_WEBP,
       'image/webp',
+    )
+    await expectGatewayImage(
+      afterMovie.movie!.backdropFullUrl,
+      SAMPLE_PNG_A,
+      'image/png',
+    )
+    await expectGatewayImage(
+      afterSeries.series!.backdropFullUrl,
+      SAMPLE_PNG_B,
+      'image/png',
     )
     await expectGatewayImage(
       afterSeries.series!.seasons[0]!.episodes[0]!.stillUrl,
@@ -1324,6 +1378,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       'image/jpeg',
     )
     expect(updatedSeries.series!.backdropUrl).toBe('')
+    expect(updatedSeries.series!.backdropFullUrl).toBe('')
     await expectGatewayImage(
       updatedSeries.series!.seasons[0]!.episodes[0]!.stillUrl,
       SAMPLE_WEBP,

@@ -66,6 +66,7 @@ interface SeriesQueryRow {
   series: typeof cinemaSeries.$inferSelect
   posterObjectId: string | null
   backdropObjectId: string | null
+  backdropFullObjectId: string | null
   watchedEpisodeCount: number
   totalEpisodeCount: number
   totalSizeBytes: string | bigint
@@ -83,6 +84,7 @@ export function toCatalogSeriesSummary(
     firstAirYear: row.series.firstAirYear,
     posterObjectId: row.posterObjectId,
     backdropObjectId: row.backdropObjectId,
+    backdropFullObjectId: row.backdropFullObjectId,
     watchedEpisodeCount: Number(row.watchedEpisodeCount),
     totalEpisodeCount: Number(row.totalEpisodeCount),
     totalSizeBytes: BigInt(row.totalSizeBytes),
@@ -108,6 +110,7 @@ export function getSeriesQuery(db: DbOrTx, userId: string, withFile: boolean) {
       series: cinemaSeries,
       posterObjectId: posterClaim.objectId,
       backdropObjectId: backdropClaim.objectId,
+      backdropFullObjectId: backdropFullClaim.objectId,
       watchedEpisodeCount: stats.watchedEpisodeCount,
       totalEpisodeCount: stats.totalEpisodeCount,
       totalSizeBytes: stats.totalSizeBytes,
@@ -122,6 +125,18 @@ export function getSeriesQuery(db: DbOrTx, userId: string, withFile: boolean) {
     .leftJoin(
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaSeries.backdropObjectId),
+    )
+    // A full copy from an older backdrop path would swap a different picture in over the
+    // current one, so it only counts once it matches the smaller copy.
+    .leftJoin(
+      backdropFullClaim,
+      and(
+        activeClaimOn(backdropFullClaim, cinemaSeries.backdropFullObjectId),
+        eq(
+          cinemaSeries.backdropFullSyncedPath,
+          cinemaSeries.backdropSyncedPath,
+        ),
+      ),
     )
   return { query, stats }
 }

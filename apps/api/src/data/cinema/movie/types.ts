@@ -27,6 +27,7 @@ export interface CatalogMovie {
   runtimeMinutes: number | null
   posterObjectId: string | null
   backdropObjectId: string | null
+  backdropFullObjectId: string | null
   createdAt: Date
   addedAt: Date | null
   progress: WatchProgressRow | null

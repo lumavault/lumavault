@@ -73,6 +73,7 @@ describe('shelfItemToWire', () => {
           firstAirYear: 2011,
           posterObjectId: null,
           backdropObjectId: null,
+          backdropFullObjectId: null,
           watchedEpisodeCount: 0,
           totalEpisodeCount: 10,
           totalSizeBytes: 0n,
