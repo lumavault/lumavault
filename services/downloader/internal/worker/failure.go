@@ -10,6 +10,7 @@ import (
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
+	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 	"github.com/lumavault/lumavault/services/downloader/internal/tempdisk"
 )
 
@@ -26,6 +27,9 @@ const (
 	// failRetry requeues the job on the same candidate, for an error that is the host's or a
 	// service's fault and may pass on a later try.
 	failRetry
+	// failWrongAudio moves to the next candidate without blaming the release, for a file with
+	// no audio track in the job's chosen language, which another job's language may still want.
+	failWrongAudio
 )
 
 // retryableError marks an error from the host or a service rather than from the release.
@@ -49,20 +53,24 @@ func (k failureKind) wire() cinemav1.DownloadFailureKind {
 		return cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_SKIPPED
 	case failRetry:
 		return cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RETRYABLE
+	case failWrongAudio:
+		return cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_WRONG_AUDIO
 	default:
 		return cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RELEASE
 	}
 }
 
 // classify decides the kind of a failed attempt. A full library never reaches here, since the
-// upload waits for storage instead. Skips come first so a candidate that can never
-// fit is not retried forever. Any other error while the VPN is down is retryable, since the
-// claim loop waits for the tunnel before trying again. An API rejection of the file itself
-// (InvalidArgument) still blames the release even when the call was marked retryable. A
-// stalled ffmpeg, a full scratch disk, or one whose free space cannot be read points at the
-// machine, not the release, so all retry.
+// upload waits for storage instead. Skips and files missing the chosen audio come first so a
+// candidate that can never fit is not retried forever. Any other error while the VPN is down
+// is retryable, since the claim loop waits for the tunnel before trying again. An API
+// rejection of the file itself (InvalidArgument) still blames the release even when the call
+// was marked retryable. A stalled ffmpeg, a full scratch disk, or one whose free space cannot
+// be read points at the machine, not the release, so all retry.
 func classify(err error, vpnDown bool) failureKind {
 	switch {
+	case errors.Is(err, relay.ErrWrongAudio):
+		return failWrongAudio
 	case errors.Is(err, tempdisk.ErrTooLarge),
 		errors.Is(err, errNotHigherPreset),
 		errors.Is(err, errDurationOff):

@@ -182,6 +182,17 @@ func (t *Torrent) Want(files ...*torrent.File) {
 	}
 }
 
+// RaiseStart puts the first n bytes of a When ready file ahead of the rest of the torrent, so
+// its tracks can be read early.
+func (t *Torrent) RaiseStart(f *torrent.File, n int64) {
+	prioritizeRange(t.Torrent, f, 0, n, torrent.PiecePriorityHigh)
+}
+
+// StartComplete reports whether the first n bytes of f are on disk.
+func (t *Torrent) StartComplete(f *torrent.File, n int64) bool {
+	return rangeComplete(t.Torrent, f, 0, n)
+}
+
 // WantPlayNow starts downloading video and sidecars for a Play now job, pauses all When ready
 // files across open torrents, and prioritizes the video's start and end pieces so probing and
 // playback begin immediately. Call EndPlayNow when the fetch returns.

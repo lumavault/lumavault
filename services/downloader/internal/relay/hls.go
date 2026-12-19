@@ -210,7 +210,7 @@ func (h *hlsState) generate(ctx context.Context, seg segment) (initBytes, mediaB
 	ctx, cancel := context.WithTimeout(ctx, constants.RelaySegmentTimeout)
 	defer cancel()
 	args := h.ffmpegArgs(seg)
-	raw, err := runTool(ctx, constants.FFmpegBinary, args)
+	raw, err := runTool(ctx, constants.FFmpegBinary, args, nil)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -87,7 +87,7 @@ func (h *hlsState) getSubtitleSegment(ctx context.Context, m Media, n, i int) (d
 		"-map", "0:"+strconv.Itoa(h.probe.subtitles[n].index),
 		"-c:s", "webvtt", "-f", "webvtt", "pipe:1",
 	)
-	raw, err := runTool(ctx, constants.FFmpegBinary, args)
+	raw, err := runTool(ctx, constants.FFmpegBinary, args, nil)
 	if err != nil {
 		return nil, true, err
 	}
