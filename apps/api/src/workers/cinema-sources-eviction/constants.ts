@@ -36,6 +36,11 @@ export const PLAY_POINTS = 1
 export const DISTINCT_VIEWER_POINTS = 5
 // Each request on the title; someone asked for it on purpose.
 export const REQUEST_POINTS = 3
+// Each viewer with Cinema access who saved the title, split across the title's files by size,
+// so a saved movie and a saved series gain the same total.
+export const MY_LIST_POINTS = 5
+// Only each viewer's newest saves count, so saving everything protects nothing extra.
+export const MY_LIST_SAVES_PER_VIEWER = 50
 
 // Fair share
 

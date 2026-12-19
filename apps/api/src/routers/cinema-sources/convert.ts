@@ -826,6 +826,7 @@ const EVICTION_FACTOR_TO_WIRE: Record<
   distinct_viewers: EvictionFactorKind.DISTINCT_VIEWERS,
   requests: EvictionFactorKind.REQUESTS,
   fair_share: EvictionFactorKind.FAIR_SHARE,
+  my_list: EvictionFactorKind.MY_LIST,
 }
 
 /** file or hls: how the relay serves a Play now job. */

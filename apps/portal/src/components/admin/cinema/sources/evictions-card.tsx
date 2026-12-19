@@ -31,6 +31,7 @@ const MISSING_BONUS_REASONS: [EvictionFactorKind, string][] = [
   [EvictionFactorKind.REQUESTS, 'No requests'],
   [EvictionFactorKind.PARTLY_WATCHED, 'Nobody partway through'],
   [EvictionFactorKind.RECENTLY_ADDED, 'Not added recently'],
+  [EvictionFactorKind.MY_LIST, "Not on anyone's My List"],
 ]
 
 // A factor left out of the breakdown counts as zero, so this works whether or not zero
