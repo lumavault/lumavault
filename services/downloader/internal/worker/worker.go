@@ -583,7 +583,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 	space.WritingCopy(dir)
 	path := filepath.Join(dir, convertedName(src))
-	if err := w.converter.Convert(ctx, src, path, task.GetOriginalLanguage()); err != nil {
+	if err := w.converter.Convert(ctx, src, path, task.GetAudioLanguage()); err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
 	probed, err := w.converter.Quality(ctx, path)
@@ -784,7 +784,7 @@ func (w *Worker) announceServing(ctx context.Context, failAttempt context.Cancel
 	forQuality := task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY
 	ch := make(chan struct{})
 	ctx, stop = context.WithCancel(ctx)
-	go w.startServing(ctx, failAttempt, task.GetJobId(), task.GetOriginalLanguage(), forQuality, l, ch)
+	go w.startServing(ctx, failAttempt, task.GetJobId(), task.GetAudioLanguage(), forQuality, l, ch)
 	return ch, stop
 }
 

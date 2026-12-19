@@ -12,6 +12,7 @@ import {
   DownloadJobStatus,
   DownloadStep,
   EvictionFactorKind,
+  MissingAudio,
   QualityPreset,
   RelayStreamFormat,
   RequestMode,
@@ -61,6 +62,8 @@ import type {
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
+  MissingAudioValue,
+  NewDownloadJob,
   RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
@@ -83,6 +86,7 @@ import {
   type RankedCandidate,
 } from '#/lib/addons/index.js'
 import {
+  audioLanguageSchema,
   maxItemsSchema,
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
@@ -295,6 +299,23 @@ export function requestModeFromWire(mode: RequestMode): RequestModeValue {
   }
 }
 
+/** The audio choice on a request; an empty language leaves the title's original language. */
+export function audioChoiceFromWire(
+  audioLanguage: string,
+  whenAudioMissing: MissingAudio,
+): Pick<NewDownloadJob, 'audioLanguage' | 'whenAudioMissing'> {
+  const language = parseInput(audioLanguageSchema, audioLanguage)
+  return {
+    audioLanguage: language || null,
+    whenAudioMissing: missingAudioFromWire(whenAudioMissing),
+  }
+}
+
+/** The stored choice for a wire MissingAudio; unspecified means fall back to English. */
+function missingAudioFromWire(value: MissingAudio): MissingAudioValue {
+  return value === MissingAudio.STOP ? 'stop' : 'fall_back_to_english'
+}
+
 /** InvalidArgument error for a Play now or Wait for quality request for a whole season. */
 export function seasonRelayModeError(): ConnectError {
   return new ConnectError(
@@ -424,6 +445,7 @@ export function titleRequestStatusToWire(
     step: requested ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
+    audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
   }
 }
 
@@ -522,13 +544,16 @@ export function requestModeToWire(mode: RequestModeValue): RequestMode {
   return MODE_TO_WIRE[mode]
 }
 
+// Queued and downloading jobs are active; the rest are history.
+function isActive(job: { status: DownloadJobStatusValue }): boolean {
+  return job.status === 'queued' || job.status === 'downloading'
+}
+
 /** The mode a viewer sees for a title: its job's mode while the job is queued or downloading. */
 export function activeJobModeToWire(
   job: { status: DownloadJobStatusValue; mode: RequestModeValue } | undefined,
 ): RequestMode {
-  return job && (job.status === 'queued' || job.status === 'downloading')
-    ? MODE_TO_WIRE[job.mode]
-    : RequestMode.UNSPECIFIED
+  return job && isActive(job) ? MODE_TO_WIRE[job.mode] : RequestMode.UNSPECIFIED
 }
 
 export function requestPriorityToWire(
@@ -678,8 +703,22 @@ function leasedTaskBase(row: DownloadJobRow) {
       : undefined,
     target: downloadTargetToWire(downloadJobTarget(row)),
     mode: requestModeToWire(row.mode),
-    originalLanguage: row.originalLanguage ?? '',
+    ...taskAudioToWire(row),
   }
+}
+
+// The viewer's language wins over the title's original one, empty when neither is known.
+function jobAudioLanguage(row: DownloadJobRow): string {
+  return row.audioLanguage ?? row.originalLanguage ?? ''
+}
+
+// Without any language there is nothing to check.
+function taskAudioToWire(row: DownloadJobRow): {
+  audioLanguage: string
+  checkAudio: boolean
+} {
+  const audioLanguage = jobAudioLanguage(row)
+  return { audioLanguage, checkAudio: row.audioCheck && audioLanguage !== '' }
 }
 
 /** A leased job and its next candidate as a DownloadTask message for the downloader. */

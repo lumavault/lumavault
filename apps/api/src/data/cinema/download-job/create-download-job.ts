@@ -25,6 +25,8 @@ export async function createDownloadJobIfNoneActive(
       stillPath: input.stillPath ?? null,
       priority: input.priority,
       mode: input.mode,
+      audioLanguage: input.audioLanguage ?? null,
+      whenAudioMissing: input.whenAudioMissing,
       candidates: input.candidates ?? null,
     })
     .onConflictDoNothing()
