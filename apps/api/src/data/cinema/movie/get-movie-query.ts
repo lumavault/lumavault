@@ -8,7 +8,7 @@ import {
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { and, eq, isNotNull, sql } from 'drizzle-orm'
-import { alias } from 'drizzle-orm/pg-core'
+import { alias, type SelectedFields } from 'drizzle-orm/pg-core'
 
 import type { CatalogMovie, PlayableMovie } from './types.js'
 
@@ -70,10 +70,16 @@ export function toPlayableMovies(rows: MovieQueryRow[]): PlayableMovie[] {
 }
 
 // Catalog movies left joined to their files; library reads add hasFile so movies with no file stay hidden.
-export function getMovieQuery(db: DbOrTx, userId: string) {
+// Extra fields are selected beside the card columns, for reads that join more tables.
+export function getMovieQuery<E extends SelectedFields = Record<never, never>>(
+  db: DbOrTx,
+  userId: string,
+  extra?: E,
+) {
   const movieFiles = playableMovieFiles(db)
   const query = db
     .select({
+      ...(extra as E),
       movie: cinemaMovies,
       posterObjectId: posterClaim.objectId,
       backdropObjectId: backdropClaim.objectId,

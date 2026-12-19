@@ -4,6 +4,7 @@ import {
   CinemaService,
   ShelfKind,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { getGenreTitleCounts } from '#/data/cinema/genre/get-genre-title-counts.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -11,6 +12,11 @@ import {
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
+import {
+  cinemaGenres,
+  cinemaMyList,
+  cinemaTitleGenres,
+} from '#/db/schemas/cinema/discovery.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
@@ -18,6 +24,7 @@ import { loadModules, type ModuleContext } from '#/server/modules.js'
 import {
   continueWatchingOf,
   recentlyAddedOf,
+  shelfItems,
 } from '#test/support/cinema-home.js'
 import { cinemaSeed } from '#test/support/cinema.js'
 import { createTestContext, type TestUser } from '#test/support/context.js'
@@ -26,6 +33,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -44,12 +52,15 @@ const {
   setProgress,
 } = cinemaSeed(() => ctx)
 
-function cinemaClient(headers: Headers): Client<typeof CinemaService> {
+function cinemaClient(
+  headers: Headers,
+  target: Hono = app,
+): Client<typeof CinemaService> {
   return createClient(
     CinemaService,
     createConnectTransport({
       baseUrl: `http://api.test${RPC_PREFIX}`,
-      fetch: async (input, init) => app.request(new Request(input, init)),
+      fetch: async (input, init) => target.request(new Request(input, init)),
       interceptors: [
         (next) => (req) => {
           headers.forEach((value, key) => req.header.set(key, value))
@@ -82,7 +93,49 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
+  await ctx.db.delete(cinemaGenres)
 })
+
+type TitleId = { movieId: string } | { seriesId: string }
+
+const minute = (minutes: number) => new Date(Date.UTC(2026, 0, 1, 0, minutes))
+
+async function saveToMyList(userId: string, title: TitleId, addedAt: Date) {
+  await ctx.db.insert(cinemaMyList).values({ userId, ...title, addedAt })
+}
+
+let nextGenreTmdbId = 1
+async function insertGenre(name: string): Promise<string> {
+  const [row] = await ctx.db
+    .insert(cinemaGenres)
+    .values({ tmdbId: nextGenreTmdbId++, name })
+    .returning()
+  return row!.id
+}
+
+async function tagGenre(genreId: string, title: TitleId) {
+  await ctx.db.insert(cinemaTitleGenres).values({ genreId, ...title })
+}
+
+// Adds count playable movies in the genre, added at minutes start, start + 1, and so on.
+async function insertGenreMovies(genreId: string, count: number, start = 0) {
+  const ids: string[] = []
+  for (let i = 0; i < count; i += 1) {
+    const movie = await insertMovie({ title: `Movie ${start + i}` })
+    await attachFile({ movieId: movie.id, addedAt: minute(start + i) })
+    await tagGenre(genreId, { movieId: movie.id })
+    ids.push(movie.id)
+  }
+  return ids
+}
+
+function itemTitles(items: ReturnType<typeof shelfItems>): string[] {
+  return items.map((entry) =>
+    entry.item.case === 'movie' || entry.item.case === 'series'
+      ? entry.item.value.title
+      : '',
+  )
+}
 
 afterAll(async () => {
   await database.drop()
@@ -287,5 +340,188 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
     )[0]
     expect(bobAndor?.totalEpisodeCount).toBe(3)
     expect(bobAndor?.watchedEpisodeCount).toBe(0)
+  })
+})
+
+describe('GetHome My List shelf', () => {
+  it("lists the caller's playable saved titles newest saved first, after Continue Watching", async () => {
+    const older = await insertMovie({ title: 'Older' })
+    await attachFile({ movieId: older.id })
+    const newer = await insertMovie({ title: 'Newer' })
+    await attachFile({ movieId: newer.id })
+    const noFile = await insertMovie({ title: 'No File' })
+    const show = await insertSeries({ title: 'Show' })
+    const episode = await insertEpisode(show.id)
+    await attachFile({ episodeId: episode.id })
+    const emptyShow = await insertSeries({ title: 'Empty Show' })
+    await insertEpisode(emptyShow.id)
+    const bobs = await insertMovie({ title: 'Bobs' })
+    await attachFile({ movieId: bobs.id })
+
+    await saveToMyList(alice.id, { movieId: older.id }, minute(1))
+    await saveToMyList(alice.id, { seriesId: show.id }, minute(2))
+    await saveToMyList(alice.id, { movieId: newer.id }, minute(3))
+    await saveToMyList(alice.id, { movieId: noFile.id }, minute(4))
+    await saveToMyList(alice.id, { seriesId: emptyShow.id }, minute(5))
+    await saveToMyList(bob.id, { movieId: bobs.id }, minute(6))
+    await setProgress({
+      userId: alice.id,
+      movieId: older.id,
+      positionMs: 60_000n,
+      durationMs: 600_000n,
+      finished: false,
+      watchCount: 0,
+      updatedAt: minute(10),
+    })
+
+    const aliceHome = await cinemaClient(alice.headers).getHome({})
+    expect(aliceHome.shelves.map((shelf) => [shelf.kind, shelf.title])).toEqual(
+      [
+        [ShelfKind.CONTINUE_WATCHING, 'Continue Watching'],
+        [ShelfKind.MY_LIST, 'My List'],
+        [ShelfKind.RECENTLY_ADDED, 'Recently Added'],
+      ],
+    )
+    expect(itemTitles(shelfItems(aliceHome, ShelfKind.MY_LIST))).toEqual([
+      'Newer',
+      'Show',
+      'Older',
+    ])
+
+    const bobHome = await cinemaClient(bob.headers).getHome({})
+    expect(itemTitles(shelfItems(bobHome, ShelfKind.MY_LIST))).toEqual(['Bobs'])
+  })
+})
+
+describe('GetHome genre shelves', () => {
+  it('shows the 5 biggest genres in order, newest added first, capped at 20', async () => {
+    const drama = await insertGenre('Drama')
+    const action = await insertGenre('Action')
+    const comedy = await insertGenre('Comedy')
+    const horror = await insertGenre('Horror')
+    const scifi = await insertGenre('Sci-Fi')
+    const western = await insertGenre('Western')
+    const musical = await insertGenre('Musical')
+
+    await insertGenreMovies(drama, 21, 100)
+    // A series counts and sorts by its newest episode file.
+    const show = await insertSeries({ title: 'Drama Show' })
+    const episode = await insertEpisode(show.id)
+    await attachFile({ episodeId: episode.id, addedAt: minute(500) })
+    await tagGenre(drama, { seriesId: show.id })
+
+    const actionIds = await insertGenreMovies(action, 6, 200)
+    await insertGenreMovies(comedy, 6, 300)
+    // Horror shares one Action movie, so that movie shows on both shelves.
+    await insertGenreMovies(horror, 4, 400)
+    await tagGenre(horror, { movieId: actionIds[0]! })
+    await insertGenreMovies(scifi, 5, 600)
+    await insertGenreMovies(western, 5, 700)
+    // Musical has 4 playable titles and one without a file, so it is below the minimum.
+    await insertGenreMovies(musical, 4, 800)
+    const unplayable = await insertMovie({ title: 'Unplayable' })
+    await tagGenre(musical, { movieId: unplayable.id })
+
+    const home = await cinemaClient(alice.headers).getHome({})
+    const genreShelves = home.shelves.filter(
+      (shelf) => shelf.kind === ShelfKind.GENRE,
+    )
+    // Ties by name: Action before Comedy, then Horror, Sci-Fi and Western, cut at 5.
+    expect(genreShelves.map((shelf) => [shelf.title, shelf.genreId])).toEqual([
+      ['Drama', drama],
+      ['Action', action],
+      ['Comedy', comedy],
+      ['Horror', horror],
+      ['Sci-Fi', scifi],
+    ])
+    expect(home.shelves.at(-5)?.title).toBe('Drama')
+
+    // With no options every genre with a playable title is counted, as the genre list needs.
+    expect(
+      (await getGenreTitleCounts(ctx.db)).map((genre) => [
+        genre.name,
+        genre.titleCount,
+      ]),
+    ).toEqual([
+      ['Drama', 22],
+      ['Action', 6],
+      ['Comedy', 6],
+      ['Horror', 5],
+      ['Sci-Fi', 5],
+      ['Western', 5],
+      ['Musical', 4],
+    ])
+
+    const dramaTitles = itemTitles(genreShelves[0]!.items)
+    expect(dramaTitles).toHaveLength(20)
+    expect(dramaTitles.slice(0, 3)).toEqual([
+      'Drama Show',
+      'Movie 120',
+      'Movie 119',
+    ])
+    expect(itemTitles(genreShelves[3]!.items)).toEqual([
+      'Movie 403',
+      'Movie 402',
+      'Movie 401',
+      'Movie 400',
+      'Movie 200',
+    ])
+    expect(
+      home.shelves.filter((shelf) => shelf.kind !== ShelfKind.GENRE),
+    ).toHaveLength(1)
+    expect(
+      home.shelves.every(
+        (shelf) => shelf.genreId === '' || shelf.kind === ShelfKind.GENRE,
+      ),
+    ).toBe(true)
+  })
+
+  it('gives no genre shelves for a library with no genres stored, or an empty library', async () => {
+    const emptyHome = await cinemaClient(alice.headers).getHome({})
+    expect(emptyHome.shelves).toEqual([])
+    expect(emptyHome.heroes).toEqual([])
+
+    const movie = await insertMovie({ title: 'Untagged' })
+    await attachFile({ movieId: movie.id })
+    const home = await cinemaClient(alice.headers).getHome({})
+    expect(home.shelves.map((shelf) => shelf.kind)).toEqual([
+      ShelfKind.RECENTLY_ADDED,
+    ])
+  })
+
+  it('makes the same number of queries with 1 genre as with 8', async () => {
+    let queries = 0
+    const countingDb = drizzle(database.pool, {
+      logger: { logQuery: () => (queries += 1) },
+    })
+    const countingApp = createApp(
+      createTestContext({ db: countingDb }),
+      await loadModules(),
+    )
+    const client = cinemaClient(alice.headers, countingApp)
+    const countHomeQueries = async () => {
+      queries = 0
+      await client.getHome({})
+      return queries
+    }
+
+    await insertGenreMovies(await insertGenre('Genre 0'), 5, 0)
+    const oneGenre = await countHomeQueries()
+    expect(
+      (await client.getHome({})).shelves.filter(
+        (shelf) => shelf.kind === ShelfKind.GENRE,
+      ),
+    ).toHaveLength(1)
+
+    for (let i = 1; i < 8; i += 1) {
+      await insertGenreMovies(await insertGenre(`Genre ${i}`), 5, i * 10)
+    }
+    const eightGenres = await countHomeQueries()
+    expect(
+      (await client.getHome({})).shelves.filter(
+        (shelf) => shelf.kind === ShelfKind.GENRE,
+      ),
+    ).toHaveLength(5)
+    expect(eightGenres).toBe(oneGenre)
   })
 })

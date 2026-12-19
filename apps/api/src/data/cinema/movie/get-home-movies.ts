@@ -1,7 +1,8 @@
 import { big } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMovies, cinemaWatchProgress } from '#/db/schemas/cinema.js'
-import { and, desc, eq, gt } from 'drizzle-orm'
+import { cinemaTitleGenres } from '#/db/schemas/cinema/discovery.js'
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 
 import {
   getMovieQuery,
@@ -47,4 +48,33 @@ export async function getContinueWatchingMovies(
     const movie = toCatalogMovie(row)
     return movie.progress ? [{ movie, progress: movie.progress }] : []
   })
+}
+
+/**
+ * Playable movies in any of these genres, one row per movie and genre. Each genre's newest
+ * limitPerGenre movies come first, so cutting per genre afterwards keeps them all.
+ */
+export async function getGenreMovies(
+  db: DbOrTx,
+  options: { userId: string; genreIds: string[]; limitPerGenre: number },
+): Promise<{ genreId: string; movie: PlayableMovie }[]> {
+  if (options.genreIds.length === 0) {
+    return []
+  }
+  const { query, movieFiles, hasFile } = getMovieQuery(db, options.userId, {
+    genreId: cinemaTitleGenres.genreId,
+  })
+  const rows = await query
+    .innerJoin(
+      cinemaTitleGenres,
+      eq(cinemaTitleGenres.movieId, cinemaMovies.id),
+    )
+    .where(and(hasFile, inArray(cinemaTitleGenres.genreId, options.genreIds)))
+    .orderBy(
+      sql`row_number() over (partition by ${cinemaTitleGenres.genreId} order by ${movieFiles.addedAt} desc, ${cinemaMovies.id} desc)`,
+    )
+    .limit(options.genreIds.length * options.limitPerGenre)
+  return rows.flatMap((row) =>
+    toPlayableMovies([row]).map((movie) => ({ genreId: row.genreId, movie })),
+  )
 }
