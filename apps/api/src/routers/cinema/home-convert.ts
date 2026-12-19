@@ -1,4 +1,4 @@
-// Conversions for the Home RPC between CinemaService wire types and the API's own values.
+// Home shelf types, the shared newest-first merge, and conversions between CinemaService wire types and the API values.
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type {
   CatalogItemSchema,
