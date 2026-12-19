@@ -173,8 +173,15 @@
     {
       "idx": 24,
       "version": "7",
-      "when": 1797642845716,
-      "tag": "0024_download_job_audio_language",
+      "when": 1797231245203,
+      "tag": "0024_resync_art_sizes",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797644640265,
+      "tag": "0025_download_job_audio_language",
       "breakpoints": true
     }
   ]

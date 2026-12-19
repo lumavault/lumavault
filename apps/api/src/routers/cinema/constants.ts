@@ -1,10 +1,18 @@
-// Row and hero limits for the Cinema home screen.
+// Row and hero limits and shelf titles for the Cinema home screen.
 export const HOME_HERO_LIMIT = 5
 export const HOME_ROW_LIMIT = 20
+export const HOME_SHELF_TITLES = {
+  continueWatching: 'Continue Watching',
+  recentlyAdded: 'Recently Added',
+} as const
 
 // Playback position ratio at or above which a title counts as finished.
 export const FINISH_THRESHOLD_PERCENT = 95n
 export const PERCENT_SCALE = 100n
+
+// Art links are signed as of the start of this window, so an image keeps one URL for the
+// window and its read ticket always has at least five of its six hours left.
+export const ART_URL_WINDOW_MS = 60 * 60 * 1000
 
 // Fixed TMDB size tier per catalog image slot served by the image proxy. Clients cannot pick one.
 export const CATALOG_IMAGE_SIZES = {

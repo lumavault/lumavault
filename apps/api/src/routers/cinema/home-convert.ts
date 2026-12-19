@@ -27,11 +27,13 @@ import {
   type ArtUrlSigner,
 } from './convert.js'
 
+export type CatalogEntry =
+  | { kind: 'movie'; movie: PlayableMovie }
+  | { kind: 'series'; series: PlayableSeriesSummary }
+
 /** A movie or series summary wrapped as a CinemaService CatalogItem. */
 export function catalogItemToWire(
-  entry:
-    | { kind: 'movie'; movie: PlayableMovie }
-    | { kind: 'series'; series: PlayableSeriesSummary },
+  entry: CatalogEntry,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof CatalogItemSchema> {
   if (entry.kind === 'movie') {
@@ -44,12 +46,12 @@ export function catalogItemToWire(
   }
 }
 
-type ContinueWatchingEntry =
+export type ContinueWatchingEntry =
   | { kind: 'movie'; item: ContinueWatchingMovie }
   | { kind: 'episode'; item: ContinueWatchingEpisodeRow }
 
 /** An in-progress movie or episode entry, file or not, wrapped as a CinemaService ContinueWatchingItem. */
-export function continueWatchingItemToWire(
+function continueWatchingItemToWire(
   entry: ContinueWatchingEntry,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof ContinueWatchingItemSchema> {

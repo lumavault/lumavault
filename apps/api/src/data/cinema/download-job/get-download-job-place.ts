@@ -3,6 +3,7 @@ import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { eq, inArray, sql } from 'drizzle-orm'
 
 import { jobHasRequests, queueOrder } from './get-download-job.js'
+import type { DownloadJobRow } from './types.js'
 
 /**
  * Each given queued job's place in line, counting from 1, keyed by job ID. Every queued job
@@ -30,4 +31,18 @@ export async function getQueuedDownloadJobPlaces(
     .as('ranked')
   const rows = await db.select().from(ranked).where(inArray(ranked.id, jobIds))
   return new Map(rows.map((row) => [row.id, row.place]))
+}
+
+/** The first queued jobs in claim order, the same order the place in line counts. */
+export async function getQueuedDownloadJobsInOrder(
+  db: DbOrTx,
+  limit: number,
+): Promise<DownloadJobRow[]> {
+  const t = cinemaDownloadJobs
+  return db
+    .select()
+    .from(t)
+    .where(eq(t.status, 'queued'))
+    .orderBy(...queueOrder(jobHasRequests(db)))
+    .limit(limit)
 }

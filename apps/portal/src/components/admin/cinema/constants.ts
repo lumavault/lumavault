@@ -1,5 +1,12 @@
 import type * as React from 'react'
-import { FileQuestionMarkIcon, FilmIcon, TvIcon } from 'lucide-react'
+import {
+  DownloadIcon,
+  FileQuestionMarkIcon,
+  FilmIcon,
+  HistoryIcon,
+  SettingsIcon,
+  TvIcon,
+} from 'lucide-react'
 
 export type LibraryTabKey = 'movies' | 'series' | 'unmatched'
 
@@ -41,6 +48,29 @@ export const LIBRARY_TABS: readonly {
     icon: FileQuestionMarkIcon,
   },
 ]
+
+export type CinemaSectionKey =
+  'library' | 'downloads' | 'settings' | 'evictions'
+
+/** The page's sections in display order. Each is one tab, named in the URL's tab parameter. */
+export const CINEMA_SECTIONS: readonly {
+  value: CinemaSectionKey
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}[] = [
+  { value: 'library', label: 'Library', icon: FilmIcon },
+  { value: 'downloads', label: 'Downloads', icon: DownloadIcon },
+  { value: 'settings', label: 'Settings', icon: SettingsIcon },
+  { value: 'evictions', label: 'Evictions', icon: HistoryIcon },
+]
+
+/** The section a tab parameter names, or the library when it names none. */
+export function cinemaSectionFromSearch(value: unknown): CinemaSectionKey {
+  return (
+    CINEMA_SECTIONS.find((section) => section.value === value)?.value ??
+    'library'
+  )
+}
 
 /** Usage share where eviction brings the library back down to, as the storage cap dialog explains. */
 export const STORAGE_EVICTION_TARGET_PERCENT = 80
