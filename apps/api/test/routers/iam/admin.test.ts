@@ -29,6 +29,7 @@ import {
 } from '#/server/modules.js'
 import { createWorkerRegistry } from '#/services/workers/index.js'
 import { CINEMA_ART_WORKER_ID } from '#/workers/cinema-art/index.js'
+import { CINEMA_DETAILS_WORKER_ID } from '#/workers/cinema-details/index.js'
 import { CINEMA_MATCHER_WORKER_ID } from '#/workers/cinema-matcher/index.js'
 import { IAM_RESERVATION_SWEEPER_WORKER_ID } from '#/workers/iam-sweeper.js'
 import { STORAGE_GC_WORKER_ID } from '#/workers/storage-gc.js'
@@ -496,6 +497,7 @@ describe('workers', () => {
         IAM_RESERVATION_SWEEPER_WORKER_ID,
         CINEMA_MATCHER_WORKER_ID,
         CINEMA_ART_WORKER_ID,
+        CINEMA_DETAILS_WORKER_ID,
       ]),
     )
     expect(
