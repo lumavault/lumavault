@@ -25,6 +25,7 @@ export interface SeriesHeader {
 
 /** A series once in the library, with active art and the caller's episode counts. addedAt is null when no episode has a file. */
 export interface CatalogSeriesSummary extends SeriesHeader {
+  backdropFullObjectId: string | null
   tmdbId: number
   overview: string
   firstAirYear: number | null
@@ -54,12 +55,17 @@ export interface SeriesArtTarget {
   backdropObjectId: string | null
   backdropClaimActive: boolean
   backdropRetry: ArtSlotRetry
+  backdropFullSyncedPath: string | null
+  backdropFullObjectId: string | null
+  backdropFullClaimActive: boolean
+  backdropFullRetry: ArtSlotRetry
 }
 
-/** Poster and backdrop updates written by updateSeriesArt. */
+/** Poster and both backdrop updates written by updateSeriesArt. */
 export interface UpdateSeriesArtInput {
   poster?: ArtSlotUpdate
   backdrop?: ArtSlotUpdate
+  backdropFull?: ArtSlotUpdate
 }
 
 /** Result of updating stored art on a series row. */
@@ -68,6 +74,7 @@ export interface UpdateSeriesArtResult {
   applied: {
     poster: boolean
     backdrop: boolean
+    backdropFull: boolean
   }
   replacedObjectIds: string[]
 }

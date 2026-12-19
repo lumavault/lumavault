@@ -164,3 +164,7 @@ Linear's GitHub integration handles issue status and PR links automatically when
    - `chore: <description> (<ticket>)` for tooling, CI, dependencies, and cleanup.
    - `docs: <description> (<ticket>)` for documentation only.
 4. **Open a PR.** `git push -u origin HEAD`, then `gh pr create` with a title in the same format. Leave it open for user review and CI. Never push to `main` or merge your own PR.
+   - Start the PR body from `.github/pull_request_template.md`. `gh pr create --body` skips the template, so copy its sections into the body.
+   - Fill in "How to test" for every PR. Give the seed scenario, the URL, the steps, and what the reviewer should see, so they can follow it without asking you.
+   - If the test needs data that no existing scenario has, add a seed scenario in the `e2e` package, and name it in the test plan.
+   - If the change has no visible behavior (docs, CI, tooling), say in "How to test" how to check it.

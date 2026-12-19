@@ -1,5 +1,5 @@
 {
-  "id": "f04f56b6-8639-4794-b3b4-dbeb6355eb72",
+  "id": "a4fee382-bd76-4e3a-b564-90118575f074",
   "prevId": "af35b312-f6f5-42e5-aa60-3da60b735d57",
   "version": "7",
   "dialect": "postgresql",
@@ -747,6 +747,31 @@
           "primaryKey": false,
           "notNull": false
         },
+        "backdrop_full_synced_path": {
+          "name": "backdrop_full_synced_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backdrop_full_failures": {
+          "name": "backdrop_full_failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "backdrop_full_next_try_at": {
+          "name": "backdrop_full_next_try_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backdrop_full_gave_up_path": {
+          "name": "backdrop_full_gave_up_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "poster_object_id": {
           "name": "poster_object_id",
           "type": "text",
@@ -755,6 +780,12 @@
         },
         "backdrop_object_id": {
           "name": "backdrop_object_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backdrop_full_object_id": {
+          "name": "backdrop_full_object_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -895,6 +926,20 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "movies_backdrop_full_object_id_object_claims_object_id_fk": {
+          "name": "movies_backdrop_full_object_id_object_claims_object_id_fk",
+          "tableFrom": "movies",
+          "tableTo": "object_claims",
+          "schemaTo": "iam",
+          "columnsFrom": [
+            "backdrop_full_object_id"
+          ],
+          "columnsTo": [
+            "object_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -928,6 +973,10 @@
         "movies_backdrop_failures_nonnegative": {
           "name": "movies_backdrop_failures_nonnegative",
           "value": "\"cinema\".\"movies\".\"backdrop_failures\" >= 0"
+        },
+        "movies_backdrop_full_failures_nonnegative": {
+          "name": "movies_backdrop_full_failures_nonnegative",
+          "value": "\"cinema\".\"movies\".\"backdrop_full_failures\" >= 0"
         },
         "movies_age_rating_nonempty": {
           "name": "movies_age_rating_nonempty",
@@ -1048,6 +1097,31 @@
           "primaryKey": false,
           "notNull": false
         },
+        "backdrop_full_synced_path": {
+          "name": "backdrop_full_synced_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backdrop_full_failures": {
+          "name": "backdrop_full_failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "backdrop_full_next_try_at": {
+          "name": "backdrop_full_next_try_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backdrop_full_gave_up_path": {
+          "name": "backdrop_full_gave_up_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "poster_object_id": {
           "name": "poster_object_id",
           "type": "text",
@@ -1056,6 +1130,12 @@
         },
         "backdrop_object_id": {
           "name": "backdrop_object_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backdrop_full_object_id": {
+          "name": "backdrop_full_object_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1196,6 +1276,20 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "series_backdrop_full_object_id_object_claims_object_id_fk": {
+          "name": "series_backdrop_full_object_id_object_claims_object_id_fk",
+          "tableFrom": "series",
+          "tableTo": "object_claims",
+          "schemaTo": "iam",
+          "columnsFrom": [
+            "backdrop_full_object_id"
+          ],
+          "columnsTo": [
+            "object_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1217,6 +1311,10 @@
         "series_backdrop_failures_nonnegative": {
           "name": "series_backdrop_failures_nonnegative",
           "value": "\"cinema\".\"series\".\"backdrop_failures\" >= 0"
+        },
+        "series_backdrop_full_failures_nonnegative": {
+          "name": "series_backdrop_full_failures_nonnegative",
+          "value": "\"cinema\".\"series\".\"backdrop_full_failures\" >= 0"
         },
         "series_tmdb_id_positive": {
           "name": "series_tmdb_id_positive",
@@ -3069,27 +3167,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "audio_language": {
-          "name": "audio_language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "when_audio_missing": {
-          "name": "when_audio_missing",
-          "type": "missing_audio",
-          "typeSchema": "cinema",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'fall_back_to_english'"
-        },
-        "audio_check": {
-          "name": "audio_check",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
         "attempts": {
           "name": "attempts",
           "type": "integer",
@@ -3967,14 +4044,6 @@
       "schema": "cinema",
       "values": [
         "low_storage"
-      ]
-    },
-    "cinema.missing_audio": {
-      "name": "missing_audio",
-      "schema": "cinema",
-      "values": [
-        "fall_back_to_english",
-        "stop"
       ]
     },
     "cinema.relay_stream_format": {
