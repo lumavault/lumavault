@@ -49,7 +49,7 @@ struct DownloadOwnerTests {
         await owner.reachedServer(userID: "user-1", canWatch: true)
         #expect(owner.isReady(for: "user-1"))
 
-        await owner.signOut()
+        await owner.signOut(isSignedIn: true)
         #expect(Set(h.wifi.cancelled) == [1, 2])
         expectGone(h, assets: assets)
         #expect(h.engine.entries.isEmpty)
@@ -161,6 +161,40 @@ struct DownloadOwnerTests {
         await owner.reachedServer(userID: "user-2", canWatch: true)
         expectGone(h, assets: assets)
         #expect(h.wifi.started.count == 2)
+    }
+
+    @Test func switchServerAfterARejectionKeepsTheDownloadsForTheNextSignIn() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let assets = try await seedUserOne(h)
+        let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
+        await owner.sessionRejected()
+        h.wifi.deliverCancellations()
+
+        // Switch server on the sign-in screen: no one is signed in.
+        await owner.signOut(isSignedIn: false)
+        for asset in assets {
+            #expect(exists(asset))
+        }
+        #expect(try h.saved().count == 4)
+
+        await owner.reachedServer(userID: "user-1", canWatch: true)
+        #expect(h.engine.entry(running)?.state == .waiting)
+        #expect(h.engine.entry(waiting)?.state == .waiting)
+        #expect(h.engine.entry(pausedByUser)?.state == .paused)
+    }
+
+    @Test func switchServerAfterARejectionThenAnotherServersAccountDeletes() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let assets = try await seedUserOne(h)
+        let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
+        await owner.sessionRejected()
+        h.wifi.deliverCancellations()
+
+        await owner.signOut(isSignedIn: false)
+        await owner.reachedServer(userID: "other-server-user", canWatch: true)
+        expectGone(h, assets: assets)
     }
 
     @Test func aSecondRejectionKeepsTheFirstOnesPausedList() async throws {

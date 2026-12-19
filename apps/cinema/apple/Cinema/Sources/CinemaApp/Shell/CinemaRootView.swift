@@ -133,7 +133,9 @@ public struct CinemaRootView: View {
             playerCoordinator.attach(router: router)
             #if os(iOS)
             let owner = downloadOwner
-            session.beforeSignOut = { await owner.signOut() }
+            session.beforeSignOut = { [weak session] in
+                await owner.signOut(isSignedIn: session?.currentSession != nil)
+            }
             session.onSessionRejected = { Task { await owner.sessionRejected() } }
             #endif
             if case .loading = session.state {

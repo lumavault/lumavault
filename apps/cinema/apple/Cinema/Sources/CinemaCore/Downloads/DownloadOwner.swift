@@ -33,8 +33,11 @@ public final class DownloadOwner {
     }
 
     // Sign out and Switch server, before the token is cleared. The person may be offline and
-    // unknown, so every folder goes: only one person's folder exists at a time.
-    public func signOut() async {
+    // unknown, so every folder goes: only one person's folder exists at a time. With no one
+    // signed in, as on the sign-in screen after a rejected session, the kept downloads stay for
+    // the next sign-in to settle.
+    public func signOut(isSignedIn: Bool) async {
+        guard isSignedIn else { return }
         await enqueue {
             self.readyUserID = nil
             for userID in DownloadIndexStore.userIDs(homeDirectory: self.homeDirectory) {
