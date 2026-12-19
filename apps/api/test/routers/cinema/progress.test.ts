@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import {
   Code,
   ConnectError,
@@ -45,11 +46,15 @@ let loneSuperAdmin: TestUser
 let householdSuperAdmin: TestUser
 let nextTmdbId = 1000
 
-function cinemaClient(headers?: Headers): Client<typeof CinemaService> {
+function cinemaClient(
+  headers?: Headers,
+  useBinaryFormat = false,
+): Client<typeof CinemaService> {
   return createClient(
     CinemaService,
     createConnectTransport({
       baseUrl: `http://api.test${RPC_PREFIX}`,
+      useBinaryFormat,
       fetch: async (input, init) => app.request(new Request(input, init)),
       interceptors: [
         (next) => (req) => {
@@ -583,6 +588,187 @@ describe('ReportProgress', () => {
       finished: true,
       watchCount: 1,
     })
+  })
+})
+
+describe('ReportProgress watched_at', () => {
+  const hour = 60 * 60 * 1000
+
+  function hoursAgo(hours: number): Date {
+    return new Date(Date.now() - hours * hour)
+  }
+
+  it('saves a report watched after the stored progress and stores watched_at as the update time', async () => {
+    const movie = await createMovie('Tenet')
+    const target = movieRef(movie.id)
+    const client = cinemaClient(alice.headers)
+
+    const earlier = hoursAgo(3)
+    const first = await client.reportProgress({
+      target,
+      positionMs: 10_000n,
+      durationMs: 100_000n,
+      watchedAt: timestampFromDate(earlier),
+    })
+    expect(timestampDate(first.progress!.updatedAt!)).toEqual(earlier)
+
+    const later = hoursAgo(2)
+    const second = await client.reportProgress({
+      target,
+      positionMs: 40_000n,
+      durationMs: 100_000n,
+      watchedAt: timestampFromDate(later),
+    })
+    expect(second.progress).toMatchObject({
+      positionMs: 40_000n,
+      finished: false,
+      watchCount: 0,
+    })
+    expect(timestampDate(second.progress!.updatedAt!)).toEqual(later)
+  })
+
+  it('ignores a report watched before the stored progress, without marking it finished', async () => {
+    const movie = await createMovie('Memento')
+    const target = movieRef(movie.id)
+    const client = cinemaClient(alice.headers)
+
+    const newer = hoursAgo(1)
+    await client.reportProgress({
+      target,
+      positionMs: 30_000n,
+      durationMs: 100_000n,
+      watchedAt: timestampFromDate(newer),
+    })
+
+    for (const watchedAt of [hoursAgo(5), newer]) {
+      const older = await client.reportProgress({
+        target,
+        positionMs: 99_000n,
+        durationMs: 100_000n,
+        watchedAt: timestampFromDate(watchedAt),
+      })
+      expect(older.progress).toMatchObject({
+        positionMs: 30_000n,
+        durationMs: 100_000n,
+        finished: false,
+        watchCount: 0,
+      })
+      expect(timestampDate(older.progress!.updatedAt!)).toEqual(newer)
+    }
+
+    const row = await getWatchProgress(database.db, alice.id, {
+      kind: 'movie',
+      id: movie.id,
+    })
+    expect(row).toMatchObject({
+      positionMs: 30_000n,
+      finished: false,
+      watchCount: 0,
+      updatedAt: newer,
+    })
+  })
+
+  it('ignores an offline report watched before a live one', async () => {
+    const { episode } = await createEpisode()
+    const target = episodeRef(episode.id)
+    const client = cinemaClient(alice.headers)
+
+    const live = await client.reportProgress({
+      target,
+      positionMs: 50_000n,
+      durationMs: 100_000n,
+    })
+    const offline = await client.reportProgress({
+      target,
+      positionMs: 20_000n,
+      durationMs: 100_000n,
+      watchedAt: timestampFromDate(hoursAgo(1)),
+    })
+    expect(offline.progress).toEqual(live.progress)
+  })
+
+  it('saves a report watched in the future as watched now', async () => {
+    const movie = await createMovie('Primer')
+    const target = movieRef(movie.id)
+    const client = cinemaClient(alice.headers)
+
+    const before = new Date()
+    const res = await client.reportProgress({
+      target,
+      positionMs: 25_000n,
+      durationMs: 100_000n,
+      watchedAt: timestampFromDate(new Date(Date.now() + 24 * hour)),
+    })
+    const after = new Date()
+    expect(res.progress?.positionMs).toBe(25_000n)
+    const updatedAt = timestampDate(res.progress!.updatedAt!)
+    expect(updatedAt.getTime()).toBeGreaterThanOrEqual(before.getTime())
+    expect(updatedAt.getTime()).toBeLessThanOrEqual(after.getTime())
+
+    // Clamping to now keeps the next live report from being dropped as older.
+    const live = await client.reportProgress({
+      target,
+      positionMs: 35_000n,
+      durationMs: 100_000n,
+    })
+    expect(live.progress?.positionMs).toBe(35_000n)
+  })
+
+  it('always saves a report without watched_at, as before', async () => {
+    const movie = await createMovie('Moon')
+    const target = movieRef(movie.id)
+    const client = cinemaClient(alice.headers)
+
+    await client.reportProgress({
+      target,
+      positionMs: 60_000n,
+      durationMs: 100_000n,
+      watchedAt: timestampFromDate(hoursAgo(1)),
+    })
+
+    const before = new Date()
+    const live = await client.reportProgress({
+      target,
+      positionMs: 96_000n,
+      durationMs: 100_000n,
+    })
+    expect(live.progress).toMatchObject({
+      positionMs: 96_000n,
+      finished: true,
+      watchCount: 1,
+    })
+    expect(
+      timestampDate(live.progress!.updatedAt!).getTime(),
+    ).toBeGreaterThanOrEqual(before.getTime())
+  })
+
+  it('rejects an invalid or pre-1970 watched_at with InvalidArgument', async () => {
+    const movie = await createMovie('Coherence')
+    const target = movieRef(movie.id)
+    // Binary, as the Apple app sends, since JSON cannot carry a time past year 9999.
+    const client = cinemaClient(alice.headers, true)
+
+    for (const watchedAt of [
+      { seconds: 10n ** 15n, nanos: 0 },
+      { seconds: -1n, nanos: 0 },
+    ]) {
+      expect(
+        await codeOf(
+          client.reportProgress({
+            target,
+            positionMs: 1000n,
+            durationMs: 10_000n,
+            watchedAt,
+          }),
+        ),
+      ).toBe(Code.InvalidArgument)
+    }
+    expect(
+      await getWatchProgress(database.db, alice.id, {
+        kind: 'movie',
+        id: movie.id,
+      }),
+    ).toBeNull()
   })
 })
 
