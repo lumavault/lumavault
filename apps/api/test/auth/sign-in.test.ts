@@ -98,6 +98,43 @@ describe('password sign-in', () => {
     }
   })
 
+  it('keeps sign-ins apart for dev stacks with their own cookie prefix', async () => {
+    const slotApp = createApp(
+      createTestContext(database, {
+        email,
+        env: { LUMAVAULT_COOKIE_PREFIX: 'lumavault-slot1' },
+      }),
+      [viewerModule],
+    )
+    const signIn = (target: Hono) =>
+      target.request('/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: PORTAL,
+          'x-forwarded-for': clientIp,
+        },
+        body: JSON.stringify({ email: 'ada@example.com', password: PASSWORD }),
+      })
+    const mainCookie = cookieFrom(await signIn(app))
+    const slotCookie = cookieFrom(await signIn(slotApp))
+    expect(slotCookie).toMatch(/^lumavault-slot1\.session_token=/)
+
+    // A browser on localhost sends both stacks' cookies to each, since cookies ignore the port.
+    const cookie = `${mainCookie}; ${slotCookie}`
+    expect(await sessionEmail({ cookie, origin: PORTAL })).toBe(
+      'ada@example.com',
+    )
+    const slotSession = async (headers: Record<string, string>) => {
+      const res = await slotApp.request('/api/auth/get-session', { headers })
+      return (await res.json()) as { user?: { email?: string } } | null
+    }
+    expect((await slotSession({ cookie, origin: PORTAL }))?.user?.email).toBe(
+      'ada@example.com',
+    )
+    expect(await slotSession({ cookie: mainCookie, origin: PORTAL })).toBeNull()
+  })
+
   it('rejects a wrong password', async () => {
     const res = await post('/api/auth/sign-in/email', {
       email: 'ada@example.com',
