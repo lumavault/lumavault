@@ -839,7 +839,7 @@ describe('resume position and duration', () => {
     }
   })
 
-  it('returns HLS master playlist source first when capabilities include hls, hlsVideoObjectId is set, and >= 2 audio renditions exist', async () => {
+  it('returns HLS master playlist source first when capabilities include hls and the file has a video variant', async () => {
     const movie = await insertMovie({ title: 'Multi Audio HLS' })
     const file = await attachClaimedFile({
       movieId: movie.id,
@@ -916,9 +916,12 @@ describe('resume position and duration', () => {
     expect(withoutHls.sources[0]!.mimeType).toBe('video/mp4')
   })
 
-  it('returns only progressive MP4 source when fewer than 2 audio tracks have rendition objectIds', async () => {
+  it('returns HLS for a file with a video variant and a single audio track', async () => {
     const movie = await insertMovie({ title: 'Single Rendition' })
-    const file = await attachClaimedFile({ movieId: movie.id })
+    const file = await attachClaimedFile({
+      movieId: movie.id,
+      hlsVideoObjectId: `obj-single-video-${randomUUID()}`,
+    })
     const enObj = `obj-audio-only-en-${randomUUID()}`
 
     await database.db
@@ -951,11 +954,39 @@ describe('resume position and duration', () => {
       target: movieRef(movie.id),
       capabilities: { containers: ['hls', 'mp4'] },
     })
-    expect(playback.sources).toHaveLength(1)
-    expect(playback.sources[0]!.mimeType).toBe('video/mp4')
+    expect(playback.sources.map((source) => source.mimeType)).toEqual([
+      'application/vnd.apple.mpegurl',
+      'video/mp4',
+    ])
   })
 
-  it('returns only progressive MP4 source when hlsVideoObjectId is null even with >= 2 audio renditions', async () => {
+  it('returns only progressive MP4 source when a file with a video variant has no audio stored on its own', async () => {
+    const movie = await insertMovie({ title: 'Video Only Variant' })
+    const file = await attachClaimedFile({
+      movieId: movie.id,
+      hlsVideoObjectId: `obj-silent-video-${randomUUID()}`,
+    })
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 0,
+      language: 'en',
+      label: 'English',
+      codec: 'aac',
+      channels: 2,
+      isDefault: true,
+      objectId: null,
+    })
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['hls', 'mp4'] },
+    })
+    expect(playback.sources.map((source) => source.mimeType)).toEqual([
+      'video/mp4',
+    ])
+  })
+
+  it('returns only progressive MP4 source when the file has no video variant, whatever its audio', async () => {
     const movie = await insertMovie({ title: 'Missing HLS Video' })
     const file = await attachClaimedFile({ movieId: movie.id })
     const enObj = `obj-audio-nohls-en-${randomUUID()}`

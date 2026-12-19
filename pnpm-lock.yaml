@@ -311,6 +311,9 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
+      hls.js:
+        specifier: ^1.7.4
+        version: 1.7.4
       smtp-server:
         specifier: ^3.21.6
         version: 3.21.6

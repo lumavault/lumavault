@@ -49,6 +49,22 @@ export const cinemaVideoCodec = cinemaSchema.enum('video_codec', [
   'av1',
 ])
 
+// HLS VIDEO-RANGE of a stored video fMP4, read from its header.
+export const cinemaVideoRange = cinemaSchema.enum('video_range', [
+  'sdr',
+  'pq',
+  'hlg',
+])
+
+// One fragment of a stored fMP4: byte offset, byte length, duration in seconds, and the
+// length from its start through its first sample, which the I-frame playlist names.
+export type StoredFragment = [
+  offset: number,
+  length: number,
+  durationSeconds: number,
+  iframeLength: number,
+]
+
 // One official YouTube trailer or teaser of a movie or series. The trailers column keeps
 // them in display order.
 export type StoredTrailer = {
@@ -418,6 +434,28 @@ export const cinemaVideoVariants = cinemaSchema.table(
     index('video_variants_media_file_id_idx').on(t.mediaFileId, t.createdAt),
   ],
 )
+
+// Object layouts
+
+// The parsed layout of one stored fMP4 (video variant, audio track or AAC fallback), saved once
+// because objects never change, so playlists build without Gateway reads. Codec is the
+// RFC 6381 string; picture size and video range are null for audio.
+export const cinemaObjectLayouts = cinemaSchema.table('object_layouts', {
+  objectId: text('object_id')
+    .primaryKey()
+    .references(() => iamObjectClaims.objectId, { onDelete: 'cascade' }),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  // Null when the object has no moov box.
+  initLength: integer('init_length'),
+  codec: text('codec'),
+  width: integer('width'),
+  height: integer('height'),
+  videoRange: cinemaVideoRange('video_range'),
+  fragments: jsonb('fragments').$type<StoredFragment[]>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
 
 // Subtitle tracks
 

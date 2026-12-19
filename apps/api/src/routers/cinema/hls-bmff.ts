@@ -1,5 +1,8 @@
-// Parses ISO BMFF (fMP4) top-level boxes to locate the initialization segment (ftyp + moov)
-// and per-fragment (moof + mdat) byte ranges and durations for HLS byte-range playlists.
+// Parses ISO BMFF (fMP4) top-level boxes into the layout HLS byte-range playlists need: the
+// init segment length, the codec, size and range from its header, and each fragment's byte
+// range, duration and I-frame length (moof, mdat header and first sample).
+import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
+
 import {
   HLS_BOX_HEADER_PROBE_BYTES,
   HLS_FALLBACK_SEGMENT_DURATION_SEC,
@@ -7,17 +10,13 @@ import {
   HLS_MAX_MOOF_BYTES,
   HLS_MAX_MOOV_BYTES,
 } from './constants.js'
-
-export interface Fmp4Segment {
-  offset: number
-  length: number
-  durationSeconds: number
-}
-
-export interface Fmp4Layout {
-  initRange: { offset: number; length: number } | null
-  segments: Fmp4Segment[]
-}
+import {
+  childBoxes,
+  describeSampleEntry,
+  readType,
+  type ChildBox,
+  type SampleEntryInfo,
+} from './hls-codecs.js'
 
 export type ReadObjectRange = (
   objectId: string,
@@ -25,317 +24,266 @@ export type ReadObjectRange = (
   length: number,
 ) => Promise<Uint8Array>
 
-interface BoxHeader {
-  type: string
-  headerSize: number
-  boxSize: number
+interface MoofInfo {
+  ticks: number
+  firstSampleSize: number
+  // Absolute object offset where the first sample starts, when the moof says.
+  dataStart: number | null
 }
 
-function readAsciiType(bytes: Uint8Array, offset: number): string {
-  return String.fromCharCode(
-    bytes[offset]!,
-    bytes[offset + 1]!,
-    bytes[offset + 2]!,
-    bytes[offset + 3]!,
-  )
+const TFHD_BASE_DATA_OFFSET = 0x000001
+const TFHD_SAMPLE_DESCRIPTION_INDEX = 0x000002
+const TFHD_DEFAULT_DURATION = 0x000008
+const TFHD_DEFAULT_SIZE = 0x000010
+const TRUN_DATA_OFFSET = 0x000001
+const TRUN_FIRST_SAMPLE_FLAGS = 0x000004
+const TRUN_SAMPLE_DURATION = 0x000100
+const TRUN_SAMPLE_SIZE = 0x000200
+const TRUN_SAMPLE_FLAGS = 0x000400
+const TRUN_SAMPLE_CTO = 0x000800
+
+const EMPTY_HEADER: SampleEntryInfo = {
+  codec: null,
+  width: null,
+  height: null,
+  videoRange: null,
 }
 
-function parseBoxHeader(
-  bytes: Uint8Array,
-  offset: number,
-  endLimit: number,
-): BoxHeader | null {
-  if (offset + 8 > endLimit) {
-    return null
-  }
-  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, endLimit - offset)
-  const rawSize = view.getUint32(0, false)
-  const type = readAsciiType(bytes, offset + 4)
-
-  if (rawSize === 0) {
-    return { type, headerSize: 8, boxSize: endLimit - offset }
-  }
-  if (rawSize === 1) {
-    if (offset + 16 > endLimit) {
-      return null
-    }
-    const largeSize = Number(view.getBigUint64(8, false))
-    if (!Number.isSafeInteger(largeSize) || largeSize < 16) {
-      return null
-    }
-    return { type, headerSize: 16, boxSize: largeSize }
-  }
-  if (rawSize < 8) {
-    return null
-  }
-  return { type, headerSize: 8, boxSize: rawSize }
+function view(bytes: Uint8Array): DataView {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 }
 
-function parseFullBoxTimescale(boxBytes: Uint8Array): number {
-  if (boxBytes.byteLength < 12) {
-    return 0
-  }
-  const version = boxBytes[8]!
-  const offset = version === 1 ? 28 : 20
-  if (offset + 4 > boxBytes.byteLength) {
-    return 0
-  }
-  const view = new DataView(
-    boxBytes.buffer,
-    boxBytes.byteOffset + offset,
-    4,
-  )
-  return view.getUint32(0, false)
+function child(boxes: ChildBox[], type: string): ChildBox | undefined {
+  return boxes.find((box) => box.type === type)
 }
 
-function walkChildBoxes(
-  bytes: Uint8Array,
-  start: number,
-  end: number,
-  visitor: (type: string, boxSlice: Uint8Array) => void,
-): void {
-  let offset = start
-  while (offset + 8 <= end) {
-    const header = parseBoxHeader(bytes, offset, end)
-    if (!header || offset + header.boxSize > end) {
-      break
-    }
-    visitor(header.type, bytes.subarray(offset, offset + header.boxSize))
-    offset += header.boxSize
-  }
+// Timescale of an mvhd or mdhd body: version 1 widens the two times before it.
+function fullBoxTimescale(body: Uint8Array): number {
+  const offset = body[0] === 1 ? 20 : 12
+  return body.byteLength >= offset + 4 ? view(body).getUint32(offset, false) : 0
 }
 
-function extractMoovTimescale(moovBytes: Uint8Array): number {
-  const header = parseBoxHeader(moovBytes, 0, moovBytes.byteLength)
-  if (!header) {
-    return 0
-  }
-  let movieTimescale = 0
-  let trackTimescale = 0
-
-  walkChildBoxes(moovBytes, header.headerSize, moovBytes.byteLength, (type, child) => {
-    if (type === 'mvhd' && movieTimescale === 0) {
-      movieTimescale = parseFullBoxTimescale(child)
-    } else if (type === 'trak' && trackTimescale === 0) {
-      const trakHeader = parseBoxHeader(child, 0, child.byteLength)
-      if (!trakHeader) {
-        return
-      }
-      walkChildBoxes(child, trakHeader.headerSize, child.byteLength, (tType, tChild) => {
-        if (tType !== 'mdia') {
-          return
-        }
-        const mdiaHeader = parseBoxHeader(tChild, 0, tChild.byteLength)
-        if (!mdiaHeader) {
-          return
-        }
-        walkChildBoxes(tChild, mdiaHeader.headerSize, tChild.byteLength, (mType, mChild) => {
-          if (mType === 'mdhd' && trackTimescale === 0) {
-            trackTimescale = parseFullBoxTimescale(mChild)
-          }
-        })
-      })
-    }
-  })
-
-  return trackTimescale > 0 ? trackTimescale : movieTimescale
-}
-
-function extractTfhdDefaultDuration(tfhdBytes: Uint8Array): number {
-  if (tfhdBytes.byteLength < 16) {
-    return 0
-  }
-  const view = new DataView(tfhdBytes.buffer, tfhdBytes.byteOffset, tfhdBytes.byteLength)
-  const flags = view.getUint32(8, false) & 0x00ffffff
-  let cursor = 16
-  if (flags & 0x000001) cursor += 8
-  if (flags & 0x000002) cursor += 4
-  if (flags & 0x000008) {
-    if (cursor + 4 > tfhdBytes.byteLength) {
-      return 0
-    }
-    return view.getUint32(cursor, false)
-  }
-  return 0
-}
-
-function extractTrunDurationTicks(
-  trunBytes: Uint8Array,
-  defaultSampleDuration: number,
-): number {
-  if (trunBytes.byteLength < 16) {
-    return 0
-  }
-  const view = new DataView(trunBytes.buffer, trunBytes.byteOffset, trunBytes.byteLength)
-  const flags = view.getUint32(8, false) & 0x00ffffff
-  const sampleCount = view.getUint32(12, false)
-  let cursor = 16
-  if (flags & 0x000001) cursor += 4
-  if (flags & 0x000004) cursor += 4
-
-  const hasDuration = (flags & 0x000100) !== 0
-  if (!hasDuration) {
-    return sampleCount * defaultSampleDuration
-  }
-
-  const perSampleBytes =
-    4 +
-    ((flags & 0x000200) !== 0 ? 4 : 0) +
-    ((flags & 0x000400) !== 0 ? 4 : 0) +
-    ((flags & 0x000800) !== 0 ? 4 : 0)
-
-  let total = 0
-  for (let i = 0; i < sampleCount; i++) {
-    if (cursor + 4 > trunBytes.byteLength) {
-      break
-    }
-    total += view.getUint32(cursor, false)
-    cursor += perSampleBytes
-  }
-  return total
-}
-
-function extractMoofDurationTicks(moofBytes: Uint8Array): number {
-  const header = parseBoxHeader(moofBytes, 0, moofBytes.byteLength)
-  if (!header) {
-    return 0
-  }
-  let ticks = 0
-  walkChildBoxes(moofBytes, header.headerSize, moofBytes.byteLength, (type, traf) => {
-    if (type !== 'traf' || ticks > 0) {
-      return
-    }
-    const trafHeader = parseBoxHeader(traf, 0, traf.byteLength)
-    if (!trafHeader) {
-      return
-    }
-    let defaultDuration = 0
-    const truns: Uint8Array[] = []
-    walkChildBoxes(traf, trafHeader.headerSize, traf.byteLength, (cType, child) => {
-      if (cType === 'tfhd') {
-        defaultDuration = extractTfhdDefaultDuration(child)
-      } else if (cType === 'trun') {
-        truns.push(child)
+// Reads the first video track of a moov, else its first audio track.
+function parseMoov(
+  moovBody: Uint8Array,
+): SampleEntryInfo & { timescale: number } {
+  const boxes = childBoxes(moovBody)
+  const mvhd = child(boxes, 'mvhd')
+  const movieTimescale = mvhd ? fullBoxTimescale(mvhd.body) : 0
+  const tracks = boxes
+    .filter((box) => box.type === 'trak')
+    .map((trak) => {
+      const mdia = child(childBoxes(trak.body), 'mdia')
+      const mdiaBoxes = mdia ? childBoxes(mdia.body) : []
+      const hdlr = child(mdiaBoxes, 'hdlr')
+      const mdhd = child(mdiaBoxes, 'mdhd')
+      const minf = child(mdiaBoxes, 'minf')
+      const stbl = minf ? child(childBoxes(minf.body), 'stbl') : undefined
+      const stsd = stbl ? child(childBoxes(stbl.body), 'stsd') : undefined
+      // stsd is a FullBox with an entry count before its entries.
+      const entry = stsd ? childBoxes(stsd.body, 8)[0] : undefined
+      return {
+        handler:
+          hdlr && hdlr.body.byteLength >= 12 ? readType(hdlr.body, 8) : '',
+        timescale: mdhd ? fullBoxTimescale(mdhd.body) : 0,
+        header: entry
+          ? describeSampleEntry(entry.type, entry.box)
+          : EMPTY_HEADER,
       }
     })
-    for (const trun of truns) {
-      ticks += extractTrunDurationTicks(trun, defaultDuration)
-    }
-  })
-  return ticks
-}
-
-/**
- * Parses an fMP4 layout from an in-memory buffer containing the entire object.
- */
-export function parseFmp4Buffer(bytes: Uint8Array): Fmp4Layout {
-  const sizeBytes = bytes.byteLength
-  let offset = 0
-  let initEnd: number | null = null
-  let timescale = 0
-  let pendingMoof: { offset: number; ticks: number } | null = null
-  const segments: Fmp4Segment[] = []
-
-  while (offset + 8 <= sizeBytes) {
-    const header = parseBoxHeader(bytes, offset, sizeBytes)
-    if (!header || offset + header.boxSize > sizeBytes) {
-      break
-    }
-    const boxSlice = bytes.subarray(offset, offset + header.boxSize)
-    if (header.type === 'moov' && initEnd === null) {
-      initEnd = offset + header.boxSize
-      timescale = extractMoovTimescale(boxSlice)
-    } else if (header.type === 'moof') {
-      pendingMoof = { offset, ticks: extractMoofDurationTicks(boxSlice) }
-    } else if (header.type === 'mdat' && pendingMoof) {
-      const segLength = offset + header.boxSize - pendingMoof.offset
-      const durationSeconds =
-        pendingMoof.ticks > 0 && timescale > 0
-          ? pendingMoof.ticks / timescale
-          : HLS_FALLBACK_SEGMENT_DURATION_SEC
-      segments.push({
-        offset: pendingMoof.offset,
-        length: segLength,
-        durationSeconds,
-      })
-      pendingMoof = null
-    }
-    offset += header.boxSize
-  }
-
+  const track =
+    tracks.find((t) => t.handler === 'vide') ??
+    tracks.find((t) => t.handler === 'soun') ??
+    tracks[0]
   return {
-    initRange: initEnd !== null ? { offset: 0, length: initEnd } : null,
-    segments,
+    ...(track?.header ?? EMPTY_HEADER),
+    timescale: track && track.timescale > 0 ? track.timescale : movieTimescale,
   }
 }
 
+function parseTfhd(body: Uint8Array) {
+  const dv = view(body)
+  const flags = body.byteLength >= 4 ? dv.getUint32(0, false) & 0xffffff : 0
+  let cursor = 8
+  const read32 = () => {
+    const value =
+      cursor + 4 <= body.byteLength ? dv.getUint32(cursor, false) : 0
+    cursor += 4
+    return value
+  }
+  let baseDataOffset: number | null = null
+  if (flags & TFHD_BASE_DATA_OFFSET) {
+    baseDataOffset =
+      cursor + 8 <= body.byteLength
+        ? Number(dv.getBigUint64(cursor, false))
+        : null
+    cursor += 8
+  }
+  if (flags & TFHD_SAMPLE_DESCRIPTION_INDEX) cursor += 4
+  const defaultDuration = flags & TFHD_DEFAULT_DURATION ? read32() : 0
+  const defaultSize = flags & TFHD_DEFAULT_SIZE ? read32() : 0
+  return { baseDataOffset, defaultDuration, defaultSize }
+}
+
+function parseTrun(
+  body: Uint8Array,
+  defaultDuration: number,
+  defaultSize: number,
+) {
+  if (body.byteLength < 8) {
+    return { ticks: 0, firstSampleSize: defaultSize, dataOffset: null }
+  }
+  const dv = view(body)
+  const flags = dv.getUint32(0, false) & 0xffffff
+  const sampleCount = dv.getUint32(4, false)
+  let cursor = 8
+  let dataOffset: number | null = null
+  if (flags & TRUN_DATA_OFFSET) {
+    dataOffset =
+      cursor + 4 <= body.byteLength ? dv.getInt32(cursor, false) : null
+    cursor += 4
+  }
+  if (flags & TRUN_FIRST_SAMPLE_FLAGS) cursor += 4
+  const hasDuration = (flags & TRUN_SAMPLE_DURATION) !== 0
+  const hasSize = (flags & TRUN_SAMPLE_SIZE) !== 0
+  const perSample =
+    (hasDuration ? 4 : 0) +
+    (hasSize ? 4 : 0) +
+    (flags & TRUN_SAMPLE_FLAGS ? 4 : 0) +
+    (flags & TRUN_SAMPLE_CTO ? 4 : 0)
+  const sizeAt = cursor + (hasDuration ? 4 : 0)
+  const firstSampleSize =
+    hasSize && sampleCount > 0 && sizeAt + 4 <= body.byteLength
+      ? dv.getUint32(sizeAt, false)
+      : defaultSize
+  if (!hasDuration) {
+    return { ticks: sampleCount * defaultDuration, firstSampleSize, dataOffset }
+  }
+  let ticks = 0
+  for (let i = 0; i < sampleCount && cursor + 4 <= body.byteLength; i++) {
+    ticks += dv.getUint32(cursor, false)
+    cursor += perSample
+  }
+  return { ticks, firstSampleSize, dataOffset }
+}
+
+// Reads the first track fragment, the only one in Cinema's single-track objects.
+function parseMoof(moofBody: Uint8Array, moofOffset: number): MoofInfo {
+  const traf = child(childBoxes(moofBody), 'traf')
+  if (!traf) {
+    return { ticks: 0, firstSampleSize: 0, dataStart: null }
+  }
+  const boxes = childBoxes(traf.body)
+  const tfhdBox = child(boxes, 'tfhd')
+  const tfhd = tfhdBox
+    ? parseTfhd(tfhdBox.body)
+    : { baseDataOffset: null, defaultDuration: 0, defaultSize: 0 }
+  let ticks = 0
+  let first: ReturnType<typeof parseTrun> | null = null
+  for (const box of boxes) {
+    if (box.type !== 'trun') continue
+    const trun = parseTrun(box.body, tfhd.defaultDuration, tfhd.defaultSize)
+    first ??= trun
+    ticks += trun.ticks
+  }
+  const base = tfhd.baseDataOffset ?? moofOffset
+  const dataStart =
+    first?.dataOffset != null ? base + first.dataOffset : tfhd.baseDataOffset
+  return { ticks, firstSampleSize: first?.firstSampleSize ?? 0, dataStart }
+}
+
 /**
- * Parses an fMP4 layout from Storage Gateway using bounded Range requests so large
- * mdat payloads are never downloaded.
+ * Parses an fMP4 object's layout through bounded range reads, so large mdat payloads are
+ * never downloaded. Objects under the inline limit are read in one request.
  */
 export async function parseFmp4Layout(
   objectId: string,
   sizeBytes: number,
   readRange: ReadObjectRange,
-): Promise<Fmp4Layout> {
-  if (sizeBytes <= 0) {
-    return { initRange: null, segments: [] }
+): Promise<ObjectLayout> {
+  const layout: ObjectLayout = {
+    ...EMPTY_HEADER,
+    sizeBytes,
+    initLength: null,
+    fragments: [],
   }
+  if (sizeBytes <= 0) {
+    return layout
+  }
+  let read = (start: number, length: number) =>
+    readRange(objectId, start, length)
   if (sizeBytes <= HLS_INLINE_PARSE_MAX_BYTES) {
     const all = await readRange(objectId, 0, sizeBytes)
-    return parseFmp4Buffer(all)
+    read = async (start, length) => all.subarray(start, start + length)
   }
 
   let offset = 0
-  let initEnd: number | null = null
   let timescale = 0
-  let pendingMoof: { offset: number; ticks: number } | null = null
-  const segments: Fmp4Segment[] = []
-
+  let pendingMoof: (MoofInfo & { offset: number }) | null = null
   while (offset + 8 <= sizeBytes) {
-    const probeLen = Math.min(HLS_BOX_HEADER_PROBE_BYTES, sizeBytes - offset)
-    const probe = await readRange(objectId, offset, probeLen)
-    const header = parseBoxHeader(probe, 0, offset + probe.byteLength > sizeBytes ? sizeBytes - offset : probe.byteLength)
-    if (!header || offset + header.boxSize > sizeBytes) {
+    const probe = await read(
+      offset,
+      Math.min(HLS_BOX_HEADER_PROBE_BYTES, sizeBytes - offset),
+    )
+    if (probe.byteLength < 8) break
+    const dv = view(probe)
+    const raw = dv.getUint32(0, false)
+    const type = readType(probe, 4)
+    let headerSize = 8
+    let boxSize = raw
+    if (raw === 0) {
+      boxSize = sizeBytes - offset
+    } else if (raw === 1) {
+      if (probe.byteLength < 16) break
+      boxSize = Number(dv.getBigUint64(8, false))
+      headerSize = 16
+    }
+    if (
+      !Number.isSafeInteger(boxSize) ||
+      boxSize < headerSize ||
+      offset + boxSize > sizeBytes
+    ) {
       break
     }
-    // Adjust rawSize === 0 boxSize to actual remaining bytes in the object.
-    const boxSize =
-      probe.byteLength >= 4 &&
-      new DataView(probe.buffer, probe.byteOffset, 4).getUint32(0, false) === 0
-        ? sizeBytes - offset
-        : header.boxSize
 
-    if (header.type === 'moov' && initEnd === null) {
-      initEnd = offset + boxSize
+    if (type === 'moov' && layout.initLength === null) {
+      layout.initLength = offset + boxSize
       if (boxSize <= HLS_MAX_MOOV_BYTES) {
-        const moovBytes = await readRange(objectId, offset, boxSize)
-        timescale = extractMoovTimescale(moovBytes)
+        const moov = await read(offset, boxSize)
+        const { timescale: ts, ...header } = parseMoov(
+          moov.subarray(headerSize),
+        )
+        timescale = ts
+        Object.assign(layout, header)
       }
-    } else if (header.type === 'moof') {
-      const ticks =
+    } else if (type === 'moof') {
+      const info =
         boxSize <= HLS_MAX_MOOF_BYTES
-          ? extractMoofDurationTicks(await readRange(objectId, offset, boxSize))
-          : 0
-      pendingMoof = { offset, ticks }
-    } else if (header.type === 'mdat' && pendingMoof) {
-      const segLength = offset + boxSize - pendingMoof.offset
-      const durationSeconds =
-        pendingMoof.ticks > 0 && timescale > 0
-          ? pendingMoof.ticks / timescale
-          : HLS_FALLBACK_SEGMENT_DURATION_SEC
-      segments.push({
+          ? parseMoof(
+              (await read(offset, boxSize)).subarray(headerSize),
+              offset,
+            )
+          : { ticks: 0, firstSampleSize: 0, dataStart: null }
+      pendingMoof = { ...info, offset }
+    } else if (type === 'mdat' && pendingMoof) {
+      const length = offset + boxSize - pendingMoof.offset
+      const dataStart = pendingMoof.dataStart ?? offset + headerSize
+      const iframeEnd = dataStart + pendingMoof.firstSampleSize
+      layout.fragments.push({
         offset: pendingMoof.offset,
-        length: segLength,
-        durationSeconds,
+        length,
+        durationSeconds:
+          pendingMoof.ticks > 0 && timescale > 0
+            ? pendingMoof.ticks / timescale
+            : HLS_FALLBACK_SEGMENT_DURATION_SEC,
+        iframeLength:
+          pendingMoof.firstSampleSize > 0 && iframeEnd <= offset + boxSize
+            ? iframeEnd - pendingMoof.offset
+            : length,
       })
       pendingMoof = null
     }
     offset += boxSize
   }
-
-  return {
-    initRange: initEnd !== null ? { offset: 0, length: initEnd } : null,
-    segments,
-  }
+  return layout
 }
