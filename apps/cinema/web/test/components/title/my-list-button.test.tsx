@@ -152,10 +152,13 @@ describe('My List button', () => {
 
   it('keeps a pending save when another action refetches the IDs', async () => {
     let saved: string[] = []
+    let idsCalls = 0
     const add = deferred()
     renderButtons({
-      getMyListIds: () =>
-        create(GetMyListIdsResponseSchema, { movieIds: saved }),
+      getMyListIds: () => {
+        idsCalls += 1
+        return create(GetMyListIdsResponseSchema, { movieIds: saved })
+      },
       addToMyList: async () => {
         await add.promise
         saved = ['m-arrival']
@@ -168,14 +171,15 @@ describe('My List button', () => {
     await waitFor(() =>
       expect(pageButton()).toHaveAttribute('aria-pressed', 'true'),
     )
+    const idsBefore = idsCalls
     fireEvent.click(screen.getByRole('button', { name: 'Refetch all' }))
 
     // The refetch answers before the save lands, with the title not yet saved.
-    await new Promise((done) => setTimeout(done, 20))
-    expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(idsCalls).toBe(idsBefore + 1))
+    await screen.findByRole('button', { name: 'My List', pressed: true })
 
     add.resolve()
-    await new Promise((done) => setTimeout(done, 20))
+    await waitFor(() => expect(idsCalls).toBe(idsBefore + 2))
     expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -204,19 +208,20 @@ describe('My List button', () => {
     expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('lets the last press win when an earlier answer arrives later', async () => {
+  it('sends presses for one title in order so the last press wins', async () => {
     let saved: string[] = []
+    let removeCalls = 0
     const addAnswer = deferred()
     renderButtons({
       getMyListIds: () =>
         create(GetMyListIdsResponseSchema, { movieIds: saved }),
-      // The server stores the add at once but its answer is slow.
       addToMyList: async () => {
-        saved = ['m-arrival']
         await addAnswer.promise
+        saved = ['m-arrival']
         return create(AddToMyListResponseSchema)
       },
       removeFromMyList: () => {
+        removeCalls += 1
         saved = []
         return create(RemoveFromMyListResponseSchema)
       },
@@ -231,9 +236,13 @@ describe('My List button', () => {
     await waitFor(() =>
       expect(pageButton()).toHaveAttribute('aria-pressed', 'false'),
     )
+    // The remove waits for the add, so the server cannot apply them out of order.
+    expect(removeCalls).toBe(0)
 
     addAnswer.resolve()
-    await new Promise((done) => setTimeout(done, 20))
+
+    await waitFor(() => expect(removeCalls).toBe(1))
+    await waitFor(() => expect(saved).toEqual([]))
     expect(pageButton()).toHaveAttribute('aria-pressed', 'false')
   })
 
@@ -249,6 +258,7 @@ describe('My List button', () => {
     // Only a fine pointer hides it until hover; touch screens match no rule that hides it.
     expect(cardButton().className).toContain('pointer-fine:opacity-0')
     expect(cardButton().className).toContain('focus-visible:opacity-100')
+    expect(cardButton().className).not.toContain('disabled:opacity')
     expect(cardButton().className.split(' ')).not.toContain('opacity-0')
   })
 })

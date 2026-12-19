@@ -1,4 +1,4 @@
-import { Button } from '@lumavault/ui/components/ui/button'
+import { SECONDARY_BUTTON_CLASS } from '#/components/title/title-buttons'
 import { useMyList, type MyListTitle } from '#/components/title/use-my-list'
 import { CheckIcon, PlusIcon } from 'lucide-react'
 
@@ -14,21 +14,21 @@ function MyListIcon({ saved }: { saved: boolean }) {
 export function MyListButton({ title }: { title: MyListTitle }) {
   const { saved, isReady, toggle } = useMyList(title)
   return (
-    <Button
-      variant="secondary"
+    <button
+      type="button"
       aria-pressed={saved}
       disabled={!isReady}
       onClick={toggle}
-      className="h-11 gap-2 px-5 text-sm font-semibold"
+      className={SECONDARY_BUTTON_CLASS}
     >
       <MyListIcon saved={saved} />
       My List
-    </Button>
+    </button>
   )
 }
 
 // The card form, for a poster card's action slot. Touch screens have no hover, so it hides only where a
-// fine pointer can hover the card to reveal it; keyboard focus always shows it.
+// fine pointer can hover the card to reveal it; keyboard focus on it or its card link shows it.
 export function MyListCardButton({
   title,
   name,
@@ -38,16 +38,15 @@ export function MyListCardButton({
 }) {
   const { saved, isReady, toggle } = useMyList(title)
   return (
-    <Button
-      variant="secondary"
-      size="icon-lg"
+    <button
+      type="button"
       aria-label={`My List: ${name}`}
       aria-pressed={saved}
       disabled={!isReady}
       onClick={toggle}
-      className="size-8 rounded-full bg-scrim/70 text-foreground backdrop-blur-sm transition-opacity hover:bg-scrim focus-visible:opacity-100 pointer-fine:opacity-0 motion-reduce:transition-none [:hover>*>&]:opacity-100"
+      className="flex size-8 items-center justify-center rounded-full bg-scrim/70 text-foreground outline-none backdrop-blur-sm transition-opacity hover:bg-scrim focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring disabled:text-foreground/50 pointer-fine:opacity-0 motion-reduce:transition-none [:focus-visible+*>&]:opacity-100 [:hover>*>&]:opacity-100"
     >
       <MyListIcon saved={saved} />
-    </Button>
+    </button>
   )
 }

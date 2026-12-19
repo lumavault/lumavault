@@ -1,8 +1,6 @@
-import { create } from '@bufbuild/protobuf'
 import { createClient } from '@connectrpc/connect'
 import {
   CinemaService,
-  GetMyListIdsResponseSchema,
   type GetMyListIdsResponse,
   type TitleRef,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -17,15 +15,12 @@ import { toast } from 'sonner'
 
 export type MyListTitle = Exclude<TitleRef['target'], { case: undefined }>
 
-// Press numbers order presses across every button, so the last one wins whichever answer arrives first.
 interface MyListChange {
   title: MyListTitle
   saved: boolean
-  press: number
 }
 
 const MY_LIST_MUTATION_KEY = ['cinema-my-list']
-let lastPress = 0
 
 const idsKey = createConnectQueryKey({
   schema: CinemaService.method.getMyListIds,
@@ -45,34 +40,20 @@ function sameTitle(a: MyListTitle, b: MyListTitle) {
   return a.case === b.case && a.value === b.value
 }
 
-function withChange(ids: GetMyListIdsResponse, change: MyListChange) {
-  const update = (list: string[]) => {
-    const rest = list.filter((id) => id !== change.title.value)
-    return change.saved ? [change.title.value, ...rest] : rest
-  }
-  return create(GetMyListIdsResponseSchema, {
-    movieIds:
-      change.title.case === 'movieId' ? update(ids.movieIds) : ids.movieIds,
-    seriesIds:
-      change.title.case === 'seriesId' ? update(ids.seriesIds) : ids.seriesIds,
-  })
-}
-
 // Reads whether a title is on My List and saves or removes it. While a press is pending its state is shown
 // over the fetched IDs, so a refetch started by another action, such as Watched, cannot undo it.
 export function useMyList(title: MyListTitle) {
   const queryClient = useQueryClient()
   const transport = useTransport()
   const ids = useQuery(CinemaService.method.getMyListIds, {})
-  const presses = useMutationState({
-    filters: { mutationKey: MY_LIST_MUTATION_KEY },
-    select: (mutation) => ({
-      change: mutation.state.variables as MyListChange,
-      pending: mutation.state.status === 'pending',
-    }),
+  const pending = useMutationState({
+    filters: { mutationKey: MY_LIST_MUTATION_KEY, status: 'pending' },
+    select: (mutation) => mutation.state.variables as MyListChange | undefined,
   })
   const mutation = useMutation({
     mutationKey: MY_LIST_MUTATION_KEY,
+    // Presses for one title run one at a time, so the server ends in the state of the last press.
+    scope: { id: `cinema-my-list-${title.case}-${title.value}` },
     mutationFn: async ({ title, saved }: MyListChange) => {
       const client = createClient(CinemaService, transport)
       const request = { title: { target: title } }
@@ -83,26 +64,8 @@ export function useMyList(title: MyListTitle) {
       }
     },
     onMutate: () => queryClient.cancelQueries({ queryKey: idsKey }),
-    onSuccess: (_, change) => {
-      const newer = queryClient
-        .getMutationCache()
-        .findAll({ mutationKey: MY_LIST_MUTATION_KEY })
-        .some((other) => {
-          const variables = other.state.variables as MyListChange | undefined
-          return (
-            variables !== undefined &&
-            sameTitle(variables.title, change.title) &&
-            variables.press > change.press
-          )
-        })
-      if (!newer) {
-        queryClient.setQueriesData<GetMyListIdsResponse>(
-          { queryKey: idsKey },
-          (current) => (current ? withChange(current, change) : current),
-        )
-      }
-    },
     onError: () => toast.error("Couldn't update My List."),
+    // Returning the refetch keeps the press pending until fresh IDs arrive, so the state never flickers back.
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: idsKey }),
@@ -110,27 +73,19 @@ export function useMyList(title: MyListTitle) {
       ]),
   })
 
-  // The last press wins: while the newest press for this title is pending it decides, and once it settles
-  // its answer is already in the IDs.
-  const latest = presses
-    .filter((press) => sameTitle(press.change.title, title))
-    .reduce<(typeof presses)[number] | undefined>(
-      (newest, press) =>
-        newest && newest.change.press > press.change.press ? newest : press,
-      undefined,
-    )
-  const saved = latest?.pending
-    ? latest.change.saved
+  // Pending presses are in press order, so the last one for this title decides.
+  const latest = pending.findLast(
+    (change) => change !== undefined && sameTitle(change.title, title),
+  )
+  const saved = latest
+    ? latest.saved
     : ids.data
       ? isSaved(ids.data, title)
       : false
 
   return {
     saved,
-    isReady: ids.isSuccess,
-    toggle: () => {
-      lastPress += 1
-      mutation.mutate({ title, saved: !saved, press: lastPress })
-    },
+    isReady: ids.data !== undefined,
+    toggle: () => mutation.mutate({ title, saved: !saved }),
   }
 }
