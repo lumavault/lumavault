@@ -204,6 +204,13 @@
       "when": 1797660170795,
       "tag": "0028_video_variants",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797661539179,
+      "tag": "0029_download_job_requested_audio_language",
+      "breakpoints": true
     }
   ]
 }

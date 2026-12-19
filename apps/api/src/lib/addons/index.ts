@@ -1,6 +1,6 @@
 export { createAddonClient } from './client.js'
 export { isNonPublicAddress } from './address.js'
-export { STORED_CANDIDATE_COUNT } from './constants.js'
+export { FALLBACK_LANGUAGE, STORED_CANDIDATE_COUNT } from './constants.js'
 export { isHigherPreset, matchPreset, rankCandidates } from './pick.js'
 export { AddonError } from './types.js'
 export type {

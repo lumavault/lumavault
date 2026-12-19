@@ -805,6 +805,31 @@ describe('a fake downloader working a job', () => {
       checkAudio: false,
     })
   })
+
+  it('hands out the English fallback once every candidate lacked the audio', async () => {
+    const jobId = await queueJob({ originalLanguage: 'ja' })
+    let task = await claim()
+    let next: DownloadTask | undefined
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await sourcesClient(admin.headers).failDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        error: 'no Japanese audio track',
+        step: DownloadStep.DOWNLOADING,
+        kind: DownloadFailureKind.WRONG_AUDIO,
+      })
+      next = res.next
+      task = res.next!
+    }
+
+    expect(next).toMatchObject({
+      audioLanguage: 'en',
+      checkAudio: false,
+      location: {
+        location: { case: 'httpsUrl', value: candidate(0).httpsUrl },
+      },
+    })
+  })
   it('never deletes an object that is already claimed when finishing fails', async () => {
     const firstJob = await queueJob({})
     const first = await claim()

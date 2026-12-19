@@ -44,11 +44,12 @@ export async function queueNextEpisode(
   if (!planned) {
     return null
   }
-  // The viewer keeps watching in the audio language they last asked for on this series.
+  // The viewer keeps watching in the audio language they last asked for on this series, even
+  // when that job fell back to English.
   const job = latest
     ? {
         ...planned,
-        audioLanguage: latest.audioLanguage,
+        audioLanguage: latest.requestedAudioLanguage,
         whenAudioMissing: latest.whenAudioMissing,
       }
     : planned
