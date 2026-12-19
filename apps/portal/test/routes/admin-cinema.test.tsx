@@ -3,14 +3,15 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import type { UploadOptions } from '@lumavault/sdk'
 import {
   AddMediaFileResponseSchema,
+  CatalogKind,
   DeleteMediaFileResponseSchema,
   ListMediaFilesResponseSchema,
-  ListSeriesResponseSchema,
+  ListTitlesResponseSchema,
   MediaContainer,
   MediaFileFilter,
   type DeleteMediaFileRequest,
   type ListMediaFilesRequest,
-  type ListSeriesRequest,
+  type ListTitlesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   App,
@@ -68,15 +69,20 @@ const MOVIE_FILES = create(ListMediaFilesResponseSchema, {
   ],
 })
 
-const SERIES_LIST = create(ListSeriesResponseSchema, {
-  series: [
+const SERIES_LIST = create(ListTitlesResponseSchema, {
+  items: [
     {
-      id: 's-1',
-      tmdbId: 2,
-      title: 'The Bear',
-      firstAirYear: 2022,
-      totalEpisodeCount: 2,
-      totalSizeBytes: 2560n * 1024n * 1024n,
+      item: {
+        case: 'series',
+        value: {
+          id: 's-1',
+          tmdbId: 2,
+          title: 'The Bear',
+          firstAirYear: 2022,
+          totalEpisodeCount: 2,
+          totalSizeBytes: 2560n * 1024n * 1024n,
+        },
+      },
     },
   ],
 })
@@ -151,7 +157,7 @@ interface Calls {
   prepare: PrepareUploadRequest[]
   cancel: CancelUploadRequest[]
   list: ListMediaFilesRequest[]
-  listSeries: ListSeriesRequest[]
+  listTitles: ListTitlesRequest[]
   deleteFiles: DeleteMediaFileRequest[]
 }
 
@@ -162,7 +168,7 @@ function renderCinema(
     prepare: [],
     cancel: [],
     list: [],
-    listSeries: [],
+    listTitles: [],
     deleteFiles: [],
   }
   const rendered = renderPortal({
@@ -188,8 +194,8 @@ function renderCinema(
         if (req.filter === MediaFileFilter.UNMATCHED) return UNMATCHED_FILES
         return MOVIE_FILES
       },
-      listSeries: (req) => {
-        calls.listSeries.push(req)
+      listTitles: (req) => {
+        calls.listTitles.push(req)
         return SERIES_LIST
       },
       deleteMediaFile: (req) => {
@@ -245,7 +251,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
   })
 
   it('browses matched movies, expands series by season inline, and shows unmatched files in a table', async () => {
-    const { list, listSeries } = renderCinema()
+    const { list, listTitles } = renderCinema()
 
     expect(await screen.findByText('Dune')).toBeInTheDocument()
     expect(screen.getByText('(2021)')).toBeInTheDocument()
@@ -260,7 +266,8 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     expect(await screen.findByText('The Bear')).toBeInTheDocument()
     expect(screen.getByText('2.5 GB')).toBeInTheDocument()
     expect(screen.getByText('2 episodes')).toBeInTheDocument()
-    expect(listSeries).toHaveLength(1)
+    expect(listTitles).toHaveLength(1)
+    expect(listTitles[0]?.kind).toBe(CatalogKind.SERIES)
 
     const seriesToggle = screen.getByRole('button', { name: /^The Bear/ })
     expect(seriesToggle).toHaveAttribute('aria-expanded', 'false')
@@ -461,7 +468,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
   })
 
   it('keeps the Unmatched full view open when a tab key is pressed inside it', async () => {
-    const { listSeries } = renderCinema()
+    const { listTitles } = renderCinema()
     fireEvent.click(await screen.findByRole('tab', { name: 'Unmatched' }))
     fireEvent.click(
       await screen.findByRole('button', { name: 'Maximize Unmatched files' }),
@@ -471,7 +478,7 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     fireEvent.keyDown(window, { key: '2' })
 
     expect(view).toBeInTheDocument()
-    expect(listSeries).toHaveLength(0)
+    expect(listTitles).toHaveLength(0)
 
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(view).not.toBeInTheDocument())

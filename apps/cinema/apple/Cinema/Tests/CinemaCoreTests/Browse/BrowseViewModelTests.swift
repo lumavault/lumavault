@@ -50,6 +50,7 @@ struct BrowseViewModelTests {
         #expect(viewModel.segment == .series)
         #expect(viewModel.items.map(\.title) == ["Andor", "Severance"])
         #expect(viewModel.items.first?.route == .series(id: "s-1"))
+        #expect(client.kinds() == [.movie, .series])
 
         viewModel.updateSearch("sev")
         // Poll instead of sleeping a fixed time: slow CI runners can take well over the debounce to run the fetch.
@@ -67,6 +68,7 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
     private let lock = NSLock()
     private var failNextPage2 = false
     private var recordedSeriesQuery = ""
+    private var recordedKinds: [Lumavault_Cinema_V1_CatalogKind] = []
 
     func setFailNextPage2(_ value: Bool) {
         lock.withLock { failNextPage2 = value }
@@ -76,17 +78,34 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
         lock.withLock { recordedSeriesQuery }
     }
 
+    func kinds() -> [Lumavault_Cinema_V1_CatalogKind] {
+        lock.withLock { recordedKinds }
+    }
+
     func getHome() async throws -> Lumavault_Cinema_V1_GetHomeResponse {
         Lumavault_Cinema_V1_GetHomeResponse()
     }
 
-    func listMovies(
+    func listTitles(
         query: String,
+        kind: Lumavault_Cinema_V1_CatalogKind,
         pageSize: Int32,
         pageToken: String
-    ) async throws -> Lumavault_Cinema_V1_ListMoviesResponse {
+    ) async throws -> Lumavault_Cinema_V1_ListTitlesResponse {
         try Task.checkCancellation()
-        var res = Lumavault_Cinema_V1_ListMoviesResponse()
+        lock.withLock { recordedKinds.append(kind) }
+        switch kind {
+        case .movie:
+            return try moviePage(pageToken: pageToken)
+        case .series:
+            return seriesPage(query: query)
+        default:
+            return Lumavault_Cinema_V1_ListTitlesResponse()
+        }
+    }
+
+    private func moviePage(pageToken: String) throws -> Lumavault_Cinema_V1_ListTitlesResponse {
+        var res = Lumavault_Cinema_V1_ListTitlesResponse()
         if pageToken.isEmpty {
             var m1 = Lumavault_Cinema_V1_Movie()
             m1.id = "m-1"
@@ -96,7 +115,7 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
             m2.id = "m-2"
             m2.title = "Blade Runner"
             m2.releaseYear = 1982
-            res.movies = [m1, m2]
+            res.items = [m1, m2].map(Self.item)
             res.nextPageToken = "cursor-2"
         } else if pageToken == "cursor-2" {
             if lock.withLock({ failNextPage2 }) {
@@ -109,18 +128,13 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
             m3.id = "m-3"
             m3.title = "Dune"
             m3.releaseYear = 2021
-            res.movies = [duplicate, m3]
+            res.items = [duplicate, m3].map(Self.item)
             res.nextPageToken = ""
         }
         return res
     }
 
-    func listSeries(
-        query: String,
-        pageSize: Int32,
-        pageToken: String
-    ) async throws -> Lumavault_Cinema_V1_ListSeriesResponse {
-        try Task.checkCancellation()
+    private func seriesPage(query: String) -> Lumavault_Cinema_V1_ListTitlesResponse {
         lock.withLock { recordedSeriesQuery = query }
         var s1 = Lumavault_Cinema_V1_SeriesSummary()
         s1.id = "s-1"
@@ -131,13 +145,24 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
         s2.title = "Severance"
         s2.firstAirYear = 2022
 
-        var res = Lumavault_Cinema_V1_ListSeriesResponse()
-        if query.isEmpty {
-            res.series = [s1, s2]
-        } else {
-            res.series = [s1, s2].filter { $0.title.localizedCaseInsensitiveContains(query) }
-        }
+        let matching = query.isEmpty
+            ? [s1, s2]
+            : [s1, s2].filter { $0.title.localizedCaseInsensitiveContains(query) }
+        var res = Lumavault_Cinema_V1_ListTitlesResponse()
+        res.items = matching.map(Self.item)
         return res
+    }
+
+    private static func item(_ movie: Lumavault_Cinema_V1_Movie) -> Lumavault_Cinema_V1_CatalogItem {
+        var item = Lumavault_Cinema_V1_CatalogItem()
+        item.movie = movie
+        return item
+    }
+
+    private static func item(_ series: Lumavault_Cinema_V1_SeriesSummary) -> Lumavault_Cinema_V1_CatalogItem {
+        var item = Lumavault_Cinema_V1_CatalogItem()
+        item.series = series
+        return item
     }
 
     func getMovie(movieID: String) async throws -> Lumavault_Cinema_V1_GetMovieResponse {

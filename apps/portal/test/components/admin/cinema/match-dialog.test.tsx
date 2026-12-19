@@ -7,8 +7,7 @@ import {
   GetCatalogSeasonResponseSchema,
   GetCatalogSeriesResponseSchema,
   ListMediaFilesResponseSchema,
-  ListMoviesResponseSchema,
-  ListSeriesResponseSchema,
+  ListTitlesResponseSchema,
   MatchMediaFileResponseSchema,
   SearchCatalogResponseSchema,
   type MatchMediaFileRequest,
@@ -104,15 +103,18 @@ function renderLibrary(
             { episodeNumber: 3, title: 'Sundae' },
           ],
         }),
-      listMovies: () =>
-        create(ListMoviesResponseSchema, {
-          movies: (options.libraryMovieTmdbIds ?? []).map((tmdbId) => ({
-            id: `movie-${tmdbId}`,
-            tmdbId,
-            title: 'Dune',
-          })),
+      listTitles: (req) =>
+        create(ListTitlesResponseSchema, {
+          items:
+            req.kind === CatalogKind.MOVIE
+              ? (options.libraryMovieTmdbIds ?? []).map((tmdbId) => ({
+                  item: {
+                    case: 'movie' as const,
+                    value: { id: `movie-${tmdbId}`, tmdbId, title: 'Dune' },
+                  },
+                }))
+              : [],
         }),
-      listSeries: () => create(ListSeriesResponseSchema, {}),
       matchMediaFile: (req) => {
         calls.match.push(req)
         return create(MatchMediaFileResponseSchema, {

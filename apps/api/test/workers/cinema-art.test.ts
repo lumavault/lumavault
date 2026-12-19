@@ -1298,8 +1298,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     const afterMovie = await client.getMovie({ movieId: movie.id })
     const afterSeries = await client.getSeries({ seriesId: series.id })
     const afterHome = await client.getHome({})
-    const afterMoviesList = await client.listMovies({})
-    const afterSeriesList = await client.listSeries({})
+    const afterTitlesList = await client.listTitles({})
 
     await expectGatewayImage(
       afterMovie.movie!.posterUrl,
@@ -1342,8 +1341,7 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
         afterHome,
         afterMovie,
         afterSeries,
-        afterMoviesList,
-        afterSeriesList,
+        afterTitlesList,
       },
       (_k, v) => (typeof v === 'bigint' ? v.toString() : v),
     )
