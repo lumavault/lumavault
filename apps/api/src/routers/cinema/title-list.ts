@@ -4,24 +4,13 @@ import {
   CinemaService,
   TitleSort,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import {
-  getPlayableMoviesPage,
-  getRecentlyAddedMoviesPage,
-} from '#/data/cinema/movie/get-movie-list.js'
-import {
-  getPlayableSeriesPage,
-  getRecentlyAddedSeriesPage,
-} from '#/data/cinema/series/get-series-list.js'
+import { getRecentlyAddedMoviesPage } from '#/data/cinema/movie/get-movie-list.js'
+import { getRecentlyAddedSeriesPage } from '#/data/cinema/series/get-series-list.js'
 import type { PageCursor } from '#/data/sql.js'
 import { paged } from '#/lib/paging.js'
 import type { ApiModule } from '#/server/modules.js'
 
-import {
-  createArtUrlSigner,
-  movieToWire,
-  requireCinemaAccess,
-  seriesSummaryToWire,
-} from './convert.js'
+import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
 import { catalogItemToWire, type CatalogEntry } from './home-convert.js'
 import { assertUuidCursor } from './title-list-convert.js'
 
@@ -45,50 +34,6 @@ export const module: ApiModule = {
   name: 'cinema-title-list',
   rpc(router, ctx) {
     const artUrl = createArtUrlSigner(ctx)
-
-    router.rpc(CinemaService.method.listMovies, async (req, call) => {
-      const { viewer } = await requireCinemaAccess(call, ctx)
-      const query = req.query.trim() || undefined
-      const { rows, nextPageToken } = await paged(
-        req,
-        (after, limit) => {
-          assertUuidCursor(after)
-          return getPlayableMoviesPage(ctx.db, {
-            userId: viewer.userId,
-            query,
-            after,
-            limit,
-          })
-        },
-        (m) => ({ createdAt: m.createdAt, id: m.id }),
-      )
-      return {
-        movies: rows.map((m) => movieToWire(m, artUrl)),
-        nextPageToken,
-      }
-    })
-
-    router.rpc(CinemaService.method.listSeries, async (req, call) => {
-      const { viewer } = await requireCinemaAccess(call, ctx)
-      const query = req.query.trim() || undefined
-      const { rows, nextPageToken } = await paged(
-        req,
-        (after, limit) => {
-          assertUuidCursor(after)
-          return getPlayableSeriesPage(ctx.db, {
-            userId: viewer.userId,
-            query,
-            after,
-            limit,
-          })
-        },
-        (s) => ({ createdAt: s.createdAt, id: s.id }),
-      )
-      return {
-        series: rows.map((s) => seriesSummaryToWire(s, artUrl)),
-        nextPageToken,
-      }
-    })
 
     router.rpc(CinemaService.method.listTitles, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)

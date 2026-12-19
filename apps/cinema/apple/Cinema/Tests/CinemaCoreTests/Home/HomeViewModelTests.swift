@@ -286,12 +286,13 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
         try result.get()
     }
 
-    func listMovies(query: String, pageSize: Int32, pageToken: String) async throws -> Lumavault_Cinema_V1_ListMoviesResponse {
-        Lumavault_Cinema_V1_ListMoviesResponse()
-    }
-
-    func listSeries(query: String, pageSize: Int32, pageToken: String) async throws -> Lumavault_Cinema_V1_ListSeriesResponse {
-        Lumavault_Cinema_V1_ListSeriesResponse()
+    func listTitles(
+        query: String,
+        kind: Lumavault_Cinema_V1_CatalogKind,
+        pageSize: Int32,
+        pageToken: String
+    ) async throws -> Lumavault_Cinema_V1_ListTitlesResponse {
+        Lumavault_Cinema_V1_ListTitlesResponse()
     }
 
     func getMovie(movieID: String) async throws -> Lumavault_Cinema_V1_GetMovieResponse {

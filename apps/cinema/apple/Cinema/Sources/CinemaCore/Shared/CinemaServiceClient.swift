@@ -6,8 +6,12 @@ import LumaVaultSDK
 // because the Apple app is strictly a library player.
 public protocol CinemaLibraryClient: Sendable {
     func getHome() async throws -> Lumavault_Cinema_V1_GetHomeResponse
-    func listMovies(query: String, pageSize: Int32, pageToken: String) async throws -> Lumavault_Cinema_V1_ListMoviesResponse
-    func listSeries(query: String, pageSize: Int32, pageToken: String) async throws -> Lumavault_Cinema_V1_ListSeriesResponse
+    func listTitles(
+        query: String,
+        kind: Lumavault_Cinema_V1_CatalogKind,
+        pageSize: Int32,
+        pageToken: String
+    ) async throws -> Lumavault_Cinema_V1_ListTitlesResponse
     func getMovie(movieID: String) async throws -> Lumavault_Cinema_V1_GetMovieResponse
     func getSeries(seriesID: String) async throws -> Lumavault_Cinema_V1_GetSeriesResponse
     func getPlayback(
@@ -41,28 +45,18 @@ public final class ConnectCinemaLibraryClient: CinemaLibraryClient, Sendable {
         ).result.get()
     }
 
-    public func listMovies(
+    public func listTitles(
         query: String,
+        kind: Lumavault_Cinema_V1_CatalogKind,
         pageSize: Int32,
         pageToken: String
-    ) async throws -> Lumavault_Cinema_V1_ListMoviesResponse {
-        var request = Lumavault_Cinema_V1_ListMoviesRequest()
+    ) async throws -> Lumavault_Cinema_V1_ListTitlesResponse {
+        var request = Lumavault_Cinema_V1_ListTitlesRequest()
         request.query = query
+        request.kind = kind
         request.pageSize = pageSize
         request.pageToken = pageToken
-        return try await client.listMovies(request: request, headers: [:]).result.get()
-    }
-
-    public func listSeries(
-        query: String,
-        pageSize: Int32,
-        pageToken: String
-    ) async throws -> Lumavault_Cinema_V1_ListSeriesResponse {
-        var request = Lumavault_Cinema_V1_ListSeriesRequest()
-        request.query = query
-        request.pageSize = pageSize
-        request.pageToken = pageToken
-        return try await client.listSeries(request: request, headers: [:]).result.get()
+        return try await client.listTitles(request: request, headers: [:]).result.get()
     }
 
     public func getMovie(movieID: String) async throws -> Lumavault_Cinema_V1_GetMovieResponse {
