@@ -86,7 +86,8 @@ service CinemaService {
 
   // Watch progress. Per-person state that follows the caller across sessions and devices.
 
-  // Records playback position and duration for a movie or episode. Latest report wins.
+  // Records playback position and duration for a movie or episode. The most recently watched
+  // report wins: a report watched before the stored progress changes nothing and gets it back.
   // Reaching 95 percent or more marks the item finished and increments its watch count.
   rpc ReportProgress(ReportProgressRequest) returns (ReportProgressResponse);
 
@@ -603,6 +604,9 @@ message ReportProgressRequest {
   PlayableRef target = 1;
   uint64 position_ms = 2;
   uint64 duration_ms = 3;
+  // When this position was watched, for reports sent late after watching offline. Unset means
+  // now, and a time in the future counts as now. Live reports leave it unset.
+  google.protobuf.Timestamp watched_at = 4;
 }
 
 message ReportProgressResponse {

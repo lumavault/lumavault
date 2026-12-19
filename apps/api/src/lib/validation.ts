@@ -109,6 +109,11 @@ export const audioLanguageSchema = z
   .string()
   .regex(/^([a-z]{2})?$/, 'audio_language must be a lowercase ISO 639-1 code')
 
+/** A time a client says something happened, as a valid date no earlier than 1970. */
+export const watchedAtSchema = z
+  .date('watched_at must be a valid time')
+  .min(new Date(0), 'watched_at must not be before 1970')
+
 /** Parses value with schema or throws an InvalidArgument ConnectError. */
 export function parseInput<T extends z.ZodType>(
   schema: T,

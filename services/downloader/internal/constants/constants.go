@@ -259,7 +259,6 @@ const (
 	RelayReadHeaderTimeout = 10 * time.Second
 	// Paths under /v1/jobs/<job id>/.
 	RelayJobsPrefix       = "/v1/jobs/"
-	RelayStreamName       = "stream"
 	RelayHLSName          = "index.m3u8"
 	RelayHLSInitName      = "init.mp4"
 	RelayHLSSegmentPrefix = "seg-"

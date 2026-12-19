@@ -81,11 +81,11 @@ type Relay interface {
 	// disk so the race can end early.
 	CandidateReady(jobID, key string) bool
 	// WaitServable returns once the job serves a file whose start is on disk and has been
-	// probed, reporting whether it is served directly or as HLS. The audio track in language
-	// plays when the file has one. With checkAudio it fails with relay.ErrWrongAudio when no
-	// track is in language. With stayAhead it also waits until the download stays far enough
-	// ahead to play to the end without stalling.
-	WaitServable(ctx context.Context, jobID, language string, checkAudio, stayAhead bool) (relay.Format, error)
+	// probed and readied as HLS. The audio track in language plays when the file has one.
+	// With checkAudio it fails with relay.ErrWrongAudio when no track is in language. With
+	// stayAhead it also waits until the download stays far enough ahead to play to the end
+	// without stalling.
+	WaitServable(ctx context.Context, jobID, language string, checkAudio, stayAhead bool) error
 	Stalled(jobID string) bool
 	// Drop deletes the job's file at once, after a failed candidate.
 	Drop(jobID string)
@@ -800,8 +800,7 @@ func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCau
 	defer markReady()
 
 	jobID := task.GetJobId()
-	format, err := w.cfg.Relay.WaitServable(ctx, jobID, task.GetAudioLanguage(), task.GetCheckAudio(), forQuality)
-	if err != nil {
+	if err := w.cfg.Relay.WaitServable(ctx, jobID, task.GetAudioLanguage(), task.GetCheckAudio(), forQuality); err != nil {
 		switch {
 		case ctx.Err() != nil:
 		case forQuality && !errors.Is(err, relay.ErrWrongAudio):
@@ -811,14 +810,10 @@ func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCau
 		}
 		return
 	}
-	wireFormat := cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_FILE
-	if format == relay.FormatHLS {
-		wireFormat = cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS
-	}
 	for {
 		rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 		_, err := w.api.StartServingDownload(rpcCtx, &cinemav1.StartServingDownloadRequest{
-			JobId: jobID, LeaseToken: l.token(), Format: wireFormat,
+			JobId: jobID, LeaseToken: l.token(), Format: cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS,
 		})
 		cancel()
 		if err == nil {

@@ -14,7 +14,10 @@ export interface UpsertWatchProgressInput {
   positionMs: bigint
   durationMs: bigint
   finished: boolean
-  now: Date
+  /** Stored as the row's update time, so Continue Watching orders by when something was watched. */
+  watchedAt: Date
+  /** Saves only if watchedAt is after the stored update time, for reports sent late from offline. */
+  onlyIfNewer: boolean
 }
 
 /** Values written when a user manually marks a title watched or unwatched. */
