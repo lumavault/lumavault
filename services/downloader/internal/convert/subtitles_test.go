@@ -55,8 +55,10 @@ func TestPictureSubtitlesAreNotText(t *testing.T) {
 			t.Errorf("%s counted as text", codec)
 		}
 	}
-	if !IsOCRSubtitle(Stream{Type: "subtitle", Codec: "dvd_subtitle"}) {
-		t.Error("dvd_subtitle not read with OCR")
+	for _, codec := range []string{"dvd_subtitle", "hdmv_pgs_subtitle"} {
+		if !IsOCRSubtitle(Stream{Type: "subtitle", Codec: codec}) {
+			t.Errorf("%s not read with OCR", codec)
+		}
 	}
 	if IsOCRSubtitle(Stream{Type: "subtitle", Codec: "subrip"}) {
 		t.Error("subrip sent to OCR")

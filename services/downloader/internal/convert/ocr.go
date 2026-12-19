@@ -87,18 +87,27 @@ func (c *Converter) readPicture(ctx context.Context, src string, s Stream, sub S
 }
 
 // extractPictures writes one picture stream of src into tmp in the form subtile-ocr reads, and
-// returns the file to give it. A DVD track becomes an idx and sub pair, which only mkvextract
-// writes, so the track is first copied alone into a Matroska file.
+// returns the file to give it. A Blu-ray track is copied out as a raw sup file. A DVD track
+// becomes an idx and sub pair, which only mkvextract writes, so the track is first copied alone
+// into a Matroska file.
 func (c *Converter) extractPictures(ctx context.Context, src string, s Stream, tmp string) (string, error) {
-	if s.Codec != constants.DVDSubtitleCodec {
+	var out, format string
+	switch s.Codec {
+	case constants.PGSSubtitleCodec:
+		out, format = filepath.Join(tmp, "track.sup"), "sup"
+	case constants.DVDSubtitleCodec:
+		out, format = filepath.Join(tmp, "track.mks"), "matroska"
+	default:
 		return "", fmt.Errorf("no ocr input for %s", s.Codec)
 	}
-	mks := filepath.Join(tmp, "track.mks")
-	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(s.Index), "-c", "copy", "-f", "matroska", mks}
+	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(s.Index), "-c", "copy", "-f", format, out}
 	if err := runFFmpeg(ctx, c.limits, watch{sizeOf: src}, args); err != nil {
 		return "", err
 	}
-	err := run(ctx, constants.MKVExtractBinary, []string{mks, "tracks", "0:" + filepath.Join(tmp, "track.sub")}, nil)
+	if s.Codec == constants.PGSSubtitleCodec {
+		return out, nil
+	}
+	err := run(ctx, constants.MKVExtractBinary, []string{out, "tracks", "0:" + filepath.Join(tmp, "track.sub")}, nil)
 	// mkvextract exits with 1 when it only printed warnings; its files are still whole.
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {

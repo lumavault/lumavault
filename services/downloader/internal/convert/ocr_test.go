@@ -21,16 +21,22 @@ func RequireOCRTools(t *testing.T) {
 	}
 }
 
-// pictureSample writes a file with the DVD picture track of testdata/dvdsub.mks in pictureLang
+// The test files holding one picture track each, made by the scripts beside them.
+const (
+	dvdFixture = "dvdsub.mks"
+	pgsFixture = "pgssub.mks"
+)
+
+// pictureSample writes a file with the picture track of the testdata fixture in pictureLang
 // and, when textLang is set, a text track in textLang, and returns its path.
-func pictureSample(t *testing.T, pictureLang, textLang string) string {
+func pictureSample(t *testing.T, fixture, pictureLang, textLang string) string {
 	t.Helper()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "source", "Movie.mkv")
 	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-v", "error", "-i", filepath.Join("testdata", "dvdsub.mks")}
+	args := []string{"-v", "error", "-i", filepath.Join("testdata", fixture)}
 	maps := []string{"-map", "0", "-metadata:s:s:0", "language=" + pictureLang}
 	if textLang != "" {
 		srtPath := filepath.Join(dir, "in.srt")
@@ -55,39 +61,61 @@ func TestOCRStreamsPicksEnglishPictures(t *testing.T) {
 		{Index: 4, Type: "subtitle", Codec: "hdmv_pgs_subtitle", Language: "eng"},
 		{Index: 5, Type: "subtitle", Codec: "dvd_subtitle"},
 	}
-	if got := ocrStreams(streams); len(got) != 1 || got[0].Index != 2 {
-		t.Errorf("picked %+v, want only stream 2", got)
+	if got := ocrStreams(streams); len(got) != 2 || got[0].Index != 2 || got[1].Index != 4 {
+		t.Errorf("picked %+v, want streams 2 and 4", got)
 	}
 }
 
-func TestSubtitlesReadsEnglishDVDTrackWithOCR(t *testing.T) {
+func TestSubtitlesReadsEnglishPictureTracksWithOCR(t *testing.T) {
 	RequireOCRTools(t)
-	src := pictureSample(t, "eng", "")
+	for name, fixture := range map[string]string{"dvd": dvdFixture, "blu-ray": pgsFixture} {
+		t.Run(name, func(t *testing.T) {
+			src := pictureSample(t, fixture, "eng", "")
+			subs, err := New(1).Subtitles(context.Background(), src, filepath.Join(t.TempDir(), "subtitles"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(subs) != 1 || subs[0].Language != "en" || subs[0].Label != "" {
+				t.Fatalf("subs = %+v, want one English track labeled by language only", subs)
+			}
+			body, err := os.ReadFile(subs[0].Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The file starts at its first cue, half a second in, so the second cue lands 2 seconds
+			// in. Its time shows the track keeps its timing.
+			for _, line := range []string{"WEBVTT", "Hello from the test", "00:02.000 -->", "The second line reads well"} {
+				if !strings.Contains(string(body), line) {
+					t.Errorf("track lacks %q:\n%s", line, body)
+				}
+			}
+			if entries, _ := os.ReadDir(filepath.Dir(subs[0].Path)); len(entries) != 1 {
+				t.Errorf("OCR left work files behind: %v", entries)
+			}
+		})
+	}
+}
+
+func TestSubtitlesHandsBlurayPicturesToOCRAsSup(t *testing.T) {
+	RequireTools(t)
+	// mkvextract fails here, so the track is read only if the raw sup file goes straight to OCR.
+	fakeOCRTools(t, "exit 2", `case "$5" in *.sup) [ -s "$5" ] && printf '1\n00:00:00,000 --> 00:00:01,000\nRead by OCR\n' > "$4";; esac`)
+	src := pictureSample(t, pgsFixture, "eng", "")
 	subs, err := New(1).Subtitles(context.Background(), src, filepath.Join(t.TempDir(), "subtitles"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(subs) != 1 || subs[0].Language != "en" || subs[0].Label != "" {
-		t.Fatalf("subs = %+v, want one English track labeled by language only", subs)
+	if len(subs) != 1 || subs[0].Language != "en" {
+		t.Fatalf("subs = %+v, want only the OCR track", subs)
 	}
-	body, err := os.ReadFile(subs[0].Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The second cue starts 2 seconds in, so its time shows the track keeps its timing.
-	for _, line := range []string{"WEBVTT", "Hello from the test", "00:02.000 -->", "The second line reads well"} {
-		if !strings.Contains(string(body), line) {
-			t.Errorf("track lacks %q:\n%s", line, body)
-		}
-	}
-	if entries, _ := os.ReadDir(filepath.Dir(subs[0].Path)); len(entries) != 1 {
-		t.Errorf("OCR left work files behind: %v", entries)
+	if body, _ := os.ReadFile(subs[0].Path); !strings.Contains(string(body), "Read by OCR") {
+		t.Errorf("kept track is not the OCR one: %q", body)
 	}
 }
 
 func TestSubtitlesKeepsEnglishTextOverPictures(t *testing.T) {
 	RequireTools(t)
-	src := pictureSample(t, "eng", "eng")
+	src := pictureSample(t, dvdFixture, "eng", "eng")
 	// OCR would fail without its tools, or add a second track with them, so a clean single text
 	// track shows it never ran.
 	subs, err := New(1).Subtitles(context.Background(), src, filepath.Join(t.TempDir(), "subtitles"))
@@ -104,7 +132,7 @@ func TestSubtitlesKeepsEnglishTextOverPictures(t *testing.T) {
 
 func TestSubtitlesSkipsPicturesInOtherLanguages(t *testing.T) {
 	RequireTools(t)
-	src := pictureSample(t, "fre", "")
+	src := pictureSample(t, dvdFixture, "fre", "")
 	subs, err := New(1).Subtitles(context.Background(), src, filepath.Join(t.TempDir(), "subtitles"))
 	if err != nil || len(subs) != 0 {
 		t.Errorf("subs = %+v, err = %v, want none", subs, err)
@@ -127,7 +155,7 @@ func TestSubtitlesReadsPicturesWhenTheEnglishTextTrackFails(t *testing.T) {
 	RequireTools(t)
 	// mkvextract exits with 1 after warnings alone, which must not drop the track.
 	fakeOCRTools(t, "exit 1", `printf '1\n00:00:00,000 --> 00:00:01,000\nRead by OCR\n' > "$4"`)
-	src := pictureSample(t, "eng", "")
+	src := pictureSample(t, dvdFixture, "eng", "")
 	if err := os.WriteFile(filepath.Join(filepath.Dir(src), "Movie.en.srt"), []byte("\x00\x01not subtitles\xff"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +174,7 @@ func TestSubtitlesReadsPicturesWhenTheEnglishTextTrackFails(t *testing.T) {
 func TestSubtitlesReadsPicturesBesideAForcedEnglishTrack(t *testing.T) {
 	RequireTools(t)
 	fakeOCRTools(t, "", `printf '1\n00:00:00,000 --> 00:00:01,000\nRead by OCR\n' > "$4"`)
-	src := pictureSample(t, "eng", "")
+	src := pictureSample(t, dvdFixture, "eng", "")
 	if err := os.WriteFile(filepath.Join(filepath.Dir(src), "Movie.en.forced.srt"), []byte(srt), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +190,7 @@ func TestSubtitlesReadsPicturesBesideAForcedEnglishTrack(t *testing.T) {
 func TestSubtitlesLeavesOutOCRTrackPastItsCap(t *testing.T) {
 	RequireTools(t)
 	fakeOCRTools(t, "exec sleep 30", "exec sleep 30")
-	src := pictureSample(t, "eng", "fre")
+	src := pictureSample(t, dvdFixture, "eng", "fre")
 	c := New(1)
 	c.limits.ocr = 300 * time.Millisecond
 
