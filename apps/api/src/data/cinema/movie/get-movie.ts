@@ -13,6 +13,7 @@ import { and, eq, inArray, isNotNull, or } from 'drizzle-orm'
 
 import {
   backdropClaim,
+  backdropFullClaim,
   getMovieQuery,
   posterClaim,
   toPlayableMovies,
@@ -72,6 +73,7 @@ export async function getMoviesNeedingArt(
       movie: cinemaMovies,
       posterClaim: { objectId: posterClaim.objectId },
       backdropClaim: { objectId: backdropClaim.objectId },
+      backdropFullClaim: { objectId: backdropFullClaim.objectId },
     })
     .from(cinemaMovies)
     .leftJoin(
@@ -81,6 +83,10 @@ export async function getMoviesNeedingArt(
     .leftJoin(
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaMovies.backdropObjectId),
+    )
+    .leftJoin(
+      backdropFullClaim,
+      activeClaimOn(backdropFullClaim, cinemaMovies.backdropFullObjectId),
     )
     .where(
       and(
@@ -110,6 +116,20 @@ export async function getMoviesNeedingArt(
               cinemaMovies.backdropPath,
               cinemaMovies.backdropNextTryAt,
               cinemaMovies.backdropGaveUpPath,
+              options.now,
+            ),
+          ),
+          and(
+            artSlotNeedsSync(
+              cinemaMovies.backdropPath,
+              cinemaMovies.backdropFullSyncedPath,
+              cinemaMovies.backdropFullObjectId,
+              backdropFullClaim.objectId,
+            ),
+            artSlotDue(
+              cinemaMovies.backdropPath,
+              cinemaMovies.backdropFullNextTryAt,
+              cinemaMovies.backdropFullGaveUpPath,
               options.now,
             ),
           ),
@@ -146,6 +166,14 @@ export async function getMoviesNeedingArt(
       failures: row.movie.backdropFailures,
       nextTryAt: row.movie.backdropNextTryAt,
       gaveUpPath: row.movie.backdropGaveUpPath,
+    },
+    backdropFullSyncedPath: row.movie.backdropFullSyncedPath,
+    backdropFullObjectId: row.movie.backdropFullObjectId,
+    backdropFullClaimActive: row.backdropFullClaim !== null,
+    backdropFullRetry: {
+      failures: row.movie.backdropFullFailures,
+      nextTryAt: row.movie.backdropFullNextTryAt,
+      gaveUpPath: row.movie.backdropFullGaveUpPath,
     },
   }))
 }

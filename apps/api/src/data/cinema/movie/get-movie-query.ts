@@ -14,6 +14,10 @@ import type { CatalogMovie, PlayableMovie } from './types.js'
 
 export const posterClaim = alias(iamObjectClaims, 'movie_poster_claim')
 export const backdropClaim = alias(iamObjectClaims, 'movie_backdrop_claim')
+export const backdropFullClaim = alias(
+  iamObjectClaims,
+  'movie_backdrop_full_claim',
+)
 
 function playableMovieFiles(db: DbOrTx) {
   return db
