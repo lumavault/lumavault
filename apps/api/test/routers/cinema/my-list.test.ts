@@ -12,7 +12,7 @@ import {
   TmdbTitleRefSchema,
   type ListMyListResponse,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { getMyListSaves } from '#/data/cinema/my-list/get-my-list.js'
+import { getMyListTitles } from '#/data/cinema/my-list/get-my-list.js'
 import { member } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -383,7 +383,7 @@ describe('AddToMyList and RemoveFromMyList', () => {
       })
       expect(itemsOf(await client.listMyList({}))).toEqual([])
     }
-    expect(await getMyListSaves(ctx.db, alice.id)).toEqual(
+    expect(await getMyListTitles(ctx.db, alice.id)).toEqual(
       expect.arrayContaining([
         { kind: 'movie', tmdbId: movie.tmdbId },
         { kind: 'series', tmdbId: series.tmdbId },

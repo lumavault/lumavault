@@ -4,7 +4,7 @@ import { addToMyList } from '#/data/cinema/my-list/create-my-list.js'
 import { removeFromMyList } from '#/data/cinema/my-list/delete-my-list.js'
 import {
   getMyListPage,
-  getMyListSaves,
+  getMyListTitles,
 } from '#/data/cinema/my-list/get-my-list.js'
 import { getMyListSeries } from '#/data/cinema/series/get-my-list-series.js'
 import { paged } from '#/lib/paging.js'
@@ -63,7 +63,7 @@ export const module: ApiModule = {
 
     router.rpc(CinemaService.method.getMyListIds, async (_req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      return myListIdsToWire(await getMyListSaves(ctx.db, viewer.userId))
+      return myListIdsToWire(await getMyListTitles(ctx.db, viewer.userId))
     })
   },
 }

@@ -19,7 +19,7 @@ export const myListSeriesJoin = and(
 )
 
 /** Every title on the user's My List, in the library or not, in no particular order. */
-export async function getMyListSaves(
+export async function getMyListTitles(
   db: DbOrTx,
   userId: string,
 ): Promise<MyListTitle[]> {
