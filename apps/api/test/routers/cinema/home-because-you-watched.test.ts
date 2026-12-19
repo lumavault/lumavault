@@ -15,6 +15,7 @@ import {
 } from '#/db/schemas/cinema.js'
 import {
   cinemaGenres,
+  cinemaMyList,
   cinemaSimilarTitles,
   cinemaTitleGenres,
 } from '#/db/schemas/cinema/discovery.js'
@@ -345,5 +346,48 @@ describe('GetHome Because you watched shelves', () => {
     const tenSeeds = await countHomeQueries()
     expect(tenSeeds.shelves).toBe(2)
     expect(tenSeeds.queries).toBe(oneSeed.queries)
+  })
+
+  it('mixes the hero from Recently Added, My List, Because you watched and the top genre', async () => {
+    const newest = await insertMovie({ title: 'Newest' })
+    await attachFile({ movieId: newest.id, addedAt: minute(100) })
+    const saved = await movie('Saved')
+    await ctx.db.insert(cinemaMyList).values({
+      userId: alice.id,
+      movieId: saved.id,
+      addedAt: minute(1),
+    })
+    const seed = await movie('Seed', false)
+    const similar = await movies('Like', 5)
+    await storeSimilar(seed, similar)
+    await watch({ movieId: seed.id }, { at: 1, finished: true })
+    const [genre] = await ctx.db
+      .insert(cinemaGenres)
+      .values({ tmdbId: 1, name: 'Drama' })
+      .returning()
+    for (const title of await movies('Genre', 5)) {
+      await ctx.db
+        .insert(cinemaTitleGenres)
+        .values({ genreId: genre!.id, movieId: title.id })
+    }
+
+    const home = await cinemaClient().getHome({})
+    const firstOf = (kind: ShelfKind) =>
+      itemIds(home.shelves.find((shelf) => shelf.kind === kind)!)[0]
+    const heroIds = home.heroes.map((hero) => hero.item.value!.id)
+    const picked = [
+      newest.id,
+      saved.id,
+      similar[0]!.id,
+      firstOf(ShelfKind.GENRE),
+    ]
+    const recentlyAdded = itemIds(
+      home.shelves.find((shelf) => shelf.kind === ShelfKind.RECENTLY_ADDED)!,
+    )
+    expect(heroIds).toEqual([
+      ...picked,
+      recentlyAdded.find((id) => !picked.includes(id)),
+    ])
+    expect(new Set(heroIds).size).toBe(5)
   })
 })

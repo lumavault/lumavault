@@ -18,9 +18,12 @@ import {
   HOME_SHELF_TITLES,
   HOME_WATCHED_POSITION_MS,
 } from './constants.js'
-import { entryKey, type CatalogEntry, type HomeShelf } from './home-convert.js'
-
-const titleKey = (title: TitleRef) => `${title.kind}:${title.id}`
+import {
+  entryKey,
+  titleKey,
+  type CatalogEntry,
+  type HomeShelf,
+} from './home-convert.js'
 
 // Loads the seeds once, then every seed's similar titles in one movie and one series query.
 export async function buildBecauseYouWatchedShelves(
@@ -43,10 +46,9 @@ export async function buildBecauseYouWatchedShelves(
   >()
   const add = (seed: TitleRef, position: number, entry: CatalogEntry) => {
     const key = titleKey(seed)
-    similarBySeed.set(key, [
-      ...(similarBySeed.get(key) ?? []),
-      { position, entry },
-    ])
+    const list = similarBySeed.get(key) ?? []
+    list.push({ position, entry })
+    similarBySeed.set(key, list)
   }
   for (const row of movies) {
     add(row.seed, row.position, { kind: 'movie', movie: row.title })

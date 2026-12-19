@@ -34,11 +34,16 @@ export type CatalogEntry =
   | { kind: 'movie'; movie: PlayableMovie }
   | { kind: 'series'; series: PlayableSeriesSummary }
 
-/** Identifies a catalog entry across movies and series, for de-duplicating shelves. */
+/** Identifies a movie or series across both kinds, for de-duplicating shelves. */
+export function titleKey(title: TitleRef): string {
+  return `${title.kind}:${title.id}`
+}
+
+/** The titleKey of a catalog entry. */
 export function entryKey(entry: CatalogEntry): string {
   return entry.kind === 'movie'
-    ? `movie:${entry.movie.id}`
-    : `series:${entry.series.id}`
+    ? titleKey({ kind: 'movie', id: entry.movie.id })
+    : titleKey({ kind: 'series', id: entry.series.id })
 }
 
 /** A movie or series summary wrapped as a CinemaService CatalogItem. */
