@@ -1,9 +1,17 @@
-import { createClient, type Client } from '@connectrpc/connect'
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Client,
+} from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CatalogKind,
   CinemaService,
   CrewRole,
+  TitleState,
+  type GetTitleRequestSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { verifyTicket } from '#/auth/tickets.js'
 import { updateMovieDetails } from '#/data/cinema/movie/update-movie-details.js'
@@ -15,6 +23,10 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { cinemaGenres, cinemaPeople } from '#/db/schemas/cinema/discovery.js'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { CINEMA_CATALOG_IMAGE_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
@@ -37,6 +49,7 @@ let database: TestDatabase
 let ctx: ModuleContext
 let app: Hono
 let alice: TestUser
+let bob: TestUser
 
 const {
   makeUserInHousehold,
@@ -81,6 +94,36 @@ function expectProxyUrl(url: string, slot: string, file: string): void {
   )
 }
 
+type GetTitleRequestInit = MessageInitShape<typeof GetTitleRequestSchema>
+
+type JobStatus = (typeof cinemaDownloadJobs.$inferInsert)['status']
+
+// A download job for a movie or episode with one request on it from the given viewer.
+async function requestTitle(
+  user: TestUser,
+  target:
+    | { tmdbMovieId: number }
+    | { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
+  status: JobStatus = 'queued',
+): Promise<void> {
+  const [job] = await ctx.db
+    .insert(cinemaDownloadJobs)
+    .values({ ...target, displayTitle: 'Title', priority: 'medium', status })
+    .returning()
+  await ctx.db
+    .insert(cinemaRequests)
+    .values({ userId: user.id, jobId: job!.id, priority: 'medium' })
+}
+
+async function codeOf(call: Promise<unknown>): Promise<Code | undefined> {
+  try {
+    await call
+    return undefined
+  } catch (err) {
+    return ConnectError.from(err).code
+  }
+}
+
 function serialize(value: unknown): string {
   return JSON.stringify(value, (_key, v) =>
     typeof v === 'bigint' ? v.toString() : v,
@@ -95,9 +138,12 @@ beforeAll(async () => {
   alice = await makeUserInHousehold('alice@example.com', 'Alice Home', [
     'cinema',
   ])
+  bob = await makeUserInHousehold('bob@example.com', 'Bob Home', ['cinema'])
 })
 
 beforeEach(async () => {
+  await ctx.db.delete(cinemaRequests)
+  await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
@@ -284,5 +330,216 @@ describe('GetSeries title details', () => {
     expect(res.crew).toEqual([])
     expect(res.trailers).toEqual([])
     expect(res.similarTitles).toEqual([])
+  })
+})
+
+describe('GetTitle', () => {
+  it('serves a playable movie by library ID and by TMDB ID with all its details', async () => {
+    const movie = await insertMovie({ tmdbId: 603, title: 'The Matrix' })
+    await attachFile({ movieId: movie.id })
+    await updateMovieDetails(ctx.db, movie.id, titleDetails(), NOW)
+    // An active request on a playable movie still shows Playable.
+    await requestTitle(alice, { tmdbMovieId: 603 }, 'downloading')
+    const client = cinemaClient(alice.headers)
+
+    const byId = await client.getTitle({
+      title: {
+        case: 'library',
+        value: { target: { case: 'movieId', value: movie.id } },
+      },
+    })
+    const byTmdb = await client.getTitle({
+      title: { case: 'tmdb', value: { kind: CatalogKind.MOVIE, tmdbId: 603 } },
+    })
+
+    for (const res of [byId, byTmdb]) {
+      expect(res.kind).toBe(CatalogKind.MOVIE)
+      expect(res.tmdbId).toBe(603)
+      expect(res.state).toBe(TitleState.PLAYABLE)
+      expect(res.libraryTitle.case).toBe('movie')
+      expect(res.libraryTitle.value).toMatchObject({
+        id: movie.id,
+        available: true,
+      })
+      expect(res.genres.map((g) => g.name)).toEqual([
+        'Action',
+        'Science Fiction',
+      ])
+      expect(res.cast).toHaveLength(2)
+      expect(res.crew.map((c) => c.role)).toEqual([CrewRole.DIRECTOR])
+      expect(res.trailers).toHaveLength(2)
+      expect(res.similarTitles).toHaveLength(2)
+      expect(serialize(res)).not.toContain('tmdb.org')
+    }
+  })
+
+  it('marks an evicted movie Evicted, and Requested only for the viewer who asked', async () => {
+    const movie = await insertMovie({ tmdbId: 700 })
+    await requestTitle(bob, { tmdbMovieId: 700 })
+    const request = {
+      title: {
+        case: 'tmdb' as const,
+        value: { kind: CatalogKind.MOVIE, tmdbId: 700 },
+      },
+    }
+
+    const before = await cinemaClient(alice.headers).getTitle(request)
+    expect(before.state).toBe(TitleState.EVICTED)
+    expect(before.libraryTitle.value).toMatchObject({
+      id: movie.id,
+      available: false,
+    })
+    expect((await cinemaClient(bob.headers).getTitle(request)).state).toBe(
+      TitleState.REQUESTED,
+    )
+
+    await requestTitle(alice, { tmdbMovieId: 700 }, 'unavailable')
+    expect((await cinemaClient(alice.headers).getTitle(request)).state).toBe(
+      TitleState.EVICTED,
+    )
+  })
+
+  it('lists every stored episode of a series with its state', async () => {
+    const series = await insertSeries({ tmdbId: 1399, title: 'Thrones' })
+    const playable = await insertEpisode(series.id, {
+      seasonNumber: 1,
+      episodeNumber: 1,
+    })
+    await attachFile({ episodeId: playable.id })
+    const requested = await insertEpisode(series.id, {
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+    const evicted = await insertEpisode(series.id, {
+      seasonNumber: 2,
+      episodeNumber: 1,
+    })
+    await requestTitle(alice, {
+      tmdbSeriesId: 1399,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+    await updateSeriesDetails(ctx.db, series.id, titleDetails(), NOW)
+
+    const res = await cinemaClient(alice.headers).getTitle({
+      title: {
+        case: 'library',
+        value: { target: { case: 'seriesId', value: series.id } },
+      },
+    })
+
+    expect(res.kind).toBe(CatalogKind.SERIES)
+    expect(res.tmdbId).toBe(1399)
+    expect(res.state).toBe(TitleState.PLAYABLE)
+    expect(res.crew.map((c) => c.role)).toEqual([CrewRole.CREATOR])
+    if (res.libraryTitle.case !== 'series') {
+      throw new Error('expected a series')
+    }
+    const seasons = res.libraryTitle.value.seasons
+    expect(seasons.map((s) => s.seasonNumber)).toEqual([1, 2])
+    expect(
+      seasons.flatMap((s) => s.episodes.map((ep) => [ep.id, ep.state])),
+    ).toEqual([
+      [playable.id, TitleState.PLAYABLE],
+      [requested.id, TitleState.REQUESTED],
+      [evicted.id, TitleState.EVICTED],
+    ])
+  })
+
+  it('gives a series with no playable episode the state of its first episode', async () => {
+    const series = await insertSeries({ tmdbId: 1400 })
+    await insertEpisode(series.id, { seasonNumber: 1, episodeNumber: 1 })
+    await insertEpisode(series.id, { seasonNumber: 1, episodeNumber: 2 })
+    const request = {
+      title: {
+        case: 'tmdb' as const,
+        value: { kind: CatalogKind.SERIES, tmdbId: 1400 },
+      },
+    }
+    const client = cinemaClient(alice.headers)
+
+    // A request on a later episode does not make the series Requested.
+    await requestTitle(alice, {
+      tmdbSeriesId: 1400,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+    expect((await client.getTitle(request)).state).toBe(TitleState.EVICTED)
+
+    await requestTitle(alice, {
+      tmdbSeriesId: 1400,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    })
+    expect((await client.getTitle(request)).state).toBe(TitleState.REQUESTED)
+  })
+
+  it('keeps a movie and a series with the same TMDB ID apart', async () => {
+    const movie = await insertMovie({ tmdbId: 42 })
+    await attachFile({ movieId: movie.id })
+    const series = await insertSeries({ tmdbId: 42 })
+    await insertEpisode(series.id)
+    const client = cinemaClient(alice.headers)
+
+    const asMovie = await client.getTitle({
+      title: { case: 'tmdb', value: { kind: CatalogKind.MOVIE, tmdbId: 42 } },
+    })
+    const asSeries = await client.getTitle({
+      title: { case: 'tmdb', value: { kind: CatalogKind.SERIES, tmdbId: 42 } },
+    })
+
+    expect(asMovie.libraryTitle.value?.id).toBe(movie.id)
+    expect(asMovie.state).toBe(TitleState.PLAYABLE)
+    expect(asSeries.libraryTitle.value?.id).toBe(series.id)
+    expect(asSeries.state).toBe(TitleState.EVICTED)
+  })
+
+  it('answers NotFound for a title never in the library', async () => {
+    const client = cinemaClient(alice.headers)
+    const requests: GetTitleRequestInit[] = [
+      {
+        title: { case: 'tmdb', value: { kind: CatalogKind.MOVIE, tmdbId: 9 } },
+      },
+      {
+        title: {
+          case: 'library',
+          value: {
+            target: {
+              case: 'seriesId',
+              value: '00000000-0000-4000-8000-000000000000',
+            },
+          },
+        },
+      },
+    ]
+    for (const request of requests) {
+      expect(await codeOf(client.getTitle(request))).toBe(Code.NotFound)
+    }
+  })
+
+  it('refuses a request that names no title, an unknown kind or a bad ID', async () => {
+    const client = cinemaClient(alice.headers)
+    const requests: GetTitleRequestInit[] = [
+      {},
+      {
+        title: {
+          case: 'tmdb',
+          value: { kind: CatalogKind.UNSPECIFIED, tmdbId: 603 },
+        },
+      },
+      {
+        title: { case: 'tmdb', value: { kind: CatalogKind.MOVIE, tmdbId: 0 } },
+      },
+      {
+        title: {
+          case: 'library',
+          value: { target: { case: 'movieId', value: 'not-a-uuid' } },
+        },
+      },
+      { title: { case: 'library', value: {} } },
+    ]
+    for (const request of requests) {
+      expect(await codeOf(client.getTitle(request))).toBe(Code.InvalidArgument)
+    }
   })
 })

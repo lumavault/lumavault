@@ -349,6 +349,15 @@ services:
       LUMAVAULT_RELAY_PORT: '8081'
       # Scratch space always left free. Jobs wait when a download would eat into it.
       LUMAVAULT_DOWNLOADER_DISK_FLOOR: ${LUMAVAULT_DOWNLOADER_DISK_FLOOR:-50GiB}
+      # Job and conversion limits; the defaults match the downloader's own.
+      LUMAVAULT_DOWNLOADER_JOBS: ${LUMAVAULT_DOWNLOADER_JOBS:-6}
+      LUMAVAULT_DOWNLOADER_CONVERSIONS: ${LUMAVAULT_DOWNLOADER_CONVERSIONS:-1}
+    # The NAS has 7.5 GiB of RAM shared with Postgres, the API and the Gateway. A low CPU weight
+    # (1024 is the default) keeps encodes from starving them, and a memory cap with swap held to
+    # the same value means the container never swaps.
+    cpu_shares: 256
+    mem_limit: 4g
+    memswap_limit: 4g
     volumes:
       # Partial downloads and conversions. Best on a disk of its own (docs/NAS.md).
       - ${LUMAVAULT_DOWNLOADER_DIR:?set LUMAVAULT_DOWNLOADER_DIR in .env to the downloader's scratch folder}:/data

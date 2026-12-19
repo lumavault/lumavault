@@ -1,5 +1,5 @@
 {
-  "id": "ab9f8713-cd74-4160-9479-744e77feaf65",
+  "id": "dbd80a83-8fa5-4704-9acd-2413a58675fa",
   "prevId": "475db7e5-ec2e-425e-9963-4457f22af8ed",
   "version": "7",
   "dialect": "postgresql",
@@ -1913,17 +1913,18 @@
           "primaryKey": false,
           "notNull": true
         },
-        "movie_id": {
-          "name": "movie_id",
-          "type": "uuid",
+        "kind": {
+          "name": "kind",
+          "type": "title_kind",
+          "typeSchema": "cinema",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "series_id": {
-          "name": "series_id",
-          "type": "uuid",
+        "tmdb_id": {
+          "name": "tmdb_id",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "added_at": {
           "name": "added_at",
@@ -1934,8 +1935,8 @@
         }
       },
       "indexes": {
-        "my_list_user_movie_unique": {
-          "name": "my_list_user_movie_unique",
+        "my_list_user_kind_tmdb_id_unique": {
+          "name": "my_list_user_kind_tmdb_id_unique",
           "columns": [
             {
               "expression": "user_id",
@@ -1944,36 +1945,19 @@
               "nulls": "last"
             },
             {
-              "expression": "movie_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"cinema\".\"my_list\".\"movie_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "my_list_user_series_unique": {
-          "name": "my_list_user_series_unique",
-          "columns": [
-            {
-              "expression": "user_id",
+              "expression": "kind",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "series_id",
+              "expression": "tmdb_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "where": "\"cinema\".\"my_list\".\"series_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2020,43 +2004,15 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "my_list_movie_id_movies_id_fk": {
-          "name": "my_list_movie_id_movies_id_fk",
-          "tableFrom": "my_list",
-          "tableTo": "movies",
-          "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "my_list_series_id_series_id_fk": {
-          "name": "my_list_series_id_series_id_fk",
-          "tableFrom": "my_list",
-          "tableTo": "series",
-          "schemaTo": "cinema",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "my_list_exactly_one_title": {
-          "name": "my_list_exactly_one_title",
-          "value": "(\"cinema\".\"my_list\".\"movie_id\" is not null) <> (\"cinema\".\"my_list\".\"series_id\" is not null)"
+        "my_list_tmdb_id_positive": {
+          "name": "my_list_tmdb_id_positive",
+          "value": "\"cinema\".\"my_list\".\"tmdb_id\" > 0"
         }
       },
       "isRLSEnabled": false
@@ -3169,12 +3125,6 @@
         },
         "audio_language": {
           "name": "audio_language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "requested_audio_language": {
-          "name": "requested_audio_language",
           "type": "text",
           "primaryKey": false,
           "notNull": false

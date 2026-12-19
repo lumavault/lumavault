@@ -4,7 +4,8 @@ import { addToMyList } from '#/data/cinema/my-list/create-my-list.js'
 import { removeFromMyList } from '#/data/cinema/my-list/delete-my-list.js'
 import {
   getMyListPage,
-  getMyListTitles,
+  getMyListSaves,
+  getMyListTitleByLibraryId,
 } from '#/data/cinema/my-list/get-my-list.js'
 import { getMyListSeries } from '#/data/cinema/series/get-my-list-series.js'
 import { paged } from '#/lib/paging.js'
@@ -26,16 +27,22 @@ export const module: ApiModule = {
 
     router.rpc(CinemaService.method.addToMyList, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      const title = titleRefFromWire(req.title)
-      if (!(await addToMyList(ctx.db, viewer.userId, title))) {
-        throw titleNotFoundError(title)
+      const ref = titleRefFromWire(req.title)
+      const title = await getMyListTitleByLibraryId(ctx.db, ref.kind, ref.id)
+      if (!title) {
+        throw titleNotFoundError(ref)
       }
+      await addToMyList(ctx.db, viewer.userId, title)
       return {}
     })
 
     router.rpc(CinemaService.method.removeFromMyList, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      await removeFromMyList(ctx.db, viewer.userId, titleRefFromWire(req.title))
+      const ref = titleRefFromWire(req.title)
+      const title = await getMyListTitleByLibraryId(ctx.db, ref.kind, ref.id)
+      if (title) {
+        await removeFromMyList(ctx.db, viewer.userId, title)
+      }
       return {}
     })
 
@@ -50,7 +57,7 @@ export const module: ApiModule = {
         (entry) => ({ createdAt: entry.addedAt, id: entry.id }),
       )
       const idsOf = (kind: 'movie' | 'series') =>
-        rows.filter((r) => r.title.kind === kind).map((r) => r.title.id)
+        rows.filter((r) => r.title.kind === kind).map((r) => r.title.tmdbId)
       const [movies, series] = await Promise.all([
         getMyListMovies(ctx.db, idsOf('movie'), viewer.userId),
         getMyListSeries(ctx.db, idsOf('series'), viewer.userId),
@@ -63,7 +70,7 @@ export const module: ApiModule = {
 
     router.rpc(CinemaService.method.getMyListIds, async (_req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      return myListIdsToWire(await getMyListTitles(ctx.db, viewer.userId))
+      return myListIdsToWire(await getMyListSaves(ctx.db, viewer.userId))
     })
   },
 }

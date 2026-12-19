@@ -48,6 +48,14 @@ services:
       # Checks Play now relay links; must match the API's.
       LUMAVAULT_RELAY_SECRET: ${LUMAVAULT_RELAY_SECRET:?set LUMAVAULT_RELAY_SECRET to the API's relay secret}
       LUMAVAULT_RELAY_PORT: "8081"
+      # Job and conversion limits; the defaults match the downloader's own.
+      LUMAVAULT_DOWNLOADER_JOBS: ${LUMAVAULT_DOWNLOADER_JOBS:-6}
+      LUMAVAULT_DOWNLOADER_CONVERSIONS: ${LUMAVAULT_DOWNLOADER_CONVERSIONS:-1}
+    # Keeps encodes from starving the other containers: a low CPU weight (1024 is the default)
+    # and a memory cap with swap held to the same value, so the container never swaps.
+    cpu_shares: 256
+    mem_limit: 4g
+    memswap_limit: 4g
     volumes:
       - downloader-data:/data
     restart: unless-stopped

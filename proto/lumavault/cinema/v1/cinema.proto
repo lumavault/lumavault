@@ -42,10 +42,10 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Returns one title outside the library by kind and TMDB ID, read only from stored similar
-  // titles, never from TMDB. Carries the library ID when the title has since joined the library.
-  // NotFound when no stored similar title has it.
-  rpc GetOutsideTitle(GetOutsideTitleRequest) returns (GetOutsideTitleResponse) {
+  // Returns one movie or series for its title page, by library ID or by type and TMDB ID: its
+  // details, the library movie or series, and the caller's state. Sees titles whose files were
+  // evicted. NotFound for a title that was never in the library.
+  rpc GetTitle(GetTitleRequest) returns (GetTitleResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
@@ -86,7 +86,8 @@ service CinemaService {
 
   // Watch progress. Per-person state that follows the caller across sessions and devices.
 
-  // Records playback position and duration for a movie or episode. Latest report wins.
+  // Records playback position and duration for a movie or episode. The most recently watched
+  // report wins: a report watched before the stored progress changes nothing and gets it back.
   // Reaching 95 percent or more marks the item finished and increments its watch count.
   rpc ReportProgress(ReportProgressRequest) returns (ReportProgressResponse);
 
@@ -162,6 +163,12 @@ message TitleRef {
   }
 }
 
+// TmdbTitleRef identifies any movie or series, in the library or not, by type and TMDB ID.
+message TmdbTitleRef {
+  CatalogKind kind = 1;
+  int32 tmdb_id = 2;
+}
+
 // WatchProgress holds one person's playback state for a single movie or episode.
 message WatchProgress {
   uint64 position_ms = 1;
@@ -191,8 +198,8 @@ message Movie {
   google.protobuf.Timestamp added_at = 10;
   // True when the movie has a media file to play. False when its file was removed, for example
   // evicted to free space: metadata, art, and progress stay, added_at is unset, and GetPlayback
-  // fails until the movie is back in the library. GetMovie, Continue Watching, and My List return
-  // movies that are not available.
+  // fails until the movie is back in the library. GetMovie, GetTitle, Continue
+  // Watching, and My List return movies that are not available.
   bool available = 11;
   // US age rating, for example "PG-13", or empty when TMDB has none.
   string age_rating = 12;
@@ -245,9 +252,11 @@ message Episode {
   google.protobuf.Timestamp added_at = 11;
   // True when the episode has a media file to play. False when its file was removed, for example
   // evicted to free space: metadata, art, and progress stay, added_at is unset, and GetPlayback
-  // fails until the episode is back in the library. Only GetSeries and GetHome's
+  // fails until the episode is back in the library. Only GetSeries, GetTitle and GetHome's
   // Continue Watching shelf return episodes that are not available.
   bool available = 12;
+  // The caller's state for this episode. Set only by GetTitle; unspecified everywhere else.
+  TitleState state = 13;
 }
 
 // Season groups a series's episodes by season number.
@@ -464,13 +473,44 @@ message ListGenresResponse {
   repeated Genre genres = 1;
 }
 
-message GetOutsideTitleRequest {
-  CatalogKind kind = 1;
-  int32 tmdb_id = 2;
+// TitleState says what the caller can do with a title or episode. When two apply, the first
+// listed here wins.
+enum TitleState {
+  TITLE_STATE_UNSPECIFIED = 0;
+  // In the library with a file to play. A series is playable when any episode is.
+  TITLE_STATE_PLAYABLE = 1;
+  // The caller's own request is queued or downloading. Others' requests do not count.
+  TITLE_STATE_REQUESTED = 2;
+  // In the library, but its file was removed, for example evicted to free space.
+  TITLE_STATE_EVICTED = 3;
 }
 
-message GetOutsideTitleResponse {
-  CatalogSearchResult title = 1;
+message GetTitleRequest {
+  oneof title {
+    // A library movie or series.
+    TitleRef library = 1;
+    TmdbTitleRef tmdb = 2;
+  }
+}
+
+message GetTitleResponse {
+  CatalogKind kind = 1;
+  int32 tmdb_id = 2;
+  // For a series: playable when any episode is, otherwise the state of its first episode.
+  TitleState state = 3;
+  oneof library_title {
+    Movie movie = 4;
+    // Every stored season and episode, each episode with its state.
+    Series series = 5;
+  }
+  repeated Genre genres = 6;
+  // Top billed cast, in billing order. For a series, top cast across the whole run.
+  repeated CastMember cast = 7;
+  // A movie's directors or a series' creators.
+  repeated CrewMember crew = 8;
+  repeated Trailer trailers = 9;
+  // Similar titles in display order, in the library or not. Library titles carry library_id.
+  repeated CatalogSearchResult similar_titles = 10;
 }
 
 // My List messages.
@@ -603,6 +643,9 @@ message ReportProgressRequest {
   PlayableRef target = 1;
   uint64 position_ms = 2;
   uint64 duration_ms = 3;
+  // When this position was watched, for reports sent late after watching offline. Unset means
+  // now, and a time in the future counts as now. Live reports leave it unset.
+  google.protobuf.Timestamp watched_at = 4;
 }
 
 message ReportProgressResponse {
