@@ -12,6 +12,7 @@ import {
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
   ListCatalogSeasonsResponseSchema,
+  MissingAudio,
   RequestMode,
   RequestStatus,
   RequestTitleResponseSchema,
@@ -20,6 +21,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
+import { confirmAudio } from '#test/support/audio-language'
 import { makeMovie } from '#test/support/cinema-catalog'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -54,6 +56,8 @@ function keyOf(target: SourceTarget | undefined): string {
 // A fake server whose statuses and library the test moves forward by hand.
 function renderRequests(initialPath: string) {
   const statuses = new Map<string, RequestStatus>()
+  // Audio language of each title's job. A request that joins a job keeps the job's language.
+  const audio = new Map<string, string>()
   const library = new Map<number, string>()
   const requests: RequestTitleRequest[] = []
   // Next episodes the server queues on its own. Viewers never see these.
@@ -104,7 +108,9 @@ function renderRequests(initialPath: string) {
           // Like the server, leaves out titles no viewer requested, including queued next episodes.
           titles: req.targets.flatMap((target) => {
             const status = statuses.get(keyOf(target))
-            return status === undefined ? [] : [{ target, status }]
+            return status === undefined
+              ? []
+              : [{ target, status, audioLanguage: audio.get(keyOf(target)) }]
           }),
         }),
       requestTitle: (req) => {
@@ -131,6 +137,9 @@ function renderRequests(initialPath: string) {
                 : []
         for (const key of keys) {
           statuses.set(key, RequestStatus.REQUESTED)
+          if (!audio.has(key)) {
+            audio.set(key, req.audioLanguage)
+          }
         }
         if (target?.case === 'episode') {
           queued.add(
@@ -141,7 +150,7 @@ function renderRequests(initialPath: string) {
       },
     },
   })
-  return { ...rendered, statuses, library, requests, queued, cinema }
+  return { ...rendered, statuses, audio, library, requests, queued, cinema }
 }
 
 async function openTitle(name: string) {
@@ -169,6 +178,7 @@ describe('When ready on the Discovery title page', () => {
     const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
+    await confirmAudio()
 
     expect(
       await screen.findByText('Downloading to library'),
@@ -182,6 +192,11 @@ describe('When ready on the Discovery title page', () => {
       value: MOVIE.tmdbId,
     })
     expect(requests[0]?.mode).toBe(RequestMode.WHEN_READY)
+    // Left alone, the choice asks for the original language.
+    expect(requests[0]?.audioLanguage).toBe('')
+    expect(requests[0]?.whenAudioMissing).toBe(
+      MissingAudio.FALL_BACK_TO_ENGLISH,
+    )
 
     statuses.set(`movie:${MOVIE.tmdbId}`, RequestStatus.PREPARING)
     await refresh()
@@ -198,6 +213,57 @@ describe('When ready on the Discovery title page', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/movie/m-2'))
   })
 
+  it('requests a movie in Hindi that stops when no copy has Hindi audio', async () => {
+    const { requests } = renderRequests('/discover?q=dune')
+    await openTitle('Dune: Part Two')
+
+    const request = await screen.findByRole('button', { name: 'When ready' })
+    await waitFor(() => expect(request).toBeEnabled())
+    fireEvent.click(request)
+    await confirmAudio({ language: 'Hindi', whenMissing: 'Stop' })
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.audioLanguage).toBe('hi')
+    expect(requests[0]?.whenAudioMissing).toBe(MissingAudio.STOP)
+    expect(await screen.findByTestId('request-audio')).toHaveTextContent(
+      'Hindi audio',
+    )
+  })
+
+  it('sends nothing when the viewer cancels the language choice', async () => {
+    const { requests } = renderRequests('/discover?q=dune')
+    await openTitle('Dune: Part Two')
+
+    const request = await screen.findByRole('button', { name: 'When ready' })
+    await waitFor(() => expect(request).toBeEnabled())
+    fireEvent.click(request)
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Request in which language?',
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(requests).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled()
+  })
+
+  it('shows the language of a download the viewer joined, not the one they picked', async () => {
+    const { audio, requests } = renderRequests('/discover?q=dune')
+    // Another household already asked for the movie in Japanese.
+    audio.set(`movie:${MOVIE.tmdbId}`, 'ja')
+    await openTitle('Dune: Part Two')
+
+    const request = await screen.findByRole('button', { name: 'When ready' })
+    await waitFor(() => expect(request).toBeEnabled())
+    fireEvent.click(request)
+    await confirmAudio({ language: 'Hindi' })
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(await screen.findByTestId('request-audio')).toHaveTextContent(
+      'Japanese audio',
+    )
+  })
+
   it('says Cinema is full when a request is refused, and When ready still works later', async () => {
     const { cinema, requests } = renderRequests('/discover?q=dune')
     cinema.full = true
@@ -206,6 +272,7 @@ describe('When ready on the Discovery title page', () => {
     const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
+    await confirmAudio()
 
     expect(
       await screen.findByText('Cinema is full right now. Try again later.'),
@@ -215,6 +282,7 @@ describe('When ready on the Discovery title page', () => {
 
     cinema.full = false
     fireEvent.click(screen.getByRole('button', { name: 'When ready' }))
+    await confirmAudio()
     expect(
       await screen.findByText('Downloading to library'),
     ).toBeInTheDocument()
@@ -228,6 +296,7 @@ describe('When ready on the Discovery title page', () => {
 
     expect(await screen.findByText('Unavailable')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Request again' }))
+    await confirmAudio()
 
     expect(
       await screen.findByText('Downloading to library'),
@@ -261,6 +330,7 @@ describe('When ready on the Discovery title page', () => {
       screen.queryByRole('button', { name: 'Play Season 1 now' }),
     ).not.toBeInTheDocument()
     fireEvent.click(seasonRequest)
+    await confirmAudio()
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
       case: 'season',
@@ -324,6 +394,7 @@ describe('When ready on the Discovery title page', () => {
         name: 'Request episode 2 when ready',
       }),
     )
+    await confirmAudio()
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
       case: 'episode',
@@ -347,6 +418,7 @@ describe('When ready on the Discovery title page', () => {
         name: 'Request episode 3 when ready',
       }),
     )
+    await confirmAudio()
 
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({

@@ -10,6 +10,7 @@ import {
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { confirmAudio } from '#test/support/audio-language'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
@@ -202,6 +203,7 @@ describe('Requests page (/requests)', () => {
     fireEvent.click(
       within(row).getByRole('button', { name: 'Request Sicario again' }),
     )
+    await confirmAudio()
 
     await waitFor(() => expect(cancelled).toEqual(['r-sicario']))
     expect(requested).toHaveLength(1)

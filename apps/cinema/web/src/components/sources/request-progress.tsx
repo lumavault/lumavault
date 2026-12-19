@@ -5,6 +5,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
+import { languageName } from '#/components/sources/audio-language-dialog'
 import { DownloadStats } from '#/components/sources/download-stats'
 import {
   isActiveStep,
@@ -21,6 +22,8 @@ export interface JobProgress {
   placeInLine?: number
   // Set only while downloading, from the live stats stream.
   live?: TitleLiveStats
+  // The job's audio language as an ISO 639-1 code, so a viewer who joined sees what they get.
+  audioLanguage?: string
 }
 
 export const MODE_TEXT: Record<RequestMode, string> = {
@@ -61,6 +64,11 @@ export function RequestProgress({
       )}
     >
       <span>{text}</span>
+      {progress?.audioLanguage ? (
+        <span data-testid="request-audio" className="text-xs font-normal">
+          {languageName(progress.audioLanguage)} audio
+        </span>
+      ) : null}
       <Progress
         value={overallProgress(step, progress?.percent)}
         aria-label="Downloading to library"

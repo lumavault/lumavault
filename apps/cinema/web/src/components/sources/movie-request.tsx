@@ -63,11 +63,14 @@ export function MovieRequest({
         status={status}
         progress={statuses.progressOf(target)}
         disabled={isPending || requestable !== 'yes'}
-        onRequest={() => request({ case: 'tmdbMovieId', value: tmdbId })}
-        onWatch={(mode) =>
+        onRequest={(audio) =>
+          request({ case: 'tmdbMovieId', value: tmdbId }, audio)
+        }
+        onWatch={(mode, audio) =>
           watch(
             { case: 'tmdbMovieId', value: tmdbId },
             mode,
+            audio,
             () =>
               void navigate({
                 to: '/discover/watch/movie/$tmdbId',
