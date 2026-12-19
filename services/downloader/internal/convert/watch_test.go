@@ -35,7 +35,7 @@ func convertFake(t *testing.T, c *Converter) (time.Duration, error) {
 	t.Helper()
 	dir := t.TempDir()
 	start := time.Now()
-	err := c.Convert(context.Background(), filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), "")
+	_, err := c.Convert(context.Background(), filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "hls"), "")
 	return time.Since(start), err
 }
 

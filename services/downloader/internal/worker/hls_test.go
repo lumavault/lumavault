@@ -4,41 +4,32 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 )
 
-// hlsConverter copies the source and reports the given audio tracks, writing a video copy and
-// one audio copy per track into dir, or fails with err.
+// hlsConverter copies the source and reports the given audio tracks, writing a video piece and
+// one audio piece per track, or fails with err.
 type hlsConverter struct {
 	copyConverter
 	tracks []convert.AudioTrack
 	err    error
 }
 
-func (c hlsConverter) HLS(_ context.Context, _, dir string) (convert.HLS, error) {
+func (c hlsConverter) Convert(_ context.Context, src, dst, hlsDir, _ string) (convert.HLS, error) {
 	if c.err != nil {
 		return convert.HLS{}, c.err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	data, err := os.ReadFile(src)
+	if err != nil {
 		return convert.HLS{}, err
 	}
-	out := convert.HLS{VideoPath: filepath.Join(dir, "video.mp4")}
-	if err := os.WriteFile(out.VideoPath, []byte("video only"), 0o600); err != nil {
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
 		return convert.HLS{}, err
 	}
-	for _, track := range c.tracks {
-		track.Path = filepath.Join(dir, "audio."+strconv.Itoa(track.StreamIndex)+".mp4")
-		if err := os.WriteFile(track.Path, []byte("audio "+track.Language), 0o600); err != nil {
-			return convert.HLS{}, err
-		}
-		out.Tracks = append(out.Tracks, track)
-	}
-	return out, nil
+	return writeHLS(hlsDir, c.tracks)
 }
 
 func TestMultiAudioDownloadStoresHLSCopies(t *testing.T) {
@@ -77,7 +68,7 @@ func TestMultiAudioDownloadStoresHLSCopies(t *testing.T) {
 	h.assertTempEmpty(t)
 }
 
-func TestSingleAudioDownloadStoresOnlyTheFile(t *testing.T) {
+func TestSingleAudioDownloadStoresHLS(t *testing.T) {
 	path, _ := localFile(t, 1024)
 	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
 	h := start(t, api, localFetcher{path}, 1, options{})
@@ -87,12 +78,34 @@ func TestSingleAudioDownloadStoresOnlyTheFile(t *testing.T) {
 	defer api.mu.Unlock()
 
 	finish := api.finishes["job-1"]
-	if finish.GetHlsVideoObjectId() != "" {
-		t.Error("finished with an HLS video copy, want none")
+	if _, got, ok := h.gateway.Object(finish.GetHlsVideoObjectId()); !ok || string(got) != "video only" {
+		t.Errorf("HLS video piece = %q, want it stored", got)
 	}
 	got := finish.GetAudioTracks()
-	if len(got) != 1 || got[0].GetLanguage() != copyAudio.Language || got[0].GetObjectId() != "" {
-		t.Errorf("audio tracks = %v, want the one track with no copy", got)
+	if len(got) != 1 || got[0].GetLanguage() != copyAudio.Language {
+		t.Fatalf("audio tracks = %v, want the one track", got)
+	}
+	if _, stored, ok := h.gateway.Object(got[0].GetObjectId()); !ok || string(stored) != "audio en" {
+		t.Errorf("audio piece = %q, want it stored", stored)
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestSilentDownloadStoresHLSVideoWithNoTracks(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	h := start(t, api, localFetcher{path}, 1, options{converter: hlsConverter{}})
+	h.waitDone(t, 1)
+	h.shutdown()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	finish := api.finishes["job-1"]
+	if _, got, ok := h.gateway.Object(finish.GetHlsVideoObjectId()); !ok || string(got) != "video only" {
+		t.Errorf("HLS video piece = %q, want it stored", got)
+	}
+	if n := len(finish.GetAudioTracks()); n != 0 {
+		t.Errorf("finished with %d audio tracks, want none", n)
 	}
 	h.assertTempEmpty(t)
 }

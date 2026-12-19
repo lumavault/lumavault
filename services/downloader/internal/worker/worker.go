@@ -46,15 +46,14 @@ type Uploader interface {
 }
 
 // Converter writes a source file to dst as the standard MP4 with the audio track in language
-// first, and its text subtitles, with loose subtitle files under its folder, to WebVTT in dir.
-// Subtitles returns the tracks it wrote even when some failed. Quality probes the converted file.
-// HLS lists the converted file's audio tracks and, when it has several, writes its HLS copies
-// to dir. Queue reads how many conversions run and wait.
+// first, and its HLS pieces to hlsDir, holding one conversion slot for all of it. Subtitles writes
+// the source's text subtitles, with loose subtitle files under its folder, to WebVTT in dir, and
+// returns the tracks it wrote even when some failed. Quality probes the converted file. Queue
+// reads how many conversions run and wait.
 type Converter interface {
-	Convert(ctx context.Context, src, dst, language string) error
+	Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error)
 	Quality(ctx context.Context, path string) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
-	HLS(ctx context.Context, path, dir string) (convert.HLS, error)
 	Queue() convert.Queue
 }
 
@@ -576,15 +575,16 @@ type stored struct {
 	subtitles   []convert.Subtitle
 }
 
-// store converts a fetched source to the standard file and probes its quality. An upgrade
-// that would not beat the stored copy fails here, before anything is uploaded. Otherwise it
-// writes the subtitles to WebVTT and, for a file with several audio tracks, its HLS copies,
-// uploads the file and its copies, and finishes the job with its quality and audio tracks.
+// store converts a fetched source to the standard file and its HLS pieces and probes its
+// quality. An upgrade that would not beat the stored copy fails here, before anything is
+// uploaded. Otherwise it writes the subtitles to WebVTT, deletes the source, uploads the file and
+// its pieces, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 	space.WritingCopy(dir)
 	path := filepath.Join(dir, convertedName(src))
-	if err := w.converter.Convert(ctx, src, path, task.GetAudioLanguage()); err != nil {
+	hls, err := w.converter.Convert(ctx, src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
+	if err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
 	probed, err := w.converter.Quality(ctx, path)
@@ -604,44 +604,23 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	if err := os.RemoveAll(srcDir); err != nil {
 		return nil, retryable(err)
 	}
-	space.SourceDeleted()
-	if probed.AudioTracks >= constants.HLSMinAudioTracks {
-		// A source kept on disk for the relay leaves no room for the HLS copies, which take
-		// about the converted file's size again.
-		if err := space.ReserveCopies(ctx, uint64(probed.SizeBytes)); err != nil {
-			return nil, fmt.Errorf("reserve hls space: %w", err)
-		}
-	}
-	hls, err := w.converter.HLS(ctx, path, filepath.Join(dir, constants.HLSDirName))
-	if err != nil {
-		return nil, fmt.Errorf("hls: %w", err)
-	}
-	if hls.VideoPath == "" {
-		space.ReleaseSource()
-	} else {
-		// The HLS copies take the deleted source's place on disk until they are uploaded.
-		defer space.ReleaseSource()
-	}
+	space.ReleaseSource()
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
 	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality}
 	if finish.ObjectId, err = w.upload(ctx, task.GetJobId(), path, lease, log); err != nil {
 		return nil, err
 	}
-	if hls.VideoPath != "" {
-		if finish.HlsVideoObjectId, err = w.upload(ctx, task.GetJobId(), hls.VideoPath, lease, log); err != nil {
-			return nil, err
-		}
+	if finish.HlsVideoObjectId, err = w.upload(ctx, task.GetJobId(), hls.VideoPath, lease, log); err != nil {
+		return nil, err
 	}
 	for _, t := range hls.Tracks {
 		track := &cinemav1.DownloadedAudioTrack{
 			StreamIndex: uint32(t.StreamIndex), Language: t.Language, Label: t.Label,
 			Codec: t.Codec, Channels: uint32(t.Channels), IsDefault: t.Default,
 		}
-		if t.Path != "" {
-			if track.ObjectId, err = w.upload(ctx, task.GetJobId(), t.Path, lease, log); err != nil {
-				return nil, err
-			}
+		if track.ObjectId, err = w.upload(ctx, task.GetJobId(), t.Path, lease, log); err != nil {
+			return nil, err
 		}
 		finish.AudioTracks = append(finish.AudioTracks, track)
 	}

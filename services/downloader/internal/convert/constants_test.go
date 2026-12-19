@@ -51,6 +51,7 @@ func TestConversionConstantsMatchIngest(t *testing.T) {
 		"BROWSER_VIDEO_CODECS":       constants.BrowserVideoCodecs,
 		"BROWSER_H264_PIXEL_FORMATS": constants.BrowserH264PixelFormats,
 		"BROWSER_AUDIO_CODECS":       constants.BrowserAudioCodecs,
+		"HLS_AUDIO_COPY_CODECS":      constants.HLSAudioCopyCodecs,
 		"TEXT_SUBTITLE_CODECS":       constants.TextSubtitleCodecs,
 		"SUBTITLE_EXTENSIONS":        constants.SubtitleExtensions,
 	}
@@ -62,6 +63,8 @@ func TestConversionConstantsMatchIngest(t *testing.T) {
 	values := map[string]string{
 		"H264_PRESET":                   constants.H264Preset,
 		"H264_CRF":                      constants.H264CRF,
+		"H264_KEYFRAME_EXPR":            constants.H264KeyframeExpr,
+		"VIDEO_MIN_FRAG_DURATION_US":    constants.VideoMinFragDurationUS,
 		"AAC_STEREO_BITRATE":            constants.AACStereoBitrate,
 		"AAC_SURROUND_BITRATE":          constants.AACSurroundBitrate,
 		"AAC_MAX_CHANNELS":              strconv.Itoa(constants.AACMaxChannels),

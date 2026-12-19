@@ -1233,8 +1233,8 @@ message FinishDownloadJobRequest {
   StoredQuality quality = 4;
   // Every audio track of the file, in stream order.
   repeated DownloadedAudioTrack audio_tracks = 5;
-  // Object ID of the video-only fragmented MP4 used for HLS playback. Set exactly when the
-  // audio tracks carry HLS audio copies.
+  // Object ID of the video-only fragmented MP4 used for HLS playback. When set, every audio
+  // track carries its HLS audio copy, and a file with no audio has no tracks.
   string hls_video_object_id = 6;
 }
 
@@ -1248,7 +1248,7 @@ message DownloadedAudioTrack {
   uint32 channels = 5;
   bool is_default = 6;
   // Object ID of the track's audio-only fragmented MP4 used for HLS playback, empty when the
-  // file has one audio track.
+  // file has no HLS video.
   string object_id = 7;
 }
 

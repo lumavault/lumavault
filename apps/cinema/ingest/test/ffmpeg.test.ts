@@ -35,10 +35,13 @@ import {
   AUDIO_FRAG_DURATION_US,
   AUDIO_FRAGMENTED_MP4_MOVFLAGS,
   FRAGMENTED_MP4_MOVFLAGS,
+  H264_KEYFRAME_EXPR,
   MP4_FASTSTART_MOVFLAGS,
+  VIDEO_MIN_FRAG_DURATION_US,
 } from '#/constants.js'
 import {
   audioRenditionArgs,
+  audioRenditionFormat,
   extractAudioTracks,
   mp4Args,
   sanitizeAudioLanguage,
@@ -83,6 +86,23 @@ describe('mp4Args', () => {
     const movflagsIndex = args!.indexOf('-movflags')
     expect(args![movflagsIndex + 1]).toBe(MP4_FASTSTART_MOVFLAGS)
   })
+
+  it('forces a keyframe every 2 seconds when it re-encodes video', () => {
+    const args = mp4Args('in.mkv', 'out.mp4', [
+      stream({ index: 0, type: 'video', codec: 'mpeg4', pixelFormat: 'yuv420p' }),
+      stream({ index: 1, type: 'audio', codec: 'aac' }),
+    ])
+    expect(args![args!.indexOf('-c:v') + 1]).toBe('libx264')
+    expect(args![args!.indexOf('-force_key_frames') + 1]).toBe(H264_KEYFRAME_EXPR)
+  })
+
+  it('copies video browsers play without forcing keyframes', () => {
+    const args = mp4Args('in.mkv', 'out.mp4', [
+      stream({ index: 0, type: 'video', codec: 'h264', pixelFormat: 'yuv420p' }),
+    ])
+    expect(args![args!.indexOf('-c:v') + 1]).toBe('copy')
+    expect(args).not.toContain('-force_key_frames')
+  })
 })
 
 describe('videoRenditionArgs', () => {
@@ -110,6 +130,8 @@ describe('videoRenditionArgs', () => {
       'copy',
       '-movflags',
       FRAGMENTED_MP4_MOVFLAGS,
+      '-min_frag_duration',
+      VIDEO_MIN_FRAG_DURATION_US,
       '-f',
       'mp4',
       'video.mp4',
@@ -141,8 +163,14 @@ describe('videoRenditionArgs', () => {
 })
 
 describe('audioRenditionArgs', () => {
-  it('copies one audio stream into a 4-second fragmented MP4 with no chapters or data streams', () => {
-    expect(audioRenditionArgs('movie.mp4', 2, 'movie.audio.2.mp4')).toEqual([
+  it('copies one AAC stream into a 4-second fragmented MP4 with no chapters or data streams', () => {
+    expect(
+      audioRenditionArgs(
+        'movie.mp4',
+        { streamIndex: 2, codec: 'aac', channels: 2 },
+        'movie.audio.2.mp4',
+      ),
+    ).toEqual([
       '-nostdin',
       '-v',
       'error',
@@ -166,6 +194,30 @@ describe('audioRenditionArgs', () => {
       'mp4',
       'movie.audio.2.mp4',
     ])
+  })
+
+  it('turns MP3 into AAC', () => {
+    const args = audioRenditionArgs(
+      'movie.mp4',
+      { streamIndex: 1, codec: 'mp3', channels: 2 },
+      'movie.audio.1.mp4',
+    )
+    expect(args.slice(args.indexOf('-c:a'), args.indexOf('-movflags'))).toEqual([
+      '-c:a',
+      'aac',
+      '-ac',
+      '2',
+      '-b:a',
+      '192k',
+    ])
+    expect(audioRenditionFormat({ streamIndex: 1, codec: 'mp3', channels: 2 })).toEqual({
+      codec: 'aac',
+      channels: 2,
+    })
+    expect(audioRenditionFormat({ streamIndex: 1, codec: 'aac', channels: 6 })).toEqual({
+      codec: 'aac',
+      channels: 6,
+    })
   })
 })
 

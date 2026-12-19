@@ -18,11 +18,11 @@ type stallsOnce struct {
 	calls *atomic.Int32
 }
 
-func (c stallsOnce) Convert(ctx context.Context, src, dst, language string) error {
+func (c stallsOnce) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
 	if c.calls.Add(1) == 1 {
-		return fmt.Errorf("ffmpeg %w for 2m0s", convert.ErrStalled)
+		return convert.HLS{}, fmt.Errorf("ffmpeg %w for 2m0s", convert.ErrStalled)
 	}
-	return c.copyConverter.Convert(ctx, src, dst, language)
+	return c.copyConverter.Convert(ctx, src, dst, hlsDir, language)
 }
 
 func TestStalledConversionRequeuesAndTheQueueMovesOn(t *testing.T) {

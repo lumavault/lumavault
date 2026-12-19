@@ -6,6 +6,7 @@ import (
 	"time"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/vpn"
 )
 
@@ -16,14 +17,14 @@ type heldConverter struct {
 	release chan struct{}
 }
 
-func (h heldConverter) Convert(ctx context.Context, src, dst, language string) error {
+func (h heldConverter) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
 	h.entered <- struct{}{}
 	select {
 	case <-h.release:
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		return convert.HLS{}, context.Cause(ctx)
 	}
-	return h.copyConverter.Convert(ctx, src, dst, language)
+	return h.copyConverter.Convert(ctx, src, dst, hlsDir, language)
 }
 
 // lastStatus returns the downloader status the latest progress report carried.

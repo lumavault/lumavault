@@ -1189,8 +1189,8 @@ const downloadedAudioTrackSchema = z.object({
 })
 
 /**
- * The audio tracks a downloader reports on finish. The HLS video copy and the per-track audio
- * copies come together or not at all, since the player needs both to switch tracks over HLS.
+ * The audio tracks a downloader reports on finish. Every track has an HLS audio copy exactly
+ * when the file has an HLS video copy, which a file with no audio has alone.
  */
 export function downloadedAudioFromWire(req: {
   audioTracks: DownloadedAudioTrack[]
@@ -1228,11 +1228,5 @@ export function downloadedAudioFromWire(req: {
       objectId: parsed.objectId || null,
     }
   })
-  if (hlsVideoObjectId !== null && tracks.length === 0) {
-    throw new ConnectError(
-      'hls_video_object_id needs audio tracks with object_id',
-      Code.InvalidArgument,
-    )
-  }
   return { hlsVideoObjectId, tracks }
 }

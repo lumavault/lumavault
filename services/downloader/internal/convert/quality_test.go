@@ -18,7 +18,7 @@ func TestParseQualitySkipsCoverArt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond, AudioTracks: 2}
+	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond}
 	if q != want {
 		t.Errorf("quality = %+v, want %+v", q, want)
 	}

@@ -326,15 +326,38 @@ type harness struct {
 	stopped chan struct{}
 }
 
-// copyConverter stands in for ffmpeg by copying the source unchanged.
+// copyConverter stands in for ffmpeg by copying the source unchanged, and writing an HLS video
+// piece and one audio piece for copyAudio.
 type copyConverter struct{}
 
-func (copyConverter) Convert(_ context.Context, src, dst, _ string) error {
+func (copyConverter) Convert(_ context.Context, src, dst, hlsDir, _ string) (convert.HLS, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
-		return err
+		return convert.HLS{}, err
 	}
-	return os.WriteFile(dst, data, 0o600)
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		return convert.HLS{}, err
+	}
+	return writeHLS(hlsDir, []convert.AudioTrack{copyAudio})
+}
+
+// writeHLS writes a video piece and one audio piece per track into dir, as Convert does.
+func writeHLS(dir string, tracks []convert.AudioTrack) (convert.HLS, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return convert.HLS{}, err
+	}
+	out := convert.HLS{VideoPath: filepath.Join(dir, "video.mp4")}
+	if err := os.WriteFile(out.VideoPath, []byte("video only"), 0o600); err != nil {
+		return convert.HLS{}, err
+	}
+	for _, track := range tracks {
+		track.Path = filepath.Join(dir, "audio."+strconv.Itoa(track.StreamIndex)+".mp4")
+		if err := os.WriteFile(track.Path, []byte("audio "+track.Language), 0o600); err != nil {
+			return convert.HLS{}, err
+		}
+		out.Tracks = append(out.Tracks, track)
+	}
+	return out, nil
 }
 
 func (copyConverter) Subtitles(context.Context, string, string) ([]convert.Subtitle, error) {
@@ -350,10 +373,6 @@ func (copyConverter) Quality(context.Context, string) (convert.Quality, error) {
 
 // copyAudio is the one audio track copyConverter reports every file holds.
 var copyAudio = convert.AudioTrack{StreamIndex: 1, Language: "en", Codec: "aac", Channels: 2, Default: true}
-
-func (copyConverter) HLS(context.Context, string, string) (convert.HLS, error) {
-	return convert.HLS{Tracks: []convert.AudioTrack{copyAudio}}, nil
-}
 
 func (copyConverter) Queue() convert.Queue {
 	return convert.Queue{}
@@ -609,8 +628,18 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 	if !bytes.Equal(stored, data) || obj.GetFilename() != "movie.mp4" || obj.GetMimeType() != "video/mp4" {
 		t.Errorf("stored %d bytes as %s (%s), want the local file", len(stored), obj.GetFilename(), obj.GetMimeType())
 	}
-	if want := []string{manifestOf(obj)}; !slices.Equal(api.manifests["job-1"], want) {
-		t.Errorf("ticket requests carried manifests %v, want the committed one %v", api.manifests["job-1"], want)
+	// One ticket each for the MP4, its HLS video piece, and its one audio piece.
+	finish := api.finishes["job-1"]
+	var want []string
+	for _, id := range []string{objectID, finish.GetHlsVideoObjectId(), finish.GetAudioTracks()[0].GetObjectId()} {
+		piece, _, ok := h.gateway.Object(id)
+		if !ok {
+			t.Fatalf("object %q was not stored", id)
+		}
+		want = append(want, manifestOf(piece))
+	}
+	if !slices.Equal(api.manifests["job-1"], want) {
+		t.Errorf("ticket requests carried manifests %v, want the committed ones %v", api.manifests["job-1"], want)
 	}
 	if api.badAuth != 0 {
 		t.Errorf("%d calls arrived without the API key", api.badAuth)

@@ -14,9 +14,12 @@ import {
   FFMPEG_STDERR_TAIL_CHARS,
   FRAGMENTED_MP4_MOVFLAGS,
   H264_CRF,
+  H264_KEYFRAME_EXPR,
   H264_PRESET,
+  HLS_AUDIO_COPY_CODECS,
   MP4_FASTSTART_MOVFLAGS,
   TEXT_SUBTITLE_CODECS,
+  VIDEO_MIN_FRAG_DURATION_US,
 } from './constants.js'
 import type {
   PreparedAudioTrack,
@@ -25,6 +28,12 @@ import type {
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
+
+/** The fields of an audio track its HLS rendition is built from. */
+type AudioRenditionSource = Pick<
+  PreparedAudioTrack,
+  'streamIndex' | 'codec' | 'channels'
+>
 
 interface RawStream {
   index: number
@@ -149,6 +158,8 @@ function buildMp4Args(
       H264_CRF,
       '-pix_fmt',
       'yuv420p',
+      '-force_key_frames',
+      H264_KEYFRAME_EXPR,
     )
   }
 
@@ -157,14 +168,14 @@ function buildMp4Args(
       args.push(`-c:a:${i}`, 'copy')
       return
     }
-    const channels = Math.min(a.channels || 2, AAC_MAX_CHANNELS)
+    const { channels, bitrate } = aacSettings(a.channels)
     args.push(
       `-c:a:${i}`,
       'aac',
       `-ac:a:${i}`,
       String(channels),
       `-b:a:${i}`,
-      channels > 2 ? AAC_SURROUND_BITRATE : AAC_STEREO_BITRATE,
+      bitrate,
     )
   })
   // Browsers play the first audio track, so make sure it is marked default.
@@ -189,10 +200,23 @@ export function mp4Args(
   return buildMp4Args(src, dest, streams, MP4_FASTSTART_MOVFLAGS)
 }
 
+/** The channel count and bitrate of an audio stream re-encoded to AAC. */
+function aacSettings(sourceChannels: number): {
+  channels: number
+  bitrate: string
+} {
+  const channels = Math.min(sourceChannels || 2, AAC_MAX_CHANNELS)
+  return {
+    channels,
+    bitrate: channels > 2 ? AAC_SURROUND_BITRATE : AAC_STEREO_BITRATE,
+  }
+}
+
 /**
- * ffmpeg arguments that write the first real video stream into a standalone video-only
- * fragmented MP4 for HLS playback, without audio, subtitles, data, or chapter tracks.
- * Null when the file has no video stream.
+ * ffmpeg arguments that copy the video stream of a converted MP4 into a standalone video-only
+ * fragmented MP4 for HLS playback, split at keyframes into fragments of at least 2 seconds,
+ * without audio, subtitles, data, or chapter tracks. The MP4 already holds video browsers play,
+ * so it is never re-encoded. Null when the file has no video stream.
  */
 export function videoRenditionArgs(
   src: string,
@@ -217,26 +241,22 @@ export function videoRenditionArgs(
     '-dn',
     '-map_chapters',
     '-1',
+    '-c:v',
+    'copy',
   ]
-  if (canCopyVideo(video)) {
-    args.push('-c:v', 'copy')
-    // Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
-    if (video.codec === 'hevc') {
-      args.push('-tag:v', 'hvc1')
-    }
-  } else {
-    args.push(
-      '-c:v',
-      'libx264',
-      '-preset',
-      H264_PRESET,
-      '-crf',
-      H264_CRF,
-      '-pix_fmt',
-      'yuv420p',
-    )
+  // Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
+  if (video.codec === 'hevc') {
+    args.push('-tag:v', 'hvc1')
   }
-  args.push('-movflags', FRAGMENTED_MP4_MOVFLAGS, '-f', 'mp4', dest)
+  args.push(
+    '-movflags',
+    FRAGMENTED_MP4_MOVFLAGS,
+    '-min_frag_duration',
+    VIDEO_MIN_FRAG_DURATION_US,
+    '-f',
+    'mp4',
+    dest,
+  )
   return args
 }
 
@@ -254,16 +274,28 @@ export async function extractVideoRendition(
   await run('ffmpeg', args, signal)
 }
 
+/** The codec and channel count of an audio stream's HLS rendition. */
+export function audioRenditionFormat(track: AudioRenditionSource): {
+  codec: string
+  channels: number
+} {
+  if (HLS_AUDIO_COPY_CODECS.has(track.codec)) {
+    return { codec: track.codec, channels: track.channels }
+  }
+  return { codec: 'aac', channels: aacSettings(track.channels).channels }
+}
+
 /**
- * ffmpeg arguments that copy a single audio stream from an MP4 into a standalone
- * 4-second fragmented MP4 audio rendition for HLS playback, without data or chapter tracks.
+ * ffmpeg arguments that write a single audio stream of an MP4 into a standalone 4-second
+ * fragmented MP4 audio rendition for HLS playback, without data or chapter tracks. AAC is
+ * copied and anything else, such as MP3, becomes AAC.
  */
 export function audioRenditionArgs(
   src: string,
-  streamIndex: number,
+  track: AudioRenditionSource,
   dest: string,
 ): string[] {
-  return [
+  const args = [
     '-nostdin',
     '-v',
     'error',
@@ -271,14 +303,20 @@ export function audioRenditionArgs(
     '-i',
     src,
     '-map',
-    `0:${streamIndex}`,
+    `0:${track.streamIndex}`,
     '-vn',
     '-sn',
     '-dn',
     '-map_chapters',
     '-1',
-    '-c:a',
-    'copy',
+  ]
+  if (HLS_AUDIO_COPY_CODECS.has(track.codec)) {
+    args.push('-c:a', 'copy')
+  } else {
+    const { channels, bitrate } = aacSettings(track.channels)
+    args.push('-c:a', 'aac', '-ac', String(channels), '-b:a', bitrate)
+  }
+  args.push(
     '-movflags',
     AUDIO_FRAGMENTED_MP4_MOVFLAGS,
     '-frag_duration',
@@ -286,17 +324,18 @@ export function audioRenditionArgs(
     '-f',
     'mp4',
     dest,
-  ]
+  )
+  return args
 }
 
-/** Extracts one audio stream from a converted MP4 as a fragmented MP4 rendition. */
+/** Writes one audio stream of a converted MP4 as a fragmented MP4 rendition. */
 export async function extractAudioRendition(
   src: string,
-  streamIndex: number,
+  track: AudioRenditionSource,
   dest: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  await run('ffmpeg', audioRenditionArgs(src, streamIndex, dest), signal)
+  await run('ffmpeg', audioRenditionArgs(src, track, dest), signal)
 }
 
 /**

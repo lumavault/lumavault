@@ -659,6 +659,67 @@ describe('a fake downloader working a job', () => {
     ])
   })
 
+  it('stores a single-track file with its HLS copies as a variant', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const hlsVideoObjectId = await store(task, mp4Copy(1))
+    const english = await store(task, mp4Copy(2))
+    const { mediaFileId } = await sourcesClient(
+      admin.headers,
+    ).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+      hlsVideoObjectId,
+      audioTracks: [
+        {
+          streamIndex: 1,
+          language: 'en',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          objectId: english,
+        },
+      ],
+    })
+
+    const variants = await ctx.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+    expect(variants.map((v) => v.objectId)).toEqual([hlsVideoObjectId])
+  })
+
+  it('stores a file with no audio as an HLS video with no tracks', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const hlsVideoObjectId = await store(task, mp4Copy(1))
+    const { mediaFileId } = await sourcesClient(
+      admin.headers,
+    ).finishDownloadJob({
+      jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+      hlsVideoObjectId,
+    })
+
+    const variants = await ctx.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+    expect(variants.map((v) => v.objectId)).toEqual([hlsVideoObjectId])
+    expect(
+      await ctx.db
+        .select()
+        .from(cinemaAudioTracks)
+        .where(eq(cinemaAudioTracks.mediaFileId, mediaFileId)),
+    ).toEqual([])
+  })
+
   it('stores a single-track file with its track and no HLS copies', async () => {
     const jobId = await queueJob({})
     const task = await claim()

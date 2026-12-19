@@ -18,7 +18,10 @@ func TestQueueCountsWaitingConversions(t *testing.T) {
 	c.slots <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { done <- c.Convert(ctx, "in.mkv", "out.mp4", "") }()
+	go func() {
+		_, err := c.Convert(ctx, "in.mkv", "out.mp4", "hls", "")
+		done <- err
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for c.Queue().Waiting == 0 {
 		if time.Now().After(deadline) {
@@ -163,7 +166,7 @@ func TestConvertMakesStandardMP4(t *testing.T) {
 		t.Fatalf("make sample: %v: %s", err, out)
 	}
 	dst := filepath.Join(dir, "out.mp4")
-	if err := New(1).Convert(context.Background(), src, dst, ""); err != nil {
+	if _, err := New(1).Convert(context.Background(), src, dst, filepath.Join(dir, "hls"), ""); err != nil {
 		t.Fatal(err)
 	}
 	streams, err := Probe(context.Background(), dst)
@@ -192,7 +195,7 @@ func TestConvertMakesOriginalLanguageTheDefaultAudio(t *testing.T) {
 		t.Fatalf("make sample: %v: %s", err, out)
 	}
 	dst := filepath.Join(dir, "out.mp4")
-	if err := New(1).Convert(context.Background(), src, dst, "hi"); err != nil {
+	if _, err := New(1).Convert(context.Background(), src, dst, filepath.Join(dir, "hls"), "hi"); err != nil {
 		t.Fatal(err)
 	}
 	streams, err := Probe(context.Background(), dst)

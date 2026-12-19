@@ -326,7 +326,7 @@ func TestRaceGetsAFreshWindowAfterWaitingForDisk(t *testing.T) {
 
 func TestFailedRacerGivesBackItsSpace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		disk := fakeDisk(2000)
+		disk := fakeDisk(1000 * constants.ConversionSpaceFactor)
 		w := New(nil, nil, fetchFunc(func(ctx context.Context, _ *cinemav1.DownloadTask, _ string, space fetch.Space, _ fetch.Reporter) (string, error) {
 			if err := space.Reserve(ctx, 100); err != nil {
 				return "", err
@@ -360,7 +360,7 @@ func fakeDisk(size uint64) *tempdisk.Disk {
 func fullDisk(t *testing.T) (*tempdisk.Disk, func()) {
 	disk := fakeDisk(100)
 	hog := disk.Space("", discardLog)
-	if err := hog.Reserve(t.Context(), 50); err != nil {
+	if err := hog.Reserve(t.Context(), 100/constants.ConversionSpaceFactor); err != nil {
 		t.Fatal(err)
 	}
 	return disk, hog.Close
@@ -423,11 +423,12 @@ func TestPlayNowCandidateStallsAfterGettingDiskSpace(t *testing.T) {
 }
 
 func TestRaceWaitsForASiblingToFreeDiskSpace(t *testing.T) {
-	// The harness disk is 1 GiB and each reservation is doubled for the converted copy, so the
-	// second racer waits for disk until the first one stalls out and gives its space back.
+	// The harness disk is 1 GiB and each reservation is four times its source for what is
+	// converted from it, so the second racer waits for disk until the first one stalls out and
+	// gives its space back.
 	path, _ := localFile(t, 128)
 	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
-		if err := space.Reserve(ctx, 400<<20); err != nil {
+		if err := space.Reserve(ctx, 200<<20); err != nil {
 			return "", err
 		}
 		if filepath.Base(dir) == constants.RaceDirPrefix+"0" {
