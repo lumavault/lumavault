@@ -1,8 +1,15 @@
-import { CrewRole } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CrewRole,
+  TitleState,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
+import type { CatalogEpisode } from '#/data/cinema/episode/types.js'
 import {
   castMemberToWire,
   crewMemberToWire,
   personToWire,
+  seriesStateOf,
+  titleStateOf,
   trailerToWire,
 } from '#/routers/cinema/title-page-convert.js'
 import { describe, expect, it } from 'vitest'
@@ -48,5 +55,41 @@ describe('title page converters', () => {
       youtubeKey: 'abc',
       name: 'Trailer',
     })
+  })
+})
+
+describe('title states', () => {
+  const job = (status: DownloadJobRow['status']) =>
+    ({ status }) as DownloadJobRow
+
+  it('puts Playable over Requested over Evicted', () => {
+    expect(titleStateOf(true, job('queued'))).toBe(TitleState.PLAYABLE)
+    expect(titleStateOf(false, job('queued'))).toBe(TitleState.REQUESTED)
+    expect(titleStateOf(false, job('downloading'))).toBe(TitleState.REQUESTED)
+    expect(titleStateOf(false, undefined)).toBe(TitleState.EVICTED)
+  })
+
+  it('treats a finished, failed or cancelled job as not requested', () => {
+    for (const status of ['ready', 'unavailable', 'cancelled'] as const) {
+      expect(titleStateOf(false, job(status))).toBe(TitleState.EVICTED)
+    }
+  })
+
+  it('makes a series playable when any episode is, else its first episode decides', () => {
+    const ep = (id: string, playable: boolean) =>
+      ({ id, addedAt: playable ? new Date() : null }) as CatalogEpisode
+    const states = new Map([
+      ['a', TitleState.EVICTED],
+      ['b', TitleState.REQUESTED],
+    ])
+    expect(seriesStateOf([ep('a', false), ep('b', true)], states)).toBe(
+      TitleState.PLAYABLE,
+    )
+    expect(seriesStateOf([ep('b', false), ep('a', false)], states)).toBe(
+      TitleState.REQUESTED,
+    )
+    expect(seriesStateOf([ep('a', false), ep('b', false)], states)).toBe(
+      TitleState.EVICTED,
+    )
   })
 })

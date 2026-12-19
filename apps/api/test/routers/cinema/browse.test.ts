@@ -564,15 +564,3 @@ describe('age rating and score on cards', () => {
     expect(ratingsOf(pages)).toEqual(expected)
   })
 })
-
-describe('Cinema Discovery RPCs not built yet', () => {
-  it('answer Unimplemented', async () => {
-    const client = cinemaClient(alice.headers)
-    const calls = [
-      client.getOutsideTitle({ kind: CatalogKind.MOVIE, tmdbId: 603 }),
-    ]
-    for (const call of calls) {
-      expect(await codeOf(call)).toBe(Code.Unimplemented)
-    }
-  })
-})

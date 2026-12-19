@@ -26,7 +26,7 @@ import {
   recentlyAddedOf,
   shelfItems,
 } from '#test/support/cinema-home.js'
-import { cinemaSeed } from '#test/support/cinema.js'
+import { cinemaSeed, myListTitleOf } from '#test/support/cinema.js'
 import { createTestContext, type TestUser } from '#test/support/context.js'
 import {
   createTestDatabase,
@@ -101,7 +101,9 @@ type TitleId = { movieId: string } | { seriesId: string }
 const minute = (minutes: number) => new Date(Date.UTC(2026, 0, 1, 0, minutes))
 
 async function saveToMyList(userId: string, title: TitleId, addedAt: Date) {
-  await ctx.db.insert(cinemaMyList).values({ userId, ...title, addedAt })
+  await ctx.db
+    .insert(cinemaMyList)
+    .values({ userId, ...(await myListTitleOf(ctx.db, title)), addedAt })
 }
 
 let nextGenreTmdbId = 1

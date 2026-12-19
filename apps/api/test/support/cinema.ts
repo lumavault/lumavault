@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import { getMyListTitleByLibraryId } from '#/data/cinema/my-list/get-my-list.js'
+import type { MyListTitle } from '#/data/cinema/my-list/types.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
+import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -15,6 +18,19 @@ import type { IamApp } from '#/iam/constants.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { signUp, type TestUser } from './context.js'
+
+/** The My List kind and TMDB ID of a library movie or series, for seeding saves. */
+export async function myListTitleOf(
+  db: DbOrTx,
+  title: { movieId: string } | { seriesId: string },
+): Promise<MyListTitle> {
+  const found =
+    'movieId' in title
+      ? await getMyListTitleByLibraryId(db, 'movie', title.movieId)
+      : await getMyListTitleByLibraryId(db, 'series', title.seriesId)
+  if (!found) throw new Error('no such library title')
+  return found
+}
 
 /** Cinema seed helpers bound to a test context that is created later, in beforeAll. */
 export function cinemaSeed(getCtx: () => ModuleContext) {

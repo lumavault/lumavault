@@ -1,16 +1,29 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CinemaService,
+  type GetTitleResponseSchema,
+  type TitleState,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { getTitleCredits } from '#/data/cinema/credit/get-credit.js'
 import { getLibraryEpisodesBySeriesId } from '#/data/cinema/episode/get-episode.js'
 import { getTitleGenres } from '#/data/cinema/genre/get-title-genre.js'
-import { getLibraryMovieById } from '#/data/cinema/movie/get-movie-page.js'
-import { getLibrarySeriesById } from '#/data/cinema/series/get-series-page.js'
+import {
+  getLibraryMovieById,
+  getLibraryMovieByTmdbId,
+} from '#/data/cinema/movie/get-movie-page.js'
+import { getMyLatestRequestedJobs } from '#/data/cinema/request/get-request.js'
+import {
+  getLibrarySeriesById,
+  getLibrarySeriesByTmdbId,
+} from '#/data/cinema/series/get-series-page.js'
 import { getSimilarTitles } from '#/data/cinema/similar-title/get-similar-title.js'
 import type { TitleRef } from '#/data/cinema/title.js'
 import { getTitleTrailers } from '#/data/cinema/trailer/get-trailer.js'
 import type { DbOrTx } from '#/db/index.js'
 import { parseInput, requiredUuidSchema } from '#/lib/validation.js'
-import type { ApiModule } from '#/server/modules.js'
+import type { ApiModule, ModuleContext } from '#/server/modules.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
 import {
@@ -19,9 +32,13 @@ import {
   requireCinemaAccess,
 } from './convert.js'
 import {
+  seriesStateOf,
   seriesToWire,
   titleDetailsToWire,
+  titleLookupFromWire,
+  titleStateOf,
   type TitleDetails,
+  type TitleLookup,
 } from './title-page-convert.js'
 
 const movieIdSchema = requiredUuidSchema('movie_id')
@@ -38,6 +55,96 @@ async function getTitleDetails(
     getSimilarTitles(db, title),
   ])
   return { genres, credits, trailers, similar }
+}
+
+type GetTitleResponse = MessageInitShape<typeof GetTitleResponseSchema>
+
+// Serves GetTitle for a library movie, playable or evicted, with the viewer's request state.
+async function getMovieTitle(
+  ctx: ModuleContext,
+  lookup: TitleLookup,
+  userId: string,
+): Promise<GetTitleResponse> {
+  const movie =
+    lookup.by === 'id'
+      ? await getLibraryMovieById(ctx.db, lookup.id, userId)
+      : await getLibraryMovieByTmdbId(ctx.db, lookup.tmdbId, userId)
+  if (!movie) {
+    throw new ConnectError('movie not found', Code.NotFound)
+  }
+  const playable = movie.addedAt !== null
+  const [jobs, details] = await Promise.all([
+    playable
+      ? []
+      : getMyLatestRequestedJobs(ctx.db, userId, [
+          { kind: 'movie', tmdbMovieId: movie.tmdbId },
+        ]),
+    getTitleDetails(ctx.db, { kind: 'movie', id: movie.id }),
+  ])
+  const artUrl = createArtUrlSigner(ctx)
+  return {
+    kind: CatalogKind.MOVIE,
+    tmdbId: movie.tmdbId,
+    state: titleStateOf(playable, jobs[0]),
+    libraryTitle: { case: 'movie', value: movieToWire(movie, artUrl) },
+    ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
+  }
+}
+
+// Serves GetTitle for a library series with every stored episode and each one's state.
+async function getSeriesTitle(
+  ctx: ModuleContext,
+  lookup: TitleLookup,
+  userId: string,
+): Promise<GetTitleResponse> {
+  const series =
+    lookup.by === 'id'
+      ? await getLibrarySeriesById(ctx.db, lookup.id, userId)
+      : await getLibrarySeriesByTmdbId(ctx.db, lookup.tmdbId, userId)
+  if (!series) {
+    throw new ConnectError('series not found', Code.NotFound)
+  }
+  const episodes = await getLibraryEpisodesBySeriesId(ctx.db, series.id, userId)
+  if (episodes.length === 0) {
+    throw new ConnectError('series not found', Code.NotFound)
+  }
+  // A playable episode is playable whatever its jobs say, so only the rest need a lookup.
+  const missing = episodes.filter((ep) => ep.addedAt === null)
+  const [jobs, details] = await Promise.all([
+    getMyLatestRequestedJobs(
+      ctx.db,
+      userId,
+      missing.map((ep) => ({
+        kind: 'episode' as const,
+        tmdbSeriesId: series.tmdbId,
+        seasonNumber: ep.seasonNumber,
+        episodeNumber: ep.episodeNumber,
+      })),
+    ),
+    getTitleDetails(ctx.db, { kind: 'series', id: series.id }),
+  ])
+  const episodeKey = (e: {
+    seasonNumber: number | null
+    episodeNumber: number | null
+  }) => `${e.seasonNumber}:${e.episodeNumber}`
+  const jobByEpisode = new Map(jobs.map((job) => [episodeKey(job), job]))
+  const states = new Map<string, TitleState>(
+    episodes.map((ep) => [
+      ep.id,
+      titleStateOf(ep.addedAt !== null, jobByEpisode.get(episodeKey(ep))),
+    ]),
+  )
+  const artUrl = createArtUrlSigner(ctx)
+  return {
+    kind: CatalogKind.SERIES,
+    tmdbId: series.tmdbId,
+    state: seriesStateOf(episodes, states),
+    libraryTitle: {
+      case: 'series',
+      value: seriesToWire(series, episodes, artUrl, states),
+    },
+    ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
+  }
 }
 
 export const module: ApiModule = {
@@ -88,11 +195,12 @@ export const module: ApiModule = {
       }
     })
 
-    router.rpc(CinemaService.method.getOutsideTitle, () => {
-      throw new ConnectError(
-        'GetOutsideTitle is not implemented',
-        Code.Unimplemented,
-      )
+    router.rpc(CinemaService.method.getTitle, async (req, call) => {
+      const { viewer } = await requireCinemaAccess(call, ctx)
+      const lookup = titleLookupFromWire(req)
+      return lookup.kind === 'movie'
+        ? getMovieTitle(ctx, lookup, viewer.userId)
+        : getSeriesTitle(ctx, lookup, viewer.userId)
     })
   },
 }
