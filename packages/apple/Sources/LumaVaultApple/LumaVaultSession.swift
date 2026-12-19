@@ -513,12 +513,28 @@ public final class LumaVaultSession {
         errorMessage = "Your session expired. Sign in again."
     }
 
+    private static let unreachableMessage =
+        "Could not reach the server. Make sure it is running and check the address."
+
     private func loadViewer(for session: StoredSession, timeout: Duration? = nil) async {
         let iam = makeIamClient(for: session.apiURL)
-        guard let response = await Self.getViewer(iam, timeout: timeout) else {
-            let message = "Could not reach the server. Make sure it is running and check the address."
-            errorMessage = message
-            state = .connectionError(session, message: message)
+        let response: ResponseMessage<Lumavault_Iam_V1_GetViewerResponse>?
+        if let timeout {
+            response = await Self.getViewer(iam, timeout: timeout)
+        } else {
+            response = await iam.getViewer(request: Lumavault_Iam_V1_GetViewerRequest(), headers: [:])
+        }
+        // A sign-out or server switch while this call waited makes its answer stale.
+        guard tokenBox.current() == session.sessionToken else {
+            return
+        }
+        guard let response else {
+            // No answer is no proof of failure, so a sign-in the health monitor made meanwhile stays.
+            if case .signedIn(let current, _) = state, current == session {
+                return
+            }
+            errorMessage = Self.unreachableMessage
+            state = .connectionError(session, message: Self.unreachableMessage)
             return
         }
         switch response.result {
@@ -536,7 +552,7 @@ public final class LumaVaultSession {
             } else {
                 let message = UserFacingError.message(
                     for: error,
-                    fallback: "Could not reach the server. Make sure it is running and check the address."
+                    fallback: Self.unreachableMessage
                 )
                 errorMessage = message
                 state = .connectionError(session, message: message)
@@ -548,22 +564,24 @@ public final class LumaVaultSession {
     // dropped; the health monitor picks the server up again once it answers.
     private static func getViewer(
         _ iam: Lumavault_Iam_V1_IamServiceClientInterface,
-        timeout: Duration?
+        timeout: Duration
     ) async -> ResponseMessage<Lumavault_Iam_V1_GetViewerResponse>? {
         let call = Task {
             await iam.getViewer(request: Lumavault_Iam_V1_GetViewerRequest(), headers: [:])
         }
-        guard let timeout else {
-            return await call.value
-        }
         let first = FirstResult<ResponseMessage<Lumavault_Iam_V1_GetViewerResponse>?>()
         return await withCheckedContinuation { continuation in
             first.set(continuation)
-            Task { first.resume(with: await call.value) }
-            Task {
+            let timer = Task {
                 try? await Task.sleep(for: timeout)
                 if first.resume(with: nil) {
                     call.cancel()
+                }
+            }
+            Task {
+                let response = await call.value
+                if first.resume(with: response) {
+                    timer.cancel()
                 }
             }
         }

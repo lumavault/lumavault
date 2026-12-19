@@ -474,6 +474,19 @@ struct LumaVaultSessionTests {
         #expect(viewer.user.id == "u-1")
     }
 
+    @Test @MainActor func signingOutWhileTheViewerCheckWaitsStaysSignedOut() async throws {
+        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 0.6)
+        defer { cleanup() }
+
+        let launch = Task { await session.bootstrap(viewerTimeout: .milliseconds(300)) }
+        try await Task.sleep(for: .milliseconds(50))
+        await session.signOut()
+        await launch.value
+
+        // Signing out from the launch screen has no server to return to.
+        #expect(session.state == .needsServer)
+    }
+
     @Test @MainActor func viewerTimeoutKeepsAnAnswerThatArrivesInTime() async throws {
         let (session, cleanup) = try Self.makeSlowViewerSession(delay: 0)
         defer { cleanup() }
