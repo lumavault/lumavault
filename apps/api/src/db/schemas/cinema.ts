@@ -85,11 +85,25 @@ export const cinemaMovies = cinemaSchema.table(
       withTimezone: true,
     }),
     backdropGaveUpPath: text('backdrop_gave_up_path'),
+    // A second copy of the backdrop at TMDB original size, for heroes and title pages. The
+    // backdrop slot above holds a smaller copy that cards use and heroes show first.
+    backdropFullSyncedPath: text('backdrop_full_synced_path'),
+    backdropFullFailures: integer('backdrop_full_failures')
+      .notNull()
+      .default(0),
+    backdropFullNextTryAt: timestamp('backdrop_full_next_try_at', {
+      withTimezone: true,
+    }),
+    backdropFullGaveUpPath: text('backdrop_full_gave_up_path'),
     posterObjectId: text('poster_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
     ),
     backdropObjectId: text('backdrop_object_id').references(
+      () => iamObjectClaims.objectId,
+      { onDelete: 'set null' },
+    ),
+    backdropFullObjectId: text('backdrop_full_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
     ),
@@ -126,6 +140,10 @@ export const cinemaMovies = cinemaSchema.table(
     check(
       'movies_backdrop_failures_nonnegative',
       sql`${t.backdropFailures} >= 0`,
+    ),
+    check(
+      'movies_backdrop_full_failures_nonnegative',
+      sql`${t.backdropFullFailures} >= 0`,
     ),
     index('movies_created_at_id_idx').on(t.createdAt, t.id),
     check(
@@ -175,11 +193,25 @@ export const cinemaSeries = cinemaSchema.table(
       withTimezone: true,
     }),
     backdropGaveUpPath: text('backdrop_gave_up_path'),
+    // A second copy of the backdrop at TMDB original size, for heroes and title pages. The
+    // backdrop slot above holds a smaller copy that cards use and heroes show first.
+    backdropFullSyncedPath: text('backdrop_full_synced_path'),
+    backdropFullFailures: integer('backdrop_full_failures')
+      .notNull()
+      .default(0),
+    backdropFullNextTryAt: timestamp('backdrop_full_next_try_at', {
+      withTimezone: true,
+    }),
+    backdropFullGaveUpPath: text('backdrop_full_gave_up_path'),
     posterObjectId: text('poster_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
     ),
     backdropObjectId: text('backdrop_object_id').references(
+      () => iamObjectClaims.objectId,
+      { onDelete: 'set null' },
+    ),
+    backdropFullObjectId: text('backdrop_full_object_id').references(
       () => iamObjectClaims.objectId,
       { onDelete: 'set null' },
     ),
@@ -207,6 +239,10 @@ export const cinemaSeries = cinemaSchema.table(
     check(
       'series_backdrop_failures_nonnegative',
       sql`${t.backdropFailures} >= 0`,
+    ),
+    check(
+      'series_backdrop_full_failures_nonnegative',
+      sql`${t.backdropFullFailures} >= 0`,
     ),
     check('series_tmdb_id_positive', sql`${t.tmdbId} > 0`),
     check(

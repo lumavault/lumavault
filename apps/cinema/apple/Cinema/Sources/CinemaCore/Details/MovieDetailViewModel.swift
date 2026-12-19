@@ -12,6 +12,7 @@ public struct MovieDetailModel: Equatable, Sendable {
     public let runtimeMinutes: UInt32
     public let posterURL: String
     public let backdropURL: String
+    public let backdropFullURL: String
     public var progress: Lumavault_Cinema_V1_WatchProgress?
     // False when the movie's file was removed from the library; metadata and progress stay.
     public let isAvailable: Bool
@@ -39,6 +40,11 @@ public struct MovieDetailModel: Equatable, Sendable {
         backdropURL.isEmpty ? posterURL : backdropURL
     }
 
+    // Empty when the hero falls back to the poster, which has no full-size copy.
+    public var heroBackdropFullURL: String {
+        backdropURL.isEmpty ? "" : backdropFullURL
+    }
+
     public init(from movie: Lumavault_Cinema_V1_Movie) {
         self.id = movie.id
         self.title = movie.title
@@ -47,6 +53,7 @@ public struct MovieDetailModel: Equatable, Sendable {
         self.runtimeMinutes = movie.runtimeMinutes
         self.posterURL = movie.posterURL
         self.backdropURL = movie.backdropURL
+        self.backdropFullURL = movie.backdropFullURL
         self.progress = movie.hasProgress ? movie.progress : nil
         self.isAvailable = movie.available
     }

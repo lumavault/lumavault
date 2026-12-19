@@ -62,6 +62,7 @@ public struct CinemaMovieDetailView: View {
                         VStack(alignment: .leading, spacing: 24) {
                             DetailBackdropHeader(
                                 backdropURL: movie.heroBackdropURL,
+                                backdropFullURL: movie.heroBackdropFullURL,
                                 posterURL: movie.posterURL,
                                 title: movie.title,
                                 meta: movie.meta,
@@ -236,6 +237,7 @@ public struct CinemaMovieDetailView: View {
 
 struct DetailBackdropHeader: View {
     let backdropURL: String
+    let backdropFullURL: String
     let posterURL: String
     let title: String
     let meta: [String]
@@ -266,6 +268,7 @@ struct DetailBackdropHeader: View {
         ZStack(alignment: .bottomLeading) {
             SignedArtView(
                 urlString: backdropURL,
+                fullURLString: backdropFullURL,
                 title: title,
                 decorative: true
             )

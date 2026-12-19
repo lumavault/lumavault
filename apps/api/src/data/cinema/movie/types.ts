@@ -27,6 +27,7 @@ export interface CatalogMovie {
   runtimeMinutes: number | null
   posterObjectId: string | null
   backdropObjectId: string | null
+  backdropFullObjectId: string | null
   createdAt: Date
   addedAt: Date | null
   progress: WatchProgressRow | null
@@ -57,12 +58,17 @@ export interface MovieArtTarget {
   backdropObjectId: string | null
   backdropClaimActive: boolean
   backdropRetry: ArtSlotRetry
+  backdropFullSyncedPath: string | null
+  backdropFullObjectId: string | null
+  backdropFullClaimActive: boolean
+  backdropFullRetry: ArtSlotRetry
 }
 
-/** Poster and backdrop updates written by updateMovieArt. */
+/** Poster and both backdrop updates written by updateMovieArt. */
 export interface UpdateMovieArtInput {
   poster?: ArtSlotUpdate
   backdrop?: ArtSlotUpdate
+  backdropFull?: ArtSlotUpdate
 }
 
 /** Result of updating stored art on a movie row. */
@@ -71,6 +77,7 @@ export interface UpdateMovieArtResult {
   applied: {
     poster: boolean
     backdrop: boolean
+    backdropFull: boolean
   }
   replacedObjectIds: string[]
 }

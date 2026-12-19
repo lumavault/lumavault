@@ -10,6 +10,7 @@ import {
   GetDownloadJobEventsResponseSchema,
   ListCandidatesResponseSchema,
   ListDownloadJobsResponseSchema,
+  ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
   RelayStreamFormat,
   RequestMode,
@@ -171,13 +172,15 @@ function renderJob() {
     candidates: [] as ListCandidatesRequest[],
   }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=downloads',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
     },
     sourcesHandlers: {
       listSources: () => create(ListSourcesResponseSchema, {}),
+      listQueuedDownloadJobs: () =>
+        create(ListQueuedDownloadJobsResponseSchema, {}),
       listDownloadJobs: () =>
         create(ListDownloadJobsResponseSchema, {
           jobs: [
@@ -348,13 +351,15 @@ describe('Download job sheet', () => {
 describe('Download job sheet live stats', () => {
   function renderRunning(live: boolean, step = DownloadStep.DOWNLOADING) {
     renderPortal({
-      initialPath: '/admin/cinema',
+      initialPath: '/admin/cinema?tab=downloads',
       iamHandlers: { getViewer: () => superAdminViewer() },
       cinemaHandlers: {
         listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
       },
       sourcesHandlers: {
         listSources: () => create(ListSourcesResponseSchema, {}),
+        listQueuedDownloadJobs: () =>
+          create(ListQueuedDownloadJobsResponseSchema, {}),
         listDownloadJobs: () =>
           create(ListDownloadJobsResponseSchema, {
             jobs: [

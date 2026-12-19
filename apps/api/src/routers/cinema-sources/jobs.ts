@@ -4,9 +4,10 @@ import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { getDownloadJobById } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getDownloadJobPage } from '#/data/cinema/download-job/get-download-job-page.js'
+import { getQueuedDownloadJobsInOrder } from '#/data/cinema/download-job/get-download-job-place.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
 import { requireSuperAdmin } from '#/guards.js'
-import { paged } from '#/lib/paging.js'
+import { paged, pageSize } from '#/lib/paging.js'
 import { parseInput, requiredUuidSchema, uuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 import {
@@ -60,6 +61,20 @@ export const module: ApiModule = {
           (row) => ({ createdAt: row.createdAt, id: row.id }),
         )
         return { jobs: rows.map(downloadJobToWire), nextPageToken }
+      },
+    )
+
+    router.rpc(
+      CinemaSourcesService.method.listQueuedDownloadJobs,
+      async (req, call) => {
+        await requireSuperAdmin(call, ctx)
+        const size = pageSize(req.pageSize)
+        // One extra row tells whether more jobs wait behind the page.
+        const rows = await getQueuedDownloadJobsInOrder(ctx.db, size + 1)
+        return {
+          jobs: rows.slice(0, size).map(downloadJobToWire),
+          more: rows.length > size,
+        }
       },
     )
 

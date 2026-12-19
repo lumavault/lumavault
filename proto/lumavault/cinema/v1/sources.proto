@@ -97,6 +97,12 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Lists queued jobs from the front of the line, in the order downloaders claim them. Jobs
+  // still finding a copy and jobs held for space keep their place.
+  rpc ListQueuedDownloadJobs(ListQueuedDownloadJobsRequest) returns (ListQueuedDownloadJobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Cancels a queued or downloading job. Cancelling an already-cancelled job succeeds. A job
   // that is ready or unavailable fails with FAILED_PRECONDITION.
   rpc CancelDownloadJob(CancelDownloadJobRequest) returns (CancelDownloadJobResponse);
@@ -612,6 +618,17 @@ message ListDownloadJobsRequest {
 message ListDownloadJobsResponse {
   repeated DownloadJob jobs = 1;
   string next_page_token = 2;
+}
+
+message ListQueuedDownloadJobsRequest {
+  // How many jobs from the front to return. Zero means the default page size.
+  uint32 page_size = 1;
+}
+
+message ListQueuedDownloadJobsResponse {
+  repeated DownloadJob jobs = 1;
+  // True when more queued jobs wait behind the last one listed.
+  bool more = 2;
 }
 
 message CancelDownloadJobRequest {

@@ -14,6 +14,10 @@ import type { CatalogMovie, PlayableMovie } from './types.js'
 
 export const posterClaim = alias(iamObjectClaims, 'movie_poster_claim')
 export const backdropClaim = alias(iamObjectClaims, 'movie_backdrop_claim')
+export const backdropFullClaim = alias(
+  iamObjectClaims,
+  'movie_backdrop_full_claim',
+)
 
 function playableMovieFiles(db: DbOrTx) {
   return db
@@ -33,6 +37,7 @@ interface MovieQueryRow {
   movie: typeof cinemaMovies.$inferSelect
   posterObjectId: string | null
   backdropObjectId: string | null
+  backdropFullObjectId: string | null
   addedAt: Date | string | null
   progress: WatchProgressRow | null
 }
@@ -47,6 +52,7 @@ export function toCatalogMovie(row: MovieQueryRow): CatalogMovie {
     runtimeMinutes: row.movie.runtimeMinutes,
     posterObjectId: row.posterObjectId,
     backdropObjectId: row.backdropObjectId,
+    backdropFullObjectId: row.backdropFullObjectId,
     createdAt: row.movie.createdAt,
     addedAt: row.addedAt === null ? null : asDate(row.addedAt),
     progress: row.progress,
@@ -69,6 +75,7 @@ export function getMovieQuery(db: DbOrTx, userId: string) {
       movie: cinemaMovies,
       posterObjectId: posterClaim.objectId,
       backdropObjectId: backdropClaim.objectId,
+      backdropFullObjectId: backdropFullClaim.objectId,
       addedAt: movieFiles.addedAt,
       progress: cinemaWatchProgress,
     })
@@ -88,6 +95,18 @@ export function getMovieQuery(db: DbOrTx, userId: string) {
     .leftJoin(
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaMovies.backdropObjectId),
+    )
+    // A full copy from an older backdrop path would swap a different picture in over the
+    // current one, so it only counts once it matches the smaller copy.
+    .leftJoin(
+      backdropFullClaim,
+      and(
+        activeClaimOn(backdropFullClaim, cinemaMovies.backdropFullObjectId),
+        eq(
+          cinemaMovies.backdropFullSyncedPath,
+          cinemaMovies.backdropSyncedPath,
+        ),
+      ),
     )
   return { query, movieFiles, hasFile: isNotNull(movieFiles.movieId) }
 }
