@@ -18,6 +18,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@lumavault/ui/rpc'
+import type { AudioChoice } from '#/components/sources/audio-language-dialog'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
 import { useRefreshCatalogResults } from '#/components/sources/discover'
 import { isActiveStep } from '#/components/sources/my-requests'
@@ -56,7 +57,8 @@ function isActive(status: RequestStatus): boolean {
 export interface RequestStatuses {
   // Undefined while the first answer loads or after it failed.
   statusOf: (target: SourceTarget) => RequestStatus | undefined
-  // The mode, step, percent, and live stats of the title's job, undefined when none is known.
+  // The mode, step, percent, audio language, and live stats of the title's job, undefined when
+  // none is known.
   progressOf: (target: SourceTarget) => JobProgress | undefined
   anyReady: boolean
 }
@@ -130,6 +132,7 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
         percent: live.percent,
         placeInLine: live.placeInLine,
         live: live.live,
+        audioLanguage: status.audioLanguage,
       }
     },
     anyReady: [...byKey.values()].some(
@@ -182,18 +185,26 @@ export function useRequestTitle() {
 
   return {
     // Runs onRequested once the request is in, such as dismissing the request it replaces.
-    request: (target: RequestTargetInit, onRequested?: () => void) =>
+    request: (
+      target: RequestTargetInit,
+      audio: AudioChoice,
+      onRequested?: () => void,
+    ) =>
       mutation.mutate(
-        { target: { target }, mode: RequestMode.WHEN_READY },
+        { target: { target }, mode: RequestMode.WHEN_READY, ...audio },
         { onSuccess: onRequested },
       ),
     // Asks for Play now or Wait for quality, then runs onRequested, such as opening the watch page.
     watch: (
       target: RequestTargetInit,
       mode: RelayMode,
+      audio: AudioChoice,
       onRequested: () => void,
     ) =>
-      mutation.mutate({ target: { target }, mode }, { onSuccess: onRequested }),
+      mutation.mutate(
+        { target: { target }, mode, ...audio },
+        { onSuccess: onRequested },
+      ),
     isPending: mutation.isPending,
   }
 }

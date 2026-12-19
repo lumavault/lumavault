@@ -13,6 +13,7 @@ import {
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { confirmAudio } from '#test/support/audio-language'
 import {
   makeMovie,
   makeSeries,
@@ -391,6 +392,7 @@ describe('Not available titles in Continue Watching', () => {
     const request = await screen.findByRole('button', { name: 'When ready' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
+    await confirmAudio()
 
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({
@@ -427,6 +429,7 @@ describe('Not available titles in Continue Watching', () => {
     })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
+    await confirmAudio()
 
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]?.target?.target).toEqual({

@@ -1,9 +1,11 @@
+import * as React from 'react'
 import {
   ViewerStep,
   type MyRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
+import { AudioLanguageDialog } from '#/components/sources/audio-language-dialog'
 import {
   isActiveStep,
   isUnavailableStep,
@@ -64,6 +66,7 @@ export function RowActions({
   onDismiss,
 }: RowActionsProps) {
   const { request: requestTitle, isPending } = useRequestTitle()
+  const [choosingAudio, setChoosingAudio] = React.useState(false)
   const target = request.target?.target
   const actionClass = compact ? COMPACT_ACTION_CLASS : ACTION_CLASS
   const iconClass = compact ? 'size-3.5' : 'size-4'
@@ -88,17 +91,25 @@ export function RowActions({
         <ReadyLink request={request} label={label} className={actionClass} />
       ) : null}
       {isUnavailableStep(request.step) && target ? (
-        <Button
-          variant="secondary"
-          disabled={busy || isPending}
-          aria-label={`Request ${label} again`}
-          // The new request replaces this one, so the list keeps one row per title.
-          onClick={() => requestTitle(target, onDismiss)}
-          className={actionClass}
-        >
-          <RotateCcwIcon aria-hidden className={iconClass} />
-          Request again
-        </Button>
+        <>
+          <Button
+            variant="secondary"
+            disabled={busy || isPending}
+            aria-label={`Request ${label} again`}
+            onClick={() => setChoosingAudio(true)}
+            className={actionClass}
+          >
+            <RotateCcwIcon aria-hidden className={iconClass} />
+            Request again
+          </Button>
+          <AudioLanguageDialog
+            open={choosingAudio}
+            label={label}
+            onClose={() => setChoosingAudio(false)}
+            // The new request replaces this one, so the list keeps one row per title.
+            onConfirm={(audio) => requestTitle(target, audio, onDismiss)}
+          />
+        </>
       ) : null}
       <Button
         variant="ghost"

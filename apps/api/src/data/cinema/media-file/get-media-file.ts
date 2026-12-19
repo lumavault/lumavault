@@ -23,10 +23,12 @@ import {
   isNull,
   lte,
   or,
+  sql,
   type SQL,
 } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
+import { mediaFileObjects } from './get-media-file-objects.js'
 import type {
   MediaFileDetails,
   MediaFileFilterMode,
@@ -36,21 +38,24 @@ import type {
 
 const posterClaim = alias(iamObjectClaims, 'media_file_movie_poster_claim')
 
+// Sizes add up every object the file owns, released claims included as the old MP4 join did,
+// while eviction counts only active ones. Rows group by the primary key of each joined table,
+// which lets the selected tables stay whole.
 function selectMediaFiles(db: DbOrTx) {
+  const objects = mediaFileObjects(db)
   return db
     .select({
       file: cinemaMediaFiles,
-      sizeBytes: iamObjectClaims.bytes,
+      sizeBytes:
+        sql<bigint>`coalesce(sum(${iamObjectClaims.bytes}), 0)`.mapWith(BigInt),
       movie: cinemaMovies,
       moviePosterObjectId: posterClaim.objectId,
       episode: cinemaEpisodes,
       series: cinemaSeries,
     })
     .from(cinemaMediaFiles)
-    .innerJoin(
-      iamObjectClaims,
-      eq(iamObjectClaims.objectId, cinemaMediaFiles.objectId),
-    )
+    .innerJoin(objects, eq(objects.mediaFileId, cinemaMediaFiles.id))
+    .innerJoin(iamObjectClaims, eq(iamObjectClaims.objectId, objects.objectId))
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, cinemaMediaFiles.movieId))
     .leftJoin(
       posterClaim,
@@ -58,6 +63,13 @@ function selectMediaFiles(db: DbOrTx) {
     )
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, cinemaMediaFiles.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .groupBy(
+      cinemaMediaFiles.id,
+      cinemaMovies.id,
+      posterClaim.objectId,
+      cinemaEpisodes.id,
+      cinemaSeries.id,
+    )
 }
 
 function filterCondition(filter: MediaFileFilterMode): SQL | undefined {

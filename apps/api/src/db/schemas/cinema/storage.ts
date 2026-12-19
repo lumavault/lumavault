@@ -97,7 +97,7 @@ export const cinemaEvictions = cinemaSchema.table(
       onDelete: 'set null',
     }),
     displayTitle: text('display_title').notNull(),
-    // Video plus subtitles freed.
+    // Every object the file owned, video, audio, and subtitles, freed.
     sizeBytes: bigint('size_bytes', { mode: 'bigint' }).notNull(),
     lastActivityAt: timestamp('last_activity_at', {
       withTimezone: true,

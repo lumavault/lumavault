@@ -1,8 +1,14 @@
+import * as React from 'react'
 import {
   RequestMode,
   RequestStatus,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
+import {
+  AudioLanguageDialog,
+  ORIGINAL_AUDIO,
+  type AudioChoice,
+} from '#/components/sources/audio-language-dialog'
 import {
   RequestProgress,
   type JobProgress,
@@ -24,10 +30,10 @@ const SIZE_CLASS = {
 interface RequestControlProps {
   status: RequestStatus | undefined
   // Requests the title to watch once it is in the library.
-  onRequest: () => void
+  onRequest: (audio: AudioChoice) => void
   // Requests the title to watch through the watch page in Play now or Wait for quality. Left out
   // for a season, which only waits.
-  onWatch?: (mode: RelayMode) => void
+  onWatch?: (mode: RelayMode, audio: AudioChoice) => void
   // What is running for the title, shown while it is on its way.
   progress?: JobProgress
   // What the buttons act on for screen readers, such as "episode 3".
@@ -78,17 +84,55 @@ function WatchButton({
   )
 }
 
-// Play now, Wait for quality, and When ready buttons, which turn into the request's status once
-// pressed.
-export function RequestControl({
+function isRelayMode(mode: RequestMode): mode is RelayMode {
+  return RELAY_MODES.includes(mode as RelayMode)
+}
+
+// Play now, Wait for quality, and When ready buttons, which ask for the audio language and then
+// turn into the request's status.
+export function RequestControl(props: RequestControlProps) {
+  const { onRequest, onWatch, label } = props
+  // The mode pressed while the audio language dialog is open.
+  const [pending, setPending] = React.useState<RequestMode>()
+  return (
+    <>
+      <RequestButtons
+        {...props}
+        onRequest={() => setPending(RequestMode.WHEN_READY)}
+        onWatch={onWatch ? setPending : undefined}
+        onJoin={onWatch ? (mode) => onWatch(mode, ORIGINAL_AUDIO) : undefined}
+      />
+      <AudioLanguageDialog
+        open={pending !== undefined}
+        label={label}
+        onClose={() => setPending(undefined)}
+        onConfirm={(audio) => {
+          if (pending !== undefined && isRelayMode(pending)) {
+            onWatch?.(pending, audio)
+          } else {
+            onRequest(audio)
+          }
+        }}
+      />
+    </>
+  )
+}
+
+function RequestButtons({
   status,
   onRequest,
   onWatch,
   progress,
   label,
+  onJoin,
   disabled = false,
   size = 'lg',
-}: RequestControlProps) {
+}: Omit<RequestControlProps, 'onRequest' | 'onWatch'> & {
+  onRequest: () => void
+  onWatch?: (mode: RelayMode) => void
+  // Opens a job already on its way, which keeps its own audio language.
+  onJoin?: (mode: RelayMode) => void
+}) {
   const sizeClass = SIZE_CLASS[size]
   // The first relay mode a title's job gets keeps it, so only that one is left to join.
   const joinMode = RELAY_MODES.find((mode) => mode === progress?.mode)
@@ -119,12 +163,12 @@ export function RequestControl({
           data-request-status={preparing ? 'preparing' : 'requested'}
           className="inline-flex flex-wrap items-center gap-3"
         >
-          {onWatch ? (
+          {onJoin ? (
             <Button
               variant="default"
               disabled={disabled}
               aria-label={label ? `Play ${label}` : undefined}
-              onClick={() => onWatch(joinMode ?? RequestMode.ASAP)}
+              onClick={() => onJoin(joinMode ?? RequestMode.ASAP)}
               className={sizeClass}
             >
               <PlayIcon aria-hidden className="size-4 fill-current" />

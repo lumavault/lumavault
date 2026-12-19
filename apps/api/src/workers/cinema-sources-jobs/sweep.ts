@@ -206,6 +206,7 @@ export async function chooseCandidatesForJob(
     tmdbClientFor(ctx),
     target,
     rankingRulesFor(job.mode, settings),
+    job,
   )
   const ranking = rankCandidates([...sourceOf.keys()], context)
   const ranked = rankedEvent(job, ranking, sourceOf, sourceErrors)
