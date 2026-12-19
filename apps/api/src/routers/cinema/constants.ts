@@ -15,6 +15,7 @@ export const HOME_OPENING_TITLES = 5
 export const HOME_OPENING_MAX_OVERLAP = 2
 export const HOME_SHELF_TITLES = {
   continueWatching: 'Continue Watching',
+  myList: 'My List',
   recentlyAdded: 'Recently Added',
 } as const
 

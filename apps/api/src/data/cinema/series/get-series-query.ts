@@ -9,7 +9,7 @@ import {
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { and, eq, isNotNull, sql } from 'drizzle-orm'
-import { alias } from 'drizzle-orm/pg-core'
+import { alias, type SelectedFields } from 'drizzle-orm/pg-core'
 
 import type { CatalogSeriesSummary, PlayableSeriesSummary } from './types.js'
 
@@ -106,10 +106,17 @@ export function toPlayableSeries(
   })
 }
 
-export function getSeriesQuery(db: DbOrTx, userId: string, withFile: boolean) {
+// Extra fields are selected beside the card columns, for reads that join more tables.
+export function getSeriesQuery<E extends SelectedFields = Record<never, never>>(
+  db: DbOrTx,
+  userId: string,
+  withFile: boolean,
+  extra?: E,
+) {
   const stats = seriesStats(db, userId, withFile)
   const query = db
     .select({
+      ...(extra as E),
       series: cinemaSeries,
       posterObjectId: posterClaim.objectId,
       backdropObjectId: backdropClaim.objectId,

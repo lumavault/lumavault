@@ -91,6 +91,8 @@ export interface HomeShelf<E extends ShelfEntry = ShelfEntry> {
   kind: ShelfKind
   title: string
   entries: E[]
+  /** Set only on genre shelves. */
+  genreId?: string
 }
 
 /** Entries from several queries, newest first with ties broken by ID, cut to limit. */
@@ -116,6 +118,7 @@ export function shelfToWire(
   return {
     kind: shelf.kind,
     title: shelf.title,
+    genreId: shelf.genreId,
     items: shelf.entries.map((entry) =>
       shelfItemToWire(entry, artUrl, imageUrl),
     ),
