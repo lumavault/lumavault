@@ -16,8 +16,10 @@ import { recordReleaseFailure } from '#/data/cinema/release-history/upsert-relea
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { INFO_HASH_RE } from '#/lib/addons/constants.js'
-import type { AddonPackScope } from '#/lib/addons/index.js'
+import { FALLBACK_LANGUAGE, type AddonPackScope } from '#/lib/addons/index.js'
 import { MAX_DOWNLOAD_ATTEMPTS } from '#/routers/cinema-sources/constants.js'
+
+import { missingAudioPlan } from './missing-audio.js'
 
 type AttemptFailedDetails = MessageInitShape<typeof AttemptFailedEventSchema>
 
@@ -40,7 +42,8 @@ export type FailAttemptOutcome =
  * Fails a job's current candidate: records the failed release, drops it from queued sibling
  * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
  * every attempt. A race that failed before any winner instead falls back to its candidates one
- * at a time. FailDownloadJob and the lease sweep both use it. Lock the job first.
+ * at a time. A job whose last candidates lacked its audio language follows its missing audio
+ * choice instead of ending. FailDownloadJob and the lease sweep both use it. Lock the job first.
  */
 export async function failDownloadAttempt(
   tx: DbOrTx,
@@ -66,8 +69,9 @@ export async function failDownloadAttempt(
   return moveToCandidate(tx, job, input, failed, job.attempts + 1)
 }
 
-// Moves the job to the candidate at attempts, or ends it Unavailable when that is past the
-// attempt limit or the candidate list.
+// Moves the job to the candidate at attempts. Past the attempt limit or the candidate list, it
+// follows the job's missing audio choice when candidates lacked its language, and otherwise
+// ends it Unavailable.
 async function moveToCandidate(
   tx: DbOrTx,
   job: DownloadJobRow,
@@ -75,20 +79,54 @@ async function moveToCandidate(
   failed: NewDownloadJobEvent,
   attempts: number,
 ): Promise<FailAttemptOutcome> {
-  const { error } = input.details
   const candidate = job.candidates?.[attempts]
-  if (attempts >= MAX_DOWNLOAD_ATTEMPTS || !candidate) {
-    await updateDownloadJob(tx, job.id, {
-      status: 'unavailable',
-      attempts,
-      error,
-    })
-    await createDownloadJobEvents(tx, [
-      failed,
-      { jobId: job.id, kind: 'unavailable', details: { error } },
-    ])
-    return { kind: 'unavailable' }
+  if (attempts < MAX_DOWNLOAD_ATTEMPTS && candidate) {
+    return startCandidate(tx, job, input, failed, attempts, candidate)
   }
+  const plan = await missingAudioPlan(tx, job, input.details.kind)
+  if (plan?.kind === 'fall_back') {
+    // A new round in English with the audio check off. A relay job takes them one at a time,
+    // since the downloader gets just the next task.
+    return startCandidate(
+      tx,
+      job,
+      {
+        ...input,
+        advance: {
+          ...input.advance,
+          candidates: plan.candidates,
+          audioLanguage: FALLBACK_LANGUAGE,
+          audioCheck: false,
+          raceWinner: isRelayMode(job.mode) ? 0 : null,
+        },
+      },
+      failed,
+      0,
+      plan.candidates[0]!,
+    )
+  }
+  const error = plan?.error ?? input.details.error
+  await updateDownloadJob(tx, job.id, {
+    status: 'unavailable',
+    attempts,
+    error,
+  })
+  await createDownloadJobEvents(tx, [
+    failed,
+    { jobId: job.id, kind: 'unavailable', details: { error } },
+  ])
+  return { kind: 'unavailable' }
+}
+
+async function startCandidate(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  input: FailAttemptInput,
+  failed: NewDownloadJobEvent,
+  attempts: number,
+  candidate: StoredCandidate,
+): Promise<FailAttemptOutcome> {
+  const { error } = input.details
   const row = await updateDownloadJob(tx, job.id, {
     attempts,
     leaseExpirations: 0,

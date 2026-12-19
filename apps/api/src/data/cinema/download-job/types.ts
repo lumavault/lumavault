@@ -77,6 +77,8 @@ export type LeasedDownloadJobChanges = Partial<
     | 'mediaFileId'
     | 'candidates'
     | 'raceWinner'
+    | 'audioLanguage'
+    | 'audioCheck'
     | 'servingFormat'
     | 'servingStartedAt'
     | 'stalledAt'
