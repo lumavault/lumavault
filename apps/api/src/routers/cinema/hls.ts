@@ -1,12 +1,15 @@
-// Serves HMAC-signed HLS master and media playlists for Cinema playback with selectable
-// audio tracks, because media elements and hls.js do not send Authorization Bearer headers.
+// Serves HMAC-signed HLS master, media and I-frame playlists for Cinema playback, because media
+// elements and hls.js do not send Authorization Bearer headers. Playlists are built from saved
+// object layouts, and every link under a master expires with it.
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { LumaVaultClient } from '@lumavault/sdk'
 import { READ_TICKET_TTL_SECONDS } from '#/auth/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
-import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
-import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
+import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
+import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
+import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
 import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
+import { log } from '#/lib/logger.js'
 import { CINEMA_HLS_PATH } from '#/routes.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import type { Hono } from 'hono'
@@ -15,25 +18,41 @@ import {
   HLS_DEFAULT_BANDWIDTH,
   HLS_EXPIRES_PARAM,
   HLS_FALLBACK_SEGMENT_DURATION_SEC,
-  HLS_LAYOUT_CACHE_MAX_ENTRIES,
   HLS_MIME_TYPE,
   HLS_SIGNATURE_CONTEXT,
   HLS_SIGNATURE_PARAM,
 } from './constants.js'
 import { createMediaUrlSigner, type SignedMediaUrl } from './convert.js'
-import { parseFmp4Layout, type Fmp4Layout } from './hls-bmff.js'
+import { parseFmp4Layout, type ReadObjectRange } from './hls-bmff.js'
 import { canonicalHlsLanguage, formatHlsAudioTrackNames } from './hls-labels.js'
 
-export type HlsUrlSigner = (mediaFileId: string) => SignedMediaUrl
+export type HlsUrlSigner = (
+  mediaFileId: string,
+  ttlSeconds?: number,
+) => SignedMediaUrl
 
 export interface CinemaHlsOptions {
-  readRange?: (
-    objectId: string,
-    start: number,
-    length: number,
-  ) => Promise<Uint8Array>
+  readRange?: ReadObjectRange
   now?: () => number
 }
+
+// One EXT-X tag's attributes in order, each value already formatted (quoted where needed).
+export type HlsAttributes = Array<[name: string, value: string]>
+
+/** A master playlist: renditions, variant streams and I-frame streams, in that order. */
+export interface HlsMaster {
+  media: HlsAttributes[]
+  variants: Array<{ attributes: HlsAttributes; uri: string }>
+  iframeStreams: HlsAttributes[]
+}
+
+// With onError, an object whose layout cannot be read is left out instead of failing the call.
+type LoadLayouts = (
+  objectIds: readonly string[],
+  onError?: (err: unknown, objectId: string) => void,
+) => Promise<Map<string, ObjectLayout>>
+
+const VIDEO_RANGE_TO_HLS = { sdr: 'SDR', pq: 'PQ', hlg: 'HLG' } as const
 
 function signature(secret: string, relPath: string, exp: string): string {
   return createHmac('sha256', secret)
@@ -52,92 +71,104 @@ function signHlsPath(
   return `${apiUrl}${CINEMA_HLS_PATH}${relPath}?${HLS_EXPIRES_PARAM}=${exp}&${HLS_SIGNATURE_PARAM}=${sig}`
 }
 
+// The link's expiry in epoch seconds when it is authentic and current, else the status to return.
 function verifyHlsQuery(
   secret: string,
   relPath: string,
   expParam: string | undefined,
   sigParam: string | undefined,
   nowSeconds: number,
-): 200 | 401 | 403 {
+): { exp: number } | { status: 401 | 403 } {
   if (!expParam || !sigParam) {
-    return 401
+    return { status: 401 }
   }
   if (!/^\d+$/.test(expParam)) {
-    return 403
+    return { status: 403 }
   }
   const expected = Buffer.from(signature(secret, relPath, expParam))
   const actual = Buffer.from(sigParam)
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    return 403
+    return { status: 403 }
   }
   const exp = Number(expParam)
   if (!Number.isSafeInteger(exp) || nowSeconds > exp) {
-    return 401
+    return { status: 401 }
   }
-  return 200
+  return { exp }
 }
 
-function escapeHlsAttr(value: string): string {
-  return value.replace(/["\r\n]/g, '')
+function quoted(value: string): string {
+  return `"${value.replace(/["\r\n]/g, '')}"`
 }
 
-function renderMasterPlaylist(
-  apiUrl: string,
-  secret: string,
-  mediaFileId: string,
-  tracks: readonly AudioTrackRow[],
-  expSeconds: number,
-): string {
-  const lines = ['#EXTM3U', '#EXT-X-VERSION:7']
-  // HLS requires unique NAME values and at most one DEFAULT=YES within a group.
-  const names = formatHlsAudioTrackNames(tracks)
-  let defaultEmitted = false
-  tracks.forEach((track, index) => {
-    const name = escapeHlsAttr(names[index]!)
-    const language = escapeHlsAttr(canonicalHlsLanguage(track.language))
-    const isDefault = track.isDefault && !defaultEmitted ? 'YES' : 'NO'
-    if (track.isDefault) {
-      defaultEmitted = true
-    }
-    const uri = signHlsPath(
-      apiUrl,
-      secret,
-      `/${mediaFileId}/audio/${track.id}.m3u8`,
-      expSeconds,
-    )
-    lines.push(
-      `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="${name}",LANGUAGE="${language}",DEFAULT=${isDefault},AUTOSELECT=YES,URI="${uri}"`,
-    )
-  })
+function attributeList(attributes: HlsAttributes): string {
+  return attributes.map(([name, value]) => `${name}=${value}`).join(',')
+}
 
-  const videoUri = signHlsPath(
-    apiUrl,
-    secret,
-    `/${mediaFileId}/video.m3u8`,
-    expSeconds,
-  )
-  const audioGroup = tracks.length > 0 ? ',AUDIO="audio"' : ''
-  lines.push(
-    `#EXT-X-STREAM-INF:BANDWIDTH=${HLS_DEFAULT_BANDWIDTH}${audioGroup}`,
-  )
-  lines.push(videoUri)
+/** Renders a master playlist, so later groups and attributes need no new renderer. */
+export function renderMasterPlaylist(master: HlsMaster): string {
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS']
+  for (const media of master.media) {
+    lines.push(`#EXT-X-MEDIA:${attributeList(media)}`)
+  }
+  for (const variant of master.variants) {
+    lines.push(`#EXT-X-STREAM-INF:${attributeList(variant.attributes)}`)
+    lines.push(variant.uri)
+  }
+  for (const iframe of master.iframeStreams) {
+    lines.push(`#EXT-X-I-FRAME-STREAM-INF:${attributeList(iframe)}`)
+  }
   return `${lines.join('\n')}\n`
 }
 
+// Peak bits per second over the fragments, measured on the bytes pick returns.
+function peakBitrate(
+  layout: ObjectLayout | undefined,
+  pick: (fragment: ObjectLayout['fragments'][number]) => number,
+): number {
+  let peak = 0
+  for (const fragment of layout?.fragments ?? []) {
+    if (fragment.durationSeconds > 0) {
+      peak = Math.max(peak, (pick(fragment) * 8) / fragment.durationSeconds)
+    }
+  }
+  return Math.ceil(peak)
+}
+
+function videoAttributes(video: ObjectLayout | undefined): HlsAttributes {
+  const attributes: HlsAttributes = []
+  if (video?.width && video.height) {
+    attributes.push(['RESOLUTION', `${video.width}x${video.height}`])
+  }
+  if (video?.videoRange) {
+    attributes.push(['VIDEO-RANGE', VIDEO_RANGE_TO_HLS[video.videoRange]])
+  }
+  return attributes
+}
+
+// CODECS must name every codec a player needs, so it is left out when any one is unknown.
+function codecsAttribute(
+  codecs: Array<string | null | undefined>,
+): HlsAttributes {
+  if (codecs.some((codec) => !codec)) {
+    return []
+  }
+  return [['CODECS', quoted([...new Set(codecs)].join(','))]]
+}
+
 function renderMediaPlaylist(
-  gatewayUrl: string,
-  sizeBytes: number,
-  layout: Fmp4Layout,
+  segmentUrl: string,
+  layout: ObjectLayout,
+  iframesOnly: boolean,
 ): string {
-  const maxDuration = layout.segments.reduce(
-    (max, seg) => Math.max(max, seg.durationSeconds),
+  const maxDuration = layout.fragments.reduce(
+    (max, fragment) => Math.max(max, fragment.durationSeconds),
     0,
   )
   const targetDuration = Math.max(
     1,
     Math.ceil(maxDuration || HLS_FALLBACK_SEGMENT_DURATION_SEC),
   )
-
   const lines = [
     '#EXTM3U',
     '#EXT-X-VERSION:7',
@@ -145,45 +176,86 @@ function renderMediaPlaylist(
     '#EXT-X-MEDIA-SEQUENCE:0',
     '#EXT-X-PLAYLIST-TYPE:VOD',
   ]
-
-  if (layout.initRange) {
-    lines.push(
-      `#EXT-X-MAP:URI="${gatewayUrl}",BYTERANGE="${layout.initRange.length}@${layout.initRange.offset}"`,
+  if (iframesOnly) {
+    lines.push('#EXT-X-I-FRAMES-ONLY')
+  }
+  const initLength = layout.initLength ?? 0
+  if (initLength > 0) {
+    lines.push(`#EXT-X-MAP:URI="${segmentUrl}",BYTERANGE="${initLength}@0"`)
+  }
+  const push = (duration: number, length: number, offset: number) => {
+    lines.push(`#EXTINF:${duration.toFixed(6)},`)
+    lines.push(`#EXT-X-BYTERANGE:${length}@${offset}`)
+    lines.push(segmentUrl)
+  }
+  for (const fragment of layout.fragments) {
+    push(
+      fragment.durationSeconds,
+      iframesOnly ? fragment.iframeLength : fragment.length,
+      fragment.offset,
     )
   }
-
-  if (layout.segments.length > 0) {
-    for (const seg of layout.segments) {
-      lines.push(`#EXTINF:${seg.durationSeconds.toFixed(6)},`)
-      lines.push(`#EXT-X-BYTERANGE:${seg.length}@${seg.offset}`)
-      lines.push(gatewayUrl)
-    }
-  } else if (layout.initRange && sizeBytes > layout.initRange.length) {
-    const remaining = sizeBytes - layout.initRange.length
-    lines.push(`#EXTINF:${HLS_FALLBACK_SEGMENT_DURATION_SEC.toFixed(6)},`)
-    lines.push(`#EXT-X-BYTERANGE:${remaining}@${layout.initRange.length}`)
-    lines.push(gatewayUrl)
-  } else if (sizeBytes > 0) {
-    lines.push(`#EXTINF:${HLS_FALLBACK_SEGMENT_DURATION_SEC.toFixed(6)},`)
-    lines.push(`#EXT-X-BYTERANGE:${sizeBytes}@0`)
-    lines.push(gatewayUrl)
-  } else {
-    lines.push(`#EXTINF:${HLS_FALLBACK_SEGMENT_DURATION_SEC.toFixed(6)},`)
-    lines.push(gatewayUrl)
+  // An object with no fragments still plays as one segment after its init box.
+  if (
+    !iframesOnly &&
+    layout.fragments.length === 0 &&
+    layout.sizeBytes > initLength
+  ) {
+    push(
+      HLS_FALLBACK_SEGMENT_DURATION_SEC,
+      layout.sizeBytes - initLength,
+      initLength,
+    )
   }
-
   lines.push('#EXT-X-ENDLIST')
   return `${lines.join('\n')}\n`
 }
 
-/** Signs a Cinema media file ID into a short-lived HLS master playlist URL. */
+/** Builds a Gateway range reader over the internal Gateway URL with the service key. */
+export function createGatewayRangeReader(
+  ctx: Pick<ModuleContext, 'config'>,
+): ReadObjectRange {
+  const client = new LumaVaultClient({
+    baseUrl: ctx.config.gatewayInternalUrl,
+    serviceKey: ctx.config.serviceKey,
+  })
+  return (objectId, start, length) => client.readRange(objectId, start, length)
+}
+
+/**
+ * Parses an object's layout from the Gateway and saves it. Returns null when the Gateway has
+ * no such object. A failed save is logged, since the parsed layout still serves this request.
+ */
+export async function saveObjectLayout(
+  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  objectId: string,
+  readRange: ReadObjectRange,
+): Promise<ObjectLayout | null> {
+  const stored = await ctx.gateway.stat(objectId)
+  if (!stored) {
+    return null
+  }
+  const layout = await parseFmp4Layout(
+    objectId,
+    Number(stored.sizeBytes),
+    readRange,
+  )
+  try {
+    await createObjectLayout(ctx.db, objectId, layout)
+  } catch (err) {
+    log().error({ err, object_id: objectId }, 'failed to save an object layout')
+  }
+  return layout
+}
+
+/** Signs a Cinema media file ID into an HLS master playlist URL, by default for 6 hours. */
 export function createHlsUrlSigner(
   ctx: Pick<ModuleContext, 'config'>,
   now: () => number = Date.now,
 ): HlsUrlSigner {
   const { apiUrl, ticketSecret } = ctx.config
-  return (mediaFileId) => {
-    const expSeconds = Math.floor(now() / 1000) + READ_TICKET_TTL_SECONDS
+  return (mediaFileId, ttlSeconds = READ_TICKET_TTL_SECONDS) => {
+    const expSeconds = Math.floor(now() / 1000) + ttlSeconds
     return {
       url: signHlsPath(
         apiUrl,
@@ -196,159 +268,171 @@ export function createHlsUrlSigner(
   }
 }
 
-/** Mounts the HMAC-signed Cinema HLS master and media playlist routes on app. */
+/** Mounts the HMAC-signed Cinema HLS master, media and I-frame playlist routes on app. */
 export function mountCinemaHlsRoutes(
   app: Hono,
   ctx: Pick<ModuleContext, 'config' | 'db' | 'gateway'>,
   options: CinemaHlsOptions = {},
 ): void {
   const now = options.now ?? Date.now
-  const signMediaUrl = createMediaUrlSigner(ctx)
-  const gatewayClient = new LumaVaultClient({
-    baseUrl: ctx.config.gatewayInternalUrl,
-    serviceKey: ctx.config.serviceKey,
-  })
-  const readRange =
-    options.readRange ??
-    ((objectId: string, start: number, length: number) =>
-      gatewayClient.readRange(objectId, start, length))
-
-  // Storage Core objects are immutable, so parsed fMP4 box layouts can be cached by object ID.
-  const layoutCache = new Map<string, Fmp4Layout>()
-  async function getFmp4Layout(
-    objectId: string,
-    sizeBytes: number,
-  ): Promise<Fmp4Layout> {
-    const cached = layoutCache.get(objectId)
-    if (cached) {
-      layoutCache.delete(objectId)
-      layoutCache.set(objectId, cached)
-      return cached
-    }
-    const layout = await parseFmp4Layout(objectId, sizeBytes, readRange)
-    if (layoutCache.size >= HLS_LAYOUT_CACHE_MAX_ENTRIES) {
-      const oldestKey = layoutCache.keys().next().value
-      if (oldestKey !== undefined) {
-        layoutCache.delete(oldestKey)
-      }
-    }
-    layoutCache.set(objectId, layout)
-    return layout
-  }
-
+  const readRange = options.readRange ?? createGatewayRangeReader(ctx)
+  const { apiUrl, ticketSecret } = ctx.config
   const playlistHeaders = {
     'content-type': HLS_MIME_TYPE,
     'cache-control': 'no-store',
   }
 
+  // Saved layouts first; an object the sweep has not reached yet is parsed now.
+  const loadLayouts: LoadLayouts = async (objectIds, onError) => {
+    const layouts = await listObjectLayouts(ctx.db, objectIds)
+    for (const objectId of objectIds) {
+      if (layouts.has(objectId)) {
+        continue
+      }
+      try {
+        const layout = await saveObjectLayout(ctx, objectId, readRange)
+        if (layout) {
+          layouts.set(objectId, layout)
+        }
+      } catch (err) {
+        if (!onError) {
+          throw err
+        }
+        onError(err, objectId)
+      }
+    }
+    return layouts
+  }
+
+  // Read tickets always last READ_TICKET_TTL_SECONDS from their signing time, so signing as of
+  // that long before the link's expiry makes segment tickets expire with it.
+  const segmentUrl = (objectId: string, expSeconds: number) =>
+    createMediaUrlSigner(
+      ctx,
+      () => new Date((expSeconds - READ_TICKET_TTL_SECONDS) * 1000),
+    )(objectId).url
+
+  const objectLink = (objectId: string, kind: string, expSeconds: number) =>
+    signHlsPath(
+      apiUrl,
+      ticketSecret,
+      `/objects/${objectId}/${kind}.m3u8`,
+      expSeconds,
+    )
+
   app.get(`${CINEMA_HLS_PATH}/:mediaFileId/master.m3u8`, async (c) => {
     const mediaFileId = c.req.param('mediaFileId')
-    const relPath = `/${mediaFileId}/master.m3u8`
-    const status = verifyHlsQuery(
-      ctx.config.ticketSecret,
-      relPath,
+    const verified = verifyHlsQuery(
+      ticketSecret,
+      `/${mediaFileId}/master.m3u8`,
       c.req.query(HLS_EXPIRES_PARAM),
       c.req.query(HLS_SIGNATURE_PARAM),
       Math.floor(now() / 1000),
     )
-    if (status !== 200) {
-      return c.body(null, status)
+    if ('status' in verified) {
+      return c.body(null, verified.status)
     }
-
     const variant = await getFirstVideoVariant(ctx.db, mediaFileId)
     if (!variant) {
       return c.body(null, 404)
     }
-
     const tracks = (
       await listAudioTracksByMediaFileId(ctx.db, mediaFileId)
     ).filter((track) => track.objectId !== null)
-
-    const expSeconds = Math.floor(now() / 1000) + READ_TICKET_TTL_SECONDS
-    const body = renderMasterPlaylist(
-      ctx.config.apiUrl,
-      ctx.config.ticketSecret,
-      mediaFileId,
-      tracks,
-      expSeconds,
+    const audioObjectIds = tracks.map((track) => track.objectId!)
+    // A master without codecs still plays, so an unreadable layout only drops its attributes.
+    const layouts = await loadLayouts(
+      [variant.objectId, ...audioObjectIds],
+      (err, objectId) =>
+        log().error(
+          { err, object_id: objectId },
+          'failed to read an object layout',
+        ),
     )
+    const video = layouts.get(variant.objectId)
+    const exp = verified.exp
+
+    // HLS requires unique NAME values and at most one DEFAULT=YES within a group.
+    const names = formatHlsAudioTrackNames(tracks)
+    const defaultIndex = tracks.findIndex((track) => track.isDefault)
+    const media: HlsAttributes[] = tracks.map((track, index) => [
+      ['TYPE', 'AUDIO'],
+      ['GROUP-ID', quoted('audio')],
+      ['NAME', quoted(names[index]!)],
+      ['LANGUAGE', quoted(canonicalHlsLanguage(track.language))],
+      ['DEFAULT', index === defaultIndex ? 'YES' : 'NO'],
+      ['AUTOSELECT', 'YES'],
+      ['URI', quoted(objectLink(track.objectId!, 'media', exp))],
+    ])
+
+    const videoPeak = peakBitrate(video, (f) => f.length)
+    const audioPeak = Math.max(
+      0,
+      ...audioObjectIds.map((id) =>
+        peakBitrate(layouts.get(id), (f) => f.length),
+      ),
+    )
+    const bandwidth =
+      videoPeak > 0 ? videoPeak + audioPeak : HLS_DEFAULT_BANDWIDTH
+    const attributes: HlsAttributes = [
+      ['BANDWIDTH', String(bandwidth)],
+      ...codecsAttribute([
+        video?.codec,
+        ...audioObjectIds.map((id) => layouts.get(id)?.codec),
+      ]),
+      ...videoAttributes(video),
+    ]
+    if (tracks.length > 0) {
+      attributes.push(['AUDIO', quoted('audio')])
+    }
+
+    const iframeStreams: HlsAttributes[] =
+      video && video.fragments.length > 0
+        ? [
+            [
+              ['BANDWIDTH', String(peakBitrate(video, (f) => f.iframeLength))],
+              ...codecsAttribute([video.codec]),
+              ...videoAttributes(video),
+              ['URI', quoted(objectLink(variant.objectId, 'iframes', exp))],
+            ],
+          ]
+        : []
+
+    const body = renderMasterPlaylist({
+      media,
+      variants: [
+        { attributes, uri: objectLink(variant.objectId, 'media', exp) },
+      ],
+      iframeStreams,
+    })
     return c.body(body, 200, playlistHeaders)
   })
 
-  app.get(`${CINEMA_HLS_PATH}/:mediaFileId/video.m3u8`, async (c) => {
-    const mediaFileId = c.req.param('mediaFileId')
-    const relPath = `/${mediaFileId}/video.m3u8`
-    const status = verifyHlsQuery(
-      ctx.config.ticketSecret,
-      relPath,
-      c.req.query(HLS_EXPIRES_PARAM),
-      c.req.query(HLS_SIGNATURE_PARAM),
-      Math.floor(now() / 1000),
-    )
-    if (status !== 200) {
-      return c.body(null, status)
-    }
-
-    const variant = await getFirstVideoVariant(ctx.db, mediaFileId)
-    if (!variant) {
-      return c.body(null, 404)
-    }
-
-    const stored = await ctx.gateway.stat(variant.objectId)
-    if (!stored) {
-      return c.body(null, 404)
-    }
-
-    const sizeBytes = Number(stored.sizeBytes)
-    const layout = await getFmp4Layout(variant.objectId, sizeBytes)
-    const signed = signMediaUrl(variant.objectId)
-    const body = renderMediaPlaylist(signed.url, sizeBytes, layout)
-    return c.body(body, 200, playlistHeaders)
-  })
-
-  app.get(`${CINEMA_HLS_PATH}/:mediaFileId/audio/:trackFile`, async (c) => {
-    const mediaFileId = c.req.param('mediaFileId')
-    const trackFile = c.req.param('trackFile')
-    if (!trackFile.endsWith('.m3u8')) {
-      return c.body(null, 404)
-    }
-    const trackId = trackFile.slice(0, -'.m3u8'.length)
-    const relPath = `/${mediaFileId}/audio/${trackId}.m3u8`
-    const status = verifyHlsQuery(
-      ctx.config.ticketSecret,
-      relPath,
-      c.req.query(HLS_EXPIRES_PARAM),
-      c.req.query(HLS_SIGNATURE_PARAM),
-      Math.floor(now() / 1000),
-    )
-    if (status !== 200) {
-      return c.body(null, status)
-    }
-
-    const media = await getMediaFileById(ctx.db, mediaFileId)
-    if (!media) {
-      return c.body(null, 404)
-    }
-
-    const tracks = await listAudioTracksByMediaFileId(ctx.db, mediaFileId)
-    const track = tracks.find(
-      (item) => item.id === trackId && item.objectId !== null,
-    )
-    if (!track || !track.objectId) {
-      return c.body(null, 404)
-    }
-
-    const stored = await ctx.gateway.stat(track.objectId)
-    if (!stored) {
-      return c.body(null, 404)
-    }
-
-    const sizeBytes = Number(stored.sizeBytes)
-    const layout = await getFmp4Layout(track.objectId, sizeBytes)
-    const signed = signMediaUrl(track.objectId)
-    const body = renderMediaPlaylist(signed.url, sizeBytes, layout)
-    return c.body(body, 200, playlistHeaders)
-  })
+  for (const kind of ['media', 'iframes'] as const) {
+    app.get(`${CINEMA_HLS_PATH}/objects/:objectId/${kind}.m3u8`, async (c) => {
+      const objectId = c.req.param('objectId')
+      const verified = verifyHlsQuery(
+        ticketSecret,
+        `/objects/${objectId}/${kind}.m3u8`,
+        c.req.query(HLS_EXPIRES_PARAM),
+        c.req.query(HLS_SIGNATURE_PARAM),
+        Math.floor(now() / 1000),
+      )
+      if ('status' in verified) {
+        return c.body(null, verified.status)
+      }
+      const layout = (await loadLayouts([objectId])).get(objectId)
+      if (!layout) {
+        return c.body(null, 404)
+      }
+      const body = renderMediaPlaylist(
+        segmentUrl(objectId, verified.exp),
+        layout,
+        kind === 'iframes',
+      )
+      return c.body(body, 200, playlistHeaders)
+    })
+  }
 }
 
 export const module: ApiModule = {

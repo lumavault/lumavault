@@ -875,6 +875,7 @@ describe('migrations', () => {
         'media_files',
         'movies',
         'my_list',
+        'object_layouts',
         'pending_releases',
         'people',
         'playback_events',

@@ -60,7 +60,7 @@ export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 export const HLS_SIGNATURE_CONTEXT = 'lumavault-cinema-hls'
 export const HLS_SIGNATURE_PARAM = 'sig'
 export const HLS_EXPIRES_PARAM = 'exp'
-export const HLS_MIN_RENDITION_TRACKS = 2
+// Master BANDWIDTH for a variant whose fragment sizes are unknown.
 export const HLS_DEFAULT_BANDWIDTH = 5_000_000
 export const HLS_FALLBACK_SEGMENT_DURATION_SEC = 6
 
@@ -69,9 +69,6 @@ export const HLS_BOX_HEADER_PROBE_BYTES = 16
 export const HLS_INLINE_PARSE_MAX_BYTES = 256 * 1024
 export const HLS_MAX_MOOV_BYTES = 16 * 1024 * 1024
 export const HLS_MAX_MOOF_BYTES = 4 * 1024 * 1024
-
-// Bounded in-memory LRU cache capacity for parsed immutable fMP4 object layouts.
-export const HLS_LAYOUT_CACHE_MAX_ENTRIES = 128
 
 // Characters of the filter hash a title list page token carries.
 export const TITLE_LIST_FINGERPRINT_LENGTH = 16

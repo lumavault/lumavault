@@ -23,7 +23,6 @@ import { queueNextEpisode } from '#/routers/cinema-sources/auto-queue.js'
 import type { ApiModule } from '#/server/modules.js'
 import { getOriginalLanguage } from '#/services/cinema-library/index.js'
 
-import { HLS_MIN_RENDITION_TRACKS } from './constants.js'
 import {
   audioTrackToWire,
   createArtUrlSigner,
@@ -146,13 +145,8 @@ export const module: ApiModule = {
       }
       const signed = signMediaUrl(lookup.source.file.objectId)
       const mp4Source = playbackSourceToWire(lookup.source.file, signed)
-      const renditionCount = audioTracks.filter(
-        (track) => track.objectId !== null,
-      ).length
       const sources =
-        videoVariant !== null &&
-        renditionCount >= HLS_MIN_RENDITION_TRACKS &&
-        supportsHlsContainer(req.capabilities)
+        videoVariant !== null && supportsHlsContainer(req.capabilities)
           ? [
               hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
               mp4Source,
