@@ -7,11 +7,20 @@ import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sou
 import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
 import { ShortcutButton } from '@lumavault/ui/components/ui/custom/shortcut-button'
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@lumavault/ui/components/ui/tabs'
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import { CinemaStatStrip } from '#/components/admin/cinema/cinema-stat-strip'
 import {
+  CINEMA_SECTIONS,
   CINEMA_SHORTCUTS,
+  cinemaSectionFromSearch,
+  type CinemaSectionKey,
   type LibraryTabKey,
 } from '#/components/admin/cinema/constants'
 import { LibraryFilesCard } from '#/components/admin/cinema/library-files-card'
@@ -29,6 +38,8 @@ import { FilmIcon, UploadIcon } from 'lucide-react'
 const PAGE_SIZE = 25
 
 function AdminCinemaPage() {
+  const { tab: section } = Route.useSearch()
+  const navigate = Route.useNavigate()
   const pagination = useCursorPagination()
   const downloadsPagination = useCursorPagination()
   const evictionsPagination = useCursorPagination()
@@ -83,6 +94,8 @@ function AdminCinemaPage() {
     CinemaSourcesService.method.listDownloadJobs,
     { pageSize: PAGE_SIZE, pageToken: downloadsPagination.pageToken },
     {
+      // The history page refreshes every few seconds, so it loads only while its tab is open.
+      enabled: section === 'downloads',
       placeholderData: (previous) => previous,
       refetchInterval: DOWNLOADS_REFRESH_MS,
     },
@@ -160,100 +173,134 @@ function AdminCinemaPage() {
         />
       </div>
 
-      <LibraryFilesCard
-        tab={tab}
-        onTabChange={(next) => {
-          setTab(next)
-          setQuery('')
-          pagination.reset()
-        }}
-        query={query}
-        onQueryChange={(next) => {
-          setQuery(next)
-          pagination.reset()
-        }}
-        files={activeFiles}
-        series={seriesQuery.data?.series ?? []}
-        isPending={activeLibraryQuery.isPending}
-        errorMessage={
-          activeLibraryQuery.error
-            ? rpcErrorMessage(
-                activeLibraryQuery.error,
-                'Could not load library files.',
-              )
-            : undefined
+      <Tabs
+        value={section}
+        onValueChange={(next) =>
+          void navigate({
+            search: { tab: next as CinemaSectionKey },
+            replace: true,
+          })
         }
-        hasPrevious={pagination.hasPrevious}
-        nextPageToken={activeNextPageToken}
-        onPrevious={pagination.goPrevious}
-        onNext={pagination.goNext}
-      />
+        className="gap-6"
+      >
+        <TabsList aria-label="Cinema library sections">
+          {CINEMA_SECTIONS.map(({ value, label, icon: Icon }) => (
+            <TabsTrigger key={value} value={value}>
+              <Icon data-icon="inline-start" />
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-      <SourcesCard
-        sources={sourcesQuery.data?.sources ?? []}
-        isPending={sourcesQuery.isPending}
-        errorMessage={
-          sourcesQuery.error
-            ? rpcErrorMessage(sourcesQuery.error, 'Could not load sources.')
-            : undefined
-        }
-      />
+        <TabsContent value="library">
+          <LibraryFilesCard
+            tab={tab}
+            onTabChange={(next) => {
+              setTab(next)
+              setQuery('')
+              pagination.reset()
+            }}
+            query={query}
+            onQueryChange={(next) => {
+              setQuery(next)
+              pagination.reset()
+            }}
+            files={activeFiles}
+            series={seriesQuery.data?.series ?? []}
+            isPending={activeLibraryQuery.isPending}
+            errorMessage={
+              activeLibraryQuery.error
+                ? rpcErrorMessage(
+                    activeLibraryQuery.error,
+                    'Could not load library files.',
+                  )
+                : undefined
+            }
+            hasPrevious={pagination.hasPrevious}
+            nextPageToken={activeNextPageToken}
+            onPrevious={pagination.goPrevious}
+            onNext={pagination.goNext}
+          />
+        </TabsContent>
 
-      <DownloadsCard
-        jobs={jobsQuery.data?.jobs ?? []}
-        activeJobs={activeJobs.jobs ?? []}
-        isPending={jobsQuery.isPending || activeJobs.isPending}
-        errorMessage={
-          (jobsQuery.error ?? activeJobs.error)
-            ? rpcErrorMessage(
-                jobsQuery.error ?? activeJobs.error,
-                'Could not load downloads.',
-              )
-            : undefined
-        }
-        hasPrevious={downloadsPagination.hasPrevious}
-        nextPageToken={jobsQuery.data?.nextPageToken ?? ''}
-        onPrevious={downloadsPagination.goPrevious}
-        onNext={downloadsPagination.goNext}
-      />
+        <TabsContent value="downloads">
+          <DownloadsCard
+            jobs={jobsQuery.data?.jobs ?? []}
+            activeJobs={activeJobs.jobs ?? []}
+            isPending={jobsQuery.isPending || activeJobs.isPending}
+            errorMessage={
+              (jobsQuery.error ?? activeJobs.error)
+                ? rpcErrorMessage(
+                    jobsQuery.error ?? activeJobs.error,
+                    'Could not load downloads.',
+                  )
+                : undefined
+            }
+            hasPrevious={downloadsPagination.hasPrevious}
+            nextPageToken={jobsQuery.data?.nextPageToken ?? ''}
+            onPrevious={downloadsPagination.goPrevious}
+            onNext={downloadsPagination.goNext}
+          />
+        </TabsContent>
 
-      <QualityCard
-        presets={qualityQuery.data?.presets}
-        isPending={qualityQuery.isPending}
-        errorMessage={
-          qualityQuery.error
-            ? rpcErrorMessage(qualityQuery.error, 'Could not load quality.')
-            : undefined
-        }
-      />
+        <TabsContent value="settings" className="flex flex-col gap-6">
+          <SourcesCard
+            sources={sourcesQuery.data?.sources ?? []}
+            isPending={sourcesQuery.isPending}
+            errorMessage={
+              sourcesQuery.error
+                ? rpcErrorMessage(sourcesQuery.error, 'Could not load sources.')
+                : undefined
+            }
+          />
 
-      <StorageCard
-        storage={storageQuery.data?.storage}
-        isPending={storageQuery.isPending}
-        errorMessage={
-          storageQuery.error
-            ? rpcErrorMessage(storageQuery.error, 'Could not load storage.')
-            : undefined
-        }
-      />
+          <QualityCard
+            presets={qualityQuery.data?.presets}
+            isPending={qualityQuery.isPending}
+            errorMessage={
+              qualityQuery.error
+                ? rpcErrorMessage(qualityQuery.error, 'Could not load quality.')
+                : undefined
+            }
+          />
 
-      <EvictionsCard
-        evictions={evictionsQuery.data?.evictions ?? []}
-        isPending={evictionsQuery.isPending}
-        errorMessage={
-          evictionsQuery.error
-            ? rpcErrorMessage(evictionsQuery.error, 'Could not load evictions.')
-            : undefined
-        }
-        hasPrevious={evictionsPagination.hasPrevious}
-        nextPageToken={evictionsQuery.data?.nextPageToken ?? ''}
-        onPrevious={evictionsPagination.goPrevious}
-        onNext={evictionsPagination.goNext}
-      />
+          <StorageCard
+            storage={storageQuery.data?.storage}
+            isPending={storageQuery.isPending}
+            errorMessage={
+              storageQuery.error
+                ? rpcErrorMessage(storageQuery.error, 'Could not load storage.')
+                : undefined
+            }
+          />
+        </TabsContent>
+
+        <TabsContent value="evictions">
+          <EvictionsCard
+            evictions={evictionsQuery.data?.evictions ?? []}
+            isPending={evictionsQuery.isPending}
+            errorMessage={
+              evictionsQuery.error
+                ? rpcErrorMessage(
+                    evictionsQuery.error,
+                    'Could not load evictions.',
+                  )
+                : undefined
+            }
+            hasPrevious={evictionsPagination.hasPrevious}
+            nextPageToken={evictionsQuery.data?.nextPageToken ?? ''}
+            onPrevious={evictionsPagination.goPrevious}
+            onNext={evictionsPagination.goNext}
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }
 
 export const Route = createFileRoute('/_portal/admin/cinema')({
+  validateSearch: (search: Record<string, unknown>) => ({
+    tab: cinemaSectionFromSearch(search.tab),
+  }),
   component: AdminCinemaPage,
 })

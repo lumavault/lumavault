@@ -173,7 +173,7 @@ function renderDownloads(
     stream,
   }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=downloads',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
