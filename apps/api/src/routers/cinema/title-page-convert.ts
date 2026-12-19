@@ -1,23 +1,34 @@
 // Conversions for the title page RPCs between CinemaService wire types and the API's own values.
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import {
+  CatalogKind,
   CrewRole,
+  TitleState,
   type CastMemberSchema,
   type CatalogSearchResultSchema,
   type CrewMemberSchema,
   type EpisodeSchema,
+  type GetTitleRequest,
   type PersonSchema,
   type SeasonSchema,
   type SeriesSchema,
   type TrailerSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import type { TitleCredit } from '#/data/cinema/credit/types.js'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import type { CatalogEpisode } from '#/data/cinema/episode/types.js'
 import type { GenreRow } from '#/data/cinema/genre/types.js'
 import type { PersonSummary } from '#/data/cinema/person/types.js'
 import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
 import type { SimilarTitleWithArt } from '#/data/cinema/similar-title/types.js'
+import type { TitleKind } from '#/data/cinema/title.js'
 import type { StoredTrailer } from '#/db/schemas/cinema.js'
+import {
+  parseInput,
+  positiveIntSchema,
+  requiredUuidSchema,
+} from '#/lib/validation.js'
+import { z } from 'zod'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
 import {
@@ -31,35 +42,129 @@ import {
 function groupSeasons(
   episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
+  states: Map<string, TitleState> | undefined,
 ): MessageInitShape<typeof SeasonSchema>[] {
   const seasons: {
     seasonNumber: number
     episodes: MessageInitShape<typeof EpisodeSchema>[]
   }[] = []
   for (const ep of episodes) {
+    const wire = {
+      ...episodeToWire(ep, artUrl),
+      state: states?.get(ep.id) ?? TitleState.UNSPECIFIED,
+    }
     const last = seasons[seasons.length - 1]
     if (last && last.seasonNumber === ep.seasonNumber) {
-      last.episodes.push(episodeToWire(ep, artUrl))
+      last.episodes.push(wire)
     } else {
-      seasons.push({
-        seasonNumber: ep.seasonNumber,
-        episodes: [episodeToWire(ep, artUrl)],
-      })
+      seasons.push({ seasonNumber: ep.seasonNumber, episodes: [wire] })
     }
   }
   return seasons
 }
 
-/** A series with its episodes, file or not, grouped into ascending seasons. */
+/**
+ * A series with its episodes, file or not, grouped into ascending seasons. Each episode carries
+ * its state when states has it.
+ */
 export function seriesToWire(
   series: CatalogSeriesSummary,
   episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
+  states?: Map<string, TitleState>,
 ): MessageInitShape<typeof SeriesSchema> {
   return {
     ...seriesBaseFields(series, artUrl),
-    seasons: groupSeasons(episodes, artUrl),
+    seasons: groupSeasons(episodes, artUrl, states),
   }
+}
+
+/** The title a GetTitle request names: a library ID or a TMDB ID, with its kind. */
+export type TitleLookup =
+  | { kind: TitleKind; by: 'id'; id: string }
+  | { kind: TitleKind; by: 'tmdb'; tmdbId: number }
+
+const catalogKindSchema = z.union(
+  [z.literal(CatalogKind.MOVIE), z.literal(CatalogKind.SERIES)],
+  { error: 'tmdb kind must be movie or series' },
+)
+
+const getTitleRequestSchema = z.discriminatedUnion(
+  'case',
+  [
+    z.object({
+      case: z.literal('library'),
+      value: z.object({
+        target: z.discriminatedUnion(
+          'case',
+          [
+            z.object({
+              case: z.literal('movieId'),
+              value: requiredUuidSchema('movie_id'),
+            }),
+            z.object({
+              case: z.literal('seriesId'),
+              value: requiredUuidSchema('series_id'),
+            }),
+          ],
+          { error: 'library movie_id or series_id is required' },
+        ),
+      }),
+    }),
+    z.object({
+      case: z.literal('tmdb'),
+      value: z.object({
+        kind: catalogKindSchema,
+        tmdbId: positiveIntSchema('tmdb_id'),
+      }),
+    }),
+  ],
+  { error: 'title library or tmdb is required' },
+)
+
+/** Validates a GetTitle request into the title it names. */
+export function titleLookupFromWire(req: GetTitleRequest): TitleLookup {
+  const title = parseInput(getTitleRequestSchema, req.title)
+  if (title.case === 'tmdb') {
+    return {
+      kind: title.value.kind === CatalogKind.MOVIE ? 'movie' : 'series',
+      by: 'tmdb',
+      tmdbId: title.value.tmdbId,
+    }
+  }
+  const { target } = title.value
+  return target.case === 'movieId'
+    ? { kind: 'movie', by: 'id', id: target.value }
+    : { kind: 'series', by: 'id', id: target.value }
+}
+
+/**
+ * The state of a movie or episode from whether it has a file and the newest job the viewer
+ * asked for. Only a queued or downloading job counts as requested.
+ */
+export function titleStateOf(
+  playable: boolean,
+  job: DownloadJobRow | undefined,
+): TitleState {
+  if (playable) {
+    return TitleState.PLAYABLE
+  }
+  if (job?.status === 'queued' || job?.status === 'downloading') {
+    return TitleState.REQUESTED
+  }
+  return TitleState.EVICTED
+}
+
+/** A series' state: playable when any episode is, otherwise the state of its first episode. */
+export function seriesStateOf(
+  episodes: CatalogEpisode[],
+  states: Map<string, TitleState>,
+): TitleState {
+  if (episodes.some((ep) => ep.addedAt !== null)) {
+    return TitleState.PLAYABLE
+  }
+  const first = episodes[0]
+  return (first && states.get(first.id)) ?? TitleState.EVICTED
 }
 
 /** A cast credit on a title, in billing order. */
@@ -149,7 +254,7 @@ export function similarTitleToWire(
   }
 }
 
-/** A title's details as the GetMovie and GetSeries response fields. */
+/** A title's details as the GetMovie, GetSeries and GetTitle response fields. */
 export function titleDetailsToWire(
   details: TitleDetails,
   artUrl: ArtUrlSigner,

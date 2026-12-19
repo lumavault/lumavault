@@ -694,10 +694,7 @@ describe('age rating and score on cards', () => {
 describe('Cinema Discovery RPCs not built yet', () => {
   it('answer Unimplemented', async () => {
     const client = cinemaClient(alice.headers)
-    const calls = [
-      client.listGenres({}),
-      client.getOutsideTitle({ kind: CatalogKind.MOVIE, tmdbId: 603 }),
-    ]
+    const calls = [client.listGenres({})]
     for (const call of calls) {
       expect(await codeOf(call)).toBe(Code.Unimplemented)
     }
