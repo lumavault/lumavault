@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import {
   GetMyListIdsResponseSchema,
   ListMyListResponseSchema,
@@ -26,14 +27,23 @@ const BEAR = seriesItem(makeSeries({ id: 's-1', title: 'The Bear' }))
 const DUNE = movieItem(makeMovie({ id: 'm-2', title: 'Dune' }))
 
 // Serves a saved list in pages of two, newest save first, and removes titles the viewer unsaves.
-function renderMyList(saved = [ARRIVAL, BEAR, DUNE]) {
+function renderMyList(
+  saved = [ARRIVAL, BEAR, DUNE],
+  { failPageTwo = false } = {},
+) {
   let items = [...saved]
+  let pageTwoFails = failPageTwo
   const requests: ListMyListRequest[] = []
   const rendered = renderCinema({
     initialPath: '/my-list',
     cinemaHandlers: {
       listMyList: (req) => {
         requests.push(req)
+        if (req.pageToken && pageTwoFails) {
+          pageTwoFails = false
+          // A code the query client does not retry, so the failure reaches the grid.
+          throw new ConnectError('down', Code.FailedPrecondition)
+        }
         const start = req.pageToken ? Number(req.pageToken) : 0
         const end = start + 2
         return create(ListMyListResponseSchema, {
@@ -73,9 +83,10 @@ describe('My List page (/my-list)', () => {
       await screen.findByRole('heading', { level: 1, name: 'My List' }),
     ).toBeInTheDocument()
     await screen.findByRole('link', { name: 'Play Arrival' })
-    expect(cardLinks().map((link) => link.getAttribute('aria-label'))).toEqual(
-      ['Play Arrival', 'The Bear'],
-    )
+    expect(cardLinks().map((link) => link.getAttribute('aria-label'))).toEqual([
+      'Play Arrival',
+      'The Bear',
+    ])
 
     scrollObservedIntoView()
 
@@ -86,6 +97,23 @@ describe('My List page (/my-list)', () => {
     expect(requests.map((req) => req.pageToken)).toEqual(['', '2'])
     expect(
       screen.getByRole('button', { name: 'My List: The Bear' }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the loaded titles and offers Load more when a page fails', async () => {
+    renderMyList(undefined, { failPageTwo: true })
+
+    await screen.findByRole('link', { name: 'Play Arrival' })
+    scrollObservedIntoView()
+
+    const loadMore = await screen.findByRole('button', { name: 'Load more' })
+    expect(
+      screen.getByRole('link', { name: 'Play Arrival' }),
+    ).toBeInTheDocument()
+    fireEvent.click(loadMore)
+
+    expect(
+      await screen.findByRole('link', { name: 'Play Dune' }),
     ).toBeInTheDocument()
   })
 
@@ -126,9 +154,10 @@ describe('My List page (/my-list)', () => {
     renderMyList([])
 
     expect(await screen.findByText('Nothing saved yet')).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: 'Browse titles' }),
-    ).toHaveAttribute('href', '/browse?tab=movies')
+    expect(screen.getByRole('link', { name: 'Browse titles' })).toHaveAttribute(
+      'href',
+      '/browse?tab=movies',
+    )
   })
 
   it('is linked from the top bar and the mobile menu, after Series and before Discover', async () => {

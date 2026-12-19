@@ -21,7 +21,7 @@ const NOUNS: Record<BrowseTab, string> = { movies: 'movies', series: 'series' }
 
 interface GridState {
   isPending: boolean
-  isError: boolean
+  isLoadingError: boolean
   hasNextPage: boolean
   isFetchingNextPage: boolean
   isFetchNextPageError: boolean
@@ -65,7 +65,8 @@ export function PagedGrid({
   if (state.isPending) {
     return <GridSkeleton />
   }
-  if (state.isError) {
+  // A failed refetch or next page keeps the titles already shown; only a failed first load replaces them.
+  if (state.isLoadingError) {
     return (
       <div className="flex flex-col items-start gap-3 py-12">
         <p>Couldn't load {noun}.</p>

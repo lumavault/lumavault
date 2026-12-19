@@ -41,7 +41,7 @@ export function MyListGrid() {
 
   return (
     <PagedGrid
-      noun="My List"
+      noun="saved titles"
       state={result}
       count={items.length}
       empty={<MyListEmpty />}
