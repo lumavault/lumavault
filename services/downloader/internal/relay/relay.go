@@ -81,9 +81,8 @@ type job struct {
 	media   Media
 	pending map[string]Media
 	retired bool
-	// probed is the Media instance whose format and hls state were computed.
+	// probed is the Media instance whose hls state was computed.
 	probed   Media
-	format   Format
 	duration time.Duration
 	hls      *hlsState
 	// served is set once WaitServable reports media servable, so links may have been handed out.
@@ -309,12 +308,12 @@ func (r *Relay) serveBridge(w http.ResponseWriter, req *http.Request) {
 }
 
 // WaitServable waits until the job serves a file whose start is on disk, probes the real file,
-// and prepares HLS when the browser cannot play it directly or would play an audio track other
-// than the one in language. With stayAhead, for Wait for quality, it then also waits until the
-// download stays far enough ahead to play to the end without stalling. It returns
-// ErrUnsupportedVideo when the video stream needs re-encoding and, with checkAudio,
-// ErrWrongAudio when no audio track is in language.
-func (r *Relay) WaitServable(ctx context.Context, jobID, language string, checkAudio, stayAhead bool) (Format, error) {
+// and prepares its HLS stream, playing the audio track in language when the file has one.
+// With stayAhead, for Wait for quality, it then also waits until the download stays far enough
+// ahead to play to the end without stalling. It returns ErrUnsupportedVideo when the video
+// stream needs re-encoding and, with checkAudio, ErrWrongAudio when no audio track is in
+// language.
+func (r *Relay) WaitServable(ctx context.Context, jobID, language string, checkAudio, stayAhead bool) error {
 	interval := r.PollInterval
 	if interval <= 0 {
 		interval = constants.RelayPollInterval
@@ -339,61 +338,58 @@ func (r *Relay) WaitServable(ctx context.Context, jobID, language string, checkA
 			p.add(r.clock.Now(), m.Completed())
 		}
 		if m != nil && m.Ready(0, min(constants.RelayServableBytes, m.Size())) {
-			format, duration, ok, err := r.probe(ctx, jobID, language, checkAudio, j, m)
+			duration, ok, err := r.probe(ctx, jobID, language, checkAudio, j, m)
 			if err != nil {
-				return 0, err
+				return err
 			}
 			if ok && (!stayAhead || p.staysAhead(m.Size(), duration)) && r.markServed(jobID, j, m) {
-				return format, nil
+				return nil
 			}
 		}
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			return 0, context.Cause(ctx)
+			return context.Cause(ctx)
 		}
 	}
 }
 
-// probe returns the format and duration of the job's file m, probing it on first use and
-// picking its audio track in language. With checkAudio, a file with no audio track in language
-// fails with ErrWrongAudio. ok is false when the job moved to another file meanwhile.
-func (r *Relay) probe(ctx context.Context, jobID, language string, checkAudio bool, j *job, m Media) (format Format, duration time.Duration, ok bool, err error) {
+// probe returns the duration of the job's file m, probing it and preparing its HLS stream on
+// first use, and picking its audio track in language. With checkAudio, a file with no audio
+// track in language fails with ErrWrongAudio. ok is false when the job moved to another file
+// meanwhile.
+func (r *Relay) probe(ctx context.Context, jobID, language string, checkAudio bool, j *job, m Media) (duration time.Duration, ok bool, err error) {
 	r.mu.Lock()
-	if j.probed == m && j.format != 0 {
-		format, duration = j.format, j.duration
+	if j.probed == m && j.hls != nil {
+		duration = j.duration
 		r.mu.Unlock()
-		return format, duration, true, nil
+		return duration, true, nil
 	}
 	r.mu.Unlock()
 	localURL, err := r.localMediaURL(jobID)
 	if err != nil {
-		return 0, 0, false, err
+		return 0, false, err
 	}
 	info, err := probeURL(ctx, localURL, language)
 	// Wrong audio comes before a video the relay cannot serve, so Wait for quality, which
 	// stores such a file instead of failing it, still drops it.
 	if checkAudio && info.wrongAudio {
-		return 0, 0, false, fmt.Errorf("%w: wanted %s", ErrWrongAudio, language)
+		return 0, false, fmt.Errorf("%w: wanted %s", ErrWrongAudio, language)
 	}
 	if err != nil {
-		return 0, 0, false, err
+		return 0, false, err
 	}
-	decided, err := decideFormat(info)
-	if err != nil {
-		return 0, 0, false, err
+	if err := checkVideo(info.video); err != nil {
+		return 0, false, err
 	}
-	var hls *hlsState
-	if decided == FormatHLS {
-		hls = r.prepareHLS(ctx, j, m, info, localURL)
-	}
+	hls := r.prepareHLS(ctx, j, m, info, localURL)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.jobs[jobID] != j || j.media != m {
-		return 0, 0, false, nil
+		return 0, false, nil
 	}
-	j.probed, j.format, j.duration, j.hls = m, decided, info.duration, hls
-	return decided, info.duration, true, nil
+	j.probed, j.duration, j.hls = m, info.duration, hls
+	return info.duration, true, nil
 }
 
 // markServed records that the job's file m may be handed out, unless the job moved on.
@@ -453,7 +449,7 @@ func (r *Relay) endWait(j *job, m Media, key *int) {
 
 // resetProbe forgets what was learned about the previous served file.
 func (j *job) resetProbe() {
-	j.probed, j.format, j.duration, j.hls, j.served = nil, 0, 0, nil, false
+	j.probed, j.duration, j.hls, j.served = nil, 0, nil, false
 }
 
 func (j *job) close() {
@@ -468,9 +464,8 @@ func (j *job) close() {
 	}
 }
 
-// ServeHTTP answers GET /v1/jobs/<job id>/stream?token=... with the job's file and its byte
-// ranges, and the HLS playlists, segments, and subtitle fragments named in splitPath for HLS
-// jobs.
+// ServeHTTP answers GET /v1/jobs/<job id>/<name>?token=... with the job's HLS playlists,
+// segments, and subtitle fragments named in splitPath.
 // Anything without a valid token for the job in its path gets 403.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	jobID, name, ok := splitPath(req.URL.Path)
@@ -500,19 +495,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		hls = j.hls
 	}
 	r.mu.Unlock()
-	if m == nil {
-		http.NotFound(w, req)
-		return
-	}
-	if name == constants.RelayStreamName {
-		rd := &trackedReader{r: r, j: j, m: m, rd: m.NewReader(req.Context())}
-		defer rd.rd.Close()
-		w.Header().Set("Content-Type", contentType(m.Name()))
-		// An empty name and a set Content-Type keep ServeContent from reading the start to sniff it.
-		http.ServeContent(w, req, "", time.Time{}, rd)
-		return
-	}
-	if hls == nil {
+	if m == nil || hls == nil {
 		http.NotFound(w, req)
 		return
 	}
@@ -578,7 +561,7 @@ func writePlaylist(w http.ResponseWriter, req *http.Request, body string) {
 	}
 }
 
-// splitPath reads /v1/jobs/<job id>/<name>, where name is stream, index.m3u8, video.m3u8,
+// splitPath reads /v1/jobs/<job id>/<name>, where name is index.m3u8, video.m3u8,
 // init.mp4, seg-<n>.m4s, subs-<n>.m3u8, or subs-<n>-<i>.vtt.
 func splitPath(path string) (jobID, name string, ok bool) {
 	rest, ok := strings.CutPrefix(path, constants.RelayJobsPrefix)
@@ -590,7 +573,7 @@ func splitPath(path string) (jobID, name string, ok bool) {
 		return "", "", false
 	}
 	switch name {
-	case constants.RelayStreamName, constants.RelayHLSName, constants.RelayHLSVideoPlaylistName, constants.RelayHLSInitName:
+	case constants.RelayHLSName, constants.RelayHLSVideoPlaylistName, constants.RelayHLSInitName:
 		return jobID, name, true
 	}
 	if _, validSeg := parseSegmentIndex(name); validSeg {
