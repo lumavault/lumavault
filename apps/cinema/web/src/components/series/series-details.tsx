@@ -102,6 +102,7 @@ export function SeriesDetails({
         ].filter(Boolean)}
         posterUrl={series.posterUrl}
         backdropUrl={series.backdropUrl}
+        backdropFullUrl={series.backdropFullUrl}
         actions={
           <>
             {nextAction}

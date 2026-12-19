@@ -15,6 +15,8 @@ public struct HeroSlide: Identifiable, Equatable, Sendable {
     public let overview: String
     public let meta: [String]
     public let backdropURL: String
+    // Original-size backdrop drawn over backdropURL once loaded. Empty when backdropURL is the poster.
+    public let backdropFullURL: String
     public let primaryAction: HeroPrimaryAction
     public let infoRoute: CinemaDetailRoute
     public let isResume: Bool
@@ -25,6 +27,7 @@ public struct HeroSlide: Identifiable, Equatable, Sendable {
         overview: String,
         meta: [String],
         backdropURL: String,
+        backdropFullURL: String = "",
         primaryAction: HeroPrimaryAction,
         infoRoute: CinemaDetailRoute,
         isResume: Bool
@@ -34,6 +37,7 @@ public struct HeroSlide: Identifiable, Equatable, Sendable {
         self.overview = overview
         self.meta = meta
         self.backdropURL = backdropURL
+        self.backdropFullURL = backdropFullURL
         self.primaryAction = primaryAction
         self.infoRoute = infoRoute
         self.isResume = isResume
@@ -230,6 +234,7 @@ public final class CinemaHomeViewModel {
                     overview: movie.overview,
                     meta: meta,
                     backdropURL: movie.backdropURL.isEmpty ? movie.posterURL : movie.backdropURL,
+                    backdropFullURL: movie.backdropURL.isEmpty ? "" : movie.backdropFullURL,
                     primaryAction: .play(.movie(id: movie.id)),
                     infoRoute: .movie(id: movie.id),
                     isResume: CinemaFormatting.canResume(progress)
@@ -248,6 +253,7 @@ public final class CinemaHomeViewModel {
                     overview: series.overview,
                     meta: meta,
                     backdropURL: series.backdropURL.isEmpty ? series.posterURL : series.backdropURL,
+                    backdropFullURL: series.backdropURL.isEmpty ? "" : series.backdropFullURL,
                     primaryAction: action,
                     infoRoute: .series(id: series.id),
                     isResume: resumedEpisodeID != nil

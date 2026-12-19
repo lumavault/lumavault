@@ -90,13 +90,6 @@ const TIER_ORDER: Record<QueueTierKey, number> = {
   upgrade: 4,
 }
 
-const PRIORITY_ORDER: Record<RequestPriority, number> = {
-  [RequestPriority.HIGH]: 0,
-  [RequestPriority.MEDIUM]: 1,
-  [RequestPriority.LOW]: 2,
-  [RequestPriority.UNSPECIFIED]: 3,
-}
-
 export interface JobEnrichment {
   mode: RequestMode
   isUpgrade: boolean
@@ -266,33 +259,6 @@ function createdMs(job: DownloadJob): number {
   return job.createdAt ? timestampMs(job.createdAt) : 0
 }
 
-/** Claim order inside one tier: higher priority first, then oldest first. */
-export function compareJobsByPriorityAge(
-  a: DownloadJob,
-  b: DownloadJob,
-): number {
-  const priorityDiff = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]
-  if (priorityDiff !== 0) {
-    return priorityDiff
-  }
-  const ageDiff = createdMs(a) - createdMs(b)
-  if (ageDiff !== 0) {
-    return ageDiff
-  }
-  return a.id.localeCompare(b.id)
-}
-
-/** Sorts queued jobs in the exact order claimNextDownloadJob picks them. */
-export function compareQueuedJobs(a: EnrichedJob, b: EnrichedJob): number {
-  const tierDiff =
-    TIER_ORDER[classifyQueueTier(a.job, a.enrichment)] -
-    TIER_ORDER[classifyQueueTier(b.job, b.enrichment)]
-  if (tierDiff !== 0) {
-    return tierDiff
-  }
-  return compareJobsByPriorityAge(a.job, b.job)
-}
-
 /** Places downloading jobs into stable worker slots and fills remaining capacity with idle slots. */
 export function buildWorkerSlots(
   downloading: EnrichedJob[],
@@ -313,16 +279,23 @@ export function buildWorkerSlots(
   }))
 }
 
-/** Groups queued jobs into the five priority tiers with global 1-based claim positions. */
+/**
+ * Groups queued jobs, given in the server's claim order, into the five tiers with 1-based
+ * positions. A job never lands in an earlier tier than the job ahead of it, so a job whose
+ * events are not loaded cannot jump ahead of the tier the line has already reached.
+ */
 export function buildQueueTiers(queued: EnrichedJob[]): QueuedTierGroup[] {
-  const ordered = [...queued].sort(compareQueuedJobs)
   const buckets = new Map<QueueTierKey, QueuedJobEntry[]>(
     QUEUE_TIERS.map((tier) => [tier.key, []]),
   )
-  ordered.forEach((entry, index) => {
-    const key = classifyQueueTier(entry.job, entry.enrichment)
-    const tier = tierMetaFor(key)
-    buckets.get(key)!.push({
+  let reached = 0
+  queued.forEach((entry, index) => {
+    reached = Math.max(
+      reached,
+      TIER_ORDER[classifyQueueTier(entry.job, entry.enrichment)],
+    )
+    const tier = QUEUE_TIERS[reached]!
+    buckets.get(tier.key)!.push({
       ...entry,
       queuePosition: index + 1,
       tier,

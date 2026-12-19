@@ -12,6 +12,8 @@ export type TitleArtAspect = keyof typeof ASPECT_CLASSES
 interface TitleArtProps {
   title: string
   src: string | undefined
+  // A sharper copy drawn over src once it has loaded, so the first paint never waits for it.
+  fullSrc?: string
   aspect: TitleArtAspect
   // Decorative art sits behind a visible title, so it is hidden from screen readers and the fallback prints no text.
   decorative?: boolean
@@ -33,12 +35,14 @@ function fallbackHue(title: string): number {
 export function TitleArt({
   title,
   src,
+  fullSrc,
   aspect,
   decorative = false,
   className,
   children,
 }: TitleArtProps) {
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null)
+  const [loadedFullSrc, setLoadedFullSrc] = React.useState<string | null>(null)
   const showImage = Boolean(src) && failedSrc !== src
   const hue = fallbackHue(title)
 
@@ -79,6 +83,17 @@ export function TitleArt({
           )}
         </div>
       )}
+      {showImage && fullSrc ? (
+        <img
+          src={fullSrc}
+          alt=""
+          aria-hidden
+          decoding="async"
+          data-loaded={loadedFullSrc === fullSrc}
+          onLoad={() => setLoadedFullSrc(fullSrc)}
+          className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-500 data-[loaded=true]:opacity-100 motion-reduce:transition-none"
+        />
+      ) : null}
       {children}
     </div>
   )

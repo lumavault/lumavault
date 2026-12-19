@@ -39,4 +39,40 @@ describe('TitleArt', () => {
     expect(screen.queryByRole('img')).toBeNull()
     expect(container).not.toHaveTextContent('Arrival')
   })
+
+  it('shows the full-size copy only once it has loaded', () => {
+    const { container } = render(
+      <TitleArt
+        title="Arrival"
+        src="https://art/backdrop-small"
+        fullSrc="https://art/backdrop-full"
+        aspect="fill"
+        decorative
+      />,
+    )
+
+    const full = container.querySelector('img[src="https://art/backdrop-full"]')
+    expect(full).toHaveAttribute('data-loaded', 'false')
+    expect(
+      container.querySelector('img[src="https://art/backdrop-small"]'),
+    ).not.toBeNull()
+
+    fireEvent.load(full!)
+
+    expect(full).toHaveAttribute('data-loaded', 'true')
+  })
+
+  it('skips the full-size copy when there is no art to show', () => {
+    const { container } = render(
+      <TitleArt
+        title="Arrival"
+        src=""
+        fullSrc="https://art/backdrop-full"
+        aspect="fill"
+        decorative
+      />,
+    )
+
+    expect(container.querySelector('img')).toBeNull()
+  })
 })

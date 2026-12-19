@@ -322,6 +322,7 @@ private struct HeroSlideCardView: View {
         ZStack(alignment: .bottomLeading) {
             SignedArtView(
                 urlString: hero.backdropURL,
+                fullURLString: hero.backdropFullURL,
                 title: hero.title,
                 decorative: true
             )

@@ -16,6 +16,7 @@ struct HomeViewModelTests {
         movie.releaseYear = 2016
         movie.runtimeMinutes = 116
         movie.posterURL = "https://storage.example.com/v1/stream/m1-poster?token=t1"
+        movie.backdropFullURL = "https://storage.example.com/v1/stream/m1-bg-full?token=t1"
         movie.progress.positionMs = 600_000
         movie.progress.durationMs = 6_960_000
 
@@ -25,6 +26,7 @@ struct HomeViewModelTests {
         resumedSeries.firstAirYear = 2022
         resumedSeries.totalEpisodeCount = 9
         resumedSeries.backdropURL = "https://storage.example.com/v1/stream/s1-bg?token=t1"
+        resumedSeries.backdropFullURL = "https://storage.example.com/v1/stream/s1-bg-full?token=t1"
 
         var unstartedSeries = Lumavault_Cinema_V1_SeriesSummary()
         unstartedSeries.id = "s-new"
@@ -72,6 +74,8 @@ struct HomeViewModelTests {
         // Movie hero falls back to poster when backdrop is empty and plays directly.
         #expect(content.heroes.count == 3)
         #expect(content.heroes[0].backdropURL == movie.posterURL)
+        // A poster fallback has no full-size copy to swap in.
+        #expect(content.heroes[0].backdropFullURL == "")
         #expect(content.heroes[0].primaryAction == .play(.movie(id: "m-1")))
         #expect(content.heroes[0].isResume == true)
         #expect(content.heroes[0].meta == ["2016", "1h 56m"])
@@ -79,6 +83,7 @@ struct HomeViewModelTests {
         // Resumed series hero targets the in-progress episode; unstarted series opens Series Detail.
         #expect(content.heroes[1].primaryAction == .play(.episode(id: "ep-2")))
         #expect(content.heroes[1].isResume == true)
+        #expect(content.heroes[1].backdropFullURL == resumedSeries.backdropFullURL)
         #expect(content.heroes[2].primaryAction == .openSeries(id: "s-new"))
         #expect(content.heroes[2].isResume == false)
         #expect(content.heroes[2].backdropURL == "")

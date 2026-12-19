@@ -10,6 +10,7 @@ import {
   GetDownloadJobEventsResponseSchema,
   ListCandidatesResponseSchema,
   ListDownloadJobsResponseSchema,
+  ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
   RelayStreamFormat,
   RequestMode,
@@ -178,6 +179,8 @@ function renderJob() {
     },
     sourcesHandlers: {
       listSources: () => create(ListSourcesResponseSchema, {}),
+      listQueuedDownloadJobs: () =>
+        create(ListQueuedDownloadJobsResponseSchema, {}),
       listDownloadJobs: () =>
         create(ListDownloadJobsResponseSchema, {
           jobs: [
@@ -355,6 +358,8 @@ describe('Download job sheet live stats', () => {
       },
       sourcesHandlers: {
         listSources: () => create(ListSourcesResponseSchema, {}),
+        listQueuedDownloadJobs: () =>
+          create(ListQueuedDownloadJobsResponseSchema, {}),
         listDownloadJobs: () =>
           create(ListDownloadJobsResponseSchema, {
             jobs: [

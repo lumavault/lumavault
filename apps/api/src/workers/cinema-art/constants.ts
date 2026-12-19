@@ -12,9 +12,10 @@ export const ART_GIVE_UP_FAILURES = 5
 export const DEFAULT_TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p'
 
 // Fixed TMDB size tier copied per art slot. Originals run to several MB, far more than a
-// poster tile or hero needs, and slow every Cinema screen.
+// card needs, so only the full backdrop that heroes swap in once it loads keeps one.
 export const TMDB_POSTER_SIZE = 'w500'
 export const TMDB_BACKDROP_SIZE = 'w1280'
+export const TMDB_BACKDROP_FULL_SIZE = 'original'
 export const TMDB_STILL_SIZE = 'w300'
 
 // People photos are shown small, so they use TMDB's medium portrait size, not the original.
@@ -23,6 +24,7 @@ export const TMDB_PHOTO_SIZE = 'w185'
 export const TMDB_ART_SIZES = {
   poster: TMDB_POSTER_SIZE,
   backdrop: TMDB_BACKDROP_SIZE,
+  backdropFull: TMDB_BACKDROP_FULL_SIZE,
   still: TMDB_STILL_SIZE,
   photo: TMDB_PHOTO_SIZE,
 } as const

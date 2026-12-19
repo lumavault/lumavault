@@ -1,5 +1,6 @@
 import {
   NO_ART_RETRY,
+  type ArtSlot,
   type ArtSlotRetry,
   type ArtSlotUpdate,
 } from '#/data/cinema/art.js'
@@ -42,7 +43,7 @@ export interface ArtSweepSummary {
   replaced: number
   cleared: number
   failed: number
-  /** Slots whose image kept returning 404, left alone until TMDB reports a new path. */
+  /** Slots whose image kept returning 404 or is too large, left alone until TMDB reports a new path. */
   gaveUp: number
   stoppedByRateLimit: boolean
 }
@@ -98,7 +99,8 @@ function hasRetryState(retry: ArtSlotRetry): boolean {
 }
 
 // Each failure doubles the wait before the next copy. A path that keeps returning 404 is
-// dropped after ART_GIVE_UP_FAILURES tries, with the count reset so a new path starts fresh.
+// dropped after ART_GIVE_UP_FAILURES tries, and one too large to store is dropped at once,
+// since TMDB serves the same bytes on every try. The count resets so a new path starts fresh.
 function retryAfterFailure(
   slot: SlotState,
   err: unknown,
@@ -106,7 +108,8 @@ function retryAfterFailure(
 ): ArtSlotRetry {
   const failures = slot.retry.failures + 1
   const notFound = err instanceof ArtFetchError && err.status === 404
-  if (notFound && failures >= ART_GIVE_UP_FAILURES) {
+  const tooLarge = err instanceof ArtFetchError && err.reason === 'too_large'
+  if (tooLarge || (notFound && failures >= ART_GIVE_UP_FAILURES)) {
     return { ...NO_ART_RETRY, gaveUpPath: slot.path }
   }
   return {
@@ -279,23 +282,63 @@ interface PosterBackdropRow {
   backdropObjectId: string | null
   backdropClaimActive: boolean
   backdropRetry: ArtSlotRetry
+  backdropFullSyncedPath: string | null
+  backdropFullObjectId: string | null
+  backdropFullClaimActive: boolean
+  backdropFullRetry: ArtSlotRetry
 }
 
 type UpdatePosterBackdropFn = (
   tx: DbOrTx,
   id: string,
-  input: { poster?: ArtSlotUpdate; backdrop?: ArtSlotUpdate },
+  input: Partial<Record<ArtSlot, ArtSlotUpdate>>,
 ) => Promise<{
-  applied: { poster: boolean; backdrop: boolean }
+  applied: Record<ArtSlot, boolean>
   replacedObjectIds: string[]
 } | null>
 
 type UpdatePosterBackdropRetryFn = (
   db: DbOrTx,
   id: string,
-  slot: 'poster' | 'backdrop',
+  slot: ArtSlot,
   retry: ArtSlotRetry,
 ) => Promise<void>
+
+// Both backdrop slots copy the same TMDB path at different sizes.
+function posterBackdropSlots(row: PosterBackdropRow): [ArtSlot, SlotState][] {
+  return [
+    [
+      'poster',
+      {
+        path: row.posterPath,
+        syncedPath: row.posterSyncedPath,
+        objectId: row.posterObjectId,
+        claimActive: row.posterClaimActive,
+        retry: row.posterRetry,
+      },
+    ],
+    [
+      'backdrop',
+      {
+        path: row.backdropPath,
+        syncedPath: row.backdropSyncedPath,
+        objectId: row.backdropObjectId,
+        claimActive: row.backdropClaimActive,
+        retry: row.backdropRetry,
+      },
+    ],
+    [
+      'backdropFull',
+      {
+        path: row.backdropPath,
+        syncedPath: row.backdropFullSyncedPath,
+        objectId: row.backdropFullObjectId,
+        claimActive: row.backdropFullClaimActive,
+        retry: row.backdropFullRetry,
+      },
+    ],
+  ]
+}
 
 async function syncPosterAndBackdrop(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
@@ -305,55 +348,32 @@ async function syncPosterAndBackdrop(
   options: ArtSweepOptions,
   summary: ArtSweepSummary,
 ): Promise<boolean> {
-  const okPoster = await runSlot(
-    ctx,
-    'poster',
-    {
-      path: row.posterPath,
-      syncedPath: row.posterSyncedPath,
-      objectId: row.posterObjectId,
-      claimActive: row.posterClaimActive,
-      retry: row.posterRetry,
-    },
-    async (tx, poster) => {
-      const res = await updateArt(tx, row.id, { poster })
-      return res
-        ? {
-            applied: res.applied.poster,
-            replacedObjectIds: res.replacedObjectIds,
-          }
-        : null
-    },
-    (retry) => updateRetry(ctx.db, row.id, 'poster', retry),
-    options,
-    summary,
-  )
-  if (!okPoster || options.shouldStop?.()) {
-    return false
+  for (const [slot, state] of posterBackdropSlots(row)) {
+    if (options.shouldStop?.()) {
+      return false
+    }
+    const keepGoing = await runSlot(
+      ctx,
+      slot,
+      state,
+      async (tx, update) => {
+        const res = await updateArt(tx, row.id, { [slot]: update })
+        return res
+          ? {
+              applied: res.applied[slot],
+              replacedObjectIds: res.replacedObjectIds,
+            }
+          : null
+      },
+      (retry) => updateRetry(ctx.db, row.id, slot, retry),
+      options,
+      summary,
+    )
+    if (!keepGoing) {
+      return false
+    }
   }
-  return runSlot(
-    ctx,
-    'backdrop',
-    {
-      path: row.backdropPath,
-      syncedPath: row.backdropSyncedPath,
-      objectId: row.backdropObjectId,
-      claimActive: row.backdropClaimActive,
-      retry: row.backdropRetry,
-    },
-    async (tx, backdrop) => {
-      const res = await updateArt(tx, row.id, { backdrop })
-      return res
-        ? {
-            applied: res.applied.backdrop,
-            replacedObjectIds: res.replacedObjectIds,
-          }
-        : null
-    },
-    (retry) => updateRetry(ctx.db, row.id, 'backdrop', retry),
-    options,
-    summary,
-  )
+  return true
 }
 
 /**
