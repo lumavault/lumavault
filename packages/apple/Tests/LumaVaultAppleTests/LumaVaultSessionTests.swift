@@ -410,6 +410,81 @@ struct LumaVaultSessionTests {
         }
         #expect(recovered == true)
     }
+
+    @MainActor private static func makeSlowViewerSession(
+        delay: TimeInterval
+    ) throws -> (session: LumaVaultSession, cleanup: () -> Void) {
+        let store = InMemorySessionStore()
+        let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            guard request.url?.path == "/api/rpc/lumavault.iam.v1.IamService/GetViewer" else {
+                return StubResponse(status: 404)
+            }
+            Thread.sleep(forTimeInterval: delay)
+            var res = Lumavault_Iam_V1_GetViewerResponse()
+            res.user.id = "u-1"
+            res.role = .member
+            return (try? .proto(res)) ?? StubResponse(status: 500)
+        }
+        let suite = "com.lumavault.tests.timeout.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let session = LumaVaultSession(
+            app: .cinema,
+            store: store,
+            defaults: defaults,
+            sessionConfiguration: stub.config,
+            webAuthPresenter: FakeWebAuthPresenter()
+        )
+        // Saved after init, since the reinstall guard clears the store on a first launch.
+        try store.saveSession(StoredSession(
+            apiURL: URL(string: "https://api.example.com")!,
+            portalURL: URL(string: "https://portal.example.com")!,
+            sessionToken: "tok-slow"
+        ))
+        return (session, {
+            stub.cleanup()
+            defaults.removePersistentDomain(forName: suite)
+        })
+    }
+
+    @Test @MainActor func launchViewerTimeoutShowsTheConnectionErrorWhenTheServerIsSlow() async throws {
+        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 2)
+        defer { cleanup() }
+
+        let started = Date()
+        await session.bootstrap(viewerTimeout: .milliseconds(200))
+
+        #expect(Date().timeIntervalSince(started) < 1.5)
+        guard case .connectionError(_, let message) = session.state else {
+            Issue.record("Expected connectionError, got \(session.state)")
+            return
+        }
+        #expect(message.contains("Could not reach the server"))
+    }
+
+    @Test @MainActor func launchWithoutATimeoutWaitsForTheServer() async throws {
+        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 0.5)
+        defer { cleanup() }
+
+        await session.bootstrap()
+
+        guard case .signedIn(_, let viewer) = session.state else {
+            Issue.record("Expected signedIn, got \(session.state)")
+            return
+        }
+        #expect(viewer.user.id == "u-1")
+    }
+
+    @Test @MainActor func viewerTimeoutKeepsAnAnswerThatArrivesInTime() async throws {
+        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 0)
+        defer { cleanup() }
+
+        await session.bootstrap(viewerTimeout: .seconds(3))
+
+        guard case .signedIn = session.state else {
+            Issue.record("Expected signedIn, got \(session.state)")
+            return
+        }
+    }
 }
 
 private final class LockedFlag: @unchecked Sendable {

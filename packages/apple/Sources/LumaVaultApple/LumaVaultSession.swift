@@ -183,11 +183,13 @@ public final class LumaVaultSession {
         )
     }
 
-    public func bootstrap() async {
+    // A viewerTimeout stops waiting for the server's answer and shows the connection error
+    // instead. Nil waits as long as the request takes.
+    public func bootstrap(viewerTimeout: Duration? = nil) async {
         errorMessage = nil
         if let saved = try? store.loadSession() {
             tokenBox.set(saved.sessionToken)
-            await loadViewer(for: saved)
+            await loadViewer(for: saved, timeout: viewerTimeout)
             return
         }
 
@@ -390,11 +392,11 @@ public final class LumaVaultSession {
         }
     }
 
-    public func refreshViewer() async {
+    public func refreshViewer(timeout: Duration? = nil) async {
         guard let session = currentSession else {
             return
         }
-        await loadViewer(for: session)
+        await loadViewer(for: session, timeout: timeout)
     }
 
     // Polls GET /healthz while foregrounded so the app moves to the connectionError screen when
@@ -511,9 +513,14 @@ public final class LumaVaultSession {
         errorMessage = "Your session expired. Sign in again."
     }
 
-    private func loadViewer(for session: StoredSession) async {
+    private func loadViewer(for session: StoredSession, timeout: Duration? = nil) async {
         let iam = makeIamClient(for: session.apiURL)
-        let response = await iam.getViewer(request: Lumavault_Iam_V1_GetViewerRequest(), headers: [:])
+        guard let response = await Self.getViewer(iam, timeout: timeout) else {
+            let message = "Could not reach the server. Make sure it is running and check the address."
+            errorMessage = message
+            state = .connectionError(session, message: message)
+            return
+        }
         switch response.result {
         case .success(let body):
             let viewer = ViewerInfo(
@@ -537,11 +544,56 @@ public final class LumaVaultSession {
         }
     }
 
+    // Nil when the timeout passes first. The request is cancelled then, and a late answer is
+    // dropped; the health monitor picks the server up again once it answers.
+    private static func getViewer(
+        _ iam: Lumavault_Iam_V1_IamServiceClientInterface,
+        timeout: Duration?
+    ) async -> ResponseMessage<Lumavault_Iam_V1_GetViewerResponse>? {
+        let call = Task {
+            await iam.getViewer(request: Lumavault_Iam_V1_GetViewerRequest(), headers: [:])
+        }
+        guard let timeout else {
+            return await call.value
+        }
+        let first = FirstResult<ResponseMessage<Lumavault_Iam_V1_GetViewerResponse>?>()
+        return await withCheckedContinuation { continuation in
+            first.set(continuation)
+            Task { first.resume(with: await call.value) }
+            Task {
+                try? await Task.sleep(for: timeout)
+                if first.resume(with: nil) {
+                    call.cancel()
+                }
+            }
+        }
+    }
+
     private func resolveDeviceName() -> String {
         #if canImport(UIKit)
         return UIDevice.current.name
         #else
         return app.defaultDeviceName
         #endif
+    }
+}
+
+// Resumes a continuation with whichever of two racing results arrives first.
+private final class FirstResult<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    func set(_ continuation: CheckedContinuation<Value, Never>) {
+        lock.withLock { self.continuation = continuation }
+    }
+
+    @discardableResult
+    func resume(with value: Value) -> Bool {
+        let pending = lock.withLock { () -> CheckedContinuation<Value, Never>? in
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume(returning: value)
+        return pending != nil
     }
 }

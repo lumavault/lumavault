@@ -7,6 +7,9 @@ public struct CinemaRootView: View {
     @State private var router = CinemaRouter()
     @State private var playerCoordinator = CinemaPlayerCoordinator()
     @State private var clientCache = CinemaClientCache()
+    #if os(iOS)
+    @State private var offlineGate = OfflineGate()
+    #endif
     @Environment(\.scenePhase) private var scenePhase
 
     public init(session: LumaVaultSession) {
@@ -17,6 +20,33 @@ public struct CinemaRootView: View {
         let active = scenePhase == .active ? "active" : "inactive"
         let host = session.currentSession?.apiURL.absoluteString ?? "none"
         return "\(active)-\(host)"
+    }
+
+    // The user ID whose downloads replace the connection error screen, if any.
+    private var offlineUserID: String? {
+        #if os(iOS)
+        return offlineGate.offlineUserID(for: session.state)
+        #else
+        return nil
+        #endif
+    }
+
+    // True while the screen can play: the full app, or the offline Downloads view. The player
+    // closes when anything else shows, as it did when it lived inside the full app.
+    private var canHostPlayer: Bool {
+        switch session.state {
+        case .signedIn(_, let viewer):
+            return CinemaAccess.canWatch(viewer)
+        case .connectionError:
+            return offlineUserID != nil
+        default:
+            return false
+        }
+    }
+
+    private var playerClient: (any CinemaLibraryClient)? {
+        guard let storedSession = session.currentSession else { return nil }
+        return clientCache.client(for: storedSession, session: session)
     }
 
     public var body: some View {
@@ -42,7 +72,15 @@ public struct CinemaRootView: View {
                 SignInView(server: server, pendingCode: code, session: session)
 
             case .connectionError(_, let message):
+                #if os(iOS)
+                if let offlineUserID {
+                    OfflineDownloadsView(userID: offlineUserID, session: session, router: router)
+                } else {
+                    ConnectionErrorView(message: message, session: session)
+                }
+                #else
                 ConnectionErrorView(message: message, session: session)
+                #endif
 
             case .signedIn(let storedSession, let viewer):
                 if CinemaAccess.canWatch(viewer),
@@ -52,12 +90,21 @@ public struct CinemaRootView: View {
                         storedSession: storedSession,
                         viewer: viewer,
                         session: session,
-                        router: router,
-                        playerCoordinator: playerCoordinator
+                        router: router
                     )
                 } else {
                     CinemaNotEnabledView(viewer: viewer, session: session)
                 }
+            }
+        }
+        .modifier(CinemaPlayerHost(
+            client: playerClient,
+            router: router,
+            playerCoordinator: playerCoordinator
+        ))
+        .onChange(of: canHostPlayer) { _, canHost in
+            if !canHost, playerCoordinator.target != nil {
+                playerCoordinator.endPlayback()
             }
         }
         .preferredColorScheme(.dark)
@@ -65,7 +112,11 @@ public struct CinemaRootView: View {
         .task {
             playerCoordinator.attach(router: router)
             if case .loading = session.state {
+                #if os(iOS)
+                await session.bootstrap(viewerTimeout: offlineGate.launchViewerTimeout())
+                #else
                 await session.bootstrap()
+                #endif
             }
         }
         .task(id: healthMonitorKey) {
@@ -81,7 +132,6 @@ private struct CinemaMainShellView: View {
     let viewer: ViewerInfo
     let session: LumaVaultSession
     @Bindable var router: CinemaRouter
-    @Bindable var playerCoordinator: CinemaPlayerCoordinator
 
     var body: some View {
         TabView(selection: $router.selectedTab) {
@@ -157,39 +207,6 @@ private struct CinemaMainShellView: View {
             )
         }
         #endif
-        .onChange(of: router.activePlayback) { _, nextTarget in
-            if let nextTarget, router.isPlayerPresented {
-                playerCoordinator.start(target: nextTarget)
-            }
-        }
-        .onChange(of: router.isPlayerPresented) { _, presented in
-            if presented, let target = router.activePlayback {
-                playerCoordinator.start(target: target)
-            }
-        }
-        #if os(iOS) || os(tvOS)
-        .fullScreenCover(isPresented: $playerCoordinator.isFullScreenPresented) {
-            if let target = playerCoordinator.target {
-                CinemaPlayerView(
-                    target: target,
-                    client: client,
-                    coordinator: playerCoordinator,
-                    onDismiss: { playerCoordinator.endPlayback() }
-                )
-            }
-        }
-        #else
-        .sheet(isPresented: $playerCoordinator.isFullScreenPresented) {
-            if let target = playerCoordinator.target {
-                CinemaPlayerView(
-                    target: target,
-                    client: client,
-                    coordinator: playerCoordinator,
-                    onDismiss: { playerCoordinator.endPlayback() }
-                )
-            }
-        }
-        #endif
     }
 
     #if os(macOS)
@@ -214,6 +231,49 @@ private struct CinemaMainShellView: View {
             CinemaMovieDetailView(movieID: id, client: client, router: router)
         case .series(let id):
             CinemaSeriesDetailView(seriesID: id, client: client, router: router)
+        }
+    }
+}
+
+// Presents the player above the switch between the full app and the offline Downloads view,
+// so playback survives the server going away and coming back.
+private struct CinemaPlayerHost: ViewModifier {
+    let client: (any CinemaLibraryClient)?
+    @Bindable var router: CinemaRouter
+    @Bindable var playerCoordinator: CinemaPlayerCoordinator
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: router.activePlayback) { _, nextTarget in
+                if let nextTarget, router.isPlayerPresented {
+                    playerCoordinator.start(target: nextTarget)
+                }
+            }
+            .onChange(of: router.isPlayerPresented) { _, presented in
+                if presented, let target = router.activePlayback {
+                    playerCoordinator.start(target: target)
+                }
+            }
+            #if os(iOS) || os(tvOS)
+            .fullScreenCover(isPresented: $playerCoordinator.isFullScreenPresented) {
+                player
+            }
+            #else
+            .sheet(isPresented: $playerCoordinator.isFullScreenPresented) {
+                player
+            }
+            #endif
+    }
+
+    @ViewBuilder
+    private var player: some View {
+        if let target = playerCoordinator.target, let client {
+            CinemaPlayerView(
+                target: target,
+                client: client,
+                coordinator: playerCoordinator,
+                onDismiss: { playerCoordinator.endPlayback() }
+            )
         }
     }
 }
