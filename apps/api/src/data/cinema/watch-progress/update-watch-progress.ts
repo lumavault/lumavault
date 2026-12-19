@@ -1,7 +1,7 @@
 import { isForeignKeyViolation, isUniqueViolation } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaWatchProgress } from '#/db/schemas/cinema.js'
-import { eq } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 
 import { getWatchProgressForUpdate } from './get-watch-progress.js'
 import type {
@@ -29,8 +29,10 @@ function targetColumns(target: WatchProgressTarget) {
 }
 
 /**
- * Locks and updates a user's progress row, or inserts it when missing. Retries once if two
- * first-time writes race on the unique index, and returns null when the target does not exist.
+ * Locks and updates a user's progress row, or inserts it when missing. With onlyIfUpdatedBefore,
+ * the update applies only to a row last updated before that time, and an unchanged row is
+ * returned as stored. Retries once if two first-time writes race on the unique index, and
+ * returns null when the target does not exist.
  */
 async function saveWatchProgress(
   db: DbOrTx,
@@ -39,6 +41,7 @@ async function saveWatchProgress(
   build: {
     insert: () => WatchProgressInsert
     update: (existing: WatchProgressRow) => WatchProgressPatch
+    onlyIfUpdatedBefore?: Date
   },
 ): Promise<WatchProgressRow | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -49,9 +52,15 @@ async function saveWatchProgress(
           const [updated] = await tx
             .update(cinemaWatchProgress)
             .set(build.update(existing))
-            .where(eq(cinemaWatchProgress.id, existing.id))
+            .where(
+              and(
+                eq(cinemaWatchProgress.id, existing.id),
+                build.onlyIfUpdatedBefore &&
+                  lt(cinemaWatchProgress.updatedAt, build.onlyIfUpdatedBefore),
+              ),
+            )
             .returning()
-          return updated ?? null
+          return updated ?? existing
         }
         const [inserted] = await tx
           .insert(cinemaWatchProgress)
@@ -79,7 +88,9 @@ async function saveWatchProgress(
 /**
  * Inserts or updates a user's progress row from a playback report. Increments watchCount
  * only when transitioning from unfinished to finished so repeated reports above the
- * completion threshold never double-count. Returns null if the target does not exist.
+ * completion threshold never double-count. With onlyIfNewer, a report watched no later than
+ * the stored progress changes nothing and returns the stored row. Returns null if the target
+ * does not exist.
  */
 export function upsertWatchProgress(
   db: DbOrTx,
@@ -91,7 +102,7 @@ export function upsertWatchProgress(
       durationMs: input.durationMs,
       finished: input.finished,
       watchCount: input.finished ? 1 : 0,
-      updatedAt: input.now,
+      updatedAt: input.watchedAt,
     }),
     update: (existing) => ({
       positionMs: input.positionMs,
@@ -101,8 +112,9 @@ export function upsertWatchProgress(
         input.finished && !existing.finished
           ? existing.watchCount + 1
           : existing.watchCount,
-      updatedAt: input.now,
+      updatedAt: input.watchedAt,
     }),
+    onlyIfUpdatedBefore: input.onlyIfNewer ? input.watchedAt : undefined,
   })
 }
 
