@@ -96,8 +96,8 @@ export const module: ApiModule = {
       return {
         genres: genres
           .map(({ id, name }) => ({ id, name }))
-          .sort(
-            (a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1),
+          .sort((a, b) =>
+            a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1,
           ),
       }
     })

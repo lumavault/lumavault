@@ -368,7 +368,7 @@ describe('ListGenres', () => {
     const zombie = await insertGenre('Zombie')
     const action = await insertGenre('Action')
     const drama = await insertGenre('Drama')
-    const empty = await insertGenre('Empty')
+    await insertGenre('Empty')
     const playableMovie = await insertMovie({ title: 'Playable' })
     await attachFile({ movieId: playableMovie.id })
     const show = await insertSeries({ title: 'Show' })
@@ -377,7 +377,6 @@ describe('ListGenres', () => {
     await tagGenre(zombie, { movieId: playableMovie.id })
     await tagGenre(action, { seriesId: show.id })
     await tagGenre(drama, { movieId: evicted.id })
-    expect(empty).toBeTruthy()
 
     const res = await cinemaClient(alice.headers).listGenres({})
     expect(res.genres.map((g) => [g.id, g.name])).toEqual([
