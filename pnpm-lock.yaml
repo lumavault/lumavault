@@ -530,9 +530,21 @@ importers:
 
   e2e:
     dependencies:
+      '@bufbuild/protobuf':
+        specifier: ^2.17.0
+        version: 2.17.0
+      '@connectrpc/connect':
+        specifier: ^2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.17.0)
+      '@connectrpc/connect-web':
+        specifier: ^2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.17.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.17.0))
       '@lumavault/lumaflow':
         specifier: workspace:*
         version: link:../tools/lumaflow
+      '@lumavault/sdk':
+        specifier: workspace:*
+        version: link:../sdk/web
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -549,6 +561,9 @@ importers:
       '@types/smtp-server':
         specifier: ^3.5.13
         version: 3.5.13
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
