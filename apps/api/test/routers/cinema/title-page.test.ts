@@ -338,7 +338,7 @@ describe('GetTitle', () => {
     const movie = await insertMovie({ tmdbId: 603, title: 'The Matrix' })
     await attachFile({ movieId: movie.id })
     await updateMovieDetails(ctx.db, movie.id, titleDetails(), NOW)
-    // A finished request on a playable movie does not change its state.
+    // An active request on a playable movie still shows Playable.
     await requestTitle(alice, { tmdbMovieId: 603 }, 'downloading')
     const client = cinemaClient(alice.headers)
 

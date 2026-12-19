@@ -123,16 +123,15 @@ async function getSeriesTitle(
     ),
     getTitleDetails(ctx.db, { kind: 'series', id: series.id }),
   ])
-  const jobByEpisode = new Map(
-    jobs.map((job) => [`${job.seasonNumber}:${job.episodeNumber}`, job]),
-  )
+  const episodeKey = (e: {
+    seasonNumber: number | null
+    episodeNumber: number | null
+  }) => `${e.seasonNumber}:${e.episodeNumber}`
+  const jobByEpisode = new Map(jobs.map((job) => [episodeKey(job), job]))
   const states = new Map<string, TitleState>(
     episodes.map((ep) => [
       ep.id,
-      titleStateOf(
-        ep.addedAt !== null,
-        jobByEpisode.get(`${ep.seasonNumber}:${ep.episodeNumber}`),
-      ),
+      titleStateOf(ep.addedAt !== null, jobByEpisode.get(episodeKey(ep))),
     ]),
   )
   const artUrl = createArtUrlSigner(ctx)
