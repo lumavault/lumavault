@@ -1,42 +1,47 @@
 import {
+  getTitleIdsCreditingName,
+  getTitleIdsCreditingPerson,
+} from '#/data/cinema/credit/get-credit.js'
+import {
   titleCursorOf,
+  titleMatchGroup,
   titleSortAfter,
   titleSortKey,
   titleSortOrder,
   titleSortValue,
   type TitleCursor,
+  type TitleListOptions,
   type TitleSortColumns,
-  type TitleSortKind,
 } from '#/data/cinema/title-sort.js'
 import { likeContains } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
 import { cinemaTitleGenres } from '#/db/schemas/cinema/discovery.js'
-import { and, eq, ilike, inArray } from 'drizzle-orm'
+import { and, eq, ilike, inArray, or } from 'drizzle-orm'
 
-import { getMovieQuery, toPlayableMovies } from './get-movie-query.js'
-import type { PlayableMovie } from './types.js'
+import { getMovieQuery, toCatalogMovie } from './get-movie-query.js'
+import type { CatalogMovie } from './types.js'
 
 /**
- * A cursor-paged slice of playable movies in the chosen sort, with optional title search and
- * genre filter. Each movie comes with its cursor, so the caller can merge it with series.
+ * A cursor-paged slice of movies in the chosen sort, with optional text search and genre and
+ * person filters. Only playable movies are listed unless includeEvicted is set. Each movie
+ * comes with its cursor, so the caller can merge it with series.
  */
 export async function getMoviesPage(
   db: DbOrTx,
-  options: {
-    userId: string
-    query?: string
-    genreId?: string
-    sort: TitleSortKind
-    after?: TitleCursor
-    limit: number
-  },
-): Promise<{ movie: PlayableMovie; cursor: TitleCursor }[]> {
+  options: TitleListOptions,
+): Promise<{ movie: CatalogMovie; cursor: TitleCursor }[]> {
   const titleKey = titleSortKey(cinemaMovies.title)
+  const titleMatch = options.query
+    ? ilike(cinemaMovies.title, likeContains(options.query))
+    : undefined
+  const group = titleMatchGroup(titleMatch)
   const { query, movieFiles, hasFile } = getMovieQuery(db, options.userId, {
     titleKey,
+    group,
   })
   const columns: TitleSortColumns = {
+    group: titleMatch ? group : undefined,
     value: titleSortValue(options.sort, {
       addedAt: movieFiles.addedAt,
       year: cinemaMovies.releaseYear,
@@ -45,12 +50,19 @@ export async function getMoviesPage(
     titleKey,
     id: cinemaMovies.id,
   }
-  const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(
       and(
-        hasFile,
-        pattern ? ilike(cinemaMovies.title, pattern) : undefined,
+        options.includeEvicted ? undefined : hasFile,
+        options.query
+          ? or(
+              titleMatch,
+              inArray(
+                cinemaMovies.id,
+                getTitleIdsCreditingName(db, 'movieId', options.query),
+              ),
+            )
+          : undefined,
         options.genreId
           ? inArray(
               cinemaMovies.id,
@@ -60,21 +72,29 @@ export async function getMoviesPage(
                 .where(eq(cinemaTitleGenres.genreId, options.genreId)),
             )
           : undefined,
+        options.personId
+          ? inArray(
+              cinemaMovies.id,
+              getTitleIdsCreditingPerson(db, 'movieId', options.personId),
+            )
+          : undefined,
         options.after ? titleSortAfter(columns, options.after) : undefined,
       ),
     )
     .orderBy(...titleSortOrder(columns))
     .limit(options.limit)
-  return rows.flatMap((row) =>
-    toPlayableMovies([row]).map((movie) => ({
+  return rows.map((row) => {
+    const movie = toCatalogMovie(row)
+    return {
       movie,
       cursor: titleCursorOf(options.sort, {
         id: movie.id,
+        group: row.group,
         addedAt: movie.addedAt,
         year: movie.releaseYear,
         score: movie.tmdbScore,
         titleKey: row.titleKey,
       }),
-    })),
-  )
+    }
+  })
 }

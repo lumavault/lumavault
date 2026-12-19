@@ -8,6 +8,7 @@ import type {
   ShelfSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import type { ContinueWatchingEpisodeRow } from '#/data/cinema/episode/types.js'
+import type { TitleListEntry } from '#/data/cinema/get-title-list.js'
 import type {
   CatalogMovie,
   ContinueWatchingMovie,
@@ -46,9 +47,9 @@ export function entryKey(entry: CatalogEntry): string {
     : titleKey({ kind: 'series', id: entry.series.id })
 }
 
-/** A movie or series summary wrapped as a CinemaService CatalogItem. */
+/** A movie or series summary wrapped as a CinemaService CatalogItem, not available when it has no file. */
 export function catalogItemToWire(
-  entry: CatalogEntry,
+  entry: TitleListEntry,
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof CatalogItemSchema> {
   if (entry.kind === 'movie') {
