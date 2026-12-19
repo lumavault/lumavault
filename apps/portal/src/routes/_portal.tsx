@@ -7,7 +7,6 @@ import {
   useLocation,
   useRouter,
 } from '@tanstack/react-router'
-import { CinemaUploadDialog } from '#/components/admin/cinema/upload-dialog'
 import { PortalShell } from '#/layout/portal-shell'
 
 function PortalLayoutRoute() {
@@ -47,7 +46,6 @@ function PortalLayoutRoute() {
       <PortalShell>
         <Outlet />
       </PortalShell>
-      <CinemaUploadDialog />
     </AuthGuard>
   )
 }

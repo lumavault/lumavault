@@ -20,7 +20,6 @@ import {
   type GenreSchema,
   type GetCatalogSeasonResponseSchema,
   type GetCatalogSeriesResponseSchema,
-  type GetDownloadResponseSchema,
   type MatchMediaFileRequest,
   type MediaFileSchema,
   type MovieSchema,
@@ -40,7 +39,6 @@ import type {
   MediaFileFilterMode,
   MediaFileKindValue,
   MediaFileRow,
-  PlayableOriginalFile,
 } from '#/data/cinema/media-file/types.js'
 import type { CatalogMovie } from '#/data/cinema/movie/types.js'
 import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
@@ -84,10 +82,7 @@ export interface SignedMediaUrl {
   expiresAt: Date
 }
 
-export type MediaUrlSigner = (
-  objectId: string,
-  options?: { download?: boolean },
-) => SignedMediaUrl
+export type MediaUrlSigner = (objectId: string) => SignedMediaUrl
 
 const MEDIA_FILE_KIND_TO_WIRE: Record<MediaFileKindValue, MediaFileKind> = {
   original: MediaFileKind.ORIGINAL,
@@ -118,23 +113,20 @@ const playableTargetSchema = z.discriminatedUnion(
   { error: 'target movie_id or episode_id is required' },
 )
 
-/** Signs an active object ID into a short-lived Gateway stream or download URL. */
+/** Signs an active object ID into a short-lived Gateway stream URL. */
 export function createMediaUrlSigner(
   ctx: Pick<ModuleContext, 'config'>,
   now: () => Date = () => new Date(),
 ): MediaUrlSigner {
   const sdk = new LumaVaultClient({ baseUrl: ctx.config.gatewayUrl })
-  return (objectId, options) => {
+  return (objectId) => {
     const { ticket, expiresAt } = signReadTicket(
       ctx.config.ticketSecret,
       { objectId },
       now(),
     )
     return {
-      url: sdk.streamUrl(objectId, {
-        ticket,
-        download: options?.download,
-      }),
+      url: sdk.streamUrl(objectId, { ticket }),
       expiresAt,
     }
   }
@@ -329,18 +321,6 @@ export function noPlayableSourceError(
   )
 }
 
-/** NotFound error when an existing movie or episode has no downloadable original file. */
-export function noDownloadableFileError(
-  target: WatchProgressTarget,
-): ConnectError {
-  return new ConnectError(
-    target.kind === 'movie'
-      ? 'movie has no downloadable file'
-      : 'episode has no downloadable file',
-    Code.NotFound,
-  )
-}
-
 /** An original media file and its signed stream URL as a CinemaService PlaybackSource. */
 export function playbackSourceToWire(
   file: MediaFileRow,
@@ -404,19 +384,6 @@ export function audioTrackToWire(
     codec: track.codec,
     channels: track.channels,
     isDefault: track.isDefault,
-  }
-}
-
-/** An original media file and its signed download URL as a CinemaService GetDownloadResponse. */
-export function downloadToWire(
-  source: PlayableOriginalFile,
-  signed: SignedMediaUrl,
-): MessageInitShape<typeof GetDownloadResponseSchema> {
-  return {
-    url: signed.url,
-    filename: source.file.filename,
-    sizeBytes: source.sizeBytes,
-    expiresAt: timestampFromDate(signed.expiresAt),
   }
 }
 

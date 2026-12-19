@@ -332,7 +332,6 @@ describe('Cinema access guard', () => {
     (c: Client<typeof CinemaService>, movieId: string) => Promise<unknown>,
   ][] = [
     ['GetPlayback', (c, id) => c.getPlayback({ target: movieRef(id) })],
-    ['GetDownload', (c, id) => c.getDownload({ target: movieRef(id) })],
     ['GetPlaybackFile', (c, id) => c.getPlaybackFile({ target: movieRef(id) })],
   ]
 
@@ -378,9 +377,6 @@ describe('Cinema access guard', () => {
       const client = cinemaClient(caller.headers)
       const playback = await client.getPlayback({ target: movieRef(movie.id) })
       expect(playback.sources).toHaveLength(1)
-      const download = await client.getDownload({ target: movieRef(movie.id) })
-      expect(download.filename).toBe('Arrival.mp4')
-      expect(download.sizeBytes).toBe(2048n)
     }
   })
 })
@@ -402,9 +398,6 @@ describe('target validation and missing files', () => {
       expect(await codeOf(client.getPlayback({ target }))).toBe(
         Code.InvalidArgument,
       )
-      expect(await codeOf(client.getDownload({ target }))).toBe(
-        Code.InvalidArgument,
-      )
     }
   })
 
@@ -416,8 +409,6 @@ describe('target validation and missing files', () => {
       )
       expect(playbackErr?.code).toBe(Code.NotFound)
       expect(playbackErr?.findDetails(NoPlayableSourceErrorSchema)).toEqual([])
-
-      expect(await codeOf(client.getDownload({ target }))).toBe(Code.NotFound)
     }
   })
 
@@ -445,13 +436,6 @@ describe('target validation and missing files', () => {
       case: 'episodeId',
       value: episode.id,
     })
-
-    expect(
-      await codeOf(client.getDownload({ target: movieRef(movie.id) })),
-    ).toBe(Code.NotFound)
-    expect(
-      await codeOf(client.getDownload({ target: episodeRef(episode.id) })),
-    ).toBe(Code.NotFound)
   })
 
   it('treats a file whose object claim was released as unavailable', async () => {
@@ -471,15 +455,11 @@ describe('target validation and missing files', () => {
       case: 'movieId',
       value: movie.id,
     })
-
-    expect(
-      await codeOf(client.getDownload({ target: movieRef(movie.id) })),
-    ).toBe(Code.NotFound)
   })
 })
 
-describe('GetPlayback and GetDownload against a running Gateway', () => {
-  it('streams MP4 movies with byte-range requests and serves attachment downloads', async () => {
+describe('GetPlayback against a running Gateway', () => {
+  it('streams MP4 movies with byte-range requests', async () => {
     const movie = await insertMovie({ title: 'Arrival' })
     const payload = mediaBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 16_384)
     const { objectId } = await uploadMatchedFile({
@@ -552,32 +532,6 @@ describe('GetPlayback and GetDownload against a running Gateway', () => {
     expect(new Uint8Array(await tailRes.arrayBuffer())).toEqual(
       payload.subarray(payload.byteLength - 512),
     )
-
-    // Signed download URL includes download=1 and serves a Content-Disposition attachment.
-    const download = await client.getDownload({ target: movieRef(movie.id) })
-    expect(download.filename).toBe('Arrival (2016).mp4')
-    expect(download.sizeBytes).toBe(BigInt(payload.byteLength))
-    expect(download.expiresAt).toBeDefined()
-
-    const dlParsed = new URL(download.url)
-    expect(dlParsed.origin).toBe(gw.baseUrl)
-    expect(dlParsed.pathname).toBe(`/v1/stream/${objectId}`)
-    expect(dlParsed.searchParams.get('download')).toBe('1')
-    const dlToken = dlParsed.searchParams.get('token')
-    expect(dlToken).toBeTruthy()
-    const dlClaims = verifyTicket(ctx.config.ticketSecret, dlToken!)
-    expect(dlClaims).toMatchObject({ kind: 'rd', objectId })
-    expect(timestampDate(download.expiresAt!).getTime()).toBe(
-      dlClaims.exp * 1000,
-    )
-
-    const dlRes = await fetch(download.url)
-    expect(dlRes.status).toBe(200)
-    const disposition = dlRes.headers.get('content-disposition')
-    expect(disposition).toMatch(/^attachment\b/)
-    expect(disposition).toContain('Arrival (2016).mp4')
-    expect(dlRes.headers.get('content-length')).toBe(String(payload.byteLength))
-    expect(new Uint8Array(await dlRes.arrayBuffer())).toEqual(payload)
   })
 
   it('serves QuickTime MOV episodes, ignores v1 PlaybackCapabilities, and supports HTTP GET', async () => {
@@ -611,36 +565,6 @@ describe('GetPlayback and GetDownload against a running Gateway', () => {
     expect(new Uint8Array(await rangeRes.arrayBuffer())).toEqual(
       payload.subarray(100, 300),
     )
-
-    const download = await getClient.getDownload({
-      target: episodeRef(episode.id),
-    })
-    expect(download.filename).toBe('Andor.S01E01.mov')
-    expect(download.sizeBytes).toBe(BigInt(payload.byteLength))
-
-    const dlRes = await fetch(download.url)
-    expect(dlRes.status).toBe(200)
-    expect(dlRes.headers.get('content-disposition')).toMatch(/^attachment\b/)
-    expect(dlRes.headers.get('content-disposition')).toContain(
-      'Andor.S01E01.mov',
-    )
-    expect(new Uint8Array(await dlRes.arrayBuffer())).toEqual(payload)
-  })
-
-  it('returns the claimed size_bytes from iam.object_claims for large files', async () => {
-    const movie = await insertMovie()
-    const largeSize = 53_687_091_200n
-    await attachClaimedFile({
-      movieId: movie.id,
-      filename: 'Dune.4K.mp4',
-      sizeBytes: largeSize,
-    })
-
-    const download = await cinemaClient(alice.headers).getDownload({
-      target: movieRef(movie.id),
-    })
-    expect(download.filename).toBe('Dune.4K.mp4')
-    expect(download.sizeBytes).toBe(largeSize)
   })
 })
 
@@ -1094,24 +1018,6 @@ describe('playback events', () => {
     })
   })
 
-  it('logs one offline download event per GetDownload link', async () => {
-    const { episode } = await insertEpisode()
-    const file = await attachClaimedFile({ episodeId: episode.id })
-
-    await cinemaClient(bob.headers).getDownload({
-      target: episodeRef(episode.id),
-    })
-
-    const events = await eventsFor(bob.id)
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      movieId: null,
-      episodeId: episode.id,
-      mediaFileId: file.id,
-      kind: 'offline_download',
-    })
-  })
-
   it('logs nothing when the title has no file', async () => {
     const movie = await insertMovie()
 
@@ -1125,7 +1031,7 @@ describe('playback events', () => {
     expect(await eventsFor(alice.id)).toHaveLength(0)
   })
 
-  it('still hands out playback and download links when the event write fails', async () => {
+  it('still hands out playback links when the event write fails', async () => {
     const movie = await insertMovie()
     await attachClaimedFile({ movieId: movie.id })
     // A constraint no row can meet makes every insert fail without touching the router.
@@ -1137,9 +1043,7 @@ describe('playback events', () => {
       const client = cinemaClient(alice.headers)
       const playback = await client.getPlayback({ target: movieRef(movie.id) })
       expect(playback.sources).toHaveLength(1)
-      const download = await client.getDownload({ target: movieRef(movie.id) })
-      expect(download.url).not.toBe('')
-      expect(logs.lines('error')).toHaveLength(2)
+      expect(logs.lines('error')).toHaveLength(1)
     } finally {
       logs.restore()
       await database.db.execute(

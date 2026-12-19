@@ -8,22 +8,18 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { LumaVaultClient, Namespace, type UploadProgress } from '@lumavault/sdk'
-import {
-  CinemaService,
-  MediaFileFilter,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 
 import type { LibraryConfig } from './config.js'
 import {
   API_KEY_HEADER,
-  LIST_MEDIA_FILES_PAGE_SIZE,
   MP4_MIME_TYPE,
   RPC_PREFIX,
   VTT_MIME_TYPE,
 } from './constants.js'
 import { FileRangeBlob } from './file-blob.js'
-import type { Library, ListedMediaFile, PreparedAudioTrack } from './types.js'
+import type { Library, PreparedAudioTrack } from './types.js'
 
 export interface LibraryDeps {
   iam: Pick<
@@ -32,12 +28,7 @@ export interface LibraryDeps {
   >
   cinema: Pick<
     Client<typeof CinemaService>,
-    | 'addMediaFile'
-    | 'addSubtitleTrack'
-    | 'getMediaFileStream'
-    | 'listMediaFiles'
-    | 'listSubtitleTracks'
-    | 'updateMediaFileAudio'
+    'addMediaFile' | 'addSubtitleTrack' | 'listSubtitleTracks'
   >
   storage: Pick<LumaVaultClient, 'prepareUpload' | 'upload'>
 }
@@ -289,102 +280,6 @@ export function createLibrary(deps: LibraryDeps): Library {
         return res.track.id
       } catch (err) {
         await cancelReservationsBestEffort(deps, [prepared.reservationId])
-        throw err
-      }
-    },
-
-    async listMediaFiles({ signal } = {}) {
-      const files: ListedMediaFile[] = []
-      let pageToken = ''
-      do {
-        const page = await deps.cinema.listMediaFiles(
-          {
-            filter: MediaFileFilter.ALL,
-            pageSize: LIST_MEDIA_FILES_PAGE_SIZE,
-            pageToken,
-          },
-          { signal },
-        )
-        for (const file of page.files) {
-          files.push({
-            id: file.id,
-            objectId: file.objectId,
-            filename: file.filename,
-            sizeBytes: file.sizeBytes,
-          })
-        }
-        pageToken = page.nextPageToken
-      } while (pageToken)
-      return files
-    },
-
-    async getMediaFileStream(mediaFileId, signal) {
-      const res = await deps.cinema.getMediaFileStream(
-        { mediaFileId },
-        { signal },
-      )
-      return {
-        url: res.url,
-        audioTracks: res.audioTracks,
-        hasHlsVideo: res.hasHlsVideo,
-      }
-    },
-
-    async updateMediaFileAudio(input, { signal } = {}) {
-      const reservationsToCancel: string[] = []
-      try {
-        let reservationId = ''
-        let objectId = ''
-        if (input.videoPath) {
-          const uploaded = await uploadSharedMp4(
-            deps,
-            input.videoPath,
-            input.videoFilename ?? basename(input.videoPath),
-            'replacement video',
-            reservationsToCancel,
-            signal,
-          )
-          reservationId = uploaded.reservationId
-          objectId = uploaded.objectId
-        }
-
-        let hlsVideoReservationId = ''
-        let hlsVideoObjectId = ''
-        if (input.hlsVideoPath) {
-          const uploaded = await uploadSharedMp4(
-            deps,
-            input.hlsVideoPath,
-            input.hlsVideoFilename ?? basename(input.hlsVideoPath),
-            'HLS video',
-            reservationsToCancel,
-            signal,
-          )
-          hlsVideoReservationId = uploaded.reservationId
-          hlsVideoObjectId = uploaded.objectId
-        }
-
-        const wireAudioTracks = await uploadAudioRenditions(
-          deps,
-          input.audioTracks,
-          input.videoFilename ?? input.hlsVideoFilename ?? input.mediaFileId,
-          reservationsToCancel,
-          signal,
-        )
-
-        // No signal: once replacement objects exist, finishing beats leaving them unclaimed.
-        const res = await deps.cinema.updateMediaFileAudio({
-          mediaFileId: input.mediaFileId,
-          reservationId,
-          objectId,
-          hlsVideoReservationId,
-          hlsVideoObjectId,
-          audioTracks: wireAudioTracks,
-        })
-        if (!res.file) {
-          throw new Error('UpdateMediaFileAudio returned no file')
-        }
-      } catch (err) {
-        await cancelReservationsBestEffort(deps, reservationsToCancel)
         throw err
       }
     },

@@ -93,7 +93,7 @@ export function LibraryMoviesList({
           description={
             query
               ? 'Try another title, or clear the search.'
-              : 'Upload MP4 or MOV files, then match them to a movie.'
+              : 'Movies appear here once they are in the library.'
           }
         />
       ) : (

@@ -10,7 +10,6 @@
   },
   "scripts": {
     "start": "tsx src/cli.ts",
-    "backfill-audio": "tsx src/cli.ts backfill-audio",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

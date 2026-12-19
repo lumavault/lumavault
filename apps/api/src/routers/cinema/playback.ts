@@ -27,11 +27,9 @@ import {
   audioTrackToWire,
   createArtUrlSigner,
   createMediaUrlSigner,
-  downloadToWire,
   episodeToWire,
   hlsPlaybackSourceToWire,
   movieToWire,
-  noDownloadableFileError,
   noPlayableSourceError,
   playableRefFromWire,
   playbackSourceToWire,
@@ -185,31 +183,6 @@ export const module: ApiModule = {
       return {
         mediaFileId: lookup.status === 'ok' ? lookup.source.file.id : '',
       }
-    })
-
-    router.rpc(CinemaService.method.getDownload, async (req, call) => {
-      const { viewer } = await requireCinemaAccess(call, ctx)
-      const target = playableRefFromWire(req.target)
-
-      const lookup = await getOriginalMediaFileByTarget(ctx.db, target)
-      if (lookup.status === 'missing_target') {
-        throw targetNotFoundError(target)
-      }
-      if (lookup.status === 'no_file') {
-        throw noDownloadableFileError(target)
-      }
-
-      await logPlaybackEvent(ctx.db, {
-        userId: viewer.userId,
-        target,
-        mediaFileId: lookup.source.file.id,
-        kind: 'offline_download',
-      })
-
-      const signed = signMediaUrl(lookup.source.file.objectId, {
-        download: true,
-      })
-      return downloadToWire(lookup.source, signed)
     })
   },
 }

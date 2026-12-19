@@ -12,7 +12,6 @@ export type LibraryTabKey = 'movies' | 'series' | 'unmatched'
 
 /** Single-key shortcuts on the Cinema admin page. Each must stay unique on the page. */
 export const CINEMA_SHORTCUTS = {
-  upload: 'u',
   searchLibrary: '/',
   addSource: 'c',
   editStorageCap: 'e',

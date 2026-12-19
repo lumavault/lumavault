@@ -6,7 +6,6 @@ import {
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useCursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { PageHeader } from '@lumavault/ui/components/ui/custom/page-header'
-import { ShortcutButton } from '@lumavault/ui/components/ui/custom/shortcut-button'
 import {
   Tabs,
   TabsContent,
@@ -18,7 +17,6 @@ import { createFileRoute } from '@tanstack/react-router'
 import { CinemaStatStrip } from '#/components/admin/cinema/cinema-stat-strip'
 import {
   CINEMA_SECTIONS,
-  CINEMA_SHORTCUTS,
   cinemaSectionFromSearch,
   type CinemaSectionKey,
   type LibraryTabKey,
@@ -31,9 +29,8 @@ import { QualityCard } from '#/components/admin/cinema/sources/quality-card'
 import { SourcesCard } from '#/components/admin/cinema/sources/sources-card'
 import { StorageCard } from '#/components/admin/cinema/sources/storage-card'
 import { useActiveDownloadJobs } from '#/components/admin/cinema/sources/use-active-download-jobs'
-import { cinemaUploads } from '#/components/admin/cinema/upload-queue'
 import { rpcErrorMessage } from '#/lib/format'
-import { FilmIcon, UploadIcon } from 'lucide-react'
+import { FilmIcon } from 'lucide-react'
 
 const PAGE_SIZE = 25
 
@@ -142,22 +139,7 @@ function AdminCinemaPage() {
         <PageHeader
           icon={FilmIcon}
           title="Cinema library"
-          description="Upload movie and episode files to the shared library that every household with Cinema can watch."
-          actions={
-            <ShortcutButton
-              shortcut={{
-                id: 'admin.cinema.upload',
-                label: 'Upload files to the Cinema library',
-                keys: CINEMA_SHORTCUTS.upload,
-                icon: UploadIcon,
-                keywords: ['add', 'movie', 'episode', 'video'],
-              }}
-              onClick={() => cinemaUploads.setManagerOpen(true)}
-            >
-              <UploadIcon data-icon="inline-start" />
-              Upload files
-            </ShortcutButton>
-          }
+          description="The shared library that every household with Cinema can watch."
         />
 
         <CinemaStatStrip

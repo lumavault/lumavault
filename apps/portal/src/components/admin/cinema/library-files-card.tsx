@@ -132,7 +132,7 @@ export function LibraryFilesCard({
         <CardTitle>Library files</CardTitle>
         <CardDescription>
           Browse matched movies and series, or match and clean up unmatched
-          uploads.
+          files.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -242,7 +242,7 @@ export function LibraryFilesCard({
                 description={
                   query
                     ? 'Try another filename, or clear the search.'
-                    : 'Every uploaded file is matched to a movie or episode.'
+                    : 'Every file in the library is matched to a movie or episode.'
                 }
               />
             }
