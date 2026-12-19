@@ -371,15 +371,17 @@ func (r *Relay) probe(ctx context.Context, jobID, language string, checkAudio bo
 		return 0, 0, false, err
 	}
 	info, err := probeURL(ctx, localURL, language)
+	// Wrong audio comes before a video the relay cannot serve, so Wait for quality, which
+	// stores such a file instead of failing it, still drops it.
+	if checkAudio && info.wrongAudio {
+		return 0, 0, false, fmt.Errorf("%w: wanted %s", ErrWrongAudio, language)
+	}
 	if err != nil {
 		return 0, 0, false, err
 	}
 	decided, err := decideFormat(info)
 	if err != nil {
 		return 0, 0, false, err
-	}
-	if checkAudio && info.wrongAudio {
-		return 0, 0, false, fmt.Errorf("%w: wanted %s", ErrWrongAudio, language)
 	}
 	var hls *hlsState
 	if decided == FormatHLS {

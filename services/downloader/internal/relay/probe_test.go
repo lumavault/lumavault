@@ -31,6 +31,7 @@ func TestMissingAudio(t *testing.T) {
 		{"two-letter tag", audioStreams("ja"), "ja", false},
 		{"untagged", audioStreams(""), "ja", false},
 		{"und", audioStreams("und"), "ja", false},
+		{"several languages", audioStreams("mul"), "ja", false},
 		{"no audio tracks", audioStreams(), "ja", false},
 		{"no language wanted", audioStreams("eng"), "", false},
 	}
@@ -97,5 +98,15 @@ func TestWaitServableChecksAudio(t *testing.T) {
 	}
 	if _, err := r.WaitServable(context.Background(), testJob, "ja", false, false); err != nil {
 		t.Fatalf("with the check off, WaitServable = %v, want it served", err)
+	}
+}
+
+func TestWrongAudioBeatsUnservableVideo(t *testing.T) {
+	// MPEG-4 Part 2 video needs re-encoding, which Wait for quality would otherwise store.
+	data := makeTestVideo(t, "eng.mkv", 1, "mpeg4", "yuv420p", "aac", audioArgs("eng"))
+	r, _ := newTestRelay(t)
+	serve(r, newFakeMedia(t, data, int64(len(data))))
+	if _, err := r.WaitServable(context.Background(), testJob, "ja", true, true); !errors.Is(err, ErrWrongAudio) {
+		t.Fatalf("WaitServable = %v, want ErrWrongAudio", err)
 	}
 }

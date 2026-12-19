@@ -776,8 +776,9 @@ func (w *Worker) promote(task *cinemav1.DownloadTask, dir string) {
 // only once its download stays ahead of playback. If the probe rejects a Play now file (for
 // example video that needs re-encoding), it cancels the attempt via failAttempt so the next
 // candidate is tried; a rejected Wait for quality file is never served and the job stores it
-// as usual, unless it lacks the chosen audio, which fails the attempt in both modes. The returned channel closes once probing and the first announcement attempt
-// finish; call stop when the candidate ends.
+// as usual, unless it lacks the chosen audio, which fails the attempt in both modes. The
+// returned channel closes once probing and the first announcement attempt finish; call stop
+// when the candidate ends.
 func (w *Worker) announceServing(ctx context.Context, failAttempt context.CancelCauseFunc, task *cinemav1.DownloadTask, l *lease) (ready <-chan struct{}, stop func()) {
 	if w.cfg.Relay == nil || !relay.Serves(task.GetMode()) {
 		return nil, func() {}

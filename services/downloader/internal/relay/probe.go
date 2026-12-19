@@ -111,7 +111,8 @@ func CheckAudio(ctx context.Context, start io.Reader, language string) error {
 }
 
 // missingAudio reports whether a file's audio tracks all name a language other than language.
-// A track with no language tag, or tagged und, could be any language, so it counts as a match.
+// A track with no language tag, tagged und, or tagged mul for several languages could hold
+// language, so it counts as a match.
 // A file with no audio tracks, or a job with no language, is never missing one.
 func missingAudio(streams []convert.Stream, language string) bool {
 	if language == "" {
@@ -122,7 +123,7 @@ func missingAudio(streams []convert.Stream, language string) bool {
 		if s.Type != "audio" {
 			continue
 		}
-		if convert.CleanLanguage(s.Language) == "" || convert.SameLanguage(s.Language, language) {
+		if tag := convert.CleanLanguage(s.Language); tag == "" || tag == "mul" || convert.SameLanguage(s.Language, language) {
 			return false
 		}
 		found = true
@@ -185,14 +186,16 @@ func parseProbe(raw []byte, language string) (probeInfo, error) {
 			}
 		}
 	}
-	if !hasVideo {
-		return probeInfo{}, fmt.Errorf("%w: no video stream", ErrUnsupportedVideo)
-	}
 	streams, err := convert.ParseStreams(raw)
 	if err != nil {
 		return probeInfo{}, err
 	}
 	info.wrongAudio = missingAudio(streams, language)
+	if !hasVideo {
+		// The audio verdict stays readable, since a file without the chosen audio is dropped
+		// as such even when its video cannot be served.
+		return probeInfo{wrongAudio: info.wrongAudio}, fmt.Errorf("%w: no video stream", ErrUnsupportedVideo)
+	}
 	for _, s := range streams {
 		if convert.IsTextSubtitle(s) {
 			info.subtitles = append(info.subtitles, subtitleStream{

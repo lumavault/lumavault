@@ -62,8 +62,8 @@ func (k failureKind) wire() cinemav1.DownloadFailureKind {
 
 // classify decides the kind of a failed attempt. A full library never reaches here, since the
 // upload waits for storage instead. Skips and files missing the chosen audio come first so a
-// candidate that can never fit is not retried forever. Any other error while the VPN is down is retryable, since the
-// claim loop waits for the tunnel before trying again. An API rejection of the file itself
+// candidate that can never fit is not retried forever. Any other error while the VPN is down
+// is retryable, since the claim loop waits for the tunnel before trying again. An API rejection of the file itself
 // (InvalidArgument) still blames the release even when the call was marked retryable. A
 // stalled ffmpeg, a full scratch disk, or one whose free space cannot be read points at the
 // machine, not the release, so all retry.
