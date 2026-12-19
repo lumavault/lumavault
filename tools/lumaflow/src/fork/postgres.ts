@@ -41,7 +41,7 @@ export function databaseUrlForName(adminUrl: string, dbName: string): string {
   return url.toString()
 }
 
-async function withAdminClient<T>(
+export async function withAdminClient<T>(
   adminUrl: string,
   fn: (client: pg.Client) => Promise<T>,
 ): Promise<T> {
