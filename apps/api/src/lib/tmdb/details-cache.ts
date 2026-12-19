@@ -21,24 +21,41 @@ export function createTitleDetailsCache(
     TITLE_DETAILS_CACHE_MAX_ENTRIES,
     options.now,
   )
+  // Opens of one title that overlap share one fetch.
+  const inFlight = new Map<string, Promise<TmdbTitleDetails | null>>()
+
+  async function fetchDetails(
+    kind: TmdbMediaKind,
+    tmdbId: number,
+  ): Promise<TmdbTitleDetails | null> {
+    // The original language is cached for a day and lets trailers in that language through.
+    return kind === 'movie'
+      ? tmdb.getMovieTitleDetails(tmdbId, {
+          originalLanguage: await tmdb.getMovieOriginalLanguage(tmdbId),
+        })
+      : tmdb.getSeriesTitleDetails(tmdbId, {
+          originalLanguage: await tmdb.getSeriesOriginalLanguage(tmdbId),
+        })
+  }
+
   return {
-    async get(kind, tmdbId) {
+    get(kind, tmdbId) {
       const key = `${kind}:${tmdbId}`
       const cached = cache.get(key)
       if (cached) {
-        return cached.value
+        return Promise.resolve(cached.value)
       }
-      // The original language is cached for a day and lets trailers in that language through.
-      const details =
-        kind === 'movie'
-          ? await tmdb.getMovieTitleDetails(tmdbId, {
-              originalLanguage: await tmdb.getMovieOriginalLanguage(tmdbId),
-            })
-          : await tmdb.getSeriesTitleDetails(tmdbId, {
-              originalLanguage: await tmdb.getSeriesOriginalLanguage(tmdbId),
-            })
-      cache.set(key, details)
-      return details
+      let pending = inFlight.get(key)
+      if (!pending) {
+        pending = fetchDetails(kind, tmdbId)
+          .then((details) => {
+            cache.set(key, details)
+            return details
+          })
+          .finally(() => inFlight.delete(key))
+        inFlight.set(key, pending)
+      }
+      return pending
     },
   }
 }

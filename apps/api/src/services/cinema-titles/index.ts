@@ -1,6 +1,6 @@
 // Reads a movie or series that is not in the library, for its title page and for My List. Basics
 // come from a stored similar title when one exists; the rest comes from TMDB and is not stored.
-import { getGenresByTmdbIds } from '#/data/cinema/genre/get-genre.js'
+import { getGenreIdsByTmdbIds } from '#/data/cinema/genre/get-genre.js'
 import { getStoredSimilarTitleBasics } from '#/data/cinema/similar-title/get-similar-title.js'
 import type { SimilarTitleBasics } from '#/data/cinema/similar-title/types.js'
 import type { TitleKind } from '#/data/cinema/title.js'
@@ -98,14 +98,13 @@ export async function getOutsideTitle(
       similar: [],
     }
   }
-  const [storedGenres, libraryIdOf] = await Promise.all([
-    getGenresByTmdbIds(
+  const [genreIdByTmdbId, libraryIdOf] = await Promise.all([
+    getGenreIdsByTmdbIds(
       ctx.db,
       details.genres.map((g) => g.tmdbId),
     ),
     libraryIdsFor(ctx.db, details.similar),
   ])
-  const genreIdByTmdbId = new Map(storedGenres.map((g) => [g.tmdbId, g.id]))
   return {
     kind,
     tmdbId,

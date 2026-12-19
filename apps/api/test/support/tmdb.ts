@@ -1,7 +1,9 @@
 import type { TmdbClient } from '#/lib/tmdb/index.js'
 
 /** A TmdbClient whose methods fail unless a test overrides them. */
-export function fakeTmdbClient(overrides: Partial<TmdbClient> = {}): TmdbClient {
+export function fakeTmdbClient(
+  overrides: Partial<TmdbClient> = {},
+): TmdbClient {
   const unused = (name: string) => async () => {
     throw new Error(`unexpected TMDB call: ${name}`)
   }

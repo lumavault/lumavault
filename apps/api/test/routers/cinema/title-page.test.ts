@@ -700,7 +700,11 @@ describe('GetTitle', () => {
     expect(res.state).toBe(TitleState.NOT_IN_LIBRARY)
     expect(res.title).toMatchObject({
       case: 'outsideTitle',
-      value: { title: 'Some Series', overview: 'From TMDB.', releaseYear: 2011 },
+      value: {
+        title: 'Some Series',
+        overview: 'From TMDB.',
+        releaseYear: 2011,
+      },
     })
     expect(res.crew.map((c) => c.role)).toEqual([CrewRole.CREATOR])
   })
@@ -741,4 +745,3 @@ describe('GetTitle', () => {
     ).toBe(Code.Unavailable)
   })
 })
-

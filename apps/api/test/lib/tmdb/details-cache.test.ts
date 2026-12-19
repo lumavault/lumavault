@@ -66,6 +66,20 @@ describe('title details cache', () => {
     expect(getMovieTitleDetails).toHaveBeenCalledTimes(3)
   })
 
+  it('shares one fetch between overlapping reads of a title', async () => {
+    const getMovieTitleDetails = vi.fn(async () => titleDetails())
+    const cache = createTitleDetailsCache(
+      fakeTmdbClient({
+        getMovieOriginalLanguage: async () => null,
+        getMovieTitleDetails,
+      }),
+    )
+
+    await Promise.all([cache.get('movie', 603), cache.get('movie', 603)])
+
+    expect(getMovieTitleDetails).toHaveBeenCalledTimes(1)
+  })
+
   it('shares one cache per client', () => {
     const tmdb = fakeTmdbClient()
     expect(sharedTitleDetailsCache(tmdb)).toBe(sharedTitleDetailsCache(tmdb))

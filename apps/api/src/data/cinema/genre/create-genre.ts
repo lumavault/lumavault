@@ -1,7 +1,8 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaGenres } from '#/db/schemas/cinema/discovery.js'
 import type { TmdbGenre } from '#/lib/tmdb/index.js'
-import { inArray } from 'drizzle-orm'
+
+import { getGenreIdsByTmdbIds } from './get-genre.js'
 
 /**
  * Stores each TMDB genre not seen before and returns the stored genre ID for each TMDB genre
@@ -20,14 +21,8 @@ export async function createGenres(
   }
   // Do nothing takes no lock on existing genres, and sorting keeps new ones in one lock order.
   await db.insert(cinemaGenres).values(values).onConflictDoNothing()
-  const rows = await db
-    .select({ id: cinemaGenres.id, tmdbId: cinemaGenres.tmdbId })
-    .from(cinemaGenres)
-    .where(
-      inArray(
-        cinemaGenres.tmdbId,
-        values.map((g) => g.tmdbId),
-      ),
-    )
-  return new Map(rows.map((r) => [r.tmdbId, r.id]))
+  return getGenreIdsByTmdbIds(
+    db,
+    values.map((g) => g.tmdbId),
+  )
 }

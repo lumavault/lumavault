@@ -293,9 +293,7 @@ export function outsideTitleToWire(
   return {
     kind: catalogKindToWire(title.kind),
     tmdbId: title.tmdbId,
-    state: title.checked
-      ? TitleState.NOT_IN_LIBRARY
-      : TitleState.COULDNT_CHECK,
+    state: title.checked ? TitleState.NOT_IN_LIBRARY : TitleState.COULDNT_CHECK,
     title: {
       case: 'outsideTitle',
       value: {

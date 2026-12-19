@@ -2,18 +2,17 @@ import type { DbOrTx } from '#/db/index.js'
 import { cinemaGenres } from '#/db/schemas/cinema/discovery.js'
 import { inArray } from 'drizzle-orm'
 
-import type { GenreRow } from './types.js'
-
-/** Stored genres among these TMDB genre IDs. */
-export async function getGenresByTmdbIds(
+/** The stored genre ID for each of these TMDB genre IDs that has a stored genre. */
+export async function getGenreIdsByTmdbIds(
   db: DbOrTx,
   tmdbIds: number[],
-): Promise<Pick<GenreRow, 'id' | 'tmdbId'>[]> {
+): Promise<Map<number, string>> {
   if (tmdbIds.length === 0) {
-    return []
+    return new Map()
   }
-  return db
+  const rows = await db
     .select({ id: cinemaGenres.id, tmdbId: cinemaGenres.tmdbId })
     .from(cinemaGenres)
     .where(inArray(cinemaGenres.tmdbId, tmdbIds))
+  return new Map(rows.map((r) => [r.tmdbId, r.id]))
 }
