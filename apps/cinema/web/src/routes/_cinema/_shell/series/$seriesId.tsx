@@ -1,5 +1,8 @@
 import { Code, ConnectError } from '@connectrpc/connect'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CinemaService,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   FullScreenError,
   FullScreenSpinner,
@@ -40,7 +43,9 @@ function SeriesPage() {
       series={series}
       details={seriesQuery.data}
       extraAction={
-        <MyListButton title={{ case: 'seriesId', value: series.id }} />
+        <MyListButton
+          title={{ kind: CatalogKind.SERIES, tmdbId: series.tmdbId }}
+        />
       }
     />
   )

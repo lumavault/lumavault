@@ -4,7 +4,7 @@ import { cinemaMovies, cinemaSeries } from '#/db/schemas/cinema.js'
 import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import { and, eq, isNotNull, or } from 'drizzle-orm'
 
-import type { MyListEntry, MyListSave, MyListTitle } from './types.js'
+import type { MyListEntry, MyListTitle } from './types.js'
 
 /** Join condition matching a My List row to its library movie by kind and TMDB ID. */
 export const myListMovieJoin = and(
@@ -18,41 +18,15 @@ export const myListSeriesJoin = and(
   eq(cinemaSeries.tmdbId, cinemaMyList.tmdbId),
 )
 
-/** The kind and TMDB ID of a library movie or series, or null when no such title exists. */
-export async function getMyListTitleByLibraryId(
-  db: DbOrTx,
-  kind: MyListTitle['kind'],
-  id: string,
-): Promise<MyListTitle | null> {
-  const table = kind === 'movie' ? cinemaMovies : cinemaSeries
-  const [row] = await db
-    .select({ tmdbId: table.tmdbId })
-    .from(table)
-    .where(eq(table.id, id))
-  return row ? { kind, tmdbId: row.tmdbId } : null
-}
-
-/** Every title on the user's My List with its library ID when it has one, in no particular order. */
+/** Every title on the user's My List, in the library or not, in no particular order. */
 export async function getMyListSaves(
   db: DbOrTx,
   userId: string,
-): Promise<MyListSave[]> {
-  const rows = await db
-    .select({
-      kind: cinemaMyList.kind,
-      tmdbId: cinemaMyList.tmdbId,
-      movieId: cinemaMovies.id,
-      seriesId: cinemaSeries.id,
-    })
+): Promise<MyListTitle[]> {
+  return db
+    .select({ kind: cinemaMyList.kind, tmdbId: cinemaMyList.tmdbId })
     .from(cinemaMyList)
-    .leftJoin(cinemaMovies, myListMovieJoin)
-    .leftJoin(cinemaSeries, myListSeriesJoin)
     .where(eq(cinemaMyList.userId, userId))
-  return rows.map((row) => ({
-    kind: row.kind,
-    tmdbId: row.tmdbId,
-    libraryId: row.movieId ?? row.seriesId,
-  }))
 }
 
 /**

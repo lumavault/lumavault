@@ -1,7 +1,6 @@
 // Conversions for the title page RPCs between CinemaService wire types and the API's own values.
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import {
-  CatalogKind,
   CrewRole,
   TitleState,
   type CastMemberSchema,
@@ -25,8 +24,8 @@ import type { TitleKind } from '#/data/cinema/title.js'
 import type { StoredTrailer } from '#/db/schemas/cinema.js'
 import {
   parseInput,
-  positiveIntSchema,
   requiredUuidSchema,
+  tmdbTitleRefSchema,
 } from '#/lib/validation.js'
 import { z } from 'zod'
 
@@ -84,11 +83,6 @@ export type TitleLookup =
   | { kind: TitleKind; by: 'id'; id: string }
   | { kind: TitleKind; by: 'tmdb'; tmdbId: number }
 
-const catalogKindSchema = z.union(
-  [z.literal(CatalogKind.MOVIE), z.literal(CatalogKind.SERIES)],
-  { error: 'tmdb kind must be movie or series' },
-)
-
 const getTitleRequestSchema = z.discriminatedUnion(
   'case',
   [
@@ -113,10 +107,7 @@ const getTitleRequestSchema = z.discriminatedUnion(
     }),
     z.object({
       case: z.literal('tmdb'),
-      value: z.object({
-        kind: catalogKindSchema,
-        tmdbId: positiveIntSchema('tmdb_id'),
-      }),
+      value: tmdbTitleRefSchema('tmdb'),
     }),
   ],
   { error: 'title library or tmdb is required' },
@@ -126,11 +117,7 @@ const getTitleRequestSchema = z.discriminatedUnion(
 export function titleLookupFromWire(req: GetTitleRequest): TitleLookup {
   const title = parseInput(getTitleRequestSchema, req.title)
   if (title.case === 'tmdb') {
-    return {
-      kind: title.value.kind === CatalogKind.MOVIE ? 'movie' : 'series',
-      by: 'tmdb',
-      tmdbId: title.value.tmdbId,
-    }
+    return { ...title.value, by: 'tmdb' }
   }
   const { target } = title.value
   return target.case === 'movieId'

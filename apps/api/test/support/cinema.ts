@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
-import { getMyListTitleByLibraryId } from '#/data/cinema/my-list/get-my-list.js'
 import type { MyListTitle } from '#/data/cinema/my-list/types.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -16,6 +15,7 @@ import {
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import type { IamApp } from '#/iam/constants.js'
 import type { ModuleContext } from '#/server/modules.js'
+import { eq } from 'drizzle-orm'
 
 import { signUp, type TestUser } from './context.js'
 
@@ -24,12 +24,16 @@ export async function myListTitleOf(
   db: DbOrTx,
   title: { movieId: string } | { seriesId: string },
 ): Promise<MyListTitle> {
-  const found =
+  const [kind, table, id] =
     'movieId' in title
-      ? await getMyListTitleByLibraryId(db, 'movie', title.movieId)
-      : await getMyListTitleByLibraryId(db, 'series', title.seriesId)
-  if (!found) throw new Error('no such library title')
-  return found
+      ? (['movie', cinemaMovies, title.movieId] as const)
+      : (['series', cinemaSeries, title.seriesId] as const)
+  const [row] = await db
+    .select({ tmdbId: table.tmdbId })
+    .from(table)
+    .where(eq(table.id, id))
+  if (!row) throw new Error('no such library title')
+  return { kind, tmdbId: row.tmdbId }
 }
 
 /** Cinema seed helpers bound to a test context that is created later, in beforeAll. */

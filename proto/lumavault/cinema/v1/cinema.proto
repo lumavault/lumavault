@@ -51,7 +51,8 @@ service CinemaService {
 
   // My List. Per-person saved movies and series. Require Cinema access.
 
-  // Saves a movie or series to the caller's My List.
+  // Saves a movie or series, in the library or not, to the caller's My List. Only the key's
+  // shape is checked, so an unknown TMDB ID is saved as given.
   rpc AddToMyList(AddToMyListRequest) returns (AddToMyListResponse);
 
   // Removes a movie or series from the caller's My List.
@@ -63,7 +64,7 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Returns the IDs of every title on the caller's My List, so a client can mark cards and
+  // Returns the TMDB IDs of every title on the caller's My List, so a client can mark cards and
   // title pages from one set.
   rpc GetMyListIds(GetMyListIdsRequest) returns (GetMyListIdsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -516,13 +517,13 @@ message GetTitleResponse {
 // My List messages.
 
 message AddToMyListRequest {
-  TitleRef title = 1;
+  TmdbTitleRef title = 1;
 }
 
 message AddToMyListResponse {}
 
 message RemoveFromMyListRequest {
-  TitleRef title = 1;
+  TmdbTitleRef title = 1;
 }
 
 message RemoveFromMyListResponse {}
@@ -532,17 +533,29 @@ message ListMyListRequest {
   string page_token = 2;
 }
 
+// MyListItem is one saved title on the caller's My List.
+message MyListItem {
+  oneof item {
+    Movie movie = 1;
+    SeriesSummary series = 2;
+    // A saved title outside the library.
+    CatalogSearchResult outside_title = 3;
+  }
+}
+
 message ListMyListResponse {
   // Most recently saved first. Titles whose file was removed are listed, marked not available.
-  repeated CatalogItem items = 1;
+  repeated MyListItem items = 1;
   string next_page_token = 2;
 }
 
 message GetMyListIdsRequest {}
 
+// The TMDB IDs of every saved title, in the library or not. Movies and series stay apart, so a
+// movie and a series with the same TMDB ID are never confused.
 message GetMyListIdsResponse {
-  repeated string movie_ids = 1;
-  repeated string series_ids = 2;
+  repeated int32 movie_tmdb_ids = 1;
+  repeated int32 series_tmdb_ids = 2;
 }
 
 // Playback messages.

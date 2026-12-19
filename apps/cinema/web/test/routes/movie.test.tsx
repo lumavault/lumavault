@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
+  CatalogKind,
   GetMovieResponseSchema,
   GetMyListIdsResponseSchema,
   SetWatchedResponseSchema,
@@ -121,17 +122,25 @@ describe('Movie page', () => {
   })
 
   it('saves an evicted movie to My List from its page', async () => {
-    let saved: string[] = []
+    let saved: number[] = []
     const requests: AddToMyListRequest[] = []
-    renderMovie(makeMovie({ id: 'm-dune', title: 'Dune', available: false }), {
-      getMyListIds: () =>
-        create(GetMyListIdsResponseSchema, { movieIds: saved }),
-      addToMyList: (request: AddToMyListRequest) => {
-        requests.push(request)
-        saved = ['m-dune']
-        return create(AddToMyListResponseSchema)
+    renderMovie(
+      makeMovie({
+        id: 'm-dune',
+        tmdbId: 438631,
+        title: 'Dune',
+        available: false,
+      }),
+      {
+        getMyListIds: () =>
+          create(GetMyListIdsResponseSchema, { movieTmdbIds: saved }),
+        addToMyList: (request: AddToMyListRequest) => {
+          requests.push(request)
+          saved = [438631]
+          return create(AddToMyListResponseSchema)
+        },
       },
-    })
+    )
 
     const button = await screen.findByRole('button', { name: 'My List' })
     await waitFor(() => expect(button).toBeEnabled())
@@ -140,9 +149,9 @@ describe('Movie page', () => {
     fireEvent.click(button)
 
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'))
-    expect(requests[0]!.title?.target).toEqual({
-      case: 'movieId',
-      value: 'm-dune',
+    expect(requests[0]!.title).toMatchObject({
+      kind: CatalogKind.MOVIE,
+      tmdbId: 438631,
     })
   })
 })

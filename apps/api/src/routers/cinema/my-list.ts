@@ -5,7 +5,6 @@ import { removeFromMyList } from '#/data/cinema/my-list/delete-my-list.js'
 import {
   getMyListPage,
   getMyListSaves,
-  getMyListTitleByLibraryId,
 } from '#/data/cinema/my-list/get-my-list.js'
 import { getMyListSeries } from '#/data/cinema/series/get-my-list-series.js'
 import { paged } from '#/lib/paging.js'
@@ -15,8 +14,7 @@ import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
 import {
   myListIdsToWire,
   myListItemsToWire,
-  titleNotFoundError,
-  titleRefFromWire,
+  myListTitleFromWire,
 } from './my-list-convert.js'
 import { assertUuidCursor } from './title-list-convert.js'
 
@@ -27,22 +25,17 @@ export const module: ApiModule = {
 
     router.rpc(CinemaService.method.addToMyList, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      const ref = titleRefFromWire(req.title)
-      const title = await getMyListTitleByLibraryId(ctx.db, ref.kind, ref.id)
-      if (!title) {
-        throw titleNotFoundError(ref)
-      }
-      await addToMyList(ctx.db, viewer.userId, title)
+      await addToMyList(ctx.db, viewer.userId, myListTitleFromWire(req.title))
       return {}
     })
 
     router.rpc(CinemaService.method.removeFromMyList, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      const ref = titleRefFromWire(req.title)
-      const title = await getMyListTitleByLibraryId(ctx.db, ref.kind, ref.id)
-      if (title) {
-        await removeFromMyList(ctx.db, viewer.userId, title)
-      }
+      await removeFromMyList(
+        ctx.db,
+        viewer.userId,
+        myListTitleFromWire(req.title),
+      )
       return {}
     })
 

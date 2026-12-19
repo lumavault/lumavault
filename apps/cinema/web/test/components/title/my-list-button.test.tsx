@@ -7,6 +7,7 @@ import {
 } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
+  CatalogKind,
   CinemaService,
   GetMyListIdsResponseSchema,
   ListMyListResponseSchema,
@@ -33,8 +34,10 @@ afterEach(() => {
   vi.mocked(toast.error).mockReset()
 })
 
-const arrival = { case: 'movieId', value: 'm-arrival' } as const
-const dune = { case: 'movieId', value: 'm-dune' } as const
+const arrival = { kind: CatalogKind.MOVIE, tmdbId: 101 }
+const dune = { kind: CatalogKind.MOVIE, tmdbId: 102 }
+// A series that shares Arrival's TMDB number, so the kind keeps them apart.
+const arrivalSeries = { kind: CatalogKind.SERIES, tmdbId: 101 }
 
 function deferred() {
   let resolve = () => {}
@@ -76,6 +79,7 @@ function renderButtons(handlers: Partial<ServiceImpl<typeof CinemaService>>) {
       <MyListButton title={arrival} />
       <MyListCardButton title={arrival} name="Arrival" />
       <MyListCardButton title={dune} name="Dune" />
+      <MyListCardButton title={arrivalSeries} name="Arrival Series" />
       <RefetchAllButton />
       <ListPageProbe />
     </RpcProvider>,
@@ -96,7 +100,7 @@ describe('My List button', () => {
     renderButtons({
       getMyListIds: async () => {
         await ids.promise
-        return create(GetMyListIdsResponseSchema, { movieIds: ['m-arrival'] })
+        return create(GetMyListIdsResponseSchema, { movieTmdbIds: [101] })
       },
     })
 
@@ -110,8 +114,22 @@ describe('My List button', () => {
     expect(cardButton()).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('keeps a movie and a series with the same TMDB ID apart', async () => {
+    renderButtons({
+      getMyListIds: () =>
+        create(GetMyListIdsResponseSchema, { seriesTmdbIds: [101] }),
+    })
+
+    const series = screen.getByRole('button', {
+      name: 'My List: Arrival Series',
+    })
+    await waitFor(() => expect(series).toBeEnabled())
+    expect(series).toHaveAttribute('aria-pressed', 'true')
+    expect(cardButton()).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('updates every button for the title at once and refreshes the IDs and the list when settled', async () => {
-    let saved: string[] = []
+    let saved: number[] = []
     let idsCalls = 0
     let listCalls = 0
     const add = deferred()
@@ -119,7 +137,7 @@ describe('My List button', () => {
     renderButtons({
       getMyListIds: () => {
         idsCalls += 1
-        return create(GetMyListIdsResponseSchema, { movieIds: saved })
+        return create(GetMyListIdsResponseSchema, { movieTmdbIds: saved })
       },
       listMyList: () => {
         listCalls += 1
@@ -128,7 +146,7 @@ describe('My List button', () => {
       addToMyList: async (request) => {
         requests.push(request)
         await add.promise
-        saved = ['m-arrival']
+        saved = [101]
         return create(AddToMyListResponseSchema)
       },
     })
@@ -149,21 +167,21 @@ describe('My List button', () => {
     await waitFor(() => expect(listCalls).toBe(2))
     expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
     expect(requests).toHaveLength(1)
-    expect(requests[0]!.title?.target).toEqual(arrival)
+    expect(requests[0]!.title).toMatchObject(arrival)
   })
 
   it('keeps a pending save when another action refetches the IDs', async () => {
-    let saved: string[] = []
+    let saved: number[] = []
     let idsCalls = 0
     const add = deferred()
     renderButtons({
       getMyListIds: () => {
         idsCalls += 1
-        return create(GetMyListIdsResponseSchema, { movieIds: saved })
+        return create(GetMyListIdsResponseSchema, { movieTmdbIds: saved })
       },
       addToMyList: async () => {
         await add.promise
-        saved = ['m-arrival']
+        saved = [101]
         return create(AddToMyListResponseSchema)
       },
     })
@@ -186,7 +204,7 @@ describe('My List button', () => {
   })
 
   it('keeps a settling save when another title is pressed', async () => {
-    let saved: string[] = []
+    let saved: number[] = []
     let holdIds: Promise<void> | undefined
     const ids = deferred()
     const duneAdd = deferred()
@@ -194,14 +212,14 @@ describe('My List button', () => {
     renderButtons({
       getMyListIds: async () => {
         await holdIds
-        return create(GetMyListIdsResponseSchema, { movieIds: saved })
+        return create(GetMyListIdsResponseSchema, { movieTmdbIds: saved })
       },
       addToMyList: async (request) => {
-        if (request.title?.target.value === 'm-dune') {
+        if (request.title?.tmdbId === 102) {
           duneCalls += 1
           await duneAdd.promise
         }
-        saved = [...saved, request.title?.target.value ?? '']
+        saved = [...saved, request.title?.tmdbId ?? 0]
         return create(AddToMyListResponseSchema)
       },
     })
@@ -233,7 +251,7 @@ describe('My List button', () => {
     const remove = deferred()
     renderButtons({
       getMyListIds: () =>
-        create(GetMyListIdsResponseSchema, { movieIds: ['m-arrival'] }),
+        create(GetMyListIdsResponseSchema, { movieTmdbIds: [101] }),
       removeFromMyList: async () => {
         await remove.promise
         throw new ConnectError('down', Code.Unavailable)
@@ -257,15 +275,15 @@ describe('My List button', () => {
   })
 
   it('sends presses for one title in order so the last press wins', async () => {
-    let saved: string[] = []
+    let saved: number[] = []
     let removeCalls = 0
     const addAnswer = deferred()
     renderButtons({
       getMyListIds: () =>
-        create(GetMyListIdsResponseSchema, { movieIds: saved }),
+        create(GetMyListIdsResponseSchema, { movieTmdbIds: saved }),
       addToMyList: async () => {
         await addAnswer.promise
-        saved = ['m-arrival']
+        saved = [101]
         return create(AddToMyListResponseSchema)
       },
       removeFromMyList: () => {
