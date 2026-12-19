@@ -62,6 +62,8 @@ public final class DownloadEngine {
     // Entries to run once their cancelled task reports in, so two tasks never share an asset.
     @ObservationIgnored var runAfterCancel: Set<String> = []
     @ObservationIgnored var starting: Set<String> = []
+    // Entries whose asset is being removed; nothing may start a task for them meanwhile.
+    @ObservationIgnored var deleting: Set<String> = []
     // Bumped by pause, stop and delete, so a start that was in flight cancels itself.
     @ObservationIgnored var attempts: [String: Int] = [:]
     // Bytes saved before a task's own count began. Unknown for tasks from an earlier launch,
@@ -252,6 +254,8 @@ public final class DownloadEngine {
         // The caller's copy may predate the saved asset location.
         let entry = self.entry(entry.id) ?? entry
         let snapshot = entries
+        deleting.insert(entry.id)
+        defer { deleting.remove(entry.id) }
         do {
             _ = try await Task.detached { try store.delete(entry, from: snapshot) }.value
             entries.removeAll { $0.id == entry.id }
@@ -296,7 +300,8 @@ public final class DownloadEngine {
     // MARK: Running tasks
 
     func run(_ id: String) async {
-        guard let entry = entry(id), entry.isActive, tasks[id] == nil, !starting.contains(id) else { return }
+        guard let entry = entry(id), entry.isActive, tasks[id] == nil, !starting.contains(id),
+              !deleting.contains(id) else { return }
         if isCancelling(id) {
             runAfterCancel.insert(id)
             return
@@ -305,7 +310,12 @@ public final class DownloadEngine {
             stop(id, reason: .expired)
             return
         }
-        guard let source = source(for: entry), let session = sessions[network] else { return }
+        guard let source = source(for: entry) else {
+            // Nothing on the device and no link to fetch it from.
+            stop(id, reason: .removedFromDevice)
+            return
+        }
+        guard let session = sessions[network] else { return }
         if case .remote = source, !entry.assetPath.isEmpty {
             startOver(id)
         }
@@ -364,7 +374,7 @@ public final class DownloadEngine {
     }
 
     func canAdopt(_ id: String) -> Bool {
-        tasks[id] == nil && !starting.contains(id) && entry(id)?.isActive == true
+        tasks[id] == nil && !starting.contains(id) && !deleting.contains(id) && entry(id)?.isActive == true
     }
 
     func adopt(_ ref: TaskRef, entryID: String, isNew: Bool) {

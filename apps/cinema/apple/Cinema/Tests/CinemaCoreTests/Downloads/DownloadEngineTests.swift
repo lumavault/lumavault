@@ -523,6 +523,36 @@ struct DownloadEngineTests {
         #expect(h.wifi.started.isEmpty)
     }
 
+    @Test func nothingStartsWhileADeleteRemovesTheAsset() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+        h.wifi.send(1, id, .finished(.other))
+
+        let entry = try #require(h.engine.entry(id))
+        let deleting = Task { await h.engine.delete(entry) }
+        while !h.engine.deleting.contains(id), !h.engine.entries.isEmpty {
+            await Task.yield()
+        }
+        await h.engine.retryWaiting()
+        _ = await deleting.value
+        #expect(h.wifi.started.count == 1)
+        #expect(h.engine.entries.isEmpty)
+    }
+
+    @Test func anEntryWithNoAssetAndNoLinkShowsRemoved() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var saved = DownloadEngineHarness.movie(state: .downloading)
+        saved.sourceURL = nil
+        try h.store.save([saved])
+
+        await h.engine.launch()
+        #expect(h.wifi.started.isEmpty)
+        #expect(h.engine.entry(id)?.stopReason == .removedFromDevice)
+    }
+
     @Test func prefersSurroundAudioThenTheHighestBitRate() {
         let candidates = [
             DownloadVariantCandidate(channelCount: 2, peakBitRate: 9_000_000),
