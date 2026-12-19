@@ -493,6 +493,16 @@ describe('ListTitles sorts', () => {
         ),
       ).toBe(Code.InvalidArgument)
     }
+    const recent = await client.listTitles({ pageSize: 2 })
+    const recentToken = JSON.parse(
+      Buffer.from(recent.nextPageToken, 'base64url').toString('utf8'),
+    )
+    const yearZero = Buffer.from(
+      JSON.stringify({ ...recentToken, v: '0000-01-01T00:00:00.000Z' }),
+    ).toString('base64url')
+    expect(
+      await codeOf(client.listTitles({ pageSize: 2, pageToken: yearZero })),
+    ).toBe(Code.InvalidArgument)
   })
 
   for (const [name, sort] of sorts) {

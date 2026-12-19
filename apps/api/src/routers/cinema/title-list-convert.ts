@@ -58,7 +58,8 @@ const tokenSchema = z.object({
 })
 
 const valueSchemas: Record<TitleSortKind, z.ZodType> = {
-  recent: z.iso.datetime(),
+  // Postgres has no year 0, which the ISO format allows.
+  recent: z.iso.datetime().refine((time) => !time.startsWith('0000')),
   title: z.null(),
   year: z.int32(),
   score: z.number().min(MISSING_SCORE_SORT).max(10),
