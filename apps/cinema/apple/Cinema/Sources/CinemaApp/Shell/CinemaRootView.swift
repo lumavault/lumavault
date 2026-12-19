@@ -113,6 +113,17 @@ private struct CinemaMainShellView: View {
             }
             .tag(CinemaTab.browse)
 
+            #if os(iOS)
+            NavigationStack {
+                DownloadsView(userID: viewer.user.id, router: router)
+            }
+            .id(viewer.user.id)
+            .tabItem {
+                Label("Downloads", systemImage: "arrow.down.circle.fill")
+            }
+            .tag(CinemaTab.downloads)
+            #endif
+
             #if os(tvOS)
             NavigationStack(path: $router.searchPath) {
                 TVSearchView(client: client, router: router)
