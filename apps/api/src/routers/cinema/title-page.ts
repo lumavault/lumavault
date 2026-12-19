@@ -24,14 +24,17 @@ import { getTitleTrailers } from '#/data/cinema/trailer/get-trailer.js'
 import type { DbOrTx } from '#/db/index.js'
 import { parseInput, requiredUuidSchema } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { getOutsideTitle } from '#/services/cinema-titles/index.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
 import {
   createArtUrlSigner,
   movieToWire,
   requireCinemaAccess,
+  withCatalogErrors,
 } from './convert.js'
 import {
+  outsideTitleToWire,
   seriesStateOf,
   seriesToWire,
   titleDetailsToWire,
@@ -59,18 +62,19 @@ async function getTitleDetails(
 
 type GetTitleResponse = MessageInitShape<typeof GetTitleResponseSchema>
 
-// Serves GetTitle for a library movie, playable or evicted, with the viewer's request state.
+// Serves GetTitle for a library movie, playable or evicted, with the viewer's request state, or
+// null when the library has no such movie.
 async function getMovieTitle(
   ctx: ModuleContext,
   lookup: TitleLookup,
   userId: string,
-): Promise<GetTitleResponse> {
+): Promise<GetTitleResponse | null> {
   const movie =
     lookup.by === 'id'
       ? await getLibraryMovieById(ctx.db, lookup.id, userId)
       : await getLibraryMovieByTmdbId(ctx.db, lookup.tmdbId, userId)
   if (!movie) {
-    throw new ConnectError('movie not found', Code.NotFound)
+    return null
   }
   const playable = movie.addedAt !== null
   const [jobs, details] = await Promise.all([
@@ -86,27 +90,28 @@ async function getMovieTitle(
     kind: CatalogKind.MOVIE,
     tmdbId: movie.tmdbId,
     state: titleStateOf(playable, jobs[0]),
-    libraryTitle: { case: 'movie', value: movieToWire(movie, artUrl) },
+    title: { case: 'movie', value: movieToWire(movie, artUrl) },
     ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
   }
 }
 
-// Serves GetTitle for a library series with every stored episode and each one's state.
+// Serves GetTitle for a library series with every stored episode and each one's state, or null
+// when the library has no such series with an episode.
 async function getSeriesTitle(
   ctx: ModuleContext,
   lookup: TitleLookup,
   userId: string,
-): Promise<GetTitleResponse> {
+): Promise<GetTitleResponse | null> {
   const series =
     lookup.by === 'id'
       ? await getLibrarySeriesById(ctx.db, lookup.id, userId)
       : await getLibrarySeriesByTmdbId(ctx.db, lookup.tmdbId, userId)
   if (!series) {
-    throw new ConnectError('series not found', Code.NotFound)
+    return null
   }
   const episodes = await getLibraryEpisodesBySeriesId(ctx.db, series.id, userId)
   if (episodes.length === 0) {
-    throw new ConnectError('series not found', Code.NotFound)
+    return null
   }
   // A playable episode is playable whatever its jobs say, so only the rest need a lookup.
   const missing = episodes.filter((ep) => ep.addedAt === null)
@@ -139,7 +144,7 @@ async function getSeriesTitle(
     kind: CatalogKind.SERIES,
     tmdbId: series.tmdbId,
     state: seriesStateOf(episodes, states),
-    libraryTitle: {
+    title: {
       case: 'series',
       value: seriesToWire(series, episodes, artUrl, states),
     },
@@ -198,9 +203,22 @@ export const module: ApiModule = {
     router.rpc(CinemaService.method.getTitle, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const lookup = titleLookupFromWire(req)
-      return lookup.kind === 'movie'
-        ? getMovieTitle(ctx, lookup, viewer.userId)
-        : getSeriesTitle(ctx, lookup, viewer.userId)
+      const library =
+        lookup.kind === 'movie'
+          ? await getMovieTitle(ctx, lookup, viewer.userId)
+          : await getSeriesTitle(ctx, lookup, viewer.userId)
+      if (library) {
+        return library
+      }
+      if (lookup.by === 'tmdb') {
+        const outside = await withCatalogErrors(() =>
+          getOutsideTitle(ctx, lookup.kind, lookup.tmdbId),
+        )
+        if (outside) {
+          return outsideTitleToWire(outside, imageUrl)
+        }
+      }
+      throw new ConnectError(`${lookup.kind} not found`, Code.NotFound)
     })
   },
 }

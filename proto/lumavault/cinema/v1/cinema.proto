@@ -292,14 +292,17 @@ message Series {
 // Title details.
 
 message Genre {
+  // Empty on a title outside the library when no library title has this genre.
   string id = 1;
   string name = 2;
 }
 
 message Person {
+  // Empty for people on a title outside the library, who are not stored.
   string id = 1;
   string name = 2;
-  // Signed Gateway URL for the stored photo, or empty while no photo is stored.
+  // Signed Gateway URL for the stored photo, or empty while no photo is stored. People on a title
+  // outside the library get an API image proxy link instead.
   string photo_url = 3;
 }
 
@@ -484,6 +487,10 @@ enum TitleState {
   TITLE_STATE_REQUESTED = 2;
   // In the library, but its file was removed, for example evicted to free space.
   TITLE_STATE_EVICTED = 3;
+  // Not in the library. Whether a source can provide it is checked by the page, not here.
+  TITLE_STATE_NOT_IN_LIBRARY = 4;
+  // Not in the library, and TMDB could not be reached, so only stored basics are returned.
+  TITLE_STATE_COULDNT_CHECK = 5;
 }
 
 message GetTitleRequest {
@@ -499,10 +506,12 @@ message GetTitleResponse {
   int32 tmdb_id = 2;
   // For a series: playable when any episode is, otherwise the state of its first episode.
   TitleState state = 3;
-  oneof library_title {
+  oneof title {
     Movie movie = 4;
     // Every stored season and episode, each episode with its state.
     Series series = 5;
+    // A title outside the library, from a stored similar title and TMDB.
+    OutsideTitle outside_title = 11;
   }
   repeated Genre genres = 6;
   // Top billed cast, in billing order. For a series, top cast across the whole run.
@@ -512,6 +521,21 @@ message GetTitleResponse {
   repeated Trailer trailers = 9;
   // Similar titles in display order, in the library or not. Library titles carry library_id.
   repeated CatalogSearchResult similar_titles = 10;
+}
+
+// OutsideTitle holds the basics of a movie or series that is not in the library.
+message OutsideTitle {
+  string title = 1;
+  string overview = 2;
+  // Release year for movies, or first air year for series. Zero when unknown.
+  uint32 release_year = 3;
+  // Poster and backdrop links through the API image proxy, empty when the title has none.
+  string poster_url = 4;
+  string backdrop_url = 5;
+  // US age rating, or empty when TMDB has none or could not be reached.
+  string age_rating = 6;
+  // TMDB vote average, unset when nobody has voted or TMDB could not be reached.
+  optional float score = 7;
 }
 
 // My List messages.

@@ -155,6 +155,11 @@ export function normalizeMovieTitleDetails(body: unknown): TmdbTitleDetails {
   )
   return {
     tmdbId: movie.id,
+    title: movie.title?.trim() ?? '',
+    overview: movie.overview ?? '',
+    releaseYear: parseYear(movie.release_date),
+    posterPath: parseRelativePath(movie.poster_path),
+    backdropPath: parseRelativePath(movie.backdrop_path),
     genres: movie.genres.map((g) => ({ tmdbId: g.id, name: g.name })),
     ageRating: movieAgeRating(movie.release_dates?.results ?? []),
     score: parseScore(movie.vote_average, movie.vote_count),
@@ -181,6 +186,11 @@ export function normalizeSeriesTitleDetails(body: unknown): TmdbTitleDetails {
     .sort((a, b) => (b.total_episode_count ?? 0) - (a.total_episode_count ?? 0))
   return {
     tmdbId: series.id,
+    title: series.name?.trim() ?? '',
+    overview: series.overview ?? '',
+    releaseYear: parseYear(series.first_air_date),
+    posterPath: parseRelativePath(series.poster_path),
+    backdropPath: parseRelativePath(series.backdrop_path),
     genres: mapSeriesGenres(series.genres),
     ageRating: seriesAgeRating(series.content_ratings?.results ?? []),
     score: parseScore(series.vote_average, series.vote_count),

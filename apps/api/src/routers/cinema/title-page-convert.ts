@@ -8,6 +8,7 @@ import {
   type CrewMemberSchema,
   type EpisodeSchema,
   type GetTitleRequest,
+  type GetTitleResponseSchema,
   type PersonSchema,
   type SeasonSchema,
   type SeriesSchema,
@@ -22,15 +23,18 @@ import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
 import type { SimilarTitleWithArt } from '#/data/cinema/similar-title/types.js'
 import type { TitleKind } from '#/data/cinema/title.js'
 import type { StoredTrailer } from '#/db/schemas/cinema.js'
+import type { TmdbPerson } from '#/lib/tmdb/index.js'
 import {
   parseInput,
   requiredUuidSchema,
   tmdbTitleRefSchema,
 } from '#/lib/validation.js'
+import type { OutsideTitle } from '#/services/cinema-titles/index.js'
 import { z } from 'zod'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
 import {
+  catalogKindToWire,
   catalogSearchResultToWire,
   episodeToWire,
   genreToWire,
@@ -263,6 +267,57 @@ export function titleDetailsToWire(
     trailers: details.trailers.map(trailerToWire),
     similarTitles: details.similar.map((s) =>
       similarTitleToWire(s, artUrl, imageUrl),
+    ),
+  }
+}
+
+// A person on a title outside the library is not stored, so they have no ID and their photo goes
+// through the image proxy.
+function outsidePersonToWire(
+  person: TmdbPerson,
+  imageUrl: CatalogImageUrlSigner,
+): MessageInitShape<typeof PersonSchema> {
+  return {
+    id: '',
+    name: person.name,
+    photoUrl: imageUrl('photo', person.profilePath),
+  }
+}
+
+/** A title outside the library as a GetTitle response, Not in library or Couldn't check. */
+export function outsideTitleToWire(
+  title: OutsideTitle,
+  imageUrl: CatalogImageUrlSigner,
+): MessageInitShape<typeof GetTitleResponseSchema> {
+  const { basics } = title
+  return {
+    kind: catalogKindToWire(title.kind),
+    tmdbId: title.tmdbId,
+    state: title.checked ? TitleState.NOT_IN_LIBRARY : TitleState.COULDNT_CHECK,
+    title: {
+      case: 'outsideTitle',
+      value: {
+        title: basics.title,
+        overview: basics.overview,
+        releaseYear: basics.year ?? 0,
+        posterUrl: imageUrl('poster', basics.posterPath),
+        backdropUrl: imageUrl('backdrop', basics.backdropPath),
+        ageRating: title.ageRating ?? '',
+        score: title.score ?? undefined,
+      },
+    },
+    genres: title.genres.map((g) => ({ id: g.id ?? '', name: g.name })),
+    cast: title.cast.map((c) => ({
+      person: outsidePersonToWire(c, imageUrl),
+      character: c.character,
+    })),
+    crew: title.crew.map((p) => ({
+      person: outsidePersonToWire(p, imageUrl),
+      role: title.kind === 'movie' ? CrewRole.DIRECTOR : CrewRole.CREATOR,
+    })),
+    trailers: title.trailers.map((t) => ({ youtubeKey: t.key, name: t.name })),
+    similarTitles: title.similar.map((s) =>
+      catalogSearchResultToWire(s, s.libraryId, imageUrl),
     ),
   }
 }

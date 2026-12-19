@@ -28,6 +28,7 @@ import {
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { TmdbError, type TmdbTitleDetails } from '#/lib/tmdb/index.js'
 import { CINEMA_CATALOG_IMAGE_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
@@ -39,6 +40,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { fakeTmdbClient } from '#test/support/tmdb.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -124,6 +126,25 @@ async function codeOf(call: Promise<unknown>): Promise<Code | undefined> {
   }
 }
 
+// What the fake TMDB knows, keyed by kind and TMDB ID, and whether it is down.
+let tmdbTitles: Map<string, TmdbTitleDetails>
+let tmdbDown: boolean
+
+function fakeTmdb() {
+  const details = (kind: string) => async (tmdbId: number) => {
+    if (tmdbDown) {
+      throw new TmdbError('unavailable', 'TMDB is down')
+    }
+    return tmdbTitles.get(`${kind}:${tmdbId}`) ?? null
+  }
+  return fakeTmdbClient({
+    getMovieOriginalLanguage: async () => null,
+    getSeriesOriginalLanguage: async () => null,
+    getMovieTitleDetails: details('movie'),
+    getSeriesTitleDetails: details('series'),
+  })
+}
+
 function serialize(value: unknown): string {
   return JSON.stringify(value, (_key, v) =>
     typeof v === 'bigint' ? v.toString() : v,
@@ -142,6 +163,10 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
+  tmdbTitles = new Map()
+  tmdbDown = false
+  // A fresh client each test also gives a fresh details cache.
+  ctx.tmdb = fakeTmdb()
   await ctx.db.delete(cinemaRequests)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
@@ -356,8 +381,8 @@ describe('GetTitle', () => {
       expect(res.kind).toBe(CatalogKind.MOVIE)
       expect(res.tmdbId).toBe(603)
       expect(res.state).toBe(TitleState.PLAYABLE)
-      expect(res.libraryTitle.case).toBe('movie')
-      expect(res.libraryTitle.value).toMatchObject({
+      expect(res.title.case).toBe('movie')
+      expect(res.title.value).toMatchObject({
         id: movie.id,
         available: true,
       })
@@ -385,7 +410,7 @@ describe('GetTitle', () => {
 
     const before = await cinemaClient(alice.headers).getTitle(request)
     expect(before.state).toBe(TitleState.EVICTED)
-    expect(before.libraryTitle.value).toMatchObject({
+    expect(before.title.value).toMatchObject({
       id: movie.id,
       available: false,
     })
@@ -432,10 +457,10 @@ describe('GetTitle', () => {
     expect(res.tmdbId).toBe(1399)
     expect(res.state).toBe(TitleState.PLAYABLE)
     expect(res.crew.map((c) => c.role)).toEqual([CrewRole.CREATOR])
-    if (res.libraryTitle.case !== 'series') {
+    if (res.title.case !== 'series') {
       throw new Error('expected a series')
     }
-    const seasons = res.libraryTitle.value.seasons
+    const seasons = res.title.value.seasons
     expect(seasons.map((s) => s.seasonNumber)).toEqual([1, 2])
     expect(
       seasons.flatMap((s) => s.episodes.map((ep) => [ep.id, ep.state])),
@@ -488,13 +513,19 @@ describe('GetTitle', () => {
       title: { case: 'tmdb', value: { kind: CatalogKind.SERIES, tmdbId: 42 } },
     })
 
-    expect(asMovie.libraryTitle.value?.id).toBe(movie.id)
+    expect(asMovie.title).toMatchObject({
+      case: 'movie',
+      value: { id: movie.id },
+    })
     expect(asMovie.state).toBe(TitleState.PLAYABLE)
-    expect(asSeries.libraryTitle.value?.id).toBe(series.id)
+    expect(asSeries.title).toMatchObject({
+      case: 'series',
+      value: { id: series.id },
+    })
     expect(asSeries.state).toBe(TitleState.EVICTED)
   })
 
-  it('answers NotFound for a title never in the library', async () => {
+  it('answers NotFound for an ID TMDB does not know and an unknown library ID', async () => {
     const client = cinemaClient(alice.headers)
     const requests: GetTitleRequestInit[] = [
       {
@@ -541,5 +572,176 @@ describe('GetTitle', () => {
     for (const request of requests) {
       expect(await codeOf(client.getTitle(request))).toBe(Code.InvalidArgument)
     }
+  })
+
+  it('serves a title outside the library from a stored similar title and TMDB', async () => {
+    // Library movie 603 stores similar movie 604, which is not in the library.
+    const library = await insertMovie({ tmdbId: 603 })
+    await attachFile({ movieId: library.id })
+    await updateMovieDetails(ctx.db, library.id, titleDetails(), NOW)
+    tmdbTitles.set(
+      'movie:604',
+      titleDetails({
+        tmdbId: 604,
+        title: 'Reloaded on TMDB',
+        overview: 'TMDB overview.',
+        releaseYear: 2004,
+        posterPath: '/tmdb-poster.jpg',
+        genres: [
+          { tmdbId: 878, name: 'Science Fiction' },
+          { tmdbId: 12, name: 'Adventure' },
+        ],
+        cast: [
+          {
+            tmdbId: 530,
+            name: 'Carrie-Anne Moss',
+            profilePath: '/carrie.jpg',
+            character: 'Trinity',
+          },
+          { tmdbId: 531, name: 'No Photo', profilePath: null, character: '' },
+        ],
+        similar: [
+          {
+            tmdbId: 603,
+            kind: 'movie',
+            title: 'The Matrix',
+            overview: '',
+            releaseYear: 1999,
+            posterPath: '/matrix.jpg',
+            backdropPath: null,
+          },
+          {
+            tmdbId: 777,
+            kind: 'movie',
+            title: 'Elsewhere',
+            overview: '',
+            releaseYear: null,
+            posterPath: null,
+            backdropPath: null,
+          },
+        ],
+      }),
+    )
+    const [sciFi] = await ctx.db
+      .select()
+      .from(cinemaGenres)
+      .where(eq(cinemaGenres.tmdbId, 878))
+
+    const res = await cinemaClient(alice.headers).getTitle({
+      title: { case: 'tmdb', value: { kind: CatalogKind.MOVIE, tmdbId: 604 } },
+    })
+
+    expect(res.kind).toBe(CatalogKind.MOVIE)
+    expect(res.tmdbId).toBe(604)
+    expect(res.state).toBe(TitleState.NOT_IN_LIBRARY)
+    if (res.title.case !== 'outsideTitle') {
+      throw new Error(`expected an outside title, got ${res.title.case}`)
+    }
+    // Basics come from the stored similar title, the rest from TMDB.
+    expect(res.title.value).toMatchObject({
+      title: 'The Matrix Reloaded',
+      overview: 'Neo returns.',
+      releaseYear: 2003,
+      backdropUrl: '',
+      ageRating: 'R',
+    })
+    expectProxyUrl(res.title.value.posterUrl, 'poster', 'r.jpg')
+    expect(res.title.value.score).toBeCloseTo(8.2)
+    expect(res.genres.map((g) => [g.id, g.name])).toEqual([
+      ['', 'Adventure'],
+      [sciFi!.id, 'Science Fiction'],
+    ])
+    expect(
+      res.cast.map((c) => [c.person!.id, c.person!.name, c.character]),
+    ).toEqual([
+      ['', 'Carrie-Anne Moss', 'Trinity'],
+      ['', 'No Photo', ''],
+    ])
+    expectProxyUrl(res.cast[0]!.person!.photoUrl, 'photo', 'carrie.jpg')
+    expect(res.cast[1]!.person!.photoUrl).toBe('')
+    expect(res.crew.map((c) => [c.person!.id, c.person!.name, c.role])).toEqual(
+      [['', 'Lana Wachowski', CrewRole.DIRECTOR]],
+    )
+    expectProxyUrl(res.crew[0]!.person!.photoUrl, 'photo', 'l.jpg')
+    expect(res.trailers.map((t) => t.youtubeKey)).toEqual([
+      'vKQi3bBA1y8',
+      'm8e-FF8MsqU',
+    ])
+    expect(
+      res.similarTitles.map((s) => [s.tmdbId, s.inLibrary, s.libraryId]),
+    ).toEqual([
+      [603, true, library.id],
+      [777, false, ''],
+    ])
+    expectProxyUrl(res.similarTitles[0]!.posterUrl, 'poster', 'matrix.jpg')
+    expect(serialize(res)).not.toContain('tmdb.org')
+  })
+
+  it('reads the basics from TMDB when no similar title stores them', async () => {
+    tmdbTitles.set(
+      'series:1399',
+      titleDetails({
+        tmdbId: 1399,
+        title: 'Some Series',
+        overview: 'From TMDB.',
+        releaseYear: 2011,
+        posterPath: '/s.jpg',
+        backdropPath: null,
+      }),
+    )
+
+    const res = await cinemaClient(alice.headers).getTitle({
+      title: {
+        case: 'tmdb',
+        value: { kind: CatalogKind.SERIES, tmdbId: 1399 },
+      },
+    })
+
+    expect(res.state).toBe(TitleState.NOT_IN_LIBRARY)
+    expect(res.title).toMatchObject({
+      case: 'outsideTitle',
+      value: {
+        title: 'Some Series',
+        overview: 'From TMDB.',
+        releaseYear: 2011,
+      },
+    })
+    expect(res.crew.map((c) => c.role)).toEqual([CrewRole.CREATOR])
+  })
+
+  it("returns stored basics as Couldn't check when TMDB is down, and Unavailable with none", async () => {
+    const library = await insertMovie({ tmdbId: 603 })
+    await attachFile({ movieId: library.id })
+    await updateMovieDetails(ctx.db, library.id, titleDetails(), NOW)
+    tmdbDown = true
+    const client = cinemaClient(alice.headers)
+
+    const res = await client.getTitle({
+      title: { case: 'tmdb', value: { kind: CatalogKind.MOVIE, tmdbId: 604 } },
+    })
+
+    expect(res.state).toBe(TitleState.COULDNT_CHECK)
+    expect(res.title).toMatchObject({
+      case: 'outsideTitle',
+      value: { title: 'The Matrix Reloaded', ageRating: '' },
+    })
+    expect(res.title.value).not.toHaveProperty('score', expect.anything())
+    expect([
+      res.genres,
+      res.cast,
+      res.crew,
+      res.trailers,
+      res.similarTitles,
+    ]).toEqual([[], [], [], [], []])
+    expect(
+      await codeOf(
+        client.getTitle({
+          title: {
+            case: 'tmdb',
+            value: { kind: CatalogKind.MOVIE, tmdbId: 9 },
+          },
+        }),
+      ),
+    ).toBe(Code.Unavailable)
   })
 })

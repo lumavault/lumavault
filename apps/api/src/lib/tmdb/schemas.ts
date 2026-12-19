@@ -168,8 +168,15 @@ const similarSeriesSchema = z.object({
   backdrop_path: z.string().nullish(),
 })
 
+// Basics are lenient too: the details backfill stores none of them, so a malformed one must not
+// fail the title.
+const lenientText = z.string().nullish().catch(undefined)
+
 const detailsCommonShape = {
   id: z.number().int().positive(),
+  overview: lenientText,
+  poster_path: lenientText,
+  backdrop_path: lenientText,
   vote_average: z.number().nullish().catch(undefined),
   vote_count: z.number().nullish().catch(undefined),
   genres: lenientList(genreSchema),
@@ -178,6 +185,8 @@ const detailsCommonShape = {
 
 export const movieFullDetailsSchema = z.object({
   ...detailsCommonShape,
+  title: lenientText,
+  release_date: lenientText,
   credits: section({
     cast: lenientList(movieCastSchema),
     crew: lenientList(crewSchema),
@@ -189,6 +198,8 @@ export const movieFullDetailsSchema = z.object({
 
 export const seriesFullDetailsSchema = z.object({
   ...detailsCommonShape,
+  name: lenientText,
+  first_air_date: lenientText,
   created_by: lenientList(z.object(personFields)),
   aggregate_credits: section({ cast: lenientList(aggregateCastSchema) }),
   content_ratings: section({ results: lenientList(contentRatingSchema) }),

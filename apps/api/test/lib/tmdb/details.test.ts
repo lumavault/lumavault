@@ -247,6 +247,11 @@ describe('getMovieTitleDetails', () => {
     })
     expect(await client.getMovieTitleDetails(7)).toEqual({
       tmdbId: 7,
+      title: 'Bare',
+      overview: '',
+      releaseYear: null,
+      posterPath: null,
+      backdropPath: null,
       genres: [],
       ageRating: null,
       score: null,
@@ -489,6 +494,11 @@ describe('getSeriesTitleDetails', () => {
     const { client } = clientFor(200, { id: 5, name: 'Bare', vote_count: 0 })
     expect(await client.getSeriesTitleDetails(5)).toEqual({
       tmdbId: 5,
+      title: 'Bare',
+      overview: '',
+      releaseYear: null,
+      posterPath: null,
+      backdropPath: null,
       genres: [],
       ageRating: null,
       score: null,
@@ -510,5 +520,51 @@ describe('getSeriesTitleDetails', () => {
     await expect(
       clientFor(500, {}).client.getSeriesTitleDetails(1),
     ).rejects.toMatchObject({ reason: 'unavailable' })
+  })
+})
+
+describe('title details basics', () => {
+  it('reads a movie title, overview, year and art', async () => {
+    const { client } = clientFor(200, {
+      id: 7,
+      title: ' Bare ',
+      overview: 'About it.',
+      release_date: '1999-03-31',
+      poster_path: '/p.jpg',
+      backdrop_path: '//evil.example/b.jpg',
+    })
+    expect(await client.getMovieTitleDetails(7)).toMatchObject({
+      title: 'Bare',
+      overview: 'About it.',
+      releaseYear: 1999,
+      posterPath: '/p.jpg',
+      backdropPath: null,
+    })
+  })
+
+  it('reads a series name and first air year', async () => {
+    const { client } = clientFor(200, {
+      id: 8,
+      name: 'Show',
+      first_air_date: '2008-01-20',
+    })
+    expect(await client.getSeriesTitleDetails(8)).toMatchObject({
+      title: 'Show',
+      overview: '',
+      releaseYear: 2008,
+      posterPath: null,
+    })
+  })
+
+  it('keeps the rest of a title whose basics are malformed', async () => {
+    const { client } = clientFor(200, {
+      id: 7,
+      title: 42,
+      overview: ['x'],
+      genres: [{ id: 28, name: 'Action' }],
+    })
+    const details = await client.getMovieTitleDetails(7)
+    expect(details).toMatchObject({ title: '', overview: '' })
+    expect(details!.genres).toEqual([{ tmdbId: 28, name: 'Action' }])
   })
 })

@@ -1,4 +1,9 @@
 export { createTmdbClient } from './client.js'
+export {
+  createTitleDetailsCache,
+  sharedTitleDetailsCache,
+  type TmdbTitleDetailsCache,
+} from './details-cache.js'
 export { DEFAULT_TMDB_BASE_URL, TmdbError } from './types.js'
 export type {
   TmdbCastMember,
