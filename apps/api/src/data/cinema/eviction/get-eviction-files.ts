@@ -1,6 +1,9 @@
+import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { hasUserRole, isHouseholdRole } from '#/auth/role-checks.js'
 import { mediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
 import { big } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
+import { member, user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -8,17 +11,20 @@ import {
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
+import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
-import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
+import { MY_LIST_SAVES_PER_VIEWER } from '#/workers/cinema-sources-eviction/constants.js'
 import {
   and,
   asc,
   count,
   countDistinct,
+  desc,
   eq,
   gt,
   gte,
@@ -36,6 +42,7 @@ import type { EvictionEpisode, EvictionFile } from './types.js'
 /**
  * Every stored Cinema video with the facts eviction ranking reads. Plays, viewers, and requests
  * count only activity at or after activitySince; requesters include every request on the title.
+ * My List savers count saves at or after activitySince, by viewers who have Cinema access now.
  * A file is listed while any of its video objects, the MP4 or the HLS video, has an active
  * claim, and its size adds up every object it owns that is still claimed. Files with no active
  * video object, such as one mid-delete, are left out.
@@ -102,6 +109,7 @@ export async function getEvictionFiles(
     jobRows,
     requesterRows,
     catalogRows,
+    myListSavers,
   ] = await Promise.all([
     db
       .select({
@@ -194,6 +202,7 @@ export async function getEvictionFiles(
             asc(cinemaEpisodes.seasonNumber),
             asc(cinemaEpisodes.episodeNumber),
           ),
+    getMyListSavers(db, activitySince),
   ])
 
   const lastPlayedAt = new Map(
@@ -257,7 +266,20 @@ export async function getEvictionFiles(
     previous = ep
   }
 
-  return files.map(({ file, movie, episode, series }) => {
+  // A movie or series, the unit My List saves and splits its points over.
+  const savedTitleId = (r: (typeof files)[number]) =>
+    r.file.movieId ?? r.episode?.seriesId ?? null
+  const titleBytes = new Map<string, bigint>()
+  for (const r of files) {
+    const id = savedTitleId(r)
+    if (id) {
+      titleBytes.set(id, (titleBytes.get(id) ?? 0n) + sizes.get(r.file.id)!)
+    }
+  }
+
+  return files.map((row) => {
+    const { file, movie, episode, series } = row
+    const savedId = savedTitleId(row)
     const titleId = file.movieId ?? file.episodeId
     const key =
       movie || (episode && series)
@@ -303,9 +325,70 @@ export async function getEvictionFiles(
       },
       requests: (key && requests.get(key)) || 0,
       requesterIds: [...((key && requesters.get(key)) || [])],
+      myList: {
+        savers: (savedId && myListSavers.get(savedId)) || 0,
+        titleSizeBytes: (savedId && titleBytes.get(savedId)) || 0n,
+      },
       episode: evictionEpisode,
     }
   })
+}
+
+/**
+ * How many viewers saved each movie or series to My List at or after since, keyed by the movie
+ * or series ID. Only each viewer's newest saves count, and only viewers who pass the Cinema
+ * access check now: a Super-Admin, or a member of a household with Cinema turned on.
+ */
+async function getMyListSavers(
+  db: DbOrTx,
+  since: Date,
+): Promise<Map<string, number>> {
+  const rows = await db
+    .select({
+      save: {
+        id: cinemaMyList.id,
+        userId: cinemaMyList.userId,
+        movieId: cinemaMyList.movieId,
+        seriesId: cinemaMyList.seriesId,
+      },
+      userRole: user.role,
+      memberRole: member.role,
+      enabledApps: iamHouseholds.enabledApps,
+    })
+    .from(cinemaMyList)
+    .innerJoin(user, eq(user.id, cinemaMyList.userId))
+    .leftJoin(member, eq(member.userId, cinemaMyList.userId))
+    .leftJoin(
+      iamHouseholds,
+      eq(iamHouseholds.householdId, member.organizationId),
+    )
+    .where(gte(cinemaMyList.addedAt, since))
+    .orderBy(
+      asc(cinemaMyList.userId),
+      desc(cinemaMyList.addedAt),
+      desc(cinemaMyList.id),
+    )
+
+  // Saves before since are older than every save loaded, so capping only the loaded ones
+  // keeps the same saves as capping all of them.
+  const savers = new Map<string, number>()
+  const seenSaves = new Set<string>()
+  const savesPerViewer = new Map<string, number>()
+  for (const { save, userRole, memberRole, enabledApps } of rows) {
+    const hasAccess =
+      hasUserRole(userRole, SUPER_ADMIN_ROLE) ||
+      (memberRole !== null &&
+        isHouseholdRole(memberRole) &&
+        (enabledApps ?? []).includes('cinema'))
+    if (!hasAccess || seenSaves.has(save.id)) continue
+    seenSaves.add(save.id)
+    const saves = (savesPerViewer.get(save.userId) ?? 0) + 1
+    savesPerViewer.set(save.userId, saves)
+    if (saves > MY_LIST_SAVES_PER_VIEWER) continue
+    const titleId = (save.movieId ?? save.seriesId)!
+    savers.set(titleId, (savers.get(titleId) ?? 0) + 1)
+  }
+  return savers
 }
 
 // Jobs name titles by TMDB IDs, so files and jobs meet on this key.

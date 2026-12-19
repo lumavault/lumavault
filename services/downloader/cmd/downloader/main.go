@@ -54,6 +54,9 @@ func main() {
 		log.Error("conversion tools missing", "err", err)
 		os.Exit(1)
 	}
+	if err := convert.CheckOCRTools(); err != nil {
+		log.Warn("picture subtitles will be left out", "err", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// The VPN is required: without a tunnel the downloader exits before claiming anything.

@@ -4,6 +4,7 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  MissingAudio,
   RequestMode,
   RequestStatus,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -48,6 +49,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
   afterAll,
@@ -303,6 +305,40 @@ describe('queueing the next episode on playback', () => {
     const { requests: mine } = await sourcesClient(alice).listMyRequests({})
     expect(mine).toHaveLength(1)
     expect(mine[0]!.mode).toBe(RequestMode.WHEN_READY)
+  })
+
+  it("keeps the audio choice of the viewer's newest job on the series", async () => {
+    await sourcesClient(alice).requestTitle({
+      target: {
+        target: {
+          case: 'episode',
+          value: {
+            tmdbSeriesId: SERIES_TMDB_ID,
+            seasonNumber: 1,
+            episodeNumber: 1,
+          },
+        },
+      },
+      audioLanguage: 'hi',
+      whenAudioMissing: MissingAudio.STOP,
+    })
+    const episodeId = await addEpisodeToLibrary(1, 4)
+
+    await play(bob, episodeId)
+    const bobs = await waitForJob(1, 5)
+    expect(bobs).toMatchObject({
+      audioLanguage: null,
+      whenAudioMissing: 'fall_back_to_english',
+    })
+    await ctx.db
+      .delete(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.id, bobs.id))
+
+    await play(alice, episodeId)
+    expect(await waitForJob(1, 5)).toMatchObject({
+      audioLanguage: 'hi',
+      whenAudioMissing: 'stop',
+    })
   })
 
   it('queues one job and one request when the episode is played again', async () => {

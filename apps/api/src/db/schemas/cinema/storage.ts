@@ -76,6 +76,7 @@ export type EvictionFactorKindValue =
   | 'distinct_viewers'
   | 'requests'
   | 'fair_share'
+  | 'my_list'
 
 // One factor of an eviction's keep score and what it added to the score.
 export interface StoredEvictionFactor {

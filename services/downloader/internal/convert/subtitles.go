@@ -43,8 +43,9 @@ var (
 )
 
 // Subtitles writes each text subtitle inside src, then each loose subtitle file under src's
-// folder, to WebVTT in dir. Picture subtitles are skipped. A track that fails is left out and
-// its error joined into the returned one, so the caller can keep the tracks that worked.
+// folder, to WebVTT in dir. When none of those is a full English track, English picture
+// subtitles are read with OCR as well; other picture subtitles are skipped. A track that fails is left out and its
+// error joined into the returned one, so the caller can keep the tracks that worked.
 func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle, error) {
 	streams, _, err := probe(ctx, c.limits, src)
 	if err != nil {
@@ -57,9 +58,7 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 	var mappings []string
 	for _, s := range streams {
 		if IsTextSubtitle(s) {
-			embedded = append(embedded, Subtitle{
-				Language: CleanLanguage(s.Language), Label: s.Title, Default: s.Default, Forced: s.Forced,
-			})
+			embedded = append(embedded, streamSubtitle(s))
 			mappings = append(mappings, "0:"+strconv.Itoa(s.Index))
 		}
 	}
@@ -67,7 +66,12 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 	for i, path := range sidecars {
 		loose[i] = sidecar(path, src)
 	}
-	all := append(embedded, loose...)
+	pictures := ocrStreams(streams)
+	read := make([]Subtitle, len(pictures))
+	for i, s := range pictures {
+		read[i] = streamSubtitle(s)
+	}
+	all := slices.Concat(embedded, loose, read)
 	if len(all) == 0 {
 		return nil, errors.Join(errs...)
 	}
@@ -77,7 +81,7 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 	for i := range all {
 		all[i].Path = filepath.Join(dir, vttName(i, all[i].Language))
 	}
-	embedded, loose = all[:len(embedded)], all[len(embedded):]
+	embedded, loose, read = all[:len(embedded)], all[len(embedded):len(embedded)+len(loose)], all[len(embedded)+len(loose):]
 
 	ok := make([]bool, len(all))
 	// One pass reads a large file once for all its tracks. Only when that fails is each track
@@ -109,6 +113,17 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 		}
 		ok[len(embedded)+i] = true
 	}
+	// A text track is always more accurate, so OCR runs only when no full English one was
+	// written. A forced track holds only signs and foreign lines, so it does not count.
+	hasEnglish := false
+	for i := range len(embedded) + len(loose) {
+		hasEnglish = hasEnglish || ok[i] && !all[i].Forced && SameLanguage(all[i].Language, constants.OCRLanguage)
+	}
+	if len(pictures) > 0 && !hasEnglish {
+		done, err := c.readPictures(ctx, src, pictures, read)
+		errs = append(errs, err)
+		copy(ok[len(embedded)+len(loose):], done)
+	}
 
 	var subs []Subtitle
 	for i, sub := range all {
@@ -117,6 +132,11 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 		}
 	}
 	return subs, errors.Join(errs...)
+}
+
+// streamSubtitle reads a subtitle stream's language, title, and flags.
+func streamSubtitle(s Stream) Subtitle {
+	return Subtitle{Language: CleanLanguage(s.Language), Label: s.Title, Default: s.Default, Forced: s.Forced}
 }
 
 // writeVTT writes each mapped stream of input to its subtitle's path as WebVTT, in one pass.

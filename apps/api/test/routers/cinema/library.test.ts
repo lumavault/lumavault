@@ -2129,7 +2129,7 @@ describe('DeleteMediaFile', () => {
     // Library lists and Recently added hide the movie once no files remain.
     expect(afterHome.heroes).toHaveLength(0)
     expect(recentlyAddedOf(afterHome)).toHaveLength(0)
-    expect((await viewer.listMovies({})).movies).toHaveLength(0)
+    expect((await viewer.listTitles({})).items).toHaveLength(0)
 
     // The title page still loads the movie, marked not available, so it can be requested again.
     const evictedMovie = (await viewer.getMovie({ movieId: movie!.id })).movie
@@ -2274,7 +2274,7 @@ describe('DeleteMediaFile', () => {
     expect(afterHome.heroes).toHaveLength(0)
     expect(continueWatchingOf(afterHome)).toHaveLength(1)
     expect(recentlyAddedOf(afterHome)).toHaveLength(0)
-    expect((await viewer.listSeries({})).series).toHaveLength(0)
+    expect((await viewer.listTitles({})).items).toHaveLength(0)
     const evictedSeries = (await viewer.getSeries({ seriesId: series!.id }))
       .series
     expect(evictedSeries?.addedAt).toBeUndefined()

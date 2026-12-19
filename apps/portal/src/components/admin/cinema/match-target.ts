@@ -2,6 +2,7 @@ import { ConnectError } from '@connectrpc/connect'
 import {
   CatalogErrorReason,
   CatalogErrorSchema,
+  CatalogKind,
   CinemaService,
   type MediaFile,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -115,23 +116,30 @@ export function useTargetHasOtherFile(
   const episodeTarget = target?.case === 'episode' ? target : null
 
   const movies = useQuery(
-    CinemaService.method.listMovies,
-    { query: movieTarget?.title ?? '', pageSize: LIBRARY_LOOKUP_PAGE_SIZE },
+    CinemaService.method.listTitles,
+    {
+      query: movieTarget?.title ?? '',
+      kind: CatalogKind.MOVIE,
+      pageSize: LIBRARY_LOOKUP_PAGE_SIZE,
+    },
     { enabled: movieTarget !== null },
   )
   const seriesList = useQuery(
-    CinemaService.method.listSeries,
+    CinemaService.method.listTitles,
     {
       query: episodeTarget?.seriesTitle ?? '',
+      kind: CatalogKind.SERIES,
       pageSize: LIBRARY_LOOKUP_PAGE_SIZE,
     },
     { enabled: episodeTarget !== null },
   )
   const librarySeriesId =
     episodeTarget &&
-    seriesList.data?.series.find(
-      (series) => series.tmdbId === episodeTarget.tmdbSeriesId,
-    )?.id
+    seriesList.data?.items.find(
+      ({ item }) =>
+        item.case === 'series' &&
+        item.value.tmdbId === episodeTarget.tmdbSeriesId,
+    )?.item.value?.id
   const series = useQuery(
     CinemaService.method.getSeries,
     { seriesId: librarySeriesId ?? '' },
@@ -143,7 +151,10 @@ export function useTargetHasOtherFile(
   }
   if (target.case === 'movie') {
     return Boolean(
-      movies.data?.movies.some((movie) => movie.tmdbId === target.tmdbId),
+      movies.data?.items.some(
+        ({ item }) =>
+          item.case === 'movie' && item.value.tmdbId === target.tmdbId,
+      ),
     )
   }
   return Boolean(

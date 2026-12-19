@@ -43,6 +43,22 @@ const ALIEN: EvictionInit = {
   ],
 }
 
+// Every other bonus is present, so the only reason left is My List.
+const ARRIVAL: EvictionInit = {
+  id: 'ev-arrival',
+  displayTitle: 'Arrival (2016)',
+  sizeBytes: 8n * GIB,
+  lastActivityAt: timestampFromDate(new Date('2026-07-01T12:00:00Z')),
+  evictedAt: timestampFromDate(new Date('2026-12-03T03:00:00Z')),
+  keepScore: 0.9,
+  factors: [
+    { kind: EvictionFactorKind.PLAYS, value: 0.1 },
+    { kind: EvictionFactorKind.REQUESTS, value: 0.2 },
+    { kind: EvictionFactorKind.PARTLY_WATCHED, value: 0.3 },
+    { kind: EvictionFactorKind.RECENTLY_ADDED, value: 0.1 },
+  ],
+}
+
 const DUNE: EvictionInit = {
   id: 'ev-dune',
   displayTitle: 'Dune S01E02',
@@ -119,6 +135,18 @@ describe('Cinema evictions card', () => {
     ).not.toBeInTheDocument()
     expect(
       within(heat).queryByText('Requester over fair share'),
+    ).not.toBeInTheDocument()
+  })
+
+  it("says a ranked eviction was not on anyone's My List", async () => {
+    renderEvictions({ '': { evictions: [ARRIVAL] } })
+
+    const arrival = await screen.findByRole('row', { name: /^Arrival/ })
+    expect(
+      within(arrival).getByText("Not on anyone's My List"),
+    ).toBeInTheDocument()
+    expect(
+      within(arrival).queryByText('Not played recently'),
     ).not.toBeInTheDocument()
   })
 

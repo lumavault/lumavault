@@ -8,6 +8,7 @@ import {
   HAND_UPLOAD_POINTS,
   LAST_ACTIVITY_HALF_LIFE_MS,
   LAST_ACTIVITY_POINTS,
+  MY_LIST_POINTS,
   NEXT_UP_POINTS,
   PARTLY_WATCHED_POINTS,
   PILOT_POINTS,
@@ -106,6 +107,15 @@ function fairShareMultiplier(
   return total / people.length
 }
 
+// The file's part of its title's My List points, by its share of the title's stored bytes.
+function myListPoints(file: EvictionFile): number {
+  const { savers, titleSizeBytes } = file.myList
+  if (savers === 0 || titleSizeBytes <= 0n) return 0
+  return (
+    (savers * MY_LIST_POINTS * Number(file.sizeBytes)) / Number(titleSizeBytes)
+  )
+}
+
 /** Latest of when the file was added and when a link to it was last handed out. */
 function lastActivityAt(file: EvictionFile): Date {
   const lastPlayedAt = file.playback.lastAt
@@ -151,6 +161,7 @@ export function keepScore(
     ['plays', file.playback.plays * PLAY_POINTS],
     ['distinct_viewers', file.playback.viewers * DISTINCT_VIEWER_POINTS],
     ['requests', file.requests * REQUEST_POINTS],
+    ['my_list', myListPoints(file)],
   ]
 
   // At least one byte, so an empty file scores high instead of dividing by zero.

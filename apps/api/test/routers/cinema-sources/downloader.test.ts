@@ -199,6 +199,8 @@ async function queueJob(options: {
   mode?: 'when_ready' | 'asap' | 'wait_for_quality'
   candidates?: StoredCandidate[] | null
   originalLanguage?: string | null
+  audioLanguage?: string | null
+  audioCheck?: boolean
 }): Promise<string> {
   const [row] = await ctx.db
     .insert(cinemaDownloadJobs)
@@ -217,6 +219,8 @@ async function queueJob(options: {
           ? [candidate(0), candidate(1), candidate(2)]
           : options.candidates,
       originalLanguage: options.originalLanguage ?? null,
+      audioLanguage: options.audioLanguage ?? null,
+      audioCheck: options.audioCheck ?? true,
     })
     .returning()
   return row!.id
@@ -761,14 +765,35 @@ describe('a fake downloader working a job', () => {
     expect(res.task).toBeUndefined()
   })
 
-  it('sends the title original language with the task, empty when unknown', async () => {
+  it('sends the title original language with the task, empty and unchecked when unknown', async () => {
     const hindi = await queueJob({ priority: 'high', originalLanguage: 'hi' })
     await queueJob({ tmdbMovieId: OTHER_MOVIE_TMDB_ID, priority: 'low' })
 
     const first = await claim()
     expect(first.jobId).toBe(hindi)
-    expect(first.originalLanguage).toBe('hi')
-    expect((await claim()).originalLanguage).toBe('')
+    expect(first).toMatchObject({ audioLanguage: 'hi', checkAudio: true })
+    expect(await claim()).toMatchObject({
+      audioLanguage: '',
+      checkAudio: false,
+    })
+  })
+
+  it('sends the chosen audio language over the original one', async () => {
+    await queueJob({ originalLanguage: 'ja', audioLanguage: 'hi' })
+
+    expect(await claim()).toMatchObject({
+      audioLanguage: 'hi',
+      checkAudio: true,
+    })
+  })
+
+  it('sends the audio check off once the job turned it off', async () => {
+    await queueJob({ originalLanguage: 'ja', audioCheck: false })
+
+    expect(await claim()).toMatchObject({
+      audioLanguage: 'ja',
+      checkAudio: false,
+    })
   })
   it('never deletes an object that is already claimed when finishing fails', async () => {
     const firstJob = await queueJob({})
@@ -1257,7 +1282,7 @@ describe('Play now races', () => {
 
     expect(task.jobId).toBe(asapId)
     expect(task.mode).toBe(RequestMode.ASAP)
-    expect(task.originalLanguage).toBe('ja')
+    expect(task.audioLanguage).toBe('ja')
     expect(task.location).toBeUndefined()
     expect(task.sizeBytes).toBeUndefined()
     expect(
@@ -2325,26 +2350,33 @@ describe('queued sibling episode re-ranking on pack failure', () => {
     })
   })
 
-  it('moves a skipped candidate to the next one without blaming the release', async () => {
-    const { pack, fallback, jobId, siblingId, task } = await claimedSharedPack()
+  it.each([
+    ['skipped', DownloadFailureKind.SKIPPED],
+    ['wrong audio', DownloadFailureKind.WRONG_AUDIO],
+  ])(
+    'moves a %s candidate to the next one without blaming the release',
+    async (_name, kind) => {
+      const { pack, fallback, jobId, siblingId, task } =
+        await claimedSharedPack()
 
-    const res = await sourcesClient(admin.headers).failDownloadJob({
-      jobId,
-      leaseToken: task.leaseToken,
-      error: 'file is too large for the scratch disk',
-      step: DownloadStep.CONNECTING,
-      kind: DownloadFailureKind.SKIPPED,
-    })
+      const res = await sourcesClient(admin.headers).failDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        error: 'not wanted here',
+        step: DownloadStep.CONNECTING,
+        kind,
+      })
 
-    expect(res.next?.leaseToken).toBe(task.leaseToken)
-    expect((await jobRow(jobId)).attempts).toBe(1)
-    expect((await jobRow(siblingId)).candidates).toEqual([pack, fallback])
-    expect(await seasonHistory()).toEqual([])
-    expect(
-      (await jobEvents(jobId)).find((e) => e.kind === 'attempt_failed')
-        ?.details,
-    ).toMatchObject({ kind: DownloadFailureKind.SKIPPED })
-  })
+      expect(res.next?.leaseToken).toBe(task.leaseToken)
+      expect((await jobRow(jobId)).attempts).toBe(1)
+      expect((await jobRow(siblingId)).candidates).toEqual([pack, fallback])
+      expect(await seasonHistory()).toEqual([])
+      expect(
+        (await jobEvents(jobId)).find((e) => e.kind === 'attempt_failed')
+          ?.details,
+      ).toMatchObject({ kind })
+    },
+  )
 
   it('counts a failure with no kind against the release', async () => {
     const { jobId, siblingId, task } = await claimedSharedPack()

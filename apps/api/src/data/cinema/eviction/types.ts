@@ -29,6 +29,12 @@ export interface EvictionFile {
   requests: number
   /** Everyone with a request on any job for the file's movie or episode, at any time. */
   requesterIds: string[]
+  /**
+   * My List: how many viewers with Cinema access saved the file's movie or series since the
+   * activity cutoff, counting only each viewer's newest saves, and the size of every stored file
+   * of that movie or series, which the saves' points are split across.
+   */
+  myList: { savers: number; titleSizeBytes: bigint }
   episode: EvictionEpisode | null
 }
 

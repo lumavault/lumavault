@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { HOUSEHOLD_MEMBER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { createMember } from '#/data/auth/member/create-member.js'
+import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
+import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -9,12 +13,14 @@ import {
   cinemaSubtitleTracks,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
+import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
+import type { IamApp } from '#/iam/constants.js'
 import {
   evictionHardBlock,
   fairShareOverages,
@@ -86,6 +92,46 @@ async function addRequest(fileId: string, userId: string) {
     priority: 'low',
     createdAt: ago(120 * DAY_MS),
   })
+}
+
+// A new user in a new household with these apps on, or in no household when apps is null.
+async function addUser(
+  apps: IamApp[] | null,
+  role: string | null = null,
+): Promise<string> {
+  const id = randomUUID()
+  await database.db
+    .insert(user)
+    .values({ id, name: 'Saver', email: `${id}@example.com`, role })
+  if (apps) {
+    const org = await createOrganization(database.db, {
+      name: `Household ${id}`,
+      createdAt: NOW,
+    })
+    await createMember(database.db, {
+      organizationId: org.id,
+      userId: id,
+      role: HOUSEHOLD_MEMBER_ROLE,
+      createdAt: NOW,
+    })
+    await createHousehold(database.db, {
+      householdId: org.id,
+      storageCapBytes: 10n * 2n ** 30n,
+      enabledApps: apps,
+      memberLimit: 5,
+    })
+  }
+  return id
+}
+
+async function save(
+  userId: string,
+  title: { movieId: string } | { seriesId: string },
+  at: Date,
+) {
+  await database.db
+    .insert(cinemaMyList)
+    .values({ userId, ...title, addedAt: at })
 }
 
 async function loadFiles() {
@@ -480,5 +526,68 @@ describe('rankEvictionCandidates', () => {
         'fair_share',
       )
     }
+  })
+
+  it('splits 5 My List points per saver across a title, so a movie and a series gain the same', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const saver = await addUser(['cinema'])
+    // A Super-Admin with no household passes the Cinema access check too.
+    const superAdmin = await addUser(null, SUPER_ADMIN_ROLE)
+    const movie = await addMovie(old)
+    const series = await addSeries()
+    const short = await addEpisode(series, 1, 1, { ...old, bytes: 1000n })
+    const long = await addEpisode(series, 1, 2, { ...old, bytes: 3000n })
+    await save(saver, { movieId: movie.movieId }, ago(DAY_MS))
+    await save(superAdmin, { movieId: movie.movieId }, ago(DAY_MS))
+    await save(saver, { seriesId: series.id }, ago(DAY_MS))
+
+    const files = await loadFiles()
+    const myListOf = (fileId: string) =>
+      keepScore(
+        files.find((f) => f.mediaFileId === fileId)!,
+        NOW,
+      ).factors.find((f) => f.kind === 'my_list')?.value
+    expect(myListOf(movie.fileId)).toBeCloseTo(perGib(10, 1000), 6)
+    // 1.25 points on the 1000-byte episode and 3.75 on the 3000-byte one: 5 for the series.
+    expect(myListOf(short.fileId)).toBeCloseTo(perGib(1.25, 1000), 6)
+    expect(myListOf(long.fileId)).toBeCloseTo(perGib(3.75, 3000), 6)
+  })
+
+  it("ignores a viewer's 51st-newest save, a save over 90 days old, and savers without Cinema access", async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const saver = await addUser(['cinema'])
+    const noCinema = await addUser(['photos'])
+    const noHousehold = await addUser(null)
+    const fiftyFirst = await addMovie(old)
+    const stale = await addMovie(old)
+    const counted = await addMovie(old)
+    await save(saver, { movieId: fiftyFirst.movieId }, ago(10 * DAY_MS))
+    // Fifty newer saves of catalog titles with no file push the save above out.
+    for (let i = 0; i < 50; i++) {
+      const [movie] = await database.db
+        .insert(cinemaMovies)
+        .values({ tmdbId: nextTmdbId++, title: 'Saved' })
+        .returning()
+      await save(saver, { movieId: movie!.id }, ago(DAY_MS))
+    }
+    const other = await addUser(['cinema'])
+    await save(other, { movieId: stale.movieId }, ago(91 * DAY_MS))
+    await save(other, { movieId: counted.movieId }, ago(89 * DAY_MS))
+    await save(noCinema, { movieId: stale.movieId }, ago(DAY_MS))
+    await save(noHousehold, { movieId: stale.movieId }, ago(DAY_MS))
+
+    const files = await loadFiles()
+    const saversOf = (fileId: string) =>
+      files.find((f) => f.mediaFileId === fileId)!.myList.savers
+    expect(saversOf(fiftyFirst.fileId)).toBe(0)
+    expect(saversOf(stale.fileId)).toBe(0)
+    expect(saversOf(counted.fileId)).toBe(1)
+    const factorKinds = (fileId: string) =>
+      keepScore(
+        files.find((f) => f.mediaFileId === fileId)!,
+        NOW,
+      ).factors.map((f) => f.kind)
+    expect(factorKinds(fiftyFirst.fileId)).not.toContain('my_list')
+    expect(factorKinds(stale.fileId)).not.toContain('my_list')
   })
 })
