@@ -20,11 +20,21 @@ export const backdropFullClaim = alias(
   'series_backdrop_full_claim',
 )
 
+/**
+ * Which series a series query keeps and which episodes it counts. true keeps series with a
+ * playable episode and counts those. false keeps every series and counts every episode once
+ * in the library. playableCounts keeps every series but counts only playable episodes, so a
+ * fully evicted series counts 0.
+ */
+export type SeriesFiles = boolean | 'playableCounts'
+
 // Per-series episode counts, latest file time, and size of every object the files own.
-// withFile counts only episodes with a file, which also drops series with none; otherwise
-// every episode once in the library counts.
-function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
+function seriesStats(db: DbOrTx, userId: string, withFile: SeriesFiles) {
   const objects = mediaFileObjects(db)
+  const playableOnly =
+    withFile === 'playableCounts'
+      ? sql` and ${cinemaMediaFiles.id} is not null`
+      : sql``
   return db
     .select({
       seriesId: cinemaEpisodes.seriesId,
@@ -32,11 +42,11 @@ function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
         'series_added_at',
       ),
       totalEpisodeCount:
-        sql<number>`count(distinct ${cinemaEpisodes.id})::int`.as(
+        sql<number>`(count(distinct ${cinemaEpisodes.id}) filter (where true${playableOnly}))::int`.as(
           'total_episode_count',
         ),
       watchedEpisodeCount:
-        sql<number>`count(distinct ${cinemaEpisodes.id}) filter (where ${cinemaWatchProgress.finished} is true)::int`.as(
+        sql<number>`count(distinct ${cinemaEpisodes.id}) filter (where ${cinemaWatchProgress.finished} is true${playableOnly})::int`.as(
           'watched_episode_count',
         ),
       totalSizeBytes:
@@ -58,7 +68,7 @@ function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
         eq(cinemaWatchProgress.userId, userId),
       ),
     )
-    .where(withFile ? isNotNull(cinemaMediaFiles.id) : undefined)
+    .where(withFile === true ? isNotNull(cinemaMediaFiles.id) : undefined)
     .groupBy(cinemaEpisodes.seriesId)
     .as('series_stats')
 }
@@ -110,7 +120,7 @@ export function toPlayableSeries(
 export function getSeriesQuery<E extends SelectedFields = Record<never, never>>(
   db: DbOrTx,
   userId: string,
-  withFile: boolean,
+  withFile: SeriesFiles,
   extra?: E,
 ) {
   const stats = seriesStats(db, userId, withFile)

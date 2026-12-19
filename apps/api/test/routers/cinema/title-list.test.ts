@@ -808,6 +808,43 @@ describe('title list data function', () => {
     expect(on.slice(0, 4).every((row) => addedAtOf(row) !== null)).toBe(true)
   })
 
+  it('counts only playable episodes of partly and fully evicted series', async () => {
+    const partly = await insertSeries({ title: 'Partly' })
+    await attachFile({ episodeId: (await insertEpisode(partly.id)).id })
+    await insertEpisode(partly.id, { episodeNumber: 2 })
+    const fully = await insertSeries({ title: 'Fully' })
+    await insertEpisode(fully.id)
+    await insertEpisode(fully.id, { episodeNumber: 2 })
+    const counts = (rows: { entry: TitleListEntry }[]) =>
+      rows.map(({ entry }) =>
+        entry.kind === 'series'
+          ? [
+              entry.series.title,
+              entry.series.totalEpisodeCount,
+              entry.series.totalSizeBytes,
+              entry.series.addedAt !== null,
+            ]
+          : [],
+      )
+    const series = { ...base, kinds: { movies: false, series: true } }
+
+    expect(
+      counts(await getTitlesPage(ctx.db, { ...series, userId: alice.id })),
+    ).toEqual([['Partly', 1, 1024n, true]])
+    expect(
+      counts(
+        await getTitlesPage(ctx.db, {
+          ...series,
+          userId: alice.id,
+          includeEvicted: true,
+        }),
+      ),
+    ).toEqual([
+      ['Partly', 1, 1024n, true],
+      ['Fully', 0, 0n, false],
+    ])
+  })
+
   it('trims the text query and lists every title for a blank one', async () => {
     await seedCredits()
     const userId = alice.id

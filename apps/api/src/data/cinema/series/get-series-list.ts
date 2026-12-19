@@ -24,8 +24,8 @@ import type { CatalogSeriesSummary } from './types.js'
 
 /**
  * A cursor-paged slice of series in the chosen sort, with optional text search and genre and
- * person filters. Only series with a playable episode are listed unless includeEvicted is set,
- * which also counts every episode once in the library, as My List does. Each series comes with
+ * person filters. Only series with a playable episode are listed unless includeEvicted is set.
+ * Either way only playable episodes count, so a fully evicted series counts 0. Each series comes with
  * its cursor, so the caller can merge it with movies.
  */
 export async function getSeriesPage(
@@ -40,7 +40,7 @@ export async function getSeriesPage(
   const { query, stats } = getSeriesQuery(
     db,
     options.userId,
-    !options.includeEvicted,
+    options.includeEvicted ? 'playableCounts' : true,
     { titleKey, group },
   )
   const columns: TitleSortColumns = {
