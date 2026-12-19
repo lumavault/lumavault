@@ -280,8 +280,8 @@ export async function fetchTmdbImageAtSize(
 }
 
 /**
- * Fetches one TMDB poster, backdrop, episode still, or person photo at its configured size,
- * falling back to the largest fixed TMDB size tier if an original image exceeds maxBytes.
+ * Fetches one TMDB poster, backdrop, episode still, or person photo at its configured size.
+ * Kinds fetched at original size fall back to their largest fixed TMDB size if the image exceeds maxBytes.
  */
 export async function fetchTmdbImage(
   kind: ArtKind,
