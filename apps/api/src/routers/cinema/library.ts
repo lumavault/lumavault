@@ -402,7 +402,7 @@ export const module: ApiModule = {
       const reservationId = parseInput(reservationIdSchema, req.reservationId)
       const objectId = parseInput(objectIdSchema, req.objectId)
 
-      const finished = await finishSharedCinemaReservation(
+      await finishSharedCinemaReservation(
         ctx,
         viewer.userId,
         reservationId,
@@ -496,7 +496,8 @@ export const module: ApiModule = {
             container,
           })
           await createAudioTracks(tx, created.id, normalizedTracks)
-          return created
+          // Reads the size back so it adds up every object the file owns, not the MP4 alone.
+          return (await getMediaFileById(tx, created.id))!
         })
       } catch (err) {
         if (isUniqueViolation(err)) {
@@ -514,16 +515,7 @@ export const module: ApiModule = {
         throw err
       }
 
-      return {
-        file: mediaFileToWire({
-          file: row,
-          sizeBytes: finished.bytes,
-          movie: null,
-          moviePosterObjectId: null,
-          episode: null,
-          series: null,
-        }),
-      }
+      return { file: mediaFileToWire(row) }
     })
 
     router.rpc(CinemaService.method.listMediaFiles, async (req, call) => {
