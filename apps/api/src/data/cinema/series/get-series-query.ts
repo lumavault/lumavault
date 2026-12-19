@@ -20,8 +20,9 @@ export const backdropFullClaim = alias(
   'series_backdrop_full_claim',
 )
 
-// Per-series episode counts, latest file time, and size of every object the files own. withFile counts only episodes with a file,
-// which also drops series with none; otherwise every episode once in the library counts.
+// Per-series episode counts, latest file time, and size of every object the files own.
+// withFile counts only episodes with a file, which also drops series with none; otherwise
+// every episode once in the library counts.
 function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
   const objects = mediaFileObjects(db)
   return db

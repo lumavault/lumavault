@@ -10,9 +10,9 @@ import { unionAll, type AnyPgColumn } from 'drizzle-orm/pg-core'
 /**
  * Every Storage Gateway object a media file owns, one row each: the stored MP4, the HLS
  * video, every audio rendition, and every subtitle. Columns are mediaFileId, objectId, and
- * isVideo, true for the MP4 and the HLS video. Column aliases are unique because Drizzle writes
- * them unqualified, so a name shared with a joined table would be ambiguous. Join it to object claims to size a file, so
- * sizes and eviction count the same objects.
+ * isVideo, true for the MP4 and the HLS video. Join it to object claims to size a file, so
+ * sizes and eviction count the same objects. Column aliases are unique because Drizzle
+ * writes them unqualified, so a name shared with a joined table would be ambiguous.
  */
 export function mediaFileObjects(db: DbOrTx) {
   const f = cinemaMediaFiles
