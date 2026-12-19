@@ -49,11 +49,17 @@ func TestSubtitleTitleNamesFlaggedTracks(t *testing.T) {
 	}
 }
 
-func TestPictureSubtitlesAreSkipped(t *testing.T) {
+func TestPictureSubtitlesAreNotText(t *testing.T) {
 	for _, codec := range []string{"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"} {
 		if IsTextSubtitle(Stream{Type: "subtitle", Codec: codec}) {
 			t.Errorf("%s counted as text", codec)
 		}
+	}
+	if !IsOCRSubtitle(Stream{Type: "subtitle", Codec: "dvd_subtitle"}) {
+		t.Error("dvd_subtitle not read with OCR")
+	}
+	if IsOCRSubtitle(Stream{Type: "subtitle", Codec: "subrip"}) {
+		t.Error("subrip sent to OCR")
 	}
 	if !IsTextSubtitle(Stream{Type: "subtitle", Codec: "subrip"}) {
 		t.Error("subrip not counted as text")

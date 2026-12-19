@@ -34,6 +34,7 @@ export function makeSeries(
     totalEpisodeCount: 9,
     posterUrl: `https://art.test/${init.id}/poster`,
     backdropUrl: `https://art.test/${init.id}/backdrop`,
+    available: true,
     ...init,
   })
 }

@@ -1,5 +1,6 @@
 import * as React from 'react'
 import {
+  CatalogKind,
   CinemaService,
   MediaFileFilter,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -59,9 +60,10 @@ function AdminCinemaPage() {
   )
 
   const seriesQuery = useQuery(
-    CinemaService.method.listSeries,
+    CinemaService.method.listTitles,
     {
       query,
+      kind: CatalogKind.SERIES,
       pageSize: PAGE_SIZE,
       pageToken: pagination.pageToken,
     },
@@ -69,6 +71,14 @@ function AdminCinemaPage() {
       enabled: tab === 'series',
       placeholderData: (previous) => previous,
     },
+  )
+
+  const librarySeries = React.useMemo(
+    () =>
+      (seriesQuery.data?.items ?? []).flatMap(({ item }) =>
+        item.case === 'series' ? [item.value] : [],
+      ),
+    [seriesQuery.data],
   )
 
   const unmatchedQuery = useQuery(
@@ -188,7 +198,7 @@ function AdminCinemaPage() {
               pagination.reset()
             }}
             files={activeFiles}
-            series={seriesQuery.data?.series ?? []}
+            series={librarySeries}
             isPending={activeLibraryQuery.isPending}
             errorMessage={
               activeLibraryQuery.error

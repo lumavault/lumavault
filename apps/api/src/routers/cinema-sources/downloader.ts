@@ -875,7 +875,9 @@ export const module: ApiModule = {
           }
           const outcome = await failDownloadAttempt(tx, job, {
             details: { step: req.step, error, kind },
-            recordRelease: kind !== DownloadFailureKind.SKIPPED,
+            recordRelease:
+              kind !== DownloadFailureKind.SKIPPED &&
+              kind !== DownloadFailureKind.WRONG_AUDIO,
             advance: { leaseExpiresAt: leaseExpiry() },
           })
           return outcome.kind === 'next'

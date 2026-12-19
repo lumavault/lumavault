@@ -17,18 +17,6 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Lists matched movies that have at least one playable file, with cursor pagination and
-  // optional title search.
-  rpc ListMovies(ListMoviesRequest) returns (ListMoviesResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
-
-  // Lists matched series that have at least one playable episode, with cursor pagination and
-  // optional title search.
-  rpc ListSeries(ListSeriesRequest) returns (ListSeriesResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
-
   // Lists playable library movies and series together, with cursor pagination. Filters by title
   // query and kind. Genre and person filters and sorts other than recently added answer
   // Unimplemented until they are built.
@@ -398,30 +386,6 @@ message GetHomeResponse {
   repeated CatalogItem heroes = 1;
   // Shelves in display order. The server leaves out shelves with no items.
   repeated Shelf shelves = 2;
-}
-
-message ListMoviesRequest {
-  // Matches movie title case-insensitively. Empty lists all movies.
-  string query = 1;
-  int32 page_size = 2;
-  string page_token = 3;
-}
-
-message ListMoviesResponse {
-  repeated Movie movies = 1;
-  string next_page_token = 2;
-}
-
-message ListSeriesRequest {
-  // Matches series title case-insensitively. Empty lists all series.
-  string query = 1;
-  int32 page_size = 2;
-  string page_token = 3;
-}
-
-message ListSeriesResponse {
-  repeated SeriesSummary series = 1;
-  string next_page_token = 2;
 }
 
 // TitleSort orders the combined title list.
