@@ -206,7 +206,7 @@ func get(t *testing.T, h http.Handler, target string, header http.Header) *httpt
 func TestRelayRefusesRequestsWithoutAValidToken(t *testing.T) {
 	r, clock := newTestRelay(t)
 	serve(r, newFakeMedia(t, []byte("video bytes"), 11))
-	stream := "/v1/jobs/" + testJob + "/stream?token="
+	stream := "/v1/jobs/" + testJob + "/index.m3u8?token="
 	expired := token(t, claims{Kind: "rl", Exp: clock.Now().Add(-time.Minute).Unix(), Job: testJob, User: "user-1"})
 	readTicket := token(t, claims{Kind: "rd", Exp: clock.Now().Add(time.Hour).Unix(), Job: testJob, User: "user-1"})
 	other := token(t, claims{Kind: "rl", Exp: clock.Now().Add(time.Hour).Unix(), Job: "another-job", User: "user-1"})
@@ -216,11 +216,11 @@ func TestRelayRefusesRequestsWithoutAValidToken(t *testing.T) {
 		"token for other job": stream + other,
 		"not a relay token":   stream + readTicket,
 		"garbage token":       stream + "v1.abc.def",
-		"hls missing token":   "/v1/jobs/" + testJob + "/index.m3u8",
+		"direct file stream":  "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob),
 		"init other job":      "/v1/jobs/" + testJob + "/init.mp4?token=" + other,
 		"seg other job":       "/v1/jobs/" + testJob + "/seg-0.m4s?token=" + other,
 		"unknown path":        "/v1/jobs/" + testJob + "/other?token=" + validToken(t, clock, testJob),
-		"no job in path":      "/v1/jobs//stream?token=" + validToken(t, clock, testJob),
+		"no job in path":      "/v1/jobs//index.m3u8?token=" + validToken(t, clock, testJob),
 		"outside the relay":   "/https://example.com/?token=" + validToken(t, clock, testJob),
 	}
 	for name, target := range cases {
@@ -232,51 +232,33 @@ func TestRelayRefusesRequestsWithoutAValidToken(t *testing.T) {
 	}
 }
 
-func TestRelayServesByteRanges(t *testing.T) {
-	r, clock := newTestRelay(t)
-	data := []byte("0123456789abcdefghij")
-	serve(r, newFakeMedia(t, data, int64(len(data))))
-	target := "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob)
-
-	rec := get(t, r, target, http.Header{"Range": {"bytes=10-14"}})
-	if rec.Code != http.StatusPartialContent || rec.Body.String() != "abcde" {
-		t.Fatalf("range: %d %q", rec.Code, rec.Body.String())
-	}
-	if got := rec.Header().Get("Content-Range"); got != "bytes 10-14/20" {
-		t.Errorf("Content-Range = %q", got)
-	}
-	if got := rec.Header().Get("Content-Type"); got != "video/mp4" {
-		t.Errorf("Content-Type = %q", got)
-	}
-	if rec := get(t, r, target, nil); rec.Code != http.StatusOK || rec.Body.String() != string(data) {
-		t.Fatalf("whole file: %d %q", rec.Code, rec.Body.String())
-	}
-}
-
-func TestRelayAnswersHLSAndUnknownJobsWithNotFound(t *testing.T) {
+func TestRelayAnswersUnpreparedJobsWithNotFound(t *testing.T) {
 	r, clock := newTestRelay(t)
 	hls := "/v1/jobs/" + testJob + "/index.m3u8?token=" + validToken(t, clock, testJob)
 	if rec := get(t, r, hls, nil); rec.Code != http.StatusNotFound {
-		t.Errorf("HLS status = %d, want 404", rec.Code)
+		t.Errorf("unknown job status = %d, want 404", rec.Code)
 	}
-	stream := "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob)
-	if rec := get(t, r, stream, nil); rec.Code != http.StatusNotFound {
-		t.Errorf("unserved job status = %d, want 404", rec.Code)
+	serve(r, newFakeMedia(t, []byte("video bytes"), 11))
+	if rec := get(t, r, hls, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("job not yet probed status = %d, want 404", rec.Code)
 	}
 }
 
 func TestRetiredJobFileIsDeletedAfterSixHours(t *testing.T) {
 	r, clock := newTestRelay(t)
-	m := newFakeMedia(t, []byte("finished film"), 13)
+	film := makeTestVideo(t, "film.mp4", 2, "libx264", "yuv420p", "aac", nil)
+	m := newFakeMedia(t, film, int64(len(film)))
 	serve(r, m)
-	markServed(r, m)
+	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+		t.Fatal(err)
+	}
 	r.Retire(testJob)
 
 	clock.advance(constants.RelayKeepAfterJob - time.Minute)
 	if _, closed := m.state(); closed {
 		t.Fatal("file deleted before 6 hours")
 	}
-	target := "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob)
+	target := "/v1/jobs/" + testJob + "/index.m3u8?token=" + validToken(t, clock, testJob)
 	if rec := get(t, r, target, nil); rec.Code != http.StatusOK {
 		t.Fatalf("status during the keep window = %d, want 200", rec.Code)
 	}
@@ -288,7 +270,7 @@ func TestRetiredJobFileIsDeletedAfterSixHours(t *testing.T) {
 	if _, err := os.Stat(m.path); !os.IsNotExist(err) {
 		t.Fatalf("file still on disk: %v", err)
 	}
-	target = "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob)
+	target = "/v1/jobs/" + testJob + "/index.m3u8?token=" + validToken(t, clock, testJob)
 	if rec := get(t, r, target, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("status after deletion = %d, want 404", rec.Code)
 	}
@@ -298,6 +280,16 @@ func TestRetiredJobFileIsDeletedAfterSixHours(t *testing.T) {
 func serve(r *Relay, m Media) {
 	r.Promote(testJob, "source")
 	r.Offer(testJob, "source", m)
+}
+
+// servedMedia returns the file the test job serves, or nil.
+func servedMedia(r *Relay) Media {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if j := r.jobs[testJob]; j != nil {
+		return j.media
+	}
+	return nil
 }
 
 // markServed records m as handed out, as WaitServable does once it reports m servable.
@@ -336,22 +328,21 @@ func TestDropDeletesAtOnceAndServeReplaces(t *testing.T) {
 }
 
 func TestRaceServesOnlyTheWinner(t *testing.T) {
-	r, clock := newTestRelay(t)
+	r, _ := newTestRelay(t)
 	a := newFakeMedia(t, []byte("racer a"), 7)
 	b := newFakeMedia(t, []byte("racer b"), 7)
 	c := newFakeMedia(t, []byte("racer c"), 7)
 	r.Offer(testJob, "race-0", a)
 	r.Offer(testJob, "race-1", b)
 	r.Offer(testJob, "race-2", c)
-	target := "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob)
-	if rec := get(t, r, target, nil); rec.Code != http.StatusNotFound {
-		t.Fatalf("served during the race: %d", rec.Code)
+	if got := servedMedia(r); got != nil {
+		t.Fatalf("served %s during the race", got.Name())
 	}
 
 	r.Promote(testJob, "race-1")
 	markServed(r, b)
-	if rec := get(t, r, target, nil); rec.Code != http.StatusOK || rec.Body.String() != "racer b" {
-		t.Fatalf("winner: %d %q", rec.Code, rec.Body.String())
+	if got := servedMedia(r); got != Media(b) {
+		t.Fatalf("serving %v, want the winner", got)
 	}
 	r.Withdraw(testJob, "race-0", a)
 	r.Withdraw(testJob, "race-1", b)
@@ -376,10 +367,14 @@ func TestWaitingPlayerPausesBackgroundAndReportsStall(t *testing.T) {
 	data := bytes.Repeat([]byte("x"), 100)
 	m := newFakeMedia(t, data, 10)
 	serve(r, m)
-	target := "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob)
+	// ffmpeg reads the file through the relay's loopback bridge, so read it as ffmpeg does.
+	bridge, err := r.localMediaURL(testJob)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	done := make(chan *httptest.ResponseRecorder)
-	go func() { done <- get(t, r, target, http.Header{"Range": {"bytes=50-59"}}) }()
+	go func() { done <- get(t, http.HandlerFunc(r.serveBridge), bridge, http.Header{"Range": {"bytes=50-59"}}) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for background, _ := m.state(); background; background, _ = m.state() {
 		if time.Now().After(deadline) {
@@ -424,7 +419,7 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	r, _ := newTestRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.WaitServable(ctx, testJob, "", false, false); err == nil {
+	if err := r.WaitServable(ctx, testJob, "", false, false); err == nil {
 		t.Fatal("servable with no file")
 	}
 	smallMP4 := makeTestVideo(t, "small.mp4", 2, "libx264", "yuv420p", "aac", nil)
@@ -433,17 +428,17 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	serve(r, big)
 	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.WaitServable(ctx, testJob, "", false, false); err == nil {
+	if err := r.WaitServable(ctx, testJob, "", false, false); err == nil {
 		t.Fatal("servable with only 1 MiB on disk")
 	}
 	big.fill()
-	if format, err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil || format != FormatFile {
-		t.Fatalf("format = %v, err = %v; want FormatFile", format, err)
+	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+		t.Fatalf("WaitServable = %v", err)
 	}
 	small := newFakeMedia(t, smallMP4, int64(len(smallMP4)))
 	serve(r, small)
-	if format, err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil || format != FormatFile {
-		t.Fatalf("a file smaller than 2 MiB: format = %v, err = %v", format, err)
+	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+		t.Fatalf("a file smaller than 2 MiB: %v", err)
 	}
 }
 

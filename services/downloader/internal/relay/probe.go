@@ -17,16 +17,6 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 )
 
-// Format is how the relay serves a Play now job's file.
-type Format int
-
-const (
-	// FormatFile serves the file itself with HTTP byte ranges.
-	FormatFile Format = iota + 1
-	// FormatHLS serves an HLS playlist of on-demand fragmented MP4 segments.
-	FormatHLS
-)
-
 // ErrUnsupportedVideo marks a candidate whose video cannot be served without re-encoding, so
 // the worker fails the candidate and tries the next one.
 var ErrUnsupportedVideo = errors.New("video stream requires re-encoding")
@@ -35,7 +25,7 @@ var ErrUnsupportedVideo = errors.New("video stream requires re-encoding")
 // worker drops it without blaming the release.
 var ErrWrongAudio = errors.New("no audio track in the chosen language")
 
-// probeStream is one probed video or audio stream with the fields HLS and format decisions need.
+// probeStream is one probed video or audio stream with the fields HLS needs.
 type probeStream struct {
 	index       int
 	codec       string
@@ -55,14 +45,10 @@ type subtitleStream struct {
 
 // probeInfo is what ffprobe reports for a Play now file once its start is on disk.
 type probeInfo struct {
-	formatName string
-	duration   time.Duration
-	video      probeStream
+	duration time.Duration
+	video    probeStream
 	// audio is the track to play: the first in the wanted language, else the file's first.
 	audio *probeStream
-	// audioNotFirst is true when audio is not the file's first audio track, which a browser
-	// would play if served the file directly.
-	audioNotFirst bool
 	// wrongAudio is true when no audio track is in the wanted language, as missingAudio says.
 	wrongAudio bool
 	subtitles  []subtitleStream
@@ -134,8 +120,7 @@ func missingAudio(streams []convert.Stream, language string) bool {
 func parseProbe(raw []byte, language string) (probeInfo, error) {
 	var parsed struct {
 		Format struct {
-			FormatName string `json:"format_name"`
-			Duration   string `json:"duration"`
+			Duration string `json:"duration"`
 		} `json:"format"`
 		Streams []struct {
 			Index       int               `json:"index"`
@@ -152,7 +137,6 @@ func parseProbe(raw []byte, language string) (probeInfo, error) {
 		return probeInfo{}, fmt.Errorf("read ffprobe output: %w", err)
 	}
 	var info probeInfo
-	info.formatName = parsed.Format.FormatName
 	if sec, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil && sec > 0 {
 		info.duration = time.Duration(sec * float64(time.Second))
 	}
@@ -176,7 +160,6 @@ func parseProbe(raw []byte, language string) (probeInfo, error) {
 				continue
 			}
 			matched = same
-			info.audioNotFirst = info.audio != nil
 			sr, _ := strconv.Atoi(s.SampleRate)
 			info.audio = &probeStream{
 				index:      s.Index,
@@ -209,27 +192,15 @@ func parseProbe(raw []byte, language string) (probeInfo, error) {
 	return info, nil
 }
 
-// decideFormat chooses direct serving or HLS from a probe result, failing when the video
-// stream cannot be copied into browser-playable MP4.
-func decideFormat(info probeInfo) (Format, error) {
-	if !canRelayVideo(info.video) {
-		return 0, fmt.Errorf("%w: %s (%s)", ErrUnsupportedVideo, info.video.codec, info.video.pixelFormat)
+// checkVideo fails with ErrUnsupportedVideo when the video stream cannot be copied into
+// browser-playable fragmented MP4.
+func checkVideo(v probeStream) error {
+	ok := slices.Contains(constants.RelayVideoCodecs, v.codec) &&
+		(v.codec != "h264" || slices.Contains(constants.BrowserH264PixelFormats, v.pixelFormat))
+	if !ok {
+		return fmt.Errorf("%w: %s (%s)", ErrUnsupportedVideo, v.codec, v.pixelFormat)
 	}
-	if isMP4Container(info.formatName) && !info.audioNotFirst && (info.audio == nil || slices.Contains(constants.BrowserAudioCodecs, info.audio.codec)) {
-		return FormatFile, nil
-	}
-	return FormatHLS, nil
-}
-
-func canRelayVideo(v probeStream) bool {
-	if !slices.Contains(constants.RelayVideoCodecs, v.codec) {
-		return false
-	}
-	return v.codec != "h264" || slices.Contains(constants.BrowserH264PixelFormats, v.pixelFormat)
-}
-
-func isMP4Container(formatName string) bool {
-	return slices.Contains(strings.Split(strings.ToLower(formatName), ","), "mp4")
+	return nil
 }
 
 // runTool runs ffmpeg or ffprobe with stdin, which may be nil, killing it when ctx ends, and
