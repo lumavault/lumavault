@@ -14,6 +14,11 @@ import {
   updateMovieArt,
   updateMovieArtRetry,
 } from '#/data/cinema/movie/update-movie.js'
+import { getPeopleNeedingPhoto } from '#/data/cinema/person/get-person-photo.js'
+import {
+  updatePersonPhoto,
+  updatePersonPhotoRetry,
+} from '#/data/cinema/person/update-person-photo.js'
 import { getSeriesNeedingArt } from '#/data/cinema/series/get-series.js'
 import {
   updateSeriesArt,
@@ -372,8 +377,8 @@ async function syncPosterAndBackdrop(
 }
 
 /**
- * Runs one pass over movies, series, and episodes whose TMDB art needs copying, replacing,
- * or clearing. Stores images in LumaVault and releases replaced art through the quota ledger.
+ * Runs one pass over movies, series, episodes, and people whose TMDB art needs copying,
+ * replacing, or clearing. Stores images in LumaVault and releases replaced art through the quota ledger.
  */
 export async function copyPendingCinemaArt(
   ctx: Pick<ModuleContext, 'db' | 'gateway'>,
@@ -426,7 +431,7 @@ export async function copyPendingCinemaArt(
     return summary
   }
 
-  await sweepPages(
+  const continueAfterEpisodes = await sweepPages(
     (after, limit) =>
       getEpisodesNeedingArt(ctx.db, { after, limit, now: now() }),
     async (episode) =>
@@ -450,6 +455,32 @@ export async function copyPendingCinemaArt(
             : null
         },
         (retry) => updateEpisodeArtRetry(ctx.db, episode.id, retry),
+        options,
+        summary,
+      ),
+    batchSize,
+    options.shouldStop,
+  )
+  if (!continueAfterEpisodes) {
+    return summary
+  }
+
+  await sweepPages(
+    (after, limit) =>
+      getPeopleNeedingPhoto(ctx.db, { after, limit, now: now() }),
+    (person) =>
+      runSlot(
+        ctx,
+        'photo',
+        {
+          path: person.photoPath,
+          syncedPath: person.photoSyncedPath,
+          objectId: person.photoObjectId,
+          claimActive: person.photoClaimActive,
+          retry: person.photoRetry,
+        },
+        (tx, photo) => updatePersonPhoto(tx, person.id, photo),
+        (retry) => updatePersonPhotoRetry(ctx.db, person.id, retry),
         options,
         summary,
       ),

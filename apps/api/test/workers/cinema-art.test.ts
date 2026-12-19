@@ -25,6 +25,7 @@ import {
   cinemaMovies,
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
+import { cinemaPeople } from '#/db/schemas/cinema/discovery.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import {
   createStorageGateway,
@@ -281,6 +282,14 @@ describe('cinema-art worker with fake Gateway', () => {
         bytes: SAMPLE_PNG_B,
         type: 'image/png',
       },
+      '/photo-a.jpg': {
+        bytes: SAMPLE_JPEG_A,
+        type: 'image/jpeg',
+      },
+      '/photo-b.png': {
+        bytes: SAMPLE_PNG_A,
+        type: 'image/png',
+      },
     }
     // Served at any size tier, since tests reuse one file for different art slots.
     const found = map[req.path.slice(req.path.lastIndexOf('/'))]
@@ -306,6 +315,7 @@ describe('cinema-art worker with fake Gateway', () => {
     await database.db.delete(cinemaEpisodes)
     await database.db.delete(cinemaSeries)
     await database.db.delete(cinemaMovies)
+    await database.db.delete(cinemaPeople)
     await database.db.delete(iamObjectClaims)
     gateway.objects.clear()
     gateway.blobs.clear()
@@ -423,6 +433,119 @@ describe('cinema-art worker with fake Gateway', () => {
       .where(eq(cinemaMovies.id, movie!.id))
     expect(row).toMatchObject({ posterFailures: 6, posterGaveUpPath: null })
     expect(row!.posterNextTryAt).not.toBeNull()
+  })
+
+  it('copies a person photo at the medium portrait size, replaces it on a new path, and clears it when the path is removed', async () => {
+    const [person] = await database.db
+      .insert(cinemaPeople)
+      .values({
+        tmdbId: uniqueTmdbId(),
+        name: 'Ada Actor',
+        photoPath: '/photo-a.jpg',
+      })
+      .returning()
+    const sweep = () =>
+      copyPendingCinemaArt(ctx, { imageBaseUrl: imageServer.imageBaseUrl })
+    const readPerson = async () => {
+      const [row] = await database.db
+        .select()
+        .from(cinemaPeople)
+        .where(eq(cinemaPeople.id, person!.id))
+      return row!
+    }
+
+    expect(await sweep()).toMatchObject({ copied: 1, failed: 0 })
+    expect(imageServer.requests.map((r) => r.path)).toEqual([
+      '/t/p/w185/photo-a.jpg',
+    ])
+    const copied = await readPerson()
+    expect(copied.photoSyncedPath).toBe('/photo-a.jpg')
+    expect(gateway.blobs.get(copied.photoObjectId!)).toEqual(SAMPLE_JPEG_A)
+
+    // A synced photo is left alone.
+    expect(await sweep()).toMatchObject({ copied: 0, replaced: 0, cleared: 0 })
+
+    await database.db
+      .update(cinemaPeople)
+      .set({ photoPath: '/photo-b.png' })
+      .where(eq(cinemaPeople.id, person!.id))
+    expect(await sweep()).toMatchObject({ replaced: 1 })
+    const replaced = await readPerson()
+    expect(replaced.photoSyncedPath).toBe('/photo-b.png')
+    expect(gateway.blobs.get(replaced.photoObjectId!)).toEqual(SAMPLE_PNG_A)
+    expect(gateway.deleted).toEqual([copied.photoObjectId])
+
+    await database.db
+      .update(cinemaPeople)
+      .set({ photoPath: null })
+      .where(eq(cinemaPeople.id, person!.id))
+    expect(await sweep()).toMatchObject({ cleared: 1 })
+    expect(await readPerson()).toMatchObject({
+      photoObjectId: null,
+      photoSyncedPath: null,
+    })
+    expect(gateway.deleted).toEqual([
+      copied.photoObjectId,
+      replaced.photoObjectId,
+    ])
+    expect(gateway.objects.size).toBe(0)
+  })
+
+  it('gives up on a person photo that keeps returning 404 until TMDB reports a new path', async () => {
+    const [person] = await database.db
+      .insert(cinemaPeople)
+      .values({
+        tmdbId: uniqueTmdbId(),
+        name: 'Gone Actor',
+        photoPath: '/dead.jpg',
+      })
+      .returning()
+    let clock = Date.UTC(2026, 0, 1)
+    const sweep = () =>
+      copyPendingCinemaArt(ctx, {
+        imageBaseUrl: imageServer.imageBaseUrl,
+        now: () => clock,
+        onError: () => {},
+      })
+    const photoRetry = async () => {
+      const [row] = await database.db
+        .select()
+        .from(cinemaPeople)
+        .where(eq(cinemaPeople.id, person!.id))
+      return {
+        failures: row!.photoFailures,
+        nextTryAt: row!.photoNextTryAt,
+        gaveUpPath: row!.photoGaveUpPath,
+      }
+    }
+
+    for (const failures of [1, 2, 3, 4]) {
+      expect(await sweep()).toMatchObject({ failed: 1, gaveUp: 0 })
+      expect((await photoRetry()).failures).toBe(failures)
+      clock += 7 * 60 * 60_000
+    }
+    expect(await sweep()).toMatchObject({ failed: 1, gaveUp: 1 })
+    expect(await photoRetry()).toEqual({
+      failures: 0,
+      nextTryAt: null,
+      gaveUpPath: '/dead.jpg',
+    })
+    clock += 7 * 60 * 60_000
+    expect(await sweep()).toMatchObject({ copied: 0, failed: 0 })
+    expect(
+      imageServer.requests.filter((r) => r.path === '/t/p/w185/dead.jpg'),
+    ).toHaveLength(5)
+
+    await database.db
+      .update(cinemaPeople)
+      .set({ photoPath: '/photo-a.jpg' })
+      .where(eq(cinemaPeople.id, person!.id))
+    expect(await sweep()).toMatchObject({ copied: 1, failed: 0 })
+    expect(await photoRetry()).toEqual({
+      failures: 0,
+      nextTryAt: null,
+      gaveUpPath: null,
+    })
   })
 
   it('retries failed fetches on later sweeps and stops early on 429 rate limits', async () => {

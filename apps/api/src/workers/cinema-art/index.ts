@@ -20,6 +20,7 @@ export {
   TMDB_ART_SIZES,
   TMDB_BACKDROP_FULL_SIZE,
   TMDB_BACKDROP_SIZE,
+  TMDB_PHOTO_SIZE,
   TMDB_POSTER_SIZE,
   TMDB_STILL_SIZE,
 } from './constants.js'
@@ -178,7 +179,7 @@ export const module: ApiModule = {
       id: CINEMA_ART_WORKER_ID,
       name: 'Cinema art sync',
       description:
-        'Downloads pending TMDB posters, backdrops, and episode stills into LumaVault storage.',
+        'Downloads pending TMDB posters, backdrops, episode stills, and people photos into LumaVault storage.',
       schedule: 'Every 30 seconds',
       async run(ctx) {
         const summary = worker

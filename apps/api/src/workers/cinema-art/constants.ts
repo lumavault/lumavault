@@ -1,4 +1,4 @@
-// How often the background art worker sweeps for titles needing TMDB art synced.
+// How often the background art worker sweeps for titles and people needing TMDB art synced.
 export const ART_SYNC_INTERVAL_MS = 30_000
 
 // Catalog rows fetched per keyset page during one art sweep.
@@ -18,11 +18,15 @@ export const TMDB_BACKDROP_SIZE = 'w1280'
 export const TMDB_BACKDROP_FULL_SIZE = 'original'
 export const TMDB_STILL_SIZE = 'w300'
 
+// People photos are shown small, so they use TMDB's medium portrait size, not the original.
+export const TMDB_PHOTO_SIZE = 'w185'
+
 export const TMDB_ART_SIZES = {
   poster: TMDB_POSTER_SIZE,
   backdrop: TMDB_BACKDROP_SIZE,
   backdropFull: TMDB_BACKDROP_FULL_SIZE,
   still: TMDB_STILL_SIZE,
+  photo: TMDB_PHOTO_SIZE,
 } as const
 
 // Timeout for each outbound TMDB image request.
