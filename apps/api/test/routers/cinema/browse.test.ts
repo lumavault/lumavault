@@ -833,6 +833,70 @@ describe('ListTitles combined list', () => {
   })
 })
 
+describe('age rating and score on cards', () => {
+  // A movie and a series with stored details, and a movie and a series with none.
+  async function seedRatedLibrary() {
+    const rated = await insertMovie({
+      title: 'Rated Movie',
+      ageRating: 'PG-13',
+      tmdbScore: 7.5,
+    })
+    await attachFile({ movieId: rated.id })
+    const plain = await insertMovie({ title: 'Plain Movie' })
+    await attachFile({ movieId: plain.id })
+    const ratedShow = await insertSeries({
+      title: 'Rated Show',
+      ageRating: 'TV-MA',
+      tmdbScore: 8.25,
+    })
+    await attachFile({ episodeId: (await insertEpisode(ratedShow.id)).id })
+    const plainShow = await insertSeries({ title: 'Plain Show' })
+    await attachFile({ episodeId: (await insertEpisode(plainShow.id)).id })
+    return { rated, plain, ratedShow, plainShow }
+  }
+
+  const expected: Record<string, { ageRating: string; score?: number }> = {
+    'Rated Movie': { ageRating: 'PG-13', score: 7.5 },
+    'Plain Movie': { ageRating: '', score: undefined },
+    'Rated Show': { ageRating: 'TV-MA', score: 8.25 },
+    'Plain Show': { ageRating: '', score: undefined },
+  }
+
+  function ratingsOf(
+    cards: { title: string; ageRating: string; score?: number }[],
+  ): Record<string, { ageRating: string; score?: number }> {
+    return Object.fromEntries(
+      cards.map((card) => [
+        card.title,
+        { ageRating: card.ageRating, score: card.score },
+      ]),
+    )
+  }
+
+  it('fills them on Home, ListTitles, and title pages when stored, and leaves them empty when not', async () => {
+    const { rated, plain, ratedShow, plainShow } = await seedRatedLibrary()
+    const client = cinemaClient(alice.headers)
+
+    const home = await client.getHome({})
+    expect(
+      ratingsOf(recentlyAddedOf(home).map((entry) => entry.value)),
+    ).toEqual(expected)
+
+    const list = await client.listTitles({})
+    expect(
+      ratingsOf(list.items.flatMap((entry) => entry.item.value ?? [])),
+    ).toEqual(expected)
+
+    const pages = [
+      (await client.getMovie({ movieId: rated.id })).movie!,
+      (await client.getMovie({ movieId: plain.id })).movie!,
+      (await client.getSeries({ seriesId: ratedShow.id })).series!,
+      (await client.getSeries({ seriesId: plainShow.id })).series!,
+    ]
+    expect(ratingsOf(pages)).toEqual(expected)
+  })
+})
+
 describe('Cinema Discovery RPCs not built yet', () => {
   it('answer Unimplemented', async () => {
     const client = cinemaClient(alice.headers)

@@ -25,6 +25,10 @@ export interface CatalogMovie {
   overview: string
   releaseYear: number | null
   runtimeMinutes: number | null
+  /** US age rating, null until details are stored or when TMDB has none. */
+  ageRating: string | null
+  /** TMDB vote average from 0 to 10, null when not stored or no one has voted. */
+  tmdbScore: number | null
   posterObjectId: string | null
   backdropObjectId: string | null
   backdropFullObjectId: string | null

@@ -29,6 +29,10 @@ export interface CatalogSeriesSummary extends SeriesHeader {
   tmdbId: number
   overview: string
   firstAirYear: number | null
+  /** US age rating, null until details are stored or when TMDB has none. */
+  ageRating: string | null
+  /** TMDB vote average from 0 to 10, null when not stored or no one has voted. */
+  tmdbScore: number | null
   watchedEpisodeCount: number
   totalEpisodeCount: number
   totalSizeBytes: bigint

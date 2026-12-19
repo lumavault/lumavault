@@ -286,6 +286,41 @@ describe('AddToMyList and RemoveFromMyList', () => {
     })
   })
 
+  it('carries age rating and score when stored, and neither when not', async () => {
+    const rated = await insertMovie({
+      title: 'Rated',
+      ageRating: 'R',
+      tmdbScore: 6.5,
+    })
+    const plain = await insertMovie({ title: 'Plain' })
+    const show = await insertSeries({ ageRating: 'TV-14', tmdbScore: 9 })
+    await insertEpisode(show.id)
+    const client = cinemaClient(alice.headers)
+    for (const ref of [
+      movieRef(rated.id),
+      movieRef(plain.id),
+      seriesRef(show.id),
+    ]) {
+      await client.addToMyList({ title: ref })
+    }
+
+    const res = await client.listMyList({})
+    const byId = Object.fromEntries(
+      res.items.map((entry) => [
+        entry.item.value?.id,
+        {
+          ageRating: entry.item.value?.ageRating,
+          score: entry.item.value?.score,
+        },
+      ]),
+    )
+    expect(byId).toEqual({
+      [rated.id]: { ageRating: 'R', score: 6.5 },
+      [plain.id]: { ageRating: '', score: undefined },
+      [show.id]: { ageRating: 'TV-14', score: 9 },
+    })
+  })
+
   it('drops a deleted movie or series from every list', async () => {
     const movie = await playableMovie('Dune')
     const series = await insertSeries({ title: 'Severance' })

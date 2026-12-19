@@ -83,6 +83,8 @@ export function toCatalogSeriesSummary(
     title: row.series.title,
     overview: row.series.overview,
     firstAirYear: row.series.firstAirYear,
+    ageRating: row.series.ageRating,
+    tmdbScore: row.series.tmdbScore,
     posterObjectId: row.posterObjectId,
     backdropObjectId: row.backdropObjectId,
     backdropFullObjectId: row.backdropFullObjectId,
