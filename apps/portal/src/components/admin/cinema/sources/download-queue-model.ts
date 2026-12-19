@@ -2,6 +2,7 @@
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  DownloadJobKind,
   DownloadJobStatus,
   RequestMode,
   RequestPriority,
@@ -10,11 +11,12 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { DEFAULT_WORKER_SLOTS } from '#/components/admin/cinema/sources/constants'
 
-export type QueueTierKey = 'instant' | 'high' | 'medium' | 'low' | 'upgrade'
+export type QueueTierKey =
+  'instant' | 'high' | 'medium' | 'low' | 'upgrade' | 'redownload'
 
 export interface QueueTierMeta {
   key: QueueTierKey
-  rank: 'S' | 'A' | 'B' | 'C' | 'D'
+  rank: 'S' | 'A' | 'B' | 'C' | 'D' | 'E'
   label: string
   subtitle: string
   description: string
@@ -80,6 +82,18 @@ export const QUEUE_TIERS: readonly QueueTierMeta[] = [
     badgeClass:
       'bg-violet-500/15 text-violet-700 border-violet-500/30 dark:bg-violet-500/25 dark:text-violet-200',
   },
+  {
+    key: 'redownload',
+    rank: 'E',
+    label: 'Re-downloads',
+    subtitle: 'Stored titles fetched again',
+    description:
+      'Stored titles downloaded again at their quality or better, behind upgrades and a few at a time.',
+    railClass:
+      'bg-slate-500/15 text-slate-700 border-slate-500/30 dark:bg-slate-500/20 dark:text-slate-300',
+    badgeClass:
+      'bg-slate-500/15 text-slate-700 border-slate-500/30 dark:bg-slate-500/25 dark:text-slate-200',
+  },
 ] as const
 
 const TIER_ORDER: Record<QueueTierKey, number> = {
@@ -88,11 +102,11 @@ const TIER_ORDER: Record<QueueTierKey, number> = {
   medium: 2,
   low: 3,
   upgrade: 4,
+  redownload: 5,
 }
 
 export interface JobEnrichment {
   mode: RequestMode
-  isUpgrade: boolean
   stalled: boolean
   serving: boolean
   requesters: string[]
@@ -143,7 +157,6 @@ export interface CatalogLookup {
 
 export const EMPTY_ENRICHMENT: JobEnrichment = {
   mode: RequestMode.UNSPECIFIED,
-  isUpgrade: false,
   stalled: false,
   serving: false,
   requesters: [],
@@ -151,7 +164,7 @@ export const EMPTY_ENRICHMENT: JobEnrichment = {
   loaded: false,
 }
 
-/** Extracts live mode, upgrade status, stall/serving flags, and requesters from job events. */
+/** Extracts live mode, stall/serving flags, and requesters from job events. */
 export function summarizeJobEvents(
   events: DownloadJobEvent[] | undefined,
 ): JobEnrichment {
@@ -160,7 +173,6 @@ export function summarizeJobEvents(
   }
 
   let mode = RequestMode.UNSPECIFIED
-  let hasRequest = false
   let stalled = false
   let serving = false
   let claimedAtMs: number | null = null
@@ -171,7 +183,6 @@ export function summarizeJobEvents(
     switch (d.case) {
       case 'requested':
       case 'joined':
-        hasRequest = true
         if (event.userName) {
           requesters.add(event.userName)
         }
@@ -216,7 +227,6 @@ export function summarizeJobEvents(
 
   return {
     mode,
-    isUpgrade: events.length > 0 && !hasRequest,
     stalled,
     serving,
     requesters: [...requesters],
@@ -229,13 +239,27 @@ export function isRelayMode(mode: RequestMode): boolean {
   return mode === RequestMode.ASAP || mode === RequestMode.WAIT_FOR_QUALITY
 }
 
-/** Maps a job to its claim-order tier: S (Instant), A (High), B (Medium), C (Low), D (Upgrade). */
+/** True for upgrades and re-downloads, the jobs no viewer asked for. */
+export function isAutomaticJob(job: DownloadJob): boolean {
+  return (
+    job.kind === DownloadJobKind.UPGRADE ||
+    job.kind === DownloadJobKind.REDOWNLOAD
+  )
+}
+
+/**
+ * Maps a job to its claim-order tier: S (Instant), A (High), B (Medium), C (Low), D (Upgrade),
+ * E (Re-download).
+ */
 export function classifyQueueTier(
   job: DownloadJob,
   enrichment: JobEnrichment,
 ): QueueTierKey {
-  if (enrichment.isUpgrade) {
+  if (job.kind === DownloadJobKind.UPGRADE) {
     return 'upgrade'
+  }
+  if (job.kind === DownloadJobKind.REDOWNLOAD) {
+    return 'redownload'
   }
   if (isRelayMode(enrichment.mode)) {
     return 'instant'
@@ -280,7 +304,7 @@ export function buildWorkerSlots(
 }
 
 /**
- * Groups queued jobs, given in the server's claim order, into the five tiers with 1-based
+ * Groups queued jobs, given in the server's claim order, into the six tiers with 1-based
  * positions. A job never lands in an earlier tier than the job ahead of it, so a job whose
  * events are not loaded cannot jump ahead of the tier the line has already reached.
  */

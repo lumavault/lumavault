@@ -23,6 +23,7 @@ export async function createDownloadJobIfNoneActive(
       episodeTitle: input.episodeTitle ?? null,
       posterPath: input.posterPath ?? null,
       stillPath: input.stillPath ?? null,
+      kind: input.kind,
       priority: input.priority,
       mode: input.mode,
       audioLanguage: input.audioLanguage ?? null,

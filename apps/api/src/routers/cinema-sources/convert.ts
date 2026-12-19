@@ -9,6 +9,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CandidateOutcome,
+  DownloadJobKind,
   DownloadJobStatus,
   DownloadStep,
   EvictionFactorKind,
@@ -59,6 +60,7 @@ import type {
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
   DownloadJobRow,
+  DownloadJobKindValue,
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
@@ -494,6 +496,12 @@ const JOB_STATUS_TO_WIRE: Record<DownloadJobStatusValue, DownloadJobStatus> = {
   cancelled: DownloadJobStatus.CANCELLED,
 }
 
+const JOB_KIND_TO_WIRE: Record<DownloadJobKindValue, DownloadJobKind> = {
+  request: DownloadJobKind.REQUEST,
+  upgrade: DownloadJobKind.UPGRADE,
+  redownload: DownloadJobKind.REDOWNLOAD,
+}
+
 const JOB_STATUS_FROM_WIRE = new Map(
   Object.entries(JOB_STATUS_TO_WIRE).map(
     ([value, wire]) => [wire, value as DownloadJobStatusValue] as const,
@@ -613,6 +621,7 @@ export function downloadJobToWire(
     createdAt: timestampFromDate(row.createdAt),
     updatedAt: timestampFromDate(row.updatedAt),
     step: downloadStepToWire(row.downloaderStep),
+    kind: JOB_KIND_TO_WIRE[row.kind],
   }
 }
 
