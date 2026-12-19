@@ -7,6 +7,7 @@ public enum CinemaTab: Hashable, Sendable {
     case browse
     case search
     case account
+    case downloads
 }
 
 public enum BrowseSegment: String, CaseIterable, Hashable, Sendable {
@@ -19,7 +20,7 @@ public enum CinemaDetailRoute: Hashable, Sendable {
     case series(id: String)
 }
 
-public enum PlaybackTarget: Hashable, Identifiable, Sendable {
+public enum PlaybackTarget: Codable, Hashable, Identifiable, Sendable {
     case movie(id: String)
     case episode(id: String)
 
@@ -102,7 +103,7 @@ public final class CinemaRouter {
             browsePath.append(route)
         case .search:
             searchPath.append(route)
-        case .account:
+        case .account, .downloads:
             break
         }
     }

@@ -1,0 +1,177 @@
+// Downloads are an iPhone and iPad feature; macOS builds them only so swift test can run.
+#if !os(tvOS)
+import CinemaCore
+import Foundation
+import Testing
+
+@Suite
+struct DownloadIndexTests {
+    private static func makeHome() -> URL {
+        FileManager.default.temporaryDirectory
+            .appending(path: "lumavault-downloads-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+    private static func episodeEntry(assetPath: String = "", posterPath: String = "") -> DownloadEntry {
+        DownloadEntry(
+            target: .episode(id: "ep-1"),
+            mediaFileID: "file-1",
+            state: .paused,
+            progress: 0.5,
+            bytesDownloaded: 1_000,
+            assetPath: assetPath,
+            posterPath: posterPath,
+            details: OfflineDetails(
+                title: .episode(
+                    series: DownloadedSeries(id: "series-1", title: "Show"),
+                    episode: DownloadedEpisode(
+                        id: "ep-1",
+                        seasonNumber: 1,
+                        episodeNumber: 2,
+                        title: "Pilot",
+                        runtimeMinutes: 45,
+                        overview: "First."
+                    )
+                ),
+                audioTracks: [
+                    DownloadedAudioTrack(id: "a1", language: "ja", label: "Japanese", codec: "eac3", channels: 6, isDefault: true),
+                ],
+                originalLanguage: "ja"
+            )
+        )
+    }
+
+    private static func movieEntry() -> DownloadEntry {
+        DownloadEntry(
+            target: .movie(id: "movie-1"),
+            mediaFileID: "file-2",
+            state: .downloaded,
+            progress: 1,
+            bytesDownloaded: 2_000,
+            details: OfflineDetails(
+                title: .movie(DownloadedMovie(id: "movie-1", title: "Film", releaseYear: 2020, runtimeMinutes: 100, overview: "")),
+                audioTracks: [],
+                originalLanguage: "en"
+            )
+        )
+    }
+
+    @Test func savesAndReloadsEntriesInThePersonsFolder() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
+
+        #expect(try store.load().isEmpty)
+        let entries = [Self.episodeEntry(), Self.movieEntry()]
+        try store.save(entries)
+
+        #expect(store.indexURL.path.hasSuffix("Library/Application Support/Downloads/user-1/index.json"))
+        let reloaded = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home)).load()
+        #expect(reloaded == entries)
+        #expect(try DownloadIndexStore(userID: "user-2", homeDirectory: home)?.load().isEmpty == true)
+    }
+
+    @Test func keepsThePersonsFolderOutOfBackups() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
+        try store.save([Self.movieEntry()])
+
+        let values = try store.folder.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
+    }
+
+    @Test func rejectsUserIDsThatAreNotOneFolderName() {
+        let home = Self.makeHome()
+        #expect(DownloadIndexStore(userID: "", homeDirectory: home) == nil)
+        #expect(DownloadIndexStore(userID: "..", homeDirectory: home) == nil)
+        #expect(DownloadIndexStore(userID: "a/b", homeDirectory: home) == nil)
+    }
+
+    @Test func storesAssetLocationsRelativeToTheHomeFolder() throws {
+        let oldHome = Self.makeHome()
+        let newHome = Self.makeHome()
+        defer {
+            try? FileManager.default.removeItem(at: oldHome)
+            try? FileManager.default.removeItem(at: newHome)
+        }
+        let oldStore = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: oldHome))
+        let asset = oldHome.appending(path: "Library/com.apple.UserManagedAssets.X/Show_ABC.movpkg")
+        let relative = try #require(oldStore.relativeAssetPath(for: asset))
+        #expect(relative == "Library/com.apple.UserManagedAssets.X/Show_ABC.movpkg")
+        #expect(oldStore.relativeAssetPath(for: URL(fileURLWithPath: "/elsewhere/a.movpkg")) == nil)
+
+        try oldStore.save([Self.episodeEntry(assetPath: relative)])
+        // An app update or restore moves the container; the saved path follows the new home.
+        try FileManager.default.createDirectory(at: newHome.appending(path: "Library"), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(
+            at: oldHome.appending(path: "Library/Application Support"),
+            to: newHome.appending(path: "Library/Application Support")
+        )
+        let newStore = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: newHome))
+        let entry = try #require(try newStore.load().first)
+        #expect(entry.assetPath == relative)
+        #expect(newStore.assetURL(for: entry)?.path == newHome.appending(path: relative).path)
+    }
+
+    @Test func deleteRemovesTheAssetPosterAndEntry() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
+
+        let assetPath = "Library/Assets/ep-1.movpkg"
+        let assetURL = home.appending(path: assetPath)
+        try FileManager.default.createDirectory(at: assetURL, withIntermediateDirectories: true)
+        try Data("segment".utf8).write(to: assetURL.appending(path: "0.ts"))
+        try FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true)
+        try Data("poster".utf8).write(to: store.folder.appending(path: "ep-1.jpg"))
+
+        let episode = Self.episodeEntry(assetPath: assetPath, posterPath: "ep-1.jpg")
+        let movie = Self.movieEntry()
+        try store.save([episode, movie])
+
+        let remaining = try store.delete(episode, from: [episode, movie])
+        #expect(remaining == [movie])
+        #expect(try store.load() == [movie])
+        #expect(!FileManager.default.fileExists(atPath: assetURL.path))
+        #expect(!FileManager.default.fileExists(atPath: store.folder.appending(path: "ep-1.jpg").path))
+
+        // An entry whose files are already gone still deletes.
+        #expect(try store.delete(movie, from: remaining).isEmpty)
+    }
+
+    @MainActor
+    @Test func viewModelTotalsBytesAndDeletes() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
+        try store.save([Self.episodeEntry(), Self.movieEntry()])
+
+        let model = DownloadsViewModel(store: store, freeSpace: { 5_000 })
+        model.loadIfNeeded()
+        #expect(model.entries.count == 2)
+        #expect(model.totalBytes == 3_000)
+        #expect(model.freeBytes == 5_000)
+
+        model.delete(model.entries[0])
+        #expect(model.entries.map(\.id) == ["movie:movie-1"])
+        #expect(model.totalBytes == 2_000)
+        #expect(try store.load().map(\.id) == ["movie:movie-1"])
+    }
+
+    @MainActor
+    @Test func debugSeedAddsOneSampleEntryOnlyWhenAsked() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
+        let model = DownloadsViewModel(store: store, freeSpace: { nil })
+
+        model.seedSampleIfRequested(arguments: [])
+        #expect(model.entries.isEmpty)
+
+        model.seedSampleIfRequested(arguments: [DownloadsViewModel.seedLaunchArgument])
+        model.seedSampleIfRequested(arguments: [DownloadsViewModel.seedLaunchArgument])
+        #expect(model.entries.count == 1)
+        #expect(try store.load().count == 1)
+    }
+}
+#endif

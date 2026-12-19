@@ -1,0 +1,223 @@
+#if os(iOS)
+import CinemaCore
+import SwiftUI
+import UIKit
+
+struct DownloadsView: View {
+    let router: CinemaRouter
+    @State private var model: DownloadsViewModel?
+    @State private var pendingDelete: DownloadEntry?
+
+    init(userID: String, router: CinemaRouter) {
+        self.router = router
+        _model = State(initialValue: DownloadIndexStore(userID: userID).map { DownloadsViewModel(store: $0) })
+    }
+
+    var body: some View {
+        ZStack {
+            CinemaTheme.background.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                CinemaStickyHeaderBar(
+                    title: "Downloads",
+                    isBackgroundVisible: true,
+                    onAccountTap: { router.isAccountPresented = true }
+                )
+
+                if let model {
+                    content(model)
+                } else {
+                    emptyState(
+                        icon: "exclamationmark.triangle",
+                        title: "Downloads unavailable",
+                        subtitle: "This account can't keep downloads on this device."
+                    )
+                }
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .task { model?.loadIfNeeded() }
+        .confirmationDialog(
+            "Delete download?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { entry in
+            Button("Delete Download", role: .destructive) {
+                model?.delete(entry)
+            }
+        } message: { entry in
+            Text("\(DownloadRowText.title(entry)) will be removed from this device.")
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ model: DownloadsViewModel) -> some View {
+        if let errorMessage = model.errorMessage {
+            Text(errorMessage)
+                .font(.footnote)
+                .foregroundStyle(CinemaTheme.mutedForeground)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+        }
+
+        if model.entries.isEmpty {
+            emptyState(
+                icon: "arrow.down.circle",
+                title: "No downloads",
+                subtitle: "Movies and episodes you download appear here, ready to watch offline."
+            )
+        } else {
+            List {
+                ForEach(model.entries) { entry in
+                    DownloadRow(entry: entry, posterURL: model.store.posterURL(for: entry))
+                        .listRowBackground(CinemaTheme.background)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button("Delete", systemImage: "trash", role: .destructive) {
+                                pendingDelete = entry
+                            }
+                        }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+        }
+
+        StorageSummary(usedBytes: model.totalBytes, freeBytes: model.freeBytes)
+    }
+
+    @ViewBuilder
+    private func emptyState(icon: String, title: String, subtitle: String) -> some View {
+        Spacer()
+        VStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 38))
+                .foregroundStyle(CinemaTheme.accent)
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(CinemaTheme.foreground)
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(CinemaTheme.mutedForeground)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+        }
+        .padding(24)
+        Spacer()
+    }
+}
+
+private enum DownloadRowText {
+    static func title(_ entry: DownloadEntry) -> String {
+        switch entry.details.title {
+        case .movie(let movie):
+            return movie.title
+        case .episode(let series, _):
+            return series.title
+        }
+    }
+
+    static func subtitle(_ entry: DownloadEntry) -> String {
+        switch entry.details.title {
+        case .movie(let movie):
+            let parts = [
+                movie.releaseYear > 0 ? String(movie.releaseYear) : "",
+                CinemaFormatting.runtime(minutes: movie.runtimeMinutes),
+            ]
+            return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        case .episode(_, let episode):
+            let code = CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber)
+            return episode.title.isEmpty ? code : "\(code) · \(episode.title)"
+        }
+    }
+
+    static func state(_ state: DownloadState) -> String {
+        switch state {
+        case .waiting: return "Waiting"
+        case .downloading: return "Downloading"
+        case .paused: return "Paused"
+        case .downloaded: return "Downloaded"
+        case .stopped: return "Stopped"
+        }
+    }
+
+    static func bytes(_ count: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
+    }
+}
+
+private struct DownloadRow: View {
+    let entry: DownloadEntry
+    let posterURL: URL?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            poster
+                .frame(width: 60, height: 90)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(DownloadRowText.title(entry))
+                    .font(.headline)
+                    .foregroundStyle(CinemaTheme.foreground)
+                    .lineLimit(2)
+                let subtitle = DownloadRowText.subtitle(entry)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(CinemaTheme.mutedForeground)
+                        .lineLimit(1)
+                }
+                if entry.state != .downloaded {
+                    ProgressView(value: min(max(entry.progress, 0), 1))
+                        .tint(CinemaTheme.accent)
+                        .padding(.top, 2)
+                }
+                Text("\(DownloadRowText.state(entry.state)) · \(DownloadRowText.bytes(entry.bytesDownloaded))")
+                    .font(.caption)
+                    .foregroundStyle(CinemaTheme.mutedForeground)
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var poster: some View {
+        if let posterURL, let image = UIImage(contentsOfFile: posterURL.path) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            ZStack {
+                CinemaTheme.card
+                Image(systemName: "film")
+                    .foregroundStyle(CinemaTheme.mutedForeground)
+            }
+        }
+    }
+}
+
+private struct StorageSummary: View {
+    let usedBytes: Int64
+    let freeBytes: Int64?
+
+    var body: some View {
+        HStack {
+            Text("\(DownloadRowText.bytes(usedBytes)) used")
+            Spacer()
+            if let freeBytes {
+                Text("\(DownloadRowText.bytes(freeBytes)) free")
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(CinemaTheme.mutedForeground)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(CinemaTheme.card.ignoresSafeArea(edges: .horizontal))
+    }
+}
+#endif
