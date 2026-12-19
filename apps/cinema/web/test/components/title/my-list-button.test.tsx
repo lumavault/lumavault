@@ -34,6 +34,7 @@ afterEach(() => {
 })
 
 const arrival = { case: 'movieId', value: 'm-arrival' } as const
+const dune = { case: 'movieId', value: 'm-dune' } as const
 
 function deferred() {
   let resolve = () => {}
@@ -74,6 +75,7 @@ function renderButtons(handlers: Partial<ServiceImpl<typeof CinemaService>>) {
     >
       <MyListButton title={arrival} />
       <MyListCardButton title={arrival} name="Arrival" />
+      <MyListCardButton title={dune} name="Dune" />
       <RefetchAllButton />
       <ListPageProbe />
     </RpcProvider>,
@@ -183,6 +185,50 @@ describe('My List button', () => {
     expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('keeps a settling save when another title is pressed', async () => {
+    let saved: string[] = []
+    let holdIds: Promise<void> | undefined
+    const ids = deferred()
+    const duneAdd = deferred()
+    let duneCalls = 0
+    renderButtons({
+      getMyListIds: async () => {
+        await holdIds
+        return create(GetMyListIdsResponseSchema, { movieIds: saved })
+      },
+      addToMyList: async (request) => {
+        if (request.title?.target.value === 'm-dune') {
+          duneCalls += 1
+          await duneAdd.promise
+        }
+        saved = [...saved, request.title?.target.value ?? '']
+        return create(AddToMyListResponseSchema)
+      },
+    })
+    await waitFor(() => expect(pageButton()).toBeEnabled())
+
+    // Arrival's save lands, and its IDs refetch is still in flight when Dune is pressed.
+    holdIds = ids.promise
+    fireEvent.click(pageButton())
+    await waitFor(() =>
+      expect(pageButton()).toHaveAttribute('aria-pressed', 'true'),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'My List: Dune' }))
+    await waitFor(() => expect(duneCalls).toBe(1))
+    await new Promise((done) => setTimeout(done, 0))
+    expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
+
+    holdIds = undefined
+    ids.resolve()
+    duneAdd.resolve()
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'My List: Dune' }),
+      ).toHaveAttribute('aria-pressed', 'true'),
+    )
+    expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('rolls back and shows an error when the call fails', async () => {
     const remove = deferred()
     renderButtons({
@@ -205,7 +251,9 @@ describe('My List button', () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Couldn't update My List."),
     )
-    expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() =>
+      expect(pageButton()).toHaveAttribute('aria-pressed', 'true'),
+    )
   })
 
   it('sends presses for one title in order so the last press wins', async () => {

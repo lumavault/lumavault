@@ -63,7 +63,11 @@ export function useMyList(title: MyListTitle) {
         await client.removeFromMyList(request)
       }
     },
-    onMutate: () => queryClient.cancelQueries({ queryKey: idsKey }),
+    // Another pending press may be waiting on its IDs refetch; cancelling that would show stale IDs.
+    onMutate: () =>
+      queryClient.isMutating({ mutationKey: MY_LIST_MUTATION_KEY }) > 1
+        ? undefined
+        : queryClient.cancelQueries({ queryKey: idsKey }),
     onError: () => toast.error("Couldn't update My List."),
     // Returning the refetch keeps the press pending until fresh IDs arrive, so the state never flickers back.
     onSettled: () =>
