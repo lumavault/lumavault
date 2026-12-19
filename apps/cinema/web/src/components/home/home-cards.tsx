@@ -1,6 +1,6 @@
 import type {
-  CatalogItem,
   ContinueWatchingItem,
+  ShelfItem,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { buttonVariants } from '@lumavault/ui/components/ui/button'
 import {
@@ -13,7 +13,6 @@ import { Link } from '@tanstack/react-router'
 import {
   ART_HOVER_CLASS,
   CARD_LINK_CLASS,
-  POSTER_WIDTH_CLASS,
 } from '#/components/title/card-classes'
 import {
   NOT_AVAILABLE_ART_CLASS,
@@ -23,35 +22,21 @@ import { PlayLink, type PlayTarget } from '#/components/title/play-link'
 import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
-import type { BrowseTab } from '#/lib/browse'
 import { episodeCode } from '#/lib/format'
-import { ChevronRightIcon, PlayIcon } from 'lucide-react'
+import { PlayIcon } from 'lucide-react'
 
-export function CatalogCard({ item }: { item: CatalogItem }) {
-  switch (item.item.case) {
+// One shelf entry. Outside titles have no card until milestone 5 adds one.
+export function ShelfCard({ entry }: { entry: ShelfItem }) {
+  switch (entry.item.case) {
     case 'movie':
-      return <MovieCard movie={item.item.value} />
+      return <MovieCard movie={entry.item.value} />
     case 'series':
-      return <SeriesCard series={item.item.value} />
+      return <SeriesCard series={entry.item.value} />
+    case 'continueWatching':
+      return <ContinueCard entry={entry.item.value} />
     default:
       return null
   }
-}
-
-export function SeeAllCard({ tab }: { tab: BrowseTab }) {
-  return (
-    <Link
-      to="/browse"
-      search={{ tab }}
-      aria-label={`See all ${tab}`}
-      className={`${CARD_LINK_CLASS} ${POSTER_WIDTH_CLASS}`}
-    >
-      <div className="flex aspect-[2/3] items-center justify-center gap-1 rounded-md border border-border bg-card/60 text-sm font-semibold text-foreground/80 transition-colors group-hover/card:bg-card group-hover/card:text-foreground motion-reduce:transition-none">
-        See all
-        <ChevronRightIcon className="size-4" />
-      </div>
-    </Link>
-  )
 }
 
 interface ContinueDetails {

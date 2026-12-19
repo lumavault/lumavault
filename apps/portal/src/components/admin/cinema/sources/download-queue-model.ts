@@ -134,6 +134,13 @@ export interface QueuedTierGroup {
   items: QueuedJobEntry[]
 }
 
+/** One title's queued jobs in a tier: a movie, or every waiting episode of one series. */
+export interface QueuedTitleGroup {
+  key: string
+  title: string
+  items: QueuedJobEntry[]
+}
+
 export interface CatalogLookup {
   key: string
   query: string
@@ -259,6 +266,22 @@ function createdMs(job: DownloadJob): number {
   return job.createdAt ? timestampMs(job.createdAt) : 0
 }
 
+/** Claim order inside one tier: higher priority first, then oldest first. */
+export function compareJobsByPriorityAge(
+  a: DownloadJob,
+  b: DownloadJob,
+): number {
+  const priorityDiff = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]
+  if (priorityDiff !== 0) {
+    return priorityDiff
+  }
+  const ageDiff = createdMs(a) - createdMs(b)
+  if (ageDiff !== 0) {
+    return ageDiff
+  }
+  return a.id.localeCompare(b.id)
+}
+
 /** Sorts queued jobs in the exact order claimNextDownloadJob picks them. */
 export function compareQueuedJobs(a: EnrichedJob, b: EnrichedJob): number {
   const tierDiff =
@@ -267,16 +290,7 @@ export function compareQueuedJobs(a: EnrichedJob, b: EnrichedJob): number {
   if (tierDiff !== 0) {
     return tierDiff
   }
-  const priorityDiff =
-    PRIORITY_ORDER[a.job.priority] - PRIORITY_ORDER[b.job.priority]
-  if (priorityDiff !== 0) {
-    return priorityDiff
-  }
-  const ageDiff = createdMs(a.job) - createdMs(b.job)
-  if (ageDiff !== 0) {
-    return ageDiff
-  }
-  return a.job.id.localeCompare(b.job.id)
+  return compareJobsByPriorityAge(a.job, b.job)
 }
 
 /** Places downloading jobs into stable worker slots and fills remaining capacity with idle slots. */
@@ -318,6 +332,34 @@ export function buildQueueTiers(queued: EnrichedJob[]): QueuedTierGroup[] {
     tier,
     items: buckets.get(tier.key) ?? [],
   }))
+}
+
+/** Groups a tier's jobs by title, keeping each group where its first job sits in claim order. */
+export function groupQueuedByTitle(
+  items: QueuedJobEntry[],
+): QueuedTitleGroup[] {
+  const groups = new Map<string, QueuedTitleGroup>()
+  for (const entry of items) {
+    const target = entry.job.target?.target
+    const key =
+      target?.case === 'episode'
+        ? `series:${target.value.tmdbSeriesId}`
+        : `job:${entry.job.id}`
+    const group = groups.get(key)
+    if (group) {
+      group.items.push(entry)
+    } else {
+      groups.set(key, {
+        key,
+        title:
+          target?.case === 'episode'
+            ? (catalogLookupForJob(entry.job)?.query ?? entry.job.displayTitle)
+            : entry.job.displayTitle,
+        items: [entry],
+      })
+    }
+  }
+  return [...groups.values()]
 }
 
 /** Whole or one-decimal percent downloaded, or null when total size is not yet known. */
