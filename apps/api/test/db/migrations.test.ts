@@ -10,6 +10,7 @@ import { loadSchemaModules } from '#/db/index.js'
 import { migrateAll, MIGRATIONS_DIR } from '#/db/migrate.js'
 import * as authSchemaTables from '#/db/schemas/auth.js'
 import * as cinemaSchemaTables from '#/db/schemas/cinema.js'
+import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import * as iamSchemaTables from '#/db/schemas/iam.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import {
@@ -428,8 +429,8 @@ describe('per-schema migrations', () => {
   }, 30_000)
 })
 
-// Migrates a fresh database up to the given migration of one schema, so tests can seed data
-// in the old shape before the real migrations run.
+// Migrates a fresh database up to, but not including, one schema's migration, so tests can seed
+// data in the old shape before the real migrations run.
 async function migrateBefore(
   database: TestDatabase,
   schema: DbSchema,
@@ -452,17 +453,11 @@ async function migrateBefore(
   }
 }
 
-function migrateBeforeInstanceStorageLimit(
-  database: TestDatabase,
-): Promise<void> {
-  return migrateBefore(database, 'iam', '0003_instance_storage_limit')
-}
-
 describe('instance storage limit migration', () => {
   it('moves the Cinema cap to shared library caps and raises caps below what they hold', async () => {
     const legacy = await createTestDatabase()
     try {
-      await migrateBeforeInstanceStorageLimit(legacy)
+      await migrateBefore(legacy, 'iam', '0003_instance_storage_limit')
       await legacy.db.insert(authSchemaTables.user).values({
         id: 'u1',
         name: 'Ada',
@@ -527,7 +522,7 @@ describe('instance storage limit migration', () => {
   it('leaves Cinema with no cap when it had none', async () => {
     const legacy = await createTestDatabase()
     try {
-      await migrateBeforeInstanceStorageLimit(legacy)
+      await migrateBefore(legacy, 'iam', '0003_instance_storage_limit')
       await legacy.db.execute(
         sql`insert into iam.instance_settings (id) values (1)`,
       )
@@ -541,11 +536,67 @@ describe('instance storage limit migration', () => {
   }, 30_000)
 })
 
+describe('My List TMDB ID migration', () => {
+  it('keeps every save with its kind, TMDB ID and added time', async () => {
+    const legacy = await createTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', '0027_my_list_tmdb_id')
+      await legacy.db.insert(authSchemaTables.user).values({
+        id: 'u1',
+        name: 'Ada',
+        email: 'ada@example.com',
+      })
+      // Raw SQL because these rows are in the shape before the migration.
+      await legacy.db.execute(sql`
+        insert into cinema.movies (id, tmdb_id, title)
+        values ('00000000-0000-4000-8000-000000000001', 603, 'The Matrix')
+      `)
+      await legacy.db.execute(sql`
+        insert into cinema.series (id, tmdb_id, title)
+        values ('00000000-0000-4000-8000-000000000002', 1396, 'Breaking Bad')
+      `)
+      await legacy.db.execute(sql`
+        insert into cinema.my_list (user_id, movie_id, added_at)
+        values ('u1', '00000000-0000-4000-8000-000000000001', '2026-01-01T00:00:00Z')
+      `)
+      await legacy.db.execute(sql`
+        insert into cinema.my_list (user_id, series_id, added_at)
+        values ('u1', '00000000-0000-4000-8000-000000000002', '2026-02-01T00:00:00Z')
+      `)
+
+      await migrateAll(legacy.pool)
+
+      const rows = await legacy.db
+        .select({
+          kind: cinemaMyList.kind,
+          tmdbId: cinemaMyList.tmdbId,
+          addedAt: cinemaMyList.addedAt,
+        })
+        .from(cinemaMyList)
+        .orderBy(cinemaMyList.addedAt)
+      expect(rows).toEqual([
+        {
+          kind: 'movie',
+          tmdbId: 603,
+          addedAt: new Date('2026-01-01T00:00:00Z'),
+        },
+        {
+          kind: 'series',
+          tmdbId: 1396,
+          addedAt: new Date('2026-02-01T00:00:00Z'),
+        },
+      ])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})
+
 describe('video variants migration', () => {
   it('moves each HLS video object into a variant row of its media file', async () => {
     const legacy = await createTestDatabase()
     try {
-      await migrateBefore(legacy, 'cinema', '0027_video_variants')
+      await migrateBefore(legacy, 'cinema', '0028_video_variants')
       await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
         ['mp4-a', 'hls-a', 'mp4-b'].map((objectId) => ({
           objectId,

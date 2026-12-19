@@ -38,6 +38,7 @@ function SeriesPage() {
     <SeriesDetails
       key={series.id}
       series={series}
+      details={seriesQuery.data}
       extraAction={
         <MyListButton title={{ case: 'seriesId', value: series.id }} />
       }

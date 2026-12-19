@@ -30,9 +30,8 @@ var slowSwarm = []int{192 << 10, 160 << 10, 96 << 10, 64 << 10}
 const benchPieceLength = 1 << 20
 
 // TestFirstFrameOnSlowSwarm measures how long a Play now job takes, from claim to the player
-// getting what it needs for a first frame, over a slow swarm. The file case reads the first
-// 1 MiB of a faststart MP4. The HLS case loads the playlist, init segment and first segment of
-// an MKV with AC-3 audio.
+// getting what it needs for a first frame, over a slow swarm: the playlists, init segment and
+// first segment of a faststart MP4 with AAC audio, and of an MKV with AC-3 audio.
 func TestFirstFrameOnSlowSwarm(t *testing.T) {
 	runs, _ := strconv.Atoi(os.Getenv(firstFrameBenchEnv))
 	if runs <= 0 {
@@ -46,8 +45,8 @@ func TestFirstFrameOnSlowSwarm(t *testing.T) {
 		data  []byte
 		reads []string
 	}{
-		{"file", "movie.mp4", mp4, []string{"stream"}},
-		{"hls", "movie.mkv", mkv, []string{"index.m3u8", "video.m3u8", "init.mp4", "seg-0.m4s"}},
+		{"mp4", "movie.mp4", mp4, []string{"index.m3u8", "video.m3u8", "init.mp4", "seg-0.m4s"}},
+		{"mkv", "movie.mkv", mkv, []string{"index.m3u8", "video.m3u8", "init.mp4", "seg-0.m4s"}},
 	}
 	for _, c := range cases {
 		seed := seedtest.Start(t, []seedtest.File{{Path: c.file, Data: c.data}},
@@ -101,14 +100,7 @@ func firstFrameRun(t *testing.T, seed *seedtest.Seed, jobID string, reads []stri
 		out["served"] = time.Since(begin)
 		tok := relayToken(t, jobID)
 		for _, name := range reads {
-			req, err := http.NewRequest(http.MethodGet, player.URL+"/v1/jobs/"+jobID+"/"+name+"?token="+tok, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if name == constants.RelayStreamName {
-				req.Header.Set("Range", "bytes=0-"+strconv.Itoa(1<<20-1))
-			}
-			res, err := http.DefaultClient.Do(req)
+			res, err := http.Get(player.URL + "/v1/jobs/" + jobID + "/" + name + "?token=" + tok)
 			if err != nil {
 				t.Fatal(err)
 			}

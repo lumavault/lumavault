@@ -1,5 +1,5 @@
 {
-  "id": "e7d52f60-4ea3-4e9a-a03b-34ea86eeac43",
+  "id": "dbd80a83-8fa5-4704-9acd-2413a58675fa",
   "prevId": "475db7e5-ec2e-425e-9963-4457f22af8ed",
   "version": "7",
   "dialect": "postgresql",
@@ -63,12 +63,6 @@
         },
         "object_id": {
           "name": "object_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "aac_fallback_object_id": {
-          "name": "aac_fallback_object_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -147,20 +141,6 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
-        },
-        "audio_tracks_aac_fallback_object_id_object_claims_object_id_fk": {
-          "name": "audio_tracks_aac_fallback_object_id_object_claims_object_id_fk",
-          "tableFrom": "audio_tracks",
-          "tableTo": "object_claims",
-          "schemaTo": "iam",
-          "columnsFrom": [
-            "aac_fallback_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -170,13 +150,6 @@
           "nullsNotDistinct": false,
           "columns": [
             "object_id"
-          ]
-        },
-        "audio_tracks_aac_fallback_object_id_unique": {
-          "name": "audio_tracks_aac_fallback_object_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "aac_fallback_object_id"
           ]
         }
       },
@@ -189,10 +162,6 @@
         "audio_tracks_channels_positive": {
           "name": "audio_tracks_channels_positive",
           "value": "\"cinema\".\"audio_tracks\".\"channels\" > 0"
-        },
-        "audio_tracks_fallback_needs_object": {
-          "name": "audio_tracks_fallback_needs_object",
-          "value": "\"cinema\".\"audio_tracks\".\"aac_fallback_object_id\" is null or \"cinema\".\"audio_tracks\".\"object_id\" is not null"
         }
       },
       "isRLSEnabled": false
@@ -420,6 +389,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "hls_video_object_id": {
+          "name": "hls_video_object_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "filename": {
           "name": "filename",
           "type": "text",
@@ -577,6 +552,20 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
+        "media_files_hls_video_object_id_object_claims_object_id_fk": {
+          "name": "media_files_hls_video_object_id_object_claims_object_id_fk",
+          "tableFrom": "media_files",
+          "tableTo": "object_claims",
+          "schemaTo": "iam",
+          "columnsFrom": [
+            "hls_video_object_id"
+          ],
+          "columnsTo": [
+            "object_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
         "media_files_movie_id_movies_id_fk": {
           "name": "media_files_movie_id_movies_id_fk",
           "tableFrom": "media_files",
@@ -613,6 +602,13 @@
           "nullsNotDistinct": false,
           "columns": [
             "object_id"
+          ]
+        },
+        "media_files_hls_video_object_id_unique": {
+          "name": "media_files_hls_video_object_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "hls_video_object_id"
           ]
         }
       },
@@ -1467,104 +1463,6 @@
       },
       "isRLSEnabled": false
     },
-    "cinema.video_variants": {
-      "name": "video_variants",
-      "schema": "cinema",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "media_file_id": {
-          "name": "media_file_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "object_id": {
-          "name": "object_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "video_variants_media_file_id_idx": {
-          "name": "video_variants_media_file_id_idx",
-          "columns": [
-            {
-              "expression": "media_file_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "video_variants_media_file_id_media_files_id_fk": {
-          "name": "video_variants_media_file_id_media_files_id_fk",
-          "tableFrom": "video_variants",
-          "tableTo": "media_files",
-          "schemaTo": "cinema",
-          "columnsFrom": [
-            "media_file_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "video_variants_object_id_object_claims_object_id_fk": {
-          "name": "video_variants_object_id_object_claims_object_id_fk",
-          "tableFrom": "video_variants",
-          "tableTo": "object_claims",
-          "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "video_variants_object_id_unique": {
-          "name": "video_variants_object_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "object_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "cinema.watch_progress": {
       "name": "watch_progress",
       "schema": "cinema",
@@ -2015,17 +1913,18 @@
           "primaryKey": false,
           "notNull": true
         },
-        "movie_id": {
-          "name": "movie_id",
-          "type": "uuid",
+        "kind": {
+          "name": "kind",
+          "type": "title_kind",
+          "typeSchema": "cinema",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "series_id": {
-          "name": "series_id",
-          "type": "uuid",
+        "tmdb_id": {
+          "name": "tmdb_id",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "added_at": {
           "name": "added_at",
@@ -2036,8 +1935,8 @@
         }
       },
       "indexes": {
-        "my_list_user_movie_unique": {
-          "name": "my_list_user_movie_unique",
+        "my_list_user_kind_tmdb_id_unique": {
+          "name": "my_list_user_kind_tmdb_id_unique",
           "columns": [
             {
               "expression": "user_id",
@@ -2046,36 +1945,19 @@
               "nulls": "last"
             },
             {
-              "expression": "movie_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"cinema\".\"my_list\".\"movie_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "my_list_user_series_unique": {
-          "name": "my_list_user_series_unique",
-          "columns": [
-            {
-              "expression": "user_id",
+              "expression": "kind",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "series_id",
+              "expression": "tmdb_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "where": "\"cinema\".\"my_list\".\"series_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2122,43 +2004,15 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "my_list_movie_id_movies_id_fk": {
-          "name": "my_list_movie_id_movies_id_fk",
-          "tableFrom": "my_list",
-          "tableTo": "movies",
-          "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "my_list_series_id_series_id_fk": {
-          "name": "my_list_series_id_series_id_fk",
-          "tableFrom": "my_list",
-          "tableTo": "series",
-          "schemaTo": "cinema",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "my_list_exactly_one_title": {
-          "name": "my_list_exactly_one_title",
-          "value": "(\"cinema\".\"my_list\".\"movie_id\" is not null) <> (\"cinema\".\"my_list\".\"series_id\" is not null)"
+        "my_list_tmdb_id_positive": {
+          "name": "my_list_tmdb_id_positive",
+          "value": "\"cinema\".\"my_list\".\"tmdb_id\" > 0"
         }
       },
       "isRLSEnabled": false

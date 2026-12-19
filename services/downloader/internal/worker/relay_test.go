@@ -71,6 +71,60 @@ func makeMedia(t *testing.T, name string, sec int, vcodec, acodec string) []byte
 	return data
 }
 
+// makeNoisyMP4 encodes sec seconds of noisy video at about 2.5 Mbit/s, so its later segments sit
+// megabytes into the file.
+func makeNoisyMP4(t *testing.T, sec int) []byte {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), "noisy.mp4")
+	d := strconv.Itoa(sec)
+	args := []string{
+		"-nostdin", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=duration=" + d + ":size=640x360:rate=24,noise=alls=30:allf=t",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=" + d + ":sample_rate=48000",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5M", "-g", "48",
+		"-c:a", "aac", "-ac", "2", "-movflags", "+faststart", dst,
+	}
+	if out, err := exec.Command(constants.FFmpegBinary, args...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// getRelay fetches a relay path for jobID and returns its status and body.
+func getRelay(t *testing.T, base, jobID, name string) (int, []byte) {
+	t.Helper()
+	res, err := http.Get(base + "/v1/jobs/" + jobID + "/" + name + "?token=" + relayToken(t, jobID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, body
+}
+
+// lastSegment returns the name of the last media segment in an HLS media playlist.
+func lastSegment(t *testing.T, playlist []byte) string {
+	t.Helper()
+	last := ""
+	for line := range strings.SplitSeq(string(playlist), "\n") {
+		if name, _, ok := strings.Cut(line, "?"); ok && strings.HasPrefix(name, constants.RelayHLSSegmentPrefix) {
+			last = name
+		}
+	}
+	if last == "" {
+		t.Fatalf("no segments in playlist:\n%s", playlist)
+	}
+	return last
+}
+
 // makePaddedMP4 builds a browser-playable faststart MP4 padded with a valid free box to size.
 func makePaddedMP4(t *testing.T, size int, fill byte) []byte {
 	t.Helper()
@@ -113,7 +167,7 @@ func relayToken(t *testing.T, jobID string) string {
 }
 
 func TestPlayNowTorrentStreamsWhileItDownloads(t *testing.T) {
-	data := makePaddedMP4(t, 4<<20, 0x5a)
+	data := makeNoisyMP4(t, 12)
 	// A slow seeder keeps the download running while the player reads far ahead.
 	seed := seedtest.Start(t, []seedtest.File{{Path: "movie.mp4", Data: data}},
 		seedtest.Options{PieceLength: 64 << 10, UploadBytesPerSecond: 512 << 10})
@@ -135,23 +189,13 @@ func TestPlayNowTorrentStreamsWhileItDownloads(t *testing.T) {
 		defer api.mu.Unlock()
 		return api.serving["job-1"] > 0
 	})
-	req, err := http.NewRequest(http.MethodGet, player.URL+"/v1/jobs/job-1/stream?token="+relayToken(t, "job-1"), nil)
-	if err != nil {
-		t.Fatal(err)
+	code, playlist := getRelay(t, player.URL, "job-1", "video.m3u8")
+	if code != http.StatusOK {
+		t.Fatalf("video playlist status %d", code)
 	}
-	from := len(data) - 100_000
-	req.Header.Set("Range", "bytes="+strconv.Itoa(from)+"-")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := io.ReadAll(res.Body)
-	res.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.StatusCode != http.StatusPartialContent || !bytes.Equal(got, data[from:]) {
-		t.Fatalf("seek far ahead: status %d, %d bytes, match %v", res.StatusCode, len(got), bytes.Equal(got, data[from:]))
+	last := lastSegment(t, playlist)
+	if code, seg := getRelay(t, player.URL, "job-1", last); code != http.StatusOK || len(seg) == 0 {
+		t.Fatalf("seek far ahead to %s: status %d, %d bytes", last, code, len(seg))
 	}
 	api.mu.Lock()
 	finishedEarly := api.finished["job-1"] != ""
@@ -173,13 +217,8 @@ func TestPlayNowTorrentStreamsWhileItDownloads(t *testing.T) {
 	if _, err := os.Stat(kept); err != nil {
 		t.Fatalf("finished job's file is gone at once: %v", err)
 	}
-	res, err = http.Get(player.URL + "/v1/jobs/job-1/stream?token=" + relayToken(t, "job-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Errorf("finished job status %d, want 200", res.StatusCode)
+	if code, _ := getRelay(t, player.URL, "job-1", "index.m3u8"); code != http.StatusOK {
+		t.Errorf("finished job status %d, want 200", code)
 	}
 	rl.Close()
 	if _, err := os.Stat(kept); !os.IsNotExist(err) {
@@ -197,16 +236,16 @@ type fakeRelay struct {
 	servable chan struct{}
 }
 
-func (f *fakeRelay) WaitServable(ctx context.Context, jobID, _ string, _, _ bool) (relay.Format, error) {
+func (f *fakeRelay) WaitServable(ctx context.Context, jobID, _ string, _, _ bool) error {
 	f.record("wait " + jobID)
 	if f.servable != nil {
 		select {
 		case <-f.servable:
 		case <-ctx.Done():
-			return 0, context.Cause(ctx)
+			return context.Cause(ctx)
 		}
 	}
-	return relay.FormatFile, nil
+	return nil
 }
 
 func (f *fakeRelay) Stalled(string) bool {
@@ -326,14 +365,8 @@ func TestPlayNowRaceServesOnlyTheWinner(t *testing.T) {
 	}
 	player := httptest.NewServer(rl)
 	t.Cleanup(player.Close)
-	res, err := http.Get(player.URL + "/v1/jobs/job-1/stream?token=" + relayToken(t, "job-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK || !bytes.Equal(got, fastData) {
-		t.Fatalf("served status %d, %d bytes; want the winner's file", res.StatusCode, len(got))
+	if code, _ := getRelay(t, player.URL, "job-1", "index.m3u8"); code != http.StatusOK {
+		t.Fatalf("served status %d; want the winner served", code)
 	}
 	torrents := filepath.Join(fetcher.Client.Dir(), constants.TorrentsDirName)
 	if _, err := os.Stat(filepath.Join(torrents, slow.InfoHash)); !os.IsNotExist(err) {
@@ -432,8 +465,8 @@ func TestPlayNowUnsupportedVideoFailsCandidate(t *testing.T) {
 	if api.finished["job-bad"] == "" {
 		t.Fatal("job did not finish with the second candidate")
 	}
-	if api.servingFormat["job-bad"] != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_FILE {
-		t.Errorf("second candidate format = %v, want FILE", api.servingFormat["job-bad"])
+	if api.servingFormat["job-bad"] != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS {
+		t.Errorf("second candidate format = %v, want HLS", api.servingFormat["job-bad"])
 	}
 }
 
@@ -463,14 +496,10 @@ func TestWaitForQualityServesFromTheRelay(t *testing.T) {
 	if served == 0 || finished == "" {
 		t.Fatalf("StartServingDownload calls %d, finished %q; want served and stored", served, finished)
 	}
-	res, err := http.Get(player.URL + "/v1/jobs/job-wfq/stream?token=" + relayToken(t, "job-wfq"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK || !bytes.Equal(got, data) {
-		t.Fatalf("served status %d, %d bytes; want the whole file", res.StatusCode, len(got))
+	for _, name := range []string{"index.m3u8", "init.mp4", "seg-0.m4s"} {
+		if code, body := getRelay(t, player.URL, "job-wfq", name); code != http.StatusOK || len(body) == 0 {
+			t.Fatalf("%s: status %d, %d bytes", name, code, len(body))
+		}
 	}
 }
 

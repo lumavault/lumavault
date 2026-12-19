@@ -36,6 +36,7 @@ function MoviePage() {
   return (
     <MovieDetails
       movie={movie}
+      details={movieQuery.data}
       extraAction={
         <MyListButton title={{ case: 'movieId', value: movie.id }} />
       }

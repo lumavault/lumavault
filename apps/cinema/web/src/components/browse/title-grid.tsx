@@ -14,11 +14,14 @@ import { FilmIcon, SearchXIcon } from 'lucide-react'
 const GRID_CLASS =
   'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] sm:gap-x-4'
 
+/** Cards in a grid fill their column. */
+export const GRID_CARD_WIDTH = 'w-full'
+
 const NOUNS: Record<BrowseTab, string> = { movies: 'movies', series: 'series' }
 
 interface GridState {
   isPending: boolean
-  isError: boolean
+  isLoadingError: boolean
   hasNextPage: boolean
   isFetchingNextPage: boolean
   isFetchNextPageError: boolean
@@ -26,11 +29,12 @@ interface GridState {
   refetch: () => unknown
 }
 
-interface TitleGridProps {
-  tab: BrowseTab
-  query: string
+interface PagedGridProps {
+  // Names what the grid holds in its error and loading text, such as movies.
+  noun: string
   state: GridState
   count: number
+  empty: React.ReactNode
   children: React.ReactNode
 }
 
@@ -44,8 +48,14 @@ function GridSkeleton() {
   )
 }
 
-// Layout, paging and empty states for a Browse grid.
-function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
+/** Layout, paging, loading and error states for a poster grid; the caller supplies its empty state. */
+export function PagedGrid({
+  noun,
+  state,
+  count,
+  empty,
+  children,
+}: PagedGridProps) {
   const canLoadMore =
     state.hasNextPage &&
     !state.isFetchingNextPage &&
@@ -55,10 +65,11 @@ function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
   if (state.isPending) {
     return <GridSkeleton />
   }
-  if (state.isError) {
+  // A failed refetch or next page keeps the titles already shown; only a failed first load replaces them.
+  if (state.isLoadingError) {
     return (
       <div className="flex flex-col items-start gap-3 py-12">
-        <p>Couldn't load {NOUNS[tab]}.</p>
+        <p>Couldn't load {noun}.</p>
         <Button variant="secondary" onClick={() => void state.refetch()}>
           Try again
         </Button>
@@ -66,28 +77,7 @@ function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
     )
   }
   if (count === 0) {
-    return query ? (
-      <EmptyState
-        className="border-0"
-        icon={<SearchXIcon />}
-        title={`No ${NOUNS[tab]} match “${query}”`}
-        description="Check the spelling, or try the other tab."
-      >
-        <Button
-          variant="secondary"
-          render={<Link to="/discover" search={{ q: query }} />}
-        >
-          Search all titles
-        </Button>
-      </EmptyState>
-    ) : (
-      <EmptyState
-        className="border-0"
-        icon={<FilmIcon />}
-        title={`No ${NOUNS[tab]} yet`}
-        description="They show up here once they're added to the library."
-      />
-    )
+    return empty
   }
 
   return (
@@ -95,7 +85,7 @@ function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
       <ul className={GRID_CLASS}>{children}</ul>
       <div ref={sentinelRef} className="flex justify-center py-8">
         {state.isFetchingNextPage ? (
-          <Spinner aria-label={`Loading more ${NOUNS[tab]}`} />
+          <Spinner aria-label={`Loading more ${noun}`} />
         ) : state.isFetchNextPageError ? (
           <Button
             variant="secondary"
@@ -109,7 +99,30 @@ function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
   )
 }
 
-const CARD_WIDTH = 'w-full'
+function BrowseEmpty({ noun, query }: { noun: string; query: string }) {
+  return query ? (
+    <EmptyState
+      className="border-0"
+      icon={<SearchXIcon />}
+      title={`No ${noun} match “${query}”`}
+      description="Check the spelling, or try the other tab."
+    >
+      <Button
+        variant="secondary"
+        render={<Link to="/discover" search={{ q: query }} />}
+      >
+        Search all titles
+      </Button>
+    </EmptyState>
+  ) : (
+    <EmptyState
+      className="border-0"
+      icon={<FilmIcon />}
+      title={`No ${noun} yet`}
+      description="They show up here once they're added to the library."
+    />
+  )
+}
 
 // The Movies or Series grid, newest additions first.
 export function BrowseGrid({ tab, query }: { tab: BrowseTab; query: string }) {
@@ -127,20 +140,26 @@ export function BrowseGrid({ tab, query }: { tab: BrowseTab; query: string }) {
     },
   )
   const items = result.data?.pages.flatMap((page) => page.items) ?? []
+  const noun = NOUNS[tab]
 
   return (
-    <TitleGrid tab={tab} query={query} state={result} count={items.length}>
+    <PagedGrid
+      noun={noun}
+      state={result}
+      count={items.length}
+      empty={<BrowseEmpty noun={noun} query={query} />}
+    >
       {items.map(({ item }) =>
         item.case === 'movie' ? (
           <li key={item.value.id}>
-            <MovieCard movie={item.value} widthClassName={CARD_WIDTH} />
+            <MovieCard movie={item.value} widthClassName={GRID_CARD_WIDTH} />
           </li>
         ) : item.case === 'series' ? (
           <li key={item.value.id}>
-            <SeriesCard series={item.value} widthClassName={CARD_WIDTH} />
+            <SeriesCard series={item.value} widthClassName={GRID_CARD_WIDTH} />
           </li>
         ) : null,
       )}
-    </TitleGrid>
+    </PagedGrid>
   )
 }

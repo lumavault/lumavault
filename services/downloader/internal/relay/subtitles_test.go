@@ -74,9 +74,8 @@ func makeSubtitledMKV(t *testing.T) []byte {
 func serveHLSJob(t *testing.T, r *Relay, m Media) {
 	t.Helper()
 	serve(r, m)
-	format, err := r.WaitServable(context.Background(), testJob, "", false, false)
-	if err != nil || format != FormatHLS {
-		t.Fatalf("WaitServable = (%v, %v), want FormatHLS", format, err)
+	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+		t.Fatalf("WaitServable = %v", err)
 	}
 }
 
@@ -198,6 +197,54 @@ func TestSubtitleFragmentsHoldOverlappingCues(t *testing.T) {
 	for _, name := range []string{"subs-2.m3u8", "subs-2-0.vtt", "subs-0-99.vtt"} {
 		if rec := get(t, r, "/v1/jobs/"+testJob+"/"+name+"?token="+tok, nil); rec.Code != http.StatusNotFound {
 			t.Errorf("%s status = %d, want 404", name, rec.Code)
+		}
+	}
+}
+
+func TestMP4WithAACAndMovTextServesHLSWithSubtitles(t *testing.T) {
+	dir := t.TempDir()
+	srt := "1\n00:00:01,000 --> 00:00:03,000\nhello\n\n2\n00:00:13,000 --> 00:00:14,000\nlater\n"
+	if err := os.WriteFile(filepath.Join(dir, "en.srt"), []byte(srt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "movie.mp4")
+	args := []string{
+		"-nostdin", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=18:size=160x120:rate=30",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=18:sample_rate=48000",
+		"-i", filepath.Join(dir, "en.srt"),
+		"-map", "0", "-map", "1", "-map", "2",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+		"-c:a", "aac", "-ac", "2",
+		"-c:s", "mov_text", "-metadata:s:s:0", "language=eng",
+		"-movflags", "+faststart",
+		dst,
+	}
+	if out, err := exec.Command(constants.FFmpegBinary, args...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg failed: %v\n%s", err, out)
+	}
+	mp4, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, clock := newTestRelay(t)
+	serveHLSJob(t, r, newDemandMedia("movie.mp4", mp4, int64(len(mp4))))
+	tok := validToken(t, clock, testJob)
+
+	master := get(t, r, "/v1/jobs/"+testJob+"/index.m3u8?token="+tok, nil).Body.String()
+	want := `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI="subs-0.m3u8?token=` + tok + `"`
+	if !strings.Contains(master, want) || !strings.Contains(master, `SUBTITLES="subs"`) {
+		t.Fatalf("master missing the mov_text track:\n%s", master)
+	}
+	for name, cues := range map[string][]string{"subs-0-0.vtt": {"hello"}, "subs-0-2.vtt": {"later"}} {
+		rec := get(t, r, "/v1/jobs/"+testJob+"/"+name+"?token="+tok, nil)
+		if got := cueTexts(rec.Body.String()); rec.Code != http.StatusOK || strings.Join(got, "|") != strings.Join(cues, "|") {
+			t.Errorf("%s: status %d, cues %q, want %q", name, rec.Code, got, cues)
+		}
+	}
+	for _, name := range []string{"video.m3u8", "init.mp4", "seg-0.m4s"} {
+		if rec := get(t, r, "/v1/jobs/"+testJob+"/"+name+"?token="+tok, nil); rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Errorf("%s: status %d, %d bytes", name, rec.Code, rec.Body.Len())
 		}
 	}
 }
