@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import {
   Code,
@@ -8,11 +7,12 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import {
+  CatalogKind,
   CinemaService,
-  TitleRefSchema,
+  TmdbTitleRefSchema,
   type ListMyListResponse,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { getMyListSaves } from '#/data/cinema/my-list/get-my-list.js'
+import { getMyListTitles } from '#/data/cinema/my-list/get-my-list.js'
 import { member } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -82,12 +82,14 @@ async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
   }
 }
 
-function movieRef(id: string): MessageInitShape<typeof TitleRefSchema> {
-  return { target: { case: 'movieId', value: id } }
+type TitleKey = MessageInitShape<typeof TmdbTitleRefSchema>
+
+function movieRef(movie: { tmdbId: number }): TitleKey {
+  return { kind: CatalogKind.MOVIE, tmdbId: movie.tmdbId }
 }
 
-function seriesRef(id: string): MessageInitShape<typeof TitleRefSchema> {
-  return { target: { case: 'seriesId', value: id } }
+function seriesRef(series: { tmdbId: number }): TitleKey {
+  return { kind: CatalogKind.SERIES, tmdbId: series.tmdbId }
 }
 
 // Each listed item as kind:id with its available flag, in response order.
@@ -100,7 +102,7 @@ function itemsOf(res: ListMyListResponse): [string, boolean][] {
     if (item.case === 'series') {
       return [`series:${item.value.id}`, item.value.available]
     }
-    throw new Error('empty catalog item')
+    throw new Error('unexpected My List item')
   })
 }
 
@@ -157,10 +159,10 @@ describe('My List access', () => {
     string,
     (c: ReturnType<typeof cinemaClient>) => Promise<unknown>,
   ][] = [
-    ['AddToMyList', (c) => c.addToMyList({ title: movieRef(randomUUID()) })],
+    ['AddToMyList', (c) => c.addToMyList({ title: movieRef({ tmdbId: 1 }) })],
     [
       'RemoveFromMyList',
-      (c) => c.removeFromMyList({ title: movieRef(randomUUID()) }),
+      (c) => c.removeFromMyList({ title: movieRef({ tmdbId: 1 }) }),
     ],
     ['ListMyList', (c) => c.listMyList({})],
     ['GetMyListIds', (c) => c.getMyListIds({})],
@@ -191,7 +193,7 @@ describe('My List access', () => {
   it('keeps a list while access is revoked and returns it when restored', async () => {
     const movie = await playableMovie('Dune')
     const client = cinemaClient(alice.headers)
-    await client.addToMyList({ title: movieRef(movie.id) })
+    await client.addToMyList({ title: movieRef(movie) })
 
     await setCinemaAccess(alice, ['photos'])
     try {
@@ -199,7 +201,7 @@ describe('My List access', () => {
     } finally {
       await setCinemaAccess(alice, ['cinema'])
     }
-    expect((await client.getMyListIds({})).movieIds).toEqual([movie.id])
+    expect((await client.getMyListIds({})).movieTmdbIds).toEqual([movie.tmdbId])
   })
 })
 
@@ -211,22 +213,22 @@ describe('AddToMyList and RemoveFromMyList', () => {
     const a = cinemaClient(alice.headers)
     const b = cinemaClient(bob.headers)
 
-    await a.addToMyList({ title: movieRef(movie.id) })
-    await a.addToMyList({ title: seriesRef(series.id) })
-    await b.addToMyList({ title: movieRef(movie.id) })
+    await a.addToMyList({ title: movieRef(movie) })
+    await a.addToMyList({ title: seriesRef(series) })
+    await b.addToMyList({ title: movieRef(movie) })
 
     expect(await a.getMyListIds({})).toMatchObject({
-      movieIds: [movie.id],
-      seriesIds: [series.id],
+      movieTmdbIds: [movie.tmdbId],
+      seriesTmdbIds: [series.tmdbId],
     })
     expect(await b.getMyListIds({})).toMatchObject({
-      movieIds: [movie.id],
-      seriesIds: [],
+      movieTmdbIds: [movie.tmdbId],
+      seriesTmdbIds: [],
     })
 
-    await b.removeFromMyList({ title: movieRef(movie.id) })
-    expect((await b.getMyListIds({})).movieIds).toEqual([])
-    expect((await a.getMyListIds({})).movieIds).toEqual([movie.id])
+    await b.removeFromMyList({ title: movieRef(movie) })
+    expect((await b.getMyListIds({})).movieTmdbIds).toEqual([])
+    expect((await a.getMyListIds({})).movieTmdbIds).toEqual([movie.tmdbId])
     expect(itemsOf(await b.listMyList({}))).toEqual([])
   })
 
@@ -235,7 +237,7 @@ describe('AddToMyList and RemoveFromMyList', () => {
     const client = cinemaClient(alice.headers)
     await Promise.all(
       Array.from({ length: 5 }, () =>
-        client.addToMyList({ title: movieRef(movie.id) }),
+        client.addToMyList({ title: movieRef(movie) }),
       ),
     )
     const rows = await ctx.db
@@ -248,30 +250,71 @@ describe('AddToMyList and RemoveFromMyList', () => {
   it('succeeds when removing a title that is not on the list', async () => {
     const movie = await playableMovie('Dune')
     const client = cinemaClient(alice.headers)
-    await client.removeFromMyList({ title: movieRef(movie.id) })
-    await client.removeFromMyList({ title: seriesRef(randomUUID()) })
+    await client.removeFromMyList({ title: movieRef(movie) })
+    await client.removeFromMyList({ title: seriesRef({ tmdbId: 999_999 }) })
     expect(await client.getMyListIds({})).toMatchObject({
-      movieIds: [],
-      seriesIds: [],
+      movieTmdbIds: [],
+      seriesTmdbIds: [],
     })
   })
 
-  it('answers not found for a title not in the catalog', async () => {
+  it('saves a title outside the library, kept in the IDs and skipped by the list', async () => {
     const client = cinemaClient(alice.headers)
-    expect(
-      await codeOf(client.addToMyList({ title: movieRef(randomUUID()) })),
-    ).toBe(Code.NotFound)
-    expect(
-      await codeOf(client.addToMyList({ title: seriesRef(randomUUID()) })),
-    ).toBe(Code.NotFound)
+    await client.addToMyList({ title: movieRef({ tmdbId: 900_001 }) })
+    await client.addToMyList({ title: seriesRef({ tmdbId: 900_002 }) })
+    expect(await client.getMyListIds({})).toMatchObject({
+      movieTmdbIds: [900_001],
+      seriesTmdbIds: [900_002],
+    })
+    expect(itemsOf(await client.listMyList({}))).toEqual([])
   })
 
-  it('rejects a missing or malformed title', async () => {
+  it('keeps a movie and a series with the same TMDB ID apart', async () => {
+    const movie = await playableMovie('Shared Number')
+    const series = await insertSeries({ tmdbId: movie.tmdbId })
+    await attachFile({ episodeId: (await insertEpisode(series.id)).id })
     const client = cinemaClient(alice.headers)
-    expect(await codeOf(client.addToMyList({}))).toBe(Code.InvalidArgument)
+
+    await client.addToMyList({ title: seriesRef(series) })
+    expect(await client.getMyListIds({})).toMatchObject({
+      movieTmdbIds: [],
+      seriesTmdbIds: [movie.tmdbId],
+    })
+    expect(itemsOf(await client.listMyList({}))).toEqual([
+      [`series:${series.id}`, true],
+    ])
+
+    await client.addToMyList({ title: movieRef(movie) })
+    await client.removeFromMyList({ title: seriesRef(series) })
+    expect(await client.getMyListIds({})).toMatchObject({
+      movieTmdbIds: [movie.tmdbId],
+      seriesTmdbIds: [],
+    })
+    expect(itemsOf(await client.listMyList({}))).toEqual([
+      [`movie:${movie.id}`, true],
+    ])
+  })
+
+  it.each<[string, TitleKey | undefined]>([
+    ['a missing title', undefined],
+    ['an unspecified kind', { kind: CatalogKind.UNSPECIFIED, tmdbId: 1 }],
+    ['an unknown kind', { kind: 9 as CatalogKind, tmdbId: 1 }],
+    ['a zero TMDB ID', { kind: CatalogKind.MOVIE, tmdbId: 0 }],
+    ['a negative TMDB ID', { kind: CatalogKind.SERIES, tmdbId: -4 }],
+  ])('refuses %s on add and remove', async (_name, title) => {
+    const client = cinemaClient(alice.headers)
+    expect(await codeOf(client.addToMyList({ title }))).toBe(
+      Code.InvalidArgument,
+    )
+    expect(await codeOf(client.removeFromMyList({ title }))).toBe(
+      Code.InvalidArgument,
+    )
     expect(
-      await codeOf(client.removeFromMyList({ title: movieRef('nope') })),
-    ).toBe(Code.InvalidArgument)
+      await ctx.db
+        .select()
+        .from(cinemaMyList)
+        .where(eq(cinemaMyList.userId, alice.id)),
+    ).toEqual([])
   })
 
   it('adds an evicted movie and a series with no files left', async () => {
@@ -279,11 +322,11 @@ describe('AddToMyList and RemoveFromMyList', () => {
     const series = await insertSeries({ title: 'Gone Show' })
     await insertEpisode(series.id)
     const client = cinemaClient(alice.headers)
-    await client.addToMyList({ title: movieRef(movie.id) })
-    await client.addToMyList({ title: seriesRef(series.id) })
+    await client.addToMyList({ title: movieRef(movie) })
+    await client.addToMyList({ title: seriesRef(series) })
     expect(await client.getMyListIds({})).toMatchObject({
-      movieIds: [movie.id],
-      seriesIds: [series.id],
+      movieTmdbIds: [movie.tmdbId],
+      seriesTmdbIds: [series.tmdbId],
     })
   })
 
@@ -297,23 +340,19 @@ describe('AddToMyList and RemoveFromMyList', () => {
     const show = await insertSeries({ ageRating: 'TV-14', tmdbScore: 9 })
     await insertEpisode(show.id)
     const client = cinemaClient(alice.headers)
-    for (const ref of [
-      movieRef(rated.id),
-      movieRef(plain.id),
-      seriesRef(show.id),
-    ]) {
+    for (const ref of [movieRef(rated), movieRef(plain), seriesRef(show)]) {
       await client.addToMyList({ title: ref })
     }
 
     const res = await client.listMyList({})
     const byId = Object.fromEntries(
-      res.items.map((entry) => [
-        entry.item.value?.id,
-        {
-          ageRating: entry.item.value?.ageRating,
-          score: entry.item.value?.score,
-        },
-      ]),
+      res.items.map(({ item }) => {
+        if (item.case !== 'movie' && item.case !== 'series') {
+          throw new Error('unexpected My List item')
+        }
+        const { id, ageRating, score } = item.value
+        return [id, { ageRating, score }]
+      }),
     )
     expect(byId).toEqual({
       [rated.id]: { ageRating: 'R', score: 6.5 },
@@ -322,14 +361,14 @@ describe('AddToMyList and RemoveFromMyList', () => {
     })
   })
 
-  it('keeps the save of a deleted movie or series, skipped until the title is back', async () => {
+  it('keeps the save of a deleted movie or series in the IDs, skipped by the list until the title is back', async () => {
     const movie = await playableMovie('Dune')
     const series = await insertSeries({ title: 'Severance' })
     await insertEpisode(series.id)
     for (const u of [alice, bob]) {
       const client = cinemaClient(u.headers)
-      await client.addToMyList({ title: movieRef(movie.id) })
-      await client.addToMyList({ title: seriesRef(series.id) })
+      await client.addToMyList({ title: movieRef(movie) })
+      await client.addToMyList({ title: seriesRef(series) })
     }
 
     await ctx.db.delete(cinemaMediaFiles)
@@ -339,22 +378,22 @@ describe('AddToMyList and RemoveFromMyList', () => {
     for (const u of [alice, bob]) {
       const client = cinemaClient(u.headers)
       expect(await client.getMyListIds({})).toMatchObject({
-        movieIds: [],
-        seriesIds: [],
+        movieTmdbIds: [movie.tmdbId],
+        seriesTmdbIds: [series.tmdbId],
       })
       expect(itemsOf(await client.listMyList({}))).toEqual([])
     }
-    expect(await getMyListSaves(ctx.db, alice.id)).toEqual(
+    expect(await getMyListTitles(ctx.db, alice.id)).toEqual(
       expect.arrayContaining([
-        { kind: 'movie', tmdbId: movie.tmdbId, libraryId: null },
-        { kind: 'series', tmdbId: series.tmdbId, libraryId: null },
+        { kind: 'movie', tmdbId: movie.tmdbId },
+        { kind: 'series', tmdbId: series.tmdbId },
       ]),
     )
 
     // The same TMDB title joining the library again brings the save back.
     const back = await insertMovie({ title: 'Dune', tmdbId: movie.tmdbId })
     const client = cinemaClient(alice.headers)
-    expect((await client.getMyListIds({})).movieIds).toEqual([back.id])
+    expect((await client.getMyListIds({})).movieTmdbIds).toEqual([back.tmdbId])
     expect(itemsOf(await client.listMyList({}))).toEqual([
       [`movie:${back.id}`, false],
     ])
@@ -436,7 +475,7 @@ describe('ListMyList', () => {
     expect(first.nextPageToken).not.toBe('')
 
     const late = await insertMovie({ title: 'Late' })
-    await client.addToMyList({ title: movieRef(late.id) })
+    await client.addToMyList({ title: movieRef(late) })
 
     const seen = itemsOf(first).map(([key]) => key)
     let token = first.nextPageToken

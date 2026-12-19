@@ -14,12 +14,18 @@ import {
 } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
-const severance = makeFullSeries({ id: 's-severance', title: 'Severance' }, [
-  makeEpisode(1, 1, { title: 'Good News About Hell', progress: watched() }),
-  makeEpisode(1, 2, { title: 'Half Loop', progress: watched() }),
-  makeEpisode(2, 1, { title: 'Hello, Ms. Cobel' }),
-  makeEpisode(2, 2, { title: 'Goodbye, Mrs. Selvig', progress: partWatched() }),
-])
+const severance = makeFullSeries(
+  { id: 's-severance', tmdbId: 95396, title: 'Severance' },
+  [
+    makeEpisode(1, 1, { title: 'Good News About Hell', progress: watched() }),
+    makeEpisode(1, 2, { title: 'Half Loop', progress: watched() }),
+    makeEpisode(2, 1, { title: 'Hello, Ms. Cobel' }),
+    makeEpisode(2, 2, {
+      title: 'Goodbye, Mrs. Selvig',
+      progress: partWatched(),
+    }),
+  ],
+)
 
 function renderSeries(
   series = severance,
@@ -124,11 +130,22 @@ describe('Series page', () => {
   it('shows a saved series as on My List', async () => {
     renderSeries(severance, {
       getMyListIds: () =>
-        create(GetMyListIdsResponseSchema, { seriesIds: ['s-severance'] }),
+        create(GetMyListIdsResponseSchema, { seriesTmdbIds: [95396] }),
     })
 
     const button = await screen.findByRole('button', { name: 'My List' })
     await waitFor(() => expect(button).toBeEnabled())
     expect(button).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('does not count a saved movie with the same TMDB ID', async () => {
+    renderSeries(severance, {
+      getMyListIds: () =>
+        create(GetMyListIdsResponseSchema, { movieTmdbIds: [95396] }),
+    })
+
+    const button = await screen.findByRole('button', { name: 'My List' })
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(button).toHaveAttribute('aria-pressed', 'false')
   })
 })

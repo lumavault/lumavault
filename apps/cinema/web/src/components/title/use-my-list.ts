@@ -1,8 +1,9 @@
 import { createClient } from '@connectrpc/connect'
 import {
+  CatalogKind,
   CinemaService,
   type GetMyListIdsResponse,
-  type TitleRef,
+  type TmdbTitleRef,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   createConnectQueryKey,
@@ -13,7 +14,8 @@ import {
 import { useMutation, useMutationState } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-export type MyListTitle = Exclude<TitleRef['target'], { case: undefined }>
+// A saved title's key. The kind is part of it, as a movie and a series can share a TMDB ID.
+export type MyListTitle = Pick<TmdbTitleRef, 'kind' | 'tmdbId'>
 
 interface MyListChange {
   title: MyListTitle
@@ -32,12 +34,13 @@ const listKey = createConnectQueryKey({
 })
 
 function isSaved(ids: GetMyListIdsResponse, title: MyListTitle) {
-  const list = title.case === 'movieId' ? ids.movieIds : ids.seriesIds
-  return list.includes(title.value)
+  const list =
+    title.kind === CatalogKind.MOVIE ? ids.movieTmdbIds : ids.seriesTmdbIds
+  return list.includes(title.tmdbId)
 }
 
 function sameTitle(a: MyListTitle, b: MyListTitle) {
-  return a.case === b.case && a.value === b.value
+  return a.kind === b.kind && a.tmdbId === b.tmdbId
 }
 
 // Reads whether a title is on My List and saves or removes it. While a press is pending its state is shown
@@ -53,10 +56,10 @@ export function useMyList(title: MyListTitle) {
   const mutation = useMutation({
     mutationKey: MY_LIST_MUTATION_KEY,
     // Presses for one title run one at a time, so the server ends in the state of the last press.
-    scope: { id: `cinema-my-list-${title.case}-${title.value}` },
+    scope: { id: `cinema-my-list-${title.kind}-${title.tmdbId}` },
     mutationFn: async ({ title, saved }: MyListChange) => {
       const client = createClient(CinemaService, transport)
-      const request = { title: { target: title } }
+      const request = { title }
       if (saved) {
         await client.addToMyList(request)
       } else {

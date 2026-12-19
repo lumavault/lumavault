@@ -1,5 +1,6 @@
 // Input schemas and parsers shared by every RPC handler, so each field has one rule.
 import { Code, ConnectError } from '@connectrpc/connect'
+import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   API_KEY_DESCRIPTION_MAX_LENGTH,
   API_KEY_NAME_MAX_LENGTH,
@@ -60,6 +61,26 @@ export function positiveIntSchema(field: string) {
     .int(`${field} must be a whole number`)
     .min(1, `${field} must be positive`)
     .max(MAX_PG_INT, `${field} must be at most ${MAX_PG_INT}`)
+}
+
+/**
+ * Schema for a TmdbTitleRef: a movie or series kind and a positive TMDB ID, parsed into the kind
+ * the database stores. The kind is part of the key, as movies and series share TMDB numbers.
+ */
+export function tmdbTitleRefSchema(field: string) {
+  return z.object(
+    {
+      kind: z
+        .union([z.literal(CatalogKind.MOVIE), z.literal(CatalogKind.SERIES)], {
+          error: `${field} kind must be movie or series`,
+        })
+        .transform((kind) =>
+          kind === CatalogKind.MOVIE ? ('movie' as const) : ('series' as const),
+        ),
+      tmdbId: positiveIntSchema('tmdb_id'),
+    },
+    { error: `${field} is required` },
+  )
 }
 
 /** Schema for a non-negative signed 32-bit Postgres integer field. */

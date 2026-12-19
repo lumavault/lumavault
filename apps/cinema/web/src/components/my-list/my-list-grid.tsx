@@ -1,4 +1,7 @@
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CinemaService,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { useInfiniteQuery } from '@lumavault/ui/rpc'
@@ -54,7 +57,7 @@ export function MyListGrid() {
               widthClassName={GRID_CARD_WIDTH}
               action={
                 <MyListCardButton
-                  title={{ case: 'movieId', value: item.value.id }}
+                  title={{ kind: CatalogKind.MOVIE, tmdbId: item.value.tmdbId }}
                   name={item.value.title}
                 />
               }
@@ -67,7 +70,10 @@ export function MyListGrid() {
               widthClassName={GRID_CARD_WIDTH}
               action={
                 <MyListCardButton
-                  title={{ case: 'seriesId', value: item.value.id }}
+                  title={{
+                    kind: CatalogKind.SERIES,
+                    tmdbId: item.value.tmdbId,
+                  }}
                   name={item.value.title}
                 />
               }

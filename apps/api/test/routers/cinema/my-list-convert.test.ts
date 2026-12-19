@@ -1,48 +1,50 @@
-import { randomUUID } from 'node:crypto'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { TitleRefSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  TmdbTitleRefSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   myListIdsToWire,
-  titleRefFromWire,
+  myListTitleFromWire,
 } from '#/routers/cinema/my-list-convert.js'
 import { describe, expect, it } from 'vitest'
 
 describe('My List converters', () => {
-  it('reads a movie or series reference', () => {
-    const id = randomUUID()
+  it('reads a movie or series key', () => {
     expect(
-      titleRefFromWire(
-        create(TitleRefSchema, { target: { case: 'movieId', value: id } }),
+      myListTitleFromWire(
+        create(TmdbTitleRefSchema, { kind: CatalogKind.MOVIE, tmdbId: 7 }),
       ),
-    ).toEqual({ kind: 'movie', id })
+    ).toEqual({ kind: 'movie', tmdbId: 7 })
     expect(
-      titleRefFromWire(
-        create(TitleRefSchema, { target: { case: 'seriesId', value: id } }),
+      myListTitleFromWire(
+        create(TmdbTitleRefSchema, { kind: CatalogKind.SERIES, tmdbId: 7 }),
       ),
-    ).toEqual({ kind: 'series', id })
+    ).toEqual({ kind: 'series', tmdbId: 7 })
   })
 
-  it('rejects a missing or malformed reference', () => {
+  it('rejects a missing key, an unknown kind or a non-positive ID', () => {
     for (const ref of [
       undefined,
-      create(TitleRefSchema, {}),
-      create(TitleRefSchema, { target: { case: 'movieId', value: 'nope' } }),
+      create(TmdbTitleRefSchema, { tmdbId: 7 }),
+      create(TmdbTitleRefSchema, { kind: 3 as CatalogKind, tmdbId: 7 }),
+      create(TmdbTitleRefSchema, { kind: CatalogKind.MOVIE }),
+      create(TmdbTitleRefSchema, { kind: CatalogKind.MOVIE, tmdbId: -1 }),
     ]) {
-      expect(() => titleRefFromWire(ref)).toThrow(
+      expect(() => myListTitleFromWire(ref)).toThrow(
         expect.objectContaining({ code: Code.InvalidArgument }) as ConnectError,
       )
     }
   })
 
-  it('splits saved library titles by kind and skips ones outside the library', () => {
+  it('splits every saved title by kind, in the library or not', () => {
     expect(
       myListIdsToWire([
-        { kind: 'movie', tmdbId: 1, libraryId: 'm1' },
-        { kind: 'series', tmdbId: 1, libraryId: 's1' },
-        { kind: 'movie', tmdbId: 2, libraryId: null },
-        { kind: 'movie', tmdbId: 3, libraryId: 'm2' },
+        { kind: 'movie', tmdbId: 1 },
+        { kind: 'series', tmdbId: 1 },
+        { kind: 'movie', tmdbId: 2 },
       ]),
-    ).toEqual({ movieIds: ['m1', 'm2'], seriesIds: ['s1'] })
+    ).toEqual({ movieTmdbIds: [1, 2], seriesTmdbIds: [1] })
   })
 })
