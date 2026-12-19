@@ -1,5 +1,9 @@
 // Keyset order shared by the movie and series list queries, so the title list router can merge
 // both tables into one page in exactly the order Postgres returns each of them.
+import {
+  MISSING_SCORE_SORT,
+  MISSING_YEAR_SORT,
+} from '#/data/cinema/constants.js'
 import { sql, type SQL } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
@@ -34,7 +38,11 @@ export function titleSortKey(title: AnyPgColumn): SQL<string> {
  */
 export function titleSortValue(
   sort: TitleSortKind,
-  columns: { addedAt: AnyPgColumn | SQL.Aliased; year: AnyPgColumn; score: AnyPgColumn },
+  columns: {
+    addedAt: AnyPgColumn | SQL.Aliased
+    year: AnyPgColumn
+    score: AnyPgColumn
+  },
 ): TitleSortColumns['value'] {
   switch (sort) {
     case 'recent':
@@ -43,9 +51,15 @@ export function titleSortValue(
         type: 'timestamptz',
       }
     case 'year':
-      return { expr: sql`coalesce(${columns.year}, 0)`, type: 'integer' }
+      return {
+        expr: sql`coalesce(${columns.year}, ${MISSING_YEAR_SORT})`,
+        type: 'integer',
+      }
     case 'score':
-      return { expr: sql`coalesce(${columns.score}, -1)`, type: 'real' }
+      return {
+        expr: sql`coalesce(${columns.score}, ${MISSING_SCORE_SORT})`,
+        type: 'real',
+      }
     case 'title':
       return undefined
   }
@@ -88,9 +102,9 @@ export function titleCursorOf(
     sort === 'recent'
       ? title.addedAt.toISOString()
       : sort === 'year'
-        ? (title.year ?? 0)
+        ? (title.year ?? MISSING_YEAR_SORT)
         : sort === 'score'
-          ? (title.score ?? -1)
+          ? (title.score ?? MISSING_SCORE_SORT)
           : null
   return { value, titleKey: title.titleKey, id: title.id }
 }

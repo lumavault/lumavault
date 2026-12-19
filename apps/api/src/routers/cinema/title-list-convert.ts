@@ -5,10 +5,13 @@ import {
   CatalogKind,
   TitleSort,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { MISSING_SCORE_SORT } from '#/data/cinema/constants.js'
 import type { TitleCursor, TitleSortKind } from '#/data/cinema/title-sort.js'
 import type { PageCursor } from '#/data/sql.js'
 import { parseInput, uuidSchema } from '#/lib/validation.js'
 import { z } from 'zod'
+
+import { TITLE_LIST_FINGERPRINT_LENGTH } from './constants.js'
 
 /** Validates that a decoded page cursor carries a UUID ID. */
 export function assertUuidCursor(after: PageCursor | undefined): void {
@@ -43,20 +46,22 @@ export function titleSortFromWire(sort: TitleSort): TitleSortKind {
 }
 
 // f fingerprints the filters, g is the search match group (always 0 until person search
-// ranks matches), v is the sort value, t the title key and i the ID.
+// ranks matches), v is the sort value, t the title key and i the ID. The fingerprint is not
+// secret, so each value is bounded to what Postgres accepts and a forged token stays a bad
+// request rather than a failed query.
 const tokenSchema = z.object({
   f: z.string(),
   g: z.literal(0),
   v: z.union([z.string(), z.number(), z.null()]),
-  t: z.string(),
+  t: z.string().refine((key) => !key.includes('\0')),
   i: uuidSchema,
 })
 
 const valueSchemas: Record<TitleSortKind, z.ZodType> = {
   recent: z.iso.datetime(),
   title: z.null(),
-  year: z.number().int(),
-  score: z.number(),
+  year: z.int32(),
+  score: z.number().min(MISSING_SCORE_SORT).max(10),
 }
 
 // A short hash of the filters, so a token reused with another sort or filter is refused.
@@ -71,7 +76,7 @@ function fingerprint(filters: TitleListFilters): string {
       ]),
     )
     .digest('base64url')
-    .slice(0, 16)
+    .slice(0, TITLE_LIST_FINGERPRINT_LENGTH)
 }
 
 export function encodeTitleListToken(

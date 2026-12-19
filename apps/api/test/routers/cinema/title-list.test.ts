@@ -367,7 +367,8 @@ describe('ListTitles sorts', () => {
   }
 
   // A movie and a series share the title Dune, its year, its score and its file time, so only
-  // the ID tells them apart. Babylon 5 and The Matrix have no score, Zodiac no year.
+  // the ID tells them apart. Babylon 5 and The Matrix have no score, Zodiac no year, and
+  // eXistenZ checks that case is ignored.
   async function seedSortLibrary() {
     const base = Date.UTC(2026, 4, 1, 0, 0, 0)
     const at = (seconds: number) => new Date(base + seconds * 1000)
@@ -400,12 +401,13 @@ describe('ListTitles sorts', () => {
     const education = await movie('An Education', 2009, 7.0, at(3))
     const matrix = await movie('The Matrix', 1999, null, at(5))
     const zodiac = await movie('Zodiac', null, 7.7, at(0))
+    const existenz = await movie('eXistenZ', 1999, 6.8, at(7))
     await insertMovie({ title: 'Aardvark Unplayable', tmdbScore: 9.9 })
-    const dunes = [duneMovie, duneSeries].sort((a, b) =>
-      a.id < b.id ? -1 : 1,
-    )
+    const dunes = [duneMovie, duneSeries].sort((a, b) => (a.id < b.id ? -1 : 1))
     return {
+      titles: { alien, duneSeries, existenz, matrix },
       [TitleSort.RECENTLY_ADDED]: [
+        existenz,
         andor,
         matrix,
         ...dunes,
@@ -420,6 +422,7 @@ describe('ListTitles sorts', () => {
         babylon,
         ...dunes,
         education,
+        existenz,
         matrix,
         zodiac,
       ],
@@ -427,6 +430,7 @@ describe('ListTitles sorts', () => {
         andor,
         ...dunes,
         education,
+        existenz,
         matrix,
         babylon,
         alien,
@@ -438,15 +442,19 @@ describe('ListTitles sorts', () => {
         ...dunes,
         zodiac,
         education,
+        existenz,
         babylon,
         matrix,
       ],
     }
   }
 
-  async function collectIds(
-    request: { sort: TitleSort; pageSize: number },
-  ): Promise<string[]> {
+  async function collectIds(request: {
+    sort: TitleSort
+    pageSize: number
+    genreId?: string
+    query?: string
+  }): Promise<string[]> {
     const client = cinemaClient(alice.headers)
     const ids: string[] = []
     let pageToken = ''
@@ -466,6 +474,27 @@ describe('ListTitles sorts', () => {
     ['score', TitleSort.SCORE],
   ] as const
 
+  it('refuses a forged token whose values Postgres cannot take', async () => {
+    await seedSortLibrary()
+    const client = cinemaClient(alice.headers)
+    const first = await client.listTitles({ sort: TitleSort.YEAR, pageSize: 2 })
+    const token = JSON.parse(
+      Buffer.from(first.nextPageToken, 'base64url').toString('utf8'),
+    )
+    const forged = [
+      { ...token, v: 1e12 },
+      { ...token, t: 'a\u0000b' },
+    ]
+    for (const body of forged) {
+      const pageToken = Buffer.from(JSON.stringify(body)).toString('base64url')
+      expect(
+        await codeOf(
+          client.listTitles({ sort: TitleSort.YEAR, pageSize: 2, pageToken }),
+        ),
+      ).toBe(Code.InvalidArgument)
+    }
+  })
+
   for (const [name, sort] of sorts) {
     it(`orders by ${name} across pages of every size, ties by title then ID`, async () => {
       const expected = (await seedSortLibrary())[sort].map((t) => t.id)
@@ -474,6 +503,24 @@ describe('ListTitles sorts', () => {
       }
     })
   }
+
+  it('pages a sort combined with the genre filter and the title query', async () => {
+    const { titles } = await seedSortLibrary()
+    const genreId = await insertGenre('Sci-Fi')
+    for (const title of [titles.alien, titles.existenz, titles.matrix]) {
+      await tagGenre(genreId, { movieId: title.id })
+    }
+    await tagGenre(genreId, { seriesId: titles.duneSeries.id })
+    const sort = TitleSort.TITLE
+    expect(await collectIds({ sort, pageSize: 1, genreId })).toEqual(
+      [titles.alien, titles.duneSeries, titles.existenz, titles.matrix].map(
+        (t) => t.id,
+      ),
+    )
+    expect(
+      await collectIds({ sort, pageSize: 1, genreId, query: 'i' }),
+    ).toEqual([titles.alien, titles.existenz, titles.matrix].map((t) => t.id))
+  })
 
   it('treats an unspecified sort as recently added, with the same tokens', async () => {
     const expected = (await seedSortLibrary())[TitleSort.RECENTLY_ADDED]
