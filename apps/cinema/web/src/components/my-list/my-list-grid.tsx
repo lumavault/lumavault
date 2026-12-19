@@ -20,10 +20,7 @@ function MyListEmpty() {
       title="Nothing saved yet"
       description="Save movies and series to find them here later."
     >
-      <Button
-        variant="secondary"
-        render={<Link to="/browse" search={{ tab: 'movies' }} />}
-      >
+      <Button variant="secondary" render={<Link to="/browse" />}>
         Browse titles
       </Button>
     </EmptyState>

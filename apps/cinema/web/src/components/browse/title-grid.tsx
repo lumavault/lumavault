@@ -5,10 +5,17 @@ import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useInfiniteQuery } from '@lumavault/ui/rpc'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useLoadMore } from '#/components/browse/use-load-more'
 import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
-import { BROWSE_KINDS, BROWSE_PAGE_SIZE, type BrowseTab } from '#/lib/browse'
+import {
+  BROWSE_KINDS,
+  BROWSE_PAGE_SIZE,
+  BROWSE_SORTS,
+  DEFAULT_BROWSE_SORT,
+  hasBrowseFilters,
+  type BrowseSearch,
+} from '#/lib/browse'
 import { FilmIcon, SearchXIcon } from 'lucide-react'
 
 const GRID_CLASS =
@@ -16,8 +23,6 @@ const GRID_CLASS =
 
 /** Cards in a grid fill their column. */
 export const GRID_CARD_WIDTH = 'w-full'
-
-const NOUNS: Record<BrowseTab, string> = { movies: 'movies', series: 'series' }
 
 interface GridState {
   isPending: boolean
@@ -38,7 +43,7 @@ interface PagedGridProps {
   children: React.ReactNode
 }
 
-function GridSkeleton() {
+export function GridSkeleton() {
   return (
     <div className={GRID_CLASS} aria-hidden>
       {Array.from({ length: 12 }, (_, i) => (
@@ -99,17 +104,55 @@ export function PagedGrid({
   )
 }
 
-function BrowseEmpty({ noun, query }: { noun: string; query: string }) {
-  return query ? (
+function BrowseEmpty({ search }: { search: BrowseSearch }) {
+  const navigate = useNavigate({ from: '/browse' })
+  const { q } = search
+
+  if (hasBrowseFilters(search)) {
+    return (
+      <EmptyState
+        className="border-0"
+        icon={<SearchXIcon />}
+        title={
+          q
+            ? `Nothing matches “${q}” with these filters`
+            : 'No titles match these filters'
+        }
+        description="Try a different type or genre."
+      >
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button
+            variant="secondary"
+            onClick={() =>
+              void navigate({
+                search: q ? { q } : {},
+              })
+            }
+          >
+            Clear filters
+          </Button>
+          {q ? (
+            <Button
+              variant="secondary"
+              render={<Link to="/discover" search={{ q }} />}
+            >
+              Search all titles
+            </Button>
+          ) : null}
+        </div>
+      </EmptyState>
+    )
+  }
+  return q ? (
     <EmptyState
       className="border-0"
       icon={<SearchXIcon />}
-      title={`No ${noun} match “${query}”`}
-      description="Check the spelling, or try the other tab."
+      title={`Nothing matches “${q}”`}
+      description="Check the spelling."
     >
       <Button
         variant="secondary"
-        render={<Link to="/discover" search={{ q: query }} />}
+        render={<Link to="/discover" search={{ q }} />}
       >
         Search all titles
       </Button>
@@ -118,19 +161,21 @@ function BrowseEmpty({ noun, query }: { noun: string; query: string }) {
     <EmptyState
       className="border-0"
       icon={<FilmIcon />}
-      title={`No ${noun} yet`}
+      title="No titles yet"
       description="They show up here once they're added to the library."
     />
   )
 }
 
-// The Movies or Series grid, newest additions first.
-export function BrowseGrid({ tab, query }: { tab: BrowseTab; query: string }) {
+// Movies and series together, filtered and sorted by the Browse URL.
+export function BrowseGrid({ search }: { search: BrowseSearch }) {
   const result = useInfiniteQuery(
     CinemaService.method.listTitles,
     {
-      query,
-      kind: BROWSE_KINDS[tab],
+      query: search.q ?? '',
+      ...(search.type ? { kind: BROWSE_KINDS[search.type] } : {}),
+      genreId: search.genre ?? '',
+      sort: BROWSE_SORTS[search.sort ?? DEFAULT_BROWSE_SORT],
       pageSize: BROWSE_PAGE_SIZE,
       pageToken: '',
     },
@@ -140,22 +185,21 @@ export function BrowseGrid({ tab, query }: { tab: BrowseTab; query: string }) {
     },
   )
   const items = result.data?.pages.flatMap((page) => page.items) ?? []
-  const noun = NOUNS[tab]
 
   return (
     <PagedGrid
-      noun={noun}
+      noun="titles"
       state={result}
       count={items.length}
-      empty={<BrowseEmpty noun={noun} query={query} />}
+      empty={<BrowseEmpty search={search} />}
     >
       {items.map(({ item }) =>
         item.case === 'movie' ? (
-          <li key={item.value.id}>
+          <li key={`movie-${item.value.id}`}>
             <MovieCard movie={item.value} widthClassName={GRID_CARD_WIDTH} />
           </li>
         ) : item.case === 'series' ? (
-          <li key={item.value.id}>
+          <li key={`series-${item.value.id}`}>
             <SeriesCard series={item.value} widthClassName={GRID_CARD_WIDTH} />
           </li>
         ) : null,
