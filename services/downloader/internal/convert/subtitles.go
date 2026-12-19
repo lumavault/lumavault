@@ -43,8 +43,9 @@ var (
 )
 
 // Subtitles writes each text subtitle inside src, then each loose subtitle file under src's
-// folder, to WebVTT in dir. Picture subtitles are skipped. A track that fails is left out and
-// its error joined into the returned one, so the caller can keep the tracks that worked.
+// folder, to WebVTT in dir. When none of those is English, English picture subtitles are read
+// with OCR instead; other picture subtitles are skipped. A track that fails is left out and its
+// error joined into the returned one, so the caller can keep the tracks that worked.
 func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle, error) {
 	streams, _, err := probe(ctx, c.limits, src)
 	if err != nil {
@@ -67,7 +68,12 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 	for i, path := range sidecars {
 		loose[i] = sidecar(path, src)
 	}
-	all := append(embedded, loose...)
+	pictures := ocrStreams(streams, slices.Concat(embedded, loose))
+	read := make([]Subtitle, len(pictures))
+	for i, s := range pictures {
+		read[i] = Subtitle{Language: CleanLanguage(s.Language), Label: s.Title, Default: s.Default, Forced: s.Forced}
+	}
+	all := slices.Concat(embedded, loose, read)
 	if len(all) == 0 {
 		return nil, errors.Join(errs...)
 	}
@@ -77,7 +83,7 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 	for i := range all {
 		all[i].Path = filepath.Join(dir, vttName(i, all[i].Language))
 	}
-	embedded, loose = all[:len(embedded)], all[len(embedded):]
+	embedded, loose, read = all[:len(embedded)], all[len(embedded):len(embedded)+len(loose)], all[len(embedded)+len(loose):]
 
 	ok := make([]bool, len(all))
 	// One pass reads a large file once for all its tracks. Only when that fails is each track
@@ -108,6 +114,11 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 			continue
 		}
 		ok[len(embedded)+i] = true
+	}
+	if len(pictures) > 0 {
+		done, err := c.readPictures(ctx, src, pictures, read)
+		errs = append(errs, err)
+		copy(ok[len(embedded)+len(loose):], done)
 	}
 
 	var subs []Subtitle

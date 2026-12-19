@@ -24,6 +24,7 @@ type limits struct {
 	endBase   time.Duration
 	endPerGiB time.Duration
 	probe     time.Duration
+	ocr       time.Duration
 }
 
 var defaultLimits = limits{
@@ -31,6 +32,7 @@ var defaultLimits = limits{
 	endBase:   constants.FFmpegEndBase,
 	endPerGiB: constants.FFmpegEndPerGiB,
 	probe:     constants.FFprobeTimeout,
+	ocr:       constants.OCRTrackTimeout,
 }
 
 // watch says how to judge one ffmpeg run's progress. duration is the source's length, or zero
