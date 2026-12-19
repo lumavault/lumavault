@@ -1,33 +1,55 @@
-#if os(tvOS)
+#if os(iOS) || os(tvOS)
 import AVFoundation
 import AVKit
 import CinemaCore
 import Foundation
+import Observation
 import UIKit
 
-// Shows the library's WebVTT subtitle tracks on Apple TV. The tracks are separate files, not
-// part of the video, so AVPlayer never lists them: this adds a Subtitles menu to the transport
-// bar and draws the chosen track's cues over the video.
+// Shows the library's WebVTT subtitle tracks. The tracks are separate files, not part of the
+// video, so AVPlayer never lists them: this draws the chosen track's cues over the video, and
+// offers the tracks in the transport bar on Apple TV or in a captions button on iPhone and iPad.
+@Observable
 @MainActor
-final class TVSubtitleController {
-    private static let cueRefreshSeconds = 0.1
+final class SubtitleOverlayController {
+    #if os(tvOS)
     private static let fontSize: CGFloat = 44
     private static let bottomInset: CGFloat = 70
+    #else
+    private static let fontSize: CGFloat = 20
+    private static let bottomInset: CGFloat = 36
+    // The captions button hides after this long without a tap while playing, like AVKit's own.
+    private static let buttonHideSeconds: Double = 4
+    #endif
+    private static let cueRefreshSeconds = 0.1
     private static let maxWidthRatio: CGFloat = 0.8
 
-    private let player: AVPlayer
-    private weak var controller: AVPlayerViewController?
-    private let preference: SubtitlePreference
-    private let label = UILabel()
+    private(set) var tracks: [PlaybackSubtitleTrack] = []
+    private(set) var activeTrackID: String?
+    #if os(iOS)
+    private(set) var isButtonVisible = true
+    #endif
 
-    private var tracks: [PlaybackSubtitleTrack] = []
-    private var activeTrackID: String?
-    private var cues: [SubtitleCue] = []
-    private nonisolated(unsafe) var timeObserver: Any?
-    private nonisolated(unsafe) var loadTask: Task<Void, Never>?
+    @ObservationIgnored private let player: AVPlayer
+    @ObservationIgnored private weak var controller: AVPlayerViewController?
+    @ObservationIgnored private let preference: SubtitlePreference
+    @ObservationIgnored private let label = UILabel()
+    @ObservationIgnored private var cues: [SubtitleCue] = []
+    @ObservationIgnored private var foreignAudio = false
+    // Once the viewer picks a track for this title, an audio switch no longer changes it.
+    @ObservationIgnored private var viewerPicked = false
+    @ObservationIgnored private nonisolated(unsafe) var timeObserver: Any?
+    @ObservationIgnored private nonisolated(unsafe) var loadTask: Task<Void, Never>?
+    #if os(iOS)
+    @ObservationIgnored private nonisolated(unsafe) var hideTask: Task<Void, Never>?
+    @ObservationIgnored private var tapToggle: TapToggle?
+    #endif
 
     deinit {
         loadTask?.cancel()
+        #if os(iOS)
+        hideTask?.cancel()
+        #endif
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
         }
@@ -42,14 +64,42 @@ final class TVSubtitleController {
         self.controller = controller
         self.preference = preference
         configureLabel()
+        #if os(iOS)
+        installTapToShow()
+        #endif
     }
 
-    // Called for every new stream. A refreshed link for the same title keeps the playing track,
-    // and a new title starts in the viewer's saved language, if any.
-    func setTracks(_ newTracks: [PlaybackSubtitleTrack]) {
+    // Called for every new stream. A new link or a better copy of the same title keeps the
+    // playing track's language, and a new title starts from the viewer's saved choice.
+    func setTracks(_ newTracks: [PlaybackSubtitleTrack], audioLanguage: String, sameTitle: Bool) {
+        let previous = tracks.first { $0.id == activeTrackID }
         tracks = newTracks
-        let current = newTracks.first { $0.id == activeTrackID }
-        activate(current ?? preference.preferredTrack(in: newTracks))
+        foreignAudio = CinemaLanguage.isForeign(audioLanguage)
+        if !sameTitle {
+            viewerPicked = false
+        }
+        activate(preference.trackForNewStream(
+            newTracks,
+            previous: previous,
+            sameTitle: sameTitle,
+            viewerPicked: viewerPicked,
+            foreignAudio: foreignAudio
+        ))
+    }
+
+    // Follows the audio language unless the viewer already chose subtitles for this title.
+    func audioLanguageChanged(_ language: String) {
+        let foreign = CinemaLanguage.isForeign(language)
+        guard foreign != foreignAudio else { return }
+        foreignAudio = foreign
+        guard !viewerPicked else { return }
+        activate(preference.preferredTrack(in: tracks, foreignAudio: foreign))
+    }
+
+    func select(_ track: PlaybackSubtitleTrack?) {
+        viewerPicked = true
+        preference.save(track, foreignAudio: foreignAudio)
+        activate(track)
     }
 
     func teardown() {
@@ -57,10 +107,41 @@ final class TVSubtitleController {
         activate(nil)
     }
 
-    private func select(_ track: PlaybackSubtitleTrack?) {
-        preference.save(track)
-        activate(track)
+    #if os(iOS)
+    // Shows the captions button, then hides it again after a pause in taps while playing.
+    func showButton() {
+        isButtonVisible = true
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.buttonHideSeconds))
+            guard !Task.isCancelled, let self else { return }
+            if self.player.timeControlStatus == .playing {
+                self.isButtonVisible = false
+            }
+        }
     }
+
+    // Restarts the hide timer, which only hides while playing, when playback starts again.
+    func playbackResumed() {
+        if isButtonVisible {
+            showButton()
+        }
+    }
+
+    private func installTapToShow() {
+        guard let view = controller?.view else { return }
+        let toggle = TapToggle { [weak self] in
+            self?.showButton()
+        }
+        let tap = UITapGestureRecognizer(target: toggle, action: #selector(TapToggle.handle))
+        tap.cancelsTouchesInView = false
+        tap.delegate = toggle
+        view.addGestureRecognizer(tap)
+        tapToggle = toggle
+        showButton()
+    }
+
+    #endif
 
     private func activate(_ track: PlaybackSubtitleTrack?) {
         loadTask?.cancel()
@@ -69,7 +150,9 @@ final class TVSubtitleController {
         cues = []
         label.text = nil
         stopObservingTime()
+        #if os(tvOS)
         rebuildMenu()
+        #endif
 
         guard let track else { return }
         loadTask = Task { [weak self] in
@@ -89,6 +172,7 @@ final class TVSubtitleController {
         }
     }
 
+    #if os(tvOS)
     private func rebuildMenu() {
         guard let controller else { return }
         guard !tracks.isEmpty else {
@@ -114,6 +198,7 @@ final class TVSubtitleController {
             ),
         ]
     }
+    #endif
 
     private func configureLabel() {
         label.numberOfLines = 0
@@ -178,4 +263,26 @@ final class TVSubtitleController {
         }
     }
 }
+
+#if os(iOS)
+// Lets a tap on the player show the captions button without taking the tap from AVKit.
+private final class TapToggle: NSObject, UIGestureRecognizerDelegate {
+    private let action: @MainActor () -> Void
+
+    init(action: @escaping @MainActor () -> Void) {
+        self.action = action
+    }
+
+    @MainActor @objc func handle() {
+        action()
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}
+#endif
 #endif

@@ -40,7 +40,7 @@ function renderSources() {
     remove: [] as RemoveSourceRequest[],
   }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=settings',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),

@@ -15,9 +15,12 @@ final class TVPlayerHostController {
     let player: AVPlayer
     let controller: AVPlayerViewController
 
-    private let subtitles: TVSubtitleController
+    private let subtitles: SubtitleOverlayController
+    private let audio = AudioTrackSelector()
     private weak var coordinator: CinemaPlayerCoordinator?
     private var loadedGeneration: Int?
+    private var loadedTitleKey: String?
+    private var playsWhenReady = true
     private var isTornDown = false
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
@@ -47,16 +50,25 @@ final class TVPlayerHostController {
         self.coordinator = coordinator
         self.player = AVPlayer()
         self.controller = AVPlayerViewController()
-        self.subtitles = TVSubtitleController(player: player, controller: controller)
+        self.subtitles = SubtitleOverlayController(player: player, controller: controller)
 
         configureAudioSession()
         controller.player = player
         installPlayerObservers()
+        audio.onViewerSwitch = { [weak self] language in
+            self?.subtitles.audioLanguageChanged(language)
+        }
     }
 
     func applyStreamIfNeeded(_ stream: ActivePlaybackStream) {
         guard !isTornDown, loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
+        // A swap to another copy keeps the viewer's play or pause, and holds the new item still
+        // until it has sought to where the old one was.
+        playsWhenReady = stream.continuesPlayback ? player.rate != 0 : true
+        if stream.continuesPlayback {
+            player.pause()
+        }
         coordinator?.replaceTarget(stream.target)
 
         let item = AVPlayerItem(url: stream.url)
@@ -65,9 +77,14 @@ final class TVPlayerHostController {
             subtitle: stream.subtitle,
             artworkData: nil
         )
-        observeItem(item, generation: stream.generation)
+        observeItem(item, stream: stream)
         player.replaceCurrentItem(with: item)
-        subtitles.setTracks(stream.subtitleTracks)
+        subtitles.setTracks(
+            stream.subtitleTracks,
+            audioLanguage: audio.expectedLanguage(for: stream),
+            sameTitle: loadedTitleKey == stream.titleKey
+        )
+        loadedTitleKey = stream.titleKey
 
         artworkTask?.cancel()
         if !stream.artworkURL.isEmpty {
@@ -123,6 +140,8 @@ final class TVPlayerHostController {
         await model.handleDismiss()
 
         subtitles.teardown()
+        audio.reset()
+        loadedTitleKey = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemStatusObservation?.invalidate()
@@ -177,7 +196,8 @@ final class TVPlayerHostController {
         }
     }
 
-    private func observeItem(_ item: AVPlayerItem, generation: Int) {
+    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream) {
+        let generation = stream.generation
         itemStatusObservation?.invalidate()
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
@@ -193,6 +213,12 @@ final class TVPlayerHostController {
                 }
                 switch status {
                 case .readyToPlay:
+                    guard let playingItem = self.player.currentItem else { return }
+                    let audioLanguage = await self.audio.applyPreferred(to: playingItem, stream: stream)
+                    guard !self.isTornDown, self.loadedGeneration == generation, self.player.currentItem != nil else {
+                        return
+                    }
+                    self.subtitles.audioLanguageChanged(audioLanguage)
                     let durationMs = Self.milliseconds(from: duration)
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {
@@ -204,7 +230,9 @@ final class TVPlayerHostController {
                     }
                     let actualMs = Self.milliseconds(from: self.player.currentTime())
                     self.model.markReadyAfterSeek(positionMs: actualMs, durationMs: durationMs)
-                    self.player.play()
+                    if self.playsWhenReady {
+                        self.player.play()
+                    }
 
                 case .failed:
                     await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)

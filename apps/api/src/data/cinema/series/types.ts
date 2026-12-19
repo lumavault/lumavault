@@ -78,3 +78,14 @@ export interface UpdateSeriesArtResult {
   }
   replacedObjectIds: string[]
 }
+
+/** A series the details worker may fetch now, with what it needs to fetch and order it. */
+export interface SeriesDetailsTarget {
+  id: string
+  tmdbId: number
+  originalLanguage: string | null
+  createdAt: Date
+  detailsFailures: number
+  /** Null when the series has never been fetched. */
+  detailsNextFetchAt: Date | null
+}

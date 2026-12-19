@@ -1,6 +1,10 @@
-// Row and hero limits for the Cinema home screen.
+// Row and hero limits and shelf titles for the Cinema home screen.
 export const HOME_HERO_LIMIT = 5
 export const HOME_ROW_LIMIT = 20
+export const HOME_SHELF_TITLES = {
+  continueWatching: 'Continue Watching',
+  recentlyAdded: 'Recently Added',
+} as const
 
 // Playback position ratio at or above which a title counts as finished.
 export const FINISH_THRESHOLD_PERCENT = 95n

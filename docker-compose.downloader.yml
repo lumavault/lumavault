@@ -17,6 +17,7 @@ services:
       WIREGUARD_PRIVATE_KEY: ${SURFSHARK_WIREGUARD_PRIVATE_KEY:?set SURFSHARK_WIREGUARD_PRIVATE_KEY in .env}
       WIREGUARD_ADDRESSES: ${SURFSHARK_WIREGUARD_ADDRESSES:?set SURFSHARK_WIREGUARD_ADDRESSES in .env}
       SERVER_COUNTRIES: ${SURFSHARK_SERVER_COUNTRIES:-}
+      SERVER_CITIES: ${SURFSHARK_SERVER_CITIES:-}
       # The only destination outside the tunnel: the host running the API and Gateway.
       # Everything else is dropped when the tunnel is down.
       FIREWALL_OUTBOUND_SUBNETS: ${LUMAVAULT_HOST_IP:-0.250.250.254}/32
