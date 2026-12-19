@@ -93,6 +93,13 @@ public final class LumaVaultSession {
     public private(set) var isWorking = false
     public private(set) var pendingPairingPollInterval: TimeInterval = 5
 
+    // Runs at Sign out and Switch server while the token still works, so an app can send
+    // what it owes the server and delete what belongs to the person first.
+    @ObservationIgnored public var beforeSignOut: (@MainActor () async -> Void)?
+    // Told when the server rejects the session, which is not a sign-out: an app keeps the
+    // person's data, since the same person may sign in again.
+    @ObservationIgnored public var onSessionRejected: (@MainActor () -> Void)?
+
     private let app: AppleAppDescriptor
     private let store: any SessionStore
     private let clientFactory: APIClientFactory
@@ -461,6 +468,7 @@ public final class LumaVaultSession {
 
         let previousSession = currentSession
         let previousServer = currentServer
+        await beforeSignOut?()
         tokenBox.set(nil)
         try? store.clearSession()
 
@@ -485,6 +493,7 @@ public final class LumaVaultSession {
         await pairingCoordinator.clearPending()
 
         let previousSession = currentSession
+        await beforeSignOut?()
         tokenBox.set(nil)
         try? store.clearAll()
 
@@ -511,6 +520,7 @@ public final class LumaVaultSession {
             state = .needsServer
         }
         errorMessage = "Your session expired. Sign in again."
+        onSessionRejected?()
     }
 
     private static let unreachableMessage =
