@@ -104,6 +104,11 @@ export function newApiKeySchema(now: Date) {
   })
 }
 
+/** An audio language as a lowercase ISO 639-1 code such as hi, or empty for none. */
+export const audioLanguageSchema = z
+  .string()
+  .regex(/^([a-z]{2})?$/, 'audio_language must be a lowercase ISO 639-1 code')
+
 /** Parses value with schema or throws an InvalidArgument ConnectError. */
 export function parseInput<T extends z.ZodType>(
   schema: T,

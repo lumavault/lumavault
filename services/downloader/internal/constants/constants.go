@@ -116,10 +116,25 @@ var (
 
 // Subtitle rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
 var (
-	// Subtitle codecs ffmpeg can turn into WebVTT. Picture formats such as PGS would need OCR.
+	// Subtitle codecs ffmpeg can turn into WebVTT. Picture formats need OCR instead.
 	TextSubtitleCodecs = []string{"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
 	// Loose subtitle files kept with a video.
 	SubtitleExtensions = []string{".srt", ".ass", ".ssa", ".vtt"}
+)
+
+// Picture subtitles read as text with OCR, kept apart from TextSubtitleCodecs, which a test pins
+// to the ingest tool. Only DVD pictures for now. OCR runs for English tracks alone, since the
+// image ships only Tesseract's English data, and only when no full English text track exists.
+var OCRSubtitleCodecs = []string{DVDSubtitleCodec}
+
+const (
+	DVDSubtitleCodec  = "dvd_subtitle"
+	OCRLanguage       = "en"
+	TesseractLanguage = "eng"
+	// Each OCR track gets this long. One that runs over is left out, and the job carries on.
+	OCRTrackTimeout  = 15 * time.Minute
+	MKVExtractBinary = "mkvextract"
+	SubtileOCRBinary = "subtile-ocr"
 )
 
 // Subtitles. Tracks are written as WebVTT, the only format the Cinema player and API take.

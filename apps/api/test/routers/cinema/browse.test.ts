@@ -151,8 +151,6 @@ describe('Cinema access guard', () => {
     (c: ReturnType<typeof cinemaClient>) => Promise<unknown>,
   ][] = [
     ['GetHome', (c) => c.getHome({})],
-    ['ListMovies', (c) => c.listMovies({})],
-    ['ListSeries', (c) => c.listSeries({})],
     ['ListTitles', (c) => c.listTitles({})],
     ['GetMovie', (c) => c.getMovie({ movieId: randomUUID() })],
     ['GetSeries', (c) => c.getSeries({ seriesId: randomUUID() })],
@@ -195,11 +193,11 @@ describe('Cinema access guard', () => {
         .sort(),
     ).toEqual(['movie', 'series'])
 
-    const movies = await admin.listMovies({})
-    expect(movies.movies).toHaveLength(1)
-
-    const listedSeries = await admin.listSeries({})
-    expect(listedSeries.series).toHaveLength(1)
+    const titles = await admin.listTitles({})
+    expect(titles.items.map((entry) => entry.item.case).sort()).toEqual([
+      'movie',
+      'series',
+    ])
 
     const gotMovie = await admin.getMovie({ movieId: movie.id })
     expect(gotMovie.movie?.id).toBe(movie.id)
@@ -216,13 +214,9 @@ describe('empty library and hidden unmatched or zero-file titles', () => {
     expect(home.heroes).toEqual([])
     expect(home.shelves).toEqual([])
 
-    const movies = await client.listMovies({})
-    expect(movies.movies).toEqual([])
-    expect(movies.nextPageToken).toBe('')
-
-    const series = await client.listSeries({})
-    expect(series.series).toEqual([])
-    expect(series.nextPageToken).toBe('')
+    const titles = await client.listTitles({})
+    expect(titles.items).toEqual([])
+    expect(titles.nextPageToken).toBe('')
   })
 
   it('hides zero-file titles from lists but returns them from GetMovie and GetSeries as not available', async () => {
@@ -269,10 +263,12 @@ describe('empty library and hidden unmatched or zero-file titles', () => {
     expect(partial?.watchedEpisodeCount).toBe(0)
     expect(home.heroes).toHaveLength(1)
 
-    expect((await client.listMovies({})).movies).toEqual([])
-    expect((await client.listSeries({})).series.map((s) => s.id)).toEqual([
-      partialSeries.id,
-    ])
+    expect(
+      (await client.listTitles({})).items.map((entry) => [
+        entry.item.case,
+        entry.item.value?.id,
+      ]),
+    ).toEqual([['series', partialSeries.id]])
 
     // Title pages still load titles whose file is gone, marked not available.
     const gotEmptyMovie = (await client.getMovie({ movieId: emptyMovie.id }))
@@ -714,92 +710,6 @@ describe('GetMovie and GetSeries detail', () => {
   })
 })
 
-describe('ListMovies and ListSeries search and cursor pagination', () => {
-  it('pages playable movies cleanly and filters case-insensitively with literal wildcards', async () => {
-    const base = Date.UTC(2026, 2, 1, 0, 0, 0)
-    const titles = ['Alien', 'Aliens', 'Dune', 'Dune: Part Two', '100% Wolf']
-    for (let i = 0; i < titles.length; i += 1) {
-      const m = await insertMovie({
-        title: titles[i]!,
-        createdAt: new Date(base + i * 1000),
-      })
-      await attachFile({ movieId: m.id })
-    }
-    // Unplayable match that must never appear.
-    await insertMovie({ title: 'Dune: Unplayable' })
-
-    const client = cinemaClient(alice.headers)
-    const collected: string[] = []
-    let pageToken = ''
-    do {
-      const page = await client.listMovies({ pageSize: 2, pageToken })
-      collected.push(...page.movies.map((m) => m.title))
-      pageToken = page.nextPageToken
-    } while (pageToken)
-    expect(collected).toEqual(titles)
-
-    const duneSearch = await client.listMovies({ query: 'dUnE' })
-    expect(duneSearch.movies.map((m) => m.title)).toEqual([
-      'Dune',
-      'Dune: Part Two',
-    ])
-
-    const percentSearch = await client.listMovies({ query: '100%' })
-    expect(percentSearch.movies.map((m) => m.title)).toEqual(['100% Wolf'])
-
-    expect(
-      await codeOf(client.listMovies({ pageToken: 'not-valid-base64' })),
-    ).toBe(Code.InvalidArgument)
-    expect(
-      await codeOf(
-        client.listMovies({
-          pageToken: encodePageToken({ createdAt: new Date(), id: 'not-uuid' }),
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-  })
-
-  it('pages playable series cleanly and filters case-insensitively', async () => {
-    const base = Date.UTC(2026, 3, 1, 0, 0, 0)
-    const titles = ['Dark', 'Dark Matter', 'Foundation', 'Severance']
-    for (let i = 0; i < titles.length; i += 1) {
-      const s = await insertSeries({
-        title: titles[i]!,
-        createdAt: new Date(base + i * 1000),
-      })
-      const ep = await insertEpisode(s.id)
-      await attachFile({ episodeId: ep.id })
-    }
-    // Unplayable series that matches "dark".
-    const unplayable = await insertSeries({ title: 'Dark Unplayable' })
-    await insertEpisode(unplayable.id)
-
-    const client = cinemaClient(alice.headers)
-    const collected: string[] = []
-    let pageToken = ''
-    do {
-      const page = await client.listSeries({ pageSize: 2, pageToken })
-      collected.push(...page.series.map((s) => s.title))
-      pageToken = page.nextPageToken
-    } while (pageToken)
-    expect(collected).toEqual(titles)
-
-    const darkSearch = await client.listSeries({ query: 'DARK' })
-    expect(darkSearch.series.map((s) => s.title)).toEqual([
-      'Dark',
-      'Dark Matter',
-    ])
-
-    expect(
-      await codeOf(
-        client.listSeries({
-          pageToken: encodePageToken({ createdAt: new Date(), id: 'not-uuid' }),
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-  })
-})
-
 describe('ListTitles combined list', () => {
   function titlesOf(res: ListTitlesResponse): string[] {
     return res.items.map((entry) => entry.item.value?.title ?? '')
@@ -926,18 +836,9 @@ describe('ListTitles combined list', () => {
 describe('Cinema Discovery RPCs not built yet', () => {
   it('answer Unimplemented', async () => {
     const client = cinemaClient(alice.headers)
-    const titleId = randomUUID()
     const calls = [
       client.listGenres({}),
       client.getOutsideTitle({ kind: CatalogKind.MOVIE, tmdbId: 603 }),
-      client.addToMyList({
-        title: { target: { case: 'movieId', value: titleId } },
-      }),
-      client.removeFromMyList({
-        title: { target: { case: 'seriesId', value: titleId } },
-      }),
-      client.listMyList({}),
-      client.getMyListIds({}),
     ]
     for (const call of calls) {
       expect(await codeOf(call)).toBe(Code.Unimplemented)

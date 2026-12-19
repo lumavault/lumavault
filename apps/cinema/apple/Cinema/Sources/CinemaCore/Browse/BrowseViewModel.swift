@@ -178,41 +178,40 @@ public final class CinemaBrowseViewModel {
         query: String,
         pageToken: String
     ) async throws -> (cards: [BrowseCard], nextToken: String) {
+        let kind: Lumavault_Cinema_V1_CatalogKind
         switch segment {
-        case .movies:
-            let response = try await client.listMovies(
-                query: query,
-                pageSize: pageSize,
-                pageToken: pageToken
-            )
-            let cards = response.movies.map { movie in
-                BrowseCard(
+        case .movies: kind = .movie
+        case .series: kind = .series
+        }
+        let response = try await client.listTitles(
+            query: query,
+            kind: kind,
+            pageSize: pageSize,
+            pageToken: pageToken
+        )
+        let cards = response.items.compactMap { entry -> BrowseCard? in
+            switch entry.item {
+            case .movie(let movie):
+                return BrowseCard(
                     id: "movie:\(movie.id)",
                     title: movie.title,
                     subtitle: movie.releaseYear > 0 ? String(movie.releaseYear) : "",
                     posterURL: movie.posterURL.isEmpty ? movie.backdropURL : movie.posterURL,
                     route: .movie(id: movie.id)
                 )
-            }
-            return (cards, response.nextPageToken)
-
-        case .series:
-            let response = try await client.listSeries(
-                query: query,
-                pageSize: pageSize,
-                pageToken: pageToken
-            )
-            let cards = response.series.map { series in
-                BrowseCard(
+            case .series(let series):
+                return BrowseCard(
                     id: "series:\(series.id)",
                     title: series.title,
                     subtitle: series.firstAirYear > 0 ? String(series.firstAirYear) : "",
                     posterURL: series.posterURL.isEmpty ? series.backdropURL : series.posterURL,
                     route: .series(id: series.id)
                 )
+            case nil:
+                return nil
             }
-            return (cards, response.nextPageToken)
         }
+        return (cards, response.nextPageToken)
     }
 
     private func deduplicated(_ incoming: [BrowseCard]) -> [BrowseCard] {
