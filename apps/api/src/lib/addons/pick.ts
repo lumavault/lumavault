@@ -12,6 +12,7 @@ import {
   PRESET_LADDER,
   QUALITY_PRESETS,
   REENCODE_VIDEO_CODECS,
+  SEEDER_HEALTH_BUCKETS,
   SKIPPED_RELEASE_TYPES,
   STORED_CANDIDATE_COUNT,
 } from './constants.js'
@@ -36,7 +37,8 @@ const GIB = 1024 ** 3
  * stored file. Any other preset ranks its own matches first, then steps down the ladder,
  * then falls back to the simple rule of 1080p, then 720p, then anything else. Remuxes count
  * only for the 4K Remux preset. Inside a tier, releases that hint at the chosen audio
- * language come first. The best STORED_CANDIDATE_COUNT ranked are stored.
+ * language come first, then releases in a healthier seeder bucket. The best
+ * STORED_CANDIDATE_COUNT ranked are stored.
  */
 export function rankCandidates(
   candidates: AddonCandidate[],
@@ -151,6 +153,7 @@ function rankForPlayNow(
       Number(!playsDirectly(a)) - Number(!playsDirectly(b)) ||
       resolutionRank(a) - resolutionRank(b) ||
       languageRank(a, chosen) - languageRank(b, chosen) ||
+      byHealth(a, b) ||
       byHistoryAndPack(a, b, context) ||
       bySeeders(a, b),
   )
@@ -179,12 +182,12 @@ function rankByLadder(
       const rule = tiers[a.tier]
       const byLanguage =
         languageRank(a.candidate, chosen) - languageRank(b.candidate, chosen)
-      // Outside every tier, resolution is the quality, so language waits for it.
+      // Outside every tier, resolution is the quality, so language and health wait for it.
       return (
         Number(isBadHash(a.candidate, context)) -
           Number(isBadHash(b.candidate, context)) ||
         a.tier - b.tier ||
-        (rule ? byLanguage : 0) ||
+        (rule ? byLanguage || byHealth(a.candidate, b.candidate) : 0) ||
         (context.relayFirst
           ? Number(!relayServable(a.candidate)) -
             Number(!relayServable(b.candidate))
@@ -197,6 +200,7 @@ function rankByLadder(
               rule.videoCodecs.indexOf(b.candidate.videoCodec)
           : resolutionRank(a.candidate) - resolutionRank(b.candidate) ||
             byLanguage ||
+            byHealth(a.candidate, b.candidate) ||
             byHistoryAndPack(a.candidate, b.candidate, context)) ||
         bySeeders(a.candidate, b.candidate)
       )
@@ -272,6 +276,17 @@ function relayServable(candidate: AddonCandidate): boolean {
 
 function bySeeders(a: AddonCandidate, b: AddonCandidate): number {
   return (b.seeders ?? -1) - (a.seeders ?? -1)
+}
+
+function byHealth(a: AddonCandidate, b: AddonCandidate): number {
+  return healthRank(a) - healthRank(b)
+}
+
+// The index of the candidate's seeder bucket, 0 for strong. Dead and unknown rank last.
+function healthRank(candidate: AddonCandidate): number {
+  const seeders = candidate.seeders ?? -1
+  const bucket = SEEDER_HEALTH_BUCKETS.findIndex((min) => seeders >= min)
+  return bucket === -1 ? SEEDER_HEALTH_BUCKETS.length : bucket
 }
 
 // The rules for every preset, checked in this order. Null when the candidate passes.

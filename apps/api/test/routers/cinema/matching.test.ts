@@ -31,6 +31,7 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
@@ -1283,14 +1284,16 @@ describe('MatchMediaFile', () => {
     ).toBe(Code.NotFound)
   })
 
-  it('releases HLS video and audio rendition objects and cascades audio_tracks when replacing an existing file', async () => {
+  it('releases HLS video, audio rendition and AAC fallback objects and cascades audio_tracks when replacing an existing file', async () => {
     const oldFile = await seedUnmatchedFile('Dune.Old.mp4', 2_000_000n)
     const newFile = await seedUnmatchedFile('Dune.New.mp4', 4_000_000n)
 
     const hlsVideoId = randomUUID()
     const renditionId = randomUUID()
+    const fallbackId = randomUUID()
     gateway.seed(hlsVideoId, 'dune-old.video.mp4', 1_500_000n)
     gateway.seed(renditionId, 'dune-fr.m4a', 120_000n)
+    gateway.seed(fallbackId, 'dune-fr.aac.m4a', 60_000n)
     await database.db.insert(iamObjectClaims).values([
       {
         objectId: hlsVideoId,
@@ -1306,11 +1309,17 @@ describe('MatchMediaFile', () => {
         app: 'cinema',
         bytes: 120_000n,
       },
+      {
+        objectId: fallbackId,
+        householdId: null,
+        uploadedBy: superAdmin.id,
+        app: 'cinema',
+        bytes: 60_000n,
+      },
     ])
     await database.db
-      .update(cinemaMediaFiles)
-      .set({ hlsVideoObjectId: hlsVideoId })
-      .where(eq(cinemaMediaFiles.id, oldFile.id))
+      .insert(cinemaVideoVariants)
+      .values({ mediaFileId: oldFile.id, objectId: hlsVideoId })
     await database.db.insert(cinemaAudioTracks).values([
       {
         mediaFileId: oldFile.id,
@@ -1330,6 +1339,7 @@ describe('MatchMediaFile', () => {
         channels: 2,
         isDefault: false,
         objectId: renditionId,
+        aacFallbackObjectId: fallbackId,
       },
     ])
 
@@ -1348,6 +1358,7 @@ describe('MatchMediaFile', () => {
     expect(gateway.deleted).toContain(oldFile.objectId)
     expect(gateway.deleted).toContain(hlsVideoId)
     expect(gateway.deleted).toContain(renditionId)
+    expect(gateway.deleted).toContain(fallbackId)
     expect(gateway.objects.has(hlsVideoId)).toBe(false)
     expect(gateway.objects.has(renditionId)).toBe(false)
 

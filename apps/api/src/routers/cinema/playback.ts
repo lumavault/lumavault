@@ -14,6 +14,7 @@ import { createPlaybackEvent } from '#/data/cinema/playback-event/create-playbac
 import type { CreatePlaybackEventInput } from '#/data/cinema/playback-event/types.js'
 import { getPlayableSeriesById } from '#/data/cinema/series/get-series.js'
 import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
+import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -117,10 +118,10 @@ export const module: ApiModule = {
         throw noPlayableSourceError(target)
       }
 
-      const audioTracks = await listAudioTracksByMediaFileId(
-        ctx.db,
-        lookup.source.file.id,
-      )
+      const [audioTracks, videoVariant] = await Promise.all([
+        listAudioTracksByMediaFileId(ctx.db, lookup.source.file.id),
+        getFirstVideoVariant(ctx.db, lookup.source.file.id),
+      ])
 
       const subtitles = await listActiveSubtitleTracksByMediaFileId(
         ctx.db,
@@ -149,7 +150,7 @@ export const module: ApiModule = {
         (track) => track.objectId !== null,
       ).length
       const sources =
-        lookup.source.file.hlsVideoObjectId !== null &&
+        videoVariant !== null &&
         renditionCount >= HLS_MIN_RENDITION_TRACKS &&
         supportsHlsContainer(req.capabilities)
           ? [

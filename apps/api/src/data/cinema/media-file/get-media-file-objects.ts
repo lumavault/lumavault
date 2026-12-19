@@ -1,21 +1,26 @@
+import { uuid } from '#/data/sql.js'
+import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaAudioTracks,
   cinemaMediaFiles,
   cinemaSubtitleTracks,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
-import { isNotNull, sql } from 'drizzle-orm'
+import { eq, isNotNull, sql } from 'drizzle-orm'
 import { unionAll, type AnyPgColumn } from 'drizzle-orm/pg-core'
 
 /**
- * Every Storage Gateway object a media file owns, one row each: the stored MP4, the HLS
- * video, every audio rendition, and every subtitle. Columns are mediaFileId, objectId, and
- * isVideo, true for the MP4 and the HLS video. Join it to object claims to size a file, so
- * sizes and eviction count the same objects. Column aliases are unique because Drizzle
- * writes them unqualified, so a name shared with a joined table would be ambiguous.
+ * Every Storage Gateway object a media file owns, one row each: the stored MP4, every video
+ * variant, every audio rendition and its AAC fallback, and every subtitle. Columns are
+ * mediaFileId, objectId, and isVideo, true for the MP4 and the video variants. Join it to
+ * object claims to size a file, so sizes and eviction count the same objects. Column aliases
+ * are unique because Drizzle writes them unqualified, so a name shared with a joined table
+ * would be ambiguous.
  */
 export function mediaFileObjects(db: DbOrTx) {
   const f = cinemaMediaFiles
+  const a = cinemaAudioTracks
   const objects = (
     mediaFileId: AnyPgColumn,
     objectId: AnyPgColumn,
@@ -28,19 +33,22 @@ export function mediaFileObjects(db: DbOrTx) {
   return unionAll(
     db.select(objects(f.id, f.objectId, true)).from(f),
     db
-      .select(objects(f.id, f.hlsVideoObjectId, true))
-      .from(f)
-      .where(isNotNull(f.hlsVideoObjectId)),
-    db
       .select(
         objects(
-          cinemaAudioTracks.mediaFileId,
-          cinemaAudioTracks.objectId,
-          false,
+          cinemaVideoVariants.mediaFileId,
+          cinemaVideoVariants.objectId,
+          true,
         ),
       )
-      .from(cinemaAudioTracks)
-      .where(isNotNull(cinemaAudioTracks.objectId)),
+      .from(cinemaVideoVariants),
+    db
+      .select(objects(a.mediaFileId, a.objectId, false))
+      .from(a)
+      .where(isNotNull(a.objectId)),
+    db
+      .select(objects(a.mediaFileId, a.aacFallbackObjectId, false))
+      .from(a)
+      .where(isNotNull(a.aacFallbackObjectId)),
     db
       .select(
         objects(
@@ -51,4 +59,18 @@ export function mediaFileObjects(db: DbOrTx) {
       )
       .from(cinemaSubtitleTracks),
   ).as('media_file_objects')
+}
+
+/** The object IDs of every object one media file owns, for releasing them with the file. */
+export async function listMediaFileObjectIds(
+  db: DbOrTx,
+  mediaFileId: string,
+): Promise<string[]> {
+  const objects = mediaFileObjects(db)
+  const rows = await db
+    .select({ objectId: objects.objectId })
+    .from(objects)
+    .where(eq(objects.mediaFileId, uuid(mediaFileId)))
+    .catch(noRowsOnBadUuid)
+  return rows.map((row) => row.objectId)
 }

@@ -18,18 +18,25 @@ import {
   episodeTarget,
   useRequestStatuses,
 } from '#/components/sources/use-request-status'
+import {
+  CastAndCrew,
+  type TitleCredits,
+} from '#/components/title/cast-and-crew'
 import { NotAvailableLabel } from '#/components/title/not-available'
 import { PlayButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
+import { TrailerButton } from '#/components/title/trailer-button'
 import { episodeCode } from '#/lib/format'
 import { nextEpisode, seasonLabel, sortedSeasons } from '#/lib/series'
 
 // extraAction renders at the end of the button row, for actions other features add.
 export function SeriesDetails({
   series,
+  details,
   extraAction,
 }: {
   series: Series
+  details: TitleCredits
   extraAction?: React.ReactNode
 }) {
   const seasons = sortedSeasons(series)
@@ -100,12 +107,16 @@ export function SeriesDetails({
           series.firstAirYear ? String(series.firstAirYear) : '',
           episodes ? `${episodes} episode${episodes === 1 ? '' : 's'}` : '',
         ].filter(Boolean)}
+        ageRating={series.ageRating}
+        score={series.score}
+        genres={details.genres.map((genre) => genre.name)}
         posterUrl={series.posterUrl}
         backdropUrl={series.backdropUrl}
         backdropFullUrl={series.backdropFullUrl}
         actions={
           <>
             {nextAction}
+            <TrailerButton trailers={details.trailers} />
             {extraAction}
           </>
         }
@@ -147,6 +158,8 @@ export function SeriesDetails({
           />
         </section>
       ) : null}
+
+      <CastAndCrew cast={details.cast} crew={details.crew} />
     </>
   )
 }

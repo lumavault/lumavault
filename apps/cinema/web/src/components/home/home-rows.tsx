@@ -3,7 +3,7 @@ import type {
   ShelfItem,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { ShelfCard } from '#/components/home/home-cards'
-import { MediaRow } from '#/components/home/media-row'
+import { MediaRow } from '#/components/title/media-row'
 
 function shelfItemKey(entry: ShelfItem, index: number): string {
   switch (entry.item.case) {

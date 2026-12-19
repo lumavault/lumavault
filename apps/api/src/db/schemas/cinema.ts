@@ -336,9 +336,6 @@ export const cinemaMediaFiles = cinemaSchema.table(
       .notNull()
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
-    hlsVideoObjectId: text('hls_video_object_id')
-      .unique()
-      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     filename: text('filename').notNull(),
     movieId: uuid('movie_id').references(() => cinemaMovies.id, {
       onDelete: 'set null',
@@ -397,6 +394,31 @@ export const cinemaMediaFiles = cinemaSchema.table(
   ],
 )
 
+// Video variants
+
+// One row per stored video fMP4 of a media file, which HLS playlists list as variants. Codec,
+// size and dynamic range are read from each object's own header. Deleting a media file
+// cascades its variant rows; callers must release the Gateway objects first.
+export const cinemaVideoVariants = cinemaSchema.table(
+  'video_variants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mediaFileId: uuid('media_file_id')
+      .notNull()
+      .references(() => cinemaMediaFiles.id, { onDelete: 'cascade' }),
+    objectId: text('object_id')
+      .notNull()
+      .unique()
+      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index('video_variants_media_file_id_idx').on(t.mediaFileId, t.createdAt),
+  ],
+)
+
 // Subtitle tracks
 
 // One row per stored WebVTT subtitle object attached to a Cinema media file. Deleting a
@@ -447,6 +469,10 @@ export const cinemaAudioTracks = cinemaSchema.table(
     objectId: text('object_id')
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    // A stereo or 5.1 AAC copy for players that cannot decode the stored track.
+    aacFallbackObjectId: text('aac_fallback_object_id')
+      .unique()
+      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -454,6 +480,10 @@ export const cinemaAudioTracks = cinemaSchema.table(
   (t) => [
     check('audio_tracks_stream_index_nonnegative', sql`${t.streamIndex} >= 0`),
     check('audio_tracks_channels_positive', sql`${t.channels} > 0`),
+    check(
+      'audio_tracks_fallback_needs_object',
+      sql`${t.aacFallbackObjectId} is null or ${t.objectId} is not null`,
+    ),
     uniqueIndex('audio_tracks_media_file_stream_index_unique').on(
       t.mediaFileId,
       t.streamIndex,

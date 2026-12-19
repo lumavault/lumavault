@@ -185,8 +185,8 @@ describe('Cinema home', () => {
 
     await screen.findByRole('region', { name: 'Recently Added' })
     expect(
-      row('Recently Added').getByRole('link', { name: 'Play Arrival' }),
-    ).toHaveAttribute('href', '/watch/movie/m-arrival')
+      row('Recently Added').getByRole('link', { name: 'Arrival' }),
+    ).toHaveAttribute('href', '/movie/m-arrival')
     expect(
       row('Recently Added').getByRole('link', { name: 'Severance' }),
     ).toHaveAttribute('href', '/series/s-severance')
@@ -209,8 +209,8 @@ describe('Cinema home', () => {
         .map((heading) => heading.textContent),
     ).toEqual(['Science Fiction', 'Recently Added'])
     expect(
-      row('Science Fiction').getByRole('link', { name: 'Play Arrival' }),
-    ).toHaveAttribute('href', '/watch/movie/m-arrival')
+      row('Science Fiction').getByRole('link', { name: 'Arrival' }),
+    ).toHaveAttribute('href', '/movie/m-arrival')
     expect(
       row('Science Fiction').getByRole('link', { name: 'Andor' }),
     ).toHaveAttribute('href', '/series/s-andor')
@@ -220,7 +220,7 @@ describe('Cinema home', () => {
     renderHome()
 
     await screen.findByRole('region', { name: 'Recently Added' })
-    const card = row('Recently Added').getByRole('link', { name: 'Play Dune' })
+    const card = row('Recently Added').getByRole('link', { name: 'Dune' })
     const art = within(card).getByRole('img', { name: 'Dune' })
     expect(art.tagName).toBe('DIV')
     expect(art).toHaveTextContent('Dune')
@@ -231,17 +231,17 @@ describe('Cinema home', () => {
 
     await screen.findByRole('region', { name: 'Recently Added' })
     const recent = row('Recently Added')
-    const first = recent.getByRole('link', { name: 'Play Arrival' })
+    const first = recent.getByRole('link', { name: 'Arrival' })
     first.focus()
 
     fireEvent.keyDown(first, { key: 'ArrowRight' })
-    expect(recent.getByRole('link', { name: 'Play Dune' })).toHaveFocus()
+    expect(recent.getByRole('link', { name: 'Dune' })).toHaveFocus()
 
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
     expect(recent.getByRole('link', { name: 'Severance' })).toHaveFocus()
 
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
-    expect(recent.getByRole('link', { name: 'Play Dune' })).toHaveFocus()
+    expect(recent.getByRole('link', { name: 'Dune' })).toHaveFocus()
   })
 
   it('leaves out empty rows', async () => {

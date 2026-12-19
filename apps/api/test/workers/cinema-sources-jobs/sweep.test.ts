@@ -857,7 +857,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     ])
   })
 
-  it('picks the info hash that succeeded for episode 1 over a higher-seeder single episode and keeps fresh fallbacks', async () => {
+  it('picks the info hash that succeeded for episode 1 over a higher-seeder single episode in the same health bucket and keeps fresh fallbacks', async () => {
     const provenHash = '1'.repeat(40)
     const freshHashA = '2'.repeat(40)
     const freshHashB = '3'.repeat(40)
@@ -871,7 +871,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
       releaseGroup: 'FLUX',
     })
     streams.set(ALPHA_URL, [
-      torrent('ep2-single-popular', 500, {
+      torrent('ep2-single-popular', 45, {
         source: {
           kind: 'torrent',
           infoHash: freshHashA,
@@ -889,7 +889,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
         },
         packScope: 'season',
       }),
-      torrent('ep2-single-backup', 200, {
+      torrent('ep2-single-backup', 40, {
         source: {
           kind: 'torrent',
           infoHash: freshHashB,
@@ -929,7 +929,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
       releaseGroup: 'FLUX',
     })
     streams.set(ALPHA_URL, [
-      torrent('s2-other-pack', 600, {
+      torrent('s2-other-pack', 45, {
         source: {
           kind: 'torrent',
           infoHash: otherPackHash,
@@ -993,7 +993,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
           trackers: [],
         },
       }),
-      torrent('fresh-movie', 200, {
+      torrent('fresh-movie', 40, {
         source: {
           kind: 'torrent',
           infoHash: freshHash,

@@ -23,6 +23,7 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
@@ -247,13 +248,17 @@ async function attachClaimedFile(options: {
     .insert(cinemaMediaFiles)
     .values({
       objectId,
-      hlsVideoObjectId: options.hlsVideoObjectId ?? null,
       filename: options.filename ?? 'movie.mp4',
       movieId: options.movieId ?? null,
       episodeId: options.episodeId ?? null,
       container: options.container ?? 'mp4',
     })
     .returning()
+  if (options.hlsVideoObjectId) {
+    await database.db
+      .insert(cinemaVideoVariants)
+      .values({ mediaFileId: row!.id, objectId: options.hlsVideoObjectId })
+  }
   return row!
 }
 

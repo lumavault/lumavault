@@ -13,7 +13,6 @@ import {
   NOT_AVAILABLE_ART_CLASS,
   NotAvailableLabel,
 } from '#/components/title/not-available'
-import { PlayLink } from '#/components/title/play-link'
 import { TitleArt } from '#/components/title/title-art'
 
 // Width defaults to the fixed row size; grids pass their own so cards fill a column.
@@ -46,42 +45,28 @@ export function MovieCard({
   widthClassName = POSTER_WIDTH_CLASS,
   action,
 }: PosterCardProps & { movie: Movie }) {
-  if (!movie.available) {
-    // Nothing to play, so the card opens the movie page, which offers requests.
-    return (
-      <CardFrame widthClassName={widthClassName} action={action}>
-        <Link
-          to="/movie/$movieId"
-          params={{ movieId: movie.id }}
-          aria-label={`${movie.title}, not available`}
-          className={`${CARD_LINK_CLASS} w-full`}
-        >
-          <TitleArt
-            title={movie.title}
-            src={movie.posterUrl}
-            aspect="poster"
-            className={artClassName(false)}
-          />
-          <NotAvailableLabel className="mt-2 block text-xs" />
-        </Link>
-      </CardFrame>
-    )
-  }
-
+  // The card opens the movie page; Play starts from there. When the file is gone
+  // the page offers requests instead.
   return (
     <CardFrame widthClassName={widthClassName} action={action}>
-      <PlayLink
-        playable={{ case: 'movieId', value: movie.id }}
-        aria-label={`Play ${movie.title}`}
+      <Link
+        to="/movie/$movieId"
+        params={{ movieId: movie.id }}
+        aria-label={
+          movie.available ? movie.title : `${movie.title}, not available`
+        }
         className={`${CARD_LINK_CLASS} w-full`}
       >
         <TitleArt
           title={movie.title}
           src={movie.posterUrl}
           aspect="poster"
-          className={ART_HOVER_CLASS}
+          className={artClassName(movie.available)}
         />
-      </PlayLink>
+        {movie.available ? null : (
+          <NotAvailableLabel className="mt-2 block text-xs" />
+        )}
+      </Link>
     </CardFrame>
   )
 }

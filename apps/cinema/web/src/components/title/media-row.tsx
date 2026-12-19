@@ -40,6 +40,7 @@ function useScrollEdges(ref: React.RefObject<HTMLElement | null>) {
 }
 
 // Left and Right move focus between cards and bring the newly focused card into view.
+// A card without a link or button can opt in with tabindex 0.
 function moveFocus(event: React.KeyboardEvent<HTMLUListElement>) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
     return
@@ -49,7 +50,7 @@ function moveFocus(event: React.KeyboardEvent<HTMLUListElement>) {
     event.key === 'ArrowRight'
       ? current?.nextElementSibling
       : current?.previousElementSibling
-  const target = next?.querySelector<HTMLElement>('a, button')
+  const target = next?.querySelector<HTMLElement>('a, button, [tabindex="0"]')
   if (target) {
     event.preventDefault()
     target.focus({ preventScroll: true })

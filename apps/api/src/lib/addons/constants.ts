@@ -186,6 +186,11 @@ export const PREFERRED_RESOLUTIONS: readonly AddonResolution[] = [
   '720p',
 ]
 
+// The fewest seeders each health bucket takes, healthiest first: strong, OK, then weak.
+// Below the last is dead, as is an unknown count. Buckets rank above release type and
+// codec, so a near-dead torrent loses to a healthy one of the same quality tier.
+export const SEEDER_HEALTH_BUCKETS: readonly number[] = [50, 5, 1]
+
 // Language every title is accepted in besides its original language.
 export const FALLBACK_LANGUAGE = 'en'
 

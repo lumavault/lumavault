@@ -8,13 +8,14 @@ import { getAudioTrackByObjectId } from '#/data/cinema/audio/get-audio-tracks.js
 import type { NewAudioTrack } from '#/data/cinema/audio/types.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
 import {
-  getMediaFileByHlsVideoObjectId,
   getMediaFileById,
   getMediaFileByObjectId,
   getMediaFilePage,
 } from '#/data/cinema/media-file/get-media-file.js'
 import type { MediaContainerValue } from '#/data/cinema/media-file/types.js'
 import { getSubtitleTrackByObjectId } from '#/data/cinema/subtitle/get-subtitle.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
+import { getVideoVariantByObjectId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { getActiveObjectClaim } from '#/data/iam/object-claim/get-object-claim.js'
 import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-reservation.js'
 import { isUniqueViolation } from '#/db/errors.js'
@@ -157,7 +158,7 @@ async function claimOptionalHlsVideoUpload(
   const [existingMediaFile, existingHlsVideo, existingSubtitle, existingAudio] =
     await Promise.all([
       getMediaFileByObjectId(ctx.db, objectId),
-      getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+      getVideoVariantByObjectId(ctx.db, objectId),
       getSubtitleTrackByObjectId(ctx.db, objectId),
       getAudioTrackByObjectId(ctx.db, objectId),
     ])
@@ -221,7 +222,7 @@ async function claimAudioTrackUploads(
         existingAudio,
       ] = await Promise.all([
         getMediaFileByObjectId(ctx.db, objectId),
-        getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+        getVideoVariantByObjectId(ctx.db, objectId),
         getSubtitleTrackByObjectId(ctx.db, objectId),
         getAudioTrackByObjectId(ctx.db, objectId),
       ])
@@ -312,7 +313,7 @@ async function validateAudioTracks(
       ] = await Promise.all([
         getActiveObjectClaim(ctx.db, trackObjectId),
         getMediaFileByObjectId(ctx.db, trackObjectId),
-        getMediaFileByHlsVideoObjectId(ctx.db, trackObjectId),
+        getVideoVariantByObjectId(ctx.db, trackObjectId),
         getSubtitleTrackByObjectId(ctx.db, trackObjectId),
         getAudioTrackByObjectId(ctx.db, trackObjectId),
       ])
@@ -390,7 +391,7 @@ export const module: ApiModule = {
       const [existing, existingHlsVideo, existingSubtitle, existingAudio] =
         await Promise.all([
           getMediaFileByObjectId(ctx.db, objectId),
-          getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+          getVideoVariantByObjectId(ctx.db, objectId),
           getSubtitleTrackByObjectId(ctx.db, objectId),
           getAudioTrackByObjectId(ctx.db, objectId),
         ])
@@ -468,10 +469,12 @@ export const module: ApiModule = {
         row = await ctx.db.transaction(async (tx) => {
           const created = await createMediaFile(tx, {
             objectId,
-            hlsVideoObjectId,
             filename: stored.filename,
             container,
           })
+          if (hlsVideoObjectId) {
+            await createVideoVariant(tx, created.id, hlsVideoObjectId)
+          }
           await createAudioTracks(tx, created.id, normalizedTracks)
           // Reads the size back so it adds up every object the file owns, not the MP4 alone.
           return (await getMediaFileById(tx, created.id))!

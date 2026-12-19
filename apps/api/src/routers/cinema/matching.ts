@@ -1,10 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { listAudioTrackObjectIdsByMediaFileIds } from '#/data/cinema/audio/get-audio-tracks.js'
-import {
-  getMediaFileById,
-  getOriginalMediaFileByTarget,
-} from '#/data/cinema/media-file/get-media-file.js'
+import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
 import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
@@ -115,22 +111,6 @@ export const module: ApiModule = {
 
       const outcome = await ctx.db.transaction(async (tx) => {
         const linkTarget = await upsertCatalogTarget(tx, fetched)
-        const currentTarget =
-          linkTarget.kind === 'movie'
-            ? { kind: 'movie' as const, id: linkTarget.movieId }
-            : { kind: 'episode' as const, id: linkTarget.episodeId }
-        const previousOriginal = await getOriginalMediaFileByTarget(
-          tx,
-          currentTarget,
-        )
-        const replacedAudioObjectIds =
-          previousOriginal.status === 'ok' &&
-          previousOriginal.source.file.id !== mediaFileId
-            ? await listAudioTrackObjectIdsByMediaFileIds(tx, [
-                previousOriginal.source.file.id,
-              ])
-            : []
-
         const linked = await linkMediaFileToTarget(tx, {
           mediaFileId,
           target: linkTarget,
@@ -143,12 +123,8 @@ export const module: ApiModule = {
         return details
           ? {
               details,
-              replacedObjectId: linked.replacedObjectId,
-              replacedHlsVideoObjectId: linked.replacedHlsVideoObjectId,
-              replacedSubtitleObjectIds: linked.replacedSubtitleObjectIds,
-              replacedAudioObjectIds: linked.replacedObjectId
-                ? replacedAudioObjectIds
-                : [],
+              replacedFileId: linked.replacedFileId,
+              replacedObjectIds: linked.replacedObjectIds,
             }
           : null
       })
@@ -159,21 +135,13 @@ export const module: ApiModule = {
 
       // Release replaced objects only after the database swap commits so no live row ever
       // points at a deleted Gateway object.
-      const toRelease = [
-        ...(outcome.replacedObjectId ? [outcome.replacedObjectId] : []),
-        ...(outcome.replacedHlsVideoObjectId
-          ? [outcome.replacedHlsVideoObjectId]
-          : []),
-        ...outcome.replacedSubtitleObjectIds,
-        ...outcome.replacedAudioObjectIds,
-      ]
-      if (toRelease.length > 0) {
-        await releaseObjectsBestEffort(ctx, toRelease)
+      if (outcome.replacedObjectIds.length > 0) {
+        await releaseObjectsBestEffort(ctx, outcome.replacedObjectIds)
       }
 
       return {
         file: mediaFileToWire(outcome.details),
-        replacedExisting: outcome.replacedObjectId !== null,
+        replacedExisting: outcome.replacedFileId !== null,
       }
     })
   },

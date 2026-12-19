@@ -49,6 +49,7 @@ import {
   cinemaMovies,
   cinemaSeries,
   cinemaSubtitleTracks,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
@@ -624,7 +625,11 @@ describe('a fake downloader working a job', () => {
       .select()
       .from(cinemaMediaFiles)
       .where(eq(cinemaMediaFiles.id, mediaFileId))
-    expect(file?.hlsVideoObjectId).toBe(hlsVideoObjectId)
+    const variants = await ctx.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+    expect(variants.map((v) => v.objectId)).toEqual([hlsVideoObjectId])
     const claims = await ctx.db.select().from(iamObjectClaims)
     for (const id of [objectId, hlsVideoObjectId, hindi, tamil]) {
       expect(claims.find((row) => row.objectId === id)).toMatchObject({
@@ -674,7 +679,12 @@ describe('a fake downloader working a job', () => {
       .select()
       .from(cinemaMediaFiles)
       .where(eq(cinemaMediaFiles.id, mediaFileId))
-    expect(file?.hlsVideoObjectId).toBeNull()
+    expect(
+      await ctx.db
+        .select()
+        .from(cinemaVideoVariants)
+        .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId)),
+    ).toEqual([])
     const playback = await cinemaClient(admin.headers).getPlayback({
       target: { target: { case: 'movieId', value: file!.movieId! } },
       capabilities: { containers: ['mp4', 'hls'] },
@@ -958,18 +968,19 @@ describe('swapping in an upgraded copy', () => {
       hls: `obj-old-hls-${suffix}`,
       subtitle: `obj-old-sub-${suffix}`,
       audio: `obj-old-audio-${suffix}`,
+      fallback: `obj-old-fallback-${suffix}`,
     }
     await ctx.db.insert(iamObjectClaims).values([
       { objectId: objects.video, app: 'cinema', bytes: 5000n },
       { objectId: objects.hls, app: 'cinema', bytes: 4000n },
       { objectId: objects.subtitle, app: 'cinema', bytes: 10n },
       { objectId: objects.audio, app: 'cinema', bytes: 20n },
+      { objectId: objects.fallback, app: 'cinema', bytes: 15n },
     ])
     const [file] = await ctx.db
       .insert(cinemaMediaFiles)
       .values({
         objectId: objects.video,
-        hlsVideoObjectId: objects.hls,
         filename: 'old.mp4',
         container: 'mp4',
         movieId: movie!.id,
@@ -984,6 +995,9 @@ describe('swapping in an upgraded copy', () => {
             }),
       })
       .returning()
+    await ctx.db
+      .insert(cinemaVideoVariants)
+      .values({ mediaFileId: file!.id, objectId: objects.hls })
     await ctx.db.insert(cinemaSubtitleTracks).values({
       mediaFileId: file!.id,
       objectId: objects.subtitle,
@@ -993,6 +1007,7 @@ describe('swapping in an upgraded copy', () => {
       mediaFileId: file!.id,
       streamIndex: 1,
       objectId: objects.audio,
+      aacFallbackObjectId: objects.fallback,
     })
     return { movie: movie!, file: file!, objects }
   }
