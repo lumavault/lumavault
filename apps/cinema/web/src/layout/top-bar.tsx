@@ -62,23 +62,12 @@ function MobileNavMenu() {
           render={
             <Link
               to="/browse"
-              search={{ tab: 'movies' }}
               className={MOBILE_ITEM_CLASS}
+              activeOptions={{ includeSearch: false }}
             />
           }
         >
-          Movies
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          render={
-            <Link
-              to="/browse"
-              search={{ tab: 'series' }}
-              className={MOBILE_ITEM_CLASS}
-            />
-          }
-        >
-          Series
+          Browse
         </DropdownMenuItem>
         <DropdownMenuItem
           render={<Link to="/my-list" className={MOBILE_ITEM_CLASS} />}
@@ -137,17 +126,10 @@ export function TopBar() {
           </Link>
           <Link
             to="/browse"
-            search={{ tab: 'movies' }}
             className={NAV_LINK_CLASS}
+            activeOptions={{ includeSearch: false }}
           >
-            Movies
-          </Link>
-          <Link
-            to="/browse"
-            search={{ tab: 'series' }}
-            className={NAV_LINK_CLASS}
-          >
-            Series
+            Browse
           </Link>
           <Link to="/my-list" className={NAV_LINK_CLASS}>
             My List

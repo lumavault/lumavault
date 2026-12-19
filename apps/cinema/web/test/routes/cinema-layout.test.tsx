@@ -12,14 +12,14 @@ afterEach(() => {
 
 describe('Cinema layout', () => {
   it('sends signed-out visitors to the Portal login with a way back', async () => {
-    renderCinema({ unauthenticated: true, initialPath: '/browse?tab=series' })
+    renderCinema({ unauthenticated: true, initialPath: '/browse?type=series' })
 
     await waitFor(() => expect(goToUrl).toHaveBeenCalledTimes(1))
     const loginUrl = new URL(vi.mocked(goToUrl).mock.calls[0]![0])
     expect(loginUrl.origin).toBe('http://localhost:3000')
     expect(loginUrl.pathname).toBe('/login')
     expect(loginUrl.searchParams.get('returnTo')).toBe(
-      'http://localhost:3002/browse?tab=series',
+      'http://localhost:3002/browse?type=series',
     )
   })
 
@@ -85,24 +85,23 @@ describe('Cinema layout', () => {
       'href',
       '/',
     )
-    expect(screen.getByRole('link', { name: 'Movies' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Browse' })).toHaveAttribute(
       'href',
-      '/browse?tab=movies',
+      '/browse',
     )
-    expect(screen.getByRole('link', { name: 'Series' })).toHaveAttribute(
-      'href',
-      '/browse?tab=series',
-    )
+    expect(
+      screen.queryByRole('link', { name: 'Movies' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'Series' }),
+    ).not.toBeInTheDocument()
   })
 
-  it('marks only the current section as active', async () => {
-    renderCinema({ initialPath: '/browse?tab=series' })
+  it('marks only the current section as active, whatever the Browse filters', async () => {
+    renderCinema({ initialPath: '/browse?type=series&sort=title' })
 
-    const series = await screen.findByRole('link', { name: 'Series' })
-    await waitFor(() => expect(series).toHaveAttribute('data-status', 'active'))
-    expect(screen.getByRole('link', { name: 'Movies' })).not.toHaveAttribute(
-      'data-status',
-    )
+    const browse = await screen.findByRole('link', { name: 'Browse' })
+    await waitFor(() => expect(browse).toHaveAttribute('data-status', 'active'))
     expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute(
       'data-status',
     )
@@ -138,13 +137,9 @@ describe('Cinema layout', () => {
     expect(
       await screen.findByRole('menuitem', { name: 'Home' }),
     ).toHaveAttribute('href', '/')
-    expect(screen.getByRole('menuitem', { name: 'Movies' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Browse' })).toHaveAttribute(
       'href',
-      '/browse?tab=movies',
-    )
-    expect(screen.getByRole('menuitem', { name: 'Series' })).toHaveAttribute(
-      'href',
-      '/browse?tab=series',
+      '/browse',
     )
     expect(screen.getByRole('menuitem', { name: 'Discover' })).toHaveAttribute(
       'href',
@@ -157,7 +152,7 @@ describe('Cinema layout', () => {
   })
 
   it('closes the mobile search overlay without losing an active search query', async () => {
-    renderCinema({ initialPath: '/browse?tab=movies&q=dune' })
+    renderCinema({ initialPath: '/browse?q=dune' })
 
     expect(
       await screen.findByRole('searchbox', { name: 'Search titles' }),

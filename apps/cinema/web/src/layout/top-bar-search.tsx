@@ -25,7 +25,7 @@ export function TopBarSearch() {
       if (q === '' && !onBrowse) return
       void navigate({
         to: '/browse',
-        search: q ? { tab: browse.tab, q } : { tab: browse.tab },
+        search: q ? { q } : {},
         replace: onBrowse,
       })
     },
