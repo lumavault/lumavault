@@ -18,3 +18,12 @@ export interface SimilarTitle {
   backdropPath: string | null
   libraryId: string | null
 }
+
+/**
+ * A similar title with the active poster and backdrop object IDs of its library title, so a
+ * page shows stored art for titles in the library. Both are null outside the library.
+ */
+export interface SimilarTitleWithArt extends SimilarTitle {
+  posterObjectId: string | null
+  backdropObjectId: string | null
+}

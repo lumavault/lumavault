@@ -3,6 +3,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import {
   CrewRole,
   type CastMemberSchema,
+  type CatalogSearchResultSchema,
   type CrewMemberSchema,
   type EpisodeSchema,
   type PersonSchema,
@@ -15,7 +16,7 @@ import type { CatalogEpisode } from '#/data/cinema/episode/types.js'
 import type { GenreRow } from '#/data/cinema/genre/types.js'
 import type { PersonSummary } from '#/data/cinema/person/types.js'
 import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
-import type { SimilarTitle } from '#/data/cinema/similar-title/types.js'
+import type { SimilarTitleWithArt } from '#/data/cinema/similar-title/types.js'
 import type { StoredTrailer } from '#/db/schemas/cinema.js'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
@@ -121,13 +122,34 @@ export interface TitleDetails {
   genres: Pick<GenreRow, 'id' | 'name'>[]
   credits: TitleCredit[]
   trailers: StoredTrailer[]
-  similar: SimilarTitle[]
+  similar: SimilarTitleWithArt[]
 }
 
 /**
- * A title's details as the GetMovie and GetSeries response fields. Photos are signed
- * LumaVault links; similar titles' art goes through the image proxy, like catalog search.
+ * A similar title as a CatalogSearchResult. A library title shows its stored art as signed
+ * LumaVault links; a title outside the library goes through the image proxy.
  */
+export function similarTitleToWire(
+  similar: SimilarTitleWithArt,
+  artUrl: ArtUrlSigner,
+  imageUrl: CatalogImageUrlSigner,
+): MessageInitShape<typeof CatalogSearchResultSchema> {
+  const wire = catalogSearchResultToWire(
+    { ...similar, releaseYear: similar.year },
+    similar.libraryId ?? undefined,
+    imageUrl,
+  )
+  if (similar.libraryId === null) {
+    return wire
+  }
+  return {
+    ...wire,
+    posterUrl: artUrl(similar.posterObjectId),
+    backdropUrl: artUrl(similar.backdropObjectId),
+  }
+}
+
+/** A title's details as the GetMovie and GetSeries response fields. */
 export function titleDetailsToWire(
   details: TitleDetails,
   artUrl: ArtUrlSigner,
@@ -148,11 +170,7 @@ export function titleDetailsToWire(
     crew,
     trailers: details.trailers.map(trailerToWire),
     similarTitles: details.similar.map((s) =>
-      catalogSearchResultToWire(
-        { ...s, releaseYear: s.year },
-        s.libraryId ?? undefined,
-        imageUrl,
-      ),
+      similarTitleToWire(s, artUrl, imageUrl),
     ),
   }
 }

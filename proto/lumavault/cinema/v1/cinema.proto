@@ -751,7 +751,8 @@ message CatalogSearchResult {
   bool in_library = 6;
   // Library movie or series ID when in_library is true, otherwise empty.
   string library_id = 7;
-  // Poster and backdrop links served through the API image proxy, empty when the title has none.
+  // Poster and backdrop links, empty when the title has none. Similar titles in the library use
+  // signed Gateway URLs for their stored art; every other result goes through the API image proxy.
   string poster_url = 8;
   string backdrop_url = 9;
 }

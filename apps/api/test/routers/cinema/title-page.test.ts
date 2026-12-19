@@ -116,7 +116,14 @@ describe('GetMovie title details', () => {
     const movie = await insertMovie({ tmdbId: 603, title: 'The Matrix' })
     await attachFile({ movieId: movie.id })
     // Similar movie 604 is playable; similar series 1399 is in the library but evicted.
-    const reloaded = await insertMovie({ tmdbId: 604, title: 'Reloaded' })
+    // A library title shows its stored art, so only its active poster is signed.
+    const reloadedPoster = await claimObject()
+    const reloaded = await insertMovie({
+      tmdbId: 604,
+      title: 'Reloaded',
+      posterObjectId: reloadedPoster,
+      backdropObjectId: await claimObject({ releasedAt: new Date() }),
+    })
     await attachFile({ movieId: reloaded.id })
     await insertSeries({ tmdbId: 1399, title: 'Some Series' })
     await updateMovieDetails(
@@ -184,7 +191,7 @@ describe('GetMovie title details', () => {
       libraryId: reloaded.id,
       backdropUrl: '',
     })
-    expectProxyUrl(similarMovie!.posterUrl, 'poster', 'r.jpg')
+    expectSignedStreamUrl(similarMovie!.posterUrl, reloadedPoster)
     expect(similarSeries).toMatchObject({
       tmdbId: 1399,
       kind: CatalogKind.SERIES,
