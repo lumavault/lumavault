@@ -8,15 +8,15 @@ extension DownloadEngine {
     func handle(_ event: DownloadTaskEvent) {
         let ref = TaskRef(network: event.network, taskID: event.taskID)
         let id = event.entryID
-        if let cancelledEntry = cancelling[ref] {
+        if let cancelled = cancelling[ref] {
             // A cancelled task can still name its partial asset, which the resume needs.
-            if case .location(let url) = event.kind {
-                saveLocation(url, for: cancelledEntry)
+            if case .location(let url) = event.kind, cancelled.keepsLocation {
+                saveLocation(url, for: cancelled.entryID)
             }
             if case .finished = event.kind {
                 cancelling[ref] = nil
-                if !cancelling.values.contains(cancelledEntry), runAfterCancel.remove(cancelledEntry) != nil {
-                    spawnRun(cancelledEntry)
+                if !isCancelling(cancelled.entryID), runAfterCancel.remove(cancelled.entryID) != nil {
+                    spawnRun(cancelled.entryID)
                 }
             }
             return

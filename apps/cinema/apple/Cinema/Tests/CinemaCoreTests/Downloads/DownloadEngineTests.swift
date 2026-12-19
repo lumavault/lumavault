@@ -470,6 +470,19 @@ struct DownloadEngineTests {
         #expect(!FileManager.default.fileExists(atPath: asset.path))
     }
 
+    @Test func aLateLocationFromADeletedTaskNeverReachesTheNewEntry() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+
+        // Download again: the old task is cancelled by the delete, then names its old asset.
+        try await h.engine.start(DownloadEngineHarness.movie())
+        let old = try h.makeAsset("old.movpkg")
+        h.wifi.send(1, id, .location(old))
+        #expect(h.engine.entry(id)?.assetPath == "")
+    }
+
     @Test func prefersSurroundAudioThenTheHighestBitRate() {
         let candidates = [
             DownloadVariantCandidate(channelCount: 2, peakBitRate: 9_000_000),

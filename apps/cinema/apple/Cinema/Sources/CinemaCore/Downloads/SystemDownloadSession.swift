@@ -7,10 +7,13 @@ import Foundation
 // cellular, Personal Hotspot (expensive) and Low Data Mode (constrained) networks.
 @MainActor
 public final class SystemDownloadSession: NSObject, AssetDownloadSession {
+    static let progressInterval: TimeInterval = 0.5
+
     public let network: DownloadNetwork
     private var session: AVAssetDownloadURLSession?
     private var tasks: [Int: URLSessionTask] = [:]
     private var progressObservations: [Int: NSKeyValueObservation] = [:]
+    private var lastProgressSent: [Int: Date] = [:]
     private var onEvent: (@MainActor (DownloadTaskEvent) -> Void)?
     // iOS hands this over when it wakes the app for this session's events.
     var backgroundCompletion: (() -> Void)?
@@ -117,6 +120,13 @@ public final class SystemDownloadSession: NSObject, AssetDownloadSession {
             let fraction = progress.fractionCompleted
             Task { @MainActor in
                 guard let self, let task, self.tasks[taskID] != nil else { return }
+                // Progress can change many times a second; the list needs a few updates a second.
+                let now = Date()
+                if fraction < 1, let last = self.lastProgressSent[taskID],
+                   now.timeIntervalSince(last) < Self.progressInterval {
+                    return
+                }
+                self.lastProgressSent[taskID] = now
                 self.send(task, .progress(fraction: fraction, bytesReceived: task.countOfBytesReceived))
             }
         }
@@ -128,6 +138,7 @@ public final class SystemDownloadSession: NSObject, AssetDownloadSession {
         if case .finished = kind {
             tasks[task.taskIdentifier] = nil
             progressObservations[task.taskIdentifier] = nil
+            lastProgressSent[task.taskIdentifier] = nil
         } else {
             track(task)
         }

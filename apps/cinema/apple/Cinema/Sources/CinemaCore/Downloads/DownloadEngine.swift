@@ -50,8 +50,15 @@ public final class DownloadEngine {
     @ObservationIgnored var isConnected = false
     // The one task each active entry runs on.
     @ObservationIgnored var tasks: [String: TaskRef] = [:]
-    // Tasks the engine cancelled whose finished event hasn't come yet, by entry ID.
-    @ObservationIgnored var cancelling: [TaskRef: String] = [:]
+    struct CancelledTask {
+        var entryID: String
+        // Pause, stop and the cellular switch keep the partial asset, so its location matters.
+        // Delete and a person switch don't, and a late location must not reach a new entry.
+        var keepsLocation: Bool
+    }
+
+    // Tasks the engine cancelled whose finished event hasn't come yet.
+    @ObservationIgnored var cancelling: [TaskRef: CancelledTask] = [:]
     // Entries to run once their cancelled task reports in, so two tasks never share an asset.
     @ObservationIgnored var runAfterCancel: Set<String> = []
     @ObservationIgnored var starting: Set<String> = []
@@ -110,7 +117,7 @@ public final class DownloadEngine {
             attempts[id, default: 0] += 1
         }
         for id in Array(tasks.keys) {
-            cancelCurrentTask(id)
+            cancelCurrentTask(id, keepsLocation: false)
         }
         for id in Array(retries.keys) {
             cancelRetry(id)
@@ -212,7 +219,7 @@ public final class DownloadEngine {
 
     public func pause(_ id: String) {
         guard let index = index(of: id), entries[index].isActive else { return }
-        halt(id)
+        halt(id, keepsLocation: true)
         entries[index].state = .paused
         save()
     }
@@ -228,7 +235,7 @@ public final class DownloadEngine {
     // Stops a download for good with a reason the tab explains.
     public func stop(_ id: String, reason: DownloadStopReason) {
         guard let index = index(of: id), entries[index].state != .downloaded else { return }
-        halt(id)
+        halt(id, keepsLocation: true)
         entries[index].state = .stopped
         entries[index].stopReason = reason
         save()
@@ -237,7 +244,7 @@ public final class DownloadEngine {
     // Cancels the task, removes the asset at its saved location, then the entry.
     public func delete(_ entry: DownloadEntry) async {
         guard let store, !isIndexUnreadable else { return }
-        halt(entry.id)
+        halt(entry.id, keepsLocation: false)
         // The caller's copy may predate the saved asset location.
         let entry = self.entry(entry.id) ?? entry
         let snapshot = entries
@@ -281,7 +288,7 @@ public final class DownloadEngine {
 
     func run(_ id: String) async {
         guard let entry = entry(id), entry.isActive, tasks[id] == nil, !starting.contains(id) else { return }
-        if cancelling.values.contains(id) {
+        if isCancelling(id) {
             runAfterCancel.insert(id)
             return
         }
@@ -305,7 +312,7 @@ public final class DownloadEngine {
             }
             guard network == self.network else {
                 // The cellular setting flipped while starting: run again on the other session.
-                cancel(ref, entryID: id)
+                cancel(ref, entryID: id, keepsLocation: true)
                 runAfterCancel.insert(id)
                 return
             }
@@ -328,7 +335,7 @@ public final class DownloadEngine {
     func moveToCurrentNetwork() async {
         let moving = tasks.filter { $0.value.network != network }.map(\.key)
         for id in moving {
-            cancelCurrentTask(id)
+            cancelCurrentTask(id, keepsLocation: true)
         }
         for id in moving {
             await run(id)
@@ -344,20 +351,24 @@ public final class DownloadEngine {
         bytesBeforeTask[entryID] = isNew ? entry(entryID)?.bytesDownloaded ?? 0 : nil
     }
 
-    func cancel(_ ref: TaskRef, entryID: String) {
-        cancelling[ref] = entryID
+    func cancel(_ ref: TaskRef, entryID: String, keepsLocation: Bool = false) {
+        cancelling[ref] = CancelledTask(entryID: entryID, keepsLocation: keepsLocation)
         sessions[ref.network]?.cancelTask(ref.taskID)
     }
 
-    func cancelCurrentTask(_ id: String) {
+    func cancelCurrentTask(_ id: String, keepsLocation: Bool) {
         guard let ref = tasks.removeValue(forKey: id) else { return }
-        cancel(ref, entryID: id)
+        cancel(ref, entryID: id, keepsLocation: keepsLocation)
+    }
+
+    func isCancelling(_ id: String) -> Bool {
+        cancelling.values.contains { $0.entryID == id }
     }
 
     // Ends everything in flight for an entry: its task, a pending retry and a start under way.
-    func halt(_ id: String) {
+    func halt(_ id: String, keepsLocation: Bool) {
         attempts[id, default: 0] += 1
-        cancelCurrentTask(id)
+        cancelCurrentTask(id, keepsLocation: keepsLocation)
         cancelRetry(id)
         runAfterCancel.remove(id)
         failureCounts[id] = nil
