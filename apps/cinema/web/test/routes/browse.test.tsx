@@ -71,20 +71,25 @@ describe('Browse page (/browse)', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Movies' }),
     ).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Dune' })).toHaveAttribute(
+      'href',
+      '/movie/m-2',
+    )
     expect(
-      await screen.findByRole('link', { name: 'Play Dune' }),
-    ).toHaveAttribute('href', '/watch/movie/m-2')
-    expect(
-      screen.queryByRole('link', { name: 'Play Sicario' }),
+      screen.queryByRole('link', { name: 'Sicario' }),
     ).not.toBeInTheDocument()
 
     scrollObservedIntoView()
 
     expect(
-      await screen.findByRole('link', { name: 'Play Sicario' }),
+      await screen.findByRole('link', { name: 'Sicario' }),
     ).toBeInTheDocument()
     expect(movieRequests().map((req) => req.pageToken)).toEqual(['', 'page-2'])
-    expect(screen.getAllByRole('link', { name: /^Play / })).toHaveLength(3)
+    expect(
+      screen
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('href')?.startsWith('/movie/')),
+    ).toHaveLength(3)
   })
 
   it('shows series on the Series tab, linking to each series page', async () => {
@@ -113,10 +118,10 @@ describe('Browse page (/browse)', () => {
     ).toBeInTheDocument()
     expect(history.location.pathname).toBe('/browse')
     expect(
-      await screen.findByRole('link', { name: 'Play Dune' }),
+      await screen.findByRole('link', { name: 'Dune' }),
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole('link', { name: 'Play Arrival' }),
+      screen.queryByRole('link', { name: 'Arrival' }),
     ).not.toBeInTheDocument()
     expect(movieRequests().at(-1)?.query).toBe('dun')
 
@@ -146,9 +151,7 @@ describe('Browse page (/browse)', () => {
       await screen.findByRole('heading', { level: 1, name: 'Movies' }),
     ).toBeInTheDocument()
     await waitFor(() =>
-      expect(
-        screen.getByRole('link', { name: 'Play Arrival' }),
-      ).toBeInTheDocument(),
+      expect(screen.getByRole('link', { name: 'Arrival' })).toBeInTheDocument(),
     )
   })
 })
