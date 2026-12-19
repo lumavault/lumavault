@@ -230,6 +230,23 @@ describe('When ready on the Discovery title page', () => {
     )
   })
 
+  it('sends the chosen language with Play now', async () => {
+    const { requests } = renderRequests('/discover?q=dune')
+    await openTitle('Dune: Part Two')
+
+    const playNow = await screen.findByRole('button', { name: 'Play now' })
+    await waitFor(() => expect(playNow).toBeEnabled())
+    fireEvent.click(playNow)
+    await confirmAudio({ language: 'Korean' })
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.mode).toBe(RequestMode.ASAP)
+    expect(requests[0]?.audioLanguage).toBe('ko')
+    expect(requests[0]?.whenAudioMissing).toBe(
+      MissingAudio.FALL_BACK_TO_ENGLISH,
+    )
+  })
+
   it('sends nothing when the viewer cancels the language choice', async () => {
     const { requests } = renderRequests('/discover?q=dune')
     await openTitle('Dune: Part Two')

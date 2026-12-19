@@ -29,9 +29,13 @@ const ORIGINAL = 'original'
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
 
-// English name of an ISO 639-1 code, such as "Hindi" for "hi".
+// English name of an ISO 639-1 code, such as "Hindi" for "hi". A malformed code shows as itself.
 export function languageName(code: string): string {
-  return languageNames.of(code) ?? code
+  try {
+    return languageNames.of(code) ?? code
+  } catch {
+    return code
+  }
 }
 
 const LANGUAGE_ITEMS = [
