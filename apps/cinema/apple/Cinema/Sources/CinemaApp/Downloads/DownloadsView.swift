@@ -50,7 +50,7 @@ struct DownloadsView: View {
             presenting: pendingDelete
         ) { entry in
             Button("Delete Download", role: .destructive) {
-                model?.delete(entry)
+                Task { await model?.delete(entry) }
             }
         } message: { entry in
             Text("\(DownloadRowText.title(entry)) will be removed from this device.")
@@ -67,9 +67,8 @@ struct DownloadsView: View {
             )
         } else {
             list(model)
+            StorageSummary(usedBytes: model.totalBytes, freeBytes: model.freeBytes)
         }
-
-        StorageSummary(usedBytes: model.totalBytes, freeBytes: model.freeBytes)
     }
 
     @ViewBuilder

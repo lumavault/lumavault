@@ -140,7 +140,7 @@ struct DownloadIndexTests {
     }
 
     @MainActor
-    @Test func viewModelTotalsBytesAndDeletes() throws {
+    @Test func viewModelTotalsBytesAndDeletes() async throws {
         let home = Self.makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
@@ -152,7 +152,7 @@ struct DownloadIndexTests {
         #expect(model.totalBytes == 3_000)
         #expect(model.freeBytes == 5_000)
 
-        model.delete(model.entries[0])
+        await model.delete(model.entries[0])
         #expect(model.entries.map(\.id) == ["movie:movie-1"])
         #expect(model.totalBytes == 2_000)
         #expect(try store.load().map(\.id) == ["movie:movie-1"])
@@ -191,6 +191,17 @@ struct DownloadIndexTests {
         let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: link))
         let asset = real.appending(path: "Library/a.movpkg")
         #expect(store.relativeAssetPath(for: asset) == "Library/a.movpkg")
+    }
+
+    @Test func relativeAssetPathMatchesPrivateVarForAssetsNotYetWritten() throws {
+        // The session names the asset before it exists, spelled with or without /private.
+        let store = try #require(DownloadIndexStore(userID: "u", homeDirectory: URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/APP")))
+        let asset = URL(fileURLWithPath: "/private/var/mobile/Containers/Data/Application/APP/Library/X/a.movpkg")
+        #expect(store.relativeAssetPath(for: asset) == "Library/X/a.movpkg")
+
+        let privateHome = try #require(DownloadIndexStore(userID: "u", homeDirectory: URL(fileURLWithPath: "/private/var/mobile/Containers/Data/Application/APP")))
+        let plainAsset = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/APP/Library/X/a.movpkg")
+        #expect(privateHome.relativeAssetPath(for: plainAsset) == "Library/X/a.movpkg")
     }
 
     #if DEBUG

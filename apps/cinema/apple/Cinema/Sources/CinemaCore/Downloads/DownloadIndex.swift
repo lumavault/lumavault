@@ -212,14 +212,19 @@ public struct DownloadIndexStore: Sendable {
     }
 
     // The path to save for an asset the download session placed, or nil when it lies
-    // outside the home folder. Symlinks are resolved because iOS reports the container
-    // as /private/var or /var depending on the API.
+    // outside the home folder. iOS reports the container as /private/var or /var depending
+    // on the API, and the asset may not exist yet, so both paths drop the /private prefix.
     public func relativeAssetPath(for assetURL: URL) -> String? {
-        let home = homeDirectory.resolvingSymlinksInPath().path
-        let asset = assetURL.resolvingSymlinksInPath().path
+        let home = Self.canonicalPath(homeDirectory)
+        let asset = Self.canonicalPath(assetURL)
         let prefix = home.hasSuffix("/") ? home : home + "/"
         guard asset.hasPrefix(prefix) else { return nil }
         return String(asset.dropFirst(prefix.count))
+    }
+
+    private static func canonicalPath(_ url: URL) -> String {
+        let path = url.resolvingSymlinksInPath().path
+        return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
     }
 
     private func removeIfPresent(_ url: URL) throws {

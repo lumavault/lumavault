@@ -11,6 +11,7 @@ public final class DownloadsViewModel {
     public private(set) var errorMessage: String?
     // Set when index.json exists but can't be read, so nothing saves over it.
     public private(set) var isIndexUnreadable = false
+    public private(set) var isDeleting = false
 
     public let store: DownloadIndexStore
     private let freeSpace: @Sendable () -> Int64?
@@ -45,7 +46,6 @@ public final class DownloadsViewModel {
             isIndexUnreadable = false
         } catch {
             entries = []
-            errorMessage = "Couldn't read your downloads."
             isIndexUnreadable = true
         }
         refreshFreeSpace()
@@ -55,10 +55,16 @@ public final class DownloadsViewModel {
         freeBytes = freeSpace()
     }
 
-    public func delete(_ entry: DownloadEntry) {
-        guard !isIndexUnreadable else { return }
+    // Removing a multi-gigabyte asset package runs off the main actor. One delete runs at a
+    // time so a second one never saves a list that still holds the first.
+    public func delete(_ entry: DownloadEntry) async {
+        guard !isIndexUnreadable, !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        let store = store
+        let current = entries
         do {
-            entries = try store.delete(entry, from: entries)
+            entries = try await Task.detached { try store.delete(entry, from: current) }.value
             errorMessage = nil
         } catch {
             errorMessage = "Couldn't delete this download."
