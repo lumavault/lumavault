@@ -222,12 +222,9 @@ export function createGatewayRangeReader(
   return (objectId, start, length) => client.readRange(objectId, start, length)
 }
 
-/**
- * Parses an object's layout from the Gateway and saves it. Returns null when the Gateway has
- * no such object. A failed save is logged, since the parsed layout still serves this request.
- */
-export async function saveObjectLayout(
-  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+/** Parses an object's layout from the Gateway, or returns null when the Gateway has no such object. */
+export async function readObjectLayout(
+  ctx: Pick<ModuleContext, 'gateway'>,
   objectId: string,
   readRange: ReadObjectRange,
 ): Promise<ObjectLayout | null> {
@@ -235,17 +232,7 @@ export async function saveObjectLayout(
   if (!stored) {
     return null
   }
-  const layout = await parseFmp4Layout(
-    objectId,
-    Number(stored.sizeBytes),
-    readRange,
-  )
-  try {
-    await createObjectLayout(ctx.db, objectId, layout)
-  } catch (err) {
-    log().error({ err, object_id: objectId }, 'failed to save an object layout')
-  }
-  return layout
+  return parseFmp4Layout(objectId, Number(stored.sizeBytes), readRange)
 }
 
 /** Signs a Cinema media file ID into an HLS master playlist URL, by default for 6 hours. */
@@ -290,9 +277,17 @@ export function mountCinemaHlsRoutes(
         continue
       }
       try {
-        const layout = await saveObjectLayout(ctx, objectId, readRange)
+        const layout = await readObjectLayout(ctx, objectId, readRange)
         if (layout) {
           layouts.set(objectId, layout)
+          // A failed save is only logged, since the parsed layout still serves this request.
+          await createObjectLayout(ctx.db, objectId, layout).catch(
+            (err: unknown) =>
+              log().error(
+                { err, object_id: objectId },
+                'failed to save an object layout',
+              ),
+          )
         }
       } catch (err) {
         if (!onError) {

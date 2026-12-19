@@ -1,7 +1,8 @@
+import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
 import { deleteReleasedObjectLayouts } from '#/data/cinema/object-layout/delete-object-layout.js'
 import { listObjectsWithoutLayout } from '#/data/cinema/object-layout/get-object-layout.js'
 import type { ReadObjectRange } from '#/routers/cinema/hls-bmff.js'
-import { saveObjectLayout } from '#/routers/cinema/hls.js'
+import { readObjectLayout } from '#/routers/cinema/hls.js'
 import type { ModuleContext } from '#/server/modules.js'
 
 import { LAYOUT_SWEEP_BATCH_SIZE } from './constants.js'
@@ -29,7 +30,9 @@ export async function saveMissingObjectLayouts(
   )
   for (const objectId of objectIds) {
     try {
-      if (await saveObjectLayout(ctx, objectId, readRange)) {
+      const layout = await readObjectLayout(ctx, objectId, readRange)
+      if (layout) {
+        await createObjectLayout(ctx.db, objectId, layout)
         summary.saved++
       } else {
         summary.failed++
