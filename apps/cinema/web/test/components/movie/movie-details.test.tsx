@@ -54,4 +54,28 @@ describe('MovieDetails', () => {
     expect(screen.queryByRole('heading', { name: 'Cast' })).toBeNull()
     expect(screen.queryByText(/Directed by/)).toBeNull()
   })
+
+  it('shows a Trailer button only when a trailer is stored', async () => {
+    renderComponent(
+      <MovieDetails
+        movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        details={makeDetails()}
+      />,
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Trailer' }),
+    ).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBeNull()
+  })
+
+  it('has no Trailer button without a trailer', async () => {
+    renderComponent(
+      <MovieDetails
+        movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        details={NO_DETAILS}
+      />,
+    )
+    await screen.findByRole('link', { name: 'Play' })
+    expect(screen.queryByRole('button', { name: 'Trailer' })).toBeNull()
+  })
 })
