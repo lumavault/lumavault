@@ -50,51 +50,69 @@ public struct CinemaRootView: View {
     }
 
     public var body: some View {
-        Group {
-            switch session.state {
-            case .loading:
-                ZStack {
-                    CinemaTheme.background.ignoresSafeArea()
-                    ProgressView()
-                        .tint(CinemaTheme.accent)
-                }
+        // A ZStack, not the Group, carries the player: modifiers on a Group apply to each child,
+        // so a cover there would close whenever the screen below it changes.
+        ZStack {
+            Group {
+                switch session.state {
+                case .loading:
+                    ZStack {
+                        CinemaTheme.background.ignoresSafeArea()
+                        ProgressView()
+                            .tint(CinemaTheme.accent)
+                    }
 
-            case .needsServer:
-                ConnectServerView(session: session)
+                case .needsServer:
+                    ConnectServerView(session: session)
 
-            case .needsSetup(let server):
-                NeedsSetupView(server: server, session: session)
+                case .needsSetup(let server):
+                    NeedsSetupView(server: server, session: session)
 
-            case .signedOut(let server):
-                SignInView(server: server, pendingCode: nil, session: session)
+                case .signedOut(let server):
+                    SignInView(server: server, pendingCode: nil, session: session)
 
-            case .signingIn(let server, let code):
-                SignInView(server: server, pendingCode: code, session: session)
+                case .signingIn(let server, let code):
+                    SignInView(server: server, pendingCode: code, session: session)
 
-            case .connectionError(_, let message):
-                #if os(iOS)
-                if let offlineUserID {
-                    OfflineDownloadsView(userID: offlineUserID, session: session, router: router)
-                } else {
+                case .connectionError(_, let message):
+                    #if os(iOS)
+                    if let offlineUserID {
+                        OfflineDownloadsView(userID: offlineUserID, session: session, router: router)
+                    } else {
+                        ConnectionErrorView(message: message, session: session)
+                    }
+                    #else
                     ConnectionErrorView(message: message, session: session)
-                }
-                #else
-                ConnectionErrorView(message: message, session: session)
-                #endif
+                    #endif
 
-            case .signedIn(let storedSession, let viewer):
-                if CinemaAccess.canWatch(viewer),
-                   let client = clientCache.client(for: storedSession, session: session) {
-                    CinemaMainShellView(
-                        client: client,
-                        storedSession: storedSession,
-                        viewer: viewer,
-                        session: session,
-                        router: router
-                    )
-                } else {
-                    CinemaNotEnabledView(viewer: viewer, session: session)
+                case .signedIn(let storedSession, let viewer):
+                    if CinemaAccess.canWatch(viewer),
+                       let client = clientCache.client(for: storedSession, session: session) {
+                        CinemaMainShellView(
+                            client: client,
+                            storedSession: storedSession,
+                            viewer: viewer,
+                            session: session,
+                            router: router
+                        )
+                    } else {
+                        CinemaNotEnabledView(viewer: viewer, session: session)
+                    }
                 }
+            }
+            .task {
+                playerCoordinator.attach(router: router)
+                if case .loading = session.state {
+                    #if os(iOS)
+                    await session.bootstrap(viewerTimeout: offlineGate.launchViewerTimeout())
+                    #else
+                    await session.bootstrap()
+                    #endif
+                }
+            }
+            .task(id: healthMonitorKey) {
+                guard scenePhase == .active, session.currentSession != nil else { return }
+                await session.monitorServerHealth()
             }
         }
         .modifier(CinemaPlayerHost(
@@ -109,20 +127,6 @@ public struct CinemaRootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(CinemaTheme.accent)
-        .task {
-            playerCoordinator.attach(router: router)
-            if case .loading = session.state {
-                #if os(iOS)
-                await session.bootstrap(viewerTimeout: offlineGate.launchViewerTimeout())
-                #else
-                await session.bootstrap()
-                #endif
-            }
-        }
-        .task(id: healthMonitorKey) {
-            guard scenePhase == .active, session.currentSession != nil else { return }
-            await session.monitorServerHealth()
-        }
     }
 }
 

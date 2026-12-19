@@ -22,6 +22,9 @@ struct OfflineDownloadsView: View {
             .id(userID)
         }
         .background(CinemaTheme.background.ignoresSafeArea())
+        // An Account sheet open when the server dropped leaves the flag set, which would make
+        // the next account tap change nothing.
+        .onAppear { router.isAccountPresented = false }
         // The Downloads header's account button asks for the Account sheet, which needs the
         // server, so offline it opens the same choices as the overflow menu.
         .onChange(of: router.isAccountPresented) { _, presented in

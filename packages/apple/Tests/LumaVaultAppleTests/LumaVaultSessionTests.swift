@@ -411,19 +411,22 @@ struct LumaVaultSessionTests {
         #expect(recovered == true)
     }
 
+    // The delay for each GetViewer call, by its 1-based number.
     @MainActor private static func makeSlowViewerSession(
-        delay: TimeInterval
+        delay: @escaping @Sendable (Int) -> TimeInterval
     ) throws -> (session: LumaVaultSession, cleanup: () -> Void) {
         let store = InMemorySessionStore()
+        let calls = LockedCounter()
         let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
             guard request.url?.path == "/api/rpc/lumavault.iam.v1.IamService/GetViewer" else {
                 return StubResponse(status: 404)
             }
-            Thread.sleep(forTimeInterval: delay)
             var res = Lumavault_Iam_V1_GetViewerResponse()
             res.user.id = "u-1"
             res.role = .member
-            return (try? .proto(res)) ?? StubResponse(status: 500)
+            var reply = (try? StubResponse.proto(res)) ?? StubResponse(status: 500)
+            reply.delay = delay(calls.increment())
+            return reply
         }
         let suite = "com.lumavault.tests.timeout.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -447,7 +450,7 @@ struct LumaVaultSessionTests {
     }
 
     @Test @MainActor func launchViewerTimeoutShowsTheConnectionErrorWhenTheServerIsSlow() async throws {
-        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 2)
+        let (session, cleanup) = try Self.makeSlowViewerSession { _ in 2 }
         defer { cleanup() }
 
         let started = Date()
@@ -462,7 +465,7 @@ struct LumaVaultSessionTests {
     }
 
     @Test @MainActor func launchWithoutATimeoutWaitsForTheServer() async throws {
-        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 0.5)
+        let (session, cleanup) = try Self.makeSlowViewerSession { _ in 0.5 }
         defer { cleanup() }
 
         await session.bootstrap()
@@ -475,7 +478,7 @@ struct LumaVaultSessionTests {
     }
 
     @Test @MainActor func signingOutWhileTheViewerCheckWaitsStaysSignedOut() async throws {
-        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 0.6)
+        let (session, cleanup) = try Self.makeSlowViewerSession { _ in 0.6 }
         defer { cleanup() }
 
         let launch = Task { await session.bootstrap(viewerTimeout: .milliseconds(300)) }
@@ -487,8 +490,25 @@ struct LumaVaultSessionTests {
         #expect(session.state == .needsServer)
     }
 
+    @Test @MainActor func aTimedOutRefreshLeavesASignedInSessionAlone() async throws {
+        let (session, cleanup) = try Self.makeSlowViewerSession { call in call == 1 ? 0 : 2 }
+        defer { cleanup() }
+        await session.bootstrap()
+        guard case .signedIn = session.state else {
+            Issue.record("Expected signedIn, got \(session.state)")
+            return
+        }
+
+        await session.refreshViewer(timeout: .milliseconds(200))
+
+        guard case .signedIn = session.state else {
+            Issue.record("Expected signedIn after the timeout, got \(session.state)")
+            return
+        }
+    }
+
     @Test @MainActor func viewerTimeoutKeepsAnAnswerThatArrivesInTime() async throws {
-        let (session, cleanup) = try Self.makeSlowViewerSession(delay: 0)
+        let (session, cleanup) = try Self.makeSlowViewerSession { _ in 0 }
         defer { cleanup() }
 
         await session.bootstrap(viewerTimeout: .seconds(3))
