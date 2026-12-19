@@ -1,9 +1,14 @@
 import {
-  keysetBeforeTz,
-  keysetOrderDesc,
-  likeContains,
-  type PageCursor,
-} from '#/data/sql.js'
+  titleCursorOf,
+  titleSortAfter,
+  titleSortKey,
+  titleSortOrder,
+  titleSortValue,
+  type TitleCursor,
+  type TitleSortColumns,
+  type TitleSortKind,
+} from '#/data/cinema/title-sort.js'
+import { likeContains } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
 import { cinemaTitleGenres } from '#/db/schemas/cinema/discovery.js'
@@ -13,21 +18,33 @@ import { getMovieQuery, toPlayableMovies } from './get-movie-query.js'
 import type { PlayableMovie } from './types.js'
 
 /**
- * A cursor-paged slice of playable movies, newest media file first, with optional title search
- * and genre filter.
- * The cursor's createdAt is the movie's latest file time.
+ * A cursor-paged slice of playable movies in the chosen sort, with optional title search and
+ * genre filter. Each movie comes with its cursor, so the caller can merge it with series.
  */
-export async function getRecentlyAddedMoviesPage(
+export async function getMoviesPage(
   db: DbOrTx,
   options: {
     userId: string
     query?: string
     genreId?: string
-    after?: PageCursor
+    sort: TitleSortKind
+    after?: TitleCursor
     limit: number
   },
-): Promise<PlayableMovie[]> {
-  const { query, movieFiles, hasFile } = getMovieQuery(db, options.userId)
+): Promise<{ movie: PlayableMovie; cursor: TitleCursor }[]> {
+  const titleKey = titleSortKey(cinemaMovies.title)
+  const { query, movieFiles, hasFile } = getMovieQuery(db, options.userId, {
+    titleKey,
+  })
+  const columns: TitleSortColumns = {
+    value: titleSortValue(options.sort, {
+      addedAt: movieFiles.addedAt,
+      year: cinemaMovies.releaseYear,
+      score: cinemaMovies.tmdbScore,
+    }),
+    titleKey,
+    id: cinemaMovies.id,
+  }
   const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(
@@ -43,12 +60,21 @@ export async function getRecentlyAddedMoviesPage(
                 .where(eq(cinemaTitleGenres.genreId, options.genreId)),
             )
           : undefined,
-        options.after
-          ? keysetBeforeTz(movieFiles.addedAt, cinemaMovies.id, options.after)
-          : undefined,
+        options.after ? titleSortAfter(columns, options.after) : undefined,
       ),
     )
-    .orderBy(...keysetOrderDesc(movieFiles.addedAt, cinemaMovies.id))
+    .orderBy(...titleSortOrder(columns))
     .limit(options.limit)
-  return toPlayableMovies(rows)
+  return rows.flatMap((row) =>
+    toPlayableMovies([row]).map((movie) => ({
+      movie,
+      cursor: titleCursorOf(options.sort, {
+        id: movie.id,
+        addedAt: movie.addedAt,
+        year: movie.releaseYear,
+        score: movie.tmdbScore,
+        titleKey: row.titleKey,
+      }),
+    })),
+  )
 }

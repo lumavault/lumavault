@@ -234,17 +234,14 @@ describe('ListTitles combined list', () => {
     ).toBe(Code.InvalidArgument)
   })
 
-  it('answers Unimplemented for the person filter and other sorts', async () => {
+  it('answers Unimplemented for the person filter and rejects unknown sorts', async () => {
     const client = cinemaClient(alice.headers)
-    const requests = [
-      { personId: randomUUID() },
-      { sort: TitleSort.TITLE },
-      { sort: TitleSort.YEAR },
-      { sort: TitleSort.SCORE },
-    ]
-    for (const request of requests) {
-      expect(await codeOf(client.listTitles(request))).toBe(Code.Unimplemented)
-    }
+    expect(await codeOf(client.listTitles({ personId: randomUUID() }))).toBe(
+      Code.Unimplemented,
+    )
+    expect(await codeOf(client.listTitles({ sort: 99 as TitleSort }))).toBe(
+      Code.InvalidArgument,
+    )
   })
 
   describe('genre filter', () => {
@@ -360,6 +357,168 @@ describe('ListTitles combined list', () => {
         Code.InvalidArgument,
       )
     })
+  })
+})
+
+describe('ListTitles sorts', () => {
+  interface Seeded {
+    id: string
+    title: string
+  }
+
+  // A movie and a series share the title Dune, its year, its score and its file time, so only
+  // the ID tells them apart. Babylon 5 and The Matrix have no score, Zodiac no year.
+  async function seedSortLibrary() {
+    const base = Date.UTC(2026, 4, 1, 0, 0, 0)
+    const at = (seconds: number) => new Date(base + seconds * 1000)
+    const movie = async (
+      title: string,
+      releaseYear: number | null,
+      tmdbScore: number | null,
+      addedAt: Date,
+    ): Promise<Seeded> => {
+      const m = await insertMovie({ title, releaseYear, tmdbScore })
+      await attachFile({ movieId: m.id, addedAt })
+      return { id: m.id, title }
+    }
+    const series = async (
+      title: string,
+      firstAirYear: number | null,
+      tmdbScore: number | null,
+      addedAt: Date,
+    ): Promise<Seeded> => {
+      const s = await insertSeries({ title, firstAirYear, tmdbScore })
+      const ep = await insertEpisode(s.id)
+      await attachFile({ episodeId: ep.id, addedAt })
+      return { id: s.id, title }
+    }
+    const alien = await movie('Alien', 1979, 8.1, at(1))
+    const andor = await series('Andor', 2022, 8.4, at(6))
+    const babylon = await series('Babylon 5', 1993, null, at(2))
+    const duneMovie = await movie('Dune', 2021, 7.8, at(4))
+    const duneSeries = await series('Dune', 2021, 7.8, at(4))
+    const education = await movie('An Education', 2009, 7.0, at(3))
+    const matrix = await movie('The Matrix', 1999, null, at(5))
+    const zodiac = await movie('Zodiac', null, 7.7, at(0))
+    await insertMovie({ title: 'Aardvark Unplayable', tmdbScore: 9.9 })
+    const dunes = [duneMovie, duneSeries].sort((a, b) =>
+      a.id < b.id ? -1 : 1,
+    )
+    return {
+      [TitleSort.RECENTLY_ADDED]: [
+        andor,
+        matrix,
+        ...dunes,
+        education,
+        babylon,
+        alien,
+        zodiac,
+      ],
+      [TitleSort.TITLE]: [
+        alien,
+        andor,
+        babylon,
+        ...dunes,
+        education,
+        matrix,
+        zodiac,
+      ],
+      [TitleSort.YEAR]: [
+        andor,
+        ...dunes,
+        education,
+        matrix,
+        babylon,
+        alien,
+        zodiac,
+      ],
+      [TitleSort.SCORE]: [
+        andor,
+        alien,
+        ...dunes,
+        zodiac,
+        education,
+        babylon,
+        matrix,
+      ],
+    }
+  }
+
+  async function collectIds(
+    request: { sort: TitleSort; pageSize: number },
+  ): Promise<string[]> {
+    const client = cinemaClient(alice.headers)
+    const ids: string[] = []
+    let pageToken = ''
+    do {
+      const page = await client.listTitles({ ...request, pageToken })
+      expect(page.items.length).toBeLessThanOrEqual(request.pageSize)
+      ids.push(...page.items.map((entry) => entry.item.value?.id ?? ''))
+      pageToken = page.nextPageToken
+    } while (pageToken)
+    return ids
+  }
+
+  const sorts = [
+    ['recently added', TitleSort.RECENTLY_ADDED],
+    ['title', TitleSort.TITLE],
+    ['year', TitleSort.YEAR],
+    ['score', TitleSort.SCORE],
+  ] as const
+
+  for (const [name, sort] of sorts) {
+    it(`orders by ${name} across pages of every size, ties by title then ID`, async () => {
+      const expected = (await seedSortLibrary())[sort].map((t) => t.id)
+      for (const pageSize of [1, 2, 3, 100]) {
+        expect(await collectIds({ sort, pageSize })).toEqual(expected)
+      }
+    })
+  }
+
+  it('treats an unspecified sort as recently added, with the same tokens', async () => {
+    const expected = (await seedSortLibrary())[TitleSort.RECENTLY_ADDED]
+    const client = cinemaClient(alice.headers)
+    const first = await client.listTitles({ pageSize: 3 })
+    expect(first.items.map((e) => e.item.value?.id)).toEqual(
+      expected.slice(0, 3).map((t) => t.id),
+    )
+    const next = await client.listTitles({
+      sort: TitleSort.RECENTLY_ADDED,
+      pageSize: 3,
+      pageToken: first.nextPageToken,
+    })
+    expect(next.items.map((e) => e.item.value?.id)).toEqual(
+      expected.slice(3, 6).map((t) => t.id),
+    )
+  })
+
+  it('refuses a token reused with another sort or filter', async () => {
+    await seedSortLibrary()
+    const genreId = await insertGenre('Drama')
+    const client = cinemaClient(alice.headers)
+    const first = await client.listTitles({
+      sort: TitleSort.TITLE,
+      pageSize: 2,
+    })
+    const pageToken = first.nextPageToken
+    expect(pageToken).not.toBe('')
+    expect(
+      await codeOf(
+        client.listTitles({ sort: TitleSort.TITLE, pageSize: 2, pageToken }),
+      ),
+    ).toBe('ok')
+    const reused = [
+      { sort: TitleSort.YEAR },
+      { sort: TitleSort.RECENTLY_ADDED },
+      { sort: TitleSort.TITLE, kind: CatalogKind.MOVIE },
+      { sort: TitleSort.TITLE, query: 'a' },
+      { sort: TitleSort.TITLE, genreId },
+    ]
+    for (const request of reused) {
+      expect(
+        await codeOf(client.listTitles({ ...request, pageSize: 2, pageToken })),
+      ).toBe(Code.InvalidArgument)
+    }
   })
 })
 
