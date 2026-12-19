@@ -35,12 +35,13 @@ describe('My List converters', () => {
     }
   })
 
-  it('splits saved titles by kind', () => {
+  it('splits saved library titles by kind and skips ones outside the library', () => {
     expect(
       myListIdsToWire([
-        { kind: 'movie', id: 'm1' },
-        { kind: 'series', id: 's1' },
-        { kind: 'movie', id: 'm2' },
+        { kind: 'movie', tmdbId: 1, libraryId: 'm1' },
+        { kind: 'series', tmdbId: 1, libraryId: 's1' },
+        { kind: 'movie', tmdbId: 2, libraryId: null },
+        { kind: 'movie', tmdbId: 3, libraryId: 'm2' },
       ]),
     ).toEqual({ movieIds: ['m1', 'm2'], seriesIds: ['s1'] })
   })

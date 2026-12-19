@@ -15,8 +15,9 @@ import { iamObjectClaims } from '../iam.js'
 import { cinemaSchema } from '../namespaces.js'
 
 // Tables in the cinema Postgres schema for Cinema Discovery: the genres, people, credits and
-// similar titles the details worker fetches from TMDB, and each viewer's My List. Rows that
-// belong to a title name exactly one movie or series and go when the title is deleted.
+// similar titles the details worker fetches from TMDB, and each viewer's My List. Details rows
+// name exactly one library movie or series and go when it is deleted. My List rows name a title
+// by kind and TMDB ID instead.
 
 // Enums
 
@@ -207,7 +208,8 @@ export const cinemaSimilarTitles = cinemaSchema.table(
 
 // My List
 
-// One row per viewer and saved movie or series. Rows stay when the title's file is evicted.
+// One row per viewer and saved movie or series, named by kind and TMDB ID whether or not it is in
+// the library. Rows stay when the title's file is evicted or the library title is deleted.
 export const cinemaMyList = cinemaSchema.table(
   'my_list',
   {
@@ -215,27 +217,19 @@ export const cinemaMyList = cinemaSchema.table(
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
-    movieId: uuid('movie_id').references(() => cinemaMovies.id, {
-      onDelete: 'cascade',
-    }),
-    seriesId: uuid('series_id').references(() => cinemaSeries.id, {
-      onDelete: 'cascade',
-    }),
+    kind: cinemaTitleKind('kind').notNull(),
+    tmdbId: integer('tmdb_id').notNull(),
     addedAt: timestamp('added_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
-    check(
-      'my_list_exactly_one_title',
-      sql`(${t.movieId} is not null) <> (${t.seriesId} is not null)`,
+    check('my_list_tmdb_id_positive', sql`${t.tmdbId} > 0`),
+    uniqueIndex('my_list_user_kind_tmdb_id_unique').on(
+      t.userId,
+      t.kind,
+      t.tmdbId,
     ),
-    uniqueIndex('my_list_user_movie_unique')
-      .on(t.userId, t.movieId)
-      .where(sql`${t.movieId} is not null`),
-    uniqueIndex('my_list_user_series_unique')
-      .on(t.userId, t.seriesId)
-      .where(sql`${t.seriesId} is not null`),
     index('my_list_user_added_at_idx').on(t.userId, t.addedAt, t.id),
   ],
 )

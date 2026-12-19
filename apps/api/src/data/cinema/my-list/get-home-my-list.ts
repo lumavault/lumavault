@@ -13,6 +13,8 @@ import { cinemaMovies, cinemaSeries } from '#/db/schemas/cinema.js'
 import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import { and, desc, eq } from 'drizzle-orm'
 
+import { myListMovieJoin, myListSeriesJoin } from './get-my-list.js'
+
 /** A saved title's card with the time the viewer saved it. */
 export interface HomeMyListItem<T> {
   savedAt: Date
@@ -38,7 +40,7 @@ export async function getHomeMyListMovies(
     savedAt: cinemaMyList.addedAt,
   })
   const rows = await query
-    .innerJoin(cinemaMyList, eq(cinemaMyList.movieId, cinemaMovies.id))
+    .innerJoin(cinemaMyList, myListMovieJoin)
     .where(and(eq(cinemaMyList.userId, options.userId), hasFile))
     .orderBy(desc(cinemaMyList.addedAt), desc(cinemaMovies.id))
     .limit(options.limit)
@@ -54,7 +56,7 @@ export async function getHomeMyListSeries(
     savedAt: cinemaMyList.addedAt,
   })
   const rows = await query
-    .innerJoin(cinemaMyList, eq(cinemaMyList.seriesId, cinemaSeries.id))
+    .innerJoin(cinemaMyList, myListSeriesJoin)
     .where(eq(cinemaMyList.userId, options.userId))
     .orderBy(desc(cinemaMyList.addedAt), desc(cinemaSeries.id))
     .limit(options.limit)

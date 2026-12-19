@@ -79,8 +79,8 @@ async function createPerson() {
 
 type Title = { movieId: string } | { seriesId: string }
 
-// Links one genre, credit, similar title and My List row to a title.
-async function linkEverything(title: Title, userId: string) {
+// Links one genre, credit and similar title to a title.
+async function linkEverything(title: Title) {
   const genre = await createGenre()
   const person = await createPerson()
   await database.db
@@ -96,15 +96,14 @@ async function linkEverything(title: Title, userId: string) {
     tmdbId: nextTmdbId++,
     title: 'Contact',
   })
-  await database.db.insert(cinemaMyList).values({ ...title, userId })
   return { genre, person }
 }
 
-// Counts the title's genre links, credits, similar titles and My List rows.
+// Counts the title's genre links, credits and similar titles.
 async function countLinks(title: Title) {
   const column = 'movieId' in title ? 'movie_id' : 'series_id'
   const id = 'movieId' in title ? title.movieId : title.seriesId
-  const tables = ['title_genres', 'credits', 'similar_titles', 'my_list']
+  const tables = ['title_genres', 'credits', 'similar_titles']
   return Promise.all(
     tables.map(async (table) => {
       const res = await database.db.execute<{ n: number }>(
@@ -148,34 +147,13 @@ describe('title details columns', () => {
 })
 
 describe('title links', () => {
-  it('refuses a link to both a movie and a series, or to neither', async () => {
-    const movie = await createMovie()
-    const series = await createSeries()
-    const userId = await createUser()
-    expect(
-      await constraintOf(
-        database.db
-          .insert(cinemaMyList)
-          .values({ userId, movieId: movie.id, seriesId: series.id }),
-      ),
-    ).toBe('my_list_exactly_one_title')
+  it('refuses a link to neither a movie nor a series', async () => {
     const genre = await createGenre()
     expect(
       await constraintOf(
         database.db.insert(cinemaTitleGenres).values({ genreId: genre.id }),
       ),
     ).toBe('title_genres_exactly_one_title')
-  })
-
-  it('keeps one My List row per viewer and title', async () => {
-    const movie = await createMovie()
-    const userId = await createUser()
-    await database.db.insert(cinemaMyList).values({ userId, movieId: movie.id })
-    expect(
-      await constraintOf(
-        database.db.insert(cinemaMyList).values({ userId, movieId: movie.id }),
-      ),
-    ).toBe('my_list_user_movie_unique')
   })
 
   it('lets a person hold several roles on a title but each role once', async () => {
@@ -220,19 +198,18 @@ describe('title links', () => {
   })
 
   it('deletes every link when a movie or series is deleted, but keeps people and genres', async () => {
-    const userId = await createUser()
     const movie = await createMovie()
     const series = await createSeries()
-    const fromMovie = await linkEverything({ movieId: movie.id }, userId)
-    await linkEverything({ seriesId: series.id }, userId)
-    expect(await countLinks({ movieId: movie.id })).toEqual([1, 1, 1, 1])
-    expect(await countLinks({ seriesId: series.id })).toEqual([1, 1, 1, 1])
+    const fromMovie = await linkEverything({ movieId: movie.id })
+    await linkEverything({ seriesId: series.id })
+    expect(await countLinks({ movieId: movie.id })).toEqual([1, 1, 1])
+    expect(await countLinks({ seriesId: series.id })).toEqual([1, 1, 1])
 
     await database.db.delete(cinemaMovies).where(eq(cinemaMovies.id, movie.id))
     await database.db.delete(cinemaSeries).where(eq(cinemaSeries.id, series.id))
 
-    expect(await countLinks({ movieId: movie.id })).toEqual([0, 0, 0, 0])
-    expect(await countLinks({ seriesId: series.id })).toEqual([0, 0, 0, 0])
+    expect(await countLinks({ movieId: movie.id })).toEqual([0, 0, 0])
+    expect(await countLinks({ seriesId: series.id })).toEqual([0, 0, 0])
     expect(
       await database.db.$count(
         cinemaPeople,
@@ -244,6 +221,49 @@ describe('title links', () => {
         cinemaGenres,
         eq(cinemaGenres.id, fromMovie.genre.id),
       ),
+    ).toBe(1)
+  })
+})
+
+describe('My List', () => {
+  it('keeps one row per viewer, kind and TMDB ID', async () => {
+    const userId = await createUser()
+    await database.db
+      .insert(cinemaMyList)
+      .values({ userId, kind: 'movie', tmdbId: 603 })
+    // A series with the same TMDB number is a different title.
+    await database.db
+      .insert(cinemaMyList)
+      .values({ userId, kind: 'series', tmdbId: 603 })
+    expect(
+      await constraintOf(
+        database.db
+          .insert(cinemaMyList)
+          .values({ userId, kind: 'movie', tmdbId: 603 }),
+      ),
+    ).toBe('my_list_user_kind_tmdb_id_unique')
+  })
+
+  it('refuses a TMDB ID that is not positive', async () => {
+    const userId = await createUser()
+    expect(
+      await constraintOf(
+        database.db
+          .insert(cinemaMyList)
+          .values({ userId, kind: 'series', tmdbId: 0 }),
+      ),
+    ).toBe('my_list_tmdb_id_positive')
+  })
+
+  it('keeps a save when its library title is deleted', async () => {
+    const userId = await createUser()
+    const movie = await createMovie()
+    await database.db
+      .insert(cinemaMyList)
+      .values({ userId, kind: 'movie', tmdbId: movie.tmdbId })
+    await database.db.delete(cinemaMovies).where(eq(cinemaMovies.id, movie.id))
+    expect(
+      await database.db.$count(cinemaMyList, eq(cinemaMyList.userId, userId)),
     ).toBe(1)
   })
 })

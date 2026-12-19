@@ -27,6 +27,7 @@ import {
   keepScore,
   rankEvictionCandidates,
 } from '#/workers/cinema-sources-eviction/index.js'
+import { myListTitleOf } from '#test/support/cinema.js'
 import {
   createTestDatabase,
   pushAllSchemas,
@@ -129,9 +130,22 @@ async function save(
   title: { movieId: string } | { seriesId: string },
   at: Date,
 ) {
+  await database.db.insert(cinemaMyList).values({
+    userId,
+    ...(await myListTitleOf(database.db, title)),
+    addedAt: at,
+  })
+}
+
+async function saveOutside(
+  userId: string,
+  kind: 'movie' | 'series',
+  tmdbId: number,
+  at: Date,
+) {
   await database.db
     .insert(cinemaMyList)
-    .values({ userId, ...title, addedAt: at })
+    .values({ userId, kind, tmdbId, addedAt: at })
 }
 
 async function loadFiles() {
@@ -589,5 +603,27 @@ describe('rankEvictionCandidates', () => {
       ).factors.map((f) => f.kind)
     expect(factorKinds(fiftyFirst.fileId)).not.toContain('my_list')
     expect(factorKinds(stale.fileId)).not.toContain('my_list')
+  })
+
+  it('caps over library saves only and keeps movies and series with one TMDB number apart', async () => {
+    const old = { addedAt: ago(60 * DAY_MS) }
+    const saver = await addUser(['cinema'])
+    const movie = await addMovie(old)
+    await save(saver, { movieId: movie.movieId }, ago(10 * DAY_MS))
+    // Fifty newer saves of titles outside the library do not push the save above out.
+    for (let i = 0; i < 50; i++) {
+      await saveOutside(saver, 'movie', 900_000 + i, ago(DAY_MS))
+    }
+    // A series save with the movie's TMDB number is a different title.
+    const { tmdbId } = await myListTitleOf(database.db, {
+      movieId: movie.movieId,
+    })
+    const other = await addUser(['cinema'])
+    await saveOutside(other, 'series', tmdbId, ago(DAY_MS))
+
+    const files = await loadFiles()
+    expect(
+      files.find((f) => f.mediaFileId === movie.fileId)!.myList.savers,
+    ).toBe(1)
   })
 })
