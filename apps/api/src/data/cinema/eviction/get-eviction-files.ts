@@ -1,6 +1,10 @@
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { hasUserRole, isHouseholdRole } from '#/auth/role-checks.js'
 import { mediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
+import {
+  myListMovieJoin,
+  myListSeriesJoin,
+} from '#/data/cinema/my-list/get-my-list.js'
 import { big } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { member, user } from '#/db/schemas/auth.js'
@@ -267,11 +271,15 @@ export async function getEvictionFiles(
   }
 
   // A movie or series, the unit My List saves and splits its points over.
-  const savedTitleId = (r: (typeof files)[number]) =>
-    r.file.movieId ?? r.episode?.seriesId ?? null
+  const savedTitleKey = (r: (typeof files)[number]) =>
+    r.movie
+      ? myListKey('movie', r.movie.tmdbId)
+      : r.series
+        ? myListKey('series', r.series.tmdbId)
+        : null
   const titleBytes = new Map<string, bigint>()
   for (const r of files) {
-    const id = savedTitleId(r)
+    const id = savedTitleKey(r)
     if (id) {
       titleBytes.set(id, (titleBytes.get(id) ?? 0n) + sizes.get(r.file.id)!)
     }
@@ -279,7 +287,7 @@ export async function getEvictionFiles(
 
   return files.map((row) => {
     const { file, movie, episode, series } = row
-    const savedId = savedTitleId(row)
+    const savedId = savedTitleKey(row)
     const titleId = file.movieId ?? file.episodeId
     const key =
       movie || (episode && series)
@@ -334,10 +342,16 @@ export async function getEvictionFiles(
   })
 }
 
+// My List saves and files meet on kind and TMDB ID.
+function myListKey(kind: 'movie' | 'series', tmdbId: number): string {
+  return `${kind}:${tmdbId}`
+}
+
 /**
- * How many viewers saved each movie or series to My List at or after since, keyed by the movie
- * or series ID. Only each viewer's newest saves count, and only viewers who pass the Cinema
- * access check now: a Super-Admin, or a member of a household with Cinema turned on.
+ * How many viewers saved each library movie or series to My List at or after since, keyed by
+ * kind and TMDB ID. Only each viewer's newest library saves count, so saves of titles outside the
+ * library never push one out, and only viewers who pass the Cinema access check now: a
+ * Super-Admin, or a member of a household with Cinema turned on.
  */
 async function getMyListSavers(
   db: DbOrTx,
@@ -348,8 +362,8 @@ async function getMyListSavers(
       save: {
         id: cinemaMyList.id,
         userId: cinemaMyList.userId,
-        movieId: cinemaMyList.movieId,
-        seriesId: cinemaMyList.seriesId,
+        kind: cinemaMyList.kind,
+        tmdbId: cinemaMyList.tmdbId,
       },
       userRole: user.role,
       memberRole: member.role,
@@ -357,12 +371,19 @@ async function getMyListSavers(
     })
     .from(cinemaMyList)
     .innerJoin(user, eq(user.id, cinemaMyList.userId))
+    .leftJoin(cinemaMovies, myListMovieJoin)
+    .leftJoin(cinemaSeries, myListSeriesJoin)
     .leftJoin(member, eq(member.userId, cinemaMyList.userId))
     .leftJoin(
       iamHouseholds,
       eq(iamHouseholds.householdId, member.organizationId),
     )
-    .where(gte(cinemaMyList.addedAt, since))
+    .where(
+      and(
+        gte(cinemaMyList.addedAt, since),
+        or(isNotNull(cinemaMovies.id), isNotNull(cinemaSeries.id)),
+      ),
+    )
     .orderBy(
       asc(cinemaMyList.userId),
       desc(cinemaMyList.addedAt),
@@ -385,8 +406,8 @@ async function getMyListSavers(
     const saves = (savesPerViewer.get(save.userId) ?? 0) + 1
     savesPerViewer.set(save.userId, saves)
     if (saves > MY_LIST_SAVES_PER_VIEWER) continue
-    const titleId = (save.movieId ?? save.seriesId)!
-    savers.set(titleId, (savers.get(titleId) ?? 0) + 1)
+    const key = myListKey(save.kind, save.tmdbId)
+    savers.set(key, (savers.get(key) ?? 0) + 1)
   }
   return savers
 }

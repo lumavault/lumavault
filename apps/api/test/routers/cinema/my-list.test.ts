@@ -12,6 +12,7 @@ import {
   TitleRefSchema,
   type ListMyListResponse,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { getMyListSaves } from '#/data/cinema/my-list/get-my-list.js'
 import { member } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
@@ -25,7 +26,7 @@ import type { IamApp } from '#/iam/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
-import { cinemaSeed } from '#test/support/cinema.js'
+import { cinemaSeed, myListTitleOf } from '#test/support/cinema.js'
 import {
   createTestContext,
   signUp,
@@ -321,7 +322,7 @@ describe('AddToMyList and RemoveFromMyList', () => {
     })
   })
 
-  it('drops a deleted movie or series from every list', async () => {
+  it('keeps the save of a deleted movie or series, skipped until the title is back', async () => {
     const movie = await playableMovie('Dune')
     const series = await insertSeries({ title: 'Severance' })
     await insertEpisode(series.id)
@@ -343,6 +344,20 @@ describe('AddToMyList and RemoveFromMyList', () => {
       })
       expect(itemsOf(await client.listMyList({}))).toEqual([])
     }
+    expect(await getMyListSaves(ctx.db, alice.id)).toEqual(
+      expect.arrayContaining([
+        { kind: 'movie', tmdbId: movie.tmdbId, libraryId: null },
+        { kind: 'series', tmdbId: series.tmdbId, libraryId: null },
+      ]),
+    )
+
+    // The same TMDB title joining the library again brings the save back.
+    const back = await insertMovie({ title: 'Dune', tmdbId: movie.tmdbId })
+    const client = cinemaClient(alice.headers)
+    expect((await client.getMyListIds({})).movieIds).toEqual([back.id])
+    expect(itemsOf(await client.listMyList({}))).toEqual([
+      [`movie:${back.id}`, false],
+    ])
   })
 })
 
@@ -352,9 +367,11 @@ describe('ListMyList', () => {
     title: { movieId: string } | { seriesId: string },
     addedAt: Date,
   ): Promise<void> {
-    await ctx.db
-      .insert(cinemaMyList)
-      .values({ userId: u.id, ...title, addedAt })
+    await ctx.db.insert(cinemaMyList).values({
+      userId: u.id,
+      ...(await myListTitleOf(ctx.db, title)),
+      addedAt,
+    })
   }
 
   it('lists newest save first with availability', async () => {
@@ -380,6 +397,23 @@ describe('ListMyList', () => {
       [`movie:${evicted.id}`, false],
       [`movie:${playable.id}`, true],
     ])
+    expect(res.nextPageToken).toBe('')
+  })
+
+  it('fills a page past saves whose library title is gone', async () => {
+    const kept = await insertMovie({ title: 'Kept' })
+    const base = Date.UTC(2026, 0, 1)
+    await saveAt(alice, { movieId: kept.id }, new Date(base))
+    for (let i = 0; i < 3; i++) {
+      await ctx.db.insert(cinemaMyList).values({
+        userId: alice.id,
+        kind: 'movie',
+        tmdbId: 900_000 + i,
+        addedAt: new Date(base + (i + 1) * 1000),
+      })
+    }
+    const res = await cinemaClient(alice.headers).listMyList({ pageSize: 2 })
+    expect(itemsOf(res)).toEqual([[`movie:${kept.id}`, false]])
     expect(res.nextPageToken).toBe('')
   })
 

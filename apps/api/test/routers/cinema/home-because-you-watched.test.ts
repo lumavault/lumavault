@@ -354,7 +354,8 @@ describe('GetHome Because you watched shelves', () => {
     const saved = await movie('Saved')
     await ctx.db.insert(cinemaMyList).values({
       userId: alice.id,
-      movieId: saved.id,
+      kind: 'movie',
+      tmdbId: saved.tmdbId,
       addedAt: minute(1),
     })
     const seed = await movie('Seed', false)

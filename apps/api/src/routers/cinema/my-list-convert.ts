@@ -7,7 +7,7 @@ import type {
   TitleRef,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import type { CatalogMovie } from '#/data/cinema/movie/types.js'
-import type { MyListEntry, MyListTitle } from '#/data/cinema/my-list/types.js'
+import type { MyListEntry, MyListSave } from '#/data/cinema/my-list/types.js'
 import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
 import { parseInput, requiredUuidSchema } from '#/lib/validation.js'
 import { z } from 'zod'
@@ -33,8 +33,14 @@ const titleRefSchema = z.discriminatedUnion(
   { error: 'title movie_id or series_id is required' },
 )
 
+/** A library movie or series named by its ID, as the wire names My List titles today. */
+export interface LibraryTitleRef {
+  kind: 'movie' | 'series'
+  id: string
+}
+
 /** Validates a TitleRef from a request into a movie or series target. */
-export function titleRefFromWire(ref: TitleRef | undefined): MyListTitle {
+export function titleRefFromWire(ref: TitleRef | undefined): LibraryTitleRef {
   const target = parseInput(titleRefSchema, ref?.target)
   return target.case === 'movieId'
     ? { kind: 'movie', id: target.value }
@@ -42,41 +48,42 @@ export function titleRefFromWire(ref: TitleRef | undefined): MyListTitle {
 }
 
 /** NotFound error naming the missing movie or series. */
-export function titleNotFoundError(title: MyListTitle): ConnectError {
+export function titleNotFoundError(title: LibraryTitleRef): ConnectError {
   return new ConnectError(
     title.kind === 'movie' ? 'movie not found' : 'series not found',
     Code.NotFound,
   )
 }
 
-/** The caller's saved titles split into movie and series IDs. */
+/** The caller's saved library titles split into movie and series IDs, skipping outside saves. */
 export function myListIdsToWire(
-  titles: MyListTitle[],
+  saves: MyListSave[],
 ): MessageInitShape<typeof GetMyListIdsResponseSchema> {
-  return {
-    movieIds: titles.filter((t) => t.kind === 'movie').map((t) => t.id),
-    seriesIds: titles.filter((t) => t.kind === 'series').map((t) => t.id),
-  }
+  const idsOf = (kind: MyListSave['kind']) =>
+    saves.flatMap((s) =>
+      s.kind === kind && s.libraryId !== null ? [s.libraryId] : [],
+    )
+  return { movieIds: idsOf('movie'), seriesIds: idsOf('series') }
 }
 
-/** A page of My List rows as CatalogItems in row order, skipping rows whose title was not loaded. */
+/** A page of My List rows as CatalogItems in row order, skipping rows with no library title. */
 export function myListItemsToWire(
   entries: MyListEntry[],
   movies: CatalogMovie[],
   series: CatalogSeriesSummary[],
   artUrl: ArtUrlSigner,
 ): MessageInitShape<typeof CatalogItemSchema>[] {
-  const moviesById = new Map(movies.map((m) => [m.id, m]))
-  const seriesById = new Map(series.map((s) => [s.id, s]))
+  const moviesByTmdbId = new Map(movies.map((m) => [m.tmdbId, m]))
+  const seriesByTmdbId = new Map(series.map((s) => [s.tmdbId, s]))
   return entries.flatMap(
     ({ title }): MessageInitShape<typeof CatalogItemSchema>[] => {
       if (title.kind === 'movie') {
-        const movie = moviesById.get(title.id)
+        const movie = moviesByTmdbId.get(title.tmdbId)
         return movie
           ? [{ item: { case: 'movie', value: movieToWire(movie, artUrl) } }]
           : []
       }
-      const found = seriesById.get(title.id)
+      const found = seriesByTmdbId.get(title.tmdbId)
       return found
         ? [
             {
