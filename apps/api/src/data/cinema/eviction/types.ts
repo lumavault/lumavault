@@ -11,7 +11,7 @@ export interface EvictionFile {
   episodeId: string | null
   filename: string
   movieTitle: string | null
-  /** Video plus its subtitle tracks, what evicting the file frees. */
+  /** Every claimed object the file owns, what evicting the file frees. */
   sizeBytes: bigint
   addedAt: Date
   /** True when a download job points at the file. Every other file is a hand upload. */

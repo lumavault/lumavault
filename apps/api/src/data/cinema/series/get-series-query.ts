@@ -1,3 +1,4 @@
+import { mediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
 import { activeClaimOn, asDate } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
@@ -19,9 +20,10 @@ export const backdropFullClaim = alias(
   'series_backdrop_full_claim',
 )
 
-// Per-series episode counts and latest file time. withFile counts only episodes with a file,
+// Per-series episode counts, latest file time, and size of every object the files own. withFile counts only episodes with a file,
 // which also drops series with none; otherwise every episode once in the library counts.
 function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
+  const objects = mediaFileObjects(db)
   return db
     .select({
       seriesId: cinemaEpisodes.seriesId,
@@ -46,10 +48,8 @@ function seriesStats(db: DbOrTx, userId: string, withFile: boolean) {
       cinemaMediaFiles,
       eq(cinemaMediaFiles.episodeId, cinemaEpisodes.id),
     )
-    .leftJoin(
-      iamObjectClaims,
-      eq(iamObjectClaims.objectId, cinemaMediaFiles.objectId),
-    )
+    .leftJoin(objects, eq(objects.mediaFileId, cinemaMediaFiles.id))
+    .leftJoin(iamObjectClaims, eq(iamObjectClaims.objectId, objects.objectId))
     .leftJoin(
       cinemaWatchProgress,
       and(

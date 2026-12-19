@@ -1,11 +1,11 @@
-import { activeClaimOn, big } from '#/data/sql.js'
+import { mediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
+import { big } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
-  cinemaSubtitleTracks,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import {
@@ -24,8 +24,10 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   max,
   or,
+  sql,
   sum,
 } from 'drizzle-orm'
 
@@ -34,7 +36,9 @@ import type { EvictionEpisode, EvictionFile } from './types.js'
 /**
  * Every stored Cinema video with the facts eviction ranking reads. Plays, viewers, and requests
  * count only activity at or after activitySince; requesters include every request on the title.
- * Files whose video object is already released, such as one mid-delete, are left out.
+ * A file is listed while any of its video objects, the MP4 or the HLS video, has an active
+ * claim, and its size adds up every object it owns that is still claimed. Files with no active
+ * video object, such as one mid-delete, are left out.
  */
 export async function getEvictionFiles(
   db: DbOrTx,
@@ -50,7 +54,6 @@ export async function getEvictionFiles(
         filename: cinemaMediaFiles.filename,
         addedAt: cinemaMediaFiles.addedAt,
       },
-      videoBytes: iamObjectClaims.bytes,
       movie: { tmdbId: cinemaMovies.tmdbId, title: cinemaMovies.title },
       episode: {
         seriesId: cinemaEpisodes.seriesId,
@@ -60,24 +63,39 @@ export async function getEvictionFiles(
       series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
     })
     .from(cinemaMediaFiles)
-    .innerJoin(
-      iamObjectClaims,
-      activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId),
-    )
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, cinemaMediaFiles.movieId))
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, cinemaMediaFiles.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
-  if (fileRows.length === 0) {
+  const objects = mediaFileObjects(db)
+  const objectRows = await db
+    .select({
+      mediaFileId: objects.mediaFileId,
+      bytes: sum(iamObjectClaims.bytes),
+      hasVideo: sql<boolean>`bool_or(${objects.isVideo})`,
+    })
+    .from(objects)
+    .innerJoin(
+      iamObjectClaims,
+      and(
+        eq(iamObjectClaims.objectId, objects.objectId),
+        isNull(iamObjectClaims.releasedAt),
+      ),
+    )
+    .groupBy(objects.mediaFileId)
+  const sizes = new Map(
+    objectRows.flatMap((r) =>
+      r.hasVideo ? [[r.mediaFileId, BigInt(r.bytes ?? '0')] as const] : [],
+    ),
+  )
+  const files = fileRows.filter((r) => sizes.has(r.file.id))
+  if (files.length === 0) {
     return []
   }
 
   const seriesIds = [
-    ...new Set(
-      fileRows.flatMap((r) => (r.episode ? [r.episode.seriesId] : [])),
-    ),
+    ...new Set(files.flatMap((r) => (r.episode ? [r.episode.seriesId] : []))),
   ]
   const [
-    subtitleRows,
     lastPlaybackRows,
     recentPlaybackRows,
     progressRows,
@@ -85,17 +103,6 @@ export async function getEvictionFiles(
     requesterRows,
     catalogRows,
   ] = await Promise.all([
-    db
-      .select({
-        mediaFileId: cinemaSubtitleTracks.mediaFileId,
-        bytes: sum(iamObjectClaims.bytes),
-      })
-      .from(cinemaSubtitleTracks)
-      .innerJoin(
-        iamObjectClaims,
-        activeClaimOn(iamObjectClaims, cinemaSubtitleTracks.objectId),
-      )
-      .groupBy(cinemaSubtitleTracks.mediaFileId),
     db
       .select({
         mediaFileId: cinemaPlaybackEvents.mediaFileId,
@@ -189,9 +196,6 @@ export async function getEvictionFiles(
           ),
   ])
 
-  const subtitleBytes = new Map(
-    subtitleRows.map((r) => [r.mediaFileId, BigInt(r.bytes ?? '0')]),
-  )
   const lastPlayedAt = new Map(
     lastPlaybackRows.map((r) => [r.mediaFileId!, r.lastAt]),
   )
@@ -253,7 +257,7 @@ export async function getEvictionFiles(
     previous = ep
   }
 
-  return fileRows.map(({ file, videoBytes, movie, episode, series }) => {
+  return files.map(({ file, movie, episode, series }) => {
     const titleId = file.movieId ?? file.episodeId
     const key =
       movie || (episode && series)
@@ -284,7 +288,7 @@ export async function getEvictionFiles(
       episodeId: file.episodeId,
       filename: file.filename,
       movieTitle: movie?.title ?? null,
-      sizeBytes: videoBytes + (subtitleBytes.get(file.id) ?? 0n),
+      sizeBytes: sizes.get(file.id)!,
       addedAt: file.addedAt,
       downloaded: downloadedFileIds.has(file.id),
       hasActiveJob: key !== null && activeTitles.has(key),

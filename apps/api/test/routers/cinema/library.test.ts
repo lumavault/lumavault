@@ -1486,12 +1486,13 @@ describe('UpdateMediaFileAudio', () => {
       ],
     })
 
-    // Preserves media_file_id, original filename, and TMDB movie match while updating object/container/size.
+    // Preserves media_file_id, original filename, and TMDB movie match while updating object/container.
+    // The size adds up every object the file owns: video, both audio renditions, and the subtitle.
     expect(updated.file).toMatchObject({
       id: added.file!.id,
       objectId: fmp4Upload.objectId,
       filename: 'Arrival.2016.mov',
-      sizeBytes: 4_500n,
+      sizeBytes: 4_500n + 300n + 350n + BigInt(validVtt.byteLength),
       container: MediaContainer.MP4,
       match: {
         case: 'movie',
