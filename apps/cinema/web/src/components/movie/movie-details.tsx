@@ -32,6 +32,7 @@ export function MovieDetails({
       ].filter(Boolean)}
       posterUrl={movie.posterUrl}
       backdropUrl={movie.backdropUrl}
+      backdropFullUrl={movie.backdropFullUrl}
       actions={
         <>
           {movie.available ? (

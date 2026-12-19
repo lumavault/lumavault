@@ -74,6 +74,7 @@ public struct SeriesDetailModel: Equatable, Sendable {
     public let firstAirYear: UInt32
     public let posterURL: String
     public let backdropURL: String
+    public let backdropFullURL: String
     public let totalEpisodeCount: UInt32
     public var seasons: [Lumavault_Cinema_V1_Season]
 
@@ -86,6 +87,11 @@ public struct SeriesDetailModel: Equatable, Sendable {
 
     public var heroBackdropURL: String {
         backdropURL.isEmpty ? posterURL : backdropURL
+    }
+
+    // Empty when the hero falls back to the poster, which has no full-size copy.
+    public var heroBackdropFullURL: String {
+        backdropURL.isEmpty ? "" : backdropFullURL
     }
 
     public var nextEpisode: NextEpisodeChoice? {
@@ -101,6 +107,7 @@ public struct SeriesDetailModel: Equatable, Sendable {
         self.firstAirYear = series.firstAirYear
         self.posterURL = series.posterURL
         self.backdropURL = series.backdropURL
+        self.backdropFullURL = series.backdropFullURL
         self.totalEpisodeCount = series.totalEpisodeCount
         self.seasons = SeriesOrdering.sortedSeasons(from: series)
     }

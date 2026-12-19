@@ -17,6 +17,7 @@ import { and, eq, inArray, or } from 'drizzle-orm'
 
 import {
   backdropClaim,
+  backdropFullClaim,
   getSeriesQuery,
   posterClaim,
   toPlayableSeries,
@@ -99,6 +100,7 @@ export async function getSeriesNeedingArt(
       series: cinemaSeries,
       posterClaim: { objectId: posterClaim.objectId },
       backdropClaim: { objectId: backdropClaim.objectId },
+      backdropFullClaim: { objectId: backdropFullClaim.objectId },
     })
     .from(cinemaSeries)
     .leftJoin(
@@ -108,6 +110,10 @@ export async function getSeriesNeedingArt(
     .leftJoin(
       backdropClaim,
       activeClaimOn(backdropClaim, cinemaSeries.backdropObjectId),
+    )
+    .leftJoin(
+      backdropFullClaim,
+      activeClaimOn(backdropFullClaim, cinemaSeries.backdropFullObjectId),
     )
     .where(
       and(
@@ -137,6 +143,20 @@ export async function getSeriesNeedingArt(
               cinemaSeries.backdropPath,
               cinemaSeries.backdropNextTryAt,
               cinemaSeries.backdropGaveUpPath,
+              options.now,
+            ),
+          ),
+          and(
+            artSlotNeedsSync(
+              cinemaSeries.backdropPath,
+              cinemaSeries.backdropFullSyncedPath,
+              cinemaSeries.backdropFullObjectId,
+              backdropFullClaim.objectId,
+            ),
+            artSlotDue(
+              cinemaSeries.backdropPath,
+              cinemaSeries.backdropFullNextTryAt,
+              cinemaSeries.backdropFullGaveUpPath,
               options.now,
             ),
           ),
@@ -173,6 +193,14 @@ export async function getSeriesNeedingArt(
       failures: row.series.backdropFailures,
       nextTryAt: row.series.backdropNextTryAt,
       gaveUpPath: row.series.backdropGaveUpPath,
+    },
+    backdropFullSyncedPath: row.series.backdropFullSyncedPath,
+    backdropFullObjectId: row.series.backdropFullObjectId,
+    backdropFullClaimActive: row.backdropFullClaim !== null,
+    backdropFullRetry: {
+      failures: row.series.backdropFullFailures,
+      nextTryAt: row.series.backdropFullNextTryAt,
+      gaveUpPath: row.series.backdropFullGaveUpPath,
     },
   }))
 }

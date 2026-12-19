@@ -11,26 +11,18 @@ export const ART_GIVE_UP_FAILURES = 5
 // Public TMDB image CDN base URL. Image fetches require no API key.
 export const DEFAULT_TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p'
 
-// TMDB image size tiers: copy highest-resolution originals by default.
-export const TMDB_POSTER_SIZE = 'original'
-export const TMDB_BACKDROP_SIZE = 'original'
-export const TMDB_STILL_SIZE = 'original'
-
-// Largest fixed TMDB size per slot, used only if an original image exceeds MAX_ART_IMAGE_BYTES.
-export const TMDB_POSTER_FALLBACK_SIZE = 'w780'
-export const TMDB_BACKDROP_FALLBACK_SIZE = 'w1280'
-export const TMDB_STILL_FALLBACK_SIZE = 'w300'
+// Fixed TMDB size tier copied per art slot. Originals run to several MB, far more than a
+// card needs, so only the full backdrop that heroes swap in once it loads keeps one.
+export const TMDB_POSTER_SIZE = 'w500'
+export const TMDB_BACKDROP_SIZE = 'w1280'
+export const TMDB_BACKDROP_FULL_SIZE = 'original'
+export const TMDB_STILL_SIZE = 'w300'
 
 export const TMDB_ART_SIZES = {
   poster: TMDB_POSTER_SIZE,
   backdrop: TMDB_BACKDROP_SIZE,
+  backdropFull: TMDB_BACKDROP_FULL_SIZE,
   still: TMDB_STILL_SIZE,
-} as const
-
-export const TMDB_ART_FALLBACK_SIZES = {
-  poster: TMDB_POSTER_FALLBACK_SIZE,
-  backdrop: TMDB_BACKDROP_FALLBACK_SIZE,
-  still: TMDB_STILL_FALLBACK_SIZE,
 } as const
 
 // Timeout for each outbound TMDB image request.

@@ -15,6 +15,7 @@ import {
   catalogLookupForJob,
   classifyQueueTier,
   EMPTY_ENRICHMENT,
+  groupQueuedByTitle,
   summarizeJobEvents,
   type EnrichedJob,
 } from '#/components/admin/cinema/sources/download-queue-model'
@@ -44,7 +45,7 @@ function enriched(
 }
 
 describe('download-queue-model', () => {
-  it('classifies jobs into S/A/B/C/D tiers and orders queued items in exact claim order', () => {
+  it("classifies jobs into S/A/B/C/D tiers and keeps the server's claim order", () => {
     const upgrade = enriched(
       {
         id: 'job-upgrade',
@@ -152,7 +153,8 @@ describe('download-queue-model', () => {
     expect(classifyQueueTier(playNow.job, playNow.enrichment)).toBe('instant')
     expect(classifyQueueTier(upgrade.job, upgrade.enrichment)).toBe('upgrade')
 
-    const tiers = buildQueueTiers([upgrade, low, highNewer, playNow, highOlder])
+    // The server lists the queue in claim order.
+    const tiers = buildQueueTiers([playNow, highOlder, highNewer, low, upgrade])
     const byKey = new Map(tiers.map((group) => [group.tier.key, group.items]))
 
     expect(
@@ -171,6 +173,88 @@ describe('download-queue-model', () => {
     expect(
       byKey.get('upgrade')?.map((item) => [item.job.id, item.queuePosition]),
     ).toEqual([['job-upgrade', 5]])
+  })
+
+  it('never places a job in an earlier tier than the job ahead of it', () => {
+    const job = (
+      id: string,
+      priority: RequestPriority,
+      events?: MessageInitShape<typeof DownloadJobEventSchema>[],
+    ) =>
+      enriched(
+        {
+          id,
+          displayTitle: id,
+          priority,
+          status: DownloadJobStatus.QUEUED,
+          createdAt: timestampFromMs(T0),
+        },
+        events,
+      )
+    // An upgrade with loaded events, then a job whose events were never loaded.
+    const upgrade = job('job-upgrade', RequestPriority.LOW, [
+      {
+        id: '1',
+        details: {
+          case: 'ranked',
+          value: { mode: RequestMode.WHEN_READY },
+        },
+      },
+    ])
+    const unloaded = job('job-unloaded', RequestPriority.HIGH)
+
+    const tiers = buildQueueTiers([upgrade, unloaded])
+    expect(
+      tiers
+        .find((group) => group.tier.key === 'upgrade')
+        ?.items.map((item) => [item.job.id, item.queuePosition]),
+    ).toEqual([
+      ['job-upgrade', 1],
+      ['job-unloaded', 2],
+    ])
+  })
+
+  it('groups a tier by title: episodes of one series together, movies alone', () => {
+    const episode = (id: string, tmdbSeriesId: number, episodeNumber: number) =>
+      enriched({
+        id,
+        target: {
+          target: {
+            case: 'episode',
+            value: { tmdbSeriesId, seasonNumber: 1, episodeNumber },
+          },
+        },
+        displayTitle: `Show ${tmdbSeriesId} S01E0${episodeNumber}`,
+        priority: RequestPriority.MEDIUM,
+        status: DownloadJobStatus.QUEUED,
+        createdAt: timestampFromMs(T0 + episodeNumber * 1000),
+      })
+    const movie = enriched({
+      id: 'job-movie',
+      target: { target: { case: 'tmdbMovieId', value: 7 } },
+      displayTitle: 'Heat (1995)',
+      priority: RequestPriority.MEDIUM,
+      status: DownloadJobStatus.QUEUED,
+      createdAt: timestampFromMs(T0 + 2500),
+    })
+    const medium = buildQueueTiers([
+      episode('a1', 1, 1),
+      episode('b2', 2, 2),
+      movie,
+      episode('a3', 1, 3),
+    ]).find((group) => group.tier.key === 'medium')!
+
+    const groups = groupQueuedByTitle(medium.items)
+    expect(
+      groups.map((group) => [
+        group.title,
+        group.items.map((entry) => entry.queuePosition),
+      ]),
+    ).toEqual([
+      ['Show 1', [1, 4]],
+      ['Show 2', [2]],
+      ['Heat (1995)', [3]],
+    ])
   })
 
   it('builds stable worker slots with idle capacity', () => {

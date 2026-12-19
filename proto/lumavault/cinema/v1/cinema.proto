@@ -224,6 +224,9 @@ message Movie {
   string age_rating = 12;
   // TMDB vote average from 0 to 10, unset when no one has voted.
   optional float score = 13;
+  // Signed Gateway URL for the stored backdrop at TMDB original size, for heroes and title
+  // pages. Show backdrop_url first and swap this in once it loads. Empty while unavailable.
+  string backdrop_full_url = 14;
 }
 
 message SeriesSummary {
@@ -246,6 +249,9 @@ message SeriesSummary {
   string age_rating = 13;
   // TMDB vote average from 0 to 10, unset when no one has voted.
   optional float score = 14;
+  // Signed Gateway URL for the stored backdrop at TMDB original size, for heroes and title
+  // pages. Show backdrop_url first and swap this in once it loads. Empty while unavailable.
+  string backdrop_full_url = 15;
 }
 
 message Episode {
@@ -294,6 +300,9 @@ message Series {
   string age_rating = 13;
   // TMDB vote average from 0 to 10, unset when no one has voted.
   optional float score = 14;
+  // Signed Gateway URL for the stored backdrop at TMDB original size, for heroes and title
+  // pages. Show backdrop_url first and swap this in once it loads. Empty while unavailable.
+  string backdrop_full_url = 15;
 }
 
 // Title details.

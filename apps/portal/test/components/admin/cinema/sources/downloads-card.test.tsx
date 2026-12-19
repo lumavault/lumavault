@@ -13,6 +13,7 @@ import {
   DownloadStep,
   GetDownloadJobEventsResponseSchema,
   ListDownloadJobsResponseSchema,
+  ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
   RequestMode,
   RequestPriority,
@@ -169,11 +170,12 @@ function renderDownloads(
   const eventsByJobId = options.eventsByJobId ?? {}
   const calls = {
     list: [] as ListDownloadJobsRequest[],
+    queued: 0,
     cancel: [] as CancelDownloadJobRequest[],
     stream,
   }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=downloads',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
@@ -214,6 +216,12 @@ function renderDownloads(
         return create(ListDownloadJobsResponseSchema, {
           jobs: options.history ?? jobs,
           nextPageToken: options.secondPage ? SECOND_PAGE_TOKEN : '',
+        })
+      },
+      listQueuedDownloadJobs: () => {
+        calls.queued += 1
+        return create(ListQueuedDownloadJobsResponseSchema, {
+          jobs: jobs.filter((job) => job.status === DownloadJobStatus.QUEUED),
         })
       },
       getDownloadJobEvents: (req) =>
@@ -279,7 +287,7 @@ beforeAll(() => {
 describe('Cinema downloads card', () => {
   it('shows live worker slots, poster art, tier-list queue, and inspection dialogs', async () => {
     renderDownloads({
-      jobs: [DOWNLOADING, QUEUED, QUEUED_PLAY_NOW, READY],
+      jobs: [DOWNLOADING, QUEUED_PLAY_NOW, QUEUED, READY],
       eventsByJobId: {
         'job-arrival': [
           {
@@ -368,29 +376,79 @@ describe('Cinema downloads card', () => {
       await screen.findByRole('article', { name: 'Slot 1: Arrival (2016)' }),
     ).toBeInTheDocument()
     expect(calls.list.map((req) => req.statuses)).toEqual(
-      expect.arrayContaining([
-        [DownloadJobStatus.DOWNLOADING],
-        [DownloadJobStatus.QUEUED],
-      ]),
+      expect.arrayContaining([[DownloadJobStatus.DOWNLOADING]]),
     )
+    expect(calls.queued).toBeGreaterThan(0)
   })
 
-  it('shows the front of a long queue, not its newest jobs', async () => {
-    // The API lists newest first, so the job that runs next arrives last.
+  it('groups a long series queue into one card that opens to every episode in claim order', async () => {
+    // The API lists the queue in claim order, which the Portal keeps.
     const queue: JobInit[] = Array.from({ length: 30 }, (_, index) => ({
       ...QUEUED,
       id: `job-dune-${index}`,
-      displayTitle: `Dune S01E${String(30 - index).padStart(2, '0')}`,
+      target: {
+        target: {
+          case: 'episode' as const,
+          value: {
+            tmdbSeriesId: 90210,
+            seasonNumber: 1,
+            episodeNumber: index + 1,
+          },
+        },
+      },
+      displayTitle: `Dune S01E${String(index + 1).padStart(2, '0')}`,
       createdAt: timestampFromMs(T0 + (30 - index) * 1000),
     }))
     renderDownloads({ jobs: [DOWNLOADING, ...queue] })
 
+    const card = await screen.findByRole('article', {
+      name: 'Dune: 30 episodes queued',
+    })
+    expect(within(card).getByText('#1–30')).toBeInTheDocument()
+    expect(within(card).getByText('S01E01 to S01E30')).toBeInTheDocument()
+    // Closed, the card stands in for all thirty jobs.
     expect(
-      await screen.findByRole('article', { name: 'Queue #1: Dune S01E01' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('article', { name: /Dune S01E30/ }),
+      screen.queryByRole('article', { name: /^Queue #/ }),
     ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Episodes of Dune' }))
+    const episodes = within(
+      screen.getByRole('list', { name: 'Queued episodes of Dune' }),
+    ).getAllByRole('article')
+    expect(episodes).toHaveLength(30)
+    expect(episodes[0]).toHaveAccessibleName('Queue #1: Dune S01E01')
+    expect(episodes[29]).toHaveAccessibleName('Queue #30: Dune S01E30')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Dune S01E30' }))
+    expect(
+      await screen.findByRole('alertdialog', { name: 'Cancel Dune S01E30?' }),
+    ).toBeInTheDocument()
+  })
+
+  it("gives only the first position when another title sits between a show's episodes", async () => {
+    renderDownloads({
+      jobs: [
+        QUEUED,
+        {
+          ...READY,
+          id: 'job-heat-queued',
+          priority: RequestPriority.MEDIUM,
+          status: DownloadJobStatus.QUEUED,
+          createdAt: timestampFromMs(T0 + 3000),
+        },
+        {
+          ...QUEUED,
+          id: 'job-dune-3',
+          displayTitle: 'Dune S01E03',
+          createdAt: timestampFromMs(T0 + 4000),
+        },
+      ],
+    })
+
+    const card = await screen.findByRole('article', {
+      name: 'Dune: 2 episodes queued',
+    })
+    expect(within(card).getByText('from #1')).toBeInTheDocument()
   })
 
   it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {

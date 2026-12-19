@@ -12,11 +12,14 @@ export interface ArtSlotUpdate {
   syncedPath: string | null
 }
 
+/** A movie or series art slot, with its own stored object and backoff state. */
+export type ArtSlot = 'poster' | 'backdrop' | 'backdropFull'
+
 /** Backoff state for one art slot whose copies keep failing. */
 export interface ArtSlotRetry {
   failures: number
   nextTryAt: Date | null
-  /** The TMDB path the art worker stopped trying after repeated 404s. */
+  /** The TMDB path the art worker stopped trying after repeated 404s or one image too large to store. */
   gaveUpPath: string | null
 }
 

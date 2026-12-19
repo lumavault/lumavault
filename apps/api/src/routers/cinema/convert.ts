@@ -71,6 +71,7 @@ import { z } from 'zod'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
 import {
+  ART_URL_WINDOW_MS,
   FINISH_THRESHOLD_PERCENT,
   HLS_MIME_TYPE,
   PERCENT_SCALE,
@@ -120,12 +121,15 @@ const playableTargetSchema = z.discriminatedUnion(
 /** Signs an active object ID into a short-lived Gateway stream or download URL. */
 export function createMediaUrlSigner(
   ctx: Pick<ModuleContext, 'config'>,
+  now: () => Date = () => new Date(),
 ): MediaUrlSigner {
   const sdk = new LumaVaultClient({ baseUrl: ctx.config.gatewayUrl })
   return (objectId, options) => {
-    const { ticket, expiresAt } = signReadTicket(ctx.config.ticketSecret, {
-      objectId,
-    })
+    const { ticket, expiresAt } = signReadTicket(
+      ctx.config.ticketSecret,
+      { objectId },
+      now(),
+    )
     return {
       url: sdk.streamUrl(objectId, {
         ticket,
@@ -139,8 +143,14 @@ export function createMediaUrlSigner(
 /** Signs an active art object ID into a short-lived Gateway stream URL, or returns empty. */
 export function createArtUrlSigner(
   ctx: Pick<ModuleContext, 'config'>,
+  now: () => number = Date.now,
 ): ArtUrlSigner {
-  const sign = createMediaUrlSigner(ctx)
+  // Signing from the start of the current window keeps each image's URL the same across
+  // requests, so browsers reuse their cached copy instead of downloading it again.
+  const sign = createMediaUrlSigner(
+    ctx,
+    () => new Date(Math.floor(now() / ART_URL_WINDOW_MS) * ART_URL_WINDOW_MS),
+  )
   return (objectId) => (objectId ? sign(objectId).url : '')
 }
 
@@ -437,6 +447,7 @@ export function movieToWire(
     runtimeMinutes: movie.runtimeMinutes ?? 0,
     posterUrl: artUrl(movie.posterObjectId),
     backdropUrl: artUrl(movie.backdropObjectId),
+    backdropFullUrl: artUrl(movie.backdropFullObjectId),
     progress: movie.progress ? progressToWire(movie.progress) : undefined,
     addedAt: movie.addedAt ? timestampFromDate(movie.addedAt) : undefined,
     available: movie.addedAt !== null,
@@ -456,6 +467,7 @@ export function seriesBaseFields(
     firstAirYear: series.firstAirYear ?? 0,
     posterUrl: artUrl(series.posterObjectId),
     backdropUrl: artUrl(series.backdropObjectId),
+    backdropFullUrl: artUrl(series.backdropFullObjectId),
     watchedEpisodeCount: series.watchedEpisodeCount,
     totalEpisodeCount: series.totalEpisodeCount,
     totalSizeBytes: series.totalSizeBytes,

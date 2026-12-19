@@ -7,6 +7,7 @@ interface TitleHeaderProps {
   meta: string[]
   posterUrl: string
   backdropUrl: string
+  backdropFullUrl?: string
   actions: React.ReactNode
 }
 
@@ -17,6 +18,7 @@ export function TitleHeader({
   meta,
   posterUrl,
   backdropUrl,
+  backdropFullUrl,
   actions,
 }: TitleHeaderProps) {
   return (
@@ -25,6 +27,7 @@ export function TitleHeader({
         <TitleArt
           title={title}
           src={backdropUrl || posterUrl}
+          fullSrc={backdropUrl ? backdropFullUrl : undefined}
           aspect="fill"
           decorative
         />
