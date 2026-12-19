@@ -883,6 +883,8 @@ enum EvictionFactorKind {
   EVICTION_FACTOR_KIND_REQUESTS = 8;
   // The people charged for the file use more than their fair share of the library.
   EVICTION_FACTOR_KIND_FAIR_SHARE = 9;
+  // Viewers with Cinema access saved the title to My List.
+  EVICTION_FACTOR_KIND_MY_LIST = 10;
 }
 
 message EvictionFactor {
