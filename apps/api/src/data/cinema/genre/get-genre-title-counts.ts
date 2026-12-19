@@ -6,12 +6,7 @@ import {
 } from '#/db/schemas/cinema/discovery.js'
 import { asc, desc, eq, gte, inArray, isNotNull, or, sql } from 'drizzle-orm'
 
-import type { GenreRow } from './types.js'
-
-/** A genre with how many playable library titles it holds. */
-export interface GenreTitleCount extends Pick<GenreRow, 'id' | 'name'> {
-  titleCount: number
-}
+import type { GenreTitleCount } from './types.js'
 
 /**
  * Genres by how many playable movies plus series they hold, most first, ties by name.

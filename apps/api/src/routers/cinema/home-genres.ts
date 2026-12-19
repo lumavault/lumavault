@@ -34,7 +34,7 @@ export async function buildGenreShelves(
     getGenreMovies(db, options),
     getGenreSeries(db, options),
   ])
-  return genres.map((genre) => ({
+  const shelves = genres.map((genre) => ({
     kind: ShelfKind.GENRE,
     title: genre.name,
     genreId: genre.id,
@@ -58,4 +58,8 @@ export async function buildGenreShelves(
       HOME_ROW_LIMIT,
     ),
   }))
+  // A file removed between the ranking and the card queries can drop a genre below the minimum.
+  return shelves.filter(
+    (shelf) => shelf.entries.length >= HOME_MIN_SHELF_TITLES,
+  )
 }
