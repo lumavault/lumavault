@@ -11,7 +11,7 @@ import {
   TMDB_ART_SIZES,
 } from './constants.js'
 
-export type ArtKind = 'poster' | 'backdrop' | 'still'
+export type ArtKind = 'poster' | 'backdrop' | 'still' | 'photo'
 
 export type ArtFetchErrorReason =
   'invalid_path' | 'rate_limited' | 'too_large' | 'unavailable'
@@ -280,7 +280,7 @@ export async function fetchTmdbImageAtSize(
 }
 
 /**
- * Fetches one TMDB poster, backdrop, or episode still at highest resolution (original),
+ * Fetches one TMDB poster, backdrop, episode still, or person photo at its configured size,
  * falling back to the largest fixed TMDB size tier if an original image exceeds maxBytes.
  */
 export async function fetchTmdbImage(
