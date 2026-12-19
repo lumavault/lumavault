@@ -472,6 +472,25 @@ const JOB_STATUS_TO_WIRE: Record<DownloadJobStatusValue, DownloadJobStatus> = {
   cancelled: DownloadJobStatus.CANCELLED,
 }
 
+const JOB_STATUS_FROM_WIRE = new Map(
+  Object.entries(JOB_STATUS_TO_WIRE).map(
+    ([value, wire]) => [wire, value as DownloadJobStatusValue] as const,
+  ),
+)
+
+/** The stored statuses for a list filter; InvalidArgument for unspecified or unknown values. */
+export function jobStatusesFromWire(
+  statuses: readonly DownloadJobStatus[],
+): DownloadJobStatusValue[] {
+  return statuses.map((status) => {
+    const value = JOB_STATUS_FROM_WIRE.get(status)
+    if (!value) {
+      throw new ConnectError('statuses is not valid', Code.InvalidArgument)
+    }
+    return value
+  })
+}
+
 const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
   high: RequestPriority.HIGH,
   medium: RequestPriority.MEDIUM,

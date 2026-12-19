@@ -265,7 +265,7 @@ message Episode {
   // True when the episode has a media file to play. False when its file was removed, for example
   // evicted to free space: metadata, art, and progress stay, added_at is unset, and GetPlayback
   // fails until the episode is back in the library. Only GetSeries and GetHome's
-  // continue_watching return episodes that are not available.
+  // Continue Watching shelf return episodes that are not available.
   bool available = 12;
 }
 
@@ -377,13 +377,34 @@ message ShelfItem {
 
 message GetHomeRequest {}
 
+// ShelfKind says what a Home shelf holds. Clients render every kind the same way.
+enum ShelfKind {
+  SHELF_KIND_UNSPECIFIED = 0;
+  // Movies and episodes the caller started and has not finished.
+  SHELF_KIND_CONTINUE_WATCHING = 1;
+  // Titles the caller saved to My List.
+  SHELF_KIND_MY_LIST = 2;
+  // Playable titles, newest media file first.
+  SHELF_KIND_RECENTLY_ADDED = 3;
+  // Titles similar to one the caller watched.
+  SHELF_KIND_BECAUSE_YOU_WATCHED = 4;
+  // Titles in one genre.
+  SHELF_KIND_GENRE = 5;
+}
+
+// Shelf is one titled row on Home.
+message Shelf {
+  ShelfKind kind = 1;
+  // Display title chosen by the server, for example "Continue Watching".
+  string title = 2;
+  repeated ShelfItem items = 3;
+}
+
 message GetHomeResponse {
   // Featured titles for the hero carousel. Empty when the library has no playable titles.
   repeated CatalogItem heroes = 1;
-  repeated ContinueWatchingItem continue_watching = 2;
-  repeated CatalogItem recently_added = 3;
-  repeated Movie movies = 4;
-  repeated SeriesSummary series = 5;
+  // Shelves in display order. The server leaves out shelves with no items.
+  repeated Shelf shelves = 2;
 }
 
 message ListMoviesRequest {

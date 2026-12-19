@@ -40,9 +40,6 @@ struct HomeViewModelTests {
         hero3.series = unstartedSeries
 
         response.heroes = [hero1, hero2, hero3]
-        response.recentlyAdded = [hero1, hero2]
-        response.movies = [movie]
-        response.series = [resumedSeries, unstartedSeries]
 
         var cwEpisode = Lumavault_Cinema_V1_ContinueWatchingEpisode()
         cwEpisode.seriesID = "s-resumed"
@@ -58,7 +55,10 @@ struct HomeViewModelTests {
         cwItem.episode = cwEpisode
         cwItem.progress.positionMs = 1_500_000
         cwItem.progress.durationMs = 3_000_000
-        response.continueWatching = [cwItem]
+        response.shelves = [
+            makeShelf(.continueWatching, "Continue Watching", [shelfItem(cwItem)]),
+            makeShelf(.recentlyAdded, "Recently Added", [shelfItem(movie), shelfItem(resumedSeries)]),
+        ]
 
         let client = FakeHomeCinemaClient(result: .success(response))
         let viewModel = CinemaHomeViewModel(client: client)
@@ -83,18 +83,59 @@ struct HomeViewModelTests {
         #expect(content.heroes[2].isResume == false)
         #expect(content.heroes[2].backdropURL == "")
 
+        // Shelves keep the server's order and titles.
+        #expect(content.shelves.map(\.title) == ["Continue Watching", "Recently Added"])
+
         // Continue Watching falls back to series backdrop when episode still is missing.
-        #expect(content.continueWatching.count == 1)
-        #expect(content.continueWatching[0].target == .episode(id: "ep-2"))
-        #expect(content.continueWatching[0].subtitle == "S1 E2 • Half Loop")
-        #expect(content.continueWatching[0].artURL == cwEpisode.seriesBackdropURL)
-        #expect(content.continueWatching[0].progressFraction == 0.5)
-        #expect(content.continueWatching[0].isAvailable == true)
-        #expect(content.continueWatching[0].primaryAction == .play(.episode(id: "ep-2")))
+        let continueWatching = continueWatchingCards(content.shelves[0])
+        #expect(continueWatching.count == 1)
+        #expect(continueWatching[0].target == .episode(id: "ep-2"))
+        #expect(continueWatching[0].subtitle == "S1 E2 • Half Loop")
+        #expect(continueWatching[0].artURL == cwEpisode.seriesBackdropURL)
+        #expect(continueWatching[0].progressFraction == 0.5)
+        #expect(continueWatching[0].isAvailable == true)
+        #expect(continueWatching[0].primaryAction == .play(.episode(id: "ep-2")))
 
         // Movie and series poster cards route to their detail screens.
-        #expect(content.movies.first?.route == .movie(id: "m-1"))
-        #expect(content.series.first?.route == .series(id: "s-resumed"))
+        #expect(posterCards(content.shelves[1]).map(\.route) == [.movie(id: "m-1"), .series(id: "s-resumed")])
+    }
+
+    @Test @MainActor func rendersAnyShelfKindAsPostersAndLeavesOutEmptyShelves() {
+        var movie = Lumavault_Cinema_V1_Movie()
+        movie.id = "m-1"
+        movie.title = "Arrival"
+        var series = Lumavault_Cinema_V1_SeriesSummary()
+        series.id = "s-1"
+        series.title = "Andor"
+
+        var response = Lumavault_Cinema_V1_GetHomeResponse()
+        response.shelves = [
+            makeShelf(.continueWatching, "Continue Watching", []),
+            makeShelf(.genre, "Science Fiction", [shelfItem(movie), shelfItem(series)]),
+        ]
+
+        let content = CinemaHomeViewModel.buildContent(from: response)
+        #expect(content.shelves.map(\.title) == ["Science Fiction"])
+        #expect(posterCards(content.shelves[0]).map(\.title) == ["Arrival", "Andor"])
+    }
+
+    @Test @MainActor func picksCardStyleFromAShelfsFirstItem() {
+        var movie = Lumavault_Cinema_V1_Movie()
+        movie.id = "m-1"
+        movie.title = "Arrival"
+        var inProgress = Lumavault_Cinema_V1_ContinueWatchingItem()
+        inProgress.movie = movie
+
+        // Items that do not match the first item's card style are left out.
+        var response = Lumavault_Cinema_V1_GetHomeResponse()
+        response.shelves = [
+            makeShelf(.myList, "Mixed", [shelfItem(inProgress), shelfItem(movie)]),
+            makeShelf(.myList, "Mixed Posters", [shelfItem(movie), shelfItem(inProgress)]),
+        ]
+
+        let content = CinemaHomeViewModel.buildContent(from: response)
+        #expect(continueWatchingCards(content.shelves[0]).map(\.id) == ["cw:movie:m-1"])
+        #expect(posterCards(content.shelves[1]).map(\.title) == ["Arrival"])
     }
 
     @Test @MainActor func marksNotAvailableItemsAndDisablesPlay() async {
@@ -127,7 +168,9 @@ struct HomeViewModelTests {
         var episodeItem = Lumavault_Cinema_V1_ContinueWatchingItem()
         episodeItem.episode = cwEpisode
 
-        response.continueWatching = [movieItem, episodeItem]
+        response.shelves = [
+            makeShelf(.continueWatching, "Continue Watching", [shelfItem(movieItem), shelfItem(episodeItem)]),
+        ]
 
         let viewModel = CinemaHomeViewModel(client: FakeHomeCinemaClient(result: .success(response)))
         await viewModel.loadIfNeeded()
@@ -138,8 +181,9 @@ struct HomeViewModelTests {
         }
 
         // Both stay listed with their metadata, art, and progress, marked not available.
-        #expect(content.continueWatching.count == 2)
-        let movieCard = content.continueWatching[0]
+        let continueWatching = continueWatchingCards(content.shelves[0])
+        #expect(continueWatching.count == 2)
+        let movieCard = continueWatching[0]
         #expect(movieCard.isAvailable == false)
         #expect(movieCard.title == "Arrival")
         #expect(movieCard.artURL == movie.backdropURL)
@@ -147,7 +191,7 @@ struct HomeViewModelTests {
 
         // Play is disabled: each opens its details page, which shows it as not available.
         #expect(movieCard.primaryAction == .openDetails(.movie(id: "m-gone")))
-        let episodeCard = content.continueWatching[1]
+        let episodeCard = continueWatching[1]
         #expect(episodeCard.isAvailable == false)
         #expect(episodeCard.artURL == cwEpisode.episode.stillURL)
         #expect(episodeCard.primaryAction == .openDetails(.series(id: "s-1")))
@@ -184,6 +228,48 @@ struct HomeViewModelTests {
     }
 }
 
+private func makeShelf(
+    _ kind: Lumavault_Cinema_V1_ShelfKind,
+    _ title: String,
+    _ items: [Lumavault_Cinema_V1_ShelfItem]
+) -> Lumavault_Cinema_V1_Shelf {
+    var shelf = Lumavault_Cinema_V1_Shelf()
+    shelf.kind = kind
+    shelf.title = title
+    shelf.items = items
+    return shelf
+}
+
+private func shelfItem(_ movie: Lumavault_Cinema_V1_Movie) -> Lumavault_Cinema_V1_ShelfItem {
+    var item = Lumavault_Cinema_V1_ShelfItem()
+    item.movie = movie
+    return item
+}
+
+private func shelfItem(_ series: Lumavault_Cinema_V1_SeriesSummary) -> Lumavault_Cinema_V1_ShelfItem {
+    var item = Lumavault_Cinema_V1_ShelfItem()
+    item.series = series
+    return item
+}
+
+private func shelfItem(_ entry: Lumavault_Cinema_V1_ContinueWatchingItem) -> Lumavault_Cinema_V1_ShelfItem {
+    var item = Lumavault_Cinema_V1_ShelfItem()
+    item.continueWatching = entry
+    return item
+}
+
+private func continueWatchingCards(_ shelf: HomeShelf) -> [ContinueWatchingCard] {
+    if case .continueWatching(let cards) = shelf.cards { return cards }
+    Issue.record("Expected a Continue Watching shelf")
+    return []
+}
+
+private func posterCards(_ shelf: HomeShelf) -> [HomePosterCard] {
+    if case .posters(let cards) = shelf.cards { return cards }
+    Issue.record("Expected a poster shelf")
+    return []
+}
+
 private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
     let result: Result<Lumavault_Cinema_V1_GetHomeResponse, Error>
 
@@ -216,6 +302,10 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
     ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse {
         Lumavault_Cinema_V1_GetPlaybackResponse()
+    }
+
+    func getPlaybackFile(target: PlaybackTarget) async throws -> String {
+        ""
     }
 
     func reportProgress(

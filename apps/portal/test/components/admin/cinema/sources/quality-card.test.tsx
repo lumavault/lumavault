@@ -26,7 +26,7 @@ function renderQuality(options: { setError?: ConnectError } = {}) {
   let presets = DEFAULTS
   const calls = { set: [] as SetQualityPresetsRequest[] }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=settings',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),

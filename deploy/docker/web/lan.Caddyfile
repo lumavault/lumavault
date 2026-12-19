@@ -1,0 +1,32 @@
+# The home-network entrance to the storage subdomain, run by the NAS stack's lan-storage
+# service. Devices whose DNS answers storage.LUMAVAULT_DOMAIN with this container's home address
+# fetch media straight from the Gateway instead of out and back through the Cloudflare Tunnel.
+# The certificate comes from Let's Encrypt through a Cloudflare DNS challenge, because nothing
+# on the internet can reach this address.
+# Settings, read from the environment at start:
+#   LUMAVAULT_DOMAIN                  required, for example example.com
+#   LUMAVAULT_CLOUDFLARE_DNS_TOKEN    required, a Cloudflare API token that can edit the zone's DNS
+#   LUMAVAULT_GATEWAY_UPSTREAM        the Storage Gateway container, default gateway:8080
+{
+	admin off
+	persist_config off
+	# Only HTTPS is served on the home network, so nothing listens on port 80.
+	auto_https disable_redirects
+}
+
+storage.{$LUMAVAULT_DOMAIN} {
+	tls {
+		dns cloudflare {env.LUMAVAULT_CLOUDFLARE_DNS_TOKEN}
+	}
+	reverse_proxy {$LUMAVAULT_GATEWAY_UPSTREAM:gateway:8080} {
+		# Flushing at once keeps video range responses live.
+		flush_interval -1
+	}
+}
+
+# The image's healthcheck, on loopback only.
+http://127.0.0.1:8090 {
+	bind 127.0.0.1
+	respond /healthz 200
+	respond 404
+}

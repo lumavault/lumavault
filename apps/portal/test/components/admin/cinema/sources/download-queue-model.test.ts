@@ -15,6 +15,7 @@ import {
   catalogLookupForJob,
   classifyQueueTier,
   EMPTY_ENRICHMENT,
+  groupQueuedByTitle,
   summarizeJobEvents,
   type EnrichedJob,
 } from '#/components/admin/cinema/sources/download-queue-model'
@@ -171,6 +172,49 @@ describe('download-queue-model', () => {
     expect(
       byKey.get('upgrade')?.map((item) => [item.job.id, item.queuePosition]),
     ).toEqual([['job-upgrade', 5]])
+  })
+
+  it('groups a tier by title: episodes of one series together, movies alone', () => {
+    const episode = (id: string, tmdbSeriesId: number, episodeNumber: number) =>
+      enriched({
+        id,
+        target: {
+          target: {
+            case: 'episode',
+            value: { tmdbSeriesId, seasonNumber: 1, episodeNumber },
+          },
+        },
+        displayTitle: `Show ${tmdbSeriesId} S01E0${episodeNumber}`,
+        priority: RequestPriority.MEDIUM,
+        status: DownloadJobStatus.QUEUED,
+        createdAt: timestampFromMs(T0 + episodeNumber * 1000),
+      })
+    const movie = enriched({
+      id: 'job-movie',
+      target: { target: { case: 'tmdbMovieId', value: 7 } },
+      displayTitle: 'Heat (1995)',
+      priority: RequestPriority.MEDIUM,
+      status: DownloadJobStatus.QUEUED,
+      createdAt: timestampFromMs(T0 + 2500),
+    })
+    const medium = buildQueueTiers([
+      episode('a1', 1, 1),
+      episode('b2', 2, 2),
+      movie,
+      episode('a3', 1, 3),
+    ]).find((group) => group.tier.key === 'medium')!
+
+    const groups = groupQueuedByTitle(medium.items)
+    expect(
+      groups.map((group) => [
+        group.title,
+        group.items.map((entry) => entry.queuePosition),
+      ]),
+    ).toEqual([
+      ['Show 1', [1, 4]],
+      ['Show 2', [2]],
+      ['Heat (1995)', [3]],
+    ])
   })
 
   it('builds stable worker slots with idle capacity', () => {
