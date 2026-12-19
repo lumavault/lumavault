@@ -665,9 +665,10 @@ describe('AddMediaFile', () => {
       ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
       { filename: 'multi-audio.mp4', sizeBytes: 2_000n },
     )
+    const renditionBytes = ftypBytes('isom', ['isom'])
     const rendition = await prepareSharedCinemaUpload(
       superAdmin,
-      ftypBytes('isom', ['isom']),
+      renditionBytes,
       { filename: 'track-fre.m4a' },
     )
 
@@ -711,6 +712,14 @@ describe('AddMediaFile', () => {
         },
       ],
     })
+
+    // The size adds up the video and the rendition, the same as the library list reports.
+    const size = 2_000n + BigInt(renditionBytes.byteLength)
+    expect(res.file!.sizeBytes).toBe(size)
+    const listed = await client.listMediaFiles({})
+    expect(listed.files.find((f) => f.id === res.file!.id)?.sizeBytes).toBe(
+      size,
+    )
 
     const tracks = await listAudioTracksByMediaFileId(database.db, res.file!.id)
     expect(tracks).toHaveLength(4)
@@ -1486,12 +1495,13 @@ describe('UpdateMediaFileAudio', () => {
       ],
     })
 
-    // Preserves media_file_id, original filename, and TMDB movie match while updating object/container/size.
+    // Preserves media_file_id, original filename, and TMDB movie match while updating object/container.
+    // The size adds up every object the file owns: video, both audio renditions, and the subtitle.
     expect(updated.file).toMatchObject({
       id: added.file!.id,
       objectId: fmp4Upload.objectId,
       filename: 'Arrival.2016.mov',
-      sizeBytes: 4_500n,
+      sizeBytes: 4_500n + 300n + 350n + BigInt(validVtt.byteLength),
       container: MediaContainer.MP4,
       match: {
         case: 'movie',
