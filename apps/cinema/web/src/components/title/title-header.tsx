@@ -5,6 +5,11 @@ interface TitleHeaderProps {
   title: string
   overview: string
   meta: string[]
+  // US age rating, empty when unknown.
+  ageRating?: string
+  // TMDB vote average from 0 to 10, unset when no one has voted.
+  score?: number
+  genres?: string[]
   posterUrl: string
   backdropUrl: string
   backdropFullUrl?: string
@@ -16,6 +21,9 @@ export function TitleHeader({
   title,
   overview,
   meta,
+  ageRating,
+  score,
+  genres = [],
   posterUrl,
   backdropUrl,
   backdropFullUrl,
@@ -44,12 +52,28 @@ export function TitleHeader({
         />
         <div className="flex max-w-2xl flex-col items-start gap-4">
           <h1 className="text-display text-balance">{title}</h1>
-          {meta.length > 0 ? (
-            <p className="flex gap-3 text-sm font-medium text-foreground/75">
+          {meta.length > 0 || ageRating || score !== undefined ? (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-foreground/75">
               {meta.map((part) => (
                 <span key={part}>{part}</span>
               ))}
+              {ageRating ? (
+                <span className="rounded-sm border border-foreground/40 px-1.5 text-xs">
+                  {ageRating}
+                </span>
+              ) : null}
+              {score !== undefined ? (
+                <span>
+                  <span aria-hidden>★ {score.toFixed(1)}</span>
+                  <span className="sr-only">
+                    {`TMDB score ${score.toFixed(1)} out of 10`}
+                  </span>
+                </span>
+              ) : null}
             </p>
+          ) : null}
+          {genres.length > 0 ? (
+            <p className="text-sm text-foreground/75">{genres.join(' · ')}</p>
           ) : null}
           {overview ? (
             <p className="max-w-prose text-base text-pretty text-foreground/85">
