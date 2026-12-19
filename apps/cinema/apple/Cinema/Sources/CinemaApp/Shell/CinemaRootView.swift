@@ -9,6 +9,7 @@ public struct CinemaRootView: View {
     @State private var clientCache = CinemaClientCache()
     #if os(iOS)
     @State private var offlineGate = OfflineGate()
+    @State private var downloadOwner = DownloadOwner(engine: .shared)
     #endif
     @Environment(\.scenePhase) private var scenePhase
 
@@ -44,6 +45,22 @@ public struct CinemaRootView: View {
         }
     }
 
+    // Changes each time the app reaches the server and confirms the viewer, including on
+    // coming back from the connection error screen.
+    private var reachedServerKey: String? {
+        guard case .signedIn(_, let viewer) = session.state else { return nil }
+        return "\(viewer.user.id)-\(CinemaAccess.canWatch(viewer))"
+    }
+
+    // False until no one else's downloads are on the device, so the app never opens over them.
+    private func isReady(for viewer: ViewerInfo) -> Bool {
+        #if os(iOS)
+        return downloadOwner.isReady(for: viewer.user.id)
+        #else
+        return true
+        #endif
+    }
+
     private var playerClient: (any CinemaLibraryClient)? {
         guard let storedSession = session.currentSession else { return nil }
         return clientCache.client(for: storedSession, session: session)
@@ -56,11 +73,7 @@ public struct CinemaRootView: View {
             Group {
                 switch session.state {
                 case .loading:
-                    ZStack {
-                        CinemaTheme.background.ignoresSafeArea()
-                        ProgressView()
-                            .tint(CinemaTheme.accent)
-                    }
+                    loadingView
 
                 case .needsServer:
                     ConnectServerView(session: session)
@@ -84,6 +97,9 @@ public struct CinemaRootView: View {
                     #else
                     ConnectionErrorView(message: message, session: session)
                     #endif
+
+                case .signedIn(_, let viewer) where !isReady(for: viewer):
+                    loadingView
 
                 case .signedIn(let storedSession, let viewer):
                     if CinemaAccess.canWatch(viewer),
@@ -115,6 +131,13 @@ public struct CinemaRootView: View {
         .tint(CinemaTheme.accent)
         .task {
             playerCoordinator.attach(router: router)
+            #if os(iOS)
+            let owner = downloadOwner
+            session.beforeSignOut = { [weak session] in
+                await owner.signOut(isSignedIn: session?.currentSession != nil)
+            }
+            session.onSessionRejected = { Task { await owner.sessionRejected() } }
+            #endif
             if case .loading = session.state {
                 #if os(iOS)
                 await session.bootstrap(viewerTimeout: offlineGate.launchViewerTimeout())
@@ -123,9 +146,23 @@ public struct CinemaRootView: View {
                 #endif
             }
         }
+        .task(id: reachedServerKey) {
+            #if os(iOS)
+            guard case .signedIn(_, let viewer) = session.state else { return }
+            await downloadOwner.reachedServer(userID: viewer.user.id, canWatch: CinemaAccess.canWatch(viewer))
+            #endif
+        }
         .task(id: healthMonitorKey) {
             guard scenePhase == .active, session.currentSession != nil else { return }
             await session.monitorServerHealth()
+        }
+    }
+
+    private var loadingView: some View {
+        ZStack {
+            CinemaTheme.background.ignoresSafeArea()
+            ProgressView()
+                .tint(CinemaTheme.accent)
         }
     }
 }
