@@ -349,7 +349,7 @@ async function validateAudioTracks(
       // catalog art can never be adopted and later released.
       if (!rawReservationId) {
         throw new ConnectError(
-          'audio track object_id without reservation_id must be an existing audio track of this media file',
+          'audio track object_id requires reservation_id',
           Code.InvalidArgument,
         )
       }

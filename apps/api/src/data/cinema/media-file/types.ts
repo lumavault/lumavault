@@ -63,10 +63,9 @@ export type LinkMediaFileResult =
 export type MediaFileTarget =
   { kind: 'movie'; id: string } | { kind: 'episode'; id: string }
 
-/** An active original media file paired with its claimed byte size from iam.object_claims. */
+/** An original media file whose object still has an active claim. */
 export interface PlayableOriginalFile {
   file: MediaFileRow
-  sizeBytes: bigint
 }
 
 /** Result of looking up a movie or episode and its active original media file. */

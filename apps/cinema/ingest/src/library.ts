@@ -129,8 +129,8 @@ async function cancelReservationsBestEffort(
 }
 
 /**
- * The shared library through the same steps as the Portal upload queue: reserve with
- * PrepareUpload, upload to the Gateway with the ticket, then AddMediaFile.
+ * The shared library: reserve with PrepareUpload, upload to the Gateway with the ticket,
+ * then AddMediaFile.
  */
 export function createLibrary(deps: LibraryDeps): Library {
   return {
