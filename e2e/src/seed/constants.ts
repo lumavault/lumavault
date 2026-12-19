@@ -9,6 +9,8 @@ export const DEFAULT_POSTGRES_DB = 'lumavault'
 export const AUTH_PATH = '/api/auth'
 export const RPC_PATH = '/api/rpc'
 export const SUPER_ADMIN_ROLE = 'admin'
+// URL hostnames, so IPv6 keeps its brackets.
+export const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 // The verify link in a sign-in email, which signs the person in and sets the session cookie.
 export const MAGIC_LINK_PATTERN =

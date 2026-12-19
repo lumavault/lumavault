@@ -46,7 +46,7 @@ async function ensureHousehold(
   }
 
   // Sending a household invite again replaces any open one, so a half-finished run starts over.
-  const { inviteUrl } = await admin.iam.createHouseholdInvite({
+  const { invite, inviteUrl } = await admin.iam.createHouseholdInvite({
     email: SEED_OWNER.email,
     allowance: {
       storageCapBytes: SEED_HOUSEHOLD_STORAGE_CAP_BYTES,
@@ -57,6 +57,12 @@ async function ensureHousehold(
   })
   const token = new URL(inviteUrl).pathname.split('/').pop() ?? ''
   const owner = await signInByMagicLink(ctx, SEED_OWNER.email, SEED_OWNER.name)
+  if ((await owner.iam.getViewer({})).household) {
+    await admin.iam.revokeHouseholdInvite({ inviteId: invite?.id ?? '' })
+    throw new Error(
+      `${SEED_OWNER.email} already belongs to another household; remove them from it first`,
+    )
+  }
   const { household } = await owner.iam.joinHousehold({
     invite: { invite: { case: 'householdInviteToken', value: token } },
     householdName: SEED_HOUSEHOLD_NAME,
@@ -80,14 +86,14 @@ async function ensureMember(
     return
   }
 
-  const invite =
-    pendingInvites.find((i) => i.email === SEED_MEMBER.email) ??
-    (
-      await owner.iam.inviteMember({
-        email: SEED_MEMBER.email,
-        role: Role.MEMBER,
-      })
-    ).invite
+  // Sign-up joins the newest pending invite for the email, from any household, so send a
+  // fresh one rather than reuse an older invite that another household's could outrank.
+  const stale = pendingInvites.find((i) => i.email === SEED_MEMBER.email)
+  if (stale) await owner.iam.cancelMemberInvite({ inviteId: stale.id })
+  const { invite } = await owner.iam.inviteMember({
+    email: SEED_MEMBER.email,
+    role: Role.MEMBER,
+  })
   if (!invite) {
     throw new Error(`inviting ${SEED_MEMBER.email} returned no invite`)
   }

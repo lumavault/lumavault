@@ -6,6 +6,7 @@ import pg from 'pg'
 
 import {
   AUTH_PATH,
+  LOOPBACK_HOSTS,
   MAGIC_LINK_PATTERN,
   RATE_LIMIT_DEFAULT_WAIT_SECONDS,
   RATE_LIMIT_MAX_WAIT_MS,
@@ -38,7 +39,6 @@ function iamClient(ctx: SeedContext, cookie?: string): IamClient {
       baseUrl: `${ctx.apiUrl}${RPC_PATH}`,
       interceptors: [
         (next) => (req) => {
-          req.header.set('origin', ctx.portalUrl)
           if (cookie) req.header.set('cookie', cookie)
           return next(req)
         },
@@ -148,6 +148,12 @@ export async function signInSuperAdmin(ctx: SeedContext): Promise<SeedSession> {
     return signInByMagicLink(ctx, email, SETUP_ADMIN.name)
   }
 
+  // The seed Super-Admin's password is in the repo, so it must never claim a real server.
+  if (!LOOPBACK_HOSTS.has(new URL(ctx.apiUrl).hostname)) {
+    throw new Error(
+      `refusing to run first-run setup on ${ctx.apiUrl}; seeds only set up a stack on this machine`,
+    )
+  }
   if (status.adminEmailRequired && !ctx.adminEmail) {
     throw new Error(
       'this server only accepts its preset admin email for setup; set SEED_ADMIN_EMAIL to it',

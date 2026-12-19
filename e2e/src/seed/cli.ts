@@ -1,15 +1,19 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
 
 import { isScenarioName, scenarios, seedContextFromEnv } from './index'
 
-// The repo's .env holds the same port and database overrides make dev reads.
+// The repo's .env holds the port and database overrides make dev reads, and wins over the
+// shell environment there too, since scripts/dev.sh sources it.
 const envFile = resolve(
   dirname(fileURLToPath(import.meta.url)),
   '../../../.env',
 )
-if (existsSync(envFile)) process.loadEnvFile(envFile)
+if (existsSync(envFile)) {
+  Object.assign(process.env, parseEnv(readFileSync(envFile, 'utf8')))
+}
 
 const name = process.argv[2] ?? ''
 if (!isScenarioName(name)) {
