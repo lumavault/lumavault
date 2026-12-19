@@ -17,6 +17,7 @@ import type {
   CatalogSeriesSummary,
   PlayableSeriesSummary,
 } from '#/data/cinema/series/types.js'
+import type { TitleRef } from '#/data/cinema/title.js'
 import type { TmdbSearchResult } from '#/lib/tmdb/index.js'
 
 import type { CatalogImageUrlSigner } from './catalog-images.js'
@@ -32,6 +33,13 @@ import {
 export type CatalogEntry =
   | { kind: 'movie'; movie: PlayableMovie }
   | { kind: 'series'; series: PlayableSeriesSummary }
+
+/** Identifies a catalog entry across movies and series, for de-duplicating shelves. */
+export function entryKey(entry: CatalogEntry): string {
+  return entry.kind === 'movie'
+    ? `movie:${entry.movie.id}`
+    : `series:${entry.series.id}`
+}
 
 /** A movie or series summary wrapped as a CinemaService CatalogItem. */
 export function catalogItemToWire(
@@ -93,6 +101,8 @@ export interface HomeShelf<E extends ShelfEntry = ShelfEntry> {
   entries: E[]
   /** Set only on genre shelves. */
   genreId?: string
+  /** Set only on Because you watched shelves. */
+  watchedTitle?: TitleRef
 }
 
 /** Entries from several queries, newest first with ties broken by ID, cut to limit. */
@@ -119,6 +129,12 @@ export function shelfToWire(
     kind: shelf.kind,
     title: shelf.title,
     genreId: shelf.genreId,
+    watchedTitle: shelf.watchedTitle && {
+      target:
+        shelf.watchedTitle.kind === 'movie'
+          ? { case: 'movieId', value: shelf.watchedTitle.id }
+          : { case: 'seriesId', value: shelf.watchedTitle.id },
+    },
     items: shelf.entries.map((entry) =>
       shelfItemToWire(entry, artUrl, imageUrl),
     ),

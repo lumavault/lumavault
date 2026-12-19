@@ -17,6 +17,7 @@ export const HOME_SHELF_TITLES = {
   continueWatching: 'Continue Watching',
   myList: 'My List',
   recentlyAdded: 'Recently Added',
+  becauseYouWatched: (title: string) => `Because you watched ${title}`,
 } as const
 
 // Playback position ratio at or above which a title counts as finished.
