@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Builds the downloader with ffmpeg, and with mkvextract and subtile-ocr to read DVD picture
+# Builds the downloader with ffmpeg, and with mkvextract and subtile-ocr to read DVD and Blu-ray picture
 # subtitles as text. The build context is services/downloader, and its gen folder must exist
 # first: run make proto at the repo root. Go cross-compiles on the build machine's own
 # architecture; subtile-ocr links Tesseract, so it builds per architecture like the final stage.
