@@ -1,6 +1,7 @@
-// Package convert turns a downloaded video into the standard file: a faststart MP4 that
-// browsers play. It ports the ingest conversion rule from apps/cinema/ingest/src/ffmpeg.ts,
-// copying video and audio that browsers already play and re-encoding the rest to H.264 and AAC.
+// Package convert turns a downloaded video into the standard file, a faststart MP4 that
+// browsers play, and its HLS pieces. It ports the ingest conversion rule from
+// apps/cinema/ingest/src/ffmpeg.ts, copying video and audio that browsers already play and
+// re-encoding the rest to H.264 and AAC.
 package convert
 
 import (
@@ -108,23 +109,33 @@ func CheckTools() error {
 	return nil
 }
 
-// Convert waits for a free slot, then writes src to dst as the standard MP4, with the audio
-// track in language, an ISO 639-1 code or empty, first.
-func (c *Converter) Convert(ctx context.Context, src, dst, language string) error {
+// Convert waits for a free slot and, holding it, writes src to dst as the standard MP4 with the
+// audio track in language, an ISO 639-1 code or empty, first, then writes its HLS pieces to
+// hlsDir. The video piece is copied from the MP4, so video is encoded at most once, and the
+// audio pieces are taken from src, which must still be on disk.
+func (c *Converter) Convert(ctx context.Context, src, dst, hlsDir, language string) (HLS, error) {
 	if err := c.acquire(ctx); err != nil {
-		return err
+		return HLS{}, err
 	}
 	defer func() { <-c.slots }()
 
 	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
-		return err
+		return HLS{}, err
 	}
 	args, err := Args(src, dst, streams, language)
 	if err != nil {
-		return err
+		return HLS{}, err
 	}
-	return runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: dst}, args)
+	if err := runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: dst}, args); err != nil {
+		return HLS{}, err
+	}
+	video, _ := firstVideo(streams)
+	codec := constants.EncodedVideoCodec
+	if CanCopyVideo(video) {
+		codec = video.Codec
+	}
+	return c.hls(ctx, src, dst, hlsDir, codec, audioOrder(streams, language), duration)
 }
 
 // Probe reads a media file's streams with ffprobe.
@@ -204,21 +215,11 @@ func CanCopyVideo(s Stream) bool {
 // that is the track browsers play. Fonts and cover art are left out, and Subtitles writes
 // subtitles apart.
 func Args(src, dst string, streams []Stream, language string) ([]string, error) {
-	vi := slices.IndexFunc(streams, func(s Stream) bool { return s.Type == "video" && !s.AttachedPicture })
-	if vi < 0 {
+	video, ok := firstVideo(streams)
+	if !ok {
 		return nil, ErrNoVideo
 	}
-	video := streams[vi]
-	var audio []Stream
-	for _, s := range streams {
-		if s.Type == "audio" {
-			audio = append(audio, s)
-		}
-	}
-	if i := slices.IndexFunc(audio, func(s Stream) bool { return SameLanguage(s.Language, language) }); i > 0 {
-		preferred := audio[i]
-		audio = slices.Insert(slices.Delete(audio, i, i+1), 0, preferred)
-	}
+	audio := audioOrder(streams, language)
 
 	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(video.Index)}
 	for _, a := range audio {
@@ -233,7 +234,8 @@ func Args(src, dst string, streams []Stream, language string) ([]string, error) 
 			args = append(args, "-tag:v", "hvc1")
 		}
 	} else {
-		args = append(args, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF, "-pix_fmt", "yuv420p")
+		args = append(args, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF, "-pix_fmt", "yuv420p",
+			"-force_key_frames", constants.H264KeyframeExpr)
 	}
 
 	for i, a := range audio {
@@ -242,15 +244,7 @@ func Args(src, dst string, streams []Stream, language string) ([]string, error) 
 			args = append(args, "-c:a:"+n, "copy")
 			continue
 		}
-		channels := a.Channels
-		if channels == 0 {
-			channels = constants.DefaultAudioChannels
-		}
-		channels = min(channels, constants.AACMaxChannels)
-		bitrate := constants.AACStereoBitrate
-		if channels > 2 {
-			bitrate = constants.AACSurroundBitrate
-		}
+		channels, bitrate := aacSettings(a)
 		args = append(args, "-c:a:"+n, "aac", "-ac:a:"+n, strconv.Itoa(channels), "-b:a:"+n, bitrate)
 	}
 	// Browsers play the first audio track, so make sure it alone is marked default.
@@ -262,6 +256,48 @@ func Args(src, dst string, streams []Stream, language string) ([]string, error) 
 		args = append(args, "-disposition:a:"+strconv.Itoa(i), disposition)
 	}
 	return append(args, "-movflags", "+faststart", "-f", "mp4", dst), nil
+}
+
+// firstVideo finds the first video stream that is not cover art.
+func firstVideo(streams []Stream) (Stream, bool) {
+	i := slices.IndexFunc(streams, func(s Stream) bool { return s.Type == "video" && !s.AttachedPicture })
+	if i < 0 {
+		return Stream{}, false
+	}
+	return streams[i], true
+}
+
+// audioOrder lists the audio streams in the order the MP4 holds them: the first one in
+// language, when there is one, goes first.
+func audioOrder(streams []Stream, language string) []Stream {
+	var audio []Stream
+	for _, s := range streams {
+		if s.Type == "audio" {
+			audio = append(audio, s)
+		}
+	}
+	if i := slices.IndexFunc(audio, func(s Stream) bool { return SameLanguage(s.Language, language) }); i > 0 {
+		preferred := audio[i]
+		audio = slices.Insert(slices.Delete(audio, i, i+1), 0, preferred)
+	}
+	return audio
+}
+
+// aacSettings is the channel count and bitrate an audio stream re-encoded to AAC gets.
+func aacSettings(a Stream) (channels int, bitrate string) {
+	channels = min(sourceChannels(a), constants.AACMaxChannels)
+	if channels > 2 {
+		return channels, constants.AACSurroundBitrate
+	}
+	return channels, constants.AACStereoBitrate
+}
+
+// sourceChannels is an audio stream's channel count, or the default when ffprobe gives none.
+func sourceChannels(a Stream) int {
+	if a.Channels <= 0 {
+		return constants.DefaultAudioChannels
+	}
+	return a.Channels
 }
 
 // run runs a tool, killing it when ctx ends, and explains a failure with its error output.

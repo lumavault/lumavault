@@ -155,7 +155,8 @@ const options = (
   ...overrides,
 })
 
-describe.skipIf(!hasFfmpeg())('runIngestSweep', () => {
+// Real ffmpeg runs, each writing an MP4 and its HLS pieces, outlast the default timeout under load.
+describe.skipIf(!hasFfmpeg())('runIngestSweep', { timeout: 30_000 }, () => {
   let library: FakeLibrary
   let root: string
   let subtitleDir: string

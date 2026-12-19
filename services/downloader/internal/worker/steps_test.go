@@ -9,6 +9,7 @@ import (
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 )
 
@@ -48,9 +49,9 @@ type gatedConverter struct {
 	jobID string
 }
 
-func (g gatedConverter) Convert(ctx context.Context, src, dst, language string) error {
+func (g gatedConverter) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
 	waitFor(g.t, "the converting step", func() bool { return g.api.sawStep(g.jobID, cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING) })
-	return g.copyConverter.Convert(ctx, src, dst, language)
+	return g.copyConverter.Convert(ctx, src, dst, hlsDir, language)
 }
 
 // gateSaving holds the upload until the API has seen the saving step.
@@ -183,8 +184,8 @@ func TestRaceReportsStatsForEveryRacer(t *testing.T) {
 // failingConverter fails every conversion.
 type failingConverter struct{ copyConverter }
 
-func (failingConverter) Convert(context.Context, string, string, string) error {
-	return errors.New("bad video")
+func (failingConverter) Convert(context.Context, string, string, string, string) (convert.HLS, error) {
+	return convert.HLS{}, errors.New("bad video")
 }
 
 func TestFailedAttemptReportsItsStep(t *testing.T) {

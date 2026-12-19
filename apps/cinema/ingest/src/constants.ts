@@ -48,6 +48,9 @@ export const BROWSER_H264_PIXEL_FORMATS = new Set(['yuv420p', 'yuvj420p'])
 
 export const BROWSER_AUDIO_CODECS = new Set(['aac', 'mp3'])
 
+// Audio codecs copied as-is into an HLS audio rendition. The rest, MP3 included, become AAC.
+export const HLS_AUDIO_COPY_CODECS = new Set(['aac'])
+
 // Subtitle codecs ffmpeg can turn into WebVTT. Image formats such as PGS would need OCR.
 export const TEXT_SUBTITLE_CODECS = new Set([
   'subrip',
@@ -62,6 +65,8 @@ export const TEXT_SUBTITLE_CODECS = new Set([
 // Settings for streams that must be re-encoded.
 export const H264_PRESET = 'veryfast'
 export const H264_CRF = '20'
+// A keyframe every 2 seconds, so encoded video splits into 2-second fragments.
+export const H264_KEYFRAME_EXPR = 'expr:gte(t,n_forced*2)'
 export const AAC_STEREO_BITRATE = '192k'
 export const AAC_SURROUND_BITRATE = '384k'
 export const AAC_MAX_CHANNELS = 6
@@ -84,9 +89,11 @@ export const AUDIO_MP4_MIME_TYPE = 'audio/mp4'
 
 export const MP4_FASTSTART_MOVFLAGS = '+faststart'
 
-// Fragmented MP4 flags for video-only HLS renditions (split on video keyframes).
+// Fragmented MP4 flags for video-only HLS renditions, split on video keyframes into fragments
+// of at least VIDEO_MIN_FRAG_DURATION_US microseconds.
 export const FRAGMENTED_MP4_MOVFLAGS =
   '+frag_keyframe+empty_moov+default_base_moof'
+export const VIDEO_MIN_FRAG_DURATION_US = '2000000'
 
 // Audio-only fMP4 flags and fragment length in microseconds. Audio streams have no video
 // keyframes, so frag_duration splits them into regular segments instead of one giant fragment.

@@ -1,6 +1,7 @@
 // Package tempdisk keeps the downloader's temp files from filling the scratch disk. A job
-// reserves space for its source and converted copy before it downloads, and waits until the
-// disk's free space, less the floor and what running jobs have yet to write, can hold it.
+// reserves space for its source and everything converted from it before it downloads, and waits
+// until the disk's free space, less the floor and what running jobs have yet to write, can hold
+// it.
 // Any source, HTTPS or BitTorrent, draws on the same disk.
 package tempdisk
 
@@ -120,83 +121,42 @@ type Space struct {
 	// outside srcDir until the download ends.
 	fetched atomic.Uint64
 	source  *hold
+	// copy holds room for the MP4, the HLS pieces, and one extra copy.
 	copy    *hold
-	// extra holds room for copies written after conversion while the source stays on disk.
-	extra *hold
-	// detached is the size of the source share DetachSource moved out, still on disk.
-	detached uint64
-	copyDir  string
+	copyDir string
 }
 
-// Reserve waits until the source and its converted copy fit in the disk's free space, then
-// holds that space. It fails at once when they could never fit. Call it once per attempt,
-// before writing.
+// Reserve waits until the source and everything converted from it fit above the floor and what
+// running reservations have yet to write, then holds that space. It fails at once when they
+// could never fit. Call it once per attempt, before writing.
 func (s *Space) Reserve(ctx context.Context, sourceBytes uint64) error {
 	if sourceBytes > math.MaxUint64/constants.ConversionSpaceFactor {
 		return fmt.Errorf("%w: source is %d bytes", ErrTooLarge, sourceBytes)
 	}
 	need := sourceBytes * constants.ConversionSpaceFactor
-	skip := func() (bool, error) {
-		if s.source != nil || s.copy != nil {
-			return true, errors.New("space already reserved for this attempt")
-		}
-		return false, nil
-	}
-	return s.wait(ctx, need, 0, skip, func() {
-		s.source = &hold{bytes: sourceBytes, written: s.sourceWritten}
-		s.copy = &hold{bytes: need - sourceBytes, written: s.copyWritten}
-		s.disk.holds[s.source] = struct{}{}
-		s.disk.holds[s.copy] = struct{}{}
-	})
-}
-
-// ReserveCopies waits for room for n more bytes of copies written after conversion, such as
-// HLS, when the source stays on disk for the relay. A source whose folder was deleted leaves
-// its share for them, so then it returns at once. Call it after SourceDeleted. It fails at
-// once when n and what the attempt already holds could never fit, since the kept source and
-// converted copy stay on disk while it waits.
-func (s *Space) ReserveCopies(ctx context.Context, n uint64) error {
-	s.disk.mu.Lock()
-	var own uint64
-	if s.copy != nil {
-		own = s.copy.bytes + s.detached
-	}
-	s.disk.mu.Unlock()
-	skip := func() (bool, error) {
-		return s.source != nil || s.copy == nil || s.extra != nil, nil
-	}
-	return s.wait(ctx, n, own, skip, func() {
-		copyBytes := s.copy.bytes
-		s.extra = &hold{bytes: n, written: func() uint64 { return subFloor(s.copyWritten(), copyBytes) }}
-		s.disk.holds[s.extra] = struct{}{}
-	})
-}
-
-// wait loops until need bytes fit above the floor and what running reservations have yet to
-// write, then calls grant to take them. Each pass first asks skip whether to stop early. Both
-// run with disk.mu held. It fails at once when need, with the held bytes that stay on disk
-// meanwhile, could never fit.
-func (s *Space) wait(ctx context.Context, need, held uint64, skip func() (bool, error), grant func()) error {
 	d := s.disk
 	waiting := false
 	for {
 		d.mu.Lock()
-		if done, err := skip(); done {
+		if s.source != nil || s.copy != nil {
 			d.mu.Unlock()
-			return err
+			return errors.New("space already reserved for this attempt")
 		}
 		u, err := d.usage()
 		if err != nil {
 			d.mu.Unlock()
 			return fmt.Errorf("%w: %w", ErrUnreadable, err)
 		}
-		if u.Total < d.floor || need > subFloor(u.Total-d.floor, held) {
+		if u.Total < d.floor || need > u.Total-d.floor {
 			d.mu.Unlock()
-			return fmt.Errorf("%w: needs %d bytes beside %d held, the disk holds %d and keeps %d free", ErrTooLarge, need, held, u.Total, d.floor)
+			return fmt.Errorf("%w: needs %d bytes, the disk holds %d and keeps %d free", ErrTooLarge, need, u.Total, d.floor)
 		}
 		unwritten := d.unwritten()
 		if need <= subFloor(subFloor(u.Free, d.floor), unwritten) {
-			grant()
+			s.source = &hold{bytes: sourceBytes, written: s.sourceWritten}
+			s.copy = &hold{bytes: need - sourceBytes, written: s.copyWritten}
+			d.holds[s.source] = struct{}{}
+			d.holds[s.copy] = struct{}{}
 			d.mu.Unlock()
 			return nil
 		}
@@ -232,20 +192,6 @@ func (s *Space) WritingCopy(dir string) {
 	s.copyDir = dir
 }
 
-// SourceDeleted says the source folder is gone while its share is still held, because later
-// copies such as HLS take its place on disk. From then on the share counts as written only
-// what the job folder holds beyond the copy's share. A detached share keeps counting its
-// fetched bytes, since that file lives on outside the folder.
-func (s *Space) SourceDeleted() {
-	s.disk.mu.Lock()
-	defer s.disk.mu.Unlock()
-	if s.source == nil || s.copy == nil {
-		return
-	}
-	copyBytes := s.copy.bytes
-	s.source.written = func() uint64 { return subFloor(s.copyWritten(), copyBytes) }
-}
-
 func (s *Space) sourceWritten() uint64 {
 	return max(s.fetched.Load(), allocated(s.srcDir, ""))
 }
@@ -276,14 +222,12 @@ func (s *Space) DetachSource() (release func()) {
 	if h == nil {
 		return func() {}
 	}
-	s.detached = h.bytes
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			s.disk.mu.Lock()
 			defer s.disk.mu.Unlock()
 			s.disk.drop(h)
-			s.detached = 0
 		})
 	}
 }
@@ -292,11 +236,11 @@ func (s *Space) DetachSource() (release func()) {
 func (s *Space) Close() {
 	s.disk.mu.Lock()
 	defer s.disk.mu.Unlock()
-	if s.source == nil && s.copy == nil && s.extra == nil {
+	if s.source == nil && s.copy == nil {
 		return
 	}
-	s.disk.drop(s.source, s.copy, s.extra)
-	s.source, s.copy, s.extra = nil, nil, nil
+	s.disk.drop(s.source, s.copy)
+	s.source, s.copy = nil, nil
 }
 
 // subFloor subtracts b from a, stopping at zero.

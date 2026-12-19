@@ -1,6 +1,7 @@
 import { basename, extname, join } from 'node:path'
 
 import {
+  audioRenditionFormat,
   convertToMp4,
   extractAudioRendition,
   extractAudioTracks,
@@ -58,29 +59,22 @@ export async function ingestVideo(
 
   const convertedMedia = await probeMedia(mp4Path, signal)
   const audioTracks = extractAudioTracks(convertedMedia, media)
-  let hlsVideoPath: string | undefined
-  let hlsVideoFilename: string | undefined
-  if (audioTracks.length >= 2) {
-    hlsVideoFilename = `${stem}.video.mp4`
-    hlsVideoPath = join(workDir, hlsVideoFilename)
-    await extractVideoRendition(
-      mp4Path,
-      hlsVideoPath,
-      convertedMedia.streams,
-      signal,
-    )
-    for (const track of audioTracks) {
-      const renditionFilename = `${stem}.audio.${track.streamIndex}.mp4`
-      const renditionPath = join(workDir, renditionFilename)
-      await extractAudioRendition(
-        mp4Path,
-        track.streamIndex,
-        renditionPath,
-        signal,
-      )
-      track.renditionPath = renditionPath
-      track.renditionFilename = renditionFilename
-    }
+  const hlsVideoFilename = `${stem}.video.mp4`
+  const hlsVideoPath = join(workDir, hlsVideoFilename)
+  await extractVideoRendition(
+    mp4Path,
+    hlsVideoPath,
+    convertedMedia.streams,
+    signal,
+  )
+  for (const track of audioTracks) {
+    const renditionFilename = `${stem}.audio.${track.streamIndex}.mp4`
+    const renditionPath = join(workDir, renditionFilename)
+    await extractAudioRendition(mp4Path, track, renditionPath, signal)
+    // The track row describes the HLS rendition, which turns MP3 into AAC.
+    Object.assign(track, audioRenditionFormat(track))
+    track.renditionPath = renditionPath
+    track.renditionFilename = renditionFilename
   }
 
   const subtitles: PreparedSubtitle[] = []

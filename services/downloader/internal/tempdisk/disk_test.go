@@ -63,20 +63,20 @@ func waits(t *testing.T, reserved <-chan error, why string) {
 func TestTwoJobsCannotTakeTheSameFreeSpace(t *testing.T) {
 	d, _ := newFake(1000, 300, 100)
 	a := d.Space("", nil)
-	if err := a.Reserve(context.Background(), 50); err != nil {
+	if err := a.Reserve(context.Background(), 25); err != nil {
 		t.Fatal(err)
 	}
 	if d.held() != 100 {
-		t.Fatalf("held = %d, want twice the source", d.held())
+		t.Fatalf("held = %d, want four times the source", d.held())
 	}
 
 	// 200 free above the floor, 100 of it promised to a, so a second 200 must wait.
 	b := d.Space("", nil)
-	reserved := reserveAsync(b, 100)
+	reserved := reserveAsync(b, 50)
 	waits(t, reserved, "free space was already promised")
 
 	a.ReleaseSource()
-	waits(t, reserved, "only the source half was freed")
+	waits(t, reserved, "only the source's share was freed")
 	a.Close()
 	if err := <-reserved; err != nil {
 		t.Fatal(err)
@@ -90,18 +90,18 @@ func TestTwoJobsCannotTakeTheSameFreeSpace(t *testing.T) {
 func TestWrittenBytesStopCountingAsPromised(t *testing.T) {
 	d, disk := newFake(1000, 300, 100)
 	a := d.Space("", nil)
-	if err := a.Reserve(context.Background(), 50); err != nil {
+	if err := a.Reserve(context.Background(), 25); err != nil {
 		t.Fatal(err)
 	}
 	// 200 free above the floor, 100 of it promised to a, so b's 120 waits.
 	b := d.Space("", nil)
-	reserved := reserveAsync(b, 60)
+	reserved := reserveAsync(b, 30)
 	waits(t, reserved, "a's source is not written yet")
 
-	// a writes its whole source: free space drops by 50 and a's promise shrinks by 50, so the
+	// a writes its whole source: free space drops by 25 and a's promise shrinks by 25, so the
 	// room b sees stays the same and b must keep waiting.
-	disk.setFree(250)
-	a.Wrote(50)
+	disk.setFree(275)
+	a.Wrote(25)
 	d.mu.Lock()
 	d.drop()
 	d.mu.Unlock()
@@ -116,7 +116,7 @@ func TestWrittenBytesStopCountingAsPromised(t *testing.T) {
 func TestStatusShowsUnwrittenSpace(t *testing.T) {
 	d, disk := newFake(1000, 300, 100)
 	a := d.Space("", nil)
-	if err := a.Reserve(context.Background(), 50); err != nil {
+	if err := a.Reserve(context.Background(), 25); err != nil {
 		t.Fatal(err)
 	}
 	disk.setFree(280)
@@ -135,7 +135,7 @@ func TestStatusShowsUnwrittenSpace(t *testing.T) {
 func TestWaitingJobStartsWhenSpaceIsFreedOutsideTheDownloader(t *testing.T) {
 	d, disk := newFake(1000, 150, 100)
 	d.recheck = 10 * time.Millisecond
-	reserved := reserveAsync(d.Space("", nil), 50)
+	reserved := reserveAsync(d.Space("", nil), 25)
 	waits(t, reserved, "only 50 is free above the floor")
 	disk.setFree(400)
 	select {
@@ -166,60 +166,20 @@ func TestReserveReportsAnUnreadableDisk(t *testing.T) {
 }
 
 func TestReserveRefusesWhatCanNeverFit(t *testing.T) {
-	// 900 above the floor fits a 450 source and its copy, but not 451, however much is free.
+	// 900 above the floor fits a 225 source and what is converted from it, but not 226, however
+	// much is free.
 	d, _ := newFake(1000, 1000, 100)
-	for _, n := range []uint64{451, 1 << 63} {
+	for _, n := range []uint64{226, 1 << 63} {
 		if err := d.Space("", nil).Reserve(context.Background(), n); !errors.Is(err, ErrTooLarge) {
 			t.Errorf("Reserve(%d) = %v, want ErrTooLarge", n, err)
 		}
 	}
-	if err := d.Space("", nil).Reserve(context.Background(), 450); err != nil {
-		t.Errorf("Reserve(450) = %v, want it to fit", err)
+	if err := d.Space("", nil).Reserve(context.Background(), 225); err != nil {
+		t.Errorf("Reserve(225) = %v, want it to fit", err)
 	}
 	small, _ := newFake(50, 50, 100)
 	if err := small.Space("", nil).Reserve(context.Background(), 1); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("disk below its floor: err = %v, want ErrTooLarge", err)
-	}
-}
-
-func TestDeletedSourceLeavesRoomForLaterCopies(t *testing.T) {
-	const size = 64 << 10
-	dir := t.TempDir()
-	srcDir := filepath.Join(dir, "source")
-	writeRandom(t, filepath.Join(srcDir, "movie.mkv"), size)
-	unwritten := func(d *Disk) uint64 {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return d.unwritten()
-	}
-
-	for _, detached := range []bool{false, true} {
-		d, _ := newFake(1<<30, 1<<30, 0)
-		s := d.Space(srcDir, nil)
-		if err := s.Reserve(context.Background(), size); err != nil {
-			t.Fatal(err)
-		}
-		s.Wrote(size)
-		if detached {
-			s.DetachSource()
-		}
-		s.WritingCopy(dir)
-		// The converted file usually copies the video as is, so it is about the source's size.
-		writeRandom(t, filepath.Join(dir, "movie.mp4"), size)
-		if err := os.RemoveAll(srcDir); err != nil {
-			t.Fatal(err)
-		}
-		s.SourceDeleted()
-		if err := s.ReserveCopies(context.Background(), size); err != nil {
-			t.Fatal(err)
-		}
-		// The HLS copies still to come, about the converted file's size, stay promised: in the
-		// deleted source's share, or for a source kept outside the folder, in room of their own.
-		const want = size
-		if got := unwritten(d); got > want || got+8<<10 < want {
-			t.Errorf("detached=%v: unwritten = %d, want about %d", detached, got, want)
-		}
-		writeRandom(t, filepath.Join(srcDir, "movie.mkv"), size)
 	}
 }
 
@@ -233,65 +193,6 @@ func writeRandom(t *testing.T, path string, n int) {
 	_, _ = rand.Read(data)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestReserveCopiesWaitsOnlyForAKeptSource(t *testing.T) {
-	// 400 free above the floor. The 100 byte source and its copy take 200 of it.
-	d, disk := newFake(1000, 500, 100)
-	d.recheck = 10 * time.Millisecond
-	kept := d.Space("", nil)
-	if err := kept.Reserve(context.Background(), 100); err != nil {
-		t.Fatal(err)
-	}
-	release := kept.DetachSource()
-	defer release()
-	kept.SourceDeleted()
-	// Free space has not moved, so 200 is still promised and a 250 HLS copy must wait.
-	reserved := make(chan error, 1)
-	go func() { reserved <- kept.ReserveCopies(context.Background(), 250) }()
-	waits(t, reserved, "the kept source leaves no room for the HLS copies")
-	disk.setFree(600)
-	if err := <-reserved; err != nil {
-		t.Fatal(err)
-	}
-	if d.held() != 450 {
-		t.Errorf("held = %d, want the source, its copy and the HLS room", d.held())
-	}
-	kept.Close()
-	if d.held() != 100 {
-		t.Errorf("held = %d after Close, want only the kept source", d.held())
-	}
-
-	// The kept source and converted copy stay on disk while HLS waits, so room for copies that
-	// could only fit once they are gone is refused at once instead of waited for forever.
-	d, _ = newFake(1000, 1000, 100)
-	big := d.Space("", nil)
-	if err := big.Reserve(context.Background(), 300); err != nil {
-		t.Fatal(err)
-	}
-	defer big.DetachSource()()
-	big.SourceDeleted()
-	if err := big.ReserveCopies(context.Background(), 301); !errors.Is(err, ErrTooLarge) {
-		t.Errorf("ReserveCopies(301) beside 600 held on 900 = %v, want ErrTooLarge", err)
-	}
-	if err := big.ReserveCopies(context.Background(), 300); err != nil {
-		t.Errorf("ReserveCopies(300) beside 600 held on 900 = %v, want it to fit", err)
-	}
-	big.Close()
-
-	// A deleted source's share already covers the copies, so nothing waits.
-	d, _ = newFake(1000, 300, 100)
-	s := d.Space("", nil)
-	if err := s.Reserve(context.Background(), 100); err != nil {
-		t.Fatal(err)
-	}
-	s.SourceDeleted()
-	if err := s.ReserveCopies(context.Background(), 1000); err != nil {
-		t.Errorf("ReserveCopies with the source's share free: %v", err)
-	}
-	if d.held() != 200 {
-		t.Errorf("held = %d, want no extra hold", d.held())
 	}
 }
 
