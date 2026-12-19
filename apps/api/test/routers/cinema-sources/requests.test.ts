@@ -1022,7 +1022,7 @@ describe('RequestTitle with Wait for quality', () => {
       { ...playableTorrent('720p'), resolution: '720p', seeders: 90 },
       { ...playableTorrent('1080p-few'), seeders: 5 },
       { ...playableTorrent('1080p-many'), seeders: 50 },
-      { ...playableTorrent('1080p-hevc'), videoCodec: 'hevc', seeders: 80 },
+      { ...playableTorrent('1080p-hevc'), videoCodec: 'hevc', seeders: 40 },
     ]
     await request(alice, episodeTarget(1, 1))
     await ctx.db
