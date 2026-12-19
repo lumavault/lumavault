@@ -1,0 +1,3 @@
+// Signing team for the Cinema apps. The team ID stays out of git: put
+// DEVELOPMENT_TEAM = <your team ID> in Signing.local.xcconfig beside this file.
+#include? "Signing.local.xcconfig"

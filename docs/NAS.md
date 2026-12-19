@@ -5,7 +5,8 @@ domain. Everything runs in Docker from published images, so the NAS needs no sou
 no build tools. The stack starts itself after a reboot and restarts any container that crashes.
 
 Visitors reach the NAS through a free Cloudflare Tunnel, so you never open ports on your router
-and nothing listens on your home network. Cloudflare handles HTTPS.
+and nothing listens on your home network. Cloudflare handles HTTPS. To stream at full speed at
+home, you can add a home-network entrance for media (see Fast playback at home).
 
 | Subdomain               | Serves                                      |
 | :---------------------- | :------------------------------------------ |
@@ -37,6 +38,8 @@ project `lumavault`.
   attention, and another when it is fixed.
 - `vpn` and `downloader` fetch Cinema downloads through a Surfshark VPN, once you turn them on.
   Nothing else depends on them, so the site keeps working when they stop.
+- `lan-storage` and `lan-dns` let home devices stream media without going through the tunnel,
+  once you turn them on.
 
 ## 1. Install Docker
 
@@ -112,7 +115,10 @@ mkdir -p ~/lumavault && cd ~/lumavault
 SHA=<full commit hash>
 curl -fsSLo compose.yaml "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/compose.yaml"
 curl -fsSLo .env "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/.env.example"
+curl -fsSLo upgrade.sh "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/upgrade.sh"
+curl -fsSLo restart.sh "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/restart.sh"
 chmod 600 .env
+chmod +x upgrade.sh restart.sh
 ```
 
 The images are public, so pulling them needs no sign-in. If a pull answers "denied" or
@@ -205,7 +211,7 @@ enforced.
 2. Create a Super-Admin API key in the Portal at `/admin/api-keys`.
 3. In `.env`, fill in `SURFSHARK_WIREGUARD_PRIVATE_KEY`, `SURFSHARK_WIREGUARD_ADDRESSES`,
    `LUMAVAULT_DOWNLOADER_HOME_IP` (your home public IP, from `curl https://api.ipify.org`) and
-   `LUMAVAULT_DOWNLOADER_API_KEY`, and optionally `SURFSHARK_SERVER_COUNTRIES`.
+   `LUMAVAULT_DOWNLOADER_API_KEY`, and optionally `SURFSHARK_SERVER_COUNTRIES` and `SURFSHARK_SERVER_CITIES`.
 4. Uncomment `COMPOSE_PROFILES=downloader` in `.env`, then start them:
 
 ```bash
@@ -360,6 +366,85 @@ Try each of these once. Each one should send a push, and undoing it a "resolved"
 5. Unplug the NAS's network cable. healthchecks.io alerts within about 15 minutes. Plug it back
    in, and the monitor's next ping clears it.
 
+## Fast playback at home
+
+Without this, a device at home streams from the NAS out through the internet and back down
+the tunnel. That caps every stream at your internet upload speed, so 4K movies buffer.
+
+Turning it on adds two small services, each with its own address on your home network:
+
+- `lan-storage` serves `storage.<your domain>` straight from the NAS, with a real HTTPS
+  certificate.
+- `lan-dns` is a DNS server that answers `storage.<your domain>` with that address, and passes
+  every other name on to the internet as usual.
+
+A device uses the fast path once its DNS is set to `lan-dns`. Everything else keeps using the
+tunnel, and the device still works away from home. Point routers that allow local DNS records
+at `lan-storage` instead. Xfinity's gateway cannot, so set DNS on each device by hand.
+
+1. In Cloudflare, go to My Profile, API Tokens, Create Token, and use the "Edit zone DNS"
+   template with your domain as the zone. The NAS uses it to prove it owns the domain to Let's
+   Encrypt. Treat it like a password.
+2. Pick two free addresses on your home network for the two services. They must sit outside the
+   range your router hands out. On Xfinity, open `http://10.0.0.1`, go to Gateway, Connection,
+   Local IP Network, and lower the DHCP ending address, such as to `10.0.0.249`. Then use
+   `10.0.0.250` and `10.0.0.251`.
+3. Fill in the Fast playback settings in `.env`. `ip -4 route show default` on the NAS shows
+   the interface after `dev` and the router's address after `via`. Add `lan` to
+   `COMPOSE_PROFILES`, such as `COMPOSE_PROFILES=downloader,lan`.
+4. Run `docker compose up -d`. `docker compose logs lan-storage` says
+   `certificate obtained successfully` within a minute or two.
+5. On the Apple TV, go to Settings, Network, pick the connection, then Configure DNS, Manual, and
+   enter the `lan-dns` address.
+
+Check it from a computer at home. The NAS cannot reach these two addresses itself, so run these
+elsewhere:
+
+```bash
+dig +short @10.0.0.251 storage.example.com
+curl -sS -o /dev/null -w '%{http_code}\n' --resolve storage.example.com:443:10.0.0.250 https://storage.example.com/readyz
+```
+
+The first prints the `lan-storage` address, and the second prints `200`.
+
+The Apple TV can only have one DNS server. When the NAS is off, it loses the internet too: set
+Configure DNS back to Automatic until the NAS is back.
+
+## Reach the NAS from anywhere
+
+The tunnel only carries the web apps. To sign in over SSH when you are away from home, for
+example to run `./upgrade.sh` or fix a broken container, put the NAS on
+[Tailscale](https://tailscale.com), a free private network between your own devices. It opens no
+ports on your router and runs outside the stack, so it still works when the stack is down.
+
+1. Turn on SSH on the NAS. On UGOS Pro it is under Terminal in the Control Panel.
+2. Install Tailscale on the NAS from its app store and sign in. If the app store has no
+   Tailscale, run the `tailscale/tailscale` image with host networking instead.
+3. In the [Tailscale admin console](https://login.tailscale.com/admin/machines), open the NAS's
+   menu and choose "Disable key expiry". Otherwise its key runs out after a few months and the
+   NAS drops off your network until someone at home signs it in again.
+4. Install Tailscale on your laptop and phone, and sign in to the same account.
+
+Then sign in from anywhere with the NAS's name from the admin console:
+
+```bash
+ssh <nas user>@<nas name>
+```
+
+The NAS's own web UI answers on the same name, on UGOS Pro at `http://<nas name>:9999`.
+
+Use an SSH key rather than a password, and never forward port 22 on your router. Keep an SSH app
+with your key on your phone for emergencies.
+
+As a second way in, turn on your NAS maker's own remote access, such as UGREENlink on UGOS Pro.
+It has no SSH, but its web UI can restart containers in the Docker app.
+
+### Before you travel
+
+- Check SSH from outside your home network, for example on your phone's hotspot.
+- Set the NAS to power on again after a power cut, in its power settings.
+- Run [Test your alerts](#test-your-alerts), so problems reach your phone.
+
 ## Everyday tasks
 
 See what is running and whether it is healthy:
@@ -374,6 +459,13 @@ Read a service's logs, for example the API's. Docker keeps the last 100 MB per c
 docker compose logs --tail 200 api
 ```
 
+Restart everything, for example after changing `.env`. The script checks `.env` first, takes
+every container down, brings them back up, and waits until all are healthy:
+
+```bash
+./restart.sh
+```
+
 Stop everything. Stopped containers stay stopped across reboots until the next `up`:
 
 ```bash
@@ -382,20 +474,35 @@ docker compose stop
 
 ## Upgrade
 
-1. Set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit. Download that commit's
-   `compose.yaml` as in step 3, and compare its `.env.example` with your `.env` for new
-   settings.
-2. Stop the API, so nothing writes to the database while it is copied and upgraded:
+Sign in to the NAS over SSH and run the upgrade script in the stack folder:
 
-   ```bash
-   docker compose stop api
-   ```
+```bash
+cd ~/lumavault && ./upgrade.sh
+```
 
-3. Start the stack again. It pulls the new images, runs the migrations, then starts the API:
+It upgrades to the newest commit on `main` whose images are published. To pick the version
+yourself, add its commit hash, full or short:
 
-   ```bash
-   docker compose up -d
-   ```
+```bash
+./upgrade.sh 28335bd
+```
+
+The script does the risky checks while the old version is still serving:
+
+- It downloads that commit's `compose.yaml` and lists any settings its `.env.example` has that
+  your `.env` does not.
+- It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
+  fails, it puts the old files back and the stack keeps running, untouched.
+- Only then does it stop the API, so nothing writes to the database while it is copied and
+  upgraded, and start the stack again. It waits until every container is healthy.
+
+It ends by saying whether newer commits on `main` are still waiting for their images. A commit
+gets its images a few minutes after it lands, once its tests pass, so run the script again later
+to pick those up.
+
+To upgrade by hand instead, set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit, download
+that commit's `compose.yaml` as in step 3, run `docker compose stop api`, then
+`docker compose up -d`.
 
 When the new version changes the database, `migrate` first saves a copy of Postgres in the
 dumps folder, named by the time it was taken, such as `lumavault-2026-12-10T06-43-43Z.dump`.

@@ -20,7 +20,6 @@ Package.resolved
 DerivedData/
 **/*.xcodeproj/project.xcworkspace/
 **/*.xcodeproj/xcuserdata/
-apps/cinema/apple/Config/Local.xcconfig
 
 # Node / Web SDK & workspace packages
 node_modules/

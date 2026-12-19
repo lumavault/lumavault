@@ -259,6 +259,22 @@ function createdMs(job: DownloadJob): number {
   return job.createdAt ? timestampMs(job.createdAt) : 0
 }
 
+/** Claim order inside one tier: higher priority first, then oldest first. */
+export function compareJobsByPriorityAge(
+  a: DownloadJob,
+  b: DownloadJob,
+): number {
+  const priorityDiff = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]
+  if (priorityDiff !== 0) {
+    return priorityDiff
+  }
+  const ageDiff = createdMs(a) - createdMs(b)
+  if (ageDiff !== 0) {
+    return ageDiff
+  }
+  return a.id.localeCompare(b.id)
+}
+
 /** Sorts queued jobs in the exact order claimNextDownloadJob picks them. */
 export function compareQueuedJobs(a: EnrichedJob, b: EnrichedJob): number {
   const tierDiff =
@@ -267,16 +283,7 @@ export function compareQueuedJobs(a: EnrichedJob, b: EnrichedJob): number {
   if (tierDiff !== 0) {
     return tierDiff
   }
-  const priorityDiff =
-    PRIORITY_ORDER[a.job.priority] - PRIORITY_ORDER[b.job.priority]
-  if (priorityDiff !== 0) {
-    return priorityDiff
-  }
-  const ageDiff = createdMs(a.job) - createdMs(b.job)
-  if (ageDiff !== 0) {
-    return ageDiff
-  }
-  return a.job.id.localeCompare(b.job.id)
+  return compareJobsByPriorityAge(a.job, b.job)
 }
 
 /** Places downloading jobs into stable worker slots and fills remaining capacity with idle slots. */

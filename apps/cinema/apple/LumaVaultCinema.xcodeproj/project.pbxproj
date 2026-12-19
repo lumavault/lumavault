@@ -11,6 +11,9 @@
 		AA1000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000001 /* Assets.xcassets */; };
 		AA1000030000000000000001 /* CinemaApp in Frameworks */ = {isa = PBXBuildFile; productRef = AA6000010000000000000001 /* CinemaApp */; };
 		AA1000040000000000000001 /* LumaVaultApple in Frameworks */ = {isa = PBXBuildFile; productRef = AA6000020000000000000001 /* LumaVaultApple */; };
+		AA1000050000000000000001 /* LumaVaultCinema.icon in Resources */ = {isa = PBXBuildFile; fileRef = AA2000050000000000000001 /* LumaVaultCinema.icon */; };
+		AA1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2000060000000000000001 /* PrivacyInfo.xcprivacy */; };
+		BB1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2000060000000000000001 /* PrivacyInfo.xcprivacy */; };
 		BB1000010000000000000001 /* LumaVaultCinemaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000010000000000000001 /* LumaVaultCinemaApp.swift */; };
 		BB1000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000020000000000000001 /* Assets.xcassets */; };
 		BB1000030000000000000001 /* CinemaApp in Frameworks */ = {isa = PBXBuildFile; productRef = BB6000010000000000000001 /* CinemaApp */; };
@@ -22,10 +25,12 @@
 		AA2000020000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA2000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA2000040000000000000001 /* LumaVaultCinema.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaVaultCinema.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA2000050000000000000001 /* LumaVaultCinema.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = LumaVaultCinema.icon; path = ../assets/LumaVaultCinema.icon; sourceTree = SOURCE_ROOT; };
+		AA2000060000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		BB2000020000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB2000040000000000000001 /* LumaVaultCinemaTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaVaultCinemaTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		CC2000010000000000000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		AA2000070000000000000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -55,7 +60,7 @@
 			children = (
 				AA4000020000000000000001 /* App */,
 				BB4000020000000000000001 /* AppTV */,
-				CC4000010000000000000001 /* Config */,
+				AA2000070000000000000001 /* Signing.xcconfig */,
 				AA4000030000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -66,6 +71,8 @@
 				AA2000010000000000000001 /* LumaVaultCinemaApp.swift */,
 				AA2000020000000000000001 /* Assets.xcassets */,
 				AA2000030000000000000001 /* Info.plist */,
+				AA2000060000000000000001 /* PrivacyInfo.xcprivacy */,
+				AA2000050000000000000001 /* LumaVaultCinema.icon */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -86,14 +93,6 @@
 				BB2000040000000000000001 /* LumaVaultCinemaTV.app */,
 			);
 			name = Products;
-			sourceTree = "<group>";
-		};
-		CC4000010000000000000001 /* Config */ = {
-			isa = PBXGroup;
-			children = (
-				CC2000010000000000000001 /* Signing.xcconfig */,
-			);
-			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -180,6 +179,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA1000020000000000000001 /* Assets.xcassets in Resources */,
+				AA1000050000000000000001 /* LumaVaultCinema.icon in Resources */,
+				AA1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -188,6 +189,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB1000020000000000000001 /* Assets.xcassets in Resources */,
+				BB1000060000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -215,7 +217,7 @@
 /* Begin XCBuildConfiguration section */
 		AA9000010000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = CC2000010000000000000001 /* Signing.xcconfig */;
+			baseConfigurationReference = AA2000070000000000000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
@@ -236,7 +238,7 @@
 		};
 		AA9000020000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = CC2000010000000000000001 /* Signing.xcconfig */;
+			baseConfigurationReference = AA2000070000000000000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
@@ -255,7 +257,7 @@
 		AA9000030000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = LumaVaultCinema;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -266,7 +268,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.lumavault.cinema;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.lumavault.cinema;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -279,7 +281,7 @@
 		AA9000040000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = LumaVaultCinema;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -290,7 +292,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.lumavault.cinema;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.lumavault.cinema;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -312,7 +314,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.lumavault.cinema.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.lumavault.cinema.tv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = appletvos;
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
@@ -335,7 +337,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.lumavault.cinema.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.lumavault.cinema.tv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = appletvos;
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";

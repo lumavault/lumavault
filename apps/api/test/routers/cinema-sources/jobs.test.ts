@@ -9,6 +9,7 @@ import {
   CandidateDropReason,
   CandidateOutcome,
   CinemaSourcesService,
+  DownloadJobStatus,
   DownloadStep,
   FileChoiceReason,
   RequestMode,
@@ -266,6 +267,42 @@ describe('ListDownloadJobs', () => {
     await queueJob()
     const { jobs } = await sourcesClient(admin.headers).listDownloadJobs({})
     expect(jobs[0]?.step).toBe(DownloadStep.DOWNLOADING)
+  })
+
+  it('lists only jobs in the asked statuses', async () => {
+    const rows = await ctx.db
+      .insert(cinemaDownloadJobs)
+      .values(
+        (['downloading', 'queued', 'ready'] as const).map((status, index) => ({
+          tmdbMovieId: 600 + index,
+          displayTitle: `Movie ${index}`,
+          priority: 'high' as const,
+          mode: 'when_ready' as const,
+          status,
+        })),
+      )
+      .returning()
+    const [running, queued] = rows.map((row) => row.id)
+
+    const client = sourcesClient(admin.headers)
+    const active = await client.listDownloadJobs({
+      statuses: [DownloadJobStatus.DOWNLOADING, DownloadJobStatus.QUEUED],
+    })
+    expect(active.jobs.map((job) => job.id).sort()).toEqual(
+      [running, queued].sort(),
+    )
+    const all = await client.listDownloadJobs({})
+    expect(all.jobs).toHaveLength(3)
+  })
+
+  it('fails with InvalidArgument for an unspecified status', async () => {
+    expect(
+      await codeOf(
+        sourcesClient(admin.headers).listDownloadJobs({
+          statuses: [DownloadJobStatus.UNSPECIFIED],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
   })
 })
 
