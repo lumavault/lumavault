@@ -12,6 +12,7 @@ import {
   DownloadJobStatus,
   DownloadStep,
   EvictionFactorKind,
+  MissingAudio,
   QualityPreset,
   RelayStreamFormat,
   RequestMode,
@@ -61,6 +62,8 @@ import type {
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
+  MissingAudioValue,
+  NewDownloadJob,
   RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
@@ -293,6 +296,27 @@ export function requestModeFromWire(mode: RequestMode): RequestModeValue {
     default:
       return 'when_ready'
   }
+}
+
+const audioLanguageSchema = z
+  .string()
+  .regex(/^([a-z]{2})?$/, 'audio_language must be a lowercase ISO 639-1 code')
+
+/** The audio choice on a request; an empty language leaves the title's original language. */
+export function audioChoiceFromWire(
+  audioLanguage: string,
+  whenAudioMissing: MissingAudio,
+): Pick<NewDownloadJob, 'audioLanguage' | 'whenAudioMissing'> {
+  const language = parseInput(audioLanguageSchema, audioLanguage)
+  return {
+    audioLanguage: language || null,
+    whenAudioMissing: missingAudioFromWire(whenAudioMissing),
+  }
+}
+
+/** The stored choice for a wire MissingAudio; unspecified means fall back to English. */
+function missingAudioFromWire(value: MissingAudio): MissingAudioValue {
+  return value === MissingAudio.STOP ? 'stop' : 'fall_back_to_english'
 }
 
 /** InvalidArgument error for a Play now or Wait for quality request for a whole season. */
@@ -678,8 +702,18 @@ function leasedTaskBase(row: DownloadJobRow) {
       : undefined,
     target: downloadTargetToWire(downloadJobTarget(row)),
     mode: requestModeToWire(row.mode),
-    originalLanguage: row.originalLanguage ?? '',
+    ...taskAudioToWire(row),
   }
+}
+
+// The viewer's language wins over the title's original one. Without any language there is
+// nothing to check.
+function taskAudioToWire(row: DownloadJobRow): {
+  audioLanguage: string
+  checkAudio: boolean
+} {
+  const audioLanguage = row.audioLanguage ?? row.originalLanguage ?? ''
+  return { audioLanguage, checkAudio: row.audioCheck && audioLanguage !== '' }
 }
 
 /** A leased job and its next candidate as a DownloadTask message for the downloader. */

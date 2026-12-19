@@ -2,6 +2,7 @@ import type { AddonPackScope, AddonReleaseType } from '#/lib/addons/types.js'
 import { sql } from 'drizzle-orm'
 import {
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -34,6 +35,12 @@ export const cinemaRequestMode = cinemaSchema.enum('request_mode', [
   'when_ready',
   'asap',
   'wait_for_quality',
+])
+
+// What a job does when no release has its audio language.
+export const cinemaMissingAudio = cinemaSchema.enum('missing_audio', [
+  'fall_back_to_english',
+  'stop',
 ])
 
 // How the relay serves a Play now or Wait for quality job's file: as is, or as an HLS playlist.
@@ -141,6 +148,15 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // The title's original language (ISO 639-1) as ranking saw it, null when TMDB did not say.
     // The downloader plays the matching audio track first.
     originalLanguage: text('original_language'),
+    // The audio language (ISO 639-1) the first viewer asked for, null to use the original
+    // language. Viewers who join later share it.
+    audioLanguage: text('audio_language'),
+    whenAudioMissing: cinemaMissingAudio('when_audio_missing')
+      .notNull()
+      .default('fall_back_to_english'),
+    // Whether the downloader drops releases without the audio language. Turned off when the job
+    // falls back to English.
+    audioCheck: boolean('audio_check').notNull().default(true),
     // Failed candidates so far; the next one to try is at this index.
     attempts: integer('attempts').notNull().default(0),
     // Lease expirations on the current candidate, so one that keeps crashing the downloader is

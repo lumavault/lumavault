@@ -2,6 +2,7 @@ import type {
   cinemaDownloadJobs,
   cinemaDownloadJobStatus,
   cinemaDownloadStep,
+  cinemaMissingAudio,
   cinemaRequestMode,
   cinemaRequestPriority,
   StoredCandidate,
@@ -16,6 +17,9 @@ export type RequestPriorityValue =
 
 /** when_ready, asap (Play now), or wait_for_quality. */
 export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
+
+/** What a job does when no release has its audio language. */
+export type MissingAudioValue = (typeof cinemaMissingAudio.enumValues)[number]
 
 export type DownloadJobStatusValue =
   (typeof cinemaDownloadJobStatus.enumValues)[number]
@@ -45,6 +49,10 @@ export interface NewDownloadJob {
   stillPath?: string | null
   priority: RequestPriorityValue
   mode: RequestModeValue
+  /** ISO 639-1 audio language the viewer asked for; omitted for the title's original language. */
+  audioLanguage?: string | null
+  /** Omitted to fall back to English. */
+  whenAudioMissing?: MissingAudioValue
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
   candidates?: StoredCandidate[]
 }
