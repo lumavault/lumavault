@@ -1,5 +1,5 @@
 import { CrewRole } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { CastAndCrew } from '#/components/title/cast-and-crew'
 import { initials } from '#/components/title/person-card'
 import {
@@ -9,7 +9,7 @@ import {
   NO_DETAILS,
 } from '#test/support/cinema-details'
 import { renderComponent } from '#test/support/render-component'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 describe('CastAndCrew', () => {
   it('shows each cast member with a character and the crew line', async () => {
@@ -64,18 +64,48 @@ describe('CastAndCrew', () => {
     expect(await screen.findByText('JR')).toBeInTheDocument()
   })
 
-  it('shows initials when the photo fails to load', async () => {
-    renderComponent(
-      <CastAndCrew
-        cast={[makeCast('p1', 'Amy Adams', '', 'https://art.test/broken')]}
-        crew={[]}
-      />,
-    )
-    const image = document.querySelector('img')
-    if (image) {
-      fireEvent.error(image)
+  describe('photo loading', () => {
+    // The avatar preloads the photo and only draws it once the load succeeds.
+    function stubImageLoad(outcome: 'load' | 'error') {
+      class FakeImage {
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        set src(_value: string) {
+          queueMicrotask(() =>
+            (outcome === 'load' ? this.onload : this.onerror)?.(),
+          )
+        }
+      }
+      vi.stubGlobal('Image', FakeImage)
     }
-    expect(await screen.findByText('AA')).toBeInTheDocument()
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('shows initials when the photo fails to load', async () => {
+      stubImageLoad('error')
+      renderComponent(
+        <CastAndCrew
+          cast={[makeCast('p1', 'Amy Adams', '', 'https://art.test/broken')]}
+          crew={[]}
+        />,
+      )
+      expect(await screen.findByText('AA')).toBeInTheDocument()
+      expect(document.querySelector('img')).toBeNull()
+    })
+
+    it('shows the photo instead of initials once it loads', async () => {
+      stubImageLoad('load')
+      renderComponent(
+        <CastAndCrew
+          cast={[makeCast('p1', 'Amy Adams', '', 'https://art.test/p1')]}
+          crew={[]}
+        />,
+      )
+      await waitFor(() => expect(document.querySelector('img')).not.toBeNull())
+      expect(screen.queryByText('AA')).not.toBeInTheDocument()
+    })
   })
 
   it('moves focus between cast cards with the arrow keys', async () => {

@@ -39,7 +39,7 @@ export function CastAndCrew({
     return null
   }
   return (
-    <div className="flex flex-col gap-4 pt-6 pb-16">
+    <div className="flex flex-col gap-4 pb-16">
       {people.length > 0 ? (
         <MediaRow title="Cast">
           {people.map((member) =>
