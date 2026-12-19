@@ -47,24 +47,24 @@ export const module: ApiModule = {
       }
       const size = pageSize(req.pageSize)
       const after = decodeTitleListToken(req.pageToken, filters)
-      const person = personId ? await getPersonById(ctx.db, personId) : null
-      if (personId && !person) {
-        return { items: [], nextPageToken: '' }
-      }
       // One extra row tells whether another page follows.
-      const merged = await getTitlesPage(ctx.db, {
-        userId: viewer.userId,
-        query: filters.query,
-        genreId,
-        personId,
-        sort: filters.sort,
-        after,
-        limit: size + 1,
-        kinds: {
-          movies: req.kind !== CatalogKind.SERIES,
-          series: req.kind !== CatalogKind.MOVIE,
-        },
-      })
+      // An unknown person credits nothing, so the list comes back empty with no echo.
+      const [person, merged] = await Promise.all([
+        personId ? getPersonById(ctx.db, personId) : null,
+        getTitlesPage(ctx.db, {
+          userId: viewer.userId,
+          query: filters.query,
+          genreId,
+          personId,
+          sort: filters.sort,
+          after,
+          limit: size + 1,
+          kinds: {
+            movies: req.kind !== CatalogKind.SERIES,
+            series: req.kind !== CatalogKind.MOVIE,
+          },
+        }),
+      ])
       const rows = merged.slice(0, size)
       const nextPageToken =
         merged.length > size

@@ -808,6 +808,22 @@ describe('title list data function', () => {
     expect(on.slice(0, 4).every((row) => addedAtOf(row) !== null)).toBe(true)
   })
 
+  it('trims the text query and lists every title for a blank one', async () => {
+    await seedCredits()
+    const userId = alice.id
+    const all = await getTitlesPage(ctx.db, { ...base, userId })
+    expect(
+      (await getTitlesPage(ctx.db, { ...base, userId, query: '   ' })).map(
+        titleOf,
+      ),
+    ).toEqual(all.map(titleOf))
+    expect(
+      (await getTitlesPage(ctx.db, { ...base, userId, query: ' dune ' })).map(
+        titleOf,
+      ),
+    ).toEqual(['Dune'])
+  })
+
   it('applies search and the person filter to evicted titles too', async () => {
     const { weaver } = await seedCredits()
     const userId = alice.id
