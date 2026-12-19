@@ -104,8 +104,12 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 	if task.GetCheckAudio() && offered == nil {
 		var stop context.CancelCauseFunc
 		ctx, stop = context.WithCancelCause(ctx)
-		defer stop(nil)
 		audioChecked = f.checkAudio(ctx, stop, t, file, task.GetAudioLanguage())
+		// The check ends before the deferred drop closes the torrent it reads.
+		defer func() {
+			stop(nil)
+			<-audioChecked
+		}()
 	}
 	if err := f.wait(ctx, counters{
 		file:    func() int64 { return sum(files, (*torrent.File).BytesCompleted) },
