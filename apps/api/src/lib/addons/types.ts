@@ -172,6 +172,13 @@ export interface CandidateContext {
   relayFirst: boolean
   /** The title's original language as an ISO 639-1 code, or null when unknown. */
   originalLanguage: string | null
+  /**
+   * The audio language the viewer chose as an ISO 639-1 code. Inside a quality tier,
+   * releases that hint at it rank first. English, null, or omitted leaves ranking as it is.
+   */
+  audioLanguage?: string | null
+  /** Stop when the language is missing: drops releases that name only other languages. */
+  stopWhenAudioMissing?: boolean
   /** Release year from TMDB, or null when unknown. Older films get a lower Play now floor. */
   releaseYear: number | null
   /** Runtime in minutes from TMDB, or null when unknown. Sizes are judged per hour of it. */

@@ -1,6 +1,7 @@
 // Builds what ranking needs to know about a requested title. Shared by the candidate worker,
 // upgrade worker, and ListCandidates.
 import type {
+  DownloadJobRow,
   DownloadTarget,
   RequestModeValue,
 } from '#/data/cinema/download-job/types.js'
@@ -37,16 +38,20 @@ export function rankingRulesFor(
   }
 }
 
+type AudioChoice = Pick<DownloadJobRow, 'audioLanguage' | 'whenAudioMissing'>
+
 /**
  * The ranking inputs for one title under a preset. Loads release history for the target and
  * (for series episodes) the show's preferred layout across seasons. Only Play now needs the
  * release year and runtime, for the watchable floor, so other presets skip those TMDB calls.
+ * Without a job's audio choice, ranking prefers the original language and falls back to English.
  */
 export async function candidateContextFor(
   db: DbOrTx,
   tmdb: TmdbClient,
   target: DownloadTarget,
   ranking: RankingRules,
+  audio?: AudioChoice,
 ): Promise<CandidateContext> {
   const historyTarget: ReleaseHistoryLookupTarget =
     target.kind === 'movie'
@@ -73,6 +78,8 @@ export async function candidateContextFor(
   return {
     ...ranking,
     originalLanguage,
+    audioLanguage: audio?.audioLanguage ?? originalLanguage,
+    stopWhenAudioMissing: audio?.whenAudioMissing === 'stop',
     releaseYear: details?.releaseYear ?? null,
     runtimeMinutes: details?.runtimeMinutes ?? null,
     preferredInfoHashes,

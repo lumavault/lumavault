@@ -35,16 +35,14 @@ const GIB = 1024 ** 3
  * ready preset instead, so the job still downloads a copy and the viewer waits for the
  * stored file. Any other preset ranks its own matches first, then steps down the ladder,
  * then falls back to the simple rule of 1080p, then 720p, then anything else. Remuxes count
- * only for the 4K Remux preset. The best STORED_CANDIDATE_COUNT ranked are stored.
+ * only for the 4K Remux preset. Inside a tier, releases that hint at the chosen audio
+ * language come first. The best STORED_CANDIDATE_COUNT ranked are stored.
  */
 export function rankCandidates(
   candidates: AddonCandidate[],
   context: CandidateContext,
 ): CandidateRanking {
-  const accepted = new Set([FALLBACK_LANGUAGE])
-  if (context.originalLanguage) {
-    accepted.add(context.originalLanguage.toLowerCase())
-  }
+  const accepted = acceptedLanguages(context)
   const reasons = new Map<AddonCandidate, CandidateDropReason>()
   for (const candidate of candidates) {
     const reason = acceptReason(candidate, accepted, context.preset)
@@ -104,16 +102,55 @@ export function rankCandidates(
   return { candidates: verdicts, usedFallback }
 }
 
+// The chosen audio language, or null when it is English or unset and ranking ignores it.
+function chosenLanguage(context: CandidateContext): string | null {
+  const language = context.audioLanguage?.toLowerCase() || null
+  return language === FALLBACK_LANGUAGE ? null : language
+}
+
+// Stop accepts only the chosen language; otherwise English and the original language join it.
+function acceptedLanguages(context: CandidateContext): Set<string> {
+  const chosen = chosenLanguage(context)
+  if (chosen && context.stopWhenAudioMissing) {
+    return new Set([chosen])
+  }
+  const accepted = new Set([FALLBACK_LANGUAGE])
+  if (context.originalLanguage) {
+    accepted.add(context.originalLanguage.toLowerCase())
+  }
+  if (chosen) {
+    accepted.add(chosen)
+  }
+  return accepted
+}
+
+// A release with no language hint sits between the chosen language and other languages.
+function languageRank(
+  candidate: AddonCandidate,
+  chosen: string | null,
+): number {
+  if (
+    chosen === null ||
+    candidate.multiAudio ||
+    candidate.languages.includes(chosen)
+  ) {
+    return 0
+  }
+  return candidate.languages.length === 0 ? 1 : 2
+}
+
 // Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
 function rankForPlayNow(
   watchable: AddonCandidate[],
   context: CandidateContext,
 ): AddonCandidate[] {
+  const chosen = chosenLanguage(context)
   return [...watchable].sort(
     (a, b) =>
       Number(isBadHash(a, context)) - Number(isBadHash(b, context)) ||
       Number(!playsDirectly(a)) - Number(!playsDirectly(b)) ||
       resolutionRank(a) - resolutionRank(b) ||
+      languageRank(a, chosen) - languageRank(b, chosen) ||
       byHistoryAndPack(a, b, context) ||
       bySeeders(a, b),
   )
@@ -126,6 +163,7 @@ function rankByLadder(
   reasons: Map<AddonCandidate, CandidateDropReason>,
 ): AddonCandidate[] {
   const tiers = stepDownFrom(context.preset)
+  const chosen = chosenLanguage(context)
   const ranked = usable.flatMap((candidate) => {
     const tier = tiers.findIndex((rule) =>
       matchesRule(candidate, rule, context.runtimeMinutes),
@@ -139,10 +177,14 @@ function rankByLadder(
   return ranked
     .sort((a, b) => {
       const rule = tiers[a.tier]
+      const byLanguage =
+        languageRank(a.candidate, chosen) - languageRank(b.candidate, chosen)
+      // Outside every tier, resolution is the quality, so language waits for it.
       return (
         Number(isBadHash(a.candidate, context)) -
           Number(isBadHash(b.candidate, context)) ||
         a.tier - b.tier ||
+        (rule ? byLanguage : 0) ||
         (context.relayFirst
           ? Number(!relayServable(a.candidate)) -
             Number(!relayServable(b.candidate))
@@ -154,6 +196,7 @@ function rankByLadder(
             rule.videoCodecs.indexOf(a.candidate.videoCodec) -
               rule.videoCodecs.indexOf(b.candidate.videoCodec)
           : resolutionRank(a.candidate) - resolutionRank(b.candidate) ||
+            byLanguage ||
             byHistoryAndPack(a.candidate, b.candidate, context)) ||
         bySeeders(a.candidate, b.candidate)
       )
