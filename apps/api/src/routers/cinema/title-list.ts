@@ -4,24 +4,21 @@ import {
   CinemaService,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { getGenreTitleCounts } from '#/data/cinema/genre/get-genre-title-counts.js'
-import { getMoviesPage } from '#/data/cinema/movie/get-movie-list.js'
-import { getSeriesPage } from '#/data/cinema/series/get-series-list.js'
-import {
-  compareTitleCursors,
-  type TitleCursor,
-} from '#/data/cinema/title-sort.js'
+import { getTitlesPage } from '#/data/cinema/get-title-list.js'
+import { getPersonById } from '#/data/cinema/person/get-person.js'
 import { pageSize } from '#/lib/paging.js'
 import { parseInput, uuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 
 import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
-import { catalogItemToWire, type CatalogEntry } from './home-convert.js'
+import { catalogItemToWire } from './home-convert.js'
 import {
   decodeTitleListToken,
   encodeTitleListToken,
   titleSortFromWire,
   type TitleListFilters,
 } from './title-list-convert.js'
+import { personToWire } from './title-page-convert.js'
 
 export const module: ApiModule = {
   name: 'cinema-title-list',
@@ -30,12 +27,6 @@ export const module: ApiModule = {
 
     router.rpc(CinemaService.method.listTitles, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      if (req.personId) {
-        throw new ConnectError(
-          'ListTitles person filter is not implemented',
-          Code.Unimplemented,
-        )
-      }
       if (!(req.kind in CatalogKind)) {
         throw new ConnectError('kind is not valid', Code.InvalidArgument)
       }
@@ -43,39 +34,37 @@ export const module: ApiModule = {
       if (genreId) {
         parseInput(uuidSchema, genreId, 'genre_id is not valid')
       }
+      const personId = req.personId || undefined
+      if (personId) {
+        parseInput(uuidSchema, personId, 'person_id is not valid')
+      }
       const filters: TitleListFilters = {
         sort: titleSortFromWire(req.sort),
         kind: req.kind,
         query: req.query.trim() || undefined,
         genreId,
+        personId,
       }
       const size = pageSize(req.pageSize)
       const after = decodeTitleListToken(req.pageToken, filters)
+      const person = personId ? await getPersonById(ctx.db, personId) : null
+      if (personId && !person) {
+        return { items: [], nextPageToken: '' }
+      }
       // One extra row tells whether another page follows.
-      const options = {
+      const merged = await getTitlesPage(ctx.db, {
         userId: viewer.userId,
         query: filters.query,
         genreId,
+        personId,
         sort: filters.sort,
         after,
         limit: size + 1,
-      }
-      // Each table returns its own first rows after the cursor in the same order; merging them
-      // by the same keys and cutting to the limit keeps the combined page in that order.
-      const [movies, series] = await Promise.all([
-        req.kind !== CatalogKind.SERIES ? getMoviesPage(ctx.db, options) : [],
-        req.kind !== CatalogKind.MOVIE ? getSeriesPage(ctx.db, options) : [],
-      ])
-      const merged: { entry: CatalogEntry; cursor: TitleCursor }[] = [
-        ...movies.map(({ movie, cursor }) => ({
-          entry: { kind: 'movie' as const, movie },
-          cursor,
-        })),
-        ...series.map(({ series: s, cursor }) => ({
-          entry: { kind: 'series' as const, series: s },
-          cursor,
-        })),
-      ].sort((a, b) => compareTitleCursors(a.cursor, b.cursor))
+        kinds: {
+          movies: req.kind !== CatalogKind.SERIES,
+          series: req.kind !== CatalogKind.MOVIE,
+        },
+      })
       const rows = merged.slice(0, size)
       const nextPageToken =
         merged.length > size
@@ -84,6 +73,7 @@ export const module: ApiModule = {
       return {
         items: rows.map(({ entry }) => catalogItemToWire(entry, artUrl)),
         nextPageToken,
+        person: person ? personToWire(person, artUrl) : undefined,
       }
     })
 

@@ -1,42 +1,50 @@
 import {
+  getTitleIdsCreditingName,
+  getTitleIdsCreditingPerson,
+} from '#/data/cinema/credit/get-credit.js'
+import {
   titleCursorOf,
+  titleMatchGroup,
   titleSortAfter,
   titleSortKey,
   titleSortOrder,
   titleSortValue,
   type TitleCursor,
+  type TitleListOptions,
   type TitleSortColumns,
-  type TitleSortKind,
 } from '#/data/cinema/title-sort.js'
 import { likeContains } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaSeries } from '#/db/schemas/cinema.js'
 import { cinemaTitleGenres } from '#/db/schemas/cinema/discovery.js'
-import { and, eq, ilike, inArray } from 'drizzle-orm'
+import { and, eq, ilike, inArray, or } from 'drizzle-orm'
 
-import { getSeriesQuery, toPlayableSeries } from './get-series-query.js'
-import type { PlayableSeriesSummary } from './types.js'
+import { getSeriesQuery, toCatalogSeriesSummary } from './get-series-query.js'
+import type { CatalogSeriesSummary } from './types.js'
 
 /**
- * A cursor-paged slice of playable series in the chosen sort, with optional title search and
- * genre filter. Each series comes with its cursor, so the caller can merge it with movies.
+ * A cursor-paged slice of series in the chosen sort, with optional text search and genre and
+ * person filters. Only series with a playable episode are listed unless includeEvicted is set,
+ * which also counts every episode once in the library, as My List does. Each series comes with
+ * its cursor, so the caller can merge it with movies.
  */
 export async function getSeriesPage(
   db: DbOrTx,
-  options: {
-    userId: string
-    query?: string
-    genreId?: string
-    sort: TitleSortKind
-    after?: TitleCursor
-    limit: number
-  },
-): Promise<{ series: PlayableSeriesSummary; cursor: TitleCursor }[]> {
+  options: TitleListOptions,
+): Promise<{ series: CatalogSeriesSummary; cursor: TitleCursor }[]> {
   const titleKey = titleSortKey(cinemaSeries.title)
-  const { query, stats } = getSeriesQuery(db, options.userId, true, {
-    titleKey,
-  })
+  const titleMatch = options.query
+    ? ilike(cinemaSeries.title, likeContains(options.query))
+    : undefined
+  const group = titleMatchGroup(titleMatch)
+  const { query, stats } = getSeriesQuery(
+    db,
+    options.userId,
+    !options.includeEvicted,
+    { titleKey, group },
+  )
   const columns: TitleSortColumns = {
+    group: titleMatch ? group : undefined,
     value: titleSortValue(options.sort, {
       addedAt: stats.addedAt,
       year: cinemaSeries.firstAirYear,
@@ -45,11 +53,18 @@ export async function getSeriesPage(
     titleKey,
     id: cinemaSeries.id,
   }
-  const pattern = options.query ? likeContains(options.query) : undefined
   const rows = await query
     .where(
       and(
-        pattern ? ilike(cinemaSeries.title, pattern) : undefined,
+        options.query
+          ? or(
+              titleMatch,
+              inArray(
+                cinemaSeries.id,
+                getTitleIdsCreditingName(db, 'seriesId', options.query),
+              ),
+            )
+          : undefined,
         options.genreId
           ? inArray(
               cinemaSeries.id,
@@ -59,21 +74,29 @@ export async function getSeriesPage(
                 .where(eq(cinemaTitleGenres.genreId, options.genreId)),
             )
           : undefined,
+        options.personId
+          ? inArray(
+              cinemaSeries.id,
+              getTitleIdsCreditingPerson(db, 'seriesId', options.personId),
+            )
+          : undefined,
         options.after ? titleSortAfter(columns, options.after) : undefined,
       ),
     )
     .orderBy(...titleSortOrder(columns))
     .limit(options.limit)
-  return rows.flatMap((row) =>
-    toPlayableSeries([row]).map((series) => ({
+  return rows.map((row) => {
+    const series = toCatalogSeriesSummary(row)
+    return {
       series,
       cursor: titleCursorOf(options.sort, {
         id: series.id,
+        group: row.group,
         addedAt: series.addedAt,
         year: series.firstAirYear,
         score: series.tmdbScore,
         titleKey: row.titleKey,
       }),
-    })),
-  )
+    }
+  })
 }
