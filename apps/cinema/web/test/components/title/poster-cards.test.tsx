@@ -50,4 +50,40 @@ describe('poster cards', () => {
       screen.getByRole('link', { name: 'Play Arrival' }),
     ).not.toContainElement(screen.getByRole('button', { name: 'Save movie' }))
   })
+
+  it('opens the movie page from a movie card that is not available', async () => {
+    renderComponent(
+      <MovieCard
+        movie={makeMovie({ id: 'm2', title: 'Dune', available: false })}
+      />,
+    )
+
+    const link = await screen.findByRole('link', {
+      name: 'Dune, not available',
+    })
+    expect(link).toHaveAttribute('href', '/movie/m2')
+    expect(screen.queryByRole('link', { name: 'Play Dune' })).toBeNull()
+    expect(screen.getByTestId('not-available')).toBeInTheDocument()
+    expect(screen.getByAltText('Dune').parentElement).toHaveClass('opacity-40')
+  })
+
+  it('labels and dims a series card that is not available', async () => {
+    renderComponent(
+      <SeriesCard
+        series={makeSeries({ id: 's2', title: 'Andor', available: false })}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('link', { name: 'Andor, not available' }),
+    ).toHaveAttribute('href', '/series/s2')
+    expect(screen.getByTestId('not-available')).toBeInTheDocument()
+    expect(screen.getByAltText('Andor').parentElement).toHaveClass('opacity-40')
+  })
+
+  it('shows no label on available cards', async () => {
+    renderComponent(<MovieCard movie={movie} />)
+    await screen.findByRole('link', { name: 'Play Arrival' })
+    expect(screen.queryByTestId('not-available')).toBeNull()
+  })
 })
