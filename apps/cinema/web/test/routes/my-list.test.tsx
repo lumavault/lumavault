@@ -82,17 +82,17 @@ describe('My List page (/my-list)', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'My List' }),
     ).toBeInTheDocument()
-    await screen.findByRole('link', { name: 'Play Arrival' })
+    await screen.findByRole('link', { name: 'Arrival' })
     expect(cardLinks().map((link) => link.getAttribute('aria-label'))).toEqual([
-      'Play Arrival',
+      'Arrival',
       'The Bear',
     ])
 
     scrollObservedIntoView()
 
     expect(
-      await screen.findByRole('link', { name: 'Play Dune' }),
-    ).toHaveAttribute('href', '/watch/movie/m-2')
+      await screen.findByRole('link', { name: 'Dune' }),
+    ).toHaveAttribute('href', '/movie/m-2')
     expect(cardLinks()).toHaveLength(3)
     expect(requests.map((req) => req.pageToken)).toEqual(['', '2'])
     expect(
@@ -103,17 +103,17 @@ describe('My List page (/my-list)', () => {
   it('keeps the loaded titles and offers Load more when a page fails', async () => {
     renderMyList(undefined, { failPageTwo: true })
 
-    await screen.findByRole('link', { name: 'Play Arrival' })
+    await screen.findByRole('link', { name: 'Arrival' })
     scrollObservedIntoView()
 
     const loadMore = await screen.findByRole('button', { name: 'Load more' })
     expect(
-      screen.getByRole('link', { name: 'Play Arrival' }),
+      screen.getByRole('link', { name: 'Arrival' }),
     ).toBeInTheDocument()
     fireEvent.click(loadMore)
 
     expect(
-      await screen.findByRole('link', { name: 'Play Dune' }),
+      await screen.findByRole('link', { name: 'Dune' }),
     ).toBeInTheDocument()
   })
 
@@ -144,7 +144,7 @@ describe('My List page (/my-list)', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole('link', { name: 'Play Arrival' }),
+        screen.queryByRole('link', { name: 'Arrival' }),
       ).not.toBeInTheDocument(),
     )
     expect(screen.getByRole('link', { name: 'The Bear' })).toBeInTheDocument()

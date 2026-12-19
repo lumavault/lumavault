@@ -8,7 +8,7 @@ const movie = makeMovie({ id: 'm1', title: 'Arrival' })
 const series = makeSeries({ id: 's1', title: 'Severance' })
 
 describe('poster cards', () => {
-  it('links a movie card to the player and a series card to its page', async () => {
+  it('links a movie card to its page and a series card to its page', async () => {
     renderComponent(
       <>
         <MovieCard movie={movie} />
@@ -17,8 +17,8 @@ describe('poster cards', () => {
     )
 
     expect(
-      await screen.findByRole('link', { name: 'Play Arrival' }),
-    ).toHaveAttribute('href', '/watch/movie/m1')
+      await screen.findByRole('link', { name: 'Arrival' }),
+    ).toHaveAttribute('href', '/movie/m1')
     expect(screen.getByRole('link', { name: 'Severance' })).toHaveAttribute(
       'href',
       '/series/s1',
@@ -47,7 +47,7 @@ describe('poster cards', () => {
       screen.getByRole('button', { name: 'Save series' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'Play Arrival' }),
+      screen.getByRole('link', { name: 'Arrival' }),
     ).not.toContainElement(screen.getByRole('button', { name: 'Save movie' }))
   })
 
@@ -62,7 +62,7 @@ describe('poster cards', () => {
       name: 'Dune, not available',
     })
     expect(link).toHaveAttribute('href', '/movie/m2')
-    expect(screen.queryByRole('link', { name: 'Play Dune' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Dune' })).toBeNull()
     expect(screen.getByTestId('not-available')).toBeInTheDocument()
     expect(screen.getByAltText('Dune').parentElement).toHaveClass('opacity-40')
   })
@@ -83,7 +83,7 @@ describe('poster cards', () => {
 
   it('shows no label on available cards', async () => {
     renderComponent(<MovieCard movie={movie} />)
-    await screen.findByRole('link', { name: 'Play Arrival' })
+    await screen.findByRole('link', { name: 'Arrival' })
     expect(screen.queryByTestId('not-available')).toBeNull()
   })
 })
