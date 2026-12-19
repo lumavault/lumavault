@@ -4,10 +4,12 @@ import {
   CinemaService,
   TitleSort,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { getGenreTitleCounts } from '#/data/cinema/genre/get-genre-title-counts.js'
 import { getRecentlyAddedMoviesPage } from '#/data/cinema/movie/get-movie-list.js'
 import { getRecentlyAddedSeriesPage } from '#/data/cinema/series/get-series-list.js'
 import type { PageCursor } from '#/data/sql.js'
 import { paged } from '#/lib/paging.js'
+import { parseInput, uuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 
 import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
@@ -38,13 +40,12 @@ export const module: ApiModule = {
     router.rpc(CinemaService.method.listTitles, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
       if (
-        req.genreId ||
         req.personId ||
         (req.sort !== TitleSort.UNSPECIFIED &&
           req.sort !== TitleSort.RECENTLY_ADDED)
       ) {
         throw new ConnectError(
-          'ListTitles genre and person filters and other sorts are not implemented',
+          'ListTitles person filter and other sorts are not implemented',
           Code.Unimplemented,
         )
       }
@@ -52,13 +53,23 @@ export const module: ApiModule = {
         throw new ConnectError('kind is not valid', Code.InvalidArgument)
       }
       const query = req.query.trim() || undefined
+      const genreId = req.genreId || undefined
+      if (genreId) {
+        parseInput(uuidSchema, genreId, 'genre_id is not valid')
+      }
       const withMovies = req.kind !== CatalogKind.SERIES
       const withSeries = req.kind !== CatalogKind.MOVIE
       const { rows, nextPageToken } = await paged(
         req,
         async (after, limit) => {
           assertUuidCursor(after)
-          const options = { userId: viewer.userId, query, after, limit }
+          const options = {
+            userId: viewer.userId,
+            query,
+            genreId,
+            after,
+            limit,
+          }
           // Each table returns its own newest page; merging and cutting to the limit keeps the
           // combined page in the same order.
           const [movies, series] = await Promise.all([
@@ -79,11 +90,16 @@ export const module: ApiModule = {
       }
     })
 
-    router.rpc(CinemaService.method.listGenres, () => {
-      throw new ConnectError(
-        'ListGenres is not implemented',
-        Code.Unimplemented,
-      )
+    router.rpc(CinemaService.method.listGenres, async (_req, call) => {
+      await requireCinemaAccess(call, ctx)
+      const genres = await getGenreTitleCounts(ctx.db)
+      return {
+        genres: genres
+          .map(({ id, name }) => ({ id, name }))
+          .sort((a, b) =>
+            a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1,
+          ),
+      }
     })
   },
 }

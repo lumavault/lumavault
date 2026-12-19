@@ -6,13 +6,15 @@ import {
 } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
-import { and, ilike } from 'drizzle-orm'
+import { cinemaTitleGenres } from '#/db/schemas/cinema/discovery.js'
+import { and, eq, ilike, inArray } from 'drizzle-orm'
 
 import { getMovieQuery, toPlayableMovies } from './get-movie-query.js'
 import type { PlayableMovie } from './types.js'
 
 /**
- * A cursor-paged slice of playable movies, newest media file first, with optional title search.
+ * A cursor-paged slice of playable movies, newest media file first, with optional title search
+ * and genre filter.
  * The cursor's createdAt is the movie's latest file time.
  */
 export async function getRecentlyAddedMoviesPage(
@@ -20,6 +22,7 @@ export async function getRecentlyAddedMoviesPage(
   options: {
     userId: string
     query?: string
+    genreId?: string
     after?: PageCursor
     limit: number
   },
@@ -31,6 +34,15 @@ export async function getRecentlyAddedMoviesPage(
       and(
         hasFile,
         pattern ? ilike(cinemaMovies.title, pattern) : undefined,
+        options.genreId
+          ? inArray(
+              cinemaMovies.id,
+              db
+                .select({ id: cinemaTitleGenres.movieId })
+                .from(cinemaTitleGenres)
+                .where(eq(cinemaTitleGenres.genreId, options.genreId)),
+            )
+          : undefined,
         options.after
           ? keysetBeforeTz(movieFiles.addedAt, cinemaMovies.id, options.after)
           : undefined,
