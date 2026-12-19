@@ -50,6 +50,8 @@ export function toCatalogMovie(row: MovieQueryRow): CatalogMovie {
     overview: row.movie.overview,
     releaseYear: row.movie.releaseYear,
     runtimeMinutes: row.movie.runtimeMinutes,
+    ageRating: row.movie.ageRating,
+    tmdbScore: row.movie.tmdbScore,
     posterObjectId: row.posterObjectId,
     backdropObjectId: row.backdropObjectId,
     backdropFullObjectId: row.backdropFullObjectId,
