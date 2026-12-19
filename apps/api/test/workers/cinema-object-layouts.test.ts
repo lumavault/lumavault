@@ -163,6 +163,27 @@ describe('saveMissingObjectLayouts', () => {
     expect((await saveMissingObjectLayouts(ctx, readRange)).saved).toBe(1)
   })
 
+  it('sweeps the newest objects first, so one that keeps failing never holds back a new finish', async () => {
+    const old = await insertFile()
+    for (const id of [old.video, old.audio, old.fallback]) {
+      failReads.add(id)
+    }
+    await ctx.db
+      .update(iamObjectClaims)
+      .set({ claimedAt: new Date('2026-01-01T00:00:00Z') })
+    const fresh = await insertFile()
+
+    expect(
+      await saveMissingObjectLayouts(ctx, readRange, { batchSize: 3 }),
+    ).toEqual({ saved: 3, failed: 0, pruned: 0 })
+    const saved = await listObjectLayouts(ctx.db, [
+      fresh.video,
+      fresh.audio,
+      fresh.fallback,
+    ])
+    expect(saved.size).toBe(3)
+  })
+
   it('skips released objects and deletes the layouts of objects released since', async () => {
     const { video } = await insertFile({ releasedVideo: true })
     const { audio } = await insertFile()

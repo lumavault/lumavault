@@ -145,8 +145,12 @@ export const module: ApiModule = {
       }
       const signed = signMediaUrl(lookup.source.file.objectId)
       const mp4Source = playbackSourceToWire(lookup.source.file, signed)
+      // A variant holds video only, so HLS also needs an audio track stored on its own.
+      const hasHlsAudio = audioTracks.some((track) => track.objectId !== null)
       const sources =
-        videoVariant !== null && supportsHlsContainer(req.capabilities)
+        videoVariant !== null &&
+        hasHlsAudio &&
+        supportsHlsContainer(req.capabilities)
           ? [
               hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
               mp4Source,

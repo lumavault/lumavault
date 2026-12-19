@@ -1,6 +1,8 @@
 // Parses ISO BMFF (fMP4) top-level boxes into the layout HLS byte-range playlists need: the
 // init segment length, the codec, size and range from its header, and each fragment's byte
 // range, duration and I-frame length (moof, mdat header and first sample).
+import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
+
 import {
   HLS_BOX_HEADER_PROBE_BYTES,
   HLS_FALLBACK_SEGMENT_DURATION_SEC,
@@ -15,19 +17,6 @@ import {
   type ChildBox,
   type SampleEntryInfo,
 } from './hls-codecs.js'
-
-export interface Fmp4Fragment {
-  offset: number
-  length: number
-  durationSeconds: number
-  iframeLength: number
-}
-
-export interface Fmp4Layout extends SampleEntryInfo {
-  sizeBytes: number
-  initLength: number | null
-  fragments: Fmp4Fragment[]
-}
 
 export type ReadObjectRange = (
   objectId: string,
@@ -211,8 +200,8 @@ export async function parseFmp4Layout(
   objectId: string,
   sizeBytes: number,
   readRange: ReadObjectRange,
-): Promise<Fmp4Layout> {
-  const layout: Fmp4Layout = {
+): Promise<ObjectLayout> {
+  const layout: ObjectLayout = {
     ...EMPTY_HEADER,
     sizeBytes,
     initLength: null,

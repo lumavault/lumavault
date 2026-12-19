@@ -960,6 +960,32 @@ describe('resume position and duration', () => {
     ])
   })
 
+  it('returns only progressive MP4 source when a file with a video variant has no audio stored on its own', async () => {
+    const movie = await insertMovie({ title: 'Video Only Variant' })
+    const file = await attachClaimedFile({
+      movieId: movie.id,
+      hlsVideoObjectId: `obj-silent-video-${randomUUID()}`,
+    })
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 0,
+      language: 'en',
+      label: 'English',
+      codec: 'aac',
+      channels: 2,
+      isDefault: true,
+      objectId: null,
+    })
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['hls', 'mp4'] },
+    })
+    expect(playback.sources.map((source) => source.mimeType)).toEqual([
+      'video/mp4',
+    ])
+  })
+
   it('returns only progressive MP4 source when the file has no video variant, whatever its audio', async () => {
     const movie = await insertMovie({ title: 'Missing HLS Video' })
     const file = await attachClaimedFile({ movieId: movie.id })

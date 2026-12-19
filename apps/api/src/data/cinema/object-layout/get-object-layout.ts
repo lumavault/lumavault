@@ -5,8 +5,8 @@ import {
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
-import { unionAll } from 'drizzle-orm/pg-core'
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { union } from 'drizzle-orm/pg-core'
 
 import type { ObjectLayout } from './types.js'
 
@@ -47,13 +47,13 @@ export async function listObjectLayouts(
 
 /**
  * Up to limit actively claimed video variant, audio track and AAC fallback objects that have
- * no saved layout yet.
+ * no saved layout yet, newest first, so objects that keep failing never hold back a new finish.
  */
 export async function listObjectsWithoutLayout(
   db: DbOrTx,
   limit: number,
 ): Promise<string[]> {
-  const objects = unionAll(
+  const objects = union(
     db
       .select({ objectId: cinemaVideoVariants.objectId })
       .from(cinemaVideoVariants),
@@ -82,6 +82,7 @@ export async function listObjectsWithoutLayout(
         isNull(iamObjectClaims.releasedAt),
       ),
     )
+    .orderBy(desc(iamObjectClaims.claimedAt), objects.objectId)
     .limit(limit)
   return rows.map((row) => row.objectId)
 }

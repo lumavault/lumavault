@@ -1,13 +1,13 @@
 // Reads an fMP4 sample entry (the stsd child box) into the RFC 6381 codec string, picture size
 // and dynamic range an HLS master playlist names. Shared by the fMP4 layout parser.
 
-export type VideoRange = 'sdr' | 'pq' | 'hlg'
+import type { VideoRangeValue } from '#/data/cinema/object-layout/types.js'
 
 export interface SampleEntryInfo {
   codec: string | null
   width: number | null
   height: number | null
-  videoRange: VideoRange | null
+  videoRange: VideoRangeValue | null
 }
 
 export interface ChildBox {
@@ -181,7 +181,7 @@ function mp4aCodec(esds: Uint8Array): string | null {
   return `mp4a.40.${objectType}`
 }
 
-function colourRange(boxes: ChildBox[]): VideoRange | null {
+function colourRange(boxes: ChildBox[]): VideoRangeValue | null {
   const colr = boxes.find((box) => box.type === 'colr')
   if (!colr || colr.body.byteLength < 10) return null
   const kind = readType(colr.body, 0)
