@@ -7,6 +7,7 @@ import {
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import { SeriesDetails } from '#/components/series/series-details'
+import { MyListButton } from '#/components/title/my-list-button'
 import { NotInLibrary } from '#/layout/not-in-library'
 
 function SeriesPage() {
@@ -33,7 +34,15 @@ function SeriesPage() {
     return <NotInLibrary message="This series isn't in the library" />
   }
   // A new key resets the chosen season when moving between series.
-  return <SeriesDetails key={series.id} series={series} />
+  return (
+    <SeriesDetails
+      key={series.id}
+      series={series}
+      extraAction={
+        <MyListButton title={{ case: 'seriesId', value: series.id }} />
+      }
+    />
+  )
 }
 
 export const Route = createFileRoute('/_cinema/_shell/series/$seriesId')({
