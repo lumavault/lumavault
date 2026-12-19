@@ -108,6 +108,52 @@ struct DownloadEngineTests {
         #expect(h.engine.entry(id)?.state == .downloaded)
     }
 
+    @Test func aLocationNamedAfterPauseStillResumesThePartialAsset() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+        h.engine.pause(id)
+
+        let asset = try h.makeAsset()
+        h.wifi.send(1, id, .location(asset))
+        #expect(try h.saved().first?.assetPath == h.assetPath())
+
+        await h.engine.resume(id)
+        h.wifi.deliverCancellations()
+        await h.engine.settle()
+        #expect(h.wifi.started.last?.source == .partial(asset))
+    }
+
+    @Test func bytesFromATaskOfAnEarlierLaunchAreNotCountedTwice() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var saved = DownloadEngineHarness.movie(state: .downloading)
+        saved.bytesDownloaded = 1_000
+        try h.store.save([saved])
+        h.wifi.running = [RunningDownloadTask(taskID: 41, entryID: id)]
+
+        await h.engine.launch()
+        h.wifi.send(41, id, .progress(fraction: 0.5, bytesReceived: 1_200))
+        #expect(h.engine.entry(id)?.bytesDownloaded == 1_200)
+        h.wifi.send(41, id, .progress(fraction: 0.6, bytesReceived: 1_300))
+        #expect(h.engine.entry(id)?.bytesDownloaded == 1_300)
+    }
+
+    @Test func repeatedSystemCancelsBackOff() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+
+        h.wifi.send(1, id, .finished(.cancelled))
+        await h.engine.settle()
+        h.wifi.send(2, id, .finished(.cancelled))
+        await h.engine.settle()
+        #expect(h.wifi.started.count == 2)
+        #expect(h.retries.delays == [.seconds(30)])
+    }
+
     @Test func aSystemCancelResumesAtOnce() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
@@ -243,6 +289,25 @@ struct DownloadEngineTests {
         h.cellular.deliverCancellations()
         await h.engine.settle()
         #expect(h.wifi.started.map(\.entryID) == [id])
+    }
+
+    @Test func aFlipDuringAStartRunsAgainOnTheOtherSession() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        h.wifi.holdsStarts = true
+        let starting = Task { try await h.engine.start(DownloadEngineHarness.movie()) }
+        while h.wifi.heldStartCount == 0 {
+            await Task.yield()
+        }
+
+        await h.engine.setAllowsCellular(true)
+        h.wifi.releaseStarts()
+        try await starting.value
+        #expect(h.wifi.cancelled == [1])
+        h.wifi.deliverCancellations()
+        await h.engine.settle()
+        #expect(h.cellular.started.map(\.entryID) == [id])
     }
 
     // MARK: Stop reasons
@@ -390,6 +455,19 @@ struct DownloadEngineTests {
         #expect(h.wifi.cancelled == [1])
         #expect(!FileManager.default.fileExists(atPath: asset.path))
         #expect(try h.saved().isEmpty)
+    }
+
+    @Test func deleteUsesTheSavedLocationEvenFromAnOlderCopy() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+        let staleCopy = try #require(h.engine.entry(id))
+        let asset = try h.makeAsset()
+        h.wifi.send(1, id, .location(asset))
+
+        await h.engine.delete(staleCopy)
+        #expect(!FileManager.default.fileExists(atPath: asset.path))
     }
 
     @Test func prefersSurroundAudioThenTheHighestBitRate() {

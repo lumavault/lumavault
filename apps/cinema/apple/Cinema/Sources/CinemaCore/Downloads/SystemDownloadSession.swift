@@ -10,6 +10,7 @@ public final class SystemDownloadSession: NSObject, AssetDownloadSession {
     public let network: DownloadNetwork
     private var session: AVAssetDownloadURLSession?
     private var tasks: [Int: URLSessionTask] = [:]
+    private var progressObservations: [Int: NSKeyValueObservation] = [:]
     private var onEvent: (@MainActor (DownloadTaskEvent) -> Void)?
     // iOS hands this over when it wakes the app for this session's events.
     var backgroundCompletion: (() -> Void)?
@@ -40,7 +41,7 @@ public final class SystemDownloadSession: NSObject, AssetDownloadSession {
         var running: [RunningDownloadTask] = []
         for task in all where task.state == .running || task.state == .suspended {
             guard let entryID = task.taskDescription else { continue }
-            tasks[task.taskIdentifier] = task
+            track(task)
             running.append(RunningDownloadTask(taskID: task.taskIdentifier, entryID: entryID))
         }
         return running
@@ -48,16 +49,9 @@ public final class SystemDownloadSession: NSObject, AssetDownloadSession {
 
     public func startTask(entryID: String, title: String, source: DownloadSource) async throws -> Int {
         guard let session else { throw DownloadEngineError.noDownloadsFolder }
-        let url: URL
-        switch source {
-        case .remote(let remote):
-            url = remote
-        case .partial(let partial):
-            url = partial
-        }
-        let task = try await Self.makeTask(session: session, url: url, title: title)
+        let task = try await Self.makeTask(session: session, url: source.url, title: title)
         task.taskDescription = entryID
-        tasks[task.taskIdentifier] = task
+        track(task)
         task.resume()
         return task.taskIdentifier
     }
@@ -113,13 +107,29 @@ public final class SystemDownloadSession: NSObject, AssetDownloadSession {
         return session.makeAssetDownloadTask(downloadConfiguration: configuration)
     }
 
+    // Tasks made from a download configuration report progress through their progress object,
+    // which covers every audio and subtitle option.
+    private func track(_ task: URLSessionTask) {
+        let taskID = task.taskIdentifier
+        tasks[taskID] = task
+        guard progressObservations[taskID] == nil else { return }
+        progressObservations[taskID] = task.progress.observe(\.fractionCompleted) { [weak self, weak task] progress, _ in
+            let fraction = progress.fractionCompleted
+            Task { @MainActor in
+                guard let self, let task, self.tasks[taskID] != nil else { return }
+                self.send(task, .progress(fraction: fraction, bytesReceived: task.countOfBytesReceived))
+            }
+        }
+    }
+
     private func send(_ task: URLSessionTask, _ kind: DownloadTaskEvent.Kind) {
         guard let entryID = task.taskDescription else { return }
         // Tasks from an earlier launch can report in before runningTasks lists them.
         if case .finished = kind {
             tasks[task.taskIdentifier] = nil
+            progressObservations[task.taskIdentifier] = nil
         } else {
-            tasks[task.taskIdentifier] = task
+            track(task)
         }
         onEvent?(DownloadTaskEvent(network: network, taskID: task.taskIdentifier, entryID: entryID, kind: kind))
     }
@@ -140,22 +150,6 @@ extension SystemDownloadSession: AVAssetDownloadDelegate {
         didFinishDownloadingTo location: URL
     ) {
         MainActor.assumeIsolated { send(assetDownloadTask, .location(location)) }
-    }
-
-    public nonisolated func urlSession(
-        _ session: URLSession,
-        assetDownloadTask: AVAssetDownloadTask,
-        didLoad timeRange: CMTimeRange,
-        totalTimeRangesLoaded loadedTimeRanges: [NSValue],
-        timeRangeExpectedToLoad: CMTimeRange
-    ) {
-        let expected = timeRangeExpectedToLoad.duration.seconds
-        let loaded = loadedTimeRanges.reduce(0) { $0 + $1.timeRangeValue.duration.seconds }
-        let fraction = expected > 0 ? loaded / expected : 0
-        let bytes = assetDownloadTask.countOfBytesReceived
-        MainActor.assumeIsolated {
-            send(assetDownloadTask, .progress(fraction: fraction, bytesReceived: bytes))
-        }
     }
 
     public nonisolated func urlSession(

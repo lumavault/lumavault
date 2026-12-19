@@ -7,6 +7,13 @@ import Foundation
 public enum DownloadSource: Equatable, Sendable {
     case remote(URL)
     case partial(URL)
+
+    public var url: URL {
+        switch self {
+        case .remote(let url), .partial(let url):
+            return url
+        }
+    }
 }
 
 // How a download task ended without finishing.

@@ -25,43 +25,46 @@ public final class DownloadEngine {
     public static let firstRetryDelay: Duration = .seconds(30)
     public static let maxRetryDelay: Duration = .seconds(600)
     public static let progressSaveInterval: TimeInterval = 5
-        static let saveFailedMessage = "Couldn't save your downloads list."
+    static let saveFailedMessage = "Couldn't save your downloads list."
+    static let deleteFailedMessage = "Couldn't delete this download."
 
-    public private(set) var entries: [DownloadEntry] = []
-    public private(set) var isIndexUnreadable = false
-    public private(set) var errorMessage: String?
-    public private(set) var allowsCellular: Bool
-    public private(set) var store: DownloadIndexStore?
+    public internal(set) var entries: [DownloadEntry] = []
+    public internal(set) var isIndexUnreadable = false
+    public internal(set) var errorMessage: String?
+    public internal(set) var allowsCellular: Bool
+    public internal(set) var store: DownloadIndexStore?
 
-    private struct TaskRef: Hashable {
+    struct TaskRef: Hashable {
         var network: DownloadNetwork
         var taskID: Int
     }
 
-    private let sessions: [DownloadNetwork: any AssetDownloadSession]
-    private let settings: DownloadSettings
-    private let homeDirectory: URL
-    private let now: @MainActor () -> Date
-    private let scheduleRetry: DownloadRetryScheduler
-    private let keepAsset: @MainActor (URL) -> Void
+    let sessions: [DownloadNetwork: any AssetDownloadSession]
+    let settings: DownloadSettings
+    let homeDirectory: URL
+    let now: @MainActor () -> Date
+    let scheduleRetry: DownloadRetryScheduler
+    let keepAsset: @MainActor (URL) -> Void
 
-    @ObservationIgnored private var launching: Task<Void, Never>?
-    @ObservationIgnored private var isConnected = false
+    @ObservationIgnored var launching: Task<Void, Never>?
+    @ObservationIgnored var isConnected = false
     // The one task each active entry runs on.
-    @ObservationIgnored private var tasks: [String: TaskRef] = [:]
+    @ObservationIgnored var tasks: [String: TaskRef] = [:]
     // Tasks the engine cancelled whose finished event hasn't come yet, by entry ID.
-    @ObservationIgnored private var cancelling: [TaskRef: String] = [:]
+    @ObservationIgnored var cancelling: [TaskRef: String] = [:]
     // Entries to run once their cancelled task reports in, so two tasks never share an asset.
-    @ObservationIgnored private var runAfterCancel: Set<String> = []
-    @ObservationIgnored private var starting: Set<String> = []
+    @ObservationIgnored var runAfterCancel: Set<String> = []
+    @ObservationIgnored var starting: Set<String> = []
     // Bumped by pause, stop and delete, so a start that was in flight cancels itself.
-    @ObservationIgnored private var attempts: [String: Int] = [:]
-    @ObservationIgnored private var bytesBeforeTask: [String: Int64] = [:]
-    @ObservationIgnored private var failureCounts: [String: Int] = [:]
-    @ObservationIgnored private var retries: [String: @MainActor () -> Void] = [:]
-    @ObservationIgnored private var lastProgressSave = Date.distantPast
-    // Runs started from session events, kept so tests can wait for them.
-    @ObservationIgnored private var spawnedRuns: [Task<Void, Never>] = []
+    @ObservationIgnored var attempts: [String: Int] = [:]
+    // Bytes saved before a task's own count began. Unknown for tasks from an earlier launch,
+    // whose count already includes some of the saved bytes, until their first progress.
+    @ObservationIgnored var bytesBeforeTask: [String: Int64] = [:]
+    @ObservationIgnored var failureCounts: [String: Int] = [:]
+    @ObservationIgnored var retries: [String: @MainActor () -> Void] = [:]
+    @ObservationIgnored var lastProgressSave = Date.distantPast
+    // Runs started from session events, kept until done so tests can wait for them.
+    @ObservationIgnored var spawnedRuns: [UUID: Task<Void, Never>] = [:]
 
     public init(
         sessions: [any AssetDownloadSession],
@@ -116,7 +119,7 @@ public final class DownloadEngine {
         await reconnect()
     }
 
-    private func performLaunch() async {
+    func performLaunch() async {
         let userIDs = DownloadIndexStore.userIDs(homeDirectory: homeDirectory)
         if userIDs.count == 1, let store = DownloadIndexStore(userID: userIDs[0], homeDirectory: homeDirectory) {
             open(store)
@@ -128,7 +131,7 @@ public final class DownloadEngine {
         await reconnect()
     }
 
-    private func open(_ store: DownloadIndexStore) {
+    func open(_ store: DownloadIndexStore) {
         self.store = store
         tasks = [:]
         starting = []
@@ -146,7 +149,7 @@ public final class DownloadEngine {
     }
 
     // A finished download whose asset is gone was deleted in iPhone Storage or not restored.
-    private func markRemovedAssets() {
+    func markRemovedAssets() {
         guard let store else { return }
         var changed = false
         for index in entries.indices where entries[index].state == .downloaded {
@@ -162,7 +165,7 @@ public final class DownloadEngine {
         }
     }
 
-    private func reconnect() async {
+    func reconnect() async {
         if !isConnected {
             isConnected = true
             for session in sessions.values {
@@ -174,7 +177,7 @@ public final class DownloadEngine {
                 let ref = TaskRef(network: session.network, taskID: task.taskID)
                 guard tasks[task.entryID] != ref, cancelling[ref] == nil else { continue }
                 if canAdopt(task.entryID) {
-                    adopt(ref, entryID: task.entryID)
+                    adopt(ref, entryID: task.entryID, isNew: false)
                 } else {
                     cancel(ref, entryID: task.entryID)
                 }
@@ -235,13 +238,15 @@ public final class DownloadEngine {
     public func delete(_ entry: DownloadEntry) async {
         guard let store, !isIndexUnreadable else { return }
         halt(entry.id)
+        // The caller's copy may predate the saved asset location.
+        let entry = self.entry(entry.id) ?? entry
         let snapshot = entries
         do {
             _ = try await Task.detached { try store.delete(entry, from: snapshot) }.value
             entries.removeAll { $0.id == entry.id }
             save()
         } catch {
-            errorMessage = "Couldn't delete this download."
+            errorMessage = Self.deleteFailedMessage
         }
     }
 
@@ -274,7 +279,7 @@ public final class DownloadEngine {
 
     // MARK: Running tasks
 
-    private func run(_ id: String) async {
+    func run(_ id: String) async {
         guard let entry = entry(id), entry.isActive, tasks[id] == nil, !starting.contains(id) else { return }
         if cancelling.values.contains(id) {
             runAfterCancel.insert(id)
@@ -294,12 +299,18 @@ public final class DownloadEngine {
         do {
             let taskID = try await session.startTask(entryID: id, title: Self.title(entry), source: source)
             let ref = TaskRef(network: network, taskID: taskID)
-            guard attempts[id] == attempt, network == self.network, self.entry(id)?.isActive == true else {
+            guard attempts[id] == attempt, self.entry(id)?.isActive == true else {
                 cancel(ref, entryID: id)
                 return
             }
+            guard network == self.network else {
+                // The cellular setting flipped while starting: run again on the other session.
+                cancel(ref, entryID: id)
+                runAfterCancel.insert(id)
+                return
+            }
             if tasks[id] == nil {
-                adopt(ref, entryID: id)
+                adopt(ref, entryID: id, isNew: true)
             }
         } catch {
             guard attempts[id] == attempt else { return }
@@ -307,14 +318,14 @@ public final class DownloadEngine {
         }
     }
 
-    private func source(for entry: DownloadEntry) -> DownloadSource? {
+    func source(for entry: DownloadEntry) -> DownloadSource? {
         if let assetURL = store?.assetURL(for: entry), FileManager.default.fileExists(atPath: assetURL.path) {
             return .partial(assetURL)
         }
         return entry.sourceURL.map { .remote($0) }
     }
 
-    private func moveToCurrentNetwork() async {
+    func moveToCurrentNetwork() async {
         let moving = tasks.filter { $0.value.network != network }.map(\.key)
         for id in moving {
             cancelCurrentTask(id)
@@ -324,27 +335,27 @@ public final class DownloadEngine {
         }
     }
 
-    private func canAdopt(_ id: String) -> Bool {
+    func canAdopt(_ id: String) -> Bool {
         tasks[id] == nil && !starting.contains(id) && entry(id)?.isActive == true
     }
 
-    private func adopt(_ ref: TaskRef, entryID: String) {
+    func adopt(_ ref: TaskRef, entryID: String, isNew: Bool) {
         tasks[entryID] = ref
-        bytesBeforeTask[entryID] = entry(entryID)?.bytesDownloaded ?? 0
+        bytesBeforeTask[entryID] = isNew ? entry(entryID)?.bytesDownloaded ?? 0 : nil
     }
 
-    private func cancel(_ ref: TaskRef, entryID: String) {
+    func cancel(_ ref: TaskRef, entryID: String) {
         cancelling[ref] = entryID
         sessions[ref.network]?.cancelTask(ref.taskID)
     }
 
-    private func cancelCurrentTask(_ id: String) {
+    func cancelCurrentTask(_ id: String) {
         guard let ref = tasks.removeValue(forKey: id) else { return }
         cancel(ref, entryID: id)
     }
 
     // Ends everything in flight for an entry: its task, a pending retry and a start under way.
-    private func halt(_ id: String) {
+    func halt(_ id: String) {
         attempts[id, default: 0] += 1
         cancelCurrentTask(id)
         cancelRetry(id)
@@ -352,143 +363,17 @@ public final class DownloadEngine {
         failureCounts[id] = nil
     }
 
-    private func cancelRetry(_ id: String) {
+    func cancelRetry(_ id: String) {
         retries.removeValue(forKey: id)?()
-    }
-
-    // MARK: Session events
-
-    private func handle(_ event: DownloadTaskEvent) {
-        let ref = TaskRef(network: event.network, taskID: event.taskID)
-        let id = event.entryID
-        if let cancelledEntry = cancelling[ref] {
-            if case .finished = event.kind {
-                cancelling[ref] = nil
-                if !cancelling.values.contains(cancelledEntry), runAfterCancel.remove(cancelledEntry) != nil {
-                    spawnRun(cancelledEntry)
-                }
-            }
-            return
-        }
-        guard index(of: id) != nil else {
-            if case .finished = event.kind { return }
-            cancel(ref, entryID: id)
-            return
-        }
-        if tasks[id] != ref {
-            guard canAdopt(id) else {
-                if case .finished = event.kind { return }
-                cancel(ref, entryID: id)
-                return
-            }
-            adopt(ref, entryID: id)
-        }
-
-        switch event.kind {
-        case .location(let url):
-            saveLocation(url, for: id)
-        case .progress(let fraction, let bytesReceived):
-            updateProgress(id, fraction: fraction, bytesReceived: bytesReceived)
-        case .finished(nil):
-            tasks[id] = nil
-            finish(id)
-        case .finished(let failure?):
-            tasks[id] = nil
-            fail(id, failure)
-        }
-    }
-
-    private func saveLocation(_ url: URL, for id: String) {
-        guard let index = index(of: id), let path = store?.relativeAssetPath(for: url),
-              entries[index].assetPath != path else { return }
-        entries[index].assetPath = path
-        save()
-    }
-
-    private func updateProgress(_ id: String, fraction: Double, bytesReceived: Int64) {
-        guard let index = index(of: id) else { return }
-        entries[index].progress = min(max(fraction, 0), 1)
-        entries[index].bytesDownloaded = (bytesBeforeTask[id] ?? 0) + bytesReceived
-        failureCounts[id] = nil
-        if entries[index].state == .waiting {
-            entries[index].state = .downloading
-            save()
-        } else if now().timeIntervalSince(lastProgressSave) >= Self.progressSaveInterval {
-            save()
-        }
-    }
-
-    private func finish(_ id: String) {
-        guard let index = index(of: id) else { return }
-        entries[index].state = .downloaded
-        entries[index].stopReason = nil
-        entries[index].progress = 1
-        save()
-        if let assetURL = store?.assetURL(for: entries[index]) {
-            keepAsset(assetURL)
-        }
-    }
-
-    private func fail(_ id: String, _ failure: DownloadFailure) {
-        guard let index = index(of: id), entries[index].isActive else { return }
-        if let expiresAt = entries[index].expiresAt, now() >= expiresAt {
-            stop(id, reason: .expired)
-            return
-        }
-        switch failure {
-        case .diskFull:
-            stop(id, reason: .fullDisk)
-        case .cancelled:
-            // Cancelled by the system, as after a force-quit: resume straight away.
-            markWaiting(index)
-            spawnRun(id)
-        case .other:
-            markWaiting(index)
-            scheduleBackoff(id)
-        }
-    }
-
-    private func spawnRun(_ id: String) {
-        spawnedRuns.append(Task { await run(id) })
-    }
-
-    // Waits for runs that session events started.
-    func settle() async {
-        while !spawnedRuns.isEmpty {
-            await spawnedRuns.removeFirst().value
-        }
-    }
-
-    private func markWaiting(_ index: Int) {
-        guard entries[index].state != .waiting else { return }
-        entries[index].state = .waiting
-        save()
-    }
-
-    private func scheduleBackoff(_ id: String) {
-        let count = (failureCounts[id] ?? 0) + 1
-        failureCounts[id] = count
-        cancelRetry(id)
-        retries[id] = scheduleRetry(Self.retryDelay(afterFailures: count)) { [weak self] in
-            guard let self else { return }
-            self.retries[id] = nil
-            await self.run(id)
-        }
-    }
-
-    // 30 seconds, doubling after each failure in a row, at most 10 minutes.
-    public static func retryDelay(afterFailures count: Int) -> Duration {
-        let doublings = min(max(count - 1, 0), 10)
-        return min(firstRetryDelay * (1 << doublings), maxRetryDelay)
     }
 
     // MARK: Helpers
 
-    private func index(of id: String) -> Int? {
+    func index(of id: String) -> Int? {
         entries.firstIndex { $0.id == id }
     }
 
-    private func save() {
+    func save() {
         guard let store, !isIndexUnreadable else { return }
         do {
             try store.save(entries)

@@ -27,9 +27,5 @@ public struct DownloadSettings: @unchecked Sendable {
         get { defaults.bool(forKey: Self.allowsCellularKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.allowsCellularKey) }
     }
-
-    public var network: DownloadNetwork {
-        allowsCellular ? .cellular : .wifiOnly
-    }
 }
 #endif

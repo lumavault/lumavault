@@ -18,6 +18,9 @@ final class FakeDownloadSession: AssetDownloadSession {
     var started: [Started] = []
     var cancelled: [Int] = []
     var startError: (any Error)?
+    // While set, starts wait until releaseStarts, like a slow asset load.
+    var holdsStarts = false
+    private var heldStarts: [CheckedContinuation<Void, Never>] = []
     private var nextTaskID: Int
     private var onEvent: (@MainActor (DownloadTaskEvent) -> Void)?
     private var pendingCancellations: [RunningDownloadTask] = []
@@ -36,6 +39,9 @@ final class FakeDownloadSession: AssetDownloadSession {
     }
 
     func startTask(entryID: String, title: String, source: DownloadSource) async throws -> Int {
+        if holdsStarts {
+            await withCheckedContinuation { heldStarts.append($0) }
+        }
         if let startError { throw startError }
         let taskID = nextTaskID
         nextTaskID += 1
@@ -48,6 +54,17 @@ final class FakeDownloadSession: AssetDownloadSession {
         cancelled.append(taskID)
         guard let index = running.firstIndex(where: { $0.taskID == taskID }) else { return }
         pendingCancellations.append(running.remove(at: index))
+    }
+
+    var heldStartCount: Int {
+        heldStarts.count
+    }
+
+    func releaseStarts() {
+        holdsStarts = false
+        let held = heldStarts
+        heldStarts = []
+        held.forEach { $0.resume() }
     }
 
     func deliverCancellations() {
