@@ -49,6 +49,11 @@ export interface AuthDeps {
    * for every web app because they all call the same API.
    */
   cookieDomain?: string
+  /**
+   * Prefix for every Better Auth cookie, passkey challenge included. Cookies ignore the port, so
+   * dev stacks side by side on localhost each need their own. Unset keeps Better Auth's default.
+   */
+  cookiePrefix?: string
 }
 
 /** Builds the Better Auth instance. Client access to household endpoints is locked in org-lockdown.ts. */
@@ -76,9 +81,12 @@ export function createAuth(deps: AuthDeps) {
     // Counters live in Postgres so a restart does not reset them. Limits are Better Auth's defaults,
     // keyed on the client IP from X-Forwarded-For.
     rateLimit: { enabled: true, storage: 'database' },
-    advanced: deps.cookieDomain
-      ? { crossSubDomainCookies: { enabled: true, domain: deps.cookieDomain } }
-      : {},
+    advanced: {
+      cookiePrefix: deps.cookiePrefix,
+      ...(deps.cookieDomain && {
+        crossSubDomainCookies: { enabled: true, domain: deps.cookieDomain },
+      }),
+    },
     // Sign-up is invite-only, matched by the invited email. This runs for every new account,
     // including one a magic link creates. Member invites become memberships right away.
     databaseHooks: {
