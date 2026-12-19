@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,8 @@ type Torrent struct {
 // folder. Jobs for other files of the same torrent share it meanwhile. A Play now or Wait for
 // quality job's file is also offered to the relay, keyed by dir, as soon as it starts
 // downloading, so the relay owns the torrent and the source's disk space until it deletes it.
+// Any other job with the audio check on reads its file's audio tracks once the start is on
+// disk, and fails with relay.ErrWrongAudio when none is in the chosen language.
 func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir string, space Space, report Reporter) (path string, err error) {
 	loc := task.GetLocation().GetTorrent()
 	stall := orDefault(f.StallTimeout, constants.TorrentStallTimeout)
@@ -96,6 +99,14 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		offered = &torrentMedia{t: t, f: file, release: space.DetachSource()}
 		f.Relay.Offer(task.GetJobId(), dir, offered)
 	}
+	// The relay checks the audio of the files it is offered when it probes them.
+	var audioChecked <-chan struct{}
+	if task.GetCheckAudio() && offered == nil {
+		var stop context.CancelCauseFunc
+		ctx, stop = context.WithCancelCause(ctx)
+		defer stop(nil)
+		audioChecked = f.checkAudio(ctx, stop, t, file, task.GetAudioLanguage())
+	}
 	if err := f.wait(ctx, counters{
 		file:    func() int64 { return sum(files, (*torrent.File).BytesCompleted) },
 		torrent: t.BytesCompleted,
@@ -106,6 +117,13 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		written: t.WriteErr,
 	}, uint64(size), stall, report); err != nil {
 		return "", err
+	}
+	if audioChecked != nil {
+		// A file that finished before its check ran is not stored unchecked.
+		<-audioChecked
+		if err := context.Cause(ctx); err != nil {
+			return "", err
+		}
 	}
 	// A link outlives the shared copy, which is deleted once the last job drops the torrent,
 	// and isolates this job's sidecar subtitles from sibling files in a pack.
@@ -123,6 +141,40 @@ func (f Torrent) Fetch(ctx context.Context, task *cinemav1.DownloadTask, dir str
 		}
 	}
 	return dst, nil
+}
+
+// checkAudio waits for the file's first pieces, raising them ahead of the rest unless a Play
+// now fetch has paused the file, then reads its audio tracks from them. When none is in
+// language it stops the fetch with relay.ErrWrongAudio. A start whose tracks cannot be read
+// lets the fetch go on. The returned channel closes once the check ends.
+func (f Torrent) checkAudio(ctx context.Context, stop context.CancelCauseFunc, t *bittorrent.Torrent, file *torrent.File, language string) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		head := min(constants.RelayServableBytes, file.Length())
+		ticker := time.NewTicker(orDefault(f.PollInterval, constants.TorrentPollInterval))
+		defer ticker.Stop()
+		raised := false
+		for !t.StartComplete(file, head) {
+			if !raised && !t.Paused() {
+				t.RaiseStart(file, head)
+				raised = true
+			}
+			select {
+			case <-ticker.C:
+			case <-ctx.Done():
+				return
+			}
+		}
+		r := file.NewReader()
+		defer r.Close()
+		r.SetReadahead(0)
+		r.SetContext(ctx)
+		if err := relay.CheckAudio(ctx, io.LimitReader(r, head), language); errors.Is(err, relay.ErrWrongAudio) {
+			stop(err)
+		}
+	}()
+	return done
 }
 
 // fileChoice describes the torrent's files and the one taken, and why it was taken.

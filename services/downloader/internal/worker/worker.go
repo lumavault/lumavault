@@ -82,9 +82,10 @@ type Relay interface {
 	CandidateReady(jobID, key string) bool
 	// WaitServable returns once the job serves a file whose start is on disk and has been
 	// probed, reporting whether it is served directly or as HLS. The audio track in language
-	// plays when the file has one. With stayAhead it also waits until the download stays far
-	// enough ahead to play to the end without stalling.
-	WaitServable(ctx context.Context, jobID, language string, stayAhead bool) (relay.Format, error)
+	// plays when the file has one. With checkAudio it fails with relay.ErrWrongAudio when no
+	// track is in language. With stayAhead it also waits until the download stays far enough
+	// ahead to play to the end without stalling.
+	WaitServable(ctx context.Context, jobID, language string, checkAudio, stayAhead bool) (relay.Format, error)
 	Stalled(jobID string) bool
 	// Drop deletes the job's file at once, after a failed candidate.
 	Drop(jobID string)
@@ -775,7 +776,7 @@ func (w *Worker) promote(task *cinemav1.DownloadTask, dir string) {
 // only once its download stays ahead of playback. If the probe rejects a Play now file (for
 // example video that needs re-encoding), it cancels the attempt via failAttempt so the next
 // candidate is tried; a rejected Wait for quality file is never served and the job stores it
-// as usual. The returned channel closes once probing and the first announcement attempt
+// as usual, unless it lacks the chosen audio, which fails the attempt in both modes. The returned channel closes once probing and the first announcement attempt
 // finish; call stop when the candidate ends.
 func (w *Worker) announceServing(ctx context.Context, failAttempt context.CancelCauseFunc, task *cinemav1.DownloadTask, l *lease) (ready <-chan struct{}, stop func()) {
 	if w.cfg.Relay == nil || !relay.Serves(task.GetMode()) {
@@ -784,24 +785,25 @@ func (w *Worker) announceServing(ctx context.Context, failAttempt context.Cancel
 	forQuality := task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY
 	ch := make(chan struct{})
 	ctx, stop = context.WithCancel(ctx)
-	go w.startServing(ctx, failAttempt, task.GetJobId(), task.GetAudioLanguage(), forQuality, l, ch)
+	go w.startServing(ctx, failAttempt, task, forQuality, l, ch)
 	return ch, stop
 }
 
 // startServing waits for the relay to probe the file, then calls StartServingDownload,
 // retrying on the progress timer until the call gets through or ctx ends. A Wait for quality
 // job waits for the download to stay ahead, and leaves a file the relay cannot serve to be
-// stored instead of failing the attempt.
-func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, jobID, language string, forQuality bool, l *lease, ready chan<- struct{}) {
+// stored instead of failing the attempt, unless the file lacks the chosen audio.
+func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, task *cinemav1.DownloadTask, forQuality bool, l *lease, ready chan<- struct{}) {
 	var once sync.Once
 	markReady := func() { once.Do(func() { close(ready) }) }
 	defer markReady()
 
-	format, err := w.cfg.Relay.WaitServable(ctx, jobID, language, forQuality)
+	jobID := task.GetJobId()
+	format, err := w.cfg.Relay.WaitServable(ctx, jobID, task.GetAudioLanguage(), task.GetCheckAudio(), forQuality)
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
-		case forQuality:
+		case forQuality && !errors.Is(err, relay.ErrWrongAudio):
 			w.log.Info("not serving the file until it is stored", "job", jobID, "err", err)
 		default:
 			failAttempt(err)

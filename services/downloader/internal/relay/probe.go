@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -29,6 +30,10 @@ const (
 // ErrUnsupportedVideo marks a candidate whose video cannot be served without re-encoding, so
 // the worker fails the candidate and tries the next one.
 var ErrUnsupportedVideo = errors.New("video stream requires re-encoding")
+
+// ErrWrongAudio marks a candidate with no audio track in the job's chosen language, so the
+// worker drops it without blaming the release.
+var ErrWrongAudio = errors.New("no audio track in the chosen language")
 
 // probeStream is one probed video or audio stream with the fields HLS and format decisions need.
 type probeStream struct {
@@ -58,7 +63,9 @@ type probeInfo struct {
 	// audioNotFirst is true when audio is not the file's first audio track, which a browser
 	// would play if served the file directly.
 	audioNotFirst bool
-	subtitles     []subtitleStream
+	// wrongAudio is true when no audio track is in the wanted language, as missingAudio says.
+	wrongAudio bool
+	subtitles  []subtitleStream
 }
 
 // probeURL reads a media file's container and streams with ffprobe over the relay's loopback
@@ -74,11 +81,53 @@ func probeURL(ctx context.Context, rawURL, language string) (probeInfo, error) {
 		"-show_streams",
 		rawURL,
 	}
-	out, err := runTool(ctx, constants.FFprobeBinary, args)
+	out, err := runTool(ctx, constants.FFprobeBinary, args, nil)
 	if err != nil {
 		return probeInfo{}, err
 	}
 	return parseProbe(out, language)
+}
+
+// CheckAudio reads the audio tracks from start, the first bytes of a media file, and returns
+// ErrWrongAudio when none is in language, as missingAudio says. ffprobe reads start as a
+// pipe, so it never seeks past it. Any other error means the tracks could not be read from
+// the start, such as an MP4 whose track list sits at its end, and the file should pass.
+func CheckAudio(ctx context.Context, start io.Reader, language string) error {
+	ctx, cancel := context.WithTimeout(ctx, constants.RelayProbeTimeout)
+	defer cancel()
+	args := []string{"-v", "error", "-print_format", "json", "-show_streams", "pipe:0"}
+	out, err := runTool(ctx, constants.FFprobeBinary, args, start)
+	if err != nil {
+		return err
+	}
+	streams, err := convert.ParseStreams(out)
+	if err != nil {
+		return err
+	}
+	if missingAudio(streams, language) {
+		return fmt.Errorf("%w: wanted %s", ErrWrongAudio, language)
+	}
+	return nil
+}
+
+// missingAudio reports whether a file's audio tracks all name a language other than language.
+// A track with no language tag, or tagged und, could be any language, so it counts as a match.
+// A file with no audio tracks, or a job with no language, is never missing one.
+func missingAudio(streams []convert.Stream, language string) bool {
+	if language == "" {
+		return false
+	}
+	found := false
+	for _, s := range streams {
+		if s.Type != "audio" {
+			continue
+		}
+		if convert.CleanLanguage(s.Language) == "" || convert.SameLanguage(s.Language, language) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 func parseProbe(raw []byte, language string) (probeInfo, error) {
@@ -143,6 +192,7 @@ func parseProbe(raw []byte, language string) (probeInfo, error) {
 	if err != nil {
 		return probeInfo{}, err
 	}
+	info.wrongAudio = missingAudio(streams, language)
 	for _, s := range streams {
 		if convert.IsTextSubtitle(s) {
 			info.subtitles = append(info.subtitles, subtitleStream{
@@ -179,10 +229,12 @@ func isMP4Container(formatName string) bool {
 	return slices.Contains(strings.Split(strings.ToLower(formatName), ","), "mp4")
 }
 
-// runTool runs ffmpeg or ffprobe, killing it when ctx ends, and returns stdout or a stderr tail.
-func runTool(ctx context.Context, bin string, args []string) ([]byte, error) {
+// runTool runs ffmpeg or ffprobe with stdin, which may be nil, killing it when ctx ends, and
+// returns stdout or a stderr tail.
+func runTool(ctx context.Context, bin string, args []string, stdin io.Reader) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = constants.FFmpegWaitDelay
+	cmd.Stdin = stdin
 	var stdout bytes.Buffer
 	stderr := &tailBuf{max: constants.FFmpegStderrTailBytes}
 	cmd.Stdout = &stdout
