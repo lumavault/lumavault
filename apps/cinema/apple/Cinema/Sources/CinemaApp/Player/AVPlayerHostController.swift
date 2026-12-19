@@ -71,7 +71,7 @@ final class AVPlayerHostController {
     }
 
     private nonisolated static let audioSessionQueue = DispatchQueue(
-        label: "com.lumavault.cinema.audio-session",
+        label: "xyz.lumavault.cinema.audio-session",
         qos: .userInitiated
     )
     private nonisolated(unsafe) static var isAudioSessionCategoryConfigured = false
