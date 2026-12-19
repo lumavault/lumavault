@@ -51,11 +51,12 @@ public final class DownloadOwner {
             guard let store = self.engine.store, !self.engine.isIndexUnreadable else { return }
             let active = self.engine.entries.filter(\.isActive).map(\.id)
             guard !active.isEmpty else { return }
+            // Recorded first, so an app killed midway still resumes them at the next sign-in.
+            let earlier = Self.loadPausedBySignIn(in: store)
+            Self.savePausedBySignIn(Array(Set(earlier + active)).sorted(), in: store)
             for id in active {
                 self.engine.pause(id)
             }
-            let earlier = Self.loadPausedBySignIn(in: store)
-            Self.savePausedBySignIn(Array(Set(earlier + active)).sorted(), in: store)
         }
     }
 
@@ -81,13 +82,14 @@ public final class DownloadOwner {
     func deleteDownloads(userID: String) async {
         guard let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory) else { return }
         await engine.launch()
-        if engine.store?.folder == store.folder, !engine.isIndexUnreadable {
+        let isOpen = engine.store?.folder == store.folder
+        if isOpen, !engine.isIndexUnreadable {
             for entry in engine.entries {
                 await engine.delete(entry)
             }
         } else {
             // The engine runs no task for a folder it hasn't opened: launch and activate cancel
-            // them. An index that can't be read leaves its assets to the next launch's sweep.
+            // them. An index that can't be read leaves its assets to the sweep below.
             for entry in (try? store.load()) ?? [] {
                 if let assetURL = store.assetURL(for: entry) {
                     try? FileManager.default.removeItem(at: assetURL)
@@ -95,6 +97,21 @@ public final class DownloadOwner {
             }
         }
         try? FileManager.default.removeItem(at: store.folder)
+        if isOpen {
+            // Drops entries a failed delete left in memory, so nothing saves them back.
+            engine.open(store)
+        }
+        await sweepUnlistedAssets()
+    }
+
+    // Assets no remaining index lists: ones a failed delete or an unreadable index left behind.
+    // Only the person signing in can have a folder left, and their downloads can't start
+    // until this step is done, so no task is writing an asset the sweep doesn't know.
+    private func sweepUnlistedAssets() async {
+        let home = homeDirectory
+        let userIDs = DownloadIndexStore.userIDs(homeDirectory: home)
+        guard let listed = DownloadIndexStore.listedAssetPaths(homeDirectory: home, userIDs: userIDs) else { return }
+        await Task.detached { _ = DownloadIndexStore.sweepUnlistedAssets(homeDirectory: home, listed: listed) }.value
     }
 
     private func resumePausedBySignIn(userID: String) async {

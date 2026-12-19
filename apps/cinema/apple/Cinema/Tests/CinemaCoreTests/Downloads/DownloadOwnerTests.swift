@@ -100,6 +100,22 @@ struct DownloadOwnerTests {
         #expect(DownloadIndexStore.userIDs(homeDirectory: h.home).isEmpty)
     }
 
+    @Test func anUnreadableIndexStillLeavesNoAssetsAndNoStaleState() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let asset = try h.makeAsset("a.movpkg")
+        try FileManager.default.createDirectory(at: h.store.folder, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: h.store.indexURL)
+        await h.engine.launch()
+        #expect(h.engine.isIndexUnreadable)
+
+        let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
+        await owner.reachedServer(userID: "user-2", canWatch: true)
+        expectGone(h, assets: [asset])
+        #expect(!h.engine.isIndexUnreadable)
+        #expect(h.engine.entries.isEmpty)
+    }
+
     // MARK: A rejected session
 
     @Test func aRejectedSessionPausesAndTheSamePersonResumesAfterARelaunch() async throws {
