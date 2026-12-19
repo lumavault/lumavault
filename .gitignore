@@ -18,8 +18,8 @@ sdk/swift/Sources/LumaVaultSDK/Gen/
 .swiftpm/
 Package.resolved
 DerivedData/
-*.xcodeproj/project.xcworkspace/
-*.xcodeproj/xcuserdata/
+**/*.xcodeproj/project.xcworkspace/
+**/*.xcodeproj/xcuserdata/
 
 # Node / Web SDK & workspace packages
 node_modules/
