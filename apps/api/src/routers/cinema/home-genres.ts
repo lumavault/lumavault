@@ -58,7 +58,8 @@ export async function buildGenreShelves(
       HOME_ROW_LIMIT,
     ),
   }))
-  // A file removed between the ranking and the card queries can drop a genre below the minimum.
+  // A file removed between the ranking and the card queries can drop a genre below the
+  // minimum; its slot is left empty rather than refilled, as this is rare.
   return shelves.filter(
     (shelf) => shelf.entries.length >= HOME_MIN_SHELF_TITLES,
   )

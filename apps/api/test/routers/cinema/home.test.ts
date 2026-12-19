@@ -4,6 +4,7 @@ import {
   CinemaService,
   ShelfKind,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { getGenreTitleCounts } from '#/data/cinema/genre/get-genre-title-counts.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -434,6 +435,22 @@ describe('GetHome genre shelves', () => {
       ['Sci-Fi', scifi],
     ])
     expect(home.shelves.at(-5)?.title).toBe('Drama')
+
+    // With no options every genre with a playable title is counted, as the genre list needs.
+    expect(
+      (await getGenreTitleCounts(ctx.db)).map((genre) => [
+        genre.name,
+        genre.titleCount,
+      ]),
+    ).toEqual([
+      ['Drama', 22],
+      ['Action', 6],
+      ['Comedy', 6],
+      ['Horror', 5],
+      ['Sci-Fi', 5],
+      ['Western', 5],
+      ['Musical', 4],
+    ])
 
     const dramaTitles = itemTitles(genreShelves[0]!.items)
     expect(dramaTitles).toHaveLength(20)
