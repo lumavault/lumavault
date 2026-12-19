@@ -1,26 +1,12 @@
 import pg from 'pg'
 
-import { quoteIdent } from '../fork/postgres'
+import { quoteIdent, withAdminClient as withClient } from '../fork/postgres'
 import {
   ACTIVE_DOWNLOAD_STATUSES,
   CANCELLED_DOWNLOAD_STATUS,
   MAINTENANCE_DB,
+  PG_OBJECT_IN_USE,
 } from './constants'
-
-const OBJECT_IN_USE = '55006'
-
-async function withClient<T>(
-  url: string,
-  fn: (client: pg.Client) => Promise<T>,
-): Promise<T> {
-  const client = new pg.Client({ connectionString: url })
-  await client.connect()
-  try {
-    return await fn(client)
-  } finally {
-    await client.end()
-  }
-}
 
 export function maintenanceUrl(databaseUrl: string): string {
   const url = new URL(databaseUrl)
@@ -36,7 +22,7 @@ export async function connectedClients(
   return withClient(adminUrl, async (client) => {
     const res = await client.query<{ who: string }>(
       `select coalesce(nullif(application_name, ''), usename, 'unknown') || ' (pid ' || pid || ')' as who
-         from pg_stat_activity where datname = $1 and pid <> pg_backend_pid() order by pid`,
+         from pg_stat_activity where datname = $1 and backend_type = 'client backend' and pid <> pg_backend_pid() order by pid`,
       [dbName],
     )
     return res.rows.map((row) => row.who)
@@ -56,7 +42,7 @@ export async function copyIdleDatabase(
     try {
       await client.query(`create database ${target} template ${source}`)
     } catch (err) {
-      if ((err as { code?: string }).code === OBJECT_IN_USE) {
+      if ((err as { code?: string }).code === PG_OBJECT_IN_USE) {
         throw new Error(
           `a client connected to ${sourceDb} during the snapshot; stop it and try again`,
         )

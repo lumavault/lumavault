@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { runDevCli } from '../dev/cli'
+import { DEV_USAGE, runDevCli } from '../dev/cli'
 import { DEFAULT_STATE_DIR_NAME } from '../fork/constants'
 import { runFlowTree } from './execute'
 import type { FlowTree, RunFlowTreeOptions, RunFlowTreeResult } from './types'
@@ -32,7 +32,7 @@ const DEFAULT_IO: CliIo = {
 
 const USAGE = [
   'usage: lumaflow <run|ui> <entry-file> [--filter <nodeId>] [--concurrency <n>] [--state-dir <dir>]',
-  '       lumaflow dev <snapshot|fork|reset|remove|sweep> [--worktree <path>]',
+  DEV_USAGE.replace('usage: ', '       '),
 ].join('\n')
 
 function isFlowTree(value: unknown): value is FlowTree {

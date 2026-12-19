@@ -29,7 +29,10 @@ import {
   listManagedDatabases,
 } from '#/index'
 import pg from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+// Forks and snapshots run against a shared Postgres; the fork test checks its own 30 second limit.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 const DATABASE_URL =
   process.env.TEST_DATABASE_URL ??

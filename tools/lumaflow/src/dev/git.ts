@@ -15,6 +15,16 @@ async function git(cwd: string, args: readonly string[]): Promise<string> {
   return stdout
 }
 
+// A locked worktree whose folder is missing, for example on an unmounted disk, is not prunable.
+async function realOrListedPath(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return path
+    throw err
+  }
+}
+
 export function parseWorktreeList(porcelain: string): Worktree[] {
   const worktrees: Worktree[] = []
   for (const block of porcelain.split(/\n\s*\n/)) {
@@ -37,7 +47,7 @@ export async function listWorktrees(cwd: string): Promise<Worktree[]> {
   return Promise.all(
     listed.map(async (wt) => ({
       ...wt,
-      path: wt.prunable ? wt.path : await realpath(wt.path),
+      path: wt.prunable ? wt.path : await realOrListedPath(wt.path),
     })),
   )
 }

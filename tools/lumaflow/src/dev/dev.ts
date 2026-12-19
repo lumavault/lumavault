@@ -1,6 +1,7 @@
 import { readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
+import { MAX_PG_IDENTIFIER_LENGTH } from '../fork/constants'
 import { cloneDir } from '../fork/fs'
 import {
   cloneDatabase,
@@ -28,8 +29,6 @@ import {
   maintenanceUrl,
   renameDatabase,
 } from './postgres'
-
-const MAX_DB_NAME_LENGTH = 63
 
 export interface DevConfig {
   // The main checkout, which owns the golden snapshot and every fork's folder.
@@ -100,7 +99,7 @@ function checkedFork(l: Layout, worktreePath: string): ForkInfo {
     )
   }
   const database = `${l.prefix}${name}`
-  if (database.length > MAX_DB_NAME_LENGTH) {
+  if (database.length > MAX_PG_IDENTIFIER_LENGTH) {
     throw new Error(
       `worktree folder ${basename(worktreePath)} is too long to name a database; rename the worktree`,
     )
@@ -143,7 +142,7 @@ export async function snapshotGolden(
     const cancelledDownloads = await cancelActiveDownloads(
       databaseUrlForName(l.databaseUrl, l.goldenNextDb),
     )
-    await cloneDir(l.dataDir, l.goldenNextDir)
+    await cloneDir(l.dataDir, l.goldenNextDir, { cloneOnly: true })
 
     await dropDatabase(l.adminUrl, l.goldenDb)
     await renameDatabase(l.adminUrl, l.goldenNextDb, l.goldenDb)
@@ -194,7 +193,7 @@ async function createFork(l: Layout, fork: ForkInfo): Promise<void> {
   await dropFork(l, fork)
   try {
     await cloneDatabase(l.adminUrl, l.goldenDb, fork.database)
-    await cloneDir(l.goldenDir, fork.dataDir)
+    await cloneDir(l.goldenDir, fork.dataDir, { cloneOnly: true })
   } catch (err) {
     await dropFork(l, fork).catch(() => {})
     throw err
