@@ -409,7 +409,7 @@ describe('rankCandidates by preset', () => {
           resolution: '2160p',
           releaseType: 'web',
           videoCodec: 'hevc',
-          seeders: 4,
+          seeders: 60,
           ...sized(20),
         }),
       ],
@@ -508,7 +508,7 @@ describe('rankCandidates by preset', () => {
     const ranked = rankCandidates(
       [
         candidate('bluray-h264', { releaseType: 'bluray', videoCodec: 'h264' }),
-        candidate('web-unknown', { videoCodec: null, seeders: 900 }),
+        candidate('web-unknown', { videoCodec: null, seeders: 40 }),
         candidate('web-hevc', { videoCodec: 'hevc' }),
         candidate('web-av1', { videoCodec: 'av1' }),
         candidate('web-h264', { videoCodec: 'h264' }),
@@ -555,7 +555,7 @@ describe('rankCandidates by preset', () => {
 
   it('puts relay-servable candidates first within a preset for Wait for quality', () => {
     const list = [
-      candidate('https-web', { videoCodec: 'h264', seeders: 900, ...sized(8) }),
+      candidate('https-web', { videoCodec: 'h264', seeders: 40, ...sized(8) }),
       torrent('torrent-bluray', { releaseType: 'bluray', ...sized(8) }),
       torrent('torrent-720p', { resolution: '720p', ...sized(3) }),
     ]
@@ -788,11 +788,11 @@ function hashedTorrent(
 }
 
 describe('rankCandidates with release history and season packs', () => {
-  it('picks a known-good info hash over a higher-seeder single episode in the same tier', () => {
+  it('picks a known-good info hash over a higher-seeder single episode in the same tier and health bucket', () => {
     const ranking = rankCandidates(
       [
         hashedTorrent('ep2-popular-single', OTHER_HASH_A, {
-          seeders: 500,
+          seeders: 45,
           packScope: 'episode',
         }),
         hashedTorrent('ep1-proven-pack', GOOD_HASH, {
@@ -800,7 +800,7 @@ describe('rankCandidates with release history and season packs', () => {
           packScope: 'season',
         }),
         hashedTorrent('ep2-fresh-fallback', OTHER_HASH_B, {
-          seeders: 200,
+          seeders: 40,
           packScope: 'episode',
         }),
       ],
@@ -820,7 +820,7 @@ describe('rankCandidates with release history and season packs', () => {
     const ranking = rankCandidates(
       [
         hashedTorrent('other-group-pack', OTHER_HASH_A, {
-          seeders: 900,
+          seeders: 45,
           packScope: 'season',
           releaseGroup: 'OTHER',
           releaseType: 'bluray',
@@ -828,7 +828,7 @@ describe('rankCandidates with release history and season packs', () => {
           container: 'mkv',
         }),
         hashedTorrent('same-tech-layout-pack', OTHER_HASH_B, {
-          seeders: 400,
+          seeders: 40,
           packScope: 'season',
           releaseGroup: 'NTb',
           releaseType: 'web',
@@ -836,7 +836,7 @@ describe('rankCandidates with release history and season packs', () => {
           container: 'mkv',
         }),
         hashedTorrent('same-group-single', OTHER_HASH_C, {
-          seeders: 800,
+          seeders: 42,
           packScope: 'episode',
           releaseGroup: 'flux',
           releaseType: 'web',
@@ -875,7 +875,7 @@ describe('rankCandidates with release history and season packs', () => {
     const ranking = rankCandidates(
       [
         hashedTorrent('other-pack', OTHER_HASH_A, {
-          seeders: 500,
+          seeders: 45,
           packScope: 'season',
           bingeGroup: 'torrentio|1080p|OTHER',
         }),
@@ -900,7 +900,7 @@ describe('rankCandidates with release history and season packs', () => {
   it('prefers season and series packs over single episodes in the same tier only when enabled', () => {
     const list = [
       hashedTorrent('single-busy', OTHER_HASH_A, {
-        seeders: 800,
+        seeders: 45,
         packScope: 'episode',
       }),
       hashedTorrent('season-pack', OTHER_HASH_B, {
@@ -927,9 +927,9 @@ describe('rankCandidates with release history and season packs', () => {
   it('ranks a remembered movie hash first and keeps fresh fallbacks in slots 2 and 3', () => {
     const ranking = rankCandidates(
       [
-        hashedTorrent('fresh-1', OTHER_HASH_A, { seeders: 400 }),
-        hashedTorrent('fresh-2', OTHER_HASH_B, { seeders: 300 }),
-        hashedTorrent('fresh-3', OTHER_HASH_C, { seeders: 200 }),
+        hashedTorrent('fresh-1', OTHER_HASH_A, { seeders: 45 }),
+        hashedTorrent('fresh-2', OTHER_HASH_B, { seeders: 40 }),
+        hashedTorrent('fresh-3', OTHER_HASH_C, { seeders: 30 }),
         hashedTorrent('remembered', GOOD_HASH, { seeders: 15 }),
       ],
       byPreset('1080p', { preferredInfoHashes: new Set([GOOD_HASH]) }),
@@ -1009,7 +1009,7 @@ describe('rankCandidates with release history and season packs', () => {
       sizeBytes: 2 * 1024 ** 3,
       sizeScope: 'file',
       packScope: 'episode',
-      seeders: 200,
+      seeders: 45,
     })
 
     // 45-minute episode: 40 GiB would be 53 GiB/hr if mistakenly divided by one episode.
@@ -1209,6 +1209,89 @@ describe('rankCandidates with a chosen audio language', () => {
       'Attack on Titan 2013 Seasons 1 to 4 Complete 1080p WEB x264 [i_c]',
       'Attack on Titan S01-S04 1080p WEB x264 English Dub',
       'Attack on Titan S01-S04 720p WEB x264 Japanese',
+    ])
+  })
+})
+
+describe('rankCandidates by seeder health', () => {
+  it('puts a healthier bucket ahead of a better release type or codec in the same tier', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('web-h264-weak', { videoCodec: 'h264', seeders: 2 }),
+        candidate('web-av1-ok', { videoCodec: 'av1', seeders: 20 }),
+        candidate('bluray-h264-strong', {
+          releaseType: 'bluray',
+          videoCodec: 'h264',
+          seeders: 60,
+        }),
+      ],
+      byPreset('1080p'),
+    )
+    expect(labels(ranked)).toEqual([
+      'bluray-h264-strong',
+      'web-av1-ok',
+      'web-h264-weak',
+    ])
+  })
+
+  it('starts the strong, OK, and weak buckets at 50, 5, and 1 seeders', () => {
+    const pair = (web: number | null, bluray: number | null) =>
+      labels(
+        rankCandidates(
+          [
+            candidate('web', { seeders: web }),
+            candidate('bluray', { releaseType: 'bluray', seeders: bluray }),
+          ],
+          byPreset('1080p'),
+        ),
+      )
+    expect(pair(49, 50)).toEqual(['bluray', 'web'])
+    expect(pair(50, 900)).toEqual(['web', 'bluray'])
+    expect(pair(4, 5)).toEqual(['bluray', 'web'])
+    expect(pair(5, 49)).toEqual(['web', 'bluray'])
+    expect(pair(0, 1)).toEqual(['bluray', 'web'])
+    expect(pair(null, 0)).toEqual(['web', 'bluray'])
+    expect(pair(null, 1)).toEqual(['bluray', 'web'])
+  })
+
+  it('puts a healthy fresh torrent ahead of a known-good hash that is nearly dead', () => {
+    const ranked = rankCandidates(
+      [
+        hashedTorrent('remembered-weak', GOOD_HASH, { seeders: 3 }),
+        hashedTorrent('fresh-strong', OTHER_HASH_A, { seeders: 60 }),
+      ],
+      byPreset('1080p', { preferredInfoHashes: new Set([GOOD_HASH]) }),
+    )
+    expect(labels(ranked)).toEqual(['fresh-strong', 'remembered-weak'])
+  })
+
+  it('never lets health beat the chosen audio language', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('english-strong', { languages: ['en'], seeders: 900 }),
+        candidate('japanese-weak', { languages: ['ja'], seeders: 1 }),
+      ],
+      japanese('ja'),
+    )
+    expect(labels(ranked)).toEqual(['japanese-weak', 'english-strong'])
+  })
+
+  it('in Play now, goes after resolution and before a known-good hash', () => {
+    const ranked = rankCandidates(
+      [
+        hashedTorrent('720p-strong', OTHER_HASH_B, {
+          resolution: '720p',
+          seeders: 900,
+        }),
+        hashedTorrent('1080p-remembered-weak', GOOD_HASH, { seeders: 3 }),
+        hashedTorrent('1080p-fresh-ok', OTHER_HASH_A, { seeders: 20 }),
+      ],
+      asap({ preferredInfoHashes: new Set([GOOD_HASH]) }),
+    )
+    expect(labels(ranked)).toEqual([
+      '1080p-fresh-ok',
+      '1080p-remembered-weak',
+      '720p-strong',
     ])
   })
 })
