@@ -926,18 +926,9 @@ describe('ListTitles combined list', () => {
 describe('Cinema Discovery RPCs not built yet', () => {
   it('answer Unimplemented', async () => {
     const client = cinemaClient(alice.headers)
-    const titleId = randomUUID()
     const calls = [
       client.listGenres({}),
       client.getOutsideTitle({ kind: CatalogKind.MOVIE, tmdbId: 603 }),
-      client.addToMyList({
-        title: { target: { case: 'movieId', value: titleId } },
-      }),
-      client.removeFromMyList({
-        title: { target: { case: 'seriesId', value: titleId } },
-      }),
-      client.listMyList({}),
-      client.getMyListIds({}),
     ]
     for (const call of calls) {
       expect(await codeOf(call)).toBe(Code.Unimplemented)
