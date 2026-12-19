@@ -446,6 +446,10 @@ message TitleRequestStatus {
   // Mode of the title's queued or downloading job, so every viewer sees what is running.
   // Unspecified when no job is active.
   RequestMode mode = 5;
+  // Audio language of the title's queued or downloading job as an ISO 639-1 code, so a viewer
+  // who joins sees the language they get. Empty when no job is active, or when the job follows
+  // the title's original language and has not looked it up yet.
+  string audio_language = 6;
 }
 
 // One of the caller's own requests.

@@ -86,6 +86,7 @@ import {
   type RankedCandidate,
 } from '#/lib/addons/index.js'
 import {
+  audioLanguageSchema,
   maxItemsSchema,
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
@@ -298,10 +299,6 @@ export function requestModeFromWire(mode: RequestMode): RequestModeValue {
   }
 }
 
-const audioLanguageSchema = z
-  .string()
-  .regex(/^([a-z]{2})?$/, 'audio_language must be a lowercase ISO 639-1 code')
-
 /** The audio choice on a request; an empty language leaves the title's original language. */
 export function audioChoiceFromWire(
   audioLanguage: string,
@@ -448,6 +445,7 @@ export function titleRequestStatusToWire(
     step: requested ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
+    audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
   }
 }
 
@@ -547,12 +545,14 @@ export function requestModeToWire(mode: RequestModeValue): RequestMode {
 }
 
 /** The mode a viewer sees for a title: its job's mode while the job is queued or downloading. */
+function isActive(job: { status: DownloadJobStatusValue }): boolean {
+  return job.status === 'queued' || job.status === 'downloading'
+}
+
 export function activeJobModeToWire(
   job: { status: DownloadJobStatusValue; mode: RequestModeValue } | undefined,
 ): RequestMode {
-  return job && (job.status === 'queued' || job.status === 'downloading')
-    ? MODE_TO_WIRE[job.mode]
-    : RequestMode.UNSPECIFIED
+  return job && isActive(job) ? MODE_TO_WIRE[job.mode] : RequestMode.UNSPECIFIED
 }
 
 export function requestPriorityToWire(
@@ -706,13 +706,17 @@ function leasedTaskBase(row: DownloadJobRow) {
   }
 }
 
-// The viewer's language wins over the title's original one. Without any language there is
-// nothing to check.
+// The viewer's language wins over the title's original one, empty when neither is known.
+function jobAudioLanguage(row: DownloadJobRow): string {
+  return row.audioLanguage ?? row.originalLanguage ?? ''
+}
+
+// Without any language there is nothing to check.
 function taskAudioToWire(row: DownloadJobRow): {
   audioLanguage: string
   checkAudio: boolean
 } {
-  const audioLanguage = row.audioLanguage ?? row.originalLanguage ?? ''
+  const audioLanguage = jobAudioLanguage(row)
   return { audioLanguage, checkAudio: row.audioCheck && audioLanguage !== '' }
 }
 

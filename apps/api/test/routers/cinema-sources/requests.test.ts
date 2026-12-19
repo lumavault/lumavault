@@ -884,13 +884,23 @@ describe('RequestTitle with an audio language', () => {
 
   it("keeps the active job's choice when a viewer joins with another one", async () => {
     await requestInLanguage(alice, movieTarget, 'hi')
-    await requestInLanguage(bob, movieTarget, 'ja', MissingAudio.STOP)
+    const joined = await requestInLanguage(
+      bob,
+      movieTarget,
+      'ja',
+      MissingAudio.STOP,
+    )
 
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(1)
     expect(await movieJob()).toMatchObject({
       audioLanguage: 'hi',
       whenAudioMissing: 'fall_back_to_english',
     })
+    expect(joined.titles[0]!.audioLanguage).toBe('hi')
+    const { titles } = await sourcesClient(bob.headers).getRequestStatuses({
+      targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+    })
+    expect(titles[0]!.audioLanguage).toBe('hi')
     expect((await claimTask()).audioLanguage).toBe('hi')
   })
 
