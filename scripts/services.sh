@@ -1,13 +1,36 @@
 # Shared helpers for dev.sh. Source it from the repo root.
 
-# Loads .env from the repo root, so it can override any default the caller sets after this.
-load_env() {
-  if [[ -f .env ]]; then
+# Prints the main checkout's root. In a worktree this is the checkout the worktree came from.
+main_checkout_dir() {
+  (cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+}
+
+source_env_file() {
+  if [[ -f "$1" ]]; then
     set -a
-    # shellcheck disable=SC1091
-    source .env
+    # shellcheck disable=SC1090
+    source "$1"
     set +a
   fi
+}
+
+# Loads the main checkout's .env, then this checkout's .env.local on top, so worktrees need no
+# copy of .env. Both override the environment and any default the caller sets after this. The
+# downloader runs only from the main checkout, so in a worktree the main .env cannot turn it on;
+# the worktree's .env.local or the environment still can.
+load_env() {
+  local main_dir downloader=${LUMAVAULT_DEV_DOWNLOADER-}
+  main_dir=$(main_checkout_dir)
+  source_env_file "$main_dir/.env"
+  if [[ "$main_dir" != "$(pwd -P)" ]]; then
+    LUMAVAULT_DEV_DOWNLOADER=$downloader
+  fi
+  source_env_file .env.local
+}
+
+# True when LUMAVAULT_DEV_DOWNLOADER=true turns on the Cinema downloader.
+downloader_enabled() {
+  [[ "${LUMAVAULT_DEV_DOWNLOADER:-}" == true ]]
 }
 
 # Each service runs in its own process group, so stopping it also stops what it started
@@ -32,8 +55,8 @@ stop_all() {
   echo "Stopped"
 }
 
-# The downloader runs only behind the VPN, so the scripts refuse to start without its settings.
-# Call it before any slow build step.
+# The downloader runs only behind the VPN, so the scripts refuse to start it without its
+# settings. Call it before any slow build step, and only when the downloader is on.
 require_downloader_env() {
   local missing=() var
   for var in SURFSHARK_WIREGUARD_PRIVATE_KEY SURFSHARK_WIREGUARD_ADDRESSES LUMAVAULT_DOWNLOADER_HOME_IP LUMAVAULT_DOWNLOADER_API_KEY; do
@@ -41,6 +64,7 @@ require_downloader_env() {
   done
   if ((${#missing[@]})); then
     echo "Missing downloader VPN settings in .env: ${missing[*]}" >&2
+    echo "Or leave the downloader off: unset LUMAVAULT_DEV_DOWNLOADER." >&2
     echo "See services/downloader/README.md for setup, and .env.example for every setting." >&2
     echo "No API key yet? Set LUMAVAULT_DOWNLOADER_API_KEY=placeholder and create a Downloader key in the Portal." >&2
     exit 1
