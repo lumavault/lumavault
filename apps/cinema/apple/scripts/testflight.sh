@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Archives the iOS Cinema app and uploads it to App Store Connect for TestFlight.
-# Needs Xcode signed in to the team's Apple account and an App Store Connect app record for
-# com.lumavault.cinema. Each upload gets a timestamp build number, since TestFlight refuses repeats.
+# Needs Signing.local.xcconfig with the team ID, Xcode signed in to that team's Apple account,
+# and an App Store Connect app record for xyz.lumavault.cinema. Each upload gets a timestamp build number, since TestFlight refuses repeats.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+if [[ ! -f Signing.local.xcconfig ]]; then
+  echo "Missing Signing.local.xcconfig. Create it with: DEVELOPMENT_TEAM = <your Apple team ID>" >&2
+  exit 1
+fi
 build_dir="$(mktemp -d)"
 trap 'rm -rf "$build_dir"' EXIT
 archive="$build_dir/LumaVaultCinema.xcarchive"
