@@ -1,6 +1,18 @@
 // Row and hero limits and shelf titles for the Cinema home screen.
 export const HOME_HERO_LIMIT = 5
 export const HOME_ROW_LIMIT = 20
+// Because you watched and genre shelves show only with at least this many titles.
+export const HOME_MIN_SHELF_TITLES = 5
+export const HOME_BECAUSE_YOU_WATCHED_SHELVES = 2
+export const HOME_GENRE_SHELVES = 5
+// Most recently watched titles looked at as Because you watched seeds.
+export const HOME_SEED_LIMIT = 10
+// Playback position at which an unfinished title counts as watched.
+export const HOME_WATCHED_POSITION_MS = 10n * 60n * 1000n
+// A later Because you watched shelf is skipped when more than this many of its opening
+// titles are also in an earlier shelf's opening.
+export const HOME_OPENING_TITLES = 5
+export const HOME_OPENING_MAX_OVERLAP = 2
 export const HOME_SHELF_TITLES = {
   continueWatching: 'Continue Watching',
   recentlyAdded: 'Recently Added',

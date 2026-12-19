@@ -379,6 +379,10 @@ message Shelf {
   // Display title chosen by the server, for example "Continue Watching".
   string title = 2;
   repeated ShelfItem items = 3;
+  // The genre a SHELF_KIND_GENRE shelf lists. Empty on every other kind.
+  string genre_id = 4;
+  // The title a SHELF_KIND_BECAUSE_YOU_WATCHED shelf is built from. Unset on every other kind.
+  TitleRef watched_title = 5;
 }
 
 message GetHomeResponse {

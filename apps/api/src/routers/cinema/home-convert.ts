@@ -1,9 +1,11 @@
-// Conversions for the Home RPC between CinemaService wire types and the API's own values.
+// Home shelf types, the shared newest-first merge, and conversions between CinemaService wire types and the API values.
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type {
   CatalogItemSchema,
   ContinueWatchingItemSchema,
   ShelfItemSchema,
+  ShelfKind,
+  ShelfSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import type { ContinueWatchingEpisodeRow } from '#/data/cinema/episode/types.js'
 import type {
@@ -78,13 +80,51 @@ function continueWatchingItemToWire(
   }
 }
 
+export type ShelfEntry =
+  | { kind: 'movie'; movie: CatalogMovie }
+  | { kind: 'series'; series: CatalogSeriesSummary }
+  | { kind: 'outsideTitle'; title: TmdbSearchResult; libraryId?: string }
+  | { kind: 'continueWatching'; entry: ContinueWatchingEntry }
+
+/** One Home shelf as a shelf builder returns it, before conversion to the wire. */
+export interface HomeShelf<E extends ShelfEntry = ShelfEntry> {
+  kind: ShelfKind
+  title: string
+  entries: E[]
+}
+
+/** Entries from several queries, newest first with ties broken by ID, cut to limit. */
+export function mergeLatest<T>(
+  entries: { sortAt: Date; id: string; value: T }[],
+  limit: number,
+): T[] {
+  return entries
+    .sort((a, b) => {
+      const diff = b.sortAt.getTime() - a.sortAt.getTime()
+      return diff !== 0 ? diff : b.id.localeCompare(a.id)
+    })
+    .slice(0, limit)
+    .map((entry) => entry.value)
+}
+
+/** A built Home shelf wrapped as a CinemaService Shelf. */
+export function shelfToWire(
+  shelf: HomeShelf,
+  artUrl: ArtUrlSigner,
+  imageUrl: CatalogImageUrlSigner,
+): MessageInitShape<typeof ShelfSchema> {
+  return {
+    kind: shelf.kind,
+    title: shelf.title,
+    items: shelf.entries.map((entry) =>
+      shelfItemToWire(entry, artUrl, imageUrl),
+    ),
+  }
+}
+
 /** One Home shelf entry, file or not, wrapped as a CinemaService ShelfItem. */
 export function shelfItemToWire(
-  entry:
-    | { kind: 'movie'; movie: CatalogMovie }
-    | { kind: 'series'; series: CatalogSeriesSummary }
-    | { kind: 'outsideTitle'; title: TmdbSearchResult; libraryId?: string }
-    | { kind: 'continueWatching'; entry: ContinueWatchingEntry },
+  entry: ShelfEntry,
   artUrl: ArtUrlSigner,
   imageUrl: CatalogImageUrlSigner,
 ): MessageInitShape<typeof ShelfItemSchema> {
