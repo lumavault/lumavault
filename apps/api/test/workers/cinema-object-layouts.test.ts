@@ -27,6 +27,8 @@ let database: TestDatabase
 let ctx: ReturnType<typeof createTestContext>
 let objects: Map<string, SyntheticFmp4>
 let failReads: Set<string>
+// Objects the fake Gateway reports as larger than a Postgres bigint, so their insert fails.
+let hugeSize: Set<string>
 
 const readRange = async (objectId: string, start: number, length: number) => {
   if (failReads.has(objectId)) {
@@ -88,7 +90,14 @@ beforeAll(async () => {
   const gateway = {
     async stat(objectId: string) {
       const object = objects.get(objectId)
-      return object ? { sizeBytes: BigInt(object.bytes.byteLength) } : null
+      if (!object) {
+        return null
+      }
+      return {
+        sizeBytes: hugeSize.has(objectId)
+          ? 2n ** 63n
+          : BigInt(object.bytes.byteLength),
+      }
     },
   } as unknown as StorageGateway
   ctx = createTestContext(database, { gateway })
@@ -101,6 +110,7 @@ afterAll(async () => {
 beforeEach(async () => {
   objects = new Map()
   failReads = new Set()
+  hugeSize = new Set()
   await ctx.db.delete(cinemaObjectLayouts)
   await ctx.db.delete(cinemaAudioTracks)
   await ctx.db.delete(cinemaVideoVariants)
@@ -182,6 +192,22 @@ describe('saveMissingObjectLayouts', () => {
       fresh.fallback,
     ])
     expect(saved.size).toBe(3)
+  })
+
+  it('counts an object whose layout insert fails as failed and saves it next pass', async () => {
+    const { video } = await insertFile()
+    hugeSize.add(video)
+    const errors: unknown[] = []
+    expect(
+      await saveMissingObjectLayouts(ctx, readRange, {
+        onError: (err) => errors.push(err),
+      }),
+    ).toEqual({ saved: 2, failed: 1, pruned: 0 })
+    expect(errors).toHaveLength(1)
+    expect((await listObjectLayouts(ctx.db, [video])).size).toBe(0)
+
+    hugeSize.clear()
+    expect((await saveMissingObjectLayouts(ctx, readRange)).saved).toBe(1)
   })
 
   it('skips released objects and deletes the layouts of objects released since', async () => {
