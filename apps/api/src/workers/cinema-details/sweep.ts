@@ -84,7 +84,8 @@ function stopsRun(err: unknown): boolean {
   if (err.status === undefined) {
     return !(err.cause instanceof ZodError)
   }
-  return err.status >= 500
+  // A rejected API key fails every title alike, so it stops the run like an outage.
+  return err.status >= 500 || err.status === 401 || err.status === 403
 }
 
 async function getDueTitles(

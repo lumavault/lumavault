@@ -216,19 +216,22 @@ describe('cinema-details worker', () => {
     expect(await unfetchedCount()).toBe(0)
   })
 
-  it('stops on a TMDB outage the same way', async () => {
-    await addMovies(2)
-    const tmdb = fakeTmdb(() => {
-      throw new TmdbError('unavailable', 'TMDB request failed', { status: 503 })
-    })
-    expect(await run(contextWith(tmdb))).toMatchObject({
-      fetched: 0,
-      failed: 0,
-      stoppedByTmdb: true,
-    })
-    expect(tmdb.lookups).toHaveLength(1)
-    expect(await unfetchedCount()).toBe(2)
-  })
+  it.each([503, 401, 403])(
+    'stops on a TMDB outage or rejected key (%i) the same way',
+    async (status) => {
+      await addMovies(2)
+      const tmdb = fakeTmdb(() => {
+        throw new TmdbError('unavailable', 'TMDB request failed', { status })
+      })
+      expect(await run(contextWith(tmdb))).toMatchObject({
+        fetched: 0,
+        failed: 0,
+        stoppedByTmdb: true,
+      })
+      expect(tmdb.lookups).toHaveLength(1)
+      expect(await unfetchedCount()).toBe(2)
+    },
+  )
 
   it('backs off a title TMDB answers badly about, without stopping the run', async () => {
     await addMovies(3)
