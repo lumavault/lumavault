@@ -11,7 +11,7 @@ public enum PlayerFailureKind: Equatable, Sendable {
 }
 
 public struct ActivePlaybackStream: Equatable, Sendable {
-    public let generation: Int
+    public internal(set) var generation: Int
     public let target: PlaybackTarget
     public let url: URL
     public let mimeType: String
@@ -21,6 +21,16 @@ public struct ActivePlaybackStream: Equatable, Sendable {
     public let artworkURL: String
     public let nextEpisode: Lumavault_Cinema_V1_Episode?
     public let subtitleTracks: [PlaybackSubtitleTrack]
+    public let audioTracks: [Lumavault_Cinema_V1_AudioTrack]
+    // ISO 639-1 code of the title's original language, empty when unknown.
+    public let originalLanguage: String
+    // The movie or series a viewer's audio pick is remembered for.
+    public let titleKey: String
+    // The stored file the sources point at, compared with GetPlaybackFile to spot a better copy.
+    public let mediaFileID: String
+    // Set when this stream replaces one that was already playing the same title, so the player
+    // keeps the viewer's play or pause state instead of starting playback itself.
+    public internal(set) var continuesPlayback = false
 
     public func isExpired(now: Date) -> Bool {
         guard let expiresAt else {
@@ -48,6 +58,12 @@ public final class CinemaPlayerSessionModel {
     public static let progressReportIntervalMs: UInt64 = 10_000
     public static let nextEpisodePromptWindowMs: UInt64 = 30_000
     public static let nextEpisodeCountdownSeconds = 10
+    // While playing, how often the player asks whether the title's stored file changed.
+    public static let fileCheckIntervalSeconds: TimeInterval = 60
+    // How long the quality notice stays up after switching to a better copy.
+    public static let qualityNoticeSeconds: TimeInterval = 5
+    // How far a better copy must play before the old file is let go as its fallback.
+    public static let swapSettleMs: UInt64 = 3_000
 
     public private(set) var target: PlaybackTarget
     public private(set) var state: PlaybackSessionState = .loading
@@ -56,6 +72,8 @@ public final class CinemaPlayerSessionModel {
     public private(set) var pendingSeekMs: UInt64 = 0
     public private(set) var lastKnownPositionMs: UInt64 = 0
     public private(set) var lastKnownDurationMs: UInt64 = 0
+    // Set when the player moved to a better copy of the title, cleared after the notice shows.
+    public private(set) var qualityUpgradedAt: Date?
 
     private let client: any CinemaLibraryClient
     private let capabilitiesProvider: @Sendable () -> Lumavault_Cinema_V1_PlaybackCapabilities
@@ -65,6 +83,14 @@ public final class CinemaPlayerSessionModel {
     private var lastPeriodicReportAt: Date?
     private var dismissedNextPrompt = false
     private var lastReportedKey: (PlaybackTarget, UInt64, UInt64)?
+    private var lastFileCheckAt: Date?
+    private var isCheckingFile = false
+    // Whether the latest time tick saw the player playing, so a pause stops a pending swap.
+    private var isPlaybackActive = false
+    // The stream a swap replaced, restored if the better copy fails before it plays.
+    private var swapFallback: (generation: Int, previous: ActivePlaybackStream)?
+    // A better copy that would not play, so the check stops swapping to it every minute.
+    private var rejectedFileID: String?
 
     public init(
         target: PlaybackTarget,
@@ -95,16 +121,17 @@ public final class CinemaPlayerSessionModel {
         dismissedNextPrompt = false
         hasRefreshedCurrentExpiry = false
         lastPeriodicReportAt = nil
+        lastFileCheckAt = nil
         state = .loading
 
-        await fetchPlayback(overrideStartPositionMs: nil)
+        await fetchPlayback(start: .resume)
     }
 
     public func retry() async {
-        let resumeMs = lastKnownPositionMs > 0 ? lastKnownPositionMs : nil
+        let resumeMs = lastKnownPositionMs
         isItemReady = false
         state = .loading
-        await fetchPlayback(overrideStartPositionMs: resumeMs)
+        await fetchPlayback(start: resumeMs > 0 ? .at(resumeMs) : .resume)
     }
 
     // Called once AVPlayerItem reaches .readyToPlay. Returns the seek target in milliseconds
@@ -131,11 +158,20 @@ public final class CinemaPlayerSessionModel {
     // Captures live playback time, manages the Next Episode prompt, and sends periodic progress
     // every 10 seconds while playing.
     public func handleTimeTick(positionMs: UInt64, durationMs: UInt64, isPlaying: Bool) async {
+        isPlaybackActive = isPlaying
         guard isItemReady else { return }
 
         lastKnownPositionMs = positionMs
         if durationMs > 0 {
             lastKnownDurationMs = durationMs
+        }
+
+        if isPlaying,
+           let swapFallback,
+           currentStream?.generation == swapFallback.generation,
+           positionMs >= pendingSeekMs + Self.swapSettleMs {
+            self.swapFallback = nil
+            qualityUpgradedAt = clock()
         }
 
         updateNextEpisodePromptVisibility(positionMs: positionMs, durationMs: lastKnownDurationMs)
@@ -152,6 +188,44 @@ public final class CinemaPlayerSessionModel {
         if elapsedMs >= Self.progressReportIntervalMs {
             lastPeriodicReportAt = now
             await flushProgress()
+        }
+
+        await checkForNewFileIfDue(now: now)
+    }
+
+    public func dismissQualityNotice() {
+        qualityUpgradedAt = nil
+    }
+
+    // Asks once a minute of playing time whether a better copy replaced the stored file, and
+    // moves to it at the current position when one did. A failed check keeps the current stream.
+    private func checkForNewFileIfDue(now: Date) async {
+        guard !isCheckingFile, let stream = currentStream else { return }
+        guard let last = lastFileCheckAt else {
+            lastFileCheckAt = now
+            return
+        }
+        guard now.timeIntervalSince(last) >= Self.fileCheckIntervalSeconds else { return }
+        lastFileCheckAt = now
+        isCheckingFile = true
+        defer { isCheckingFile = false }
+
+        guard let fileID = try? await client.getPlaybackFile(target: stream.target),
+              !fileID.isEmpty,
+              fileID != stream.mediaFileID,
+              fileID != rejectedFileID else {
+            return
+        }
+        // The old file keeps playing and reporting while the new link is fetched, and the swap
+        // is dropped if the viewer paused or something else replaced the stream meanwhile.
+        let stillPlaying = {
+            self.isPlaybackActive && self.isItemReady && self.currentStream?.generation == stream.generation
+        }
+        guard stillPlaying() else { return }
+        await flushProgress()
+        if await fetchPlayback(start: .current, keepingCurrentOnFailure: true, commitIf: stillPlaying),
+           let generation = currentStream?.generation {
+            swapFallback = (generation, stream)
         }
     }
 
@@ -196,6 +270,22 @@ public final class CinemaPlayerSessionModel {
     // Handles both AVPlayerItem.status == .failed and AVPlayerItemFailedToPlayToEndTime.
     // Refreshes the stream URL once per expiry while preserving the current playback position.
     public func handlePlaybackFailure(isUnsupportedDecode: Bool) async {
+        if let swapFallback, currentStream?.generation == swapFallback.generation {
+            // The better copy would not play, so go back to the file that did. An expired old
+            // link cannot be replayed, so that case fails like any other.
+            self.swapFallback = nil
+            rejectedFileID = currentStream?.mediaFileID
+            if !swapFallback.previous.isExpired(now: clock()) {
+                isItemReady = false
+                pendingSeekMs = lastKnownPositionMs
+                streamGeneration += 1
+                var previous = swapFallback.previous
+                previous.generation = streamGeneration
+                previous.continuesPlayback = true
+                state = .ready(previous)
+                return
+            }
+        }
         if let stream = currentStream,
            !hasRefreshedCurrentExpiry,
            stream.isExpired(now: clock()) {
@@ -203,7 +293,7 @@ public final class CinemaPlayerSessionModel {
             isItemReady = false
             let preservedPosition = lastKnownPositionMs > 0 ? lastKnownPositionMs : pendingSeekMs
             state = .recovering(stream)
-            await fetchPlayback(overrideStartPositionMs: preservedPosition)
+            await fetchPlayback(start: .at(preservedPosition))
             return
         }
 
@@ -230,10 +320,11 @@ public final class CinemaPlayerSessionModel {
         lastKnownPositionMs = 0
         lastKnownDurationMs = 0
         lastPeriodicReportAt = nil
+        lastFileCheckAt = nil
         target = .episode(id: next.id)
         state = .loading
 
-        await fetchPlayback(overrideStartPositionMs: nil)
+        await fetchPlayback(start: .resume)
     }
 
     public func flushProgress() async {
@@ -258,27 +349,55 @@ public final class CinemaPlayerSessionModel {
         )
     }
 
-    private func fetchPlayback(overrideStartPositionMs: UInt64?) async {
+    private enum StartPosition {
+        // The server's saved resume position.
+        case resume
+        case at(UInt64)
+        // Wherever the current stream has reached when the new one arrives.
+        case current
+    }
+
+    // Returns whether a new stream is now playing. When keepingCurrentOnFailure is set, a
+    // failed fetch leaves the current stream alone instead of showing an error. A response
+    // that arrives after the target changed or another stream replaced this one is dropped.
+    @discardableResult
+    private func fetchPlayback(
+        start: StartPosition,
+        keepingCurrentOnFailure: Bool = false,
+        commitIf shouldCommit: () -> Bool = { true }
+    ) async -> Bool {
         let activeTarget = target
+        let startGeneration = streamGeneration
         do {
             let response = try await client.getPlayback(
                 target: activeTarget,
                 capabilities: capabilitiesProvider()
             )
+            guard target == activeTarget, streamGeneration == startGeneration, shouldCommit() else {
+                return false
+            }
             guard let source = response.sources.first,
                   let url = URL(string: source.url) else {
-                state = .failed(.noPlayableSource)
-                return
+                if !keepingCurrentOnFailure {
+                    state = .failed(.noPlayableSource)
+                }
+                return false
             }
 
-            let startMs = overrideStartPositionMs ?? response.resumePositionMs
+            let startMs: UInt64
+            switch start {
+            case .resume: startMs = response.resumePositionMs
+            case .at(let position): startMs = position
+            case .current: startMs = lastKnownPositionMs
+            }
+            isItemReady = false
             pendingSeekMs = startMs
             lastKnownPositionMs = startMs
             lastKnownDurationMs = response.durationMs
             streamGeneration += 1
 
             let metadata = Self.extractMetadata(from: response)
-            let stream = ActivePlaybackStream(
+            var stream = ActivePlaybackStream(
                 generation: streamGeneration,
                 target: activeTarget,
                 url: url,
@@ -288,22 +407,30 @@ public final class CinemaPlayerSessionModel {
                 subtitle: metadata.subtitle,
                 artworkURL: metadata.artworkURL,
                 nextEpisode: response.hasNextEpisode ? response.nextEpisode : nil,
-                subtitleTracks: PlaybackSubtitleTrack.tracks(from: response.subtitles)
+                subtitleTracks: PlaybackSubtitleTrack.tracks(from: response.subtitles),
+                audioTracks: response.audioTracks,
+                originalLanguage: response.originalLanguage,
+                titleKey: Self.titleKey(of: response),
+                mediaFileID: response.mediaFileID
             )
-            state = .ready(stream)
-        } catch let error as ConnectError {
-            if Self.isNoPlayableSourceError(error) {
-                state = .failed(.noPlayableSource)
-            } else {
-                state = .failed(
-                    .network(UserFacingError.message(for: error, fallback: "Could not start playback."))
-                )
+            if case .current = start {
+                stream.continuesPlayback = true
             }
+            state = .ready(stream)
+            return true
         } catch {
-            state = .failed(
-                .network(UserFacingError.message(for: error, fallback: "Could not start playback."))
-            )
+            if !keepingCurrentOnFailure, target == activeTarget, streamGeneration == startGeneration {
+                state = .failed(Self.failure(for: error))
+            }
+            return false
         }
+    }
+
+    private static func failure(for error: Error) -> PlayerFailureKind {
+        if let error = error as? ConnectError, isNoPlayableSourceError(error) {
+            return .noPlayableSource
+        }
+        return .network(UserFacingError.message(for: error, fallback: "Could not start playback."))
     }
 
     private func updateNextEpisodePromptVisibility(positionMs: UInt64, durationMs: UInt64) {
@@ -332,6 +459,16 @@ public final class CinemaPlayerSessionModel {
             return true
         }
         return error.message?.localizedCaseInsensitiveContains("playable") == true
+    }
+
+    private static func titleKey(of response: Lumavault_Cinema_V1_GetPlaybackResponse) -> String {
+        if response.hasMovie {
+            return "movie:\(response.movie.id)"
+        }
+        if response.hasSeries {
+            return "series:\(response.series.id)"
+        }
+        return ""
     }
 
     private static func extractMetadata(

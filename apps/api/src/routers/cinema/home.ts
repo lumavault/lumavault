@@ -1,4 +1,9 @@
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import {
+  CinemaService,
+  ShelfKind,
+  type ShelfSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { getContinueWatchingEpisodes } from '#/data/cinema/episode/get-episode.js'
 import {
   getContinueWatchingMovies,
@@ -7,16 +12,18 @@ import {
 import { getRecentlyAddedSeries } from '#/data/cinema/series/get-home-series.js'
 import type { ApiModule } from '#/server/modules.js'
 
-import { HOME_HERO_LIMIT, HOME_ROW_LIMIT } from './constants.js'
+import { createCatalogImageUrlSigner } from './catalog-images.js'
 import {
-  createArtUrlSigner,
-  movieToWire,
-  requireCinemaAccess,
-  seriesSummaryToWire,
-} from './convert.js'
+  HOME_HERO_LIMIT,
+  HOME_ROW_LIMIT,
+  HOME_SHELF_TITLES,
+} from './constants.js'
+import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
 import {
   catalogItemToWire,
-  continueWatchingItemToWire,
+  shelfItemToWire,
+  type CatalogEntry,
+  type ContinueWatchingEntry,
 } from './home-convert.js'
 
 function mergeLatest<T>(
@@ -36,6 +43,7 @@ export const module: ApiModule = {
   name: 'cinema-home',
   rpc(router, ctx) {
     const artUrl = createArtUrlSigner(ctx)
+    const imageUrl = createCatalogImageUrlSigner(ctx)
 
     router.rpc(CinemaService.method.getHome, async (_req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
@@ -48,47 +56,64 @@ export const module: ApiModule = {
           getContinueWatchingEpisodes(ctx.db, rowOptions),
         ])
 
-      const recentlyAdded = mergeLatest(
+      const recentlyAdded = mergeLatest<CatalogEntry>(
         [
           ...recentMovies.map((movie) => ({
             sortAt: movie.addedAt,
             id: movie.id,
-            value: catalogItemToWire({ kind: 'movie', movie }, artUrl),
+            value: { kind: 'movie' as const, movie },
           })),
           ...recentSeries.map((series) => ({
             sortAt: series.addedAt,
             id: series.id,
-            value: catalogItemToWire({ kind: 'series', series }, artUrl),
+            value: { kind: 'series' as const, series },
           })),
         ],
         HOME_ROW_LIMIT,
       )
 
-      const continueWatching = mergeLatest(
+      const continueWatching = mergeLatest<ContinueWatchingEntry>(
         [
           ...continueMovies.map((item) => ({
             sortAt: item.progress.updatedAt,
             id: item.movie.id,
-            value: continueWatchingItemToWire({ kind: 'movie', item }, artUrl),
+            value: { kind: 'movie' as const, item },
           })),
           ...continueEpisodes.map((item) => ({
             sortAt: item.activityAt,
             id: item.episode.id,
-            value: continueWatchingItemToWire(
-              { kind: 'episode', item },
-              artUrl,
-            ),
+            value: { kind: 'episode' as const, item },
           })),
         ],
         HOME_ROW_LIMIT,
       )
 
+      const shelves: MessageInitShape<typeof ShelfSchema>[] = [
+        {
+          kind: ShelfKind.CONTINUE_WATCHING,
+          title: HOME_SHELF_TITLES.continueWatching,
+          items: continueWatching.map((entry) =>
+            shelfItemToWire(
+              { kind: 'continueWatching', entry },
+              artUrl,
+              imageUrl,
+            ),
+          ),
+        },
+        {
+          kind: ShelfKind.RECENTLY_ADDED,
+          title: HOME_SHELF_TITLES.recentlyAdded,
+          items: recentlyAdded.map((entry) =>
+            shelfItemToWire(entry, artUrl, imageUrl),
+          ),
+        },
+      ]
+
       return {
-        heroes: recentlyAdded.slice(0, HOME_HERO_LIMIT),
-        continueWatching,
-        recentlyAdded,
-        movies: recentMovies.map((m) => movieToWire(m, artUrl)),
-        series: recentSeries.map((s) => seriesSummaryToWire(s, artUrl)),
+        heroes: recentlyAdded
+          .slice(0, HOME_HERO_LIMIT)
+          .map((entry) => catalogItemToWire(entry, artUrl)),
+        shelves: shelves.filter((shelf) => shelf.items?.length),
       }
     })
   },

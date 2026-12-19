@@ -67,54 +67,30 @@ public struct CinemaHomeView: View {
                                 )
                             }
 
-                            if !content.continueWatching.isEmpty {
-                                ContinueWatchingRowView(
-                                    items: content.continueWatching,
-                                    safeLeading: safeLeading,
-                                    safeTrailing: safeTrailing,
-                                    isRegularWidth: isRegularWidth,
-                                    onAction: handleContinueWatchingAction,
-                                    onOpenDetails: handleRoute
-                                )
-                            }
+                            ForEach(content.shelves) { shelf in
+                                switch shelf.cards {
+                                case .continueWatching(let cards):
+                                    ContinueWatchingRowView(
+                                        title: shelf.title,
+                                        items: cards,
+                                        safeLeading: safeLeading,
+                                        safeTrailing: safeTrailing,
+                                        isRegularWidth: isRegularWidth,
+                                        onAction: handleContinueWatchingAction,
+                                        onOpenDetails: handleRoute
+                                    )
 
-                            if !content.recentlyAdded.isEmpty {
-                                PosterRowView(
-                                    title: "Recently Added",
-                                    items: content.recentlyAdded,
-                                    safeLeading: safeLeading,
-                                    safeTrailing: safeTrailing,
-                                    isRegularWidth: isRegularWidth,
-                                    seeAllAction: nil,
-                                    onSelect: { handleRoute($0.route) },
-                                    onPlayMovie: { router.play(.movie(id: $0)) }
-                                )
-                            }
-
-                            if !content.movies.isEmpty {
-                                PosterRowView(
-                                    title: "Movies",
-                                    items: content.movies,
-                                    safeLeading: safeLeading,
-                                    safeTrailing: safeTrailing,
-                                    isRegularWidth: isRegularWidth,
-                                    seeAllAction: { router.openBrowse(.movies) },
-                                    onSelect: { handleRoute($0.route) },
-                                    onPlayMovie: { router.play(.movie(id: $0)) }
-                                )
-                            }
-
-                            if !content.series.isEmpty {
-                                PosterRowView(
-                                    title: "Series",
-                                    items: content.series,
-                                    safeLeading: safeLeading,
-                                    safeTrailing: safeTrailing,
-                                    isRegularWidth: isRegularWidth,
-                                    seeAllAction: { router.openBrowse(.series) },
-                                    onSelect: { handleRoute($0.route) },
-                                    onPlayMovie: { router.play(.movie(id: $0)) }
-                                )
+                                case .posters(let cards):
+                                    PosterRowView(
+                                        title: shelf.title,
+                                        items: cards,
+                                        safeLeading: safeLeading,
+                                        safeTrailing: safeTrailing,
+                                        isRegularWidth: isRegularWidth,
+                                        onSelect: { handleRoute($0.route) },
+                                        onPlayMovie: { router.play(.movie(id: $0)) }
+                                    )
+                                }
                             }
                         }
                         .frame(width: fullWidth, alignment: .leading)
@@ -415,6 +391,7 @@ private struct HeroSlideCardView: View {
 }
 
 private struct ContinueWatchingRowView: View {
+    let title: String
     let items: [ContinueWatchingCard]
     let safeLeading: CGFloat
     let safeTrailing: CGFloat
@@ -454,7 +431,7 @@ private struct ContinueWatchingRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Continue Watching")
+            Text(title)
                 .font(.title3.weight(.bold))
                 .foregroundStyle(CinemaTheme.foreground)
                 .padding(.leading, safeLeading + horizontalPadding)
@@ -609,7 +586,6 @@ private struct PosterRowView: View {
     let safeLeading: CGFloat
     let safeTrailing: CGFloat
     let isRegularWidth: Bool
-    let seeAllAction: (() -> Void)?
     let onSelect: (HomePosterCard) -> Void
     let onPlayMovie: (String) -> Void
 
@@ -639,24 +615,11 @@ private struct PosterRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(title)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(CinemaTheme.foreground)
-                Spacer()
-                if let seeAllAction {
-                    #if os(tvOS)
-                    Button("See All", action: seeAllAction)
-                        .cinemaSecondaryButton()
-                    #else
-                    Button("See all", action: seeAllAction)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CinemaTheme.accent)
-                    #endif
-                }
-            }
-            .padding(.leading, safeLeading + horizontalPadding)
-            .padding(.trailing, safeTrailing + horizontalPadding)
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(CinemaTheme.foreground)
+                .padding(.leading, safeLeading + horizontalPadding)
+                .padding(.trailing, safeTrailing + horizontalPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: posterSpacing) {

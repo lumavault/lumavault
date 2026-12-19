@@ -147,6 +147,8 @@ const SECOND_PAGE_TOKEN = 'page-2'
 function renderDownloads(
   options: {
     jobs?: JobInit[]
+    /** The first history page when it differs from jobs, as when newer jobs fill it. */
+    history?: JobInit[]
     /** Jobs on a second history page, which gives the first page a next token. */
     secondPage?: JobInit[]
     eventsByJobId?: Record<string, EventInit[]>
@@ -171,7 +173,7 @@ function renderDownloads(
     stream,
   }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=downloads',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
@@ -197,13 +199,20 @@ function renderDownloads(
       listSources: () => create(ListSourcesResponseSchema, {}),
       listDownloadJobs: (req) => {
         calls.list.push(req)
+        if (req.statuses.length > 0) {
+          return create(ListDownloadJobsResponseSchema, {
+            jobs: jobs.filter(
+              (job) => job.status && req.statuses.includes(job.status),
+            ),
+          })
+        }
         if (req.pageToken === SECOND_PAGE_TOKEN) {
           return create(ListDownloadJobsResponseSchema, {
             jobs: options.secondPage ?? [],
           })
         }
         return create(ListDownloadJobsResponseSchema, {
-          jobs,
+          jobs: options.history ?? jobs,
           nextPageToken: options.secondPage ? SECOND_PAGE_TOKEN : '',
         })
       },
@@ -349,6 +358,93 @@ describe('Cinema downloads card', () => {
     expect(within(workerDialog).getByText('2')).toBeInTheDocument()
   })
 
+  it('keeps a running job in its slot when newer queued jobs fill the history page', async () => {
+    const calls = renderDownloads({
+      jobs: [DOWNLOADING, QUEUED],
+      history: [QUEUED],
+    })
+
+    expect(
+      await screen.findByRole('article', { name: 'Slot 1: Arrival (2016)' }),
+    ).toBeInTheDocument()
+    expect(calls.list.map((req) => req.statuses)).toEqual(
+      expect.arrayContaining([
+        [DownloadJobStatus.DOWNLOADING],
+        [DownloadJobStatus.QUEUED],
+      ]),
+    )
+  })
+
+  it('groups a long series queue into one card that opens to every episode in claim order', async () => {
+    // The API lists newest first, so the job that runs next arrives last.
+    const queue: JobInit[] = Array.from({ length: 30 }, (_, index) => ({
+      ...QUEUED,
+      id: `job-dune-${index}`,
+      target: {
+        target: {
+          case: 'episode' as const,
+          value: {
+            tmdbSeriesId: 90210,
+            seasonNumber: 1,
+            episodeNumber: 30 - index,
+          },
+        },
+      },
+      displayTitle: `Dune S01E${String(30 - index).padStart(2, '0')}`,
+      createdAt: timestampFromMs(T0 + (30 - index) * 1000),
+    }))
+    renderDownloads({ jobs: [DOWNLOADING, ...queue] })
+
+    const card = await screen.findByRole('article', {
+      name: 'Dune: 30 episodes queued',
+    })
+    expect(within(card).getByText('#1–30')).toBeInTheDocument()
+    expect(within(card).getByText('S01E01 to S01E30')).toBeInTheDocument()
+    // Closed, the card stands in for all thirty jobs.
+    expect(
+      screen.queryByRole('article', { name: /^Queue #/ }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Episodes of Dune' }))
+    const episodes = within(
+      screen.getByRole('list', { name: 'Queued episodes of Dune' }),
+    ).getAllByRole('article')
+    expect(episodes).toHaveLength(30)
+    expect(episodes[0]).toHaveAccessibleName('Queue #1: Dune S01E01')
+    expect(episodes[29]).toHaveAccessibleName('Queue #30: Dune S01E30')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Dune S01E30' }))
+    expect(
+      await screen.findByRole('alertdialog', { name: 'Cancel Dune S01E30?' }),
+    ).toBeInTheDocument()
+  })
+
+  it("gives only the first position when another title sits between a show's episodes", async () => {
+    renderDownloads({
+      jobs: [
+        QUEUED,
+        {
+          ...READY,
+          id: 'job-heat-queued',
+          priority: RequestPriority.MEDIUM,
+          status: DownloadJobStatus.QUEUED,
+          createdAt: timestampFromMs(T0 + 3000),
+        },
+        {
+          ...QUEUED,
+          id: 'job-dune-3',
+          displayTitle: 'Dune S01E03',
+          createdAt: timestampFromMs(T0 + 4000),
+        },
+      ],
+    })
+
+    const card = await screen.findByRole('article', {
+      name: 'Dune: 2 episodes queued',
+    })
+    expect(within(card).getByText('from #1')).toBeInTheDocument()
+  })
+
   it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
     const calls = renderDownloads()
     await openHistoryTab()
@@ -409,15 +505,15 @@ describe('Cinema downloads card', () => {
     ).toBeInTheDocument()
   })
 
-  it('counts active downloads in the header from the newest jobs on every history page', async () => {
+  it('counts active downloads in the header on every history page', async () => {
     renderDownloads({ jobs: [DOWNLOADING, QUEUED], secondPage: [READY] })
     expect(
       await screen.findByText('1 downloading · 1 waiting'),
     ).toBeInTheDocument()
-    // Older jobs exist on the next page, so the header says what it counted.
+    // The count comes from the active job lists, so older history pages never make it short.
     expect(
-      screen.getByText('Active downloads counts the newest 2 jobs.'),
-    ).toBeInTheDocument()
+      screen.queryByText(/Active downloads counts/),
+    ).not.toBeInTheDocument()
 
     await openHistoryTab()
     await screen.findByText('Arrival (2016)')

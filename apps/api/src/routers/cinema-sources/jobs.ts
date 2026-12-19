@@ -20,6 +20,7 @@ import {
   downloadJobEventToWire,
   downloadJobToWire,
   downloadStatsToWire,
+  jobStatusesFromWire,
 } from './convert.js'
 
 const jobIdSchema = requiredUuidSchema('job_id')
@@ -47,13 +48,14 @@ export const module: ApiModule = {
       CinemaSourcesService.method.listDownloadJobs,
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
+        const statuses = jobStatusesFromWire(req.statuses)
         const { rows, nextPageToken } = await paged(
           req,
           (after, limit) => {
             if (after) {
               parseInput(uuidSchema, after.id, 'page_token is not valid')
             }
-            return getDownloadJobPage(ctx.db, { after, limit })
+            return getDownloadJobPage(ctx.db, { after, limit, statuses })
           },
           (row) => ({ createdAt: row.createdAt, id: row.id }),
         )

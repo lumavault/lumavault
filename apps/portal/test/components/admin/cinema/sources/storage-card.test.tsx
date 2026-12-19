@@ -30,7 +30,7 @@ function renderStorage(
   let storage = options.storage ?? CAPPED
   const calls = { set: [] as SetLibraryStorageCapRequest[] }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=settings',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
