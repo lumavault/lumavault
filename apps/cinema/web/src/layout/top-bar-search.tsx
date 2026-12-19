@@ -25,8 +25,7 @@ export function TopBarSearch() {
       if (q === '' && !onBrowse) return
       void navigate({
         to: '/browse',
-        // Filters and sort stay, so a search narrows the page the viewer is on.
-        search: { ...browse, q: q || undefined },
+        search: q ? { q } : {},
         replace: onBrowse,
       })
     },

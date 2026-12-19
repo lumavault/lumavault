@@ -203,7 +203,7 @@ describe('Browse page (/browse)', () => {
     expect(history.location.search).toBe('')
   })
 
-  it('searches from the top bar, keeping the filters, and clearing returns to the grid', async () => {
+  it('searches from the top bar with only the query, and clearing returns to the grid', async () => {
     const { history, requests } = renderBrowse('/browse?type=movies')
 
     await screen.findByRole('link', { name: 'Dune' })
@@ -221,10 +221,10 @@ describe('Browse page (/browse)', () => {
         name: 'Results for “dun”',
       }),
     ).toBeInTheDocument()
-    expect(history.location.search).toBe('?type=movies&q=dun')
+    expect(history.location.search).toBe('?q=dun')
     expect(requests.at(-1)).toMatchObject({
       query: 'dun',
-      kind: CatalogKind.MOVIE,
+      kind: CatalogKind.UNSPECIFIED,
     })
     expect(
       await screen.findByRole('link', { name: 'Dune' }),
@@ -235,7 +235,7 @@ describe('Browse page (/browse)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Movies' }),
+      await screen.findByRole('heading', { level: 1, name: 'Browse' }),
     ).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.getByRole('link', { name: 'Arrival' })).toBeInTheDocument(),
