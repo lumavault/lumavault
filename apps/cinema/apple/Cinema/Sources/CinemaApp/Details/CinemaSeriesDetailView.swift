@@ -63,6 +63,7 @@ public struct CinemaSeriesDetailView: View {
                         VStack(alignment: .leading, spacing: 24) {
                             DetailBackdropHeader(
                                 backdropURL: series.heroBackdropURL,
+                                backdropFullURL: series.heroBackdropFullURL,
                                 posterURL: series.posterURL,
                                 title: series.title,
                                 meta: series.meta,
