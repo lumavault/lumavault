@@ -143,6 +143,22 @@ func TestSubtitlesReadsPicturesWhenTheEnglishTextTrackFails(t *testing.T) {
 	}
 }
 
+func TestSubtitlesReadsPicturesBesideAForcedEnglishTrack(t *testing.T) {
+	RequireTools(t)
+	fakeOCRTools(t, "", `printf '1\n00:00:00,000 --> 00:00:01,000\nRead by OCR\n' > "$4"`)
+	src := pictureSample(t, "eng", "")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(src), "Movie.en.forced.srt"), []byte(srt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := New(1).Subtitles(context.Background(), src, filepath.Join(t.TempDir(), "subtitles"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(subs) != 2 || !subs[0].Forced || subs[1].Forced || subs[1].Language != "en" {
+		t.Fatalf("subs = %+v, want the forced text track and the OCR track", subs)
+	}
+}
+
 func TestSubtitlesLeavesOutOCRTrackPastItsCap(t *testing.T) {
 	RequireTools(t)
 	fakeOCRTools(t, "exec sleep 30", "exec sleep 30")

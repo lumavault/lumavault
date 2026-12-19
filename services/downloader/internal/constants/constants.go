@@ -124,7 +124,7 @@ var (
 
 // Picture subtitles read as text with OCR, kept apart from TextSubtitleCodecs, which a test pins
 // to the ingest tool. Only DVD pictures for now. OCR runs for English tracks alone, since the
-// image ships only Tesseract's English data, and only when no English text track exists.
+// image ships only Tesseract's English data, and only when no full English text track exists.
 var OCRSubtitleCodecs = []string{DVDSubtitleCodec}
 
 const (
