@@ -204,7 +204,7 @@ public final class DownloadEngine {
         await launch()
         guard store != nil, !isIndexUnreadable else { throw DownloadEngineError.noDownloadsFolder }
         if let existing = self.entry(entry.id) {
-            await delete(existing)
+            guard await delete(existing) else { throw DownloadEngineError.couldNotReplace }
         }
         var fresh = entry
         fresh.state = .waiting
@@ -225,6 +225,7 @@ public final class DownloadEngine {
     }
 
     public func resume(_ id: String) async {
+        await launch()
         guard let index = index(of: id), entries[index].state == .paused else { return }
         entries[index].state = .waiting
         failureCounts[id] = nil
@@ -241,9 +242,12 @@ public final class DownloadEngine {
         save()
     }
 
-    // Cancels the task, removes the asset at its saved location, then the entry.
-    public func delete(_ entry: DownloadEntry) async {
-        guard let store, !isIndexUnreadable else { return }
+    // Cancels the task, removes the asset at its saved location, then the entry. Returns
+    // whether the entry is gone.
+    @discardableResult
+    public func delete(_ entry: DownloadEntry) async -> Bool {
+        await launch()
+        guard let store, !isIndexUnreadable else { return false }
         halt(entry.id, keepsLocation: false)
         // The caller's copy may predate the saved asset location.
         let entry = self.entry(entry.id) ?? entry
@@ -252,13 +256,17 @@ public final class DownloadEngine {
             _ = try await Task.detached { try store.delete(entry, from: snapshot) }.value
             entries.removeAll { $0.id == entry.id }
             save()
+            return true
         } catch {
             errorMessage = Self.deleteFailedMessage
+            return false
         }
     }
 
     // The app came to the front with the server reachable: retry every waiting download now.
     public func retryWaiting() async {
+        // Before launch has reconnected, a task from the last launch may still be running.
+        await launch()
         for entry in entries where entry.isActive && tasks[entry.id] == nil {
             cancelRetry(entry.id)
             failureCounts[entry.id] = nil
@@ -268,6 +276,7 @@ public final class DownloadEngine {
 
     // Flipping the setting moves every running and waiting download to the other session.
     public func setAllowsCellular(_ allowed: Bool) async {
+        await launch()
         guard allowed != allowsCellular else { return }
         settings.allowsCellular = allowed
         allowsCellular = allowed
@@ -297,6 +306,9 @@ public final class DownloadEngine {
             return
         }
         guard let source = source(for: entry), let session = sessions[network] else { return }
+        if case .remote = source, !entry.assetPath.isEmpty {
+            startOver(id)
+        }
         cancelRetry(id)
         let attempt = (attempts[id] ?? 0) + 1
         attempts[id] = attempt
@@ -330,6 +342,15 @@ public final class DownloadEngine {
             return .partial(assetURL)
         }
         return entry.sourceURL.map { .remote($0) }
+    }
+
+    // The partial asset is gone, so the new task fetches everything again.
+    func startOver(_ id: String) {
+        guard let index = index(of: id) else { return }
+        entries[index].assetPath = ""
+        entries[index].progress = 0
+        entries[index].bytesDownloaded = 0
+        save()
     }
 
     func moveToCurrentNetwork() async {
@@ -368,6 +389,12 @@ public final class DownloadEngine {
     // Ends everything in flight for an entry: its task, a pending retry and a start under way.
     func halt(_ id: String, keepsLocation: Bool) {
         attempts[id, default: 0] += 1
+        if !keepsLocation {
+            // A delete after a pause must also stop the earlier cancel's late location.
+            for (ref, cancelled) in cancelling where cancelled.entryID == id {
+                cancelling[ref]?.keepsLocation = false
+            }
+        }
         cancelCurrentTask(id, keepsLocation: keepsLocation)
         cancelRetry(id)
         runAfterCancel.remove(id)
@@ -419,5 +446,6 @@ public final class DownloadEngine {
 
 public enum DownloadEngineError: Error, Equatable {
     case noDownloadsFolder
+    case couldNotReplace
 }
 #endif

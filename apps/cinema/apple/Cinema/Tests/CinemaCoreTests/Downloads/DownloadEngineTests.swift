@@ -483,6 +483,46 @@ struct DownloadEngineTests {
         #expect(h.engine.entry(id)?.assetPath == "")
     }
 
+    @Test func aDeleteAfterAPauseStillDropsTheOldTasksLateLocation() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+        h.engine.pause(id)
+        await h.engine.delete(try #require(h.engine.entry(id)))
+
+        try await h.engine.start(DownloadEngineHarness.movie())
+        h.wifi.send(1, id, .location(try h.makeAsset("old.movpkg")))
+        #expect(h.engine.entry(id)?.assetPath == "")
+    }
+
+    @Test func aMissingPartialStartsOverFromTheLink() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var saved = DownloadEngineHarness.movie(state: .downloading, assetPath: h.assetPath("gone.movpkg"))
+        saved.bytesDownloaded = 500
+        saved.progress = 0.4
+        try h.store.save([saved])
+
+        await h.engine.launch()
+        #expect(h.wifi.started.map(\.source) == [.remote(DownloadEngineHarness.sourceURL)])
+        let entry = try #require(try h.saved().first)
+        #expect(entry.assetPath == "")
+        #expect(entry.bytesDownloaded == 0)
+        #expect(entry.progress == 0)
+    }
+
+    @Test func retryingBeforeLaunchFinishesReconnectsFirst() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        try h.store.save([DownloadEngineHarness.movie(state: .downloading)])
+        h.wifi.running = [RunningDownloadTask(taskID: 41, entryID: id)]
+
+        await h.engine.retryWaiting()
+        #expect(h.engine.store?.folder == h.store.folder)
+        #expect(h.wifi.started.isEmpty)
+    }
+
     @Test func prefersSurroundAudioThenTheHighestBitRate() {
         let candidates = [
             DownloadVariantCandidate(channelCount: 2, peakBitRate: 9_000_000),
