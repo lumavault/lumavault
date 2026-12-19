@@ -152,8 +152,7 @@ export const module: ApiModule = {
     {
       id: CINEMA_DETAILS_WORKER_ID,
       name: 'Cinema title details',
-      description:
-        'Fetches genres, age rating, score, cast, trailers and similar titles from TMDB for titles that have none or are due a refresh, up to 20 per run.',
+      description: `Fetches genres, age rating, score, cast, trailers and similar titles from TMDB for titles that have none or are due a refresh, up to ${DETAILS_BATCH_SIZE} per run.`,
       schedule: 'Every 30 seconds',
       async run(ctx) {
         const summary = worker

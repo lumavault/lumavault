@@ -15,6 +15,7 @@ import {
   type TmdbClient,
 } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
+import { ZodError } from 'zod'
 
 import { DETAILS_BATCH_SIZE } from './constants.js'
 
@@ -72,6 +73,20 @@ function compareDue(a: DueTitle, b: DueTitle): number {
   return a.detailsNextFetchAt.getTime() - b.detailsNextFetchAt.getTime()
 }
 
+// A rate limit or TMDB being down stops the run; a bad answer about one title is that title's failure.
+function stopsRun(err: unknown): boolean {
+  if (!(err instanceof TmdbError)) {
+    return false
+  }
+  if (err.reason === 'rate_limited') {
+    return true
+  }
+  if (err.status === undefined) {
+    return !(err.cause instanceof ZodError)
+  }
+  return err.status >= 500
+}
+
 async function getDueTitles(
   db: DbOrTx,
   now: Date,
@@ -123,31 +138,28 @@ export async function fetchDueCinemaDetails(
     const kind = TITLE_KINDS[title.kind]
     try {
       const details = await kind.fetch(tmdb, title)
-      // A title TMDB no longer knows keeps what it has and is tried again after the backoff.
-      if (!details) {
-        await kind.saveFailure(ctx.db, title.id, now())
-        summary.failed += 1
+      if (details) {
+        if (await kind.save(ctx.db, title.id, details, now())) {
+          summary.fetched += 1
+        }
         continue
       }
-      if (await kind.save(ctx.db, title.id, details, now())) {
-        summary.fetched += 1
-      }
+      // A title TMDB no longer knows keeps what it has and is tried again after the backoff.
     } catch (err) {
-      if (err instanceof TmdbError) {
-        if (err.reason === 'not_configured') {
-          summary.notConfigured = true
-        } else {
-          options.onError?.(err)
-          summary.stoppedByTmdb = true
-        }
+      if (err instanceof TmdbError && err.reason === 'not_configured') {
+        summary.notConfigured = true
         return summary
       }
       options.onError?.(err)
-      summary.failed += 1
-      await kind
-        .saveFailure(ctx.db, title.id, now())
-        .catch((saveErr: unknown) => options.onError?.(saveErr))
+      if (stopsRun(err)) {
+        summary.stoppedByTmdb = true
+        return summary
+      }
     }
+    summary.failed += 1
+    await kind
+      .saveFailure(ctx.db, title.id, now())
+      .catch((saveErr: unknown) => options.onError?.(saveErr))
   }
   return summary
 }

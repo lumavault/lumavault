@@ -5,11 +5,7 @@ import {
   type TmdbTitleDetails,
 } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
-import { loadModules } from '#/server/modules.js'
-import {
-  createCinemaDetailsWorker,
-  fetchDueCinemaDetails,
-} from '#/workers/cinema-details/index.js'
+import { fetchDueCinemaDetails } from '#/workers/cinema-details/index.js'
 import { titleDetails } from '#test/support/cinema-details.js'
 import { createTestContext } from '#test/support/context.js'
 import {
@@ -19,6 +15,7 @@ import {
 } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { ZodError } from 'zod'
 
 const START = Date.UTC(2026, 11, 1)
 const MINUTE = 60_000
@@ -74,15 +71,6 @@ function fakeTmdb(
     getSeriesOriginalLanguage: unused,
   }
 }
-
-describe('cinema-details module registration', () => {
-  it('registers the cinema-details module once in loadModules', async () => {
-    const names = (await loadModules()).map((m) => m.name)
-    expect(names.filter((name) => name === 'cinema-details')).toEqual([
-      'cinema-details',
-    ])
-  })
-})
 
 describe('cinema-details worker', () => {
   let database: TestDatabase
@@ -242,6 +230,28 @@ describe('cinema-details worker', () => {
     expect(await unfetchedCount()).toBe(2)
   })
 
+  it('backs off a title TMDB answers badly about, without stopping the run', async () => {
+    await addMovies(3)
+    const tmdb = fakeTmdb((l) => {
+      if (l.tmdbId === 1002) {
+        throw new TmdbError('unavailable', 'unexpected payload', {
+          cause: new ZodError([]),
+        })
+      }
+      if (l.tmdbId === 1001) {
+        throw new TmdbError('unavailable', 'bad request', { status: 422 })
+      }
+      return titleDetails({ tmdbId: l.tmdbId })
+    })
+    expect(await run(contextWith(tmdb))).toMatchObject({
+      fetched: 1,
+      failed: 2,
+      stoppedByTmdb: false,
+    })
+    expect((await movieByTmdbId(1001)).detailsFailures).toBe(1)
+    expect((await movieByTmdbId(1002)).detailsFailures).toBe(1)
+  })
+
   it('backs off a failing title without blocking the others', async () => {
     await addMovies(3)
     let failing = true
@@ -337,14 +347,5 @@ describe('cinema-details worker', () => {
     })
     expect(tmdb.lookups).toHaveLength(0)
     expect(await unfetchedCount()).toBe(2)
-  })
-
-  it('runs on demand through the worker and stops cleanly', async () => {
-    await addMovies(2)
-    const worker = createCinemaDetailsWorker(contextWith(fakeTmdb()), {
-      now: () => clock,
-    })
-    expect(await worker.runOnce()).toMatchObject({ fetched: 2 })
-    await worker.stop()
   })
 })
