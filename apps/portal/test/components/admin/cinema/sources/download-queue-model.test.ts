@@ -45,7 +45,7 @@ function enriched(
 }
 
 describe('download-queue-model', () => {
-  it('classifies jobs into S/A/B/C/D tiers and orders queued items in exact claim order', () => {
+  it("classifies jobs into S/A/B/C/D tiers and keeps the server's claim order", () => {
     const upgrade = enriched(
       {
         id: 'job-upgrade',
@@ -153,7 +153,8 @@ describe('download-queue-model', () => {
     expect(classifyQueueTier(playNow.job, playNow.enrichment)).toBe('instant')
     expect(classifyQueueTier(upgrade.job, upgrade.enrichment)).toBe('upgrade')
 
-    const tiers = buildQueueTiers([upgrade, low, highNewer, playNow, highOlder])
+    // The server lists the queue in claim order.
+    const tiers = buildQueueTiers([playNow, highOlder, highNewer, low, upgrade])
     const byKey = new Map(tiers.map((group) => [group.tier.key, group.items]))
 
     expect(
@@ -172,6 +173,45 @@ describe('download-queue-model', () => {
     expect(
       byKey.get('upgrade')?.map((item) => [item.job.id, item.queuePosition]),
     ).toEqual([['job-upgrade', 5]])
+  })
+
+  it('never places a job in an earlier tier than the job ahead of it', () => {
+    const job = (
+      id: string,
+      priority: RequestPriority,
+      events?: MessageInitShape<typeof DownloadJobEventSchema>[],
+    ) =>
+      enriched(
+        {
+          id,
+          displayTitle: id,
+          priority,
+          status: DownloadJobStatus.QUEUED,
+          createdAt: timestampFromMs(T0),
+        },
+        events,
+      )
+    // An upgrade with loaded events, then a job whose events were never loaded.
+    const upgrade = job('job-upgrade', RequestPriority.LOW, [
+      {
+        id: '1',
+        details: {
+          case: 'ranked',
+          value: { mode: RequestMode.WHEN_READY },
+        },
+      },
+    ])
+    const unloaded = job('job-unloaded', RequestPriority.HIGH)
+
+    const tiers = buildQueueTiers([upgrade, unloaded])
+    expect(
+      tiers
+        .find((group) => group.tier.key === 'upgrade')
+        ?.items.map((item) => [item.job.id, item.queuePosition]),
+    ).toEqual([
+      ['job-upgrade', 1],
+      ['job-unloaded', 2],
+    ])
   })
 
   it('groups a tier by title: episodes of one series together, movies alone', () => {

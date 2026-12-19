@@ -10,7 +10,6 @@ import { useTransport } from '@lumavault/ui/rpc'
 import { useQueries } from '@tanstack/react-query'
 import {
   catalogLookupForJob,
-  compareJobsByPriorityAge,
   EMPTY_ENRICHMENT,
   isDownloadingJob,
   isQueuedJob,
@@ -35,12 +34,9 @@ export interface ActiveJobMedia {
 export function useActiveJobMedia(jobs: DownloadJob[]): ActiveJobMedia {
   const transport = useTransport()
 
-  // Running jobs first, then the queue from its front, so the jobs that run next get details.
+  // Running jobs first, then the queue in claim order, so the jobs that run next get details.
   const activeJobs = React.useMemo(
-    () => [
-      ...jobs.filter(isDownloadingJob),
-      ...jobs.filter(isQueuedJob).sort(compareJobsByPriorityAge),
-    ],
+    () => [...jobs.filter(isDownloadingJob), ...jobs.filter(isQueuedJob)],
     [jobs],
   )
   const detailedJobs = React.useMemo(

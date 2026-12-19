@@ -20,7 +20,10 @@ import {
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { user } from '#/db/schemas/auth.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import {
@@ -303,6 +306,77 @@ describe('ListDownloadJobs', () => {
         }),
       ),
     ).toBe(Code.InvalidArgument)
+  })
+})
+
+describe('ListQueuedDownloadJobs', () => {
+  it('lists queued jobs in claim order, not by age', async () => {
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000)
+    const rows = await ctx.db
+      .insert(cinemaDownloadJobs)
+      .values([
+        {
+          tmdbMovieId: 701,
+          displayTitle: 'Upgrade',
+          priority: 'high' as const,
+          mode: 'when_ready' as const,
+          createdAt: minutesAgo(30),
+        },
+        {
+          tmdbMovieId: 702,
+          displayTitle: 'When ready',
+          priority: 'high' as const,
+          mode: 'when_ready' as const,
+          createdAt: minutesAgo(20),
+        },
+        {
+          tmdbMovieId: 703,
+          displayTitle: 'Play now',
+          priority: 'low' as const,
+          mode: 'asap' as const,
+          createdAt: minutesAgo(10),
+        },
+        {
+          tmdbMovieId: 704,
+          displayTitle: 'Running',
+          priority: 'high' as const,
+          mode: 'asap' as const,
+          status: 'downloading' as const,
+        },
+      ])
+      .returning()
+    await ctx.db.insert(cinemaRequests).values(
+      rows
+        .filter((row) => row.displayTitle !== 'Upgrade')
+        .map((row) => ({
+          userId: viewer.id,
+          jobId: row.id,
+          priority: row.priority,
+        })),
+    )
+
+    const client = sourcesClient(admin.headers)
+    const all = await client.listQueuedDownloadJobs({})
+    expect(all.jobs.map((job) => job.displayTitle)).toEqual([
+      'Play now',
+      'When ready',
+      'Upgrade',
+    ])
+    expect(all.more).toBe(false)
+
+    const front = await client.listQueuedDownloadJobs({ pageSize: 2 })
+    expect(front.jobs.map((job) => job.displayTitle)).toEqual([
+      'Play now',
+      'When ready',
+    ])
+    expect(front.more).toBe(true)
+  })
+
+  it('gives a viewer PermissionDenied', async () => {
+    expect(
+      await codeOf(sourcesClient(viewer.headers).listQueuedDownloadJobs({})),
+    ).toBe(Code.PermissionDenied)
   })
 })
 
