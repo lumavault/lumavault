@@ -1,6 +1,8 @@
 import {
   keysetAfterTz,
+  keysetBeforeTz,
   keysetOrder,
+  keysetOrderDesc,
   likeContains,
   type PageCursor,
 } from '#/data/sql.js'
@@ -38,6 +40,36 @@ export async function getPlayableMoviesPage(
       ),
     )
     .orderBy(...keysetOrder(cinemaMovies.createdAt, cinemaMovies.id))
+    .limit(options.limit)
+  return toPlayableMovies(rows)
+}
+
+/**
+ * A cursor-paged slice of playable movies, newest media file first, with optional title search.
+ * The cursor's createdAt is the movie's latest file time.
+ */
+export async function getRecentlyAddedMoviesPage(
+  db: DbOrTx,
+  options: {
+    userId: string
+    query?: string
+    after?: PageCursor
+    limit: number
+  },
+): Promise<PlayableMovie[]> {
+  const { query, movieFiles, hasFile } = getMovieQuery(db, options.userId)
+  const pattern = options.query ? likeContains(options.query) : undefined
+  const rows = await query
+    .where(
+      and(
+        hasFile,
+        pattern ? ilike(cinemaMovies.title, pattern) : undefined,
+        options.after
+          ? keysetBeforeTz(movieFiles.addedAt, cinemaMovies.id, options.after)
+          : undefined,
+      ),
+    )
+    .orderBy(...keysetOrderDesc(movieFiles.addedAt, cinemaMovies.id))
     .limit(options.limit)
   return toPlayableMovies(rows)
 }

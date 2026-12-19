@@ -1,12 +1,16 @@
 import { create } from '@bufbuild/protobuf'
 import {
-  ListMoviesResponseSchema,
-  ListSeriesResponseSchema,
-  type ListMoviesRequest,
-  type ListSeriesRequest,
+  CatalogKind,
+  ListTitlesResponseSchema,
+  type ListTitlesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
+import {
+  makeMovie,
+  makeSeries,
+  movieItem,
+  seriesItem,
+} from '#test/support/cinema-catalog'
 import {
   scrollObservedIntoView,
   useFakeIntersectionObserver,
@@ -24,38 +28,40 @@ const SECOND_PAGE = [makeMovie({ id: 'm-3', title: 'Sicario' })]
 const ALL_MOVIES = [...FIRST_PAGE, ...SECOND_PAGE]
 
 function renderBrowse(initialPath = '/browse?tab=movies') {
-  const movieRequests: ListMoviesRequest[] = []
-  const seriesRequests: ListSeriesRequest[] = []
+  const requests: ListTitlesRequest[] = []
   const rendered = renderCinema({
     initialPath,
     cinemaHandlers: {
-      listMovies: (req) => {
-        movieRequests.push(req)
+      listTitles: (req) => {
+        requests.push(req)
+        if (req.kind === CatalogKind.SERIES) {
+          return create(ListTitlesResponseSchema, {
+            items: req.query
+              ? []
+              : [seriesItem(makeSeries({ id: 's-1', title: 'The Bear' }))],
+          })
+        }
         if (req.query) {
-          return create(ListMoviesResponseSchema, {
-            movies: ALL_MOVIES.filter((movie) =>
+          return create(ListTitlesResponseSchema, {
+            items: ALL_MOVIES.filter((movie) =>
               movie.title.toLowerCase().includes(req.query.toLowerCase()),
-            ),
+            ).map(movieItem),
           })
         }
         return req.pageToken === 'page-2'
-          ? create(ListMoviesResponseSchema, { movies: SECOND_PAGE })
-          : create(ListMoviesResponseSchema, {
-              movies: FIRST_PAGE,
+          ? create(ListTitlesResponseSchema, {
+              items: SECOND_PAGE.map(movieItem),
+            })
+          : create(ListTitlesResponseSchema, {
+              items: FIRST_PAGE.map(movieItem),
               nextPageToken: 'page-2',
             })
       },
-      listSeries: (req) => {
-        seriesRequests.push(req)
-        return create(ListSeriesResponseSchema, {
-          series: req.query
-            ? []
-            : [makeSeries({ id: 's-1', title: 'The Bear' })],
-        })
-      },
     },
   })
-  return { ...rendered, movieRequests, seriesRequests }
+  const movieRequests = () =>
+    requests.filter((req) => req.kind === CatalogKind.MOVIE)
+  return { ...rendered, requests, movieRequests }
 }
 
 describe('Browse page (/browse)', () => {
@@ -77,16 +83,17 @@ describe('Browse page (/browse)', () => {
     expect(
       await screen.findByRole('link', { name: 'Play Sicario' }),
     ).toBeInTheDocument()
-    expect(movieRequests.map((req) => req.pageToken)).toEqual(['', 'page-2'])
+    expect(movieRequests().map((req) => req.pageToken)).toEqual(['', 'page-2'])
     expect(screen.getAllByRole('link', { name: /^Play / })).toHaveLength(3)
   })
 
   it('shows series on the Series tab, linking to each series page', async () => {
-    renderBrowse('/browse?tab=series')
+    const { requests } = renderBrowse('/browse?tab=series')
 
     expect(
       await screen.findByRole('link', { name: 'The Bear' }),
     ).toHaveAttribute('href', '/series/s-1')
+    expect(requests.every((req) => req.kind === CatalogKind.SERIES)).toBe(true)
   })
 
   it('searches from the top bar and shows only matching titles', async () => {
@@ -111,7 +118,7 @@ describe('Browse page (/browse)', () => {
     expect(
       screen.queryByRole('link', { name: 'Play Arrival' }),
     ).not.toBeInTheDocument()
-    expect(movieRequests.at(-1)?.query).toBe('dun')
+    expect(movieRequests().at(-1)?.query).toBe('dun')
 
     // Switching tabs keeps the search.
     fireEvent.click(

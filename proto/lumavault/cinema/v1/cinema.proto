@@ -29,6 +29,13 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Lists playable library movies and series together, with cursor pagination. Filters by title
+  // query and kind. Genre and person filters and sorts other than recently added answer
+  // Unimplemented until they are built.
+  rpc ListTitles(ListTitlesRequest) returns (ListTitlesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Returns full details and the caller's watch progress for one movie, including a movie whose
   // file was removed (marked not available). NotFound only for a movie never in the library.
   rpc GetMovie(GetMovieRequest) returns (GetMovieResponse) {
@@ -420,6 +427,39 @@ message ListSeriesRequest {
 message ListSeriesResponse {
   repeated SeriesSummary series = 1;
   string next_page_token = 2;
+}
+
+// TitleSort orders the combined title list.
+enum TitleSort {
+  // Same as TITLE_SORT_RECENTLY_ADDED.
+  TITLE_SORT_UNSPECIFIED = 0;
+  // Newest media file first, the order of Home's Recently Added shelf.
+  TITLE_SORT_RECENTLY_ADDED = 1;
+  TITLE_SORT_TITLE = 2;
+  TITLE_SORT_YEAR = 3;
+  TITLE_SORT_SCORE = 4;
+}
+
+message ListTitlesRequest {
+  // Matches titles case-insensitively. Empty lists every title.
+  string query = 1;
+  // Lists both movies and series when unspecified.
+  CatalogKind kind = 2;
+  // Lists only titles in this genre when set.
+  string genre_id = 3;
+  // Lists only titles this person is credited on when set.
+  string person_id = 4;
+  TitleSort sort = 5;
+  int32 page_size = 6;
+  string page_token = 7;
+}
+
+message ListTitlesResponse {
+  // Movies and series in the requested order. Series carry their total size.
+  repeated CatalogItem items = 1;
+  string next_page_token = 2;
+  // The person named by person_id, so a client can label the filter. Unset otherwise.
+  Person person = 3;
 }
 
 message GetMovieRequest {

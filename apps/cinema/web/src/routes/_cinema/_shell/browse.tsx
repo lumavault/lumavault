@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { BrowseTabs } from '#/components/browse/browse-tabs'
-import { MoviesGrid, SeriesGrid } from '#/components/browse/title-grid'
+import { BrowseGrid } from '#/components/browse/title-grid'
 import { parseBrowseSearch } from '#/lib/browse'
 
 function BrowsePage() {
@@ -15,11 +15,7 @@ function BrowsePage() {
         {/* The top bar's Movies and Series links switch tabs; a search needs its own switch to keep the query. */}
         {q ? <BrowseTabs tab={tab} q={q} /> : null}
       </div>
-      {tab === 'series' ? (
-        <SeriesGrid key={q} query={q} />
-      ) : (
-        <MoviesGrid key={q} query={q} />
-      )}
+      <BrowseGrid key={`${tab}:${q}`} tab={tab} query={q} />
     </div>
   )
 }
