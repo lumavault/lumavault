@@ -9,6 +9,7 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CatalogKind,
   CinemaService,
+  ShelfKind,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { verifyTicket } from '#/auth/tickets.js'
@@ -25,6 +26,10 @@ import { encodePageToken } from '#/lib/paging.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  continueWatchingOf,
+  recentlyAddedOf,
+} from '#test/support/cinema-home.js'
 import { cinemaSeed } from '#test/support/cinema.js'
 import {
   createTestContext,
@@ -181,8 +186,11 @@ describe('Cinema access guard', () => {
 
     const admin = cinemaClient(homelessSuperAdmin.headers)
     const home = await admin.getHome({})
-    expect(home.movies).toHaveLength(1)
-    expect(home.series).toHaveLength(1)
+    expect(
+      recentlyAddedOf(home)
+        .map((entry) => entry.kind)
+        .sort(),
+    ).toEqual(['movie', 'series'])
 
     const movies = await admin.listMovies({})
     expect(movies.movies).toHaveLength(1)
@@ -203,10 +211,7 @@ describe('empty library and hidden unmatched or zero-file titles', () => {
     const client = cinemaClient(alice.headers, { useHttpGet: true })
     const home = await client.getHome({})
     expect(home.heroes).toEqual([])
-    expect(home.continueWatching).toEqual([])
-    expect(home.recentlyAdded).toEqual([])
-    expect(home.movies).toEqual([])
-    expect(home.series).toEqual([])
+    expect(home.shelves).toEqual([])
 
     const movies = await client.listMovies({})
     expect(movies.movies).toEqual([])
@@ -252,10 +257,13 @@ describe('empty library and hidden unmatched or zero-file titles', () => {
 
     const client = cinemaClient(alice.headers)
     const home = await client.getHome({})
-    expect(home.movies).toEqual([])
-    expect(home.series.map((s) => s.id)).toEqual([partialSeries.id])
-    expect(home.series[0]?.totalEpisodeCount).toBe(1)
-    expect(home.series[0]?.watchedEpisodeCount).toBe(0)
+    const recent = recentlyAddedOf(home)
+    expect(recent.map((entry) => [entry.kind, entry.value.id])).toEqual([
+      ['series', partialSeries.id],
+    ])
+    const partial = recent[0]?.kind === 'series' ? recent[0].value : undefined
+    expect(partial?.totalEpisodeCount).toBe(1)
+    expect(partial?.watchedEpisodeCount).toBe(0)
     expect(home.heroes).toHaveLength(1)
 
     expect((await client.listMovies({})).movies).toEqual([])
@@ -496,10 +504,14 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
 
     const aliceHome = await cinemaClient(alice.headers).getHome({})
     // Recently added: Andor (t60), Movie 5 (t50), Movie 4 (t40), Movie 3 (t30), Movie 2 (t20), Movie 1 (t10), Mini Series (t1).
+    expect(aliceHome.shelves.map((shelf) => [shelf.kind, shelf.title])).toEqual(
+      [
+        [ShelfKind.CONTINUE_WATCHING, 'Continue Watching'],
+        [ShelfKind.RECENTLY_ADDED, 'Recently Added'],
+      ],
+    )
     expect(
-      aliceHome.recentlyAdded.map((c) =>
-        c.item.case === 'movie' ? c.item.value.title : c.item.value?.title,
-      ),
+      recentlyAddedOf(aliceHome).map((entry) => entry.value.title),
     ).toEqual([
       'Andor',
       'Movie 5',
@@ -518,8 +530,9 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
 
     // Alice's Continue Watching: S1E3 queued from finished S1E2 (t200) without skipping its
     // missing file, then Movie 1 (t100).
-    expect(aliceHome.continueWatching).toHaveLength(2)
-    const firstCw = aliceHome.continueWatching[0]!
+    const aliceCw = continueWatchingOf(aliceHome)
+    expect(aliceCw).toHaveLength(2)
+    const firstCw = aliceCw[0]!
     expect(firstCw.item.case).toBe('episode')
     if (firstCw.item.case === 'episode') {
       expect(firstCw.item.value.seriesId).toBe(show.id)
@@ -532,7 +545,7 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
     }
     expect(firstCw.progress).toBeUndefined()
 
-    const secondCw = aliceHome.continueWatching[1]!
+    const secondCw = aliceCw[1]!
     expect(secondCw.item.case).toBe('movie')
     if (secondCw.item.case === 'movie') {
       expect(secondCw.item.value.id).toBe(movies[0]!.id)
@@ -541,27 +554,36 @@ describe('GetHome heroes, recently added, and Continue Watching', () => {
     expect(secondCw.progress?.positionMs).toBe(90_000n)
 
     // Series counts for Alice: Andor has 3 playable episodes, 2 watched.
-    const aliceAndor = aliceHome.series.find((s) => s.id === show.id)
+    const aliceAndor = recentlyAddedOf(aliceHome).flatMap((entry) =>
+      entry.kind === 'series' && entry.value.id === show.id
+        ? [entry.value]
+        : [],
+    )[0]
     expect(aliceAndor?.totalEpisodeCount).toBe(3)
     expect(aliceAndor?.watchedEpisodeCount).toBe(2)
 
     // Bob's Continue Watching only has Bob's own progress: S1E1 (t400), then Movie 3 (t350).
     const bobHome = await cinemaClient(bob.headers).getHome({})
-    expect(bobHome.continueWatching).toHaveLength(2)
-    expect(bobHome.continueWatching[0]?.item.case).toBe('episode')
-    if (bobHome.continueWatching[0]?.item.case === 'episode') {
-      expect(bobHome.continueWatching[0].item.value.episode?.id).toBe(s1e1.id)
+    const bobCw = continueWatchingOf(bobHome)
+    expect(bobCw).toHaveLength(2)
+    expect(bobCw[0]?.item.case).toBe('episode')
+    if (bobCw[0]?.item.case === 'episode') {
+      expect(bobCw[0].item.value.episode?.id).toBe(s1e1.id)
     }
-    expect(bobHome.continueWatching[0]?.progress?.positionMs).toBe(45_000n)
+    expect(bobCw[0]?.progress?.positionMs).toBe(45_000n)
 
-    expect(bobHome.continueWatching[1]?.item.case).toBe('movie')
-    if (bobHome.continueWatching[1]?.item.case === 'movie') {
-      expect(bobHome.continueWatching[1].item.value.id).toBe(movies[2]!.id)
+    expect(bobCw[1]?.item.case).toBe('movie')
+    if (bobCw[1]?.item.case === 'movie') {
+      expect(bobCw[1].item.value.id).toBe(movies[2]!.id)
     }
-    expect(bobHome.continueWatching[1]?.progress?.positionMs).toBe(12_000n)
+    expect(bobCw[1]?.progress?.positionMs).toBe(12_000n)
 
     // Bob has watched 0 episodes of Andor.
-    const bobAndor = bobHome.series.find((s) => s.id === show.id)
+    const bobAndor = recentlyAddedOf(bobHome).flatMap((entry) =>
+      entry.kind === 'series' && entry.value.id === show.id
+        ? [entry.value]
+        : [],
+    )[0]
     expect(bobAndor?.totalEpisodeCount).toBe(3)
     expect(bobAndor?.watchedEpisodeCount).toBe(0)
   })
