@@ -25,5 +25,11 @@ if (!isScenarioName(name)) {
 
 const ctx = seedContextFromEnv()
 ctx.log(`Seeding ${name} into ${ctx.apiUrl}`)
-await scenarios[name](ctx)
+try {
+  await scenarios[name](ctx)
+} catch (err) {
+  // The messages say what to start or set, so a stack trace would only bury them.
+  console.error(`Seeding ${name} failed: ${(err as Error).message}`)
+  process.exit(1)
+}
 ctx.log(`Done. Open ${ctx.portalUrl} to see it.`)

@@ -106,7 +106,9 @@ dev:
 
 # Load a named seed scenario into the stack make dev runs, for example
 # make seed SCENARIO=household-member. Running it again changes nothing. Sign-in links go
-# through Mailpit, so start it with docker compose up -d. Run make seed alone to list scenarios.
+# through Mailpit, so start it with docker compose up -d. Without SCENARIO it fails and lists
+# the scenarios. Set SEED_ADMIN_EMAIL to sign in as a Super-Admin other than the first one, or
+# when the server only accepts a preset admin email for setup.
 seed: $(SDK_BUILD)
 	@$(PNPM) --dir e2e --silent run seed $(SCENARIO)
 

@@ -110,6 +110,7 @@ async function ensureMember(
       invite: { invite: { case: 'memberInviteId', value: invite.id } },
     })
   } else if (viewer.household.id !== householdId) {
+    await owner.iam.cancelMemberInvite({ inviteId: invite.id })
     throw new Error(`${SEED_MEMBER.email} already belongs to another household`)
   }
   ctx.log(`Added ${SEED_MEMBER.email} to ${SEED_HOUSEHOLD_NAME} as a Member`)
