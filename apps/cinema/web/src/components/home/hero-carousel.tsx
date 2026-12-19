@@ -28,6 +28,8 @@ interface HeroDetails {
   overview: string
   meta: string[]
   backdropUrl: string
+  // Empty when the title has no backdrop and backdropUrl falls back to the poster.
+  backdropFullUrl: string
 }
 
 function heroDetails(hero: CatalogItem): HeroDetails | null {
@@ -43,6 +45,7 @@ function heroDetails(hero: CatalogItem): HeroDetails | null {
           formatRuntime(movie.runtimeMinutes),
         ].filter(Boolean),
         backdropUrl: movie.backdropUrl || movie.posterUrl,
+        backdropFullUrl: movie.backdropUrl ? movie.backdropFullUrl : '',
       }
     }
     case 'series': {
@@ -57,6 +60,7 @@ function heroDetails(hero: CatalogItem): HeroDetails | null {
           episodes ? `${episodes} episode${episodes === 1 ? '' : 's'}` : '',
         ].filter(Boolean),
         backdropUrl: series.backdropUrl || series.posterUrl,
+        backdropFullUrl: series.backdropUrl ? series.backdropFullUrl : '',
       }
     }
     default:
@@ -171,6 +175,19 @@ export function HeroCarousel({ heroes, continueWatching }: HeroCarouselProps) {
   const [focused, setFocused] = React.useState(false)
   const reducedMotion = usePrefersReducedMotion()
   const active = slides[Math.min(index, count - 1)]
+  const activeId = active?.details.id
+  // Full-size backdrops load only for slides shown so far, not all of them at once.
+  const [shownIds, setShownIds] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+
+  React.useEffect(() => {
+    if (activeId) {
+      setShownIds((ids) =>
+        ids.has(activeId) ? ids : new Set(ids).add(activeId),
+      )
+    }
+  }, [activeId])
 
   React.useEffect(() => {
     if (count < 2 || hovered || focused || reducedMotion) {
@@ -211,6 +228,9 @@ export function HeroCarousel({ heroes, continueWatching }: HeroCarouselProps) {
           <TitleArt
             title={details.title}
             src={details.backdropUrl}
+            fullSrc={
+              shownIds.has(details.id) ? details.backdropFullUrl : undefined
+            }
             aspect="fill"
             decorative
           />
