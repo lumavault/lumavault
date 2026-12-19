@@ -10,6 +10,8 @@ import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { FALLBACK_LANGUAGE } from '#/lib/addons/index.js'
 
+import { missingAudioReason } from './constants.js'
+
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
 
 export type MissingAudioPlan =
@@ -43,7 +45,7 @@ export async function missingAudioPlan(
   }
   return {
     kind: 'unavailable',
-    error: `No release has ${languageName(language)} audio`,
+    error: missingAudioReason(languageName(language)),
   }
 }
 

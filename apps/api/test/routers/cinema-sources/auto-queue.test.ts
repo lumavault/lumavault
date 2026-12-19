@@ -341,6 +341,34 @@ describe('queueing the next episode on playback', () => {
     })
   })
 
+  it('keeps asking for the chosen audio after a job fell back to English', async () => {
+    await sourcesClient(alice).requestTitle({
+      target: {
+        target: {
+          case: 'episode',
+          value: {
+            tmdbSeriesId: SERIES_TMDB_ID,
+            seasonNumber: 1,
+            episodeNumber: 1,
+          },
+        },
+      },
+      audioLanguage: 'ja',
+    })
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ audioLanguage: 'en', audioCheck: false })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+    const episodeId = await addEpisodeToLibrary(1, 4)
+
+    await play(alice, episodeId)
+    expect(await waitForJob(1, 5)).toMatchObject({
+      audioLanguage: 'ja',
+      requestedAudioLanguage: 'ja',
+      audioCheck: true,
+    })
+  })
+
   it('queues one job and one request when the episode is played again', async () => {
     const episodeId = await addEpisodeToLibrary(1, 4)
     await play(alice, episodeId)

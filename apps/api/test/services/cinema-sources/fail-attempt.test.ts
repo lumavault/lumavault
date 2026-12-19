@@ -236,6 +236,28 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
     })
   })
 
+  it('falls back one candidate at a time in a relay mode', async () => {
+    const job = await episodeJob(1, englishPacks)
+    // A Play now job whose race the third candidate won, now moved to the front.
+    const [raced] = await database.db
+      .update(cinemaDownloadJobs)
+      .set({ mode: 'asap', raceWinner: 2 })
+      .where(eq(cinemaDownloadJobs.id, job.id))
+      .returning()
+
+    const outcome = await failInTurn(raced!, [
+      WRONG_AUDIO,
+      WRONG_AUDIO,
+      WRONG_AUDIO,
+    ])
+
+    expect(outcome).toMatchObject({
+      kind: 'next',
+      candidate: { infoHash: '1'.repeat(40) },
+      row: { attempts: 0, raceWinner: 0, audioCheck: false },
+    })
+  })
+
   it('retries only the candidates dropped for missing audio', async () => {
     const job = await episodeJob(1, englishPacks)
 

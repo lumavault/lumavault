@@ -5,6 +5,10 @@ export const SOURCE_CHECK_TIMEOUT_MS = 5_000
 
 export const DAY_MS = 24 * 60 * 60 * 1000
 
+// Why a job ended unavailable when no release had its audio language, given the language's name.
+export const missingAudioReason = (language: string) =>
+  `No release has ${language} audio`
+
 // Vertical pixel count for each resolution label an add-on reports.
 export const RESOLUTION_HEIGHTS: Record<AddonResolution, number> = {
   '4320p': 4320,

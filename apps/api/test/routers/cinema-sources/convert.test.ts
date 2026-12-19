@@ -1,9 +1,9 @@
 import { create, toJson } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
-  DownloadStep,
   DownloaderStatusSchema,
   DownloadJobStatsSchema,
+  DownloadStep,
   TitleDownloadStatsSchema,
   ViewerStep,
   WatchDownloadStatsResponseSchema,
@@ -41,6 +41,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     candidates: null,
     originalLanguage: null,
     audioLanguage: null,
+    requestedAudioLanguage: null,
     whenAudioMissing: 'fall_back_to_english',
     audioCheck: true,
     attempts: 0,
@@ -83,7 +84,10 @@ function torrentLive(): LiveJobStats {
         peersShared: true,
       },
     },
-    speedHistory: { bytesPerSecond: [1_000_000, 2_000_000], newestAt: NEWEST_AT },
+    speedHistory: {
+      bytesPerSecond: [1_000_000, 2_000_000],
+      newestAt: NEWEST_AT,
+    },
   }
 }
 
