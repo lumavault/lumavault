@@ -6,11 +6,7 @@ import {
   getOriginalMediaFileByTarget,
 } from '#/data/cinema/media-file/get-media-file.js'
 import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
-import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
-import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
-import type { DbOrTx } from '#/db/index.js'
 import { requireSuperAdmin } from '#/guards.js'
-import type { TmdbSearchResult } from '#/lib/tmdb/index.js'
 import {
   nonNegativeIntSchema,
   parseInput,
@@ -36,24 +32,11 @@ import {
   requireCinemaAccess,
   withCatalogErrors,
 } from './convert.js'
+import { libraryIdsFor } from './library-ids.js'
 
 const mediaFileIdSchema = requiredUuidSchema('media_file_id')
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 const seasonNumberSchema = nonNegativeIntSchema('season_number')
-
-/** Library IDs of search hits that are playable in the library, keyed by kind and TMDB ID. */
-async function libraryIdsFor(
-  db: DbOrTx,
-  results: TmdbSearchResult[],
-): Promise<(result: TmdbSearchResult) => string | undefined> {
-  const tmdbIdsOf = (kind: TmdbSearchResult['kind']) =>
-    results.filter((r) => r.kind === kind).map((r) => r.tmdbId)
-  const [movies, series] = await Promise.all([
-    getPlayableMovieIdsByTmdbIds(db, tmdbIdsOf('movie')),
-    getPlayableSeriesIdsByTmdbIds(db, tmdbIdsOf('series')),
-  ])
-  return (r) => (r.kind === 'movie' ? movies : series).get(r.tmdbId)
-}
 
 export const module: ApiModule = {
   name: 'cinema-matching',
