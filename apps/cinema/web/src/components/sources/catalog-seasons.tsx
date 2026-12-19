@@ -100,8 +100,11 @@ function SeasonRequest({
           status={RequestStatus.NOT_REQUESTED}
           disabled={isPending}
           label={seasonLabel(seasonNumber)}
-          onRequest={() =>
-            request({ case: 'season', value: { tmdbSeriesId, seasonNumber } })
+          onRequest={(audio) =>
+            request(
+              { case: 'season', value: { tmdbSeriesId, seasonNumber } },
+              audio,
+            )
           }
         />
       ) : null}

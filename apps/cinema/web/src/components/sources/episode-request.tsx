@@ -34,11 +34,12 @@ export function EpisodeRequest({
       progress={statuses.progressOf(sourceTarget)}
       disabled={isPending}
       label={`episode ${episodeNumber}`}
-      onRequest={() => request(target)}
-      onWatch={(mode) =>
+      onRequest={(audio) => request(target, audio)}
+      onWatch={(mode, audio) =>
         watch(
           target,
           mode,
+          audio,
           () =>
             void navigate({
               to: '/discover/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',

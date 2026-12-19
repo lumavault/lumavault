@@ -47,6 +47,7 @@ import {
   REQUEST_STATUS_REFRESH_MS,
 } from '#/components/sources/constants'
 import type { JobProgress } from '#/components/sources/request-progress'
+import { confirmAudio } from '#test/support/audio-language'
 import { renderCinema } from '#test/support/render-cinema'
 import {
   failVideo,
@@ -339,6 +340,7 @@ describe('Play now', () => {
     const playNow = await screen.findByRole('button', { name: 'Play now' })
     await waitFor(() => expect(playNow).toBeEnabled())
     fireEvent.click(playNow)
+    await confirmAudio()
 
     await waitFor(() =>
       expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
@@ -665,6 +667,7 @@ describe('Play now', () => {
     })
     await waitFor(() => expect(playNow).toBeEnabled())
     fireEvent.click(playNow)
+    await confirmAudio()
 
     await waitFor(() =>
       expect(history.location.pathname).toBe(
@@ -710,6 +713,7 @@ describe('Wait for quality', () => {
     })
     await waitFor(() => expect(button).toBeEnabled())
     fireEvent.click(button)
+    await confirmAudio()
 
     await waitFor(() =>
       expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
@@ -816,6 +820,7 @@ describe('Wait for quality', () => {
     })
     await waitFor(() => expect(button).toBeEnabled())
     fireEvent.click(button)
+    await confirmAudio()
 
     await waitFor(() =>
       expect(history.location.pathname).toBe(
