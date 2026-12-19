@@ -5,6 +5,7 @@ import {
   CrewRole,
   GenreSchema,
   PersonSchema,
+  TrailerSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import type { TitleCredits } from '#/components/title/cast-and-crew'
 
@@ -28,7 +29,12 @@ export function makeCrew(id: string, name: string, role: CrewRole) {
   return create(CrewMemberSchema, { person: makePerson(id, name), role })
 }
 
-export const NO_DETAILS: TitleCredits = { genres: [], cast: [], crew: [] }
+export const NO_DETAILS: TitleCredits = {
+  genres: [],
+  cast: [],
+  crew: [],
+  trailers: [],
+}
 
 export function makeDetails(
   init: Partial<TitleCredits> = {},
@@ -44,6 +50,9 @@ export function makeDetails(
       makeCast('p2', 'Jeremy Renner', 'Ian Donnelly'),
     ],
     crew: [makeCrew('p3', 'Denis Villeneuve', role)],
+    trailers: [
+      create(TrailerSchema, { youtubeKey: 'abc123', name: 'Official Trailer' }),
+    ],
     ...init,
   }
 }

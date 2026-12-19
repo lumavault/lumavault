@@ -3,6 +3,7 @@ import {
   type CastMember,
   type CrewMember,
   type Genre,
+  type Trailer,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { MediaRow } from '#/components/title/media-row'
 import { PersonCard } from '#/components/title/person-card'
@@ -12,6 +13,7 @@ export interface TitleCredits {
   genres: Genre[]
   cast: CastMember[]
   crew: CrewMember[]
+  trailers: Trailer[]
 }
 
 const CREW_LABELS: Record<number, string> = {

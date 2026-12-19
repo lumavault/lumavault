@@ -25,6 +25,7 @@ import {
 import { NotAvailableLabel } from '#/components/title/not-available'
 import { PlayButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
+import { TrailerButton } from '#/components/title/trailer-button'
 import { episodeCode } from '#/lib/format'
 import { nextEpisode, seasonLabel, sortedSeasons } from '#/lib/series'
 
@@ -115,6 +116,7 @@ export function SeriesDetails({
         actions={
           <>
             {nextAction}
+            <TrailerButton trailers={details.trailers} />
             {extraAction}
           </>
         }

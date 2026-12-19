@@ -47,4 +47,21 @@ describe('SeriesDetails', () => {
     expect(screen.getByText('TMDB score 8.7 out of 10')).toBeInTheDocument()
     expect(screen.getByText('Created by Dan Erickson')).toBeInTheDocument()
   })
+
+  it('shows a Trailer button only when a trailer is stored', async () => {
+    const series = makeFullSeries({ id: 's1', title: 'Severance' }, [
+      makeEpisode(1, 1),
+    ])
+    const { unmount } = renderComponent(
+      <SeriesDetails series={series} details={makeDetails()} />,
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Trailer' }),
+    ).toBeInTheDocument()
+    unmount()
+
+    renderComponent(<SeriesDetails series={series} details={NO_DETAILS} />)
+    await screen.findByRole('heading', { name: 'Season 1' })
+    expect(screen.queryByRole('button', { name: 'Trailer' })).toBeNull()
+  })
 })

@@ -8,6 +8,7 @@ import {
 import { ProgressBar } from '#/components/title/progress-bar'
 import { PlayButton, WatchedButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
+import { TrailerButton } from '#/components/title/trailer-button'
 import { formatRuntime } from '#/lib/format'
 import { canResume } from '#/lib/progress'
 
@@ -52,6 +53,7 @@ export function MovieDetails({
               playable={playable}
               watched={Boolean(movie.progress?.finished)}
             />
+            <TrailerButton trailers={details.trailers} />
             {extraAction}
             {resume ? (
               <ProgressBar
