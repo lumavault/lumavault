@@ -10,6 +10,25 @@ public enum DownloadState: String, Codable, Sendable {
     case stopped
 }
 
+// Why a download stopped for good. Resume can't continue any of them.
+public enum DownloadStopReason: String, Codable, Sendable, CaseIterable {
+    case fullDisk
+    case expired
+    case missingObject
+    case fileChanged
+    case removedFromDevice
+
+    public var message: String {
+        switch self {
+        case .fullDisk: return "Not enough space on this device."
+        case .expired: return "This download expired. Download it again."
+        case .missingObject: return "This title is no longer in the library."
+        case .fileChanged: return "This title was updated. Download it again."
+        case .removedFromDevice: return "Removed from this device. Download it again."
+        }
+    }
+}
+
 public struct DownloadedMovie: Codable, Equatable, Sendable {
     public var id: String
     public var title: String
@@ -101,6 +120,11 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     public var target: PlaybackTarget
     public var mediaFileID: String
     public var state: DownloadState
+    // Set only while the state is stopped.
+    public var stopReason: DownloadStopReason?
+    // The download master playlist from StartDownload, and when its links stop working.
+    public var sourceURL: URL?
+    public var expiresAt: Date?
     // Share of the asset fetched so far, from 0 to 1.
     public var progress: Double
     public var bytesDownloaded: Int64
@@ -117,6 +141,9 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
         target: PlaybackTarget,
         mediaFileID: String,
         state: DownloadState,
+        stopReason: DownloadStopReason? = nil,
+        sourceURL: URL? = nil,
+        expiresAt: Date? = nil,
         progress: Double = 0,
         bytesDownloaded: Int64 = 0,
         assetPath: String = "",
@@ -126,6 +153,9 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
         self.target = target
         self.mediaFileID = mediaFileID
         self.state = state
+        self.stopReason = stopReason
+        self.sourceURL = sourceURL
+        self.expiresAt = expiresAt
         self.progress = progress
         self.bytesDownloaded = bytesDownloaded
         self.assetPath = assetPath
@@ -141,6 +171,8 @@ public struct DownloadIndexStore: Sendable {
     public static let indexFileName = "index.json"
     // iOS spells the container path with or without this prefix.
     static let privatePrefix = "/private"
+    // Where AVAssetDownloadURLSession puts downloaded assets, under Library.
+    static let systemAssetFolderPrefix = "com.apple.UserManagedAssets"
 
     public let folder: URL
     public let homeDirectory: URL
@@ -157,6 +189,19 @@ public struct DownloadIndexStore: Sendable {
         self.folder = homeDirectory
             .appending(path: Self.downloadsFolderPath, directoryHint: .isDirectory)
             .appending(path: userID, directoryHint: .isDirectory)
+    }
+
+    // User IDs that have a downloads folder on this device. Normally at most one.
+    public static func userIDs(
+        homeDirectory: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    ) -> [String] {
+        let root = homeDirectory.appending(path: downloadsFolderPath, directoryHint: .isDirectory)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return names.filter { name in
+            var isDirectory: ObjCBool = false
+            let path = root.appending(path: name, directoryHint: .isDirectory).path
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }.sorted()
     }
 
     public var indexURL: URL {
@@ -222,6 +267,39 @@ public struct DownloadIndexStore: Sendable {
         let prefix = home.hasSuffix("/") ? home : home + "/"
         guard asset.hasPrefix(prefix) else { return nil }
         return String(asset.dropFirst(prefix.count))
+    }
+
+    // Asset paths every person folder on the device lists, or nil when an index can't be read,
+    // so the sweep never deletes assets it can't account for.
+    static func listedAssetPaths(homeDirectory: URL, userIDs: [String]) -> Set<String>? {
+        var listed = Set<String>()
+        for userID in userIDs {
+            guard let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory),
+                  let entries = try? store.load() else { return nil }
+            listed.formUnion(entries.map(\.assetPath).filter { !$0.isEmpty })
+        }
+        return listed
+    }
+
+    // Deletes downloaded assets in the system's asset folders that no index lists. Returns
+    // the deleted paths, relative to the home folder.
+    @discardableResult
+    public static func sweepUnlistedAssets(homeDirectory: URL, listed: Set<String>) -> [String] {
+        let fileManager = FileManager.default
+        let library = homeDirectory.appending(path: "Library", directoryHint: .isDirectory)
+        let folders = (try? fileManager.contentsOfDirectory(atPath: library.path)) ?? []
+        var removed: [String] = []
+        for folder in folders where folder.hasPrefix(Self.systemAssetFolderPrefix) {
+            let folderURL = library.appending(path: folder, directoryHint: .isDirectory)
+            for item in (try? fileManager.contentsOfDirectory(atPath: folderURL.path)) ?? [] {
+                let relative = "Library/\(folder)/\(item)"
+                guard !listed.contains(relative) else { continue }
+                if (try? fileManager.removeItem(at: folderURL.appending(path: item))) != nil {
+                    removed.append(relative)
+                }
+            }
+        }
+        return removed.sorted()
     }
 
     private static func canonicalPath(_ url: URL) -> String {

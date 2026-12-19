@@ -40,6 +40,12 @@ struct DownloadIndexTests {
         )
     }
 
+    // An engine with no download sessions, so nothing starts.
+    @MainActor
+    private static func engine(_ home: URL) -> DownloadEngine {
+        DownloadEngine(sessions: [], homeDirectory: home)
+    }
+
     private static func movieEntry() -> DownloadEntry {
         DownloadEntry(
             target: .movie(id: "movie-1"),
@@ -146,8 +152,8 @@ struct DownloadIndexTests {
         let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
         try store.save([Self.episodeEntry(), Self.movieEntry()])
 
-        let model = DownloadsViewModel(store: store, freeSpace: { 5_000 })
-        model.loadIfNeeded()
+        let model = DownloadsViewModel(engine: Self.engine(home), store: store, freeSpace: { 5_000 })
+        await model.loadIfNeeded()
         #expect(model.entries.count == 2)
         #expect(model.totalBytes == 3_000)
         #expect(model.freeBytes == 5_000)
@@ -159,7 +165,7 @@ struct DownloadIndexTests {
     }
 
     @MainActor
-    @Test func unreadableIndexIsNeverSavedOver() throws {
+    @Test func unreadableIndexIsNeverSavedOver() async throws {
         let home = Self.makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
@@ -167,8 +173,8 @@ struct DownloadIndexTests {
         let garbage = Data("not json".utf8)
         try garbage.write(to: store.indexURL)
 
-        let model = DownloadsViewModel(store: store, freeSpace: { nil })
-        model.loadIfNeeded()
+        let model = DownloadsViewModel(engine: Self.engine(home), store: store, freeSpace: { nil })
+        await model.loadIfNeeded()
         #expect(model.isIndexUnreadable)
         #expect(model.entries.isEmpty)
         #if DEBUG
@@ -206,11 +212,13 @@ struct DownloadIndexTests {
 
     #if DEBUG
     @MainActor
-    @Test func debugSeedAddsOneSampleEntryOnlyWhenAsked() throws {
+    @Test func debugSeedAddsOneSampleEntryOnlyWhenAsked() async throws {
         let home = Self.makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
-        let model = DownloadsViewModel(store: store, freeSpace: { nil })
+        let engine = Self.engine(home)
+        await engine.activate(store)
+        let model = DownloadsViewModel(engine: engine, store: store, freeSpace: { nil })
 
         model.seedSampleIfRequested(arguments: [])
         #expect(model.entries.isEmpty)
