@@ -7,6 +7,7 @@ import {
   type CandidateDropReason,
   type CandidateRanking,
 } from '#/lib/addons/index.js'
+import { normalizeStreams } from '#/lib/addons/normalize.js'
 import { describe, expect, it } from 'vitest'
 
 function candidate(
@@ -1031,5 +1032,183 @@ describe('rankCandidates with release history and season packs', () => {
         ),
       ),
     ).toEqual(['season-pack-40gib', 'single-ep-2gib'])
+  })
+})
+
+// A 1080p ranking for a Japanese title, with the viewer's audio choice on top.
+function japanese(
+  audioLanguage: string | null | undefined,
+  overrides: Partial<CandidateContext> = {},
+): CandidateContext {
+  return { ...at1080p('ja'), audioLanguage, ...overrides }
+}
+
+describe('rankCandidates with a chosen audio language', () => {
+  it('puts the chosen language first inside a tier, never above a better tier', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('english-1080p', { languages: ['en'], seeders: 900 }),
+        candidate('japanese-720p', {
+          languages: ['ja'],
+          resolution: '720p',
+          seeders: 900,
+        }),
+        candidate('dual-audio-1080p', { multiAudio: true, seeders: 5 }),
+      ],
+      japanese('ja'),
+    )
+    expect(labels(ranked)).toEqual([
+      'dual-audio-1080p',
+      'english-1080p',
+      'japanese-720p',
+    ])
+  })
+
+  it('ranks a release with no language hint between the chosen language and others', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('english', { languages: ['en'], seeders: 900 }),
+        candidate('no-hint', { seeders: 500 }),
+        candidate('japanese', { languages: ['ja'], seeders: 5 }),
+      ],
+      japanese('ja'),
+    )
+    expect(labels(ranked)).toEqual(['japanese', 'no-hint', 'english'])
+  })
+
+  it('puts the chosen language ahead of relay-servable releases in Wait for quality', () => {
+    const ranked = rankCandidates(
+      [
+        torrent('english-torrent', { languages: ['en'] }),
+        candidate('japanese-url', { languages: ['ja'] }),
+      ],
+      japanese('ja', { relayFirst: true }),
+    )
+    expect(labels(ranked)).toEqual(['japanese-url', 'english-torrent'])
+  })
+
+  it('accepts the chosen language even when it is not the original one', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('french', { languages: ['fr'] }),
+        candidate('english', { languages: ['en'] }),
+        candidate('japanese', { languages: ['ja'] }),
+        candidate('hindi', { languages: ['hi'] }),
+      ],
+      japanese('hi'),
+    )
+    expect(labels(ranked)).toEqual(['hindi', 'english', 'japanese'])
+    expect(dropReasons(ranked)).toEqual({ french: 'language' })
+  })
+
+  it('drops releases that name only other languages when the viewer chose stop', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('english', { languages: ['en'] }),
+        candidate('japanese', { languages: ['ja'] }),
+        candidate('multi-audio-english', {
+          languages: ['en'],
+          multiAudio: true,
+        }),
+        candidate('no-hint'),
+        candidate('hindi-and-english', { languages: ['hi', 'en'] }),
+      ],
+      japanese('hi', { stopWhenAudioMissing: true }),
+    )
+    expect(labels(ranked)).toEqual([
+      'multi-audio-english',
+      'hindi-and-english',
+      'no-hint',
+    ])
+    expect(dropReasons(ranked)).toEqual({
+      english: 'language',
+      japanese: 'language',
+    })
+  })
+
+  it('ranks the same with the language set to English or unset', () => {
+    const list = [
+      candidate('english', { languages: ['en'], seeders: 50 }),
+      candidate('japanese', { languages: ['ja'], seeders: 40 }),
+      candidate('dual-audio', { multiAudio: true, seeders: 30 }),
+      candidate('no-hint', { seeders: 60 }),
+      candidate('japanese-720p', { languages: ['ja'], resolution: '720p' }),
+      candidate('french', { languages: ['fr'] }),
+    ]
+    const unset = rankCandidates(list, at1080p('ja'))
+    expect(labels(unset)).toEqual([
+      'no-hint',
+      'english',
+      'japanese',
+      'dual-audio',
+      'japanese-720p',
+    ])
+    for (const context of [
+      japanese(null),
+      japanese(''),
+      japanese('en'),
+      japanese('EN', { stopWhenAudioMissing: true }),
+    ]) {
+      expect(rankCandidates(list, context)).toEqual(unset)
+    }
+  })
+
+  it('in Play now, goes after playing directly and resolution', () => {
+    const ranked = rankCandidates(
+      [
+        torrent('japanese-720p', { languages: ['ja'], resolution: '720p' }),
+        torrent('english-1080p', { languages: ['en'], seeders: 900 }),
+        torrent('japanese-1080p', { languages: ['ja'], seeders: 20 }),
+        torrent('english-direct', {
+          languages: ['en'],
+          resolution: '720p',
+          container: 'mp4',
+          audioCodec: 'aac',
+        }),
+      ],
+      asap({ originalLanguage: 'ja', audioLanguage: 'ja' }),
+    )
+    expect(labels(ranked)).toEqual([
+      'english-direct',
+      'japanese-1080p',
+      'english-1080p',
+      'japanese-720p',
+    ])
+  })
+
+  it('ranks the real Attack on Titan offers by their names', () => {
+    const offers = [
+      [
+        'Attack on Titan 2013 Seasons 1 to 4 Complete 1080p WEB x264 [i_c]',
+        900,
+      ],
+      ['Attack on Titan S01-S04 1080p WEB x264 English Dub', 400],
+      ['Attack on Titan S01-S04 1080p WEB x264 Dual Audio', 50],
+      ['Attack on Titan S01-S04 1080p WEB x264 JPN', 20],
+      ['Attack on Titan S01-S04 720p WEB x264 Japanese', 800],
+    ] as const
+    const candidates = normalizeStreams(
+      {
+        streams: offers.map(([name, seeders], index) => ({
+          name: 'Torrentio',
+          title: `${name}\n👤 ${seeders}`,
+          infoHash: String(index).repeat(40),
+          fileIdx: 0,
+        })),
+      },
+      'Attack on Titan',
+      null,
+    )
+    const ranked = rankCandidates(candidates, japanese('ja'))
+    // The [i_c] pack names no language, so ranking cannot tell it is English only. The
+    // downloader's audio check (LUM-454) drops it once its first pieces arrive.
+    // Labels are the add-on name line, then the release name.
+    expect(labels(ranked).map((label) => label.split('\n')[1])).toEqual([
+      'Attack on Titan S01-S04 1080p WEB x264 Dual Audio',
+      'Attack on Titan S01-S04 1080p WEB x264 JPN',
+      'Attack on Titan 2013 Seasons 1 to 4 Complete 1080p WEB x264 [i_c]',
+      'Attack on Titan S01-S04 1080p WEB x264 English Dub',
+      'Attack on Titan S01-S04 720p WEB x264 Japanese',
+    ])
   })
 })
