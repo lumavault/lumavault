@@ -58,8 +58,3 @@ export function parseBrowseSearch(
     ...(q ? { q } : {}),
   }
 }
-
-/** True when a type, genre or sort is set. The text query is not a filter. */
-export function hasBrowseFilters(search: BrowseSearch): boolean {
-  return Boolean(search.type || search.genre || search.sort)
-}

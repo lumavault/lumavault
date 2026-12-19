@@ -13,7 +13,6 @@ import {
   BROWSE_PAGE_SIZE,
   BROWSE_SORTS,
   DEFAULT_BROWSE_SORT,
-  hasBrowseFilters,
   type BrowseSearch,
 } from '#/lib/browse'
 import { FilmIcon, SearchXIcon } from 'lucide-react'
@@ -108,7 +107,8 @@ function BrowseEmpty({ search }: { search: BrowseSearch }) {
   const navigate = useNavigate({ from: '/browse' })
   const { q } = search
 
-  if (hasBrowseFilters(search)) {
+  // Sort alone never hides a title, so it does not make an empty page a filtered one.
+  if (search.type || search.genre) {
     return (
       <EmptyState
         className="border-0"

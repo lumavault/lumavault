@@ -42,9 +42,9 @@ export function BrowseControls({ search, genres }: BrowseControlsProps) {
     { value: ALL_GENRES, label: 'All genres' },
     ...genres.map((genre) => ({ value: genre.id, label: genre.name })),
   ]
-  // Until the genre list loads, the picked genre has no name yet; show nothing rather than its ID.
+  // Until the genre list loads, the picked genre has no name yet; show a generic label rather than its ID.
   if (search.genre && !genres.some((genre) => genre.id === search.genre)) {
-    genreItems.push({ value: search.genre, label: '' })
+    genreItems.push({ value: search.genre, label: 'Genre' })
   }
   const sortItems = SORTS.map((value) => ({
     value,
