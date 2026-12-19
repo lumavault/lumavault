@@ -7,6 +7,8 @@ struct StubResponse: Sendable {
     let status: Int
     let headers: [String: String]
     let body: Data
+    // Seconds before the reply goes out, without blocking the shared URL loading thread.
+    var delay: TimeInterval = 0
 
     init(status: Int = 200, headers: [String: String] = [:], body: Data = Data()) {
         self.status = status
@@ -63,6 +65,23 @@ final class StubURLProtocol: URLProtocol {
         let id = request.value(forHTTPHeaderField: Self.headerName)
         let handler = id.flatMap { key in Self.lock.withLock { Self.handlers[key] } }
         let reply = handler?(request, body) ?? StubResponse(status: 500)
+        guard reply.delay > 0 else {
+            send(reply)
+            return
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { [self] in
+            guard !isStopped.get() else { return }
+            send(reply)
+        }
+    }
+
+    override func stopLoading() {
+        isStopped.set(true)
+    }
+
+    private let isStopped = LockedBool()
+
+    private func send(_ reply: StubResponse) {
         let response = HTTPURLResponse(
             url: request.url!,
             statusCode: reply.status,
@@ -73,8 +92,6 @@ final class StubURLProtocol: URLProtocol {
         client?.urlProtocol(self, didLoad: reply.body)
         client?.urlProtocolDidFinishLoading(self)
     }
-
-    override func stopLoading() {}
 
     private func readBody(from request: URLRequest) -> Data? {
         if let body = request.httpBody {
@@ -118,4 +135,12 @@ final class FakeWebAuthPresenter: PortalWebAuthPresenter {
     func cancelActiveSession() {
         cancelCount += 1
     }
+}
+
+final class LockedBool: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func get() -> Bool { lock.withLock { value } }
+    func set(_ newValue: Bool) { lock.withLock { value = newValue } }
 }
