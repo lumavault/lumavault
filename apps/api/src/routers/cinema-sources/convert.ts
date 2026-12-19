@@ -544,11 +544,12 @@ export function requestModeToWire(mode: RequestModeValue): RequestMode {
   return MODE_TO_WIRE[mode]
 }
 
-/** The mode a viewer sees for a title: its job's mode while the job is queued or downloading. */
+// Queued and downloading jobs are active; the rest are history.
 function isActive(job: { status: DownloadJobStatusValue }): boolean {
   return job.status === 'queued' || job.status === 'downloading'
 }
 
+/** The mode a viewer sees for a title: its job's mode while the job is queued or downloading. */
 export function activeJobModeToWire(
   job: { status: DownloadJobStatusValue; mode: RequestModeValue } | undefined,
 ): RequestMode {
