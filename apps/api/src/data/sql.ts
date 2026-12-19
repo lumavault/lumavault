@@ -47,7 +47,7 @@ export interface PageCursor {
 
 // Postgres keeps microseconds but a JS Date only milliseconds, so pages sort and compare on
 // created_at truncated to milliseconds. That way a cursor round-trips exactly.
-function createdAtMs(column: AnyPgColumn): SQL {
+function createdAtMs(column: AnyPgColumn | SQL.Aliased): SQL {
   return sql`date_trunc('milliseconds', ${column})`
 }
 
@@ -83,7 +83,7 @@ export function keysetAfterTz(
 
 /** Orders rows newest first by creation time, then ID descending. */
 export function keysetOrderDesc(
-  createdAt: AnyPgColumn,
+  createdAt: AnyPgColumn | SQL.Aliased,
   id: AnyPgColumn,
 ): SQL[] {
   return [sql`${createdAtMs(createdAt)} desc`, sql`${id} desc`]
@@ -94,7 +94,7 @@ export function keysetOrderDesc(
  * uuid ID column.
  */
 export function keysetBeforeTz(
-  timestamp: AnyPgColumn,
+  timestamp: AnyPgColumn | SQL.Aliased,
   id: AnyPgColumn,
   cursor: PageCursor,
 ): SQL {

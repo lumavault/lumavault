@@ -8,7 +8,7 @@ import { useInfiniteQuery } from '@lumavault/ui/rpc'
 import { Link } from '@tanstack/react-router'
 import { useLoadMore } from '#/components/browse/use-load-more'
 import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
-import { BROWSE_PAGE_SIZE, type BrowseTab } from '#/lib/browse'
+import { BROWSE_KINDS, BROWSE_PAGE_SIZE, type BrowseTab } from '#/lib/browse'
 import { FilmIcon, SearchXIcon } from 'lucide-react'
 
 const GRID_CLASS =
@@ -44,7 +44,7 @@ function GridSkeleton() {
   )
 }
 
-// Shared layout and paging for the Movies and Series grids.
+// Layout, paging and empty states for a Browse grid.
 function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
   const canLoadMore =
     state.hasNextPage &&
@@ -111,46 +111,36 @@ function TitleGrid({ tab, query, state, count, children }: TitleGridProps) {
 
 const CARD_WIDTH = 'w-full'
 
-export function MoviesGrid({ query }: { query: string }) {
+// The Movies or Series grid, newest additions first.
+export function BrowseGrid({ tab, query }: { tab: BrowseTab; query: string }) {
   const result = useInfiniteQuery(
-    CinemaService.method.listMovies,
-    { query, pageSize: BROWSE_PAGE_SIZE, pageToken: '' },
+    CinemaService.method.listTitles,
+    {
+      query,
+      kind: BROWSE_KINDS[tab],
+      pageSize: BROWSE_PAGE_SIZE,
+      pageToken: '',
+    },
     {
       pageParamKey: 'pageToken',
       getNextPageParam: (page) => page.nextPageToken || undefined,
     },
   )
-  const movies = result.data?.pages.flatMap((page) => page.movies) ?? []
+  const items = result.data?.pages.flatMap((page) => page.items) ?? []
 
   return (
-    <TitleGrid tab="movies" query={query} state={result} count={movies.length}>
-      {movies.map((movie) => (
-        <li key={movie.id}>
-          <MovieCard movie={movie} widthClassName={CARD_WIDTH} />
-        </li>
-      ))}
-    </TitleGrid>
-  )
-}
-
-export function SeriesGrid({ query }: { query: string }) {
-  const result = useInfiniteQuery(
-    CinemaService.method.listSeries,
-    { query, pageSize: BROWSE_PAGE_SIZE, pageToken: '' },
-    {
-      pageParamKey: 'pageToken',
-      getNextPageParam: (page) => page.nextPageToken || undefined,
-    },
-  )
-  const series = result.data?.pages.flatMap((page) => page.series) ?? []
-
-  return (
-    <TitleGrid tab="series" query={query} state={result} count={series.length}>
-      {series.map((item) => (
-        <li key={item.id}>
-          <SeriesCard series={item} widthClassName={CARD_WIDTH} />
-        </li>
-      ))}
+    <TitleGrid tab={tab} query={query} state={result} count={items.length}>
+      {items.map(({ item }) =>
+        item.case === 'movie' ? (
+          <li key={item.value.id}>
+            <MovieCard movie={item.value} widthClassName={CARD_WIDTH} />
+          </li>
+        ) : item.case === 'series' ? (
+          <li key={item.value.id}>
+            <SeriesCard series={item.value} widthClassName={CARD_WIDTH} />
+          </li>
+        ) : null,
+      )}
     </TitleGrid>
   )
 }

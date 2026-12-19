@@ -10,6 +10,8 @@ import {
   CatalogKind,
   CinemaService,
   ShelfKind,
+  TitleSort,
+  type ListTitlesResponse,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { verifyTicket } from '#/auth/tickets.js'
@@ -151,6 +153,7 @@ describe('Cinema access guard', () => {
     ['GetHome', (c) => c.getHome({})],
     ['ListMovies', (c) => c.listMovies({})],
     ['ListSeries', (c) => c.listSeries({})],
+    ['ListTitles', (c) => c.listTitles({})],
     ['GetMovie', (c) => c.getMovie({ movieId: randomUUID() })],
     ['GetSeries', (c) => c.getSeries({ seriesId: randomUUID() })],
   ]
@@ -794,6 +797,129 @@ describe('ListMovies and ListSeries search and cursor pagination', () => {
         }),
       ),
     ).toBe(Code.InvalidArgument)
+  })
+})
+
+describe('ListTitles combined list', () => {
+  function titlesOf(res: ListTitlesResponse): string[] {
+    return res.items.map((entry) => entry.item.value?.title ?? '')
+  }
+
+  // Movies and series with files added one second apart, oldest first, plus unplayable ones.
+  async function seedMixedLibrary(): Promise<string[]> {
+    const base = Date.UTC(2026, 4, 1, 0, 0, 0)
+    const order = [
+      ['movie', 'Alien'],
+      ['series', 'Dark'],
+      ['movie', 'Dune'],
+      ['series', 'Dark Matter'],
+      ['movie', '100% Wolf'],
+    ] as const
+    for (let i = 0; i < order.length; i += 1) {
+      const [kind, title] = order[i]!
+      const addedAt = new Date(base + i * 1000)
+      if (kind === 'movie') {
+        const m = await insertMovie({ title })
+        await attachFile({ movieId: m.id, addedAt })
+      } else {
+        const s = await insertSeries({ title })
+        const ep = await insertEpisode(s.id)
+        await attachFile({ episodeId: ep.id, addedAt })
+      }
+    }
+    await insertMovie({ title: 'Dune: Unplayable' })
+    const unplayable = await insertSeries({ title: 'Dark Unplayable' })
+    await insertEpisode(unplayable.id)
+    return order.map(([, title]) => title).reverse()
+  }
+
+  it('lists movies and series together, newest file first, across pages', async () => {
+    const newestFirst = await seedMixedLibrary()
+    const client = cinemaClient(alice.headers)
+
+    const collected: string[] = []
+    let pageToken = ''
+    do {
+      const page = await client.listTitles({ pageSize: 2, pageToken })
+      expect(page.items.length).toBeLessThanOrEqual(2)
+      collected.push(...titlesOf(page))
+      pageToken = page.nextPageToken
+    } while (pageToken)
+    expect(collected).toEqual(newestFirst)
+
+    const sorted = await client.listTitles({ sort: TitleSort.RECENTLY_ADDED })
+    expect(titlesOf(sorted)).toEqual(newestFirst)
+    expect(sorted.person).toBeUndefined()
+  })
+
+  it('filters by kind and keeps series total size', async () => {
+    await seedMixedLibrary()
+    const client = cinemaClient(alice.headers)
+
+    const movies = await client.listTitles({ kind: CatalogKind.MOVIE })
+    expect(movies.items.every((e) => e.item.case === 'movie')).toBe(true)
+    expect(titlesOf(movies)).toEqual(['100% Wolf', 'Dune', 'Alien'])
+
+    const series = await client.listTitles({ kind: CatalogKind.SERIES })
+    expect(titlesOf(series)).toEqual(['Dark Matter', 'Dark'])
+    for (const entry of series.items) {
+      expect(entry.item.case).toBe('series')
+      if (entry.item.case === 'series') {
+        expect(entry.item.value.totalSizeBytes).toBe(1024n)
+      }
+    }
+  })
+
+  it('matches titles case-insensitively with literal wildcards', async () => {
+    await seedMixedLibrary()
+    const client = cinemaClient(alice.headers)
+
+    expect(titlesOf(await client.listTitles({ query: ' dArK ' }))).toEqual([
+      'Dark Matter',
+      'Dark',
+    ])
+    expect(titlesOf(await client.listTitles({ query: 'dune' }))).toEqual([
+      'Dune',
+    ])
+    expect(titlesOf(await client.listTitles({ query: '100%' }))).toEqual([
+      '100% Wolf',
+    ])
+    expect(
+      titlesOf(
+        await client.listTitles({ query: 'dark', kind: CatalogKind.MOVIE }),
+      ),
+    ).toEqual([])
+  })
+
+  it('rejects bad page tokens and unknown kinds', async () => {
+    const client = cinemaClient(alice.headers)
+    expect(await codeOf(client.listTitles({ kind: 99 as CatalogKind }))).toBe(
+      Code.InvalidArgument,
+    )
+    expect(
+      await codeOf(client.listTitles({ pageToken: 'not-valid-base64' })),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(
+        client.listTitles({
+          pageToken: encodePageToken({ createdAt: new Date(), id: 'not-uuid' }),
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+  })
+
+  it('answers Unimplemented for genre and person filters and other sorts', async () => {
+    const client = cinemaClient(alice.headers)
+    const requests = [
+      { genreId: randomUUID() },
+      { personId: randomUUID() },
+      { sort: TitleSort.TITLE },
+      { sort: TitleSort.YEAR },
+      { sort: TitleSort.SCORE },
+    ]
+    for (const request of requests) {
+      expect(await codeOf(client.listTitles(request))).toBe(Code.Unimplemented)
+    }
   })
 })
 
