@@ -25,7 +25,7 @@ export type MediaFileQuality = {
  */
 export type NewMediaFile = Pick<
   typeof cinemaMediaFiles.$inferInsert,
-  'objectId' | 'hlsVideoObjectId' | 'filename' | 'container' | 'addedAt'
+  'objectId' | 'filename' | 'container' | 'addedAt'
 > & { quality?: MediaFileQuality }
 
 /** Match filter for listing library media files. */
@@ -53,10 +53,10 @@ export type LinkMediaFileResult =
   | {
       status: 'linked'
       file: MediaFileRow
-      replacedObjectId: string | null
-      replacedHlsVideoObjectId: string | null
-      replacedSubtitleObjectIds: string[]
-      replacedAudioObjectIds: string[]
+      /** The original file this link removed from the target, or null when none. */
+      replacedFileId: string | null
+      /** Every object the removed file owned, for the caller to release. */
+      replacedObjectIds: string[]
     }
 
 /** Identifies either a movie or an episode target for a media file lookup. */

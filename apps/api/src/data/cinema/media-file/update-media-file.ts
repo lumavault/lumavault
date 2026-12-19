@@ -1,11 +1,10 @@
-import { listAudioTrackObjectIdsByMediaFileIds } from '#/data/cinema/audio/get-audio-tracks.js'
-import { listSubtitleObjectIdsByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaMediaFiles } from '#/db/schemas/cinema.js'
 import { and, eq, ne } from 'drizzle-orm'
 
+import { listMediaFileObjectIds } from './get-media-file-objects.js'
 import type {
   LinkMediaFileResult,
   MediaFileMatchTarget,
@@ -29,7 +28,7 @@ export async function lockMediaFileById(
 export interface LinkMediaFileInput {
   mediaFileId: string
   target: MediaFileMatchTarget
-  /** When true, removes any other original file on the target and returns its objectId for release. */
+  /** When true, removes any other original file on the target and returns its objects for release. */
   replaceExisting: boolean
   /** When true, leaves already-matched files untouched so background work never clobbers manual matches. */
   onlyIfUnmatched?: boolean
@@ -68,10 +67,8 @@ export async function linkMediaFileToTarget(
     return {
       status: 'linked',
       file: current,
-      replacedObjectId: null,
-      replacedHlsVideoObjectId: null,
-      replacedSubtitleObjectIds: [],
-      replacedAudioObjectIds: [],
+      replacedFileId: null,
+      replacedObjectIds: [],
     }
   }
 
@@ -84,10 +81,8 @@ export async function linkMediaFileToTarget(
       ? input.target.movieId
       : input.target.episodeId
 
-  let replacedObjectId: string | null = null
-  let replacedHlsVideoObjectId: string | null = null
-  let replacedSubtitleObjectIds: string[] = []
-  let replacedAudioObjectIds: string[] = []
+  let replacedFileId: string | null = null
+  let replacedObjectIds: string[] = []
   if (current.kind === 'original') {
     const [existing] = await db
       .select()
@@ -104,20 +99,13 @@ export async function linkMediaFileToTarget(
       if (!input.replaceExisting) {
         return { status: 'target_occupied' }
       }
-      // Collect attached subtitle and audio object IDs before the cascade removes their rows.
-      replacedSubtitleObjectIds = await listSubtitleObjectIdsByMediaFileId(
-        db,
-        existing.id,
-      )
-      replacedAudioObjectIds = await listAudioTrackObjectIdsByMediaFileIds(db, [
-        existing.id,
-      ])
+      // Collect every owned object before the cascade removes the rows that name them.
+      replacedObjectIds = await listMediaFileObjectIds(db, existing.id)
       // Remove the old original first so the partial unique index accepts the new link.
       await db
         .delete(cinemaMediaFiles)
         .where(eq(cinemaMediaFiles.id, existing.id))
-      replacedObjectId = existing.objectId
-      replacedHlsVideoObjectId = existing.hlsVideoObjectId
+      replacedFileId = existing.id
     }
   }
 
@@ -134,10 +122,8 @@ export async function linkMediaFileToTarget(
   return {
     status: 'linked',
     file: updated!,
-    replacedObjectId,
-    replacedHlsVideoObjectId,
-    replacedSubtitleObjectIds,
-    replacedAudioObjectIds,
+    replacedFileId,
+    replacedObjectIds,
   }
 }
 

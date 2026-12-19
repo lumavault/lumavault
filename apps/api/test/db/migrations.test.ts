@@ -19,7 +19,7 @@ import {
   pushSchema,
   type DrizzleSnapshotJSON,
 } from 'drizzle-kit/api'
-import { is, sql } from 'drizzle-orm'
+import { eq, is, sql } from 'drizzle-orm'
 import {
   getTableConfig,
   isPgEnum,
@@ -586,6 +586,52 @@ describe('My List TMDB ID migration', () => {
           addedAt: new Date('2026-02-01T00:00:00Z'),
         },
       ])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})
+
+describe('video variants migration', () => {
+  it('moves each HLS video object into a variant row of its media file', async () => {
+    const legacy = await createTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', '0028_video_variants')
+      await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
+        ['mp4-a', 'hls-a', 'mp4-b'].map((objectId) => ({
+          objectId,
+          app: 'cinema' as const,
+          bytes: 10n,
+        })),
+      )
+      await legacy.db.execute(sql`
+        insert into cinema.media_files (object_id, hls_video_object_id, filename, container, added_at)
+        values ('mp4-a', 'hls-a', 'a.mp4', 'mp4', '2026-01-02T00:00:00Z'),
+          ('mp4-b', null, 'b.mp4', 'mp4', '2026-01-03T00:00:00Z')
+      `)
+
+      await migrateAll(legacy.pool)
+
+      const variants = await legacy.db
+        .select({
+          file: cinemaSchemaTables.cinemaMediaFiles,
+          variant: cinemaSchemaTables.cinemaVideoVariants,
+        })
+        .from(cinemaSchemaTables.cinemaVideoVariants)
+        .innerJoin(
+          cinemaSchemaTables.cinemaMediaFiles,
+          eq(
+            cinemaSchemaTables.cinemaMediaFiles.id,
+            cinemaSchemaTables.cinemaVideoVariants.mediaFileId,
+          ),
+        )
+      expect(
+        variants.map((v) => [
+          v.file.objectId,
+          v.variant.objectId,
+          v.variant.createdAt.toISOString(),
+        ]),
+      ).toEqual([['mp4-a', 'hls-a', '2026-01-02T00:00:00.000Z']])
     } finally {
       await legacy.drop()
     }

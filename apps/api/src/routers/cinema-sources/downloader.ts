@@ -58,6 +58,7 @@ import {
   recordReleaseFailure,
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
@@ -456,13 +457,15 @@ async function finishJob(
     }
     const file = await createMediaFile(tx, {
       objectId,
-      hlsVideoObjectId: audio.hlsVideoObjectId,
       filename: stored.filename,
       container,
       quality,
       // An upgrade keeps the title's place in Recently added.
       addedAt: current?.addedAt,
     })
+    if (audio.hlsVideoObjectId) {
+      await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
+    }
     await createAudioTracks(tx, file.id, audio.tracks)
     const linked = await linkMediaFileToTarget(tx, {
       mediaFileId: file.id,
@@ -471,7 +474,7 @@ async function finishJob(
     })
     if (
       linked.status !== 'linked' ||
-      linked.replacedObjectId !== (current?.objectId ?? null)
+      linked.replacedFileId !== (current?.id ?? null)
     ) {
       // The title's file changed after the check above; roll back and let it retry.
       throw new ConnectError(
@@ -479,15 +482,10 @@ async function finishJob(
         Code.Aborted,
       )
     }
-    // Subtitles and audio renditions stay with the old copy and go with it.
+    // Every object of the old copy, subtitles and audio included, goes with it.
     await createPendingReleases(
       tx,
-      [
-        linked.replacedObjectId,
-        linked.replacedHlsVideoObjectId,
-        ...linked.replacedSubtitleObjectIds,
-        ...linked.replacedAudioObjectIds,
-      ].filter((id) => id !== null),
+      linked.replacedObjectIds,
       new Date(Date.now() + REPLACED_COPY_RELEASE_DELAY_MS),
     )
     await updateLeasedDownloadJob(tx, lease, {

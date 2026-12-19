@@ -29,6 +29,7 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
@@ -924,8 +925,11 @@ describe('AddMediaFile', () => {
       hlsVideoObjectId: hlsVideoUpload.objectId,
     })
 
-    const stored = await getMediaFileById(database.db, added.file!.id)
-    expect(stored?.file.hlsVideoObjectId).toBe(hlsVideoUpload.objectId)
+    const variants = await database.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, added.file!.id))
+    expect(variants.map((v) => v.objectId)).toEqual([hlsVideoUpload.objectId])
 
     // Unpaired HLS video arguments reject and release newly uploaded primary and audio objects.
     const unpairedMain = await prepareSharedCinemaUpload(superAdmin, mp4, {

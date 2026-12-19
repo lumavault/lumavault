@@ -12,6 +12,7 @@ import {
   cinemaMovies,
   cinemaSeries,
   cinemaSubtitleTracks,
+  cinemaVideoVariants,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
@@ -217,9 +218,7 @@ describe('media files', () => {
     expect(a?.kind).toBe('original')
     expect(a?.movieId).toBeNull()
     expect(a?.episodeId).toBeNull()
-    expect(a?.hlsVideoObjectId).toBeNull()
     expect(b?.kind).toBe('original')
-    expect(b?.hlsVideoObjectId).toBeNull()
   })
 
   it('refuses a media file that points at both a movie and an episode', async () => {
@@ -308,48 +307,51 @@ describe('media files', () => {
       'media_files_object_id_unique',
     )
   })
+})
 
-  it('requires hls_video_object_id to reference a unique claimed IAM object and restricts claim deletes', async () => {
-    const firstObj = await claimCinemaObject()
-    await expectConstraint(
-      database.db.insert(cinemaMediaFiles).values({
-        objectId: firstObj,
-        hlsVideoObjectId: 'missing-hls-claim',
-        filename: 'MissingHls.mp4',
-        container: 'mp4',
-      }),
-      'media_files_hls_video_object_id_object_claims_object_id_fk',
-    )
-
-    const hlsObj = await claimCinemaObject()
-    const [created] = await database.db
+describe('video variants', () => {
+  it('requires a unique claimed object, cascades with the media file and restricts claim deletes', async () => {
+    const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: firstObj,
-        hlsVideoObjectId: hlsObj,
+        objectId: await claimCinemaObject(),
         filename: 'WithHls.mp4',
         container: 'mp4',
       })
       .returning()
-    expect(created?.hlsVideoObjectId).toBe(hlsObj)
-
-    const secondObj = await claimCinemaObject()
     await expectConstraint(
-      database.db.insert(cinemaMediaFiles).values({
-        objectId: secondObj,
-        hlsVideoObjectId: hlsObj,
-        filename: 'DuplicateHls.mp4',
-        container: 'mp4',
-      }),
-      'media_files_hls_video_object_id_unique',
+      database.db
+        .insert(cinemaVideoVariants)
+        .values({ mediaFileId: file!.id, objectId: 'missing-variant-claim' }),
+      'video_variants_object_id_object_claims_object_id_fk',
     )
 
+    const variantObj = await claimCinemaObject()
+    await database.db
+      .insert(cinemaVideoVariants)
+      .values({ mediaFileId: file!.id, objectId: variantObj })
+    await expectConstraint(
+      database.db
+        .insert(cinemaVideoVariants)
+        .values({ mediaFileId: file!.id, objectId: variantObj }),
+      'video_variants_object_id_unique',
+    )
     await expectConstraint(
       database.db
         .delete(iamObjectClaims)
-        .where(eq(iamObjectClaims.objectId, hlsObj)),
-      'media_files_hls_video_object_id_object_claims_object_id_fk',
+        .where(eq(iamObjectClaims.objectId, variantObj)),
+      'video_variants_object_id_object_claims_object_id_fk',
     )
+
+    await database.db
+      .delete(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, file!.id))
+    expect(
+      await database.db
+        .select()
+        .from(cinemaVideoVariants)
+        .where(eq(cinemaVideoVariants.mediaFileId, file!.id)),
+    ).toEqual([])
   })
 })
 
@@ -535,6 +537,57 @@ describe('audio tracks', () => {
         objectId: 'unclaimed-audio-object',
       }),
       'audio_tracks_object_id_object_claims_object_id_fk',
+    )
+  })
+
+  it('allows an AAC fallback only next to a claimed unique track object', async () => {
+    const [file] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: await claimCinemaObject(),
+        filename: 'Fallback.mp4',
+        container: 'mp4',
+      })
+      .returning()
+    const fallbackObj = await claimCinemaObject()
+
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: 0,
+        aacFallbackObjectId: fallbackObj,
+      }),
+      'audio_tracks_fallback_needs_object',
+    )
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: 0,
+        objectId: await claimCinemaObject(),
+        aacFallbackObjectId: 'missing-fallback-claim',
+      }),
+      'audio_tracks_aac_fallback_object_id_object_claims_object_id_fk',
+    )
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file!.id,
+      streamIndex: 0,
+      objectId: await claimCinemaObject(),
+      aacFallbackObjectId: fallbackObj,
+    })
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        mediaFileId: file!.id,
+        streamIndex: 1,
+        objectId: await claimCinemaObject(),
+        aacFallbackObjectId: fallbackObj,
+      }),
+      'audio_tracks_aac_fallback_object_id_unique',
+    )
+    await expectConstraint(
+      database.db
+        .delete(iamObjectClaims)
+        .where(eq(iamObjectClaims.objectId, fallbackObj)),
+      'audio_tracks_aac_fallback_object_id_object_claims_object_id_fk',
     )
   })
 
@@ -833,6 +886,7 @@ describe('migrations', () => {
         'sources',
         'subtitle_tracks',
         'title_genres',
+        'video_variants',
         'watch_progress',
       ])
     } finally {
