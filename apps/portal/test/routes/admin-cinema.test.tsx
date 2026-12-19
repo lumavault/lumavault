@@ -326,15 +326,27 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     await waitFor(() => expect(deleteFiles).toHaveLength(4))
   })
 
-  it('shows the Sources card below the library files', async () => {
-    renderCinema()
+  it('splits the page into tabs and keeps the open tab in the URL', async () => {
+    const { router } = renderCinema()
 
-    const library = await screen.findByText('Library files')
-    const sources = await screen.findByText('Sources')
+    // The library opens first, and the other sections stay off the page.
+    expect(await screen.findByText('Library files')).toBeInTheDocument()
+    expect(screen.queryByText('Sources')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+    expect(await screen.findByText('Sources')).toBeInTheDocument()
+    expect(screen.queryByText('Library files')).not.toBeInTheDocument()
+    expect(router.state.location.search).toEqual({ tab: 'settings' })
+  })
+
+  it('opens the tab the URL names', async () => {
+    renderPortal({
+      initialPath: '/admin/cinema?tab=downloads',
+      iamHandlers: { getViewer: () => superAdminViewer() },
+    })
     expect(
-      library.compareDocumentPosition(sources) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+      await screen.findByRole('tab', { name: 'Downloads', selected: true }),
+    ).toBeInTheDocument()
   })
 
   it('searches unmatched filenames on the server as you type and selects rows', async () => {

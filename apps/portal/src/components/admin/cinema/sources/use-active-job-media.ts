@@ -21,7 +21,10 @@ import {
 } from '#/components/admin/cinema/sources/download-queue-model'
 
 const ACTIVE_EVENTS_STALE_MS = 4000
+// Each detailed job polls its own events, so only the jobs nearest the front get them.
 const MAX_ENRICHED_ACTIVE_JOBS = 25
+// One catalog search per title, so a long queue of different movies does not flood the catalog.
+const MAX_ARTWORK_LOOKUPS = 40
 
 export interface ActiveJobMedia {
   downloading: EnrichedJob[]
@@ -32,15 +35,17 @@ export interface ActiveJobMedia {
 export function useActiveJobMedia(jobs: DownloadJob[]): ActiveJobMedia {
   const transport = useTransport()
 
-  // Running jobs first, then the queue from its front. The API lists newest first, which
-  // would keep the jobs that run last and drop the ones that run next.
+  // Running jobs first, then the queue from its front, so the jobs that run next get details.
   const activeJobs = React.useMemo(
-    () =>
-      [
-        ...jobs.filter(isDownloadingJob),
-        ...jobs.filter(isQueuedJob).sort(compareJobsByPriorityAge),
-      ].slice(0, MAX_ENRICHED_ACTIVE_JOBS),
+    () => [
+      ...jobs.filter(isDownloadingJob),
+      ...jobs.filter(isQueuedJob).sort(compareJobsByPriorityAge),
+    ],
     [jobs],
+  )
+  const detailedJobs = React.useMemo(
+    () => activeJobs.slice(0, MAX_ENRICHED_ACTIVE_JOBS),
+    [activeJobs],
   )
 
   const lookups = React.useMemo(() => {
@@ -51,11 +56,11 @@ export function useActiveJobMedia(jobs: DownloadJob[]): ActiveJobMedia {
         unique.set(lookup.key, lookup)
       }
     }
-    return [...unique.values()]
+    return [...unique.values()].slice(0, MAX_ARTWORK_LOOKUPS)
   }, [activeJobs])
 
   const eventQueries = useQueries({
-    queries: activeJobs.map((job) => ({
+    queries: detailedJobs.map((job) => ({
       ...createQueryOptions(
         CinemaSourcesService.method.getDownloadJobEvents,
         { jobId: job.id },

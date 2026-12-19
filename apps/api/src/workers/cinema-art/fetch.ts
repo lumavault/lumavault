@@ -7,7 +7,6 @@ import {
   ART_MIME_DEFAULT_EXTENSIONS,
   DEFAULT_TMDB_IMAGE_BASE_URL,
   MAX_ART_IMAGE_BYTES,
-  TMDB_ART_FALLBACK_SIZES,
   TMDB_ART_SIZES,
 } from './constants.js'
 
@@ -279,27 +278,11 @@ export async function fetchTmdbImageAtSize(
   return { bytes, mimeType, filename }
 }
 
-/**
- * Fetches one TMDB poster, backdrop, episode still, or person photo at its configured size.
- * Kinds fetched at original size fall back to their largest fixed TMDB size if the image exceeds maxBytes.
- */
-export async function fetchTmdbImage(
+/** Fetches one TMDB poster, backdrop, episode still, or person photo at its fixed size tier. */
+export function fetchTmdbImage(
   kind: ArtKind,
   path: string,
   options: FetchTmdbImageOptions = {},
 ): Promise<FetchedArtImage> {
-  const primarySize: string = TMDB_ART_SIZES[kind]
-  const fallbackSize: string = TMDB_ART_FALLBACK_SIZES[kind]
-  try {
-    return await fetchTmdbImageAtSize(kind, primarySize, path, options)
-  } catch (err) {
-    if (
-      err instanceof ArtFetchError &&
-      err.reason === 'too_large' &&
-      fallbackSize !== primarySize
-    ) {
-      return fetchTmdbImageAtSize(kind, fallbackSize, path, options)
-    }
-    throw err
-  }
+  return fetchTmdbImageAtSize(kind, TMDB_ART_SIZES[kind], path, options)
 }

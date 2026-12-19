@@ -54,7 +54,7 @@ const DUNE: EvictionInit = {
 function renderEvictions(pages: Record<string, ListEvictionsResponseInit>) {
   const calls = { list: [] as ListEvictionsRequest[] }
   renderPortal({
-    initialPath: '/admin/cinema',
+    initialPath: '/admin/cinema?tab=evictions',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, {}),
