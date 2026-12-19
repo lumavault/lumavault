@@ -103,6 +103,9 @@ export const module: ApiModule = {
           Code.Unimplemented,
         )
       }
+      if (!(req.kind in CatalogKind)) {
+        throw new ConnectError('kind is not valid', Code.InvalidArgument)
+      }
       const query = req.query.trim() || undefined
       const withMovies = req.kind !== CatalogKind.SERIES
       const withSeries = req.kind !== CatalogKind.MOVIE

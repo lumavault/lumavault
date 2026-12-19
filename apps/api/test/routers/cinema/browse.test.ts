@@ -891,8 +891,11 @@ describe('ListTitles combined list', () => {
     ).toEqual([])
   })
 
-  it('rejects bad page tokens', async () => {
+  it('rejects bad page tokens and unknown kinds', async () => {
     const client = cinemaClient(alice.headers)
+    expect(await codeOf(client.listTitles({ kind: 99 as CatalogKind }))).toBe(
+      Code.InvalidArgument,
+    )
     expect(
       await codeOf(client.listTitles({ pageToken: 'not-valid-base64' })),
     ).toBe(Code.InvalidArgument)
