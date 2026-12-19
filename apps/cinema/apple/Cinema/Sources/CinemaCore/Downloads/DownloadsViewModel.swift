@@ -6,69 +6,75 @@ import Observation
 @Observable
 @MainActor
 public final class DownloadsViewModel {
-    public private(set) var entries: [DownloadEntry] = []
     public private(set) var freeBytes: Int64?
-    public private(set) var errorMessage: String?
-    // Set when index.json exists but can't be read, so nothing saves over it.
-    public private(set) var isIndexUnreadable = false
 
     public let store: DownloadIndexStore
+    public let engine: DownloadEngine
     private let freeSpace: @Sendable () -> Int64?
     private var hasLoaded = false
     private var isDeleting = false
 
     public init(
+        engine: DownloadEngine,
         store: DownloadIndexStore,
         freeSpace: (@Sendable () -> Int64?)? = nil
     ) {
+        self.engine = engine
         self.store = store
         let home = store.homeDirectory
         self.freeSpace = freeSpace ?? { DownloadsViewModel.availableCapacity(at: home) }
+    }
+
+    // The engine's list, once it holds this person's downloads.
+    private var isOpen: Bool {
+        engine.store?.folder == store.folder
+    }
+
+    public var entries: [DownloadEntry] {
+        isOpen ? engine.entries : []
+    }
+
+    public var errorMessage: String? {
+        isOpen ? engine.errorMessage : nil
+    }
+
+    // Set when index.json exists but can't be read, so nothing saves over it.
+    public var isIndexUnreadable: Bool {
+        isOpen && engine.isIndexUnreadable
     }
 
     public var totalBytes: Int64 {
         entries.reduce(0) { $0 + $1.bytesDownloaded }
     }
 
-    public func loadIfNeeded() {
+    public func loadIfNeeded() async {
+        refreshFreeSpace()
         guard !hasLoaded else { return }
         hasLoaded = true
-        reload()
+        await engine.activate(store)
         #if DEBUG
         seedSampleIfRequested()
         #endif
-    }
-
-    public func reload() {
-        do {
-            entries = try store.load()
-            errorMessage = nil
-            isIndexUnreadable = false
-        } catch {
-            entries = []
-            isIndexUnreadable = true
-        }
-        refreshFreeSpace()
     }
 
     public func refreshFreeSpace() {
         freeBytes = freeSpace()
     }
 
-    // Removing a multi-gigabyte asset package runs off the main actor. One delete runs at a
-    // time so a second one never saves a list that still holds the first.
+    public func pause(_ entry: DownloadEntry) {
+        engine.pause(entry.id)
+    }
+
+    public func resume(_ entry: DownloadEntry) async {
+        await engine.resume(entry.id)
+    }
+
+    // One delete runs at a time so a second one never saves a list that still holds the first.
     public func delete(_ entry: DownloadEntry) async {
-        guard !isIndexUnreadable, !isDeleting else { return }
+        guard isOpen, !isDeleting else { return }
         isDeleting = true
         defer { isDeleting = false }
-        let store = store
-        let current = entries
-        do {
-            entries = try await Task.detached { try store.delete(entry, from: current) }.value
-            errorMessage = nil
-        } catch {
-            errorMessage = "Couldn't delete this download."
-        }
+        await engine.delete(entry)
         refreshFreeSpace()
     }
 
@@ -84,8 +90,8 @@ public final class DownloadsViewModel {
     public static let seedLaunchArgument = "-SeedSampleDownload"
 
     public func seedSampleIfRequested(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        guard arguments.contains(Self.seedLaunchArgument), !isIndexUnreadable else { return }
-        let sample = DownloadEntry(
+        guard arguments.contains(Self.seedLaunchArgument), isOpen else { return }
+        engine.seed(DownloadEntry(
             target: .movie(id: "sample-movie"),
             mediaFileID: "sample-media-file",
             state: .downloading,
@@ -111,14 +117,7 @@ public final class DownloadsViewModel {
                 ],
                 originalLanguage: "en"
             )
-        )
-        guard !entries.contains(where: { $0.id == sample.id }) else { return }
-        do {
-            try store.save(entries + [sample])
-            entries.append(sample)
-        } catch {
-            errorMessage = "Couldn't add the sample download."
-        }
+        ))
     }
     #endif
 }

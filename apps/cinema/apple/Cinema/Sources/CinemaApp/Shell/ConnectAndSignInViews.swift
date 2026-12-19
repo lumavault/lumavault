@@ -343,6 +343,10 @@ struct AccountSheetView: View {
                 }
                 .listRowBackground(CinemaTheme.card)
 
+                #if os(iOS)
+                DownloadSettingsSection(engine: .shared)
+                #endif
+
                 Section {
                     Button("Sign out", role: .destructive) {
                         dismiss()
@@ -384,6 +388,27 @@ struct AccountSheetView: View {
         .preferredColorScheme(.dark)
     }
 }
+
+#if os(iOS)
+// Download over cellular, kept per device. Flipping it moves running downloads over.
+private struct DownloadSettingsSection: View {
+    let engine: DownloadEngine
+
+    var body: some View {
+        Section {
+            Toggle("Download over cellular", isOn: Binding(
+                get: { engine.allowsCellular },
+                set: { allowed in Task { await engine.setAllowsCellular(allowed) } }
+            ))
+        } header: {
+            Text("Downloads")
+        } footer: {
+            Text("When off, downloads wait for Wi-Fi. Personal Hotspot and Low Data Mode count as cellular.")
+        }
+        .listRowBackground(CinemaTheme.card)
+    }
+}
+#endif
 
 private struct AuthCardContainer<Content: View>: View {
     let icon: String

@@ -10,7 +10,9 @@ struct DownloadsView: View {
 
     init(userID: String, router: CinemaRouter) {
         self.router = router
-        _model = State(initialValue: DownloadIndexStore(userID: userID).map { DownloadsViewModel(store: $0) })
+        _model = State(initialValue: DownloadIndexStore(userID: userID).map {
+            DownloadsViewModel(engine: .shared, store: $0)
+        })
     }
 
     var body: some View {
@@ -37,8 +39,7 @@ struct DownloadsView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task {
-            model?.loadIfNeeded()
-            model?.refreshFreeSpace()
+            await model?.loadIfNeeded()
         }
         .confirmationDialog(
             "Delete download?",
@@ -90,7 +91,12 @@ struct DownloadsView: View {
         } else {
             List {
                 ForEach(model.entries) { entry in
-                    DownloadRow(entry: entry, posterURL: model.store.posterURL(for: entry))
+                    DownloadRow(
+                        entry: entry,
+                        posterURL: model.store.posterURL(for: entry),
+                        onPause: { model.pause(entry) },
+                        onResume: { Task { await model.resume(entry) } }
+                    )
                         .listRowBackground(CinemaTheme.background)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button("Delete", systemImage: "trash", role: .destructive) {
@@ -149,6 +155,13 @@ private enum DownloadRowText {
         }
     }
 
+    static func status(_ entry: DownloadEntry) -> String {
+        if entry.state == .stopped, let reason = entry.stopReason {
+            return reason.message
+        }
+        return "\(state(entry.state)) · \(bytes(entry.bytesDownloaded))"
+    }
+
     static func state(_ state: DownloadState) -> String {
         switch state {
         case .waiting: return "Waiting"
@@ -167,6 +180,8 @@ private enum DownloadRowText {
 private struct DownloadRow: View {
     let entry: DownloadEntry
     let posterURL: URL?
+    let onPause: () -> Void
+    let onResume: () -> Void
     @State private var posterImage: UIImage?
 
     var body: some View {
@@ -187,24 +202,44 @@ private struct DownloadRow: View {
                         .foregroundStyle(CinemaTheme.mutedForeground)
                         .lineLimit(1)
                 }
-                if entry.state != .downloaded {
+                if entry.state != .downloaded, entry.state != .stopped {
                     ProgressView(value: min(max(entry.progress, 0), 1))
                         .tint(CinemaTheme.accent)
                         .padding(.top, 2)
                 }
-                Text("\(DownloadRowText.state(entry.state)) · \(DownloadRowText.bytes(entry.bytesDownloaded))")
+                Text(DownloadRowText.status(entry))
                     .font(.caption)
                     .foregroundStyle(CinemaTheme.mutedForeground)
             }
+            .accessibilityElement(children: .combine)
+
+            Spacer(minLength: 0)
+            control
         }
         .padding(.vertical, 6)
-        .accessibilityElement(children: .combine)
         .task(id: posterURL) {
             guard let posterURL else {
                 posterImage = nil
                 return
             }
             posterImage = await Task.detached { UIImage(contentsOfFile: posterURL.path) }.value
+        }
+    }
+
+    @ViewBuilder
+    private var control: some View {
+        if entry.isActive {
+            Button("Pause", systemImage: "pause.circle", action: onPause)
+                .labelStyle(.iconOnly)
+                .font(.title2)
+                .buttonStyle(.borderless)
+                .foregroundStyle(CinemaTheme.foreground)
+        } else if entry.state == .paused {
+            Button("Resume", systemImage: "arrow.down.circle", action: onResume)
+                .labelStyle(.iconOnly)
+                .font(.title2)
+                .buttonStyle(.borderless)
+                .foregroundStyle(CinemaTheme.accent)
         }
     }
 
