@@ -1,8 +1,11 @@
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  AddToMyListResponseSchema,
   GetMovieResponseSchema,
+  GetMyListIdsResponseSchema,
   SetWatchedResponseSchema,
+  type AddToMyListRequest,
   type Movie,
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -115,5 +118,31 @@ describe('Movie page', () => {
         name: "This movie isn't in the library",
       }),
     ).toBeInTheDocument()
+  })
+
+  it('saves an evicted movie to My List from its page', async () => {
+    let saved: string[] = []
+    const requests: AddToMyListRequest[] = []
+    renderMovie(makeMovie({ id: 'm-dune', title: 'Dune', available: false }), {
+      getMyListIds: () =>
+        create(GetMyListIdsResponseSchema, { movieIds: saved }),
+      addToMyList: (request: AddToMyListRequest) => {
+        requests.push(request)
+        saved = ['m-dune']
+        return create(AddToMyListResponseSchema)
+      },
+    })
+
+    const button = await screen.findByRole('button', { name: 'My List' })
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(button)
+
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'))
+    expect(requests[0]!.title?.target).toEqual({
+      case: 'movieId',
+      value: 'm-dune',
+    })
   })
 })

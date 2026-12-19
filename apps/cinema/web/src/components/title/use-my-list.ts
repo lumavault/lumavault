@@ -1,0 +1,95 @@
+import { createClient } from '@connectrpc/connect'
+import {
+  CinemaService,
+  type GetMyListIdsResponse,
+  type TitleRef,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  createConnectQueryKey,
+  useQuery,
+  useQueryClient,
+  useTransport,
+} from '@lumavault/ui/rpc'
+import { useMutation, useMutationState } from '@tanstack/react-query'
+import { toast } from 'sonner'
+
+export type MyListTitle = Exclude<TitleRef['target'], { case: undefined }>
+
+interface MyListChange {
+  title: MyListTitle
+  saved: boolean
+}
+
+const MY_LIST_MUTATION_KEY = ['cinema-my-list']
+
+const idsKey = createConnectQueryKey({
+  schema: CinemaService.method.getMyListIds,
+  cardinality: undefined,
+})
+const listKey = createConnectQueryKey({
+  schema: CinemaService.method.listMyList,
+  cardinality: undefined,
+})
+
+function isSaved(ids: GetMyListIdsResponse, title: MyListTitle) {
+  const list = title.case === 'movieId' ? ids.movieIds : ids.seriesIds
+  return list.includes(title.value)
+}
+
+function sameTitle(a: MyListTitle, b: MyListTitle) {
+  return a.case === b.case && a.value === b.value
+}
+
+// Reads whether a title is on My List and saves or removes it. While a press is pending its state is shown
+// over the fetched IDs, so a refetch started by another action, such as Watched, cannot undo it.
+export function useMyList(title: MyListTitle) {
+  const queryClient = useQueryClient()
+  const transport = useTransport()
+  const ids = useQuery(CinemaService.method.getMyListIds, {})
+  const pending = useMutationState({
+    filters: { mutationKey: MY_LIST_MUTATION_KEY, status: 'pending' },
+    select: (mutation) => mutation.state.variables as MyListChange | undefined,
+  })
+  const mutation = useMutation({
+    mutationKey: MY_LIST_MUTATION_KEY,
+    // Presses for one title run one at a time, so the server ends in the state of the last press.
+    scope: { id: `cinema-my-list-${title.case}-${title.value}` },
+    mutationFn: async ({ title, saved }: MyListChange) => {
+      const client = createClient(CinemaService, transport)
+      const request = { title: { target: title } }
+      if (saved) {
+        await client.addToMyList(request)
+      } else {
+        await client.removeFromMyList(request)
+      }
+    },
+    // Another pending press may be waiting on its IDs refetch; cancelling that would show stale IDs.
+    onMutate: () =>
+      queryClient.isMutating({ mutationKey: MY_LIST_MUTATION_KEY }) > 1
+        ? undefined
+        : queryClient.cancelQueries({ queryKey: idsKey }),
+    onError: () => toast.error("Couldn't update My List."),
+    // Returning the refetch keeps the press pending until fresh IDs arrive, so the state never flickers back.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: idsKey }),
+        queryClient.invalidateQueries({ queryKey: listKey }),
+      ]),
+  })
+
+  // Pending presses are in press order, so the last one for this title decides.
+  const latest = pending.findLast(
+    (change) => change !== undefined && sameTitle(change.title, title),
+  )
+  const saved = latest
+    ? latest.saved
+    : ids.data
+      ? isSaved(ids.data, title)
+      : false
+
+  return {
+    saved,
+    isReady: ids.data !== undefined,
+    toggle: () => mutation.mutate({ title, saved: !saved }),
+  }
+}

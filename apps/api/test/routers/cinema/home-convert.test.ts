@@ -71,6 +71,8 @@ describe('shelfItemToWire', () => {
           title: 'Some Series',
           overview: '',
           firstAirYear: 2011,
+          ageRating: null,
+          tmdbScore: null,
           posterObjectId: null,
           backdropObjectId: null,
           backdropFullObjectId: null,
