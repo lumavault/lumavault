@@ -50,8 +50,8 @@ public struct CinemaRootView: View {
     }
 
     public var body: some View {
-        // A ZStack, not the Group, carries the player: modifiers on a Group apply to each child,
-        // so a cover there would close whenever the screen below it changes.
+        // A ZStack, not the Group, carries the player and the launch and health tasks: modifiers
+        // on a Group apply to each child, so they would restart whenever the screen changes.
         ZStack {
             Group {
                 switch session.state {
@@ -100,20 +100,6 @@ public struct CinemaRootView: View {
                     }
                 }
             }
-            .task {
-                playerCoordinator.attach(router: router)
-                if case .loading = session.state {
-                    #if os(iOS)
-                    await session.bootstrap(viewerTimeout: offlineGate.launchViewerTimeout())
-                    #else
-                    await session.bootstrap()
-                    #endif
-                }
-            }
-            .task(id: healthMonitorKey) {
-                guard scenePhase == .active, session.currentSession != nil else { return }
-                await session.monitorServerHealth()
-            }
         }
         .modifier(CinemaPlayerHost(
             client: playerClient,
@@ -127,6 +113,20 @@ public struct CinemaRootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(CinemaTheme.accent)
+        .task {
+            playerCoordinator.attach(router: router)
+            if case .loading = session.state {
+                #if os(iOS)
+                await session.bootstrap(viewerTimeout: offlineGate.launchViewerTimeout())
+                #else
+                await session.bootstrap()
+                #endif
+            }
+        }
+        .task(id: healthMonitorKey) {
+            guard scenePhase == .active, session.currentSession != nil else { return }
+            await session.monitorServerHealth()
+        }
     }
 }
 
