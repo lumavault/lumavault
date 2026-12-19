@@ -11,11 +11,11 @@ public final class DownloadsViewModel {
     public private(set) var errorMessage: String?
     // Set when index.json exists but can't be read, so nothing saves over it.
     public private(set) var isIndexUnreadable = false
-    public private(set) var isDeleting = false
 
     public let store: DownloadIndexStore
     private let freeSpace: @Sendable () -> Int64?
     private var hasLoaded = false
+    private var isDeleting = false
 
     public init(
         store: DownloadIndexStore,

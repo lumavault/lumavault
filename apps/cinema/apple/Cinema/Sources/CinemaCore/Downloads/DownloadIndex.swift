@@ -139,6 +139,8 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
 public struct DownloadIndexStore: Sendable {
     public static let downloadsFolderPath = "Library/Application Support/Downloads"
     public static let indexFileName = "index.json"
+    // iOS spells the container path with or without this prefix.
+    static let privatePrefix = "/private"
 
     public let folder: URL
     public let homeDirectory: URL
@@ -224,7 +226,7 @@ public struct DownloadIndexStore: Sendable {
 
     private static func canonicalPath(_ url: URL) -> String {
         let path = url.resolvingSymlinksInPath().path
-        return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        return path.hasPrefix(privatePrefix + "/") ? String(path.dropFirst(privatePrefix.count)) : path
     }
 
     private func removeIfPresent(_ url: URL) throws {
