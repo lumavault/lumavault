@@ -159,6 +159,42 @@ struct DownloadIndexTests {
     }
 
     @MainActor
+    @Test func unreadableIndexIsNeverSavedOver() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
+        try FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true)
+        let garbage = Data("not json".utf8)
+        try garbage.write(to: store.indexURL)
+
+        let model = DownloadsViewModel(store: store, freeSpace: { nil })
+        model.loadIfNeeded()
+        #expect(model.isIndexUnreadable)
+        #expect(model.entries.isEmpty)
+        #if DEBUG
+        model.seedSampleIfRequested(arguments: [DownloadsViewModel.seedLaunchArgument])
+        #endif
+        #expect(try Data(contentsOf: store.indexURL) == garbage)
+    }
+
+    @Test func relativeAssetPathResolvesSymlinkedHomes() throws {
+        let real = Self.makeHome()
+        let link = Self.makeHome()
+        defer {
+            try? FileManager.default.removeItem(at: link)
+            try? FileManager.default.removeItem(at: real)
+        }
+        try FileManager.default.createDirectory(at: real.appending(path: "Library"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+        // The session names the asset through the real path while the home is the link.
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: link))
+        let asset = real.appending(path: "Library/a.movpkg")
+        #expect(store.relativeAssetPath(for: asset) == "Library/a.movpkg")
+    }
+
+    #if DEBUG
+    @MainActor
     @Test func debugSeedAddsOneSampleEntryOnlyWhenAsked() throws {
         let home = Self.makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -173,5 +209,6 @@ struct DownloadIndexTests {
         #expect(model.entries.count == 1)
         #expect(try store.load().count == 1)
     }
+    #endif
 }
 #endif

@@ -36,7 +36,10 @@ struct DownloadsView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task { model?.loadIfNeeded() }
+        .task {
+            model?.loadIfNeeded()
+            model?.refreshFreeSpace()
+        }
         .confirmationDialog(
             "Delete download?",
             isPresented: Binding(
@@ -56,6 +59,21 @@ struct DownloadsView: View {
 
     @ViewBuilder
     private func content(_ model: DownloadsViewModel) -> some View {
+        if model.isIndexUnreadable {
+            emptyState(
+                icon: "exclamationmark.triangle",
+                title: "Couldn't read your downloads",
+                subtitle: "Your downloads list on this device can't be opened."
+            )
+        } else {
+            list(model)
+        }
+
+        StorageSummary(usedBytes: model.totalBytes, freeBytes: model.freeBytes)
+    }
+
+    @ViewBuilder
+    private func list(_ model: DownloadsViewModel) -> some View {
         if let errorMessage = model.errorMessage {
             Text(errorMessage)
                 .font(.footnote)
@@ -85,8 +103,6 @@ struct DownloadsView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
         }
-
-        StorageSummary(usedBytes: model.totalBytes, freeBytes: model.freeBytes)
     }
 
     @ViewBuilder
@@ -152,6 +168,7 @@ private enum DownloadRowText {
 private struct DownloadRow: View {
     let entry: DownloadEntry
     let posterURL: URL?
+    @State private var posterImage: UIImage?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -183,12 +200,19 @@ private struct DownloadRow: View {
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
+        .task(id: posterURL) {
+            guard let posterURL else {
+                posterImage = nil
+                return
+            }
+            posterImage = await Task.detached { UIImage(contentsOfFile: posterURL.path) }.value
+        }
     }
 
     @ViewBuilder
     private var poster: some View {
-        if let posterURL, let image = UIImage(contentsOfFile: posterURL.path) {
-            Image(uiImage: image)
+        if let posterImage {
+            Image(uiImage: posterImage)
                 .resizable()
                 .scaledToFill()
         } else {

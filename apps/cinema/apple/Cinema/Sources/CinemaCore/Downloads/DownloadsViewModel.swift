@@ -9,6 +9,8 @@ public final class DownloadsViewModel {
     public private(set) var entries: [DownloadEntry] = []
     public private(set) var freeBytes: Int64?
     public private(set) var errorMessage: String?
+    // Set when index.json exists but can't be read, so nothing saves over it.
+    public private(set) var isIndexUnreadable = false
 
     public let store: DownloadIndexStore
     private let freeSpace: @Sendable () -> Int64?
@@ -40,20 +42,28 @@ public final class DownloadsViewModel {
         do {
             entries = try store.load()
             errorMessage = nil
+            isIndexUnreadable = false
         } catch {
+            entries = []
             errorMessage = "Couldn't read your downloads."
+            isIndexUnreadable = true
         }
+        refreshFreeSpace()
+    }
+
+    public func refreshFreeSpace() {
         freeBytes = freeSpace()
     }
 
     public func delete(_ entry: DownloadEntry) {
+        guard !isIndexUnreadable else { return }
         do {
             entries = try store.delete(entry, from: entries)
             errorMessage = nil
         } catch {
             errorMessage = "Couldn't delete this download."
         }
-        freeBytes = freeSpace()
+        refreshFreeSpace()
     }
 
     // Free space as the system reports it for files the person asked for.
@@ -68,7 +78,7 @@ public final class DownloadsViewModel {
     public static let seedLaunchArgument = "-SeedSampleDownload"
 
     public func seedSampleIfRequested(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        guard arguments.contains(Self.seedLaunchArgument) else { return }
+        guard arguments.contains(Self.seedLaunchArgument), !isIndexUnreadable else { return }
         let sample = DownloadEntry(
             target: .movie(id: "sample-movie"),
             mediaFileID: "sample-media-file",
