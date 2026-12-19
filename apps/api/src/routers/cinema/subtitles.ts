@@ -1,7 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
-  getMediaFileByHlsVideoObjectId,
   getMediaFileById,
   getMediaFileByObjectId,
 } from '#/data/cinema/media-file/get-media-file.js'
@@ -12,6 +11,7 @@ import {
   getSubtitleTrackByObjectId,
   listActiveSubtitleTracksByMediaFileId,
 } from '#/data/cinema/subtitle/get-subtitle.js'
+import { getVideoVariantByObjectId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-reservation.js'
 import { isForeignKeyViolation, isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
@@ -84,11 +84,11 @@ export const module: ApiModule = {
         objectId,
       })
 
-      const [existingTrack, existingMediaFile, existingHlsVideo] =
+      const [existingTrack, existingMediaFile, existingVariant] =
         await Promise.all([
           getSubtitleTrackByObjectId(ctx.db, objectId),
           getMediaFileByObjectId(ctx.db, objectId),
-          getMediaFileByHlsVideoObjectId(ctx.db, objectId),
+          getVideoVariantByObjectId(ctx.db, objectId),
         ])
       if (existingTrack) {
         if (existingTrack.mediaFileId === mediaFileId) {
@@ -104,7 +104,7 @@ export const module: ApiModule = {
           Code.AlreadyExists,
         )
       }
-      if (existingMediaFile || existingHlsVideo) {
+      if (existingMediaFile || existingVariant) {
         throw new ConnectError(
           'object already belongs to a media file',
           Code.AlreadyExists,
@@ -197,7 +197,7 @@ export const module: ApiModule = {
           }
           if (
             (await getMediaFileByObjectId(ctx.db, objectId)) ||
-            (await getMediaFileByHlsVideoObjectId(ctx.db, objectId))
+            (await getVideoVariantByObjectId(ctx.db, objectId))
           ) {
             throw new ConnectError(
               'object already belongs to a media file',

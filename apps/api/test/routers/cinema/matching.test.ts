@@ -31,6 +31,7 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
@@ -1308,9 +1309,8 @@ describe('MatchMediaFile', () => {
       },
     ])
     await database.db
-      .update(cinemaMediaFiles)
-      .set({ hlsVideoObjectId: hlsVideoId })
-      .where(eq(cinemaMediaFiles.id, oldFile.id))
+      .insert(cinemaVideoVariants)
+      .values({ mediaFileId: oldFile.id, objectId: hlsVideoId })
     await database.db.insert(cinemaAudioTracks).values([
       {
         mediaFileId: oldFile.id,

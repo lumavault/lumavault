@@ -6,6 +6,7 @@ import { READ_TICKET_TTL_SECONDS } from '#/auth/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
+import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
 import { CINEMA_HLS_PATH } from '#/routes.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import type { Hono } from 'hono'
@@ -254,8 +255,8 @@ export function mountCinemaHlsRoutes(
       return c.body(null, status)
     }
 
-    const media = await getMediaFileById(ctx.db, mediaFileId)
-    if (!media || media.file.hlsVideoObjectId === null) {
+    const variant = await getFirstVideoVariant(ctx.db, mediaFileId)
+    if (!variant) {
       return c.body(null, 404)
     }
 
@@ -288,19 +289,19 @@ export function mountCinemaHlsRoutes(
       return c.body(null, status)
     }
 
-    const media = await getMediaFileById(ctx.db, mediaFileId)
-    if (!media || media.file.hlsVideoObjectId === null) {
+    const variant = await getFirstVideoVariant(ctx.db, mediaFileId)
+    if (!variant) {
       return c.body(null, 404)
     }
 
-    const stored = await ctx.gateway.stat(media.file.hlsVideoObjectId)
+    const stored = await ctx.gateway.stat(variant.objectId)
     if (!stored) {
       return c.body(null, 404)
     }
 
     const sizeBytes = Number(stored.sizeBytes)
-    const layout = await getFmp4Layout(media.file.hlsVideoObjectId, sizeBytes)
-    const signed = signMediaUrl(media.file.hlsVideoObjectId)
+    const layout = await getFmp4Layout(variant.objectId, sizeBytes)
+    const signed = signMediaUrl(variant.objectId)
     const body = renderMediaPlaylist(signed.url, sizeBytes, layout)
     return c.body(body, 200, playlistHeaders)
   })

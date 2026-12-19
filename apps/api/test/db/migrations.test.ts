@@ -18,7 +18,7 @@ import {
   pushSchema,
   type DrizzleSnapshotJSON,
 } from 'drizzle-kit/api'
-import { is, sql } from 'drizzle-orm'
+import { eq, is, sql } from 'drizzle-orm'
 import {
   getTableConfig,
   isPgEnum,
@@ -428,21 +428,21 @@ describe('per-schema migrations', () => {
   }, 30_000)
 })
 
-// Migrates a fresh database up to the iam migration before the instance storage limit, so
-// tests can seed data in the old shape before the real migrations run.
-async function migrateBeforeInstanceStorageLimit(
+// Migrates a fresh database up to the given migration of one schema, so tests can seed data
+// in the old shape before the real migrations run.
+async function migrateBefore(
   database: TestDatabase,
+  schema: DbSchema,
+  tag: string,
 ): Promise<void> {
   const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
   try {
     await cp(MIGRATIONS_DIR, migrationsDir, { recursive: true })
-    const journalPath = join(migrationsDir, 'iam', 'meta', '_journal.json')
+    const journalPath = join(migrationsDir, schema, 'meta', '_journal.json')
     const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
       entries: Array<{ tag: string }>
     }
-    const cut = journal.entries.findIndex(
-      (e) => e.tag === '0003_instance_storage_limit',
-    )
+    const cut = journal.entries.findIndex((e) => e.tag === tag)
     expect(cut).toBeGreaterThan(0)
     journal.entries = journal.entries.slice(0, cut)
     await writeFile(journalPath, JSON.stringify(journal))
@@ -450,6 +450,12 @@ async function migrateBeforeInstanceStorageLimit(
   } finally {
     await rm(migrationsDir, { recursive: true, force: true })
   }
+}
+
+function migrateBeforeInstanceStorageLimit(
+  database: TestDatabase,
+): Promise<void> {
+  return migrateBefore(database, 'iam', '0003_instance_storage_limit')
 }
 
 describe('instance storage limit migration', () => {
@@ -529,6 +535,52 @@ describe('instance storage limit migration', () => {
       expect(
         await legacy.db.select().from(iamSchemaTables.iamSharedLibraryCaps),
       ).toEqual([])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})
+
+describe('video variants migration', () => {
+  it('moves each HLS video object into a variant row of its media file', async () => {
+    const legacy = await createTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', '0027_video_variants')
+      await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
+        ['mp4-a', 'hls-a', 'mp4-b'].map((objectId) => ({
+          objectId,
+          app: 'cinema' as const,
+          bytes: 10n,
+        })),
+      )
+      await legacy.db.execute(sql`
+        insert into cinema.media_files (object_id, hls_video_object_id, filename, container, added_at)
+        values ('mp4-a', 'hls-a', 'a.mp4', 'mp4', '2026-01-02T00:00:00Z'),
+          ('mp4-b', null, 'b.mp4', 'mp4', '2026-01-03T00:00:00Z')
+      `)
+
+      await migrateAll(legacy.pool)
+
+      const variants = await legacy.db
+        .select({
+          file: cinemaSchemaTables.cinemaMediaFiles,
+          variant: cinemaSchemaTables.cinemaVideoVariants,
+        })
+        .from(cinemaSchemaTables.cinemaVideoVariants)
+        .innerJoin(
+          cinemaSchemaTables.cinemaMediaFiles,
+          eq(
+            cinemaSchemaTables.cinemaMediaFiles.id,
+            cinemaSchemaTables.cinemaVideoVariants.mediaFileId,
+          ),
+        )
+      expect(
+        variants.map((v) => [
+          v.file.objectId,
+          v.variant.objectId,
+          v.variant.createdAt.toISOString(),
+        ]),
+      ).toEqual([['mp4-a', 'hls-a', '2026-01-02T00:00:00.000Z']])
     } finally {
       await legacy.drop()
     }

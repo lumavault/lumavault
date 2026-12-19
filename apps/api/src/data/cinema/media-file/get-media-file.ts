@@ -113,17 +113,6 @@ export async function getMediaFileByObjectId(
   return row ?? null
 }
 
-/** A media file by its demuxed HLS video object ID, with size and match details. */
-export async function getMediaFileByHlsVideoObjectId(
-  db: DbOrTx,
-  hlsVideoObjectId: string,
-): Promise<MediaFileDetails | null> {
-  const [row] = await selectMediaFiles(db).where(
-    eq(cinemaMediaFiles.hlsVideoObjectId, hlsVideoObjectId),
-  )
-  return row ?? null
-}
-
 /**
  * A page of library media files ordered by added_at then ID, optionally filtered by match
  * status, series, search text, and whether the matcher's next try is due by dueAt.

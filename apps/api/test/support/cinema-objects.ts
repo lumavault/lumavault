@@ -6,6 +6,7 @@ import {
   cinemaMovies,
   cinemaSeries,
   cinemaSubtitleTracks,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import type { TestDatabase } from '#test/support/db.js'
@@ -33,11 +34,12 @@ export interface FileObjects {
   mediaFileId: string
   mp4: string
   hls: string
+  fallback: string
 }
 
-// A file that owns an MP4 of 1000 bytes, an HLS video of 2000, two audio objects of 300 and
-// 400, and a subtitle of 50, 3750 bytes in all.
-export const OBJECTS_TOTAL_BYTES = 3750n
+// A file that owns an MP4 of 1000 bytes, a video variant of 2000, two audio objects of 300 and
+// 400, an AAC fallback of 100, and a subtitle of 50, 3850 bytes in all.
+export const OBJECTS_TOTAL_BYTES = 3850n
 
 export async function addFileWithObjects(
   database: TestDatabase,
@@ -49,18 +51,22 @@ export async function addFileWithObjects(
     .insert(cinemaMediaFiles)
     .values({
       objectId: mp4,
-      hlsVideoObjectId: hls,
       filename: 'video.mp4',
       container: 'mp4',
       ...target,
     })
     .returning()
   const mediaFileId = file!.id
+  await database.db
+    .insert(cinemaVideoVariants)
+    .values({ mediaFileId, objectId: hls })
+  const fallback = await claimObject(database, 100n)
   await database.db.insert(cinemaAudioTracks).values([
     {
       mediaFileId,
       streamIndex: 0,
       objectId: await claimObject(database, 300n),
+      aacFallbackObjectId: fallback,
     },
     {
       mediaFileId,
@@ -72,7 +78,7 @@ export async function addFileWithObjects(
     mediaFileId,
     objectId: await claimObject(database, 50n),
   })
-  return { mediaFileId, mp4, hls }
+  return { mediaFileId, mp4, hls, fallback }
 }
 
 export async function addMovie(database: TestDatabase, tmdbId: number) {

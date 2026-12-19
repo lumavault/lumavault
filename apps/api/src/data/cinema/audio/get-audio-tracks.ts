@@ -2,7 +2,7 @@ import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaAudioTracks } from '#/db/schemas/cinema.js'
-import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm'
+import { asc, desc, eq, or } from 'drizzle-orm'
 
 import type { AudioTrackRow } from './types.js'
 
@@ -19,7 +19,7 @@ export async function listAudioTracksByMediaFileId(
     .catch(noRowsOnBadUuid)
 }
 
-/** An audio track row by its Storage Gateway rendition object ID, or null when unattached. */
+/** An audio track row by its rendition or AAC fallback object ID, or null when unattached. */
 export async function getAudioTrackByObjectId(
   db: DbOrTx,
   objectId: string,
@@ -27,27 +27,11 @@ export async function getAudioTrackByObjectId(
   const [row] = await db
     .select()
     .from(cinemaAudioTracks)
-    .where(eq(cinemaAudioTracks.objectId, objectId))
-  return row ?? null
-}
-
-/** Collects non-null audio rendition object IDs for the given media file IDs. */
-export async function listAudioTrackObjectIdsByMediaFileIds(
-  db: DbOrTx,
-  mediaFileIds: readonly string[],
-): Promise<string[]> {
-  if (mediaFileIds.length === 0) {
-    return []
-  }
-  const rows = await db
-    .select({ objectId: cinemaAudioTracks.objectId })
-    .from(cinemaAudioTracks)
     .where(
-      and(
-        inArray(cinemaAudioTracks.mediaFileId, mediaFileIds),
-        isNotNull(cinemaAudioTracks.objectId),
+      or(
+        eq(cinemaAudioTracks.objectId, objectId),
+        eq(cinemaAudioTracks.aacFallbackObjectId, objectId),
       ),
     )
-    .catch(noRowsOnBadUuid)
-  return rows.flatMap((row) => (row.objectId ? [row.objectId] : []))
+  return row ?? null
 }

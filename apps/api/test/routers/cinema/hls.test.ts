@@ -6,6 +6,7 @@ import {
   cinemaAudioTracks,
   cinemaMediaFiles,
   cinemaMovies,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import {
@@ -224,12 +225,14 @@ describe('Cinema HLS playlists', () => {
       .insert(cinemaMediaFiles)
       .values({
         objectId: progressiveObjId,
-        hlsVideoObjectId: hlsVideoObjId,
         filename: 'movie.mp4',
         movieId: movie!.id,
         container: 'mp4',
       })
       .returning()
+    await database.db
+      .insert(cinemaVideoVariants)
+      .values({ mediaFileId: mediaFile!.id, objectId: hlsVideoObjId })
 
     const [enTrack, frTrack] = await database.db
       .insert(cinemaAudioTracks)
@@ -317,7 +320,7 @@ describe('Cinema HLS playlists', () => {
     )
     expect(videoBody).toContain('#EXT-X-ENDLIST')
 
-    // Verify the Gateway stream URL inside the video playlist points at hlsVideoObjectId and serves the exact init byte range.
+    // Verify the Gateway stream URL inside the video playlist points at the video variant and serves the exact init byte range.
     const mapMatch = videoBody.match(
       /#EXT-X-MAP:URI="([^"]+)",BYTERANGE="(\d+)@(\d+)"/,
     )
@@ -467,7 +470,7 @@ describe('Cinema HLS playlists', () => {
       ).status,
     ).toBe(404)
 
-    // Media file without hlsVideoObjectId returns 404 on master.m3u8 and video.m3u8.
+    // Media file without a video variant returns 404 on master.m3u8 and video.m3u8.
     const noHlsMaster = new URL(sign(mediaFile!.id).url)
     expect(
       (await app.request(`${noHlsMaster.pathname}${noHlsMaster.search}`))
@@ -481,14 +484,17 @@ describe('Cinema HLS playlists', () => {
       .insert(cinemaMediaFiles)
       .values({
         objectId: await uploadToGateway(buildSyntheticFmp4().bytes, 'm2.mp4'),
-        hlsVideoObjectId: await uploadToGateway(
-          buildSyntheticFmp4().bytes,
-          'm2.video.mp4',
-        ),
         filename: 'm2.mp4',
         container: 'mp4',
       })
       .returning()
+    await database.db.insert(cinemaVideoVariants).values({
+      mediaFileId: withHls!.id,
+      objectId: await uploadToGateway(
+        buildSyntheticFmp4().bytes,
+        'm2.video.mp4',
+      ),
+    })
     const masterWithHls = new URL(sign(withHls!.id).url)
     const masterWithHlsBody = await (
       await videoApp.request(`${masterWithHls.pathname}${masterWithHls.search}`)
@@ -499,9 +505,8 @@ describe('Cinema HLS playlists', () => {
         .find((line) => line.includes(`/${withHls!.id}/video.m3u8`))!,
     )
     await database.db
-      .update(cinemaMediaFiles)
-      .set({ hlsVideoObjectId: null })
-      .where(eq(cinemaMediaFiles.id, withHls!.id))
+      .delete(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, withHls!.id))
     expect(
       (
         await videoApp.request(
@@ -529,11 +534,13 @@ describe('Cinema HLS playlists', () => {
       .insert(cinemaMediaFiles)
       .values({
         objectId: progressiveObjId,
-        hlsVideoObjectId: hlsVideoObjId,
         filename: 'cached.mp4',
         container: 'mp4',
       })
       .returning()
+    await database.db
+      .insert(cinemaVideoVariants)
+      .values({ mediaFileId: mediaFile!.id, objectId: hlsVideoObjId })
     const [track] = await database.db
       .insert(cinemaAudioTracks)
       .values({
