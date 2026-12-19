@@ -29,7 +29,7 @@ An upgrade job carries the stored copy's preset and duration. The downloader fai
    4. Pick any location and download its config file. Copy the IPv4 address from its `Address` line, such as `10.14.0.2/16`. It is the same for every Surfshark server.
 2. Copy `.env.example` to `.env` at the repo root and fill in:
    - `SURFSHARK_WIREGUARD_PRIVATE_KEY` and `SURFSHARK_WIREGUARD_ADDRESSES` from step 1.
-   - `SURFSHARK_SERVER_COUNTRIES`, such as `Netherlands`. Empty picks any server.
+   - `SURFSHARK_SERVER_COUNTRIES`, such as `United States`, and `SURFSHARK_SERVER_CITIES`, such as `New York,Los Angeles`. Both take comma-separated lists, and gluetun picks a random server among the matches. Empty picks any server.
    - `LUMAVAULT_DOWNLOADER_HOME_IP`: your home public IP, from `curl https://api.ipify.org` with the VPN off.
    - `LUMAVAULT_HOST_IP`: the host as Docker sees it. Check with `docker run --rm alpine getent hosts host.docker.internal`.
    - `LUMAVAULT_DOWNLOADER_API_KEY`: leave it as `placeholder` for now. The key is created in the Portal, which only runs under `make dev`, so step 5 replaces it.

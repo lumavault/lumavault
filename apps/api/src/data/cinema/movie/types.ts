@@ -74,3 +74,14 @@ export interface UpdateMovieArtResult {
   }
   replacedObjectIds: string[]
 }
+
+/** A movie the details worker may fetch now, with what it needs to fetch and order it. */
+export interface MovieDetailsTarget {
+  id: string
+  tmdbId: number
+  originalLanguage: string | null
+  createdAt: Date
+  detailsFailures: number
+  /** Null when the movie has never been fetched. */
+  detailsNextFetchAt: Date | null
+}
