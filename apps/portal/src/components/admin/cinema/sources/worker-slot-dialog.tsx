@@ -25,6 +25,7 @@ import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { cn } from '@lumavault/ui/lib/utils'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import {
+  AUTOMATIC_JOB_LABELS,
   MODE_LABELS,
   PRIORITY_LABELS,
   STEP_LABELS,
@@ -32,6 +33,7 @@ import {
 import { JobStatusBadge } from '#/components/admin/cinema/sources/download-jobs-columns'
 import {
   classifyQueueTier,
+  isAutomaticJob,
   jobProgressPercent,
   targetBadgeLabel,
   tierMetaFor,
@@ -147,8 +149,8 @@ export function WorkerSlotDialog({
                   <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <JobStatusBadge status={job.status} />
                     <span>
-                      {enrichment.isUpgrade
-                        ? 'Automatic upgrade'
+                      {isAutomaticJob(job)
+                        ? `Automatic ${AUTOMATIC_JOB_LABELS[job.kind].toLowerCase()}`
                         : enrichment.mode === RequestMode.UNSPECIFIED
                           ? `${PRIORITY_LABELS[job.priority]} priority`
                           : `${MODE_LABELS[enrichment.mode]} · ${PRIORITY_LABELS[job.priority]} priority`}
@@ -306,8 +308,8 @@ export function WorkerSlotDialog({
                           <UsersIcon className="size-3 text-muted-foreground" />
                           {enrichment.requesters.join(', ')}
                         </>
-                      ) : enrichment.isUpgrade ? (
-                        'Automatic upgrade'
+                      ) : isAutomaticJob(job) ? (
+                        `Automatic ${AUTOMATIC_JOB_LABELS[job.kind].toLowerCase()}`
                       ) : (
                         '—'
                       )}

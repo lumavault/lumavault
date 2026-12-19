@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { REDOWNLOAD_RUNNING_CAP } from '#/data/cinema/download-job/constants.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
 import type {
   DownloadJobRow,
@@ -14,10 +15,8 @@ import {
   releaseLeasedDownloadJob,
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
-import { user } from '#/db/schemas/auth.js'
 import {
   cinemaDownloadJobs,
-  cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import {
@@ -61,11 +60,16 @@ async function claimNextDownloadJob(
 
 async function queue(
   priority: NewDownloadJob['priority'],
-  options: { withCandidates?: boolean; mode?: NewDownloadJob['mode'] } = {},
+  options: {
+    withCandidates?: boolean
+    mode?: NewDownloadJob['mode']
+    kind?: NewDownloadJob['kind']
+  } = {},
 ): Promise<DownloadJobRow> {
   const row = await createDownloadJobIfNoneActive(database.db, {
     target: { kind: 'movie', tmdbMovieId: nextMovieId++ },
     displayTitle: 'Movie',
+    kind: options.kind,
     priority,
     mode: options.mode ?? 'when_ready',
   })
@@ -223,23 +227,49 @@ describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
     expect(first?.leaseToken).toBeTruthy()
   })
 
-  it('hands out a job with no requests, an upgrade, after every job a viewer asked for', async () => {
-    const upgrade = await queue('high')
-    const requested = await queue('low')
-    const viewerId = randomUUID()
-    await database.db.insert(user).values({
-      id: viewerId,
-      name: 'Viewer',
-      email: `${viewerId}@example.com`,
-    })
-    await database.db
-      .insert(cinemaRequests)
-      .values({ userId: viewerId, jobId: requested.id, priority: 'low' })
+  it('hands out requests, then upgrades, then re-downloads, whatever their priority', async () => {
+    const redownload = await queue('high', { kind: 'redownload' })
+    const upgrade = await queue('high', { kind: 'upgrade' })
+    const request = await queue('low')
 
-    const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
-    const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
-    expect(first?.id).toBe(requested.id)
-    expect(second?.id).toBe(upgrade.id)
+    const claimed = []
+    for (let i = 0; i < 3; i++) {
+      claimed.push(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))
+    }
+    expect(claimed.map((row) => row?.id)).toEqual([
+      request.id,
+      upgrade.id,
+      redownload.id,
+    ])
+  })
+
+  it('claims no re-download once the cap of running re-downloads is reached', async () => {
+    for (let i = 0; i < REDOWNLOAD_RUNNING_CAP + 1; i++) {
+      await queue('low', { kind: 'redownload' })
+    }
+    const running: DownloadJobRow[] = []
+    for (let i = 0; i < REDOWNLOAD_RUNNING_CAP; i++) {
+      running.push((await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))!)
+    }
+    expect(running.map((row) => row.kind)).toEqual(
+      Array(REDOWNLOAD_RUNNING_CAP).fill('redownload'),
+    )
+    expect(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)).toBeNull()
+
+    // Other kinds still go out.
+    const upgrade = await queue('low', { kind: 'upgrade' })
+    expect(
+      (await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))?.id,
+    ).toBe(upgrade.id)
+
+    // A finished re-download frees its place.
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'ready' })
+      .where(eq(cinemaDownloadJobs.id, running[0]!.id))
+    expect(
+      await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT),
+    ).toMatchObject({ kind: 'redownload', status: 'downloading' })
   })
 
   it('never gives the same job to two concurrent claims', async () => {

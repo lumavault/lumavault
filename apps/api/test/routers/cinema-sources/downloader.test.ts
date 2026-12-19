@@ -202,10 +202,12 @@ async function queueJob(options: {
   originalLanguage?: string | null
   audioLanguage?: string | null
   audioCheck?: boolean
+  kind?: 'request' | 'upgrade' | 'redownload'
 }): Promise<string> {
   const [row] = await ctx.db
     .insert(cinemaDownloadJobs)
     .values({
+      kind: options.kind,
       tmdbMovieId: options.episode
         ? null
         : (options.tmdbMovieId ?? MOVIE_TMDB_ID),
@@ -2730,6 +2732,7 @@ describe('room check when claiming', () => {
     const requested = await requestedJob(10_000, { tmdbMovieId: MOVIE_TMDB_ID })
     const upgrade = await queueJob({
       tmdbMovieId: OTHER_MOVIE_TMDB_ID,
+      kind: 'upgrade',
       candidates: [{ ...candidate(0), sizeBytes: 1_000 }],
     })
 

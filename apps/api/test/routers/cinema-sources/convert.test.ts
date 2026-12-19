@@ -36,6 +36,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     episodeTitle: null,
     posterPath: null,
     stillPath: null,
+    kind: 'request',
     priority: 'high',
     status: 'downloading',
     candidates: null,

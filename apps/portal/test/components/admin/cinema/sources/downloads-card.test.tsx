@@ -8,6 +8,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CancelDownloadJobResponseSchema,
+  DownloadJobKind,
   DownloadJobSchema,
   DownloadJobStatus,
   DownloadStep,
@@ -364,6 +365,28 @@ describe('Cinema downloads card', () => {
     })
     expect(within(workerDialog).getByText('1 / 6')).toBeInTheDocument()
     expect(within(workerDialog).getByText('2')).toBeInTheDocument()
+  })
+
+  it('shows re-downloads as their own tier, and a running one with its step and progress', async () => {
+    renderDownloads({
+      jobs: [
+        { ...DOWNLOADING, kind: DownloadJobKind.REDOWNLOAD },
+        { ...QUEUED, kind: DownloadJobKind.REDOWNLOAD },
+      ],
+    })
+
+    const slot = await screen.findByRole('article', {
+      name: 'Slot 1: Arrival (2016)',
+    })
+    expect(within(slot).getByText('E')).toBeInTheDocument()
+    expect(within(slot).getByText('Downloading')).toBeInTheDocument()
+    expect(within(slot).getByRole('progressbar')).toBeInTheDocument()
+
+    await waitFor(() => {
+      const tierE = screen.getByLabelText('Tier E: Re-downloads')
+      expect(within(tierE).getByText('Dune S01E02')).toBeInTheDocument()
+      expect(within(tierE).getByText('Re-download')).toBeInTheDocument()
+    })
   })
 
   it('keeps a running job in its slot when newer queued jobs fill the history page', async () => {

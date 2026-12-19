@@ -2,6 +2,7 @@
 import {
   CandidateDropReason,
   CandidateOutcome,
+  DownloadJobKind,
   DownloadStep,
   FileChoiceReason,
   RelayStreamFormat,
@@ -26,6 +27,14 @@ export const MODE_LABELS: Record<RequestMode, string> = {
   [RequestMode.WHEN_READY]: 'When ready',
   [RequestMode.ASAP]: 'Play now',
   [RequestMode.WAIT_FOR_QUALITY]: 'Wait for quality',
+}
+
+/** Names the jobs no viewer asked for; empty for requests. */
+export const AUTOMATIC_JOB_LABELS: Record<DownloadJobKind, string> = {
+  [DownloadJobKind.UNSPECIFIED]: '',
+  [DownloadJobKind.REQUEST]: '',
+  [DownloadJobKind.UPGRADE]: 'Upgrade',
+  [DownloadJobKind.REDOWNLOAD]: 'Re-download',
 }
 
 export const PRIORITY_LABELS: Record<RequestPriority, string> = {

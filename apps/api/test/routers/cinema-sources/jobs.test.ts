@@ -9,6 +9,7 @@ import {
   CandidateDropReason,
   CandidateOutcome,
   CinemaSourcesService,
+  DownloadJobKind,
   DownloadJobStatus,
   DownloadStep,
   FileChoiceReason,
@@ -319,6 +320,7 @@ describe('ListQueuedDownloadJobs', () => {
         {
           tmdbMovieId: 701,
           displayTitle: 'Upgrade',
+          kind: 'upgrade' as const,
           priority: 'high' as const,
           mode: 'when_ready' as const,
           createdAt: minutesAgo(30),
@@ -362,6 +364,11 @@ describe('ListQueuedDownloadJobs', () => {
       'Play now',
       'When ready',
       'Upgrade',
+    ])
+    expect(all.jobs.map((job) => job.kind)).toEqual([
+      DownloadJobKind.REQUEST,
+      DownloadJobKind.REQUEST,
+      DownloadJobKind.UPGRADE,
     ])
     expect(all.more).toBe(false)
 

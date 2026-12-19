@@ -2,7 +2,7 @@ import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { eq, inArray, sql } from 'drizzle-orm'
 
-import { jobHasRequests, queueOrder } from './get-download-job.js'
+import { queueOrder } from './get-download-job.js'
 import type { DownloadJobRow } from './types.js'
 
 /**
@@ -18,7 +18,7 @@ export async function getQueuedDownloadJobPlaces(
     return new Map()
   }
   const t = cinemaDownloadJobs
-  const order = sql.join(queueOrder(jobHasRequests(db)), sql`, `)
+  const order = sql.join(queueOrder(), sql`, `)
   const ranked = db
     .select({
       id: t.id,
@@ -43,6 +43,6 @@ export async function getQueuedDownloadJobsInOrder(
     .select()
     .from(t)
     .where(eq(t.status, 'queued'))
-    .orderBy(...queueOrder(jobHasRequests(db)))
+    .orderBy(...queueOrder())
     .limit(limit)
 }

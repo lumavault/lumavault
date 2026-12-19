@@ -55,6 +55,15 @@ export const cinemaDownloadJobStatus = cinemaSchema.enum(
   ['queued', 'downloading', 'ready', 'unavailable', 'cancelled'],
 )
 
+// Why a job exists: a viewer asked for it, the upgrade sweep wants a better copy, or a sweep
+// fetches a stored title again. Declared in claim order, so ordering by kind hands out
+// requests first and re-downloads last.
+export const cinemaDownloadJobKind = cinemaSchema.enum('download_job_kind', [
+  'request',
+  'upgrade',
+  'redownload',
+])
+
 // What the downloader last reported doing with a job. Steps the API works out from other
 // columns, such as finding a copy or waiting in line, are not stored.
 export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
@@ -140,6 +149,7 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     posterPath: text('poster_path'),
     // Relative TMDB still path for an episode, saved at request time. Null for a movie or when unknown.
     stillPath: text('still_path'),
+    kind: cinemaDownloadJobKind('kind').notNull().default('request'),
     // Highest priority among the job's requests.
     priority: cinemaRequestPriority('priority').notNull(),
     status: cinemaDownloadJobStatus('status').notNull().default('queued'),
@@ -265,11 +275,12 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .where(
         sql`${t.tmdbSeriesId} is not null and ${t.status} in ('queued', 'downloading')`,
       ),
-    // Play now and Wait for quality first (false sorts before true), then priority, then age.
-    // Every key is written as SQL because drizzle-kit reads all keys of an expression index as
-    // expressions, and plain columns here would show as a change on every push.
+    // Kind first, then Play now and Wait for quality (false sorts before true), then priority,
+    // then age. Every key is written as SQL because drizzle-kit reads all keys of an expression
+    // index as expressions, and plain columns here would show as a change on every push.
     index('download_jobs_claim_idx')
       .on(
+        sql`${t.kind}`,
         sql`(${t.mode} = 'when_ready')`,
         sql`${t.priority}`,
         sql`${t.createdAt}`,

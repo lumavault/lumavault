@@ -5,6 +5,7 @@ import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import {
   and,
+  count,
   eq,
   exists,
   gt,
@@ -19,7 +20,8 @@ import {
 } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import { isActiveJob, jobHasRequests, queueOrder } from './get-download-job.js'
+import { REDOWNLOAD_RUNNING_CAP } from './constants.js'
+import { isActiveJob, queueOrder } from './get-download-job.js'
 import type { RelayModeValue } from './modes.js'
 import type {
   DownloadJobLease,
@@ -85,32 +87,39 @@ export async function raiseDownloadJobToRelayMode(
 }
 
 /**
- * Locks the next queued job that has candidates, in claim order: Play now and Wait for quality
- * jobs first, in one tier, then the highest priority, then the oldest. Jobs with no requests,
- * which are upgrades, wait behind every job a viewer asked for, and are skipped while storage
- * is low, meaning some active job waits for space with its retry time still ahead. A job held
- * for space is skipped until its not-before time, then keeps its place. Concurrent claims skip
- * each other's rows, so two downloaders never get the same job. Call inside a transaction.
+ * Locks the next queued job that has candidates, in claim order: requests, then upgrades, then
+ * re-downloads, then Play now and Wait for quality jobs in one tier, then the highest priority,
+ * then the oldest. Upgrades and re-downloads are skipped while storage is low, meaning some
+ * active job waits for space with its retry time still ahead, and re-downloads are skipped
+ * once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for space is skipped until
+ * its not-before time, then keeps its place. Concurrent claims skip each other's rows, so two
+ * downloaders never get the same job. Call inside a transaction.
  */
 export async function lockNextQueuedDownloadJob(
   tx: DbOrTx,
   options: { now: Date; relayOnly?: boolean },
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
-  const waiting = alias(cinemaDownloadJobs, 'waiting')
-  const hasRequests = jobHasRequests(tx)
+  const other = alias(cinemaDownloadJobs, 'other')
   const storageIsLow = exists(
     tx
       .select({ one: sql`1` })
-      .from(waiting)
+      .from(other)
       .where(
         and(
-          inArray(waiting.status, ['queued', 'downloading']),
-          eq(waiting.waitReason, 'low_storage'),
-          gt(waiting.notBefore, options.now),
+          inArray(other.status, ['queued', 'downloading']),
+          eq(other.waitReason, 'low_storage'),
+          gt(other.notBefore, options.now),
         ),
       ),
   )
+  // Not locked: the one downloader claims a job at a time, so two claims never race the count.
+  const redownloadsAtCap = sql`(${tx
+    .select({ running: count() })
+    .from(other)
+    .where(
+      and(eq(other.status, 'downloading'), eq(other.kind, 'redownload')),
+    )}) >= ${REDOWNLOAD_RUNNING_CAP}`
   const [next] = await tx
     .select()
     .from(t)
@@ -119,11 +128,12 @@ export async function lockNextQueuedDownloadJob(
         eq(t.status, 'queued'),
         isNotNull(t.candidates),
         or(isNull(t.notBefore), lte(t.notBefore, options.now)),
-        or(hasRequests, not(storageIsLow)),
+        or(eq(t.kind, 'request'), not(storageIsLow)),
+        or(ne(t.kind, 'redownload'), not(redownloadsAtCap)),
         options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
       ),
     )
-    .orderBy(...queueOrder(hasRequests))
+    .orderBy(...queueOrder())
     .limit(1)
     .for('update', { skipLocked: true })
   return next ?? null
