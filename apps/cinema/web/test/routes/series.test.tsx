@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import {
+  GetMyListIdsResponseSchema,
   GetSeriesResponseSchema,
   SetWatchedResponseSchema,
   type SetWatchedRequest,
@@ -118,5 +119,16 @@ describe('Series page', () => {
       case: 'episodeId',
       value: 'e-2-1',
     })
+  })
+
+  it('shows a saved series as on My List', async () => {
+    renderSeries(severance, {
+      getMyListIds: () =>
+        create(GetMyListIdsResponseSchema, { seriesIds: ['s-severance'] }),
+    })
+
+    const button = await screen.findByRole('button', { name: 'My List' })
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(button).toHaveAttribute('aria-pressed', 'true')
   })
 })

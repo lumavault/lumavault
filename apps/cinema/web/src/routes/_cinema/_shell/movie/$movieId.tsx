@@ -7,6 +7,7 @@ import {
 import { useQuery } from '@lumavault/ui/rpc'
 import { createFileRoute } from '@tanstack/react-router'
 import { MovieDetails } from '#/components/movie/movie-details'
+import { MyListButton } from '#/components/title/my-list-button'
 import { NotInLibrary } from '#/layout/not-in-library'
 
 function MoviePage() {
@@ -32,7 +33,14 @@ function MoviePage() {
   if (!movie) {
     return <NotInLibrary message="This movie isn't in the library" />
   }
-  return <MovieDetails movie={movie} />
+  return (
+    <MovieDetails
+      movie={movie}
+      extraAction={
+        <MyListButton title={{ case: 'movieId', value: movie.id }} />
+      }
+    />
+  )
 }
 
 export const Route = createFileRoute('/_cinema/_shell/movie/$movieId')({
