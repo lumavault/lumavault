@@ -117,6 +117,10 @@ async function checkTitle(
   if (results.some((r) => r.candidates.length > 0)) {
     return 'yes'
   }
+  // No source left to ask, as when the last one was disabled mid-run, proves nothing.
+  if (results.length === 0) {
+    return 'unknown'
+  }
   return results.some((r) => r.error !== null) ? 'unknown' : 'no'
 }
 
