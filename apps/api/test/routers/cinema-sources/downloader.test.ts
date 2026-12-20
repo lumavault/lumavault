@@ -813,6 +813,36 @@ describe('a fake downloader working a job', () => {
     }
   })
 
+  it('refuses an AAC fallback that repeats an audio copy and removes every upload', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const hlsVideoObjectId = await store(task, mp4Copy(1))
+    const english = await store(task, mp4Copy(2))
+    expect(
+      await codeOf(
+        sourcesClient(admin.headers).finishDownloadJob({
+          jobId,
+          leaseToken: task.leaseToken,
+          objectId,
+          quality: storedQuality(),
+          hlsVideoObjectId,
+          audioTracks: [
+            {
+              streamIndex: 1,
+              channels: 6,
+              objectId: english,
+              aacFallbackObjectId: english,
+            },
+          ],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    for (const id of [objectId, hlsVideoObjectId, english]) {
+      expect(await ctx.gateway.stat(id)).toBeNull()
+    }
+  })
+
   it('refuses HLS audio copies without the video copy and removes every upload', async () => {
     const jobId = await queueJob({})
     const task = await claim()

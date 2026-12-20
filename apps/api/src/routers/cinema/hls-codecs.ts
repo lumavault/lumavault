@@ -41,6 +41,16 @@ const AUDIO_ENTRIES = new Set(['mp4a', 'ec-3', 'ac-3', 'Opus', 'fLaC'])
 const TRANSFER_PQ = 16
 const TRANSFER_HLG = 18
 
+// Field widths in bits of a dec3 box (ETSI TS 102 366 annex F), up to the Atmos flag.
+const DEC3_DATA_RATE_BITS = 13
+const DEC3_NUM_IND_SUB_BITS = 3
+// fscod through the reserved bits before num_dep_sub, per independent substream.
+const DEC3_SUBSTREAM_FIELDS_BITS = 19
+const DEC3_NUM_DEP_SUB_BITS = 4
+const DEC3_CHAN_LOC_BITS = 9
+const DEC3_NO_CHAN_LOC_BITS = 1
+const DEC3_EXTENSION_RESERVED_BITS = 7
+
 // MPEG-4 object type indications in esds.
 const OTI_MPEG4_AUDIO = 0x40
 const OTI_MP3 = new Set([0x69, 0x6b])
@@ -236,8 +246,8 @@ function describeVideo(type: string, entry: Uint8Array): SampleEntryInfo {
 }
 
 // Reads whether a dec3 body (ETSI TS 102 366 annex F) marks Atmos: after the independent
-// substreams, flag_ec3_extension_type_a is set for joint object coding. Each substream takes 23
-// bits, then a 9-bit channel location when it has dependent substreams or 1 reserved bit if not.
+// substreams, flag_ec3_extension_type_a is set for joint object coding. Each substream ends with
+// a channel location when it has dependent substreams, or one reserved bit if not.
 function eac3Atmos(dec3: Uint8Array): boolean {
   let bit = 0
   const read = (n: number): number => {
@@ -249,14 +259,14 @@ function eac3Atmos(dec3: Uint8Array): boolean {
     }
     return value
   }
-  read(13)
-  const independent = read(3) + 1
+  read(DEC3_DATA_RATE_BITS)
+  const independent = read(DEC3_NUM_IND_SUB_BITS) + 1
   for (let i = 0; i < independent; i++) {
-    read(19)
-    const dependent = read(4)
-    read(dependent > 0 ? 9 : 1)
+    read(DEC3_SUBSTREAM_FIELDS_BITS)
+    const dependent = read(DEC3_NUM_DEP_SUB_BITS)
+    read(dependent > 0 ? DEC3_CHAN_LOC_BITS : DEC3_NO_CHAN_LOC_BITS)
   }
-  read(7)
+  read(DEC3_EXTENSION_RESERVED_BITS)
   return read(1) === 1
 }
 
