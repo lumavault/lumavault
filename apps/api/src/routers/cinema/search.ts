@@ -19,7 +19,11 @@ import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import { resolveTmdb } from '#/services/cinema-library/index.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
-import { SEARCH_LIBRARY_EXTRAS, SEARCH_MIN_QUERY_LENGTH } from './constants.js'
+import {
+  SEARCH_LIBRARY_EXTRAS,
+  SEARCH_MIN_QUERY_LENGTH,
+  SEARCH_PERSON_PROBE,
+} from './constants.js'
 import {
   catalogKindFromWire,
   catalogSearchResultToWire,
@@ -92,13 +96,14 @@ export const module: ApiModule = {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const kind = catalogKindFromWire(req.kind)
         const query = req.query.trim()
-        if (query.length < SEARCH_MIN_QUERY_LENGTH) {
+        if ([...query].length < SEARCH_MIN_QUERY_LENGTH) {
           return {}
         }
 
+        const kinds = { movies: kind !== 'series', series: kind !== 'movie' }
         const [hits, people] = await Promise.all([
           searchTmdb(ctx, query, kind),
-          getCreditedPeopleByName(ctx.db, query, 2),
+          getCreditedPeopleByName(ctx.db, query, kinds, SEARCH_PERSON_PROBE),
         ])
         const tmdbHits = hits ?? []
         // TMDB's hits can hold at most that many library titles, so reading that many more
@@ -111,7 +116,7 @@ export const module: ApiModule = {
             includeEvicted: true,
             sort: 'recent',
             limit: SEARCH_LIBRARY_EXTRAS + tmdbHits.length + 1,
-            kinds: { movies: kind !== 'series', series: kind !== 'movie' },
+            kinds,
           }),
         ])
         const extras = library

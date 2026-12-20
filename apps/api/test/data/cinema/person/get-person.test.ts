@@ -43,8 +43,13 @@ describe('getCreditedPeopleByName', () => {
       })),
     )
 
-    const names = async (text: string, limit: number) =>
-      (await getCreditedPeopleByName(database.db, text, limit))
+    const both = { movies: true, series: true }
+    const names = async (
+      text: string,
+      limit: number,
+      kinds: { movies: boolean; series: boolean } = both,
+    ) =>
+      (await getCreditedPeopleByName(database.db, text, kinds, limit))
         .map((p) => p.name)
         .sort()
 
@@ -52,5 +57,10 @@ describe('getCreditedPeopleByName', () => {
     expect(await names('amy', 5)).toEqual(['Amy Adams'])
     expect(await names('adams', 1)).toHaveLength(1)
     expect(await names('douglas', 5)).toEqual([])
+    // Credited only on a movie, so a series-only search does not see them.
+    expect(await names('amy', 5, { movies: false, series: true })).toEqual([])
+    expect(await names('amy', 5, { movies: true, series: false })).toEqual([
+      'Amy Adams',
+    ])
   })
 })

@@ -3,7 +3,7 @@ import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaCredits, cinemaPeople } from '#/db/schemas/cinema/discovery.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, eq, exists, ilike } from 'drizzle-orm'
+import { and, eq, exists, ilike, isNull } from 'drizzle-orm'
 
 import type { PersonSummary } from './types.js'
 
@@ -33,12 +33,14 @@ export async function getPersonById(
 }
 
 /**
- * Up to limit people credited on a library title whose name contains the text, ignoring case,
- * the same name match the title list uses. Evicted titles count, as their credits stay stored.
+ * Up to limit people credited on a library title of the given kinds whose name contains the
+ * text, ignoring case, the same name match the title list uses. Evicted titles count, as their
+ * credits stay stored.
  */
 export async function getCreditedPeopleByName(
   db: DbOrTx,
   text: string,
+  kinds: { movies: boolean; series: boolean },
   limit: number,
 ): Promise<PersonSummary[]> {
   const rows = await db
@@ -58,7 +60,13 @@ export async function getCreditedPeopleByName(
           db
             .select({ id: cinemaCredits.id })
             .from(cinemaCredits)
-            .where(eq(cinemaCredits.personId, cinemaPeople.id)),
+            .where(
+              and(
+                eq(cinemaCredits.personId, cinemaPeople.id),
+                kinds.movies ? undefined : isNull(cinemaCredits.movieId),
+                kinds.series ? undefined : isNull(cinemaCredits.seriesId),
+              ),
+            ),
         ),
       ),
     )

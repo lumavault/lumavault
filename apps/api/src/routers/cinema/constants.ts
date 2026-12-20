@@ -80,3 +80,5 @@ export const MY_LIST_OUTSIDE_READS_AT_ONCE = 8
 // TMDB's page did not return follow it.
 export const SEARCH_MIN_QUERY_LENGTH = 2
 export const SEARCH_LIBRARY_EXTRAS = 30
+// People read to tell whether exactly one credited person matches a search.
+export const SEARCH_PERSON_PROBE = 2

@@ -252,6 +252,20 @@ describe('SearchTitles', () => {
     expect((await search('adams')).person).toBeUndefined()
   })
 
+  it('counts only people credited on titles of the searched type', async () => {
+    const movie = await playableMovie('Arrival')
+    const series = await playableSeries('Fargo')
+    await creditPerson('Amy Adams', { movieId: movie.id })
+    await creditPerson('Ansel Adams', { seriesId: series.id })
+
+    expect((await search('adams', CatalogKind.MOVIE)).person?.name).toBe(
+      'Amy Adams',
+    )
+    expect((await search('adams', CatalogKind.SERIES)).person?.name).toBe(
+      'Ansel Adams',
+    )
+  })
+
   it('filters by type in both TMDB and the library', async () => {
     await playableMovie('Dark Waters')
     await playableSeries('Dark')
