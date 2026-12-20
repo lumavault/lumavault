@@ -71,7 +71,14 @@ final class TVPlayerHostController {
         }
         coordinator?.replaceTarget(stream.target)
 
-        let item = AVPlayerItem(url: stream.url)
+        // The stream URL has no file extension, so tell AVPlayer the type the server reported.
+        var assetOptions: [String: Any] = [:]
+        if !stream.mimeType.isEmpty {
+            assetOptions[AVURLAssetOverrideMIMETypeKey] = stream.mimeType
+        }
+        let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
+        PlaybackFailureLog.recordLoad(url: stream.url, mimeType: stream.mimeType)
+        let item = AVPlayerItem(asset: asset)
         item.externalMetadata = Self.makeExternalMetadata(
             title: stream.title,
             subtitle: stream.subtitle,
@@ -312,6 +319,9 @@ final class TVPlayerHostController {
         onChange: @escaping @Sendable (AVPlayerItem.Status, CMTime, Bool) -> Void
     ) -> NSKeyValueObservation {
         item.observe(\.status, options: [.new]) { observedItem, _ in
+            if observedItem.status == .failed {
+                PlaybackFailureLog.record(item: observedItem, error: observedItem.error)
+            }
             onChange(observedItem.status, observedItem.duration, isDecodeFailure(observedItem.error))
         }
     }
@@ -349,6 +359,9 @@ final class TVPlayerHostController {
             queue: .main
         ) { notification in
             let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            if let item = notification.object as? AVPlayerItem {
+                PlaybackFailureLog.record(item: item, error: error)
+            }
             onFailure(isDecodeFailure(error))
         }
     }
