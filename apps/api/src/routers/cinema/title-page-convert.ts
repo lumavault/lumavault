@@ -36,6 +36,7 @@ import type { CatalogImageUrlSigner } from './catalog-images.js'
 import {
   catalogKindToWire,
   catalogSearchResultToWire,
+  catalogSeasonSummariesToWire,
   episodeToWire,
   genreToWire,
   seriesBaseFields,
@@ -319,5 +320,6 @@ export function outsideTitleToWire(
     similarTitles: title.similar.map((s) =>
       catalogSearchResultToWire(s, s.libraryId, imageUrl),
     ),
+    seasons: catalogSeasonSummariesToWire(title.seasons),
   }
 }

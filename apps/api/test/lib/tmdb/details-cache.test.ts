@@ -80,6 +80,24 @@ describe('title details cache', () => {
     expect(getMovieTitleDetails).toHaveBeenCalledTimes(1)
   })
 
+  it('caches seasons by series and number, apart from title details', async () => {
+    const getSeason = vi.fn(
+      async (tmdbSeriesId: number, seasonNumber: number) =>
+        seasonNumber === 9
+          ? null
+          : { tmdbSeriesId, seasonNumber, episodes: [] },
+    )
+    const cache = createTitleDetailsCache(fakeTmdbClient({ getSeason }))
+
+    expect(await cache.getSeason(1396, 0)).toMatchObject({ seasonNumber: 0 })
+    expect(await cache.getSeason(1396, 0)).toMatchObject({ seasonNumber: 0 })
+    expect(await cache.getSeason(1396, 1)).toMatchObject({ seasonNumber: 1 })
+    expect(await cache.getSeason(1396, 9)).toBeNull()
+    expect(await cache.getSeason(1396, 9)).toBeNull()
+
+    expect(getSeason).toHaveBeenCalledTimes(3)
+  })
+
   it('shares one cache per client', () => {
     const tmdb = fakeTmdbClient()
     expect(sharedTitleDetailsCache(tmdb)).toBe(sharedTitleDetailsCache(tmdb))

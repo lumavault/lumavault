@@ -16,6 +16,7 @@ import {
   UnsupportedMediaFormatErrorSchema,
   type AudioTrackSchema,
   type CatalogSearchResultSchema,
+  type CatalogSeasonSummarySchema,
   type EpisodeSchema,
   type GenreSchema,
   type GetCatalogSeasonResponseSchema,
@@ -55,6 +56,7 @@ import {
   type TmdbMediaKind,
   type TmdbSearchResult,
   type TmdbSeasonDetails,
+  type TmdbSeasonSummary,
   type TmdbSeriesDetails,
 } from '#/lib/tmdb/index.js'
 import {
@@ -588,7 +590,19 @@ export function catalogSearchResultToWire(
 export function catalogSeriesToWire(
   series: TmdbSeriesDetails,
 ): MessageInitShape<typeof GetCatalogSeriesResponseSchema> {
-  const seasons = [...series.seasons]
+  return {
+    tmdbSeriesId: series.tmdbId,
+    title: series.title,
+    firstAirYear: series.firstAirYear ?? 0,
+    seasons: catalogSeasonSummariesToWire(series.seasons),
+  }
+}
+
+/** TMDB season summaries in ascending season number, as CatalogSeasonSummary messages. */
+export function catalogSeasonSummariesToWire(
+  seasons: TmdbSeasonSummary[],
+): MessageInitShape<typeof CatalogSeasonSummarySchema>[] {
+  return [...seasons]
     .sort((a, b) => a.seasonNumber - b.seasonNumber)
     .map((season) => ({
       seasonNumber: season.seasonNumber,
@@ -596,12 +610,6 @@ export function catalogSeriesToWire(
       episodeCount: season.episodeCount,
       airDate: season.airDate ?? '',
     }))
-  return {
-    tmdbSeriesId: series.tmdbId,
-    title: series.title,
-    firstAirYear: series.firstAirYear ?? 0,
-    seasons,
-  }
 }
 
 /** TMDB season episode summaries as a GetCatalogSeasonResponse wire message, with still links that point at the API image proxy. */

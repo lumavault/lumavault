@@ -9,8 +9,11 @@ import {
   TmdbError,
   type TmdbCastMember,
   type TmdbPerson,
+  type TmdbSeasonDetails,
+  type TmdbSeasonSummary,
   type TmdbSimilarTitle,
   type TmdbTitleDetails,
+  type TmdbTitleDetailsCache,
   type TmdbTrailer,
 } from '#/lib/tmdb/index.js'
 import { libraryIdsFor } from '#/routers/cinema/library-ids.js'
@@ -43,25 +46,43 @@ export interface OutsideTitle {
   crew: TmdbPerson[]
   trailers: TmdbTrailer[]
   similar: OutsideSimilarTitle[]
+  seasons: TmdbSeasonSummary[]
 }
 
-// Fetches TMDB details, or undefined when TMDB cannot be reached or is not configured.
-async function fetchDetails(
+// Runs a cached TMDB read, or gives undefined when TMDB cannot be reached or is not configured.
+async function readTmdb<T>(
   ctx: Pick<ModuleContext, 'tmdb'>,
-  kind: TitleKind,
-  tmdbId: number,
-): Promise<TmdbTitleDetails | null | undefined> {
+  read: (cache: TmdbTitleDetailsCache) => Promise<T>,
+): Promise<T | undefined> {
   if (!ctx.tmdb) {
     return undefined
   }
   try {
-    return await sharedTitleDetailsCache(ctx.tmdb).get(kind, tmdbId)
+    return await read(sharedTitleDetailsCache(ctx.tmdb))
   } catch (err) {
     if (err instanceof TmdbError) {
       return undefined
     }
     throw err
   }
+}
+
+/** TMDB details of any title: null when TMDB does not know it, undefined when it cannot be reached. */
+export function fetchTitleDetails(
+  ctx: Pick<ModuleContext, 'tmdb'>,
+  kind: TitleKind,
+  tmdbId: number,
+): Promise<TmdbTitleDetails | null | undefined> {
+  return readTmdb(ctx, (cache) => cache.get(kind, tmdbId))
+}
+
+/** One TMDB season: null when TMDB does not know it, undefined when it cannot be reached. */
+export function fetchSeason(
+  ctx: Pick<ModuleContext, 'tmdb'>,
+  tmdbSeriesId: number,
+  seasonNumber: number,
+): Promise<TmdbSeasonDetails | null | undefined> {
+  return readTmdb(ctx, (cache) => cache.getSeason(tmdbSeriesId, seasonNumber))
 }
 
 /**
@@ -75,7 +96,7 @@ export async function getOutsideTitle(
 ): Promise<OutsideTitle | null> {
   const [stored, details] = await Promise.all([
     getStoredSimilarTitleBasics(ctx.db, kind, tmdbId),
-    fetchDetails(ctx, kind, tmdbId),
+    fetchTitleDetails(ctx, kind, tmdbId),
   ])
   if (details === null) {
     return null
@@ -96,6 +117,7 @@ export async function getOutsideTitle(
       crew: [],
       trailers: [],
       similar: [],
+      seasons: [],
     }
   }
   const [genreIdByTmdbId, libraryIdOf] = await Promise.all([
@@ -125,5 +147,6 @@ export async function getOutsideTitle(
     crew: details.crew,
     trailers: details.trailers,
     similar: details.similar.map((s) => ({ ...s, libraryId: libraryIdOf(s) })),
+    seasons: details.seasons,
   }
 }
