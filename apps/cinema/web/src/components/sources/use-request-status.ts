@@ -230,7 +230,8 @@ export function useRefreshWhenReady(anyReady: boolean) {
   }, [anyReady, refreshCatalogResults, queryClient])
 }
 
-// Reloads the title call and the availability check after either could not reach TMDB or the sources.
+// Reloads the title call, the series season reads, and the availability check after any of them
+// could not reach TMDB or the sources.
 export function useRetryCheck() {
   const queryClient = useQueryClient()
   return () =>
@@ -238,6 +239,12 @@ export function useRetryCheck() {
       queryClient.invalidateQueries({
         queryKey: createConnectQueryKey({
           schema: CinemaService.method.getTitle,
+          cardinality: 'finite',
+        }),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaService.method.getTitleSeason,
           cardinality: 'finite',
         }),
       }),

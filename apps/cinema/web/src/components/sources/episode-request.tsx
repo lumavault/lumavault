@@ -1,3 +1,5 @@
+import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useNavigate } from '@tanstack/react-router'
 import { RequestControl } from '#/components/sources/request-control'
 import {
@@ -5,19 +7,32 @@ import {
   useRequestTitle,
   type RequestStatuses,
 } from '#/components/sources/use-request-status'
+import type { Requestable } from '#/components/sources/use-requestable'
+import { pickActionState } from '#/components/title/action-state'
+import { NotAvailableLabel } from '#/components/title/not-available'
 
 // Play now, Wait for quality, and When ready buttons and status for one episode, with statuses
-// loaded once for the whole season.
+// loaded once for the whole season. titleState, inLibrary and requestable pick its state by the
+// title page rules: Request again once evicted, a note when no source has it, and disabled buttons
+// when that could not be checked. Left out, the episode is offered as requestable.
 export function EpisodeRequest({
   tmdbSeriesId,
   seasonNumber,
   episodeNumber,
   statuses,
+  titleState = TitleState.NOT_IN_LIBRARY,
+  inLibrary = false,
+  requestable = 'yes',
+  size = 'sm',
 }: {
   tmdbSeriesId: number
   seasonNumber: number
   episodeNumber: number
   statuses: RequestStatuses
+  titleState?: TitleState
+  inLibrary?: boolean
+  requestable?: Requestable
+  size?: 'sm' | 'lg'
 }) {
   const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
@@ -26,13 +41,29 @@ export function EpisodeRequest({
     case: 'episode' as const,
     value: { tmdbSeriesId, seasonNumber, episodeNumber },
   }
+  const liveStatus = statuses.statusOf(sourceTarget)
+  const action = pickActionState({
+    state: titleState,
+    inLibrary,
+    status: liveStatus,
+    requestable,
+  })
+  if (action === 'notAvailable') {
+    return <NotAvailableLabel />
+  }
+  // The title call's Requested shows until the live status loads, as on movie pages.
+  const status =
+    action === 'requested' && !statuses.failed
+      ? (liveStatus ?? RequestStatus.REQUESTED)
+      : liveStatus
 
   return (
     <RequestControl
-      size="sm"
-      status={statuses.statusOf(sourceTarget)}
+      size={size}
+      status={status}
       progress={statuses.progressOf(sourceTarget)}
-      disabled={isPending}
+      disabled={isPending || (action !== 'requested' && requestable !== 'yes')}
+      requestText={action === 'evicted' ? 'Request again' : undefined}
       label={`episode ${episodeNumber}`}
       onRequest={(audio) => request(target, audio)}
       onWatch={(mode, audio) =>

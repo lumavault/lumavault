@@ -1,6 +1,5 @@
 import type * as React from 'react'
 import type { Episode } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
   DropdownMenu,
@@ -10,16 +9,9 @@ import {
 } from '@lumavault/ui/components/ui/dropdown-menu'
 import { cn } from '@lumavault/ui/lib/utils'
 import { EpisodeRequest } from '#/components/sources/episode-request'
-import {
-  episodeTarget,
-  useRefreshWhenReady,
-  useRequestStatuses,
-  type RequestStatuses,
-} from '#/components/sources/use-request-status'
-import {
-  NOT_AVAILABLE_ART_CLASS,
-  NotAvailableLabel,
-} from '#/components/title/not-available'
+import type { RequestStatuses } from '#/components/sources/use-request-status'
+import type { Requestable } from '#/components/sources/use-requestable'
+import { NOT_AVAILABLE_ART_CLASS } from '#/components/title/not-available'
 import { PlayLink } from '#/components/title/play-link'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
@@ -57,7 +49,7 @@ function EpisodeMenu({ episode }: { episode: Episode }) {
 
 const EPISODE_ART_CLASS = 'relative w-32 shrink-0 sm:w-48'
 
-// The row layout shared by library episodes and episodes that can be requested from Discover.
+// The row layout shared by library episodes and episodes that can be requested.
 export function EpisodeRowFrame({
   episodeNumber,
   title,
@@ -136,22 +128,20 @@ function WatchedBadge() {
   )
 }
 
-// An episode whose file was removed: dimmed art, Not available, and a Request button.
-function NotAvailableEpisodeRow({
+// An episode that cannot be played: one missing from the library, or a stored one whose file was
+// removed, with dimmed art. Its request actions follow the title page rules.
+function RequestableEpisodeRow({
   episode,
   tmdbSeriesId,
   statuses,
+  requestable,
 }: {
   episode: Episode
   tmdbSeriesId: number
   statuses: RequestStatuses
+  requestable: Requestable
 }) {
-  const status = statuses.statusOf(
-    episodeTarget(tmdbSeriesId, episode.seasonNumber, episode.episodeNumber),
-  )
-  const active =
-    status === RequestStatus.REQUESTED || status === RequestStatus.PREPARING
-
+  const stored = episode.id !== ''
   return (
     <EpisodeRowFrame
       episodeNumber={episode.episodeNumber}
@@ -162,7 +152,7 @@ function NotAvailableEpisodeRow({
         <EpisodeArt
           title={episode.title}
           src={episode.stillUrl}
-          className={NOT_AVAILABLE_ART_CLASS}
+          className={stored ? NOT_AVAILABLE_ART_CLASS : undefined}
         >
           <ProgressBar
             progress={episode.progress}
@@ -172,17 +162,17 @@ function NotAvailableEpisodeRow({
       }
       badge={episode.progress?.finished ? <WatchedBadge /> : null}
       trailing={
-        <div className="flex shrink-0 flex-col items-end gap-2 self-center">
-          {active ? null : <NotAvailableLabel />}
-          <div className="flex items-center gap-1">
-            <EpisodeRequest
-              tmdbSeriesId={tmdbSeriesId}
-              seasonNumber={episode.seasonNumber}
-              episodeNumber={episode.episodeNumber}
-              statuses={statuses}
-            />
-            <EpisodeMenu episode={episode} />
-          </div>
+        <div className="flex shrink-0 items-center gap-1 self-center">
+          <EpisodeRequest
+            tmdbSeriesId={tmdbSeriesId}
+            seasonNumber={episode.seasonNumber}
+            episodeNumber={episode.episodeNumber}
+            statuses={statuses}
+            titleState={episode.state}
+            inLibrary={stored}
+            requestable={requestable}
+          />
+          {stored ? <EpisodeMenu episode={episode} /> : null}
         </div>
       }
     />
@@ -226,37 +216,31 @@ function EpisodeRow({ episode }: { episode: Episode }) {
   )
 }
 
+// One season's episodes. statuses and checks cover the episodes that cannot be played, keyed by
+// episode number for the checks.
 export function EpisodeList({
   episodes,
   tmdbSeriesId,
+  statuses,
+  checks,
 }: {
   episodes: Episode[]
   tmdbSeriesId: number
+  statuses: RequestStatuses
+  checks: Map<number, Requestable>
 }) {
-  const statuses = useRequestStatuses(
-    episodes
-      .filter((episode) => !episode.available)
-      .map((episode) =>
-        episodeTarget(
-          tmdbSeriesId,
-          episode.seasonNumber,
-          episode.episodeNumber,
-        ),
-      ),
-  )
-  useRefreshWhenReady(statuses.anyReady)
-
   return (
     <ol aria-label="Episodes" className="flex flex-col">
       {episodes.map((episode) =>
         episode.available ? (
           <EpisodeRow key={episode.id} episode={episode} />
         ) : (
-          <NotAvailableEpisodeRow
-            key={episode.id}
+          <RequestableEpisodeRow
+            key={episode.id || `tmdb-${episode.episodeNumber}`}
             episode={episode}
             tmdbSeriesId={tmdbSeriesId}
             statuses={statuses}
+            requestable={checks.get(episode.episodeNumber) ?? 'checking'}
           />
         ),
       )}

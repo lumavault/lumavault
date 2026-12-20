@@ -63,21 +63,25 @@ function CatalogEpisodeRow({
   )
 }
 
-function SeasonRequest({
+// Requests a whole season, beside its count of episodes Ready once any was requested.
+// episodeNumbers are the season's episodes that can be requested; disabled keeps the button
+// from asking when none of them can be provided.
+export function SeasonRequest({
   tmdbSeriesId,
-  season,
+  seasonNumber,
+  episodeNumbers,
   statuses,
+  disabled = false,
 }: {
   tmdbSeriesId: number
-  season: CatalogSeason
+  seasonNumber: number
+  episodeNumbers: number[]
   statuses: RequestStatuses
+  disabled?: boolean
 }) {
   const { request, isPending } = useRequestTitle()
-  const seasonNumber = season.summary?.seasonNumber ?? 0
-  const episodeStatuses = season.episodes.map((episode) =>
-    statuses.statusOf(
-      episodeTarget(tmdbSeriesId, seasonNumber, episode.episodeNumber),
-    ),
+  const episodeStatuses = episodeNumbers.map((episodeNumber) =>
+    statuses.statusOf(episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber)),
   )
   const loaded = episodeStatuses.every((status) => status !== undefined)
   const ready = episodeStatuses.filter(
@@ -98,7 +102,7 @@ function SeasonRequest({
         <RequestControl
           size="sm"
           status={RequestStatus.NOT_REQUESTED}
-          disabled={isPending}
+          disabled={isPending || disabled}
           label={seasonLabel(seasonNumber)}
           onRequest={(audio) =>
             request(
@@ -113,7 +117,7 @@ function SeasonRequest({
           data-testid="season-ready-count"
           className="text-sm font-medium text-foreground/75"
         >
-          {ready} of {season.episodes.length} Ready
+          {ready} of {episodeNumbers.length} Ready
         </span>
       ) : null}
     </>
@@ -220,7 +224,10 @@ export function CatalogSeasons({ tmdbSeriesId }: { tmdbSeriesId: number }) {
         />
         <SeasonRequest
           tmdbSeriesId={tmdbSeriesId}
-          season={season}
+          seasonNumber={seasonNumber}
+          episodeNumbers={season.episodes.map(
+            (episode) => episode.episodeNumber,
+          )}
           statuses={statuses}
         />
       </div>

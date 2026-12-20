@@ -1,18 +1,18 @@
-import * as React from 'react'
-import type { Series } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import type * as React from 'react'
+import type {
+  CatalogSeasonSummary,
+  Series,
+  TitleState,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   RequestStatus,
   ViewerStep,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@lumavault/ui/components/ui/select'
-import { EpisodeList } from '#/components/series/episode-list'
+  seasonNumbersOf,
+  SeriesRequestAction,
+  SeriesSeasons,
+} from '#/components/series/series-seasons'
 import { stepLabel } from '#/components/sources/my-requests'
 import {
   episodeTarget,
@@ -28,38 +28,37 @@ import { PlayButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
 import { TrailerButton } from '#/components/title/trailer-button'
 import { episodeCode } from '#/lib/format'
-import { nextEpisode, seasonLabel, sortedSeasons } from '#/lib/series'
+import { nextEpisode, sortedSeasons } from '#/lib/series'
 
+// A library series page. summaries are every season TMDB lists, so seasons with no stored
+// episodes show too. Without a playable episode the header offers the first missing one.
 // extraAction renders at the end of the button row, for actions other features add.
 export function SeriesDetails({
   series,
+  state,
+  summaries = [],
   details,
   extraAction,
 }: {
   series: Series
+  state: TitleState
+  summaries?: CatalogSeasonSummary[]
   details: TitleCredits
   extraAction?: React.ReactNode
 }) {
   const seasons = sortedSeasons(series)
   const next = nextEpisode(series)
-  const [seasonNumber, setSeasonNumber] = React.useState(
-    next?.episode.seasonNumber ?? seasons[0]?.seasonNumber ?? 1,
-  )
-  const season =
-    seasons.find((candidate) => candidate.seasonNumber === seasonNumber) ??
-    seasons[0]
-  const seasonItems = Object.fromEntries(
-    seasons.map((candidate) => [
-      String(candidate.seasonNumber),
-      seasonLabel(candidate.seasonNumber),
-    ]),
+  const defaultSeason =
+    next?.episode.seasonNumber ?? seasonNumbersOf(seasons, summaries)[0]
+  const playable = seasons.some((season) =>
+    season.episodes.some((episode) => episode.available),
   )
   const episodes = series.totalEpisodeCount
   const nextCode = next
     ? episodeCode(next.episode.seasonNumber, next.episode.episodeNumber)
     : ''
   const nextTarget =
-    next && !next.episode.available
+    playable && next && !next.episode.available
       ? episodeTarget(
           series.tmdbId,
           next.episode.seasonNumber,
@@ -79,7 +78,14 @@ export function SeriesDetails({
       ? stepLabel(nextProgress.step)
       : 'Preparing'
 
-  const nextAction = next ? (
+  const nextAction = !playable ? (
+    <SeriesRequestAction
+      tmdbSeriesId={series.tmdbId}
+      stored={seasons}
+      seasonNumber={defaultSeason}
+      titleState={state}
+    />
+  ) : next ? (
     next.episode.available ? (
       <PlayButton playable={{ case: 'episodeId', value: next.episode.id }}>
         {next.resume ? 'Resume' : 'Play'} {nextCode}
@@ -123,42 +129,14 @@ export function SeriesDetails({
         }
       />
 
-      {season ? (
-        <section
-          aria-label="Seasons"
-          className="flex max-w-5xl flex-col gap-2 px-4 pb-16 sm:px-8 lg:px-12"
-        >
-          {seasons.length > 1 ? (
-            <Select
-              items={seasonItems}
-              value={String(season.seasonNumber)}
-              onValueChange={(value) => setSeasonNumber(Number(value))}
-            >
-              <SelectTrigger aria-label="Season" className="h-10 w-44 text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {seasons.map((candidate) => (
-                    <SelectItem
-                      key={candidate.seasonNumber}
-                      value={String(candidate.seasonNumber)}
-                    >
-                      {seasonLabel(candidate.seasonNumber)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          ) : (
-            <h2 className="text-row">{seasonLabel(season.seasonNumber)}</h2>
-          )}
-          <EpisodeList
-            episodes={season.episodes}
-            tmdbSeriesId={series.tmdbId}
-          />
-        </section>
-      ) : null}
+      {defaultSeason === undefined ? null : (
+        <SeriesSeasons
+          tmdbSeriesId={series.tmdbId}
+          stored={seasons}
+          summaries={summaries}
+          defaultSeason={defaultSeason}
+        />
+      )}
 
       <CastAndCrew cast={details.cast} crew={details.crew} />
       <SimilarTitles titles={details.similarTitles} />
