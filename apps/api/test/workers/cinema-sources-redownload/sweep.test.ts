@@ -301,6 +301,21 @@ describe('redownloadOldFiles', () => {
     expect(await redownloadsFor(file.tmdbId)).toHaveLength(1)
   })
 
+  it('aims an upgraded file at the preset it was upgraded to, not the one first asked for', async () => {
+    const file = await addMovieFile({ preset: '4k' })
+    // A When ready request at 1080p made the title; a later upgrade stored the 4K copy.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ kind: 'upgrade', priority: 'low' })
+      .where(eq(cinemaDownloadJobs.mediaFileId, file.fileId))
+
+    await redownloadOldFiles(ctx)
+
+    const [job] = await redownloadsFor(file.tmdbId)
+    expect(job!.status).toBe('queued')
+    expect(job!.candidates!.map((c) => c.streamTitle)).toEqual(['movie-4k-web'])
+  })
+
   it('aims a hand upload at the upgrade preset', async () => {
     const file = await addMovieFile({ preset: null })
 
