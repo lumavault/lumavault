@@ -1,5 +1,5 @@
 {
-  "id": "f66c0b64-ffee-4db2-932d-d7c6aa21724f",
+  "id": "e4380c1c-6b94-426e-b596-6a03e11f5967",
   "prevId": "3c70ae30-89ea-416b-b3a6-49366b899921",
   "version": "7",
   "dialect": "postgresql",
@@ -485,19 +485,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "conversion_rule_version": {
-          "name": "conversion_rule_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "backfill_state": {
-          "name": "backfill_state",
-          "type": "backfill_state",
-          "typeSchema": "cinema",
-          "primaryKey": false,
-          "notNull": false
-        },
         "match_failures": {
           "name": "match_failures",
           "type": "integer",
@@ -650,10 +637,6 @@
         "media_files_duration_ms_positive": {
           "name": "media_files_duration_ms_positive",
           "value": "\"cinema\".\"media_files\".\"duration_ms\" is null or \"cinema\".\"media_files\".\"duration_ms\" > 0"
-        },
-        "media_files_conversion_rule_version_positive": {
-          "name": "media_files_conversion_rule_version_positive",
-          "value": "\"cinema\".\"media_files\".\"conversion_rule_version\" is null or \"cinema\".\"media_files\".\"conversion_rule_version\" > 0"
         }
       },
       "isRLSEnabled": false
@@ -4142,18 +4125,105 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "cinema.title_availability": {
+      "name": "title_availability",
+      "schema": "cinema",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "title_kind",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tmdb_id": {
+          "name": "tmdb_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "answer": {
+          "name": "answer",
+          "type": "title_availability_answer",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unchecked'"
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "title_availability_kind_tmdb_id_unique": {
+          "name": "title_availability_kind_tmdb_id_unique",
+          "columns": [
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "tmdb_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "title_availability_due_at_idx": {
+          "name": "title_availability_due_at_idx",
+          "columns": [
+            {
+              "expression": "due_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "title_availability_tmdb_id_positive": {
+          "name": "title_availability_tmdb_id_positive",
+          "value": "\"cinema\".\"title_availability\".\"tmdb_id\" > 0"
+        }
+      },
+      "isRLSEnabled": false
     }
   },
   "enums": {
-    "cinema.backfill_state": {
-      "name": "backfill_state",
-      "schema": "cinema",
-      "values": [
-        "queued",
-        "failed",
-        "done"
-      ]
-    },
     "cinema.media_container": {
       "name": "media_container",
       "schema": "cinema",
@@ -4336,6 +4406,15 @@
       "values": [
         "playback",
         "offline_download"
+      ]
+    },
+    "cinema.title_availability_answer": {
+      "name": "title_availability_answer",
+      "schema": "cinema",
+      "values": [
+        "unchecked",
+        "yes",
+        "no"
       ]
     }
   },
