@@ -23,6 +23,7 @@ import {
   type TitleCredits,
 } from '#/components/title/cast-and-crew'
 import { NotAvailableLabel } from '#/components/title/not-available'
+import { SimilarTitles } from '#/components/title/similar-titles'
 import { PlayButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
 import { TrailerButton } from '#/components/title/trailer-button'
@@ -160,6 +161,7 @@ export function SeriesDetails({
       ) : null}
 
       <CastAndCrew cast={details.cast} crew={details.crew} />
+      <SimilarTitles titles={details.similarTitles} />
     </>
   )
 }

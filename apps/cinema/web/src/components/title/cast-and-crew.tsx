@@ -1,6 +1,7 @@
 import {
   CrewRole,
   type CastMember,
+  type CatalogSearchResult,
   type CrewMember,
   type Genre,
   type Trailer,
@@ -14,6 +15,7 @@ export interface TitleCredits {
   cast: CastMember[]
   crew: CrewMember[]
   trailers: Trailer[]
+  similarTitles: CatalogSearchResult[]
 }
 
 const CREW_LABELS: Record<number, string> = {
