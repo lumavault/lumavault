@@ -19,6 +19,7 @@ import {
   outsideTitle,
   seriesTitle,
 } from '#test/support/cinema-title'
+import { getParagraph } from '#test/support/paragraph'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -60,9 +61,15 @@ describe('Outside title page', () => {
     expect(screen.getByText('2016')).toBeInTheDocument()
     expect(screen.getByText('PG-13')).toBeInTheDocument()
     expect(screen.getByText('TMDB score 7.6 out of 10')).toBeInTheDocument()
-    expect(screen.getByText('Drama · Science Fiction')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Drama' })).toHaveAttribute(
+      'href',
+      '/browse?genre=g1',
+    )
+    expect(
+      screen.getByRole('link', { name: 'Science Fiction' }),
+    ).toBeInTheDocument()
     expect(screen.getByText('Arrival overview.')).toBeInTheDocument()
-    expect(screen.getByText('Directed by Denis Villeneuve')).toBeInTheDocument()
+    expect(getParagraph('Directed by Denis Villeneuve')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Trailer' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'My List' })).toBeInTheDocument()
 

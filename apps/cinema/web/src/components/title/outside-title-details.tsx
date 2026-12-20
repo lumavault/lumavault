@@ -43,7 +43,7 @@ export function OutsideTitleDetails({
         meta={title.releaseYear ? [String(title.releaseYear)] : []}
         ageRating={title.ageRating}
         score={title.score}
-        genres={details.genres.map((genre) => genre.name)}
+        genres={details.genres}
         posterUrl={title.posterUrl}
         backdropUrl={title.backdropUrl}
         actions={

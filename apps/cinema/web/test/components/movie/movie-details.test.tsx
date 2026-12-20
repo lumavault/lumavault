@@ -2,6 +2,7 @@ import { screen } from '@testing-library/react'
 import { MovieDetails } from '#/components/movie/movie-details'
 import { makeMovie } from '#test/support/cinema-catalog'
 import { makeDetails, NO_DETAILS } from '#test/support/cinema-details'
+import { getParagraph } from '#test/support/paragraph'
 import { renderComponent } from '#test/support/render-component'
 import { describe, expect, it } from 'vitest'
 
@@ -36,9 +37,15 @@ describe('MovieDetails', () => {
 
     expect(await screen.findByText('PG-13')).toBeInTheDocument()
     expect(screen.getByText('TMDB score 7.8 out of 10')).toBeInTheDocument()
-    expect(screen.getByText('Drama · Science Fiction')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Drama' })).toHaveAttribute(
+      'href',
+      '/browse?genre=g1',
+    )
+    expect(
+      screen.getByRole('link', { name: 'Science Fiction' }),
+    ).toBeInTheDocument()
     expect(screen.getByText('Amy Adams')).toBeInTheDocument()
-    expect(screen.getByText('Directed by Denis Villeneuve')).toBeInTheDocument()
+    expect(getParagraph('Directed by Denis Villeneuve')).toBeInTheDocument()
   })
 
   it('looks like the plain page when a title has no details', async () => {

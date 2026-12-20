@@ -3,8 +3,13 @@ import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { useQuery } from '@lumavault/ui/rpc'
 import { useNavigate } from '@tanstack/react-router'
 import { BrowseControls } from '#/components/browse/browse-controls'
-import { BrowseGrid, GridSkeleton } from '#/components/browse/title-grid'
-import type { BrowseSearch } from '#/lib/browse'
+import { PersonChip } from '#/components/browse/person-chip'
+import {
+  BrowseGrid,
+  GridSkeleton,
+  useBrowseTitles,
+} from '#/components/browse/title-grid'
+import { isPersonId, type BrowseSearch } from '#/lib/browse'
 
 function headingFor({ q, type }: BrowseSearch): string {
   if (q) return `Results for “${q}”`
@@ -33,9 +38,29 @@ export function BrowseView({ search }: { search: BrowseSearch }) {
     }
   }, [genreUnknown, navigate])
 
-  // Hold the grid until the genre is known to be real, so a bad one never hits the list call.
-  const checkingGenre =
-    Boolean(search.genre) && (genresQuery.isPending || genreUnknown)
+  // The person is checked by the list call itself: the first page echoes them for the chip.
+  const genreChecked = !search.genre || (genresQuery.isSuccess && !genreUnknown)
+  const personValid = !search.person || isPersonId(search.person)
+  const result = useBrowseTitles(search, genreChecked && personValid)
+  const person = result.data?.pages[0]?.person
+  // A malformed ID never reaches the list call; it is dropped like an unknown person.
+  const personUnknown =
+    Boolean(search.person) && (!personValid || (result.isSuccess && !person))
+
+  // A person the server does not know has nothing credited, so the filter goes rather than showing no titles.
+  React.useEffect(() => {
+    if (personUnknown) {
+      void navigate({
+        search: (prev) => ({ ...prev, person: undefined }),
+        replace: true,
+      })
+    }
+  }, [personUnknown, navigate])
+
+  // Hold the grid until the genre and person are known to be real, so a bad one never shows an empty page.
+  const checkingFilters =
+    (Boolean(search.genre) && (genresQuery.isPending || genreUnknown)) ||
+    personUnknown
 
   return (
     <div className="px-4 pt-24 pb-16 sm:px-8 lg:px-12">
@@ -45,10 +70,19 @@ export function BrowseView({ search }: { search: BrowseSearch }) {
         </h1>
         <BrowseControls search={search} genres={genres} />
       </div>
-      {checkingGenre ? (
+      {person ? (
+        <div className="mb-6">
+          <PersonChip person={person} />
+        </div>
+      ) : null}
+      {checkingFilters ? (
         <GridSkeleton />
       ) : (
-        <BrowseGrid key={JSON.stringify(search)} search={search} />
+        <BrowseGrid
+          key={JSON.stringify(search)}
+          search={search}
+          result={result}
+        />
       )}
     </div>
   )
