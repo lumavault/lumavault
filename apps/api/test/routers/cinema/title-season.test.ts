@@ -269,6 +269,8 @@ describe('GetTitleSeason', () => {
       tmdbEpisode(205, 6),
       tmdbEpisode(301, 7),
     ])
+    // A request on the moved episode was filed under its stored number, 5.
+    await requestEpisode(alice, 1400, 1, 5)
 
     const res = await cinemaClient(alice.headers).getTitleSeason({
       tmdbSeriesId: 1400,
@@ -277,7 +279,7 @@ describe('GetTitleSeason', () => {
 
     expect(summary(res)).toEqual([
       [5, '', 999, TitleState.NOT_IN_LIBRARY],
-      [6, moved.id, 205, TitleState.EVICTED],
+      [6, moved.id, 205, TitleState.REQUESTED],
       [7, reissued.id, 300, TitleState.EVICTED],
       [9, dropped.id, 400, TitleState.EVICTED],
     ])
