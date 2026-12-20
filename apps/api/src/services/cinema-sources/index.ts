@@ -10,6 +10,7 @@ export {
 export {
   fetchSourceStreams,
   tmdbClientFor,
+  type FetchSourceStreamsOptions,
   type SourceStreams,
 } from './fan-out.js'
 export { loadQualitySettings, presetForMode } from './quality-settings.js'
