@@ -19,6 +19,7 @@ import {
   getLibrarySeriesByTmdbId,
 } from '#/data/cinema/series/get-series-page.js'
 import { getSimilarTitles } from '#/data/cinema/similar-title/get-similar-title.js'
+import { recordUncheckedTitles } from '#/data/cinema/title-availability/create-title-availability.js'
 import type { TitleRef } from '#/data/cinema/title.js'
 import { getTitleTrailers } from '#/data/cinema/trailer/get-trailer.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -27,6 +28,7 @@ import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import {
   fetchTitleDetails,
   getOutsideTitle,
+  keepAvailableSimilar,
 } from '#/services/cinema-titles/index.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
@@ -61,7 +63,16 @@ async function getTitleDetails(
     getTitleTrailers(db, title),
     getSimilarTitles(db, title),
   ])
-  return { genres, credits, trailers, similar }
+  return {
+    genres,
+    credits,
+    trailers,
+    similar: await keepAvailableSimilar(
+      db,
+      similar,
+      (s) => s.libraryId === null,
+    ),
+  }
 }
 
 type GetTitleResponse = MessageInitShape<typeof GetTitleResponseSchema>
@@ -222,6 +233,14 @@ export const module: ApiModule = {
           getOutsideTitle(ctx, lookup.kind, lookup.tmdbId),
         )
         if (outside) {
+          // Titles TMDB lists live are never stored, so the sweep learns of them here.
+          const outsideSimilar = outside.similar.filter((s) => !s.libraryId)
+          await recordUncheckedTitles(ctx.db, outsideSimilar)
+          outside.similar = await keepAvailableSimilar(
+            ctx.db,
+            outside.similar,
+            (s) => !s.libraryId,
+          )
           return outsideTitleToWire(outside, imageUrl)
         }
       }
