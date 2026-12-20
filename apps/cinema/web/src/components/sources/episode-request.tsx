@@ -42,7 +42,7 @@ export function EpisodeRequest({
           audio,
           () =>
             void navigate({
-              to: '/discover/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
+              to: '/title/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
               params: {
                 tmdbSeriesId: String(tmdbSeriesId),
                 seasonNumber: String(seasonNumber),

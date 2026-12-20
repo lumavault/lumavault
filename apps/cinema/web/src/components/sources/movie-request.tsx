@@ -146,7 +146,7 @@ export function MovieRequest({
             audio,
             () =>
               void navigate({
-                to: '/discover/watch/movie/$tmdbId',
+                to: '/title/watch/movie/$tmdbId',
                 params: { tmdbId: String(tmdbId) },
               }),
           )
