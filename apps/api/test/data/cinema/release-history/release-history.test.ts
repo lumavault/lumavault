@@ -66,7 +66,6 @@ describe('release history data layer', () => {
       releaseType: 'web',
       releaseGroup: 'FLUX',
       bingeGroup: 'torrentio|1080p|FLUX',
-      servingFormat: 'file',
       now: t1,
     })
 
@@ -87,11 +86,10 @@ describe('release history data layer', () => {
       releaseType: 'web',
       releaseGroup: 'FLUX',
       bingeGroup: 'torrentio|1080p|FLUX',
-      servingFormat: 'file',
       lastUsedAt: t1,
     })
 
-    // A second success without servingFormat or releaseGroup keeps earlier confirmed metadata.
+    // A second success without releaseGroup keeps earlier confirmed metadata.
     const second = await recordReleaseSuccess(database.db, {
       target: { kind: 'movie', tmdbMovieId: 603 },
       infoHash: HASH_UPPER.toLowerCase(),
@@ -110,7 +108,6 @@ describe('release history data layer', () => {
       trackers: ['udp://tracker.one:80'],
       matchedPreset: '4k',
       releaseGroup: 'FLUX',
-      servingFormat: 'file',
       lastUsedAt: t2,
     })
   })

@@ -25,7 +25,6 @@ import {
   MODE_LABELS,
   offerLabel,
   PRIORITY_LABELS,
-  RELAY_FORMAT_LABELS,
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import { formatDateTime, formatDurationMs } from '#/lib/format'
@@ -204,9 +203,7 @@ function describe(
     case 'released':
       return { title: 'Released to make room for Play now' }
     case 'servingStarted':
-      return {
-        title: `Relay started serving, as ${RELAY_FORMAT_LABELS[d.value.format]}`,
-      }
+      return { title: 'Relay started serving' }
     case 'stallStarted':
       return { title: 'Stalled waiting for data' }
     case 'stallEnded':

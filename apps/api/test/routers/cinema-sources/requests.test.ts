@@ -1757,7 +1757,6 @@ describe('CancelMyRequest', () => {
     await ctx.db.update(cinemaDownloadJobs).set({
       status: 'downloading',
       leaseToken: randomUUID(),
-      servingFormat: 'file',
       servingStartedAt: new Date(),
     })
     const [alices] = await myRequests(alice)

@@ -24,7 +24,6 @@ import {
   ListMyRequestsResponseSchema,
   MyRequestSchema,
   RelayPlaybackState,
-  RelayStreamFormat,
   ReportPlayNowPlaybackRequestSchema,
   RequestMode,
   RequestStatus,
@@ -41,6 +40,7 @@ import {
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import {
   FILE_CHECK_INTERVAL_MS,
+  HLS_MIME_TYPE,
   PLAY_NOW_REPORT_DELAY_MS,
 } from '#/components/player/constants'
 import {
@@ -82,7 +82,7 @@ const MOVIE_PATH = `/title/movie/${MOVIE.tmdbId}`
 const SERIES_PATH = `/title/series/${SERIES.tmdbId}`
 
 const HOUR_MS = 60 * 60 * 1000
-const RELAY_URL = 'https://relay.example.test/v1/jobs/j1/stream?token=a'
+const RELAY_URL = 'https://relay.example.test/v1/jobs/j1/index.m3u8?token=a'
 const LIBRARY_URL = 'http://localhost:8080/v1/objects/o1/stream?token=b'
 const FORBIDDEN_WORDS =
   /torrent|magnet|add-?on|source|seeder|relay|stream link|https?:\/\//i
@@ -235,7 +235,6 @@ function renderPlayNow(
               state: RelayPlaybackState.READY,
               stream: {
                 url: answer.url,
-                format: RelayStreamFormat.FILE,
                 expiresAt: timestampFromDate(
                   new Date(Date.now() + (answer.expiresInMs ?? 6 * HOUR_MS)),
                 ),
@@ -345,6 +344,10 @@ beforeEach(() => {
   })
   stubMediaPlayback()
   stubReportFetch()
+  // jsdom has no MediaSource for hls.js, so the relay playlist plays as native HLS.
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+    (type) => (type === HLS_MIME_TYPE ? 'maybe' : ''),
+  )
 })
 
 afterEach(() => {
