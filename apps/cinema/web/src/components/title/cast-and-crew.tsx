@@ -8,7 +8,7 @@ import {
 import { MediaRow } from '#/components/title/media-row'
 import { PersonCard } from '#/components/title/person-card'
 
-// The details GetMovie and GetSeries return beside the title itself.
+// The details the title call returns beside the title itself.
 export interface TitleCredits {
   genres: Genre[]
   cast: CastMember[]
@@ -44,10 +44,11 @@ export function CastAndCrew({
     <div className="flex flex-col gap-4 pb-16">
       {people.length > 0 ? (
         <MediaRow title="Cast">
-          {people.map((member) =>
+          {people.map((member, index) =>
             member.person ? (
               <PersonCard
-                key={member.person.id}
+                // Cast of a title outside the library has no person ID.
+                key={member.person.id || `${index}:${member.person.name}`}
                 person={member.person}
                 character={member.character}
               />

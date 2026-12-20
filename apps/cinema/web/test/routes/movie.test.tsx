@@ -3,16 +3,17 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
   CatalogKind,
-  GetMovieResponseSchema,
   GetMyListIdsResponseSchema,
   SetWatchedResponseSchema,
   type AddToMyListRequest,
+  type GetTitleRequest,
   type Movie,
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { makeMovie } from '#test/support/cinema-catalog'
 import { partWatched, watched } from '#test/support/cinema-progress'
+import { movieTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
@@ -20,7 +21,7 @@ function renderMovie(movie: Movie, handlers = {}) {
   return renderCinema({
     initialPath: `/movie/${movie.id}`,
     cinemaHandlers: {
-      getMovie: () => create(GetMovieResponseSchema, { movie }),
+      getTitle: () => movieTitle(movie),
       ...handlers,
     },
   })
@@ -28,7 +29,13 @@ function renderMovie(movie: Movie, handlers = {}) {
 
 describe('Movie page', () => {
   it('shows the details and plays from the start', async () => {
-    renderMovie(makeMovie({ id: 'm-arrival', title: 'Arrival' }))
+    const requests: GetTitleRequest[] = []
+    renderMovie(makeMovie({ id: 'm-arrival', title: 'Arrival' }), {
+      getTitle: (request: GetTitleRequest) => {
+        requests.push(request)
+        return movieTitle(makeMovie({ id: 'm-arrival', title: 'Arrival' }))
+      },
+    })
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Arrival' }),
@@ -44,6 +51,10 @@ describe('Movie page', () => {
       'aria-pressed',
       'false',
     )
+    expect(requests[0]!.title).toMatchObject({
+      case: 'library',
+      value: { target: { case: 'movieId', value: 'm-arrival' } },
+    })
   })
 
   it('offers Resume only part way through', async () => {
@@ -79,7 +90,7 @@ describe('Movie page', () => {
     renderCinema({
       initialPath: '/movie/m-arrival',
       cinemaHandlers: {
-        getMovie: () => create(GetMovieResponseSchema, { movie }),
+        getTitle: () => movieTitle(movie),
         setWatched: (request) => {
           requests.push(request)
           movie = makeMovie({ ...movie, progress: watched() })
@@ -108,7 +119,7 @@ describe('Movie page', () => {
     renderCinema({
       initialPath: '/movie/m-gone',
       cinemaHandlers: {
-        getMovie: () => {
+        getTitle: () => {
           throw new ConnectError('movie not found', Code.NotFound)
         },
       },

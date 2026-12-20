@@ -1,13 +1,14 @@
 import { create } from '@bufbuild/protobuf'
 import {
   GetMyListIdsResponseSchema,
-  GetSeriesResponseSchema,
   SetWatchedResponseSchema,
+  type GetTitleRequest,
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { partWatched, watched } from '#test/support/cinema-progress'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
+import { seriesTitle } from '#test/support/cinema-title'
 import {
   renderCinema,
   type RenderCinemaOptions,
@@ -34,7 +35,7 @@ function renderSeries(
   return renderCinema({
     initialPath: `/series/${series.id}`,
     cinemaHandlers: {
-      getSeries: () => create(GetSeriesResponseSchema, { series }),
+      getTitle: () => seriesTitle(series),
       ...handlers,
     },
   })
@@ -48,7 +49,13 @@ function episodeTitles() {
 
 describe('Series page', () => {
   it('resumes the episode in progress and opens on its season', async () => {
-    renderSeries()
+    const requests: GetTitleRequest[] = []
+    renderSeries(severance, {
+      getTitle: (request) => {
+        requests.push(request)
+        return seriesTitle(severance)
+      },
+    })
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Severance' }),
@@ -61,6 +68,10 @@ describe('Series page', () => {
       '1. Hello, Ms. Cobel',
       '2. Goodbye, Mrs. Selvig',
     ])
+    expect(requests[0]!.title).toMatchObject({
+      case: 'library',
+      value: { target: { case: 'seriesId', value: 's-severance' } },
+    })
   })
 
   it("shows the chosen season's episodes", async () => {
