@@ -23,9 +23,10 @@ export interface FramePreview {
 const FRAME_CACHE_SIZE = 50
 
 interface IFrameState {
+  url: string
   abort: AbortController
-  // Loaded on the first hover; null means this title shows no previews.
-  source: Promise<IFrameSource | null>
+  // Loaded on the next hover while unset. Resolving null means this title shows no previews.
+  source: Promise<IFrameSource | null> | null
   pending: number | null
   running: boolean
   frames: Map<number, ImageData>
@@ -60,7 +61,11 @@ function useIFramePreview(
           (await drawFragment(source, index, canvas, state.abort.signal)) ??
           undefined
       }
-      if (!image || state.abort.signal.aborted) return
+      if (state.abort.signal.aborted) return
+      if (!image) {
+        setHasFrame(false)
+        return
+      }
       state.frames.set(index, image)
       if (state.frames.size > FRAME_CACHE_SIZE) {
         state.frames.delete(state.frames.keys().next().value!)
@@ -77,7 +82,17 @@ function useIFramePreview(
         while (state.pending !== null && !state.abort.signal.aborted) {
           const seconds = state.pending
           state.pending = null
-          const source = await state.source
+          let source: IFrameSource | null
+          try {
+            source = await (state.source ??= loadIFrameSource(
+              state.url,
+              state.abort.signal,
+            ))
+          } catch {
+            // A failed request is retried on the next hover.
+            state.source = null
+            continue
+          }
           if (!source) return
           try {
             await showFragment(
@@ -86,7 +101,8 @@ function useIFramePreview(
               fragmentAt(source.fragments, seconds),
             )
           } catch {
-            // One fragment failing leaves the last preview up and tries the next hover.
+            // Hides the last frame, which is not the hovered time's.
+            if (!state.abort.signal.aborted) setHasFrame(false)
           }
         }
       } finally {
@@ -101,10 +117,10 @@ function useIFramePreview(
       if (!url || typeof VideoDecoder === 'undefined') return
       let state = stateRef.current
       if (!state) {
-        const abort = new AbortController()
         state = {
-          abort,
-          source: loadIFrameSource(url, abort.signal).catch(() => null),
+          url,
+          abort: new AbortController(),
+          source: null,
           pending: null,
           running: false,
           frames: new Map(),

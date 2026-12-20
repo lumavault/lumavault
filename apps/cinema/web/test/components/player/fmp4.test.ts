@@ -42,19 +42,25 @@ describe('readVideoConfig', () => {
   })
 
   it('decodes Dolby Vision through its HEVC base layer', () => {
+    // Profile 8, compatibility id 1.
+    const dvcC = box('dvcC', bytes(1, 0, 16, 48, 0x10))
     const config = readVideoConfig(
-      initOf(
-        visualEntry(
-          'dvh1',
-          3840,
-          2160,
-          hvcC(),
-          box('dvcC', bytes(1, 0, 16, 48)),
-        ),
-      ),
+      initOf(visualEntry('dvh1', 3840, 2160, hvcC(), dvcC)),
     )
 
     expect(config?.codec).toBe('hvc1.2.4.L153.90')
+  })
+
+  it('returns null for Dolby Vision without a compatible base layer', () => {
+    // Profile 5, compatibility id 0.
+    const dvcC = box('dvcC', bytes(1, 0, 10, 48, 0x00))
+
+    expect(
+      readVideoConfig(initOf(visualEntry('dvh1', 3840, 2160, hvcC(), dvcC))),
+    ).toBeNull()
+    expect(
+      readVideoConfig(initOf(visualEntry('dvhe', 3840, 2160, hvcC()))),
+    ).toBeNull()
   })
 
   it('reads the AV1 codec from av1C', () => {

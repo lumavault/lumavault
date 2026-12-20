@@ -163,29 +163,31 @@ export async function loadIFrameSource(
   return supported ? { config, fragments: playlist.fragments } : null
 }
 
-function decodeKeyframe(
+// Closes the decoder and any frame it made on every path, since browsers hold few decoders.
+async function decodeKeyframe(
   config: VideoDecoderConfig,
   data: Uint8Array,
 ): Promise<VideoFrame> {
-  return new Promise((resolve, reject) => {
-    let frame: VideoFrame | null = null
-    const decoder = new VideoDecoder({
-      output: (output) => {
-        frame?.close()
-        frame = output
-      },
-      error: reject,
-    })
+  const decoded: { frame: VideoFrame | null } = { frame: null }
+  const decoder = new VideoDecoder({
+    output: (output) => {
+      decoded.frame?.close()
+      decoded.frame = output
+    },
+    error: () => {},
+  })
+  try {
     decoder.configure(config)
     decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 0, data }))
-    decoder
-      .flush()
-      .then(() => (frame ? resolve(frame) : reject(new Error('no frame'))))
-      .catch(reject)
-      .finally(() => {
-        if (decoder.state !== 'closed') decoder.close()
-      })
-  })
+    await decoder.flush()
+  } catch (error) {
+    decoded.frame?.close()
+    throw error
+  } finally {
+    if (decoder.state !== 'closed') decoder.close()
+  }
+  if (!decoded.frame) throw new Error('no frame')
+  return decoded.frame
 }
 
 // Draws the frame letterboxed onto the canvas and returns the result for the cache.

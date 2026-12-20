@@ -81,6 +81,8 @@ class FakeEncodedVideoChunk {
 let context: FakeContext
 let fetchMock: ReturnType<typeof vi.fn>
 let ignoreRange = false
+let failMaster = false
+let failRanges = false
 
 function rangeRequests(): string[] {
   return fetchMock.mock.calls
@@ -91,13 +93,18 @@ function rangeRequests(): string[] {
 
 function respond(url: string, init?: RequestInit): Response {
   if (url === MASTER_URL) {
-    return new Response(MASTER)
+    return failMaster
+      ? new Response(null, { status: 503 })
+      : new Response(MASTER)
   }
   if (url === 'https://api.test/hls/f1/objects/o1/iframes.m3u8?sig=c') {
     return new Response(IFRAMES)
   }
   const range = (init?.headers as Record<string, string> | undefined)?.Range
   if (url === SEGMENT_URL && range) {
+    if (failRanges && range !== `bytes=0-${fmp4.initLength - 1}`) {
+      return new Response(null, { status: 403 })
+    }
     if (ignoreRange) {
       return new Response(fmp4.bytes.slice(), { status: 200 })
     }
@@ -131,6 +138,8 @@ function canvas(): HTMLCanvasElement {
 
 beforeEach(() => {
   ignoreRange = false
+  failMaster = false
+  failRanges = false
   FakeVideoDecoder.supported = true
   FakeVideoDecoder.configs = []
   FakeVideoDecoder.chunks = []
@@ -233,6 +242,30 @@ describe('SeekBar I-frame previews', () => {
     await waitFor(() => expect(rangeRequests()).toHaveLength(1))
     expect(FakeVideoDecoder.configs).toHaveLength(0)
     expect(canvas()).toHaveClass('invisible')
+  })
+
+  it('hides the last frame when the next fragment fails', async () => {
+    const seek = renderSeekBar()
+    fireEvent.pointerMove(seek, { clientX: 100 })
+    await waitFor(() => expect(canvas()).not.toHaveClass('invisible'))
+    failRanges = true
+
+    fireEvent.pointerMove(seek, { clientX: 700 })
+
+    await waitFor(() => expect(canvas()).toHaveClass('invisible'))
+  })
+
+  it('loads the playlists again on the next hover after a failed request', async () => {
+    failMaster = true
+    const seek = renderSeekBar()
+    fireEvent.pointerMove(seek, { clientX: 700 })
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    failMaster = false
+
+    fireEvent.pointerMove(seek, { clientX: 700 })
+
+    await waitFor(() => expect(canvas()).not.toHaveClass('invisible'))
   })
 
   it('keeps the hidden-video preview for a file', () => {

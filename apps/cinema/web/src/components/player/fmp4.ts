@@ -121,12 +121,24 @@ function av1Codec(av1C: Uint8Array): string | null {
   return `av01.${profile}.${level}${tier}.${String(depth).padStart(2, '0')}`
 }
 
-// Dolby Vision entries carry an HEVC base layer, which is what a plain decoder can show.
+// Dolby Vision entries may carry an HEVC base layer, which is what a plain decoder can show.
 const HEVC_BASE_ENTRY: Record<string, string> = {
   hvc1: 'hvc1',
   hev1: 'hev1',
   dvh1: 'hvc1',
   dvhe: 'hev1',
+}
+const DOLBY_VISION_ENTRIES = new Set(['dvh1', 'dvhe'])
+const DOLBY_VISION_COMPATIBILITY_BYTE = 4
+
+// Profile 5 has no compatible base layer (its compatibility id is 0), so decoding it as HEVC
+// would draw the wrong colours.
+function hasCompatibleBase(config: Uint8Array | undefined): boolean {
+  return (
+    config !== undefined &&
+    config.byteLength > DOLBY_VISION_COMPATIBILITY_BYTE &&
+    config[DOLBY_VISION_COMPATIBILITY_BYTE]! >> 4 !== 0
+  )
 }
 
 function describeEntry(entry: Box): VideoConfig | null {
@@ -143,6 +155,12 @@ function describeEntry(entry: Box): VideoConfig | null {
     description = config('avcC')
     codec = description ? avcCodec(entry.type, description) : null
   } else if (entry.type in HEVC_BASE_ENTRY) {
+    if (
+      DOLBY_VISION_ENTRIES.has(entry.type) &&
+      !hasCompatibleBase(config('dvcC') ?? config('dvvC'))
+    ) {
+      return null
+    }
     description = config('hvcC')
     codec = description
       ? hevcCodec(HEVC_BASE_ENTRY[entry.type]!, description)
