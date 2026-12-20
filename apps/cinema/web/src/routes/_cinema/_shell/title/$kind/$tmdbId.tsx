@@ -4,11 +4,14 @@ import { NotInLibrary } from '#/layout/not-in-library'
 
 const NOT_FOUND = "This title couldn't be found"
 
+// TMDB IDs are positive int32 values on the wire.
+const MAX_TMDB_ID = 2_147_483_647
+
 function OutsideTitlePage() {
   const params = Route.useParams()
   const kind = parseTitleKind(params.kind)
-  const tmdbId = Number(params.tmdbId)
-  if (kind === undefined || !Number.isInteger(tmdbId) || tmdbId <= 0) {
+  const tmdbId = /^[1-9]\d*$/.test(params.tmdbId) ? Number(params.tmdbId) : 0
+  if (kind === undefined || tmdbId <= 0 || tmdbId > MAX_TMDB_ID) {
     return <NotInLibrary message={NOT_FOUND} />
   }
   return (

@@ -63,9 +63,7 @@ describe('Outside title page', () => {
     expect(screen.getByText('Drama · Science Fiction')).toBeInTheDocument()
     expect(screen.getByText('Arrival overview.')).toBeInTheDocument()
     expect(screen.getByText('Directed by Denis Villeneuve')).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Trailer' }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Trailer' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'My List' })).toBeInTheDocument()
 
     const cast = screen.getByRole('region', { name: 'Cast' })
@@ -198,15 +196,18 @@ describe('Outside title page', () => {
     ).toBeInTheDocument()
   })
 
-  it('says an address with an unknown kind is not found', async () => {
-    renderCinema({ initialPath: '/title/person/42' })
+  it.each(['/title/person/42', '/title/movie/1e3', '/title/movie/99999999999'])(
+    'says %s is not found without asking',
+    async (path) => {
+      renderCinema({ initialPath: path })
 
-    expect(
-      await screen.findByRole('heading', {
-        name: "This title couldn't be found",
-      }),
-    ).toBeInTheDocument()
-  })
+      expect(
+        await screen.findByRole('heading', {
+          name: "This title couldn't be found",
+        }),
+      ).toBeInTheDocument()
+    },
+  )
 
   it('offers a retry when the title call fails', async () => {
     renderCinema({

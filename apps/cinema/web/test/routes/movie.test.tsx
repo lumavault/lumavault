@@ -6,6 +6,7 @@ import {
   GetMyListIdsResponseSchema,
   SetWatchedResponseSchema,
   type AddToMyListRequest,
+  type GetTitleRequest,
   type Movie,
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -28,7 +29,13 @@ function renderMovie(movie: Movie, handlers = {}) {
 
 describe('Movie page', () => {
   it('shows the details and plays from the start', async () => {
-    renderMovie(makeMovie({ id: 'm-arrival', title: 'Arrival' }))
+    const requests: GetTitleRequest[] = []
+    renderMovie(makeMovie({ id: 'm-arrival', title: 'Arrival' }), {
+      getTitle: (request: GetTitleRequest) => {
+        requests.push(request)
+        return movieTitle(makeMovie({ id: 'm-arrival', title: 'Arrival' }))
+      },
+    })
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Arrival' }),
@@ -44,6 +51,10 @@ describe('Movie page', () => {
       'aria-pressed',
       'false',
     )
+    expect(requests[0]!.title).toMatchObject({
+      case: 'library',
+      value: { target: { case: 'movieId', value: 'm-arrival' } },
+    })
   })
 
   it('offers Resume only part way through', async () => {

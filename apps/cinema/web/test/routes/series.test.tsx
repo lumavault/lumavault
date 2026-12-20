@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import {
   GetMyListIdsResponseSchema,
   SetWatchedResponseSchema,
+  type GetTitleRequest,
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -48,7 +49,13 @@ function episodeTitles() {
 
 describe('Series page', () => {
   it('resumes the episode in progress and opens on its season', async () => {
-    renderSeries()
+    const requests: GetTitleRequest[] = []
+    renderSeries(severance, {
+      getTitle: (request) => {
+        requests.push(request)
+        return seriesTitle(severance)
+      },
+    })
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Severance' }),
@@ -61,6 +68,10 @@ describe('Series page', () => {
       '1. Hello, Ms. Cobel',
       '2. Goodbye, Mrs. Selvig',
     ])
+    expect(requests[0]!.title).toMatchObject({
+      case: 'library',
+      value: { target: { case: 'seriesId', value: 's-severance' } },
+    })
   })
 
   it("shows the chosen season's episodes", async () => {
