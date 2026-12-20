@@ -275,7 +275,7 @@ describe('upgradeLowCopies', () => {
     offered = [candidate('movie-4k-web')]
     const handUpload = await addMovieFile({ preset: null, downloaded: false })
     const unknownQuality = await addMovieFile({ preset: null })
-    const old = await addMovieFile({ addedDaysAgo: 31 })
+    const old = await addMovieFile({ addedDaysAgo: 181 })
     const at4k = await addMovieFile({ preset: '4k' })
 
     const summary = await upgradeLowCopies(ctx, { now: () => NOW })
