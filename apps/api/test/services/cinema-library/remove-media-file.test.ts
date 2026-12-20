@@ -18,7 +18,26 @@ import {
   type TestDatabase,
 } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+// Runs once right before the next re-download cancel, to stage a finish that commits first.
+let beforeCancel: (() => Promise<void>) | null = null
+
+vi.mock(
+  import('#/data/cinema/download-job/update-download-job-status.js'),
+  async (importOriginal) => {
+    const actual = await importOriginal()
+    return {
+      ...actual,
+      cancelActiveRedownloadJobs: async (...args) => {
+        const staged = beforeCancel
+        beforeCancel = null
+        await staged?.()
+        return actual.cancelActiveRedownloadJobs(...args)
+      },
+    }
+  },
+)
 
 let database: TestDatabase
 let ctx: ModuleContext
@@ -167,7 +186,7 @@ describe('removeMediaFile', () => {
     expect(rows).toEqual([])
   })
 
-  it('cancels the title\'s running re-download, so its finish cannot bring the file back', async () => {
+  it("cancels the title's running re-download, so its finish cannot bring the file back", async () => {
     const { fileId, tmdbId } = await addFile()
     const redownload = await addJob(tmdbId, 'redownload', 'downloading')
     const other = await addFile()
@@ -194,12 +213,83 @@ describe('removeMediaFile', () => {
     ])
   })
 
-  it('leaves a viewer\'s request for the title alone', async () => {
+  it("leaves a viewer's request for the title alone", async () => {
     const { fileId, tmdbId } = await addFile()
     const request = await addJob(tmdbId, 'request')
 
     expect(await removeMediaFile(ctx, fileId)).toBe(true)
 
     expect(await jobStatus(request)).toBe('queued')
+  })
+
+  it('removes the swapped-in file when a re-download finished just before the delete', async () => {
+    const { fileId, movieId } = await addFile()
+    const [old] = await ctx.db
+      .select()
+      .from(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.id, fileId))
+    const newObject = `obj-${randomUUID()}`
+    let swappedId = ''
+    beforeCancel = async () => {
+      // What a finish does: the new file takes the title and keeps the old one's added time.
+      await ctx.db
+        .delete(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.id, fileId))
+      await ctx.db
+        .insert(iamObjectClaims)
+        .values({ objectId: newObject, app: 'cinema', bytes: 700n })
+      const [swapped] = await ctx.db
+        .insert(cinemaMediaFiles)
+        .values({
+          objectId: newObject,
+          filename: 'new.mp4',
+          container: 'mp4',
+          movieId,
+          addedAt: old!.addedAt,
+        })
+        .returning()
+      swappedId = swapped!.id
+    }
+
+    deleted.length = 0
+    expect(await removeMediaFile(ctx, fileId, actor())).toBe(true)
+
+    expect(
+      await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.movieId, movieId)),
+    ).toEqual([])
+    expect(swappedId).not.toBe('')
+    expect(deleted).toContain(newObject)
+  })
+
+  it('leaves a file matched to the title some other way alone', async () => {
+    const { fileId, movieId } = await addFile()
+    const otherObject = `obj-${randomUUID()}`
+    beforeCancel = async () => {
+      await ctx.db
+        .delete(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.id, fileId))
+      await ctx.db
+        .insert(iamObjectClaims)
+        .values({ objectId: otherObject, app: 'cinema', bytes: 700n })
+      await ctx.db.insert(cinemaMediaFiles).values({
+        objectId: otherObject,
+        filename: 'other.mp4',
+        container: 'mp4',
+        movieId,
+        addedAt: new Date('2020-01-01T00:00:00Z'),
+      })
+    }
+
+    expect(await removeMediaFile(ctx, fileId)).toBe(false)
+
+    expect(
+      await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.movieId, movieId)),
+    ).toHaveLength(1)
   })
 })

@@ -36,9 +36,9 @@ import { createOrganization } from '#/data/auth/organization/create-organization
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
+import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
 import { getRecentlyAddedMovies } from '#/data/cinema/movie/get-home-movies.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
-import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
 import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
@@ -62,8 +62,8 @@ import {
   cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
-import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
+import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient, TmdbError } from '#/lib/tmdb/index.js'
 import {
@@ -1379,6 +1379,36 @@ describe('swapping in an upgraded copy', () => {
       limit: 10,
     })
     expect(recentAfter.map((m) => m.id)).toEqual(recentBefore.map((m) => m.id))
+  })
+
+  it("keeps the title's plays on an upgrade but releases its hand-added subtitles", async () => {
+    const old = await storedCopy({ addedAt: new Date() })
+    await ctx.db.insert(cinemaPlaybackEvents).values({
+      userId: viewer.id,
+      movieId: old.movie.id,
+      mediaFileId: old.file.id,
+      kind: 'playback',
+    })
+    const handObject = `obj-hand-sub-${Date.now()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId: handObject, app: 'cinema', bytes: 12n })
+    await ctx.db.insert(cinemaSubtitleTracks).values({
+      mediaFileId: old.file.id,
+      objectId: handObject,
+      source: 'manual',
+    })
+
+    const swapped = await finishWith(QualityPreset.QUALITY_PRESET_4K)
+
+    const evictionFile = (await getEvictionFiles(ctx.db, new Date(0))).find(
+      (f) => f.mediaFileId === swapped.mediaFileId,
+    )
+    expect(evictionFile?.playback.plays).toBe(1)
+    const pending = (await ctx.db.select().from(cinemaPendingReleases)).map(
+      (row) => row.objectId,
+    )
+    expect(pending).toContain(handObject)
   })
 
   it('keeps the stored copy when the new one is not a higher preset', async () => {

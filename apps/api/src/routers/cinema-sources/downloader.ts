@@ -116,6 +116,7 @@ import {
   REPLACED_COPY_RELEASE_DELAY_MS,
   STORAGE_WAIT_LIMIT_MS,
   STORAGE_WAIT_RETRY_MS,
+  STORED_FILE_GONE_ERROR,
 } from './constants.js'
 import {
   downloadedAudioFromWire,
@@ -351,7 +352,7 @@ function redownloadRefusal(
 /** The FinishDownloadJob error for a re-download whose title no longer has a file. */
 function storedFileGoneError(): ConnectError {
   return new ConnectError(
-    'the re-download ended: the stored file is gone',
+    `the re-download ended: ${STORED_FILE_GONE_ERROR}`,
     Code.FailedPrecondition,
   )
 }
@@ -495,7 +496,7 @@ async function finishJob(
     const current = existing.status === 'ok' ? existing.source.file : null
     if (locked.kind === 'redownload') {
       if (!current) {
-        const error = 'the stored file is gone'
+        const error = STORED_FILE_GONE_ERROR
         await updateLeasedDownloadJob(tx, lease, {
           status: 'unavailable',
           mediaFileId: null,
@@ -523,7 +524,11 @@ async function finishJob(
       })
       await finished(current.id)
       await recordFinishedRelease(tx, locked, quality, container)
-      return { kind: 'stored' as const, mediaFileId: current.id, duplicate: true }
+      return {
+        kind: 'stored' as const,
+        mediaFileId: current.id,
+        duplicate: true,
+      }
     }
 
     for (const claimed of [stored, ...hlsCopies]) {
@@ -546,10 +551,13 @@ async function finishJob(
     }
     await createAudioTracks(tx, file.id, audio.tracks)
     if (current) {
-      // Moved before the link deletes the old file, so the title keeps its plays for eviction
-      // and its hand-added subtitles, whose objects then stay out of the release below.
+      // Moved before the link deletes the old file, so the title keeps its plays for eviction.
       await movePlaybackEvents(tx, current.id, file.id)
-      await moveManualSubtitleTracks(tx, current.id, file.id)
+      if (locked.kind === 'redownload') {
+        // Only a re-download passed the runtime check, so hand-added subtitles stay in sync.
+        // Their objects then stay out of the release below.
+        await moveManualSubtitleTracks(tx, current.id, file.id)
+      }
     }
     const linked = await linkMediaFileToTarget(tx, {
       mediaFileId: file.id,

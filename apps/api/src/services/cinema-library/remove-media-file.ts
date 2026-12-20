@@ -3,8 +3,14 @@ import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import { cancelActiveRedownloadJobs } from '#/data/cinema/download-job/update-download-job-status.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import { listMediaFileObjectIds } from '#/data/cinema/media-file/get-media-file-objects.js'
-import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
-import type { MediaFileDetails } from '#/data/cinema/media-file/types.js'
+import {
+  getMediaFileById,
+  getOriginalMediaFileByTarget,
+} from '#/data/cinema/media-file/get-media-file.js'
+import type {
+  MediaFileDetails,
+  MediaFileTarget,
+} from '#/data/cinema/media-file/types.js'
 import { lockMediaFileById } from '#/data/cinema/media-file/update-media-file.js'
 import { releaseObjectsBestEffort } from '#/routers/cinema/convert.js'
 import type { ModuleContext } from '#/server/modules.js'
@@ -12,19 +18,47 @@ import { recordAudit, type AuditActor } from '#/services/audit/index.js'
 import { releaseObject } from '#/services/quotas/index.js'
 
 /** The movie or episode a matched file belongs to, null for an unmatched file. */
-function fileTarget(file: MediaFileDetails): DownloadTarget | null {
+function fileTarget(
+  file: MediaFileDetails,
+): { download: DownloadTarget; catalog: MediaFileTarget } | null {
   if (file.movie) {
-    return { kind: 'movie', tmdbMovieId: file.movie.tmdbId }
+    return {
+      download: { kind: 'movie', tmdbMovieId: file.movie.tmdbId },
+      catalog: { kind: 'movie', id: file.movie.id },
+    }
   }
   if (file.episode && file.series) {
     return {
-      kind: 'episode',
-      tmdbSeriesId: file.series.tmdbId,
-      seasonNumber: file.episode.seasonNumber,
-      episodeNumber: file.episode.episodeNumber,
+      download: {
+        kind: 'episode',
+        tmdbSeriesId: file.series.tmdbId,
+        seasonNumber: file.episode.seasonNumber,
+        episodeNumber: file.episode.episodeNumber,
+      },
+      catalog: { kind: 'episode', id: file.episode.id },
     }
   }
   return null
+}
+
+/** Cancels the title's queued or downloading re-download, recording who cancelled it. */
+async function cancelRedownload(
+  ctx: Pick<ModuleContext, 'db'>,
+  target: DownloadTarget,
+  actor: AuditActor | undefined,
+): Promise<void> {
+  await ctx.db.transaction(async (tx) => {
+    const cancelled = await cancelActiveRedownloadJobs(tx, target)
+    await createDownloadJobEvents(
+      tx,
+      cancelled.map((job) => ({
+        jobId: job.id,
+        kind: 'cancelled' as const,
+        details: { bySuperAdmin: actor !== undefined },
+        ...(actor?.actorUserId ? { userId: actor.actorUserId } : {}),
+      })),
+    )
+  })
 }
 
 /**
@@ -45,21 +79,20 @@ export async function removeMediaFile(
   }
 
   // Cancelled before anything is released, so a re-download finishing now finds its lease gone
-  // and cannot put the title back. A finish that already won has replaced this file instead.
+  // and cannot put the title back.
   const target = fileTarget(existing)
   if (target) {
-    await ctx.db.transaction(async (tx) => {
-      const cancelled = await cancelActiveRedownloadJobs(tx, target)
-      await createDownloadJobEvents(
-        tx,
-        cancelled.map((job) => ({
-          jobId: job.id,
-          kind: 'cancelled' as const,
-          details: { bySuperAdmin: actor !== undefined },
-          ...(actor?.actorUserId ? { userId: actor.actorUserId } : {}),
-        })),
-      )
-    })
+    await cancelRedownload(ctx, target.download, actor)
+    // A finish that committed first has swapped this file for one that keeps its added time,
+    // so remove that one instead. A file matched to the title some other way is left alone.
+    if (!(await getMediaFileById(ctx.db, mediaFileId))) {
+      const swapped = await getOriginalMediaFileByTarget(ctx.db, target.catalog)
+      const next = swapped.status === 'ok' ? swapped.source.file : null
+      if (next && next.addedAt.getTime() === existing.file.addedAt.getTime()) {
+        return removeMediaFile(ctx, next.id, actor)
+      }
+      return false
+    }
   }
 
   const released = new Set<string>()

@@ -269,6 +269,7 @@ async function uploadSubtitle(options: {
   label?: string
   isDefault?: boolean
   isForced?: boolean
+  fromDownload?: boolean
   headers?: Headers
 }) {
   const data = options.data ?? encoder.encode(SAMPLE_VTT)
@@ -298,6 +299,7 @@ async function uploadSubtitle(options: {
         label: options.label ?? 'English',
         isDefault: options.isDefault ?? false,
         isForced: options.isForced ?? false,
+        fromDownload: options.fromDownload ?? false,
       }),
   }
 }
@@ -491,6 +493,24 @@ describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTrack', () => 
     expect(
       await codeOf(admin.listSubtitleTracks({ mediaFileId: randomUUID() })),
     ).toBe(Code.NotFound)
+  })
+
+  it('marks tracks the downloader extracted, and every other track as added by hand', async () => {
+    const { file } = await addMp4()
+    const extracted = await (
+      await uploadSubtitle({ mediaFileId: file.id, fromDownload: true })
+    ).call()
+    const byHand = await (
+      await uploadSubtitle({ mediaFileId: file.id, language: 'fr' })
+    ).call()
+
+    const rows = await database.db
+      .select()
+      .from(cinemaSubtitleTracks)
+      .where(eq(cinemaSubtitleTracks.mediaFileId, file.id))
+    const sources = new Map(rows.map((row) => [row.id, row.source]))
+    expect(sources.get(extracted.track!.id)).toBe('download')
+    expect(sources.get(byHand.track!.id)).toBe('manual')
   })
 
   it('prevents cross-table and cross-file object reuse without deleting live objects', async () => {
