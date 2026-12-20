@@ -21,7 +21,7 @@ import {
 } from '#/lib/browse'
 import { FilmIcon, SearchXIcon } from 'lucide-react'
 
-const GRID_CLASS =
+export const GRID_CLASS =
   'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] sm:gap-x-4'
 
 /** Cards in a grid fill their column. */
