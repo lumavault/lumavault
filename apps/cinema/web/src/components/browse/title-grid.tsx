@@ -8,7 +8,7 @@ import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useInfiniteQuery } from '@lumavault/ui/rpc'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { useLoadMore } from '#/components/browse/use-load-more'
 import { MyListCardButton } from '#/components/title/my-list-button'
 import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
@@ -109,7 +109,6 @@ export function PagedGrid({
 
 function BrowseEmpty({ search }: { search: BrowseSearch }) {
   const navigate = useNavigate({ from: '/browse' })
-  const { q } = search
 
   // Sort alone never hides a title, so it does not make an empty page a filtered one.
   if (search.type || search.genre || search.person) {
@@ -117,51 +116,19 @@ function BrowseEmpty({ search }: { search: BrowseSearch }) {
       <EmptyState
         className="border-0"
         icon={<SearchXIcon />}
-        title={
-          q
-            ? `Nothing matches “${q}” with these filters`
-            : 'No titles match these filters'
-        }
+        title="No titles match these filters"
         description="Try a different type, genre or person."
       >
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button
-            variant="secondary"
-            onClick={() =>
-              void navigate({
-                search: q ? { q } : {},
-              })
-            }
-          >
-            Clear filters
-          </Button>
-          {q ? (
-            <Button
-              variant="secondary"
-              render={<Link to="/discover" search={{ q }} />}
-            >
-              Search all titles
-            </Button>
-          ) : null}
-        </div>
+        <Button
+          variant="secondary"
+          onClick={() => void navigate({ search: {} })}
+        >
+          Clear filters
+        </Button>
       </EmptyState>
     )
   }
-  return q ? (
-    <EmptyState
-      className="border-0"
-      icon={<SearchXIcon />}
-      title={`Nothing matches “${q}”`}
-      description="Check the spelling."
-    >
-      <Button
-        variant="secondary"
-        render={<Link to="/discover" search={{ q }} />}
-      >
-        Search all titles
-      </Button>
-    </EmptyState>
-  ) : (
+  return (
     <EmptyState
       className="border-0"
       icon={<FilmIcon />}
@@ -176,7 +143,6 @@ export function useBrowseTitles(search: BrowseSearch, enabled: boolean) {
   return useInfiniteQuery(
     CinemaService.method.listTitles,
     {
-      query: search.q ?? '',
       ...(search.type ? { kind: BROWSE_KINDS[search.type] } : {}),
       genreId: search.genre ?? '',
       personId: search.person ?? '',

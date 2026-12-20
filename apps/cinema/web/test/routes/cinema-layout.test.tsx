@@ -143,10 +143,6 @@ describe('Cinema layout', () => {
       'href',
       '/browse',
     )
-    expect(screen.getByRole('menuitem', { name: 'Discover' })).toHaveAttribute(
-      'href',
-      '/discover',
-    )
     expect(screen.getByRole('menuitem', { name: 'Requests' })).toHaveAttribute(
       'href',
       '/requests',

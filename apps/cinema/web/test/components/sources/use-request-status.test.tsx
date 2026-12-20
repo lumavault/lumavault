@@ -3,12 +3,13 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CatalogKind,
   CatalogSearchResultSchema,
-  SearchCatalogResponseSchema,
+  CatalogSeasonSummarySchema,
+  GetTitleSeasonResponseSchema,
+  TitleState,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
-  ListCatalogSeasonsResponseSchema,
   RequestStatus,
   TitleLiveStatsSchema,
   ViewerStep,
@@ -23,6 +24,8 @@ import {
 } from '@lumavault/ui/hooks/use-live-stream'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
+import { makeEpisode } from '#test/support/cinema-series'
+import { outsideTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -38,6 +41,11 @@ const SERIES = create(CatalogSearchResultSchema, {
   title: 'Dune: Prophecy',
   releaseYear: 2024,
 })
+const SERIES_SEASONS = {
+  seasons: [create(CatalogSeasonSummarySchema, { seasonNumber: 1 })],
+}
+const MOVIE_PATH = `/title/movie/${MOVIE.tmdbId}`
+const SERIES_PATH = `/title/series/${SERIES.tmdbId}`
 const MOVIE_KEY = `movie:${MOVIE.tmdbId}`
 const MB = 1024n * 1024n
 
@@ -74,24 +82,39 @@ function renderLive(initialPath: string) {
   const rendered = renderCinema({
     initialPath,
     cinemaHandlers: {
-      searchCatalog: () =>
-        create(SearchCatalogResponseSchema, { results: [MOVIE, SERIES] }),
+      getTitle: (req) => {
+        const title = [MOVIE, SERIES].find(
+          (result) =>
+            req.title.case === 'tmdb' &&
+            result.tmdbId === req.title.value.tmdbId,
+        )
+        if (!title) {
+          throw new ConnectError('no such title', Code.NotFound)
+        }
+        return outsideTitle(
+          title.kind,
+          title.tmdbId,
+          { title: title.title },
+          title.kind === CatalogKind.SERIES ? SERIES_SEASONS : {},
+        )
+      },
+      getTitleSeason: (req) =>
+        create(GetTitleSeasonResponseSchema, {
+          seasonNumber: req.seasonNumber,
+          episodes: [1, 2, 3, 4].map((episodeNumber) =>
+            makeEpisode(1, episodeNumber, {
+              id: '',
+              available: false,
+              state: TitleState.NOT_IN_LIBRARY,
+              title: `Chapter 1.${episodeNumber}`,
+            }),
+          ),
+          checked: true,
+        }),
     },
     sourcesHandlers: {
       checkRequestable: () =>
         create(CheckRequestableResponseSchema, { requestable: true }),
-      listCatalogSeasons: () =>
-        create(ListCatalogSeasonsResponseSchema, {
-          seasons: [
-            {
-              summary: { seasonNumber: 1, episodeCount: 4 },
-              episodes: [1, 2, 3, 4].map((episodeNumber) => ({
-                episodeNumber,
-                title: `Chapter 1.${episodeNumber}`,
-              })),
-            },
-          ],
-        }),
       getRequestStatuses: (req) => {
         polls.push(req)
         return create(GetRequestStatusesResponseSchema, {
@@ -128,7 +151,6 @@ function renderLive(initialPath: string) {
 }
 
 async function openTitle(name: string) {
-  fireEvent.click(await screen.findByRole('link', { name }))
   await screen.findByRole('heading', { level: 1, name })
 }
 
@@ -158,7 +180,7 @@ describe('Live download stats', () => {
   })
 
   it('updates each second from the stream and stops polling while it is open', async () => {
-    const { statuses, live, polls, opens } = renderLive('/discover?q=dune')
+    const { statuses, live, polls, opens } = renderLive(MOVIE_PATH)
     statuses.set(MOVIE_KEY, RequestStatus.PREPARING)
     live.set(MOVIE_KEY, downloading(4n * MB, 180))
     await openTitle('Dune: Part Two')
@@ -181,8 +203,7 @@ describe('Live download stats', () => {
   })
 
   it('polls again while the stream is down and reopens it', async () => {
-    const { statuses, live, polls, opens, server } =
-      renderLive('/discover?q=dune')
+    const { statuses, live, polls, opens, server } = renderLive(MOVIE_PATH)
     statuses.set(MOVIE_KEY, RequestStatus.PREPARING)
     live.set(MOVIE_KEY, downloading(4n * MB))
     await openTitle('Dune: Part Two')
@@ -206,7 +227,7 @@ describe('Live download stats', () => {
   })
 
   it('shows the place in line while queued, and Ready once the stream says so', async () => {
-    const { statuses, live } = renderLive('/discover?q=dune')
+    const { statuses, live } = renderLive(MOVIE_PATH)
     statuses.set(MOVIE_KEY, RequestStatus.REQUESTED)
     live.set(MOVIE_KEY, { step: ViewerStep.WAITING_IN_LINE, placeInLine: 3 })
     await openTitle('Dune: Part Two')
@@ -227,7 +248,7 @@ describe('Live download stats', () => {
   })
 
   it('opens the speed graph', async () => {
-    const { statuses, live } = renderLive('/discover?q=dune')
+    const { statuses, live } = renderLive(MOVIE_PATH)
     statuses.set(MOVIE_KEY, RequestStatus.PREPARING)
     live.set(MOVIE_KEY, downloading(4n * MB, 600))
     await openTitle('Dune: Part Two')
@@ -240,28 +261,34 @@ describe('Live download stats', () => {
   })
 
   it('opens one stream for a whole episode list', async () => {
-    const { statuses, live, opens } = renderLive('/discover?q=prophecy')
+    const { statuses, live, opens } = renderLive(SERIES_PATH)
     for (const episode of [1, 2, 3]) {
       statuses.set(`episode:1:${episode}`, RequestStatus.PREPARING)
       live.set(`episode:1:${episode}`, downloading(BigInt(episode) * MB))
     }
     await openTitle('Dune: Prophecy')
 
+    // The header repeats the next episode's stats, so count only the episode rows.
     await waitFor(() =>
-      expect(screen.getAllByTestId('download-stats')).toHaveLength(3),
+      expect(
+        within(screen.getByRole('list', { name: 'Episodes' })).getAllByTestId(
+          'download-stats',
+        ),
+      ).toHaveLength(3),
     )
     await advance(3_000)
-    expect(opens).toHaveLength(1)
-    expect(opens[0]?.targets.map(keyOf)).toEqual([
+    // The header's next episode opens its own stream; the rows share one.
+    expect(opens.map((open) => open.targets.map(keyOf))).toContainEqual([
       'episode:1:1',
       'episode:1:2',
       'episode:1:3',
       'episode:1:4',
     ])
+    expect(opens).toHaveLength(2)
   })
 
   it('polls again when the stream goes quiet', async () => {
-    const { statuses, live, polls, server } = renderLive('/discover?q=dune')
+    const { statuses, live, polls, server } = renderLive(MOVIE_PATH)
     statuses.set(MOVIE_KEY, RequestStatus.PREPARING)
     live.set(MOVIE_KEY, downloading(4n * MB))
     await openTitle('Dune: Part Two')
@@ -276,7 +303,7 @@ describe('Live download stats', () => {
   })
 
   it('reloads the status when the request is withdrawn elsewhere', async () => {
-    const { statuses, live } = renderLive('/discover?q=dune')
+    const { statuses, live } = renderLive(MOVIE_PATH)
     statuses.set(MOVIE_KEY, RequestStatus.PREPARING)
     live.set(MOVIE_KEY, downloading(4n * MB))
     await openTitle('Dune: Part Two')
@@ -291,7 +318,7 @@ describe('Live download stats', () => {
   })
 
   it('opens no stream while nothing is on its way', async () => {
-    const { opens } = renderLive('/discover?q=dune')
+    const { opens } = renderLive(MOVIE_PATH)
     await openTitle('Dune: Part Two')
     await screen.findByRole('button', { name: 'When ready' })
     await advance(REQUEST_STATUS_REFRESH_MS)

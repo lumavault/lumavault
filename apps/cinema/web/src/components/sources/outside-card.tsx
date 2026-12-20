@@ -23,14 +23,11 @@ export function OutsideCard({
   widthClassName,
   badge,
   checkRequestable = false,
-  discoverQuery,
 }: {
   result: CatalogSearchResult
   widthClassName: string
   badge?: string
   checkRequestable?: boolean
-  // Set on the Discover page, whose own title page keeps the request buttons until the title page has them.
-  discoverQuery?: string
 }) {
   const kind = result.kind === CatalogKind.SERIES ? 'series' : 'movie'
   const requestable = useRequestable(kind, result.tmdbId, checkRequestable)
@@ -39,12 +36,7 @@ export function OutsideCard({
   return (
     <div className={`relative ${widthClassName}`}>
       <Link
-        {...(discoverQuery === undefined
-          ? { to: '/title/$kind/$tmdbId' as const }
-          : {
-              to: '/discover/$kind/$tmdbId' as const,
-              search: { q: discoverQuery },
-            })}
+        to="/title/$kind/$tmdbId"
         params={{ kind, tmdbId: String(result.tmdbId) }}
         aria-label={dimmed ? `${name}, not available` : name}
         data-requestable={checkRequestable ? requestable : undefined}

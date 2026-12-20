@@ -34,7 +34,6 @@ const FIRST_PAGE = [
 ]
 const SECOND_PAGE = [makeMovie({ id: 'm-3', title: 'Sicario' })]
 const BEAR = makeSeries({ id: 's-1', tmdbId: 11, title: 'The Bear' })
-const ALL_TITLES = [...FIRST_PAGE, ...SECOND_PAGE]
 
 const GENRES = [
   create(GenreSchema, { id: 'g-drama', name: 'Drama' }),
@@ -73,13 +72,6 @@ function renderBrowse(initialPath = '/browse', genresFail = false) {
         if (req.genreId === 'g-drama') {
           return create(ListTitlesResponseSchema, {
             items: req.kind === CatalogKind.MOVIE ? [] : [seriesItem(BEAR)],
-          })
-        }
-        if (req.query) {
-          return create(ListTitlesResponseSchema, {
-            items: ALL_TITLES.filter((movie) =>
-              movie.title.toLowerCase().includes(req.query.toLowerCase()),
-            ).map(movieItem),
           })
         }
         if (req.kind === CatalogKind.SERIES) {
@@ -312,12 +304,13 @@ describe('Browse page (/browse)', () => {
     expect(history.location.search).toBe('?q=dun')
   })
 
-  it('links to a Discover search when a text query finds nothing', async () => {
-    renderBrowse('/browse?q=zzz')
+  it('ignores a text query in the URL', async () => {
+    const { requests } = renderBrowse('/browse?q=zzz')
 
-    expect(await screen.findByText('Nothing matches “zzz”')).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'Search all titles' }),
-    ).toHaveAttribute('href', '/discover?q=zzz')
+      await screen.findByRole('heading', { level: 1, name: 'Browse' }),
+    ).toBeInTheDocument()
+    await screen.findByRole('link', { name: 'Dune' })
+    expect(requests[0]?.query).toBe('')
   })
 })

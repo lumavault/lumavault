@@ -267,14 +267,14 @@ describe('My List page (/my-list)', () => {
     )
   })
 
-  it('is linked from the top bar and the mobile menu, after Browse and before Discover', async () => {
+  it('is linked from the top bar and the mobile menu, after Browse and before Requests', async () => {
     renderMyList()
 
     const nav = await screen.findByRole('navigation', { name: 'Main' })
     const navLinks = within(nav)
       .getAllByRole('link')
       .map((link) => link.textContent)
-    expect(navLinks.slice(1, 4)).toEqual(['Browse', 'My List', 'Discover'])
+    expect(navLinks.slice(1, 4)).toEqual(['Browse', 'My List', 'Requests'])
     const navLink = within(nav).getByRole('link', { name: 'My List' })
     expect(navLink).toHaveAttribute('href', '/my-list')
     await waitFor(() =>
@@ -285,7 +285,7 @@ describe('My List page (/my-list)', () => {
     const items = (await screen.findAllByRole('menuitem')).map(
       (item) => item.textContent,
     )
-    expect(items.slice(1, 4)).toEqual(['Browse', 'My List', 'Discover'])
+    expect(items.slice(1, 4)).toEqual(['Browse', 'My List', 'Requests'])
     expect(screen.getByRole('menuitem', { name: 'My List' })).toHaveAttribute(
       'href',
       '/my-list',

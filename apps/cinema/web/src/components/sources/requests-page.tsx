@@ -2,7 +2,6 @@ import type { MyRequest } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_p
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
-import { Link } from '@tanstack/react-router'
 import { RequestsList } from '#/components/sources/requests-list'
 import { InboxIcon } from 'lucide-react'
 
@@ -37,10 +36,8 @@ function RequestsBody({ requests, isError, onRetry }: RequestsPageProps) {
       <EmptyState
         icon={<InboxIcon />}
         title="No requests yet"
-        description="Titles you request on Discover show up here."
-      >
-        <Button render={<Link to="/discover" />}>Go to Discover</Button>
-      </EmptyState>
+        description="Titles you request show up here."
+      />
     )
   }
   return <RequestsList requests={requests} />

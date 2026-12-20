@@ -28,7 +28,7 @@ interface BrowseControlsProps {
   genres: Genre[]
 }
 
-// Type, genre and sort pickers. Each choice goes into the URL and keeps the others, including the text query.
+// Type, genre and sort pickers. Each choice goes into the URL and keeps the others.
 export function BrowseControls({ search, genres }: BrowseControlsProps) {
   const navigate = useNavigate({ from: '/browse' })
   const sort = search.sort ?? DEFAULT_BROWSE_SORT

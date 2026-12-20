@@ -20,7 +20,6 @@ import {
 } from '@lumavault/ui/rpc'
 import type { AudioChoice } from '#/components/sources/audio-language-dialog'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
-import { useRefreshCatalogResults } from '#/components/sources/discover'
 import { isActiveStep } from '#/components/sources/my-requests'
 import type { JobProgress } from '#/components/sources/request-progress'
 import {
@@ -144,12 +143,11 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
   }
 }
 
-// Reloads the cached searches, so a title that reached the library shows as a library card. Search
-// results reload only when shown again, so a title turning Ready never fans out one TMDB call per
-// query typed.
-function useRefreshSearchResults(): () => Promise<unknown> {
+// Reloads the cached searches and title calls, so a title that reached the library shows as a
+// library card and its title page moves to the library page. Search results reload only when shown
+// again, so one answer never fans out one TMDB call per query typed.
+function useRefreshTitleReads(): () => Promise<unknown> {
   const queryClient = useQueryClient()
-  const refreshCatalogResults = useRefreshCatalogResults()
   return React.useCallback(
     () =>
       Promise.all([
@@ -159,9 +157,14 @@ function useRefreshSearchResults(): () => Promise<unknown> {
             cardinality: 'finite',
           }),
         }),
-        refreshCatalogResults(),
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.getTitle,
+            cardinality: 'finite',
+          }),
+        }),
       ]),
-    [queryClient, refreshCatalogResults],
+    [queryClient],
   )
 }
 
@@ -175,7 +178,7 @@ type RequestTargetInit = NonNullable<
 // Requests a movie, an episode, or a season, then reloads the statuses on the page.
 export function useRequestTitle() {
   const queryClient = useQueryClient()
-  const refreshSearchResults = useRefreshSearchResults()
+  const refreshTitleReads = useRefreshTitleReads()
   const mutation = useMutation(CinemaSourcesService.method.requestTitle, {
     onSuccess: () =>
       Promise.all([
@@ -196,7 +199,7 @@ export function useRequestTitle() {
       const { code } = ConnectError.from(error)
       // The title reached the library meanwhile, so reload it to open its library page.
       if (code === Code.AlreadyExists) {
-        void refreshSearchResults()
+        void refreshTitleReads()
         return
       }
       toast.error(
@@ -233,14 +236,12 @@ export function useRequestTitle() {
   }
 }
 
-// Once something on the page is Ready, its title is in the library: reload the cached searches
-// and the library pages, so a title that was not available can be played again.
+// Once something on the page is Ready, its title is in the library: reload every Cinema read,
+// searches and title pages included, so a title that was not available can be played again.
 export function useRefreshWhenReady(anyReady: boolean) {
   const queryClient = useQueryClient()
-  const refreshSearchResults = useRefreshSearchResults()
   React.useEffect(() => {
     if (anyReady) {
-      void refreshSearchResults()
       void queryClient.invalidateQueries({
         queryKey: createConnectQueryKey({
           schema: CinemaService,
@@ -248,7 +249,7 @@ export function useRefreshWhenReady(anyReady: boolean) {
         }),
       })
     }
-  }, [anyReady, refreshSearchResults, queryClient])
+  }, [anyReady, queryClient])
 }
 
 // Reloads the title call, the series season reads, and the availability check after any of them

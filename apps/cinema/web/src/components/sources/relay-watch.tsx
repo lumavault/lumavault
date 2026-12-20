@@ -123,7 +123,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
       return (
         <PlayerMessage
           title="This title isn't ready to play."
-          description="Request it again from Discover to watch it."
+          description="Request it again from its title page to watch it."
         />
       )
     }
