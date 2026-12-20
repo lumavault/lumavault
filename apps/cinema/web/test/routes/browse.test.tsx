@@ -1,10 +1,13 @@
 import { create } from '@bufbuild/protobuf'
 import {
+  AddToMyListResponseSchema,
   CatalogKind,
   GenreSchema,
+  GetMyListIdsResponseSchema,
   ListGenresResponseSchema,
   ListTitlesResponseSchema,
   TitleSort,
+  type AddToMyListRequest,
   type ListTitlesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -24,11 +27,11 @@ import { describe, expect, it } from 'vitest'
 useFakeIntersectionObserver()
 
 const FIRST_PAGE = [
-  makeMovie({ id: 'm-1', title: 'Arrival' }),
+  makeMovie({ id: 'm-1', tmdbId: 11, title: 'Arrival' }),
   makeMovie({ id: 'm-2', title: 'Dune' }),
 ]
 const SECOND_PAGE = [makeMovie({ id: 'm-3', title: 'Sicario' })]
-const BEAR = makeSeries({ id: 's-1', title: 'The Bear' })
+const BEAR = makeSeries({ id: 's-1', tmdbId: 11, title: 'The Bear' })
 const ALL_TITLES = [...FIRST_PAGE, ...SECOND_PAGE]
 
 const GENRES = [
@@ -38,9 +41,16 @@ const GENRES = [
 
 function renderBrowse(initialPath = '/browse') {
   const requests: ListTitlesRequest[] = []
+  const added: AddToMyListRequest[] = []
   const rendered = renderCinema({
     initialPath,
     cinemaHandlers: {
+      getMyListIds: () =>
+        create(GetMyListIdsResponseSchema, { movieTmdbIds: [11] }),
+      addToMyList: (req) => {
+        added.push(req)
+        return create(AddToMyListResponseSchema)
+      },
       listGenres: () => create(ListGenresResponseSchema, { genres: GENRES }),
       listTitles: (req) => {
         requests.push(req)
@@ -74,7 +84,7 @@ function renderBrowse(initialPath = '/browse') {
       },
     },
   })
-  return { ...rendered, requests }
+  return { ...rendered, requests, added }
 }
 
 // Base UI selects an option on the full pointer sequence, not on click alone.
@@ -119,6 +129,29 @@ describe('Browse page (/browse)', () => {
     expect(requests.map((req) => req.pageToken)).toEqual(['', 'page-2'])
   })
 
+  it('puts a My List button on every card that saves by type and TMDB number', async () => {
+    const { added } = renderBrowse()
+
+    const arrival = await screen.findByRole('button', {
+      name: 'My List: Arrival',
+    })
+    await waitFor(() => expect(arrival).toHaveAttribute('aria-pressed', 'true'))
+    const bear = screen.getByRole('button', { name: 'My List: The Bear' })
+    await waitFor(() => expect(bear).toBeEnabled())
+    expect(bear).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getAllByRole('button', { name: /^My List: / })).toHaveLength(
+      3,
+    )
+
+    fireEvent.click(bear)
+
+    await waitFor(() => expect(added).toHaveLength(1))
+    expect(added[0]?.title).toMatchObject({
+      kind: CatalogKind.SERIES,
+      tmdbId: 11,
+    })
+  })
+
   it('keeps type, genre and sort in the URL and reads them back after a reload', async () => {
     const { history, requests } = renderBrowse()
 
@@ -158,9 +191,9 @@ describe('Browse page (/browse)', () => {
     )
 
     await waitFor(() =>
-      expect(
-        screen.getByRole('combobox', { name: 'Genre' }),
-      ).toHaveTextContent('Science Fiction'),
+      expect(screen.getByRole('combobox', { name: 'Genre' })).toHaveTextContent(
+        'Science Fiction',
+      ),
     )
     expect(screen.getByRole('combobox', { name: 'Sort by' })).toHaveTextContent(
       'Year',
