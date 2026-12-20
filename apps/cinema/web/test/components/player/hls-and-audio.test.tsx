@@ -174,6 +174,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   window.localStorage.clear()
 })
@@ -314,7 +315,7 @@ describe('HLS playback and audio track selection', () => {
     expect(screen.queryByText("Your browser can't play this file.")).toBeNull()
   })
 
-  it('uses progressive MP4 fallback URL for SeekBar frame previews instead of .m3u8', async () => {
+  it('previews an HLS title from its I-frame playlist, not its MP4 fallback', async () => {
     const createdVideos: HTMLVideoElement[] = []
     const origCreateElement = document.createElement.bind(document)
     vi.spyOn(document, 'createElement').mockImplementation(
@@ -326,6 +327,11 @@ describe('HLS playback and audio track selection', () => {
         return el
       },
     )
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response(null, { status: 404 })),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('VideoDecoder', class {})
 
     renderPlayer(() =>
       playbackResponse({
@@ -347,9 +353,16 @@ describe('HLS playback and audio track selection', () => {
 
     fireEvent.pointerMove(seek, { clientX: 250 })
 
-    const previewVideo = createdVideos.find((v) => v !== video && v.src !== '')
-    expect(previewVideo).toBeDefined()
-    expect(previewVideo!.src).toBe('http://gw/fallback.mp4')
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('http://gw/master.m3u8', {
+        signal: expect.any(AbortSignal),
+      }),
+    )
+    expect(
+      createdVideos.filter(
+        (v) => v !== video && v.getAttribute('src') !== null,
+      ),
+    ).toHaveLength(0)
   })
 
   it('shows audio selector only when 2+ tracks exist and switches without remounting video', async () => {
@@ -586,41 +599,6 @@ describe('HLS playback and audio track selection', () => {
       await screen.findByRole('menuitemradio', { name: 'Japanese' }),
     )
     expect(hls.audioTrack).toBe(1)
-  })
-
-  it('disables SeekBar frame previewing when no progressive MP4 fallback is available', async () => {
-    const createdVideos: HTMLVideoElement[] = []
-    const origCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(
-      (tagName: string) => {
-        const el = origCreateElement(tagName)
-        if (tagName === 'video') {
-          createdVideos.push(el as HTMLVideoElement)
-        }
-        return el
-      },
-    )
-
-    renderPlayer(() =>
-      playbackResponse({
-        sources: [hlsSource('http://gw/master.m3u8')],
-      }),
-    )
-
-    const video = await findVideo()
-    loadVideo(video)
-
-    const seek = screen.getByRole('slider', { name: 'Seek' })
-    vi.spyOn(seek, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      width: 1000,
-    } as DOMRect)
-
-    fireEvent.pointerMove(seek, { clientX: 250 })
-    const previewVideos = createdVideos.filter(
-      (v) => v !== video && v.getAttribute('src') !== null,
-    )
-    expect(previewVideos).toHaveLength(0)
   })
 
   it('enriches hls.js tracks with AudioTrack metadata and Intl.DisplayNames', async () => {
