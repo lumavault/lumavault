@@ -355,7 +355,7 @@ describe('Play now', () => {
     await confirmAudio()
 
     await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
+      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.ASAP)
     expect(requests[0]?.target?.target).toEqual({
@@ -399,7 +399,7 @@ describe('Play now', () => {
   ])(
     'shows step %i as %s with overall progress and loading steps',
     async (step, label, activeId) => {
-      renderPlayNow('/discover/watch/movie/693134', {
+      renderPlayNow('/title/watch/movie/693134', {
         state: 'preparing',
         step,
       })
@@ -422,7 +422,7 @@ describe('Play now', () => {
   )
 
   it('shows Downloading with progress bars and no written percent, then the next copy', async () => {
-    const { relay } = renderPlayNow('/discover/watch/movie/693134', {
+    const { relay } = renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.DOWNLOADING,
       percent: 42,
@@ -450,7 +450,7 @@ describe('Play now', () => {
   })
 
   it('shows Downloading without a download bar while the size is unknown', async () => {
-    renderPlayNow('/discover/watch/movie/693134', {
+    renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.DOWNLOADING,
     })
@@ -465,7 +465,7 @@ describe('Play now', () => {
   })
 
   it('shows live speed and the place in line on the Preparing screen', async () => {
-    const { live } = renderPlayNow('/discover/watch/movie/693134', {
+    const { live } = renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.WAITING_IN_LINE,
     })
@@ -497,7 +497,7 @@ describe('Play now', () => {
   })
 
   it('shows the step while a title that started playing is held up', async () => {
-    renderPlayNow('/discover/watch/movie/693134', {
+    renderPlayNow('/title/watch/movie/693134', {
       state: 'still',
       step: ViewerStep.DOWNLOADING,
       percent: 7,
@@ -514,7 +514,7 @@ describe('Play now', () => {
 
   it('cancels the viewer request after they confirm, then leaves', async () => {
     const { mine, cancels, history } = renderPlayNow(
-      '/discover/watch/movie/693134',
+      '/title/watch/movie/693134',
       { state: 'preparing', step: ViewerStep.CONNECTING },
     )
     mine.requests = [
@@ -547,7 +547,7 @@ describe('Play now', () => {
 
   it('keeps waiting when the viewer backs out of Cancel', async () => {
     const { mine, cancels, history } = renderPlayNow(
-      '/discover/watch/movie/693134',
+      '/title/watch/movie/693134',
     )
     mine.requests = [
       {
@@ -562,11 +562,11 @@ describe('Play now', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(cancels).toHaveLength(0)
-    expect(history.location.pathname).toBe('/discover/watch/movie/693134')
+    expect(history.location.pathname).toBe('/title/watch/movie/693134')
   })
 
   it('offers no Cancel for a title only someone else asked for', async () => {
-    const { relayCalls } = renderPlayNow('/discover/watch/movie/693134', {
+    const { relayCalls } = renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.CONNECTING,
     })
@@ -579,7 +579,7 @@ describe('Play now', () => {
 
   it('gets a fresh link and carries on when the link stops working', async () => {
     const { relay, relayCalls } = renderPlayNow(
-      '/discover/watch/movie/693134',
+      '/title/watch/movie/693134',
       { state: 'ready', url: 'https://relay.example.test/old' },
     )
 
@@ -601,7 +601,7 @@ describe('Play now', () => {
 
   it('moves to the stored copy at the same position once the download is stored', async () => {
     const { library, reports, router } = renderPlayNow(
-      '/discover/watch/movie/693134',
+      '/title/watch/movie/693134',
       { state: 'ready', url: RELAY_URL },
     )
 
@@ -635,7 +635,7 @@ describe('Play now', () => {
   })
 
   it('plays the stored copy when the link fails after the download is stored', async () => {
-    const { relay, library } = renderPlayNow('/discover/watch/movie/693134', {
+    const { relay, library } = renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })
@@ -657,7 +657,7 @@ describe('Play now', () => {
   })
 
   it('says the title is not ready when there is nothing to play', async () => {
-    renderPlayNow('/discover/watch/movie/693134', { state: 'none' })
+    renderPlayNow('/title/watch/movie/693134', { state: 'none' })
 
     expect(
       await screen.findByRole('heading', {
@@ -683,7 +683,7 @@ describe('Play now', () => {
 
     await waitFor(() =>
       expect(history.location.pathname).toBe(
-        '/discover/watch/episode/90228/1/2',
+        '/title/watch/episode/90228/1/2',
       ),
     )
     expect(requests[0]?.mode).toBe(RequestMode.ASAP)
@@ -709,7 +709,7 @@ describe('Play now', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play' }))
 
     await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
+      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.ASAP)
   })
@@ -728,7 +728,7 @@ describe('Wait for quality', () => {
     await confirmAudio()
 
     await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
+      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
     expect(await screen.findByRole('status')).toHaveTextContent('Preparing')
@@ -798,7 +798,7 @@ describe('Wait for quality', () => {
 
     fireEvent.click(join)
     await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
+      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
   })
@@ -836,7 +836,7 @@ describe('Wait for quality', () => {
 
     await waitFor(() =>
       expect(history.location.pathname).toBe(
-        '/discover/watch/episode/90228/1/1',
+        '/title/watch/episode/90228/1/1',
       ),
     )
     expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
@@ -847,7 +847,7 @@ describe('Wait for quality', () => {
 describe('Play now viewing reports', () => {
   it('sends the first frame time at once and buffering spells in a batch', async () => {
     const { fetch, sent } = stubReportFetch()
-    renderPlayNow('/discover/watch/movie/693134', {
+    renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })
@@ -900,7 +900,7 @@ describe('Play now viewing reports', () => {
 
   it('sends a wait the viewer leaves during, with its length so far', async () => {
     const { sent } = stubReportFetch()
-    const { router } = renderPlayNow('/discover/watch/movie/693134', {
+    const { router } = renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })
@@ -923,7 +923,7 @@ describe('Play now viewing reports', () => {
 
   it('keeps playing when the report call fails', async () => {
     const { fetch } = stubReportFetch({ fail: true })
-    const { reports, router } = renderPlayNow('/discover/watch/movie/693134', {
+    const { reports, router } = renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })

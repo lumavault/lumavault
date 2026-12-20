@@ -8,6 +8,6 @@ function WatchRequestedMoviePage() {
 }
 
 // A Play now movie. Outside the shell, so the player takes the whole screen.
-export const Route = createFileRoute('/_cinema/discover/watch/movie/$tmdbId')({
+export const Route = createFileRoute('/_cinema/title/watch/movie/$tmdbId')({
   component: WatchRequestedMoviePage,
 })

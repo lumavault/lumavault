@@ -18,7 +18,7 @@ function WatchRequestedEpisodePage() {
 
 // A Play now episode. Outside the shell, so the player takes the whole screen.
 export const Route = createFileRoute(
-  '/_cinema/discover/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
+  '/_cinema/title/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
 )({
   component: WatchRequestedEpisodePage,
 })
