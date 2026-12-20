@@ -1,4 +1,5 @@
 import type {
+  cinemaDownloadJobKind,
   cinemaDownloadJobs,
   cinemaDownloadJobStatus,
   cinemaDownloadStep,
@@ -20,6 +21,10 @@ export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 /** What a job does when no release has its audio language. */
 export type MissingAudioValue = (typeof cinemaMissingAudio.enumValues)[number]
+
+/** request, upgrade, or redownload, in claim order. */
+export type DownloadJobKindValue =
+  (typeof cinemaDownloadJobKind.enumValues)[number]
 
 export type DownloadJobStatusValue =
   (typeof cinemaDownloadJobStatus.enumValues)[number]
@@ -47,6 +52,8 @@ export interface NewDownloadJob {
   posterPath?: string | null
   /** Relative TMDB still path for an episode, when known. */
   stillPath?: string | null
+  /** Omitted for a viewer's request. */
+  kind?: DownloadJobKindValue
   priority: RequestPriorityValue
   mode: RequestModeValue
   /** ISO 639-1 audio language the viewer asked for; omitted for the title's original language. */

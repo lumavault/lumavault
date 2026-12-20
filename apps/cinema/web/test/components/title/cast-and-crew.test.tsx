@@ -8,6 +8,7 @@ import {
   makeDetails,
   NO_DETAILS,
 } from '#test/support/cinema-details'
+import { getParagraph } from '#test/support/paragraph'
 import { renderComponent } from '#test/support/render-component'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,7 +22,7 @@ describe('CastAndCrew', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Amy Adams')).toBeInTheDocument()
     expect(screen.getByText('Louise Banks')).toBeInTheDocument()
-    expect(screen.getByText('Directed by Denis Villeneuve')).toBeInTheDocument()
+    expect(getParagraph('Directed by Denis Villeneuve')).toBeInTheDocument()
   })
 
   it('labels series creators', async () => {
@@ -36,8 +37,9 @@ describe('CastAndCrew', () => {
       />,
     )
 
+    await screen.findByRole('link', { name: 'Ben Stiller' })
     expect(
-      await screen.findByText('Created by Dan Erickson, Ben Stiller'),
+      getParagraph('Created by Dan Erickson, Ben Stiller'),
     ).toBeInTheDocument()
   })
 
@@ -108,6 +110,28 @@ describe('CastAndCrew', () => {
     })
   })
 
+  it('links people in the library to Browse and leaves outside people plain', async () => {
+    renderComponent(
+      <CastAndCrew
+        cast={[makeCast('p1', 'Amy Adams'), makeCast('', 'Outside Actor')]}
+        crew={[
+          makeCrew('p3', 'Denis Villeneuve', CrewRole.DIRECTOR),
+          makeCrew('', 'Outside Director', CrewRole.DIRECTOR),
+        ]}
+      />,
+    )
+
+    const links = await screen.findAllByRole('link')
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/browse?person=p1',
+      '/browse?person=p3',
+    ])
+    expect(screen.getByText('Outside Actor')).toBeInTheDocument()
+    expect(
+      getParagraph('Directed by Denis Villeneuve, Outside Director'),
+    ).toBeInTheDocument()
+  })
+
   it('moves focus between cast cards with the arrow keys', async () => {
     renderComponent(
       <CastAndCrew
@@ -115,10 +139,7 @@ describe('CastAndCrew', () => {
         crew={[]}
       />,
     )
-    const cards = (await screen.findAllByText(/Adams|Renner/)).map(
-      (name) => name.closest('[tabindex="0"]') as HTMLElement,
-    )
-    const [first, second] = cards
+    const [first, second] = await screen.findAllByRole('link')
     first?.focus()
     fireEvent.keyDown(first as HTMLElement, { key: 'ArrowRight' })
     expect(second).toHaveFocus()

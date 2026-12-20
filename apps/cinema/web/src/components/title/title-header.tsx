@@ -1,4 +1,6 @@
 import type * as React from 'react'
+import type { Genre } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { Link } from '@tanstack/react-router'
 import { TitleArt } from '#/components/title/title-art'
 
 interface TitleHeaderProps {
@@ -9,7 +11,8 @@ interface TitleHeaderProps {
   ageRating?: string
   // TMDB vote average from 0 to 10, unset when no one has voted.
   score?: number
-  genres?: string[]
+  // A genre with an ID links to Browse filtered by it; one without stays plain text.
+  genres?: Genre[]
   posterUrl: string
   backdropUrl: string
   backdropFullUrl?: string
@@ -73,7 +76,24 @@ export function TitleHeader({
             </p>
           ) : null}
           {genres.length > 0 ? (
-            <p className="text-sm text-foreground/75">{genres.join(' · ')}</p>
+            <ul className="flex flex-wrap items-center gap-x-2 text-sm text-foreground/75">
+              {genres.map((genre, index) => (
+                <li key={genre.id || genre.name} className="flex gap-2">
+                  {index > 0 ? <span aria-hidden>·</span> : null}
+                  {genre.id ? (
+                    <Link
+                      to="/browse"
+                      search={{ genre: genre.id }}
+                      className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {genre.name}
+                    </Link>
+                  ) : (
+                    genre.name
+                  )}
+                </li>
+              ))}
+            </ul>
           ) : null}
           {overview ? (
             <p className="max-w-prose text-base text-pretty text-foreground/85">

@@ -10,6 +10,8 @@ export type BrowseSort = 'added' | 'title' | 'year' | 'score'
 export interface BrowseSearch {
   type?: BrowseType
   genre?: string
+  // Library person ID. The list response names the person for the chip.
+  person?: string
   sort?: BrowseSort
   q?: string
 }
@@ -38,11 +40,23 @@ export const BROWSE_SORT_LABELS: Record<BrowseSort, string> = {
   score: 'Score',
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The list call rejects a person ID that is not a UUID. */
+export function isPersonId(value: string): boolean {
+  return UUID.test(value)
+}
+
 export function parseBrowseSearch(
   search: Record<string, unknown>,
 ): BrowseSearch {
   const q = typeof search.q === 'string' ? search.q.trim() : ''
   const genre = typeof search.genre === 'string' ? search.genre.trim() : ''
+  // A mistyped person ID in a link is dropped here.
+  const person =
+    typeof search.person === 'string' && isPersonId(search.person)
+      ? search.person
+      : ''
   const type =
     search.type === 'movies' || search.type === 'series'
       ? search.type
@@ -54,6 +68,7 @@ export function parseBrowseSearch(
   return {
     ...(type ? { type } : {}),
     ...(genre ? { genre } : {}),
+    ...(person ? { person } : {}),
     ...(sort ? { sort } : {}),
     ...(q ? { q } : {}),
   }

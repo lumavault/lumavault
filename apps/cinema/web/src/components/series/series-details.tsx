@@ -110,7 +110,7 @@ export function SeriesDetails({
         ].filter(Boolean)}
         ageRating={series.ageRating}
         score={series.score}
-        genres={details.genres.map((genre) => genre.name)}
+        genres={details.genres}
         posterUrl={series.posterUrl}
         backdropUrl={series.backdropUrl}
         backdropFullUrl={series.backdropFullUrl}

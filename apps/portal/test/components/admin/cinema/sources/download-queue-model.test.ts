@@ -3,6 +3,7 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   DownloadJobEventSchema,
+  DownloadJobKind,
   DownloadJobSchema,
   DownloadJobStatus,
   RequestMode,
@@ -45,11 +46,20 @@ function enriched(
 }
 
 describe('download-queue-model', () => {
-  it("classifies jobs into S/A/B/C/D tiers and keeps the server's claim order", () => {
+  it("classifies jobs into S/A/B/C/D/E tiers and keeps the server's claim order", () => {
+    const redownload = enriched({
+      id: 'job-redownload',
+      displayTitle: 'Stored Movie (2001)',
+      kind: DownloadJobKind.REDOWNLOAD,
+      priority: RequestPriority.LOW,
+      status: DownloadJobStatus.QUEUED,
+      createdAt: timestampFromMs(T0 - 1000),
+    })
     const upgrade = enriched(
       {
         id: 'job-upgrade',
         displayTitle: 'Old Movie (1999)',
+        kind: DownloadJobKind.UPGRADE,
         priority: RequestPriority.HIGH,
         status: DownloadJobStatus.QUEUED,
         createdAt: timestampFromMs(T0),
@@ -152,9 +162,19 @@ describe('download-queue-model', () => {
 
     expect(classifyQueueTier(playNow.job, playNow.enrichment)).toBe('instant')
     expect(classifyQueueTier(upgrade.job, upgrade.enrichment)).toBe('upgrade')
+    expect(classifyQueueTier(redownload.job, redownload.enrichment)).toBe(
+      'redownload',
+    )
 
     // The server lists the queue in claim order.
-    const tiers = buildQueueTiers([playNow, highOlder, highNewer, low, upgrade])
+    const tiers = buildQueueTiers([
+      playNow,
+      highOlder,
+      highNewer,
+      low,
+      upgrade,
+      redownload,
+    ])
     const byKey = new Map(tiers.map((group) => [group.tier.key, group.items]))
 
     expect(
@@ -173,6 +193,9 @@ describe('download-queue-model', () => {
     expect(
       byKey.get('upgrade')?.map((item) => [item.job.id, item.queuePosition]),
     ).toEqual([['job-upgrade', 5]])
+    expect(
+      byKey.get('redownload')?.map((item) => [item.job.id, item.queuePosition]),
+    ).toEqual([['job-redownload', 6]])
   })
 
   it('never places a job in an earlier tier than the job ahead of it', () => {
@@ -180,27 +203,26 @@ describe('download-queue-model', () => {
       id: string,
       priority: RequestPriority,
       events?: MessageInitShape<typeof DownloadJobEventSchema>[],
+      kind?: DownloadJobKind,
     ) =>
       enriched(
         {
           id,
           displayTitle: id,
+          kind,
           priority,
           status: DownloadJobStatus.QUEUED,
           createdAt: timestampFromMs(T0),
         },
         events,
       )
-    // An upgrade with loaded events, then a job whose events were never loaded.
-    const upgrade = job('job-upgrade', RequestPriority.LOW, [
-      {
-        id: '1',
-        details: {
-          case: 'ranked',
-          value: { mode: RequestMode.WHEN_READY },
-        },
-      },
-    ])
+    // An upgrade, then a job whose events were never loaded.
+    const upgrade = job(
+      'job-upgrade',
+      RequestPriority.LOW,
+      undefined,
+      DownloadJobKind.UPGRADE,
+    )
     const unloaded = job('job-unloaded', RequestPriority.HIGH)
 
     const tiers = buildQueueTiers([upgrade, unloaded])

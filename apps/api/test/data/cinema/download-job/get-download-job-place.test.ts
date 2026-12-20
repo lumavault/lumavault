@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-download-job-place.js'
 import type { NewDownloadJob } from '#/data/cinema/download-job/types.js'
-import { user } from '#/db/schemas/auth.js'
-import {
-  cinemaDownloadJobs,
-  cinemaRequests,
-} from '#/db/schemas/cinema/requests.js'
+import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import {
   createTestDatabase,
   pushAllSchemas,
@@ -15,14 +11,12 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
-let viewerId: string
 let nextMovieId = 1
 
 // A job created the given minutes ago, so a test sets claim order by age.
 async function queue(
   minutesAgo: number,
   options: Partial<NewDownloadJob> & {
-    requested?: boolean
     status?: 'queued' | 'downloading'
     withCandidates?: boolean
   } = {},
@@ -32,6 +26,7 @@ async function queue(
     .values({
       tmdbMovieId: nextMovieId++,
       displayTitle: 'Movie',
+      kind: options.kind,
       priority: options.priority ?? 'high',
       mode: options.mode ?? 'when_ready',
       status: options.status ?? 'queued',
@@ -50,23 +45,12 @@ async function queue(
       createdAt: new Date(Date.now() - minutesAgo * 60_000),
     })
     .returning()
-  if (options.requested !== false) {
-    await database.db
-      .insert(cinemaRequests)
-      .values({ userId: viewerId, jobId: row!.id, priority: 'high' })
-  }
   return row!.id
 }
 
 beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
-  viewerId = randomUUID()
-  await database.db.insert(user).values({
-    id: viewerId,
-    name: 'Viewer',
-    email: `${viewerId}@example.com`,
-  })
 })
 
 afterAll(async () => {
@@ -86,7 +70,8 @@ describe('getQueuedDownloadJobPlaces', () => {
       .set({ notBefore: new Date(Date.now() + 60_000) })
       .where(eq(cinemaDownloadJobs.id, held))
     const playNow = await queue(1, { mode: 'asap', priority: 'low' })
-    const upgrade = await queue(10, { requested: false })
+    const redownload = await queue(20, { kind: 'redownload' })
+    const upgrade = await queue(10, { kind: 'upgrade' })
     const mine = await queue(3)
     await queue(6, { status: 'downloading' })
 
@@ -96,6 +81,7 @@ describe('getQueuedDownloadJobPlaces', () => {
       held,
       playNow,
       upgrade,
+      redownload,
     ])
     expect(Object.fromEntries(places)).toEqual({
       [playNow]: 1,
@@ -103,6 +89,7 @@ describe('getQueuedDownloadJobPlaces', () => {
       [held]: 3,
       [mine]: 4,
       [upgrade]: 5,
+      [redownload]: 6,
     })
   })
 

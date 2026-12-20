@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CatalogKind,
+  CatalogSearchResultSchema,
   GetMyListIdsResponseSchema,
   ListMyListResponseSchema,
   MyListItemSchema,
@@ -30,10 +31,39 @@ function seriesItem(series: SeriesSummary): MyListItem {
   return create(MyListItemSchema, { item: { case: 'series', value: series } })
 }
 
+function outsideItem(
+  kind: CatalogKind,
+  tmdbId: number,
+  init: { title?: string; releaseYear?: number; posterUrl?: string } = {},
+): MyListItem {
+  return create(MyListItemSchema, {
+    item: {
+      case: 'outsideTitle',
+      value: create(CatalogSearchResultSchema, { kind, tmdbId, ...init }),
+    },
+  })
+}
+
 // The Bear shares Arrival's TMDB number, so removing one must keep the other.
 const ARRIVAL = movieItem(makeMovie({ id: 'm-1', tmdbId: 7, title: 'Arrival' }))
 const BEAR = seriesItem(makeSeries({ id: 's-1', tmdbId: 7, title: 'The Bear' }))
 const DUNE = movieItem(makeMovie({ id: 'm-2', tmdbId: 8, title: 'Dune' }))
+
+function itemKind({ item }: MyListItem) {
+  if (item.case === 'movie') {
+    return CatalogKind.MOVIE
+  }
+  if (item.case === 'series') {
+    return CatalogKind.SERIES
+  }
+  return item.value?.kind
+}
+
+function savedIds(items: MyListItem[], kind: CatalogKind) {
+  return items.flatMap((entry) =>
+    itemKind(entry) === kind ? [entry.item.value!.tmdbId] : [],
+  )
+}
 
 // Serves a saved list in pages of two, newest save first, and removes titles the viewer unsaves.
 function renderMyList(
@@ -62,18 +92,14 @@ function renderMyList(
       },
       getMyListIds: () =>
         create(GetMyListIdsResponseSchema, {
-          movieTmdbIds: items.flatMap(({ item }) =>
-            item.case === 'movie' ? [item.value.tmdbId] : [],
-          ),
-          seriesTmdbIds: items.flatMap(({ item }) =>
-            item.case === 'series' ? [item.value.tmdbId] : [],
-          ),
+          movieTmdbIds: savedIds(items, CatalogKind.MOVIE),
+          seriesTmdbIds: savedIds(items, CatalogKind.SERIES),
         }),
       removeFromMyList: (req) => {
-        const kind = req.title?.kind === CatalogKind.MOVIE ? 'movie' : 'series'
         items = items.filter(
-          ({ item }) =>
-            item.case !== kind || item.value.tmdbId !== req.title?.tmdbId,
+          (entry) =>
+            itemKind(entry) !== req.title?.kind ||
+            entry.item.value?.tmdbId !== req.title?.tmdbId,
         )
         return create(RemoveFromMyListResponseSchema)
       },
@@ -162,6 +188,73 @@ describe('My List page (/my-list)', () => {
       ).not.toBeInTheDocument(),
     )
     expect(screen.getByRole('link', { name: 'The Bear' })).toBeInTheDocument()
+  })
+
+  it('shows an outside save with poster, title and year and opens its title page', async () => {
+    renderMyList([
+      outsideItem(CatalogKind.SERIES, 42, {
+        title: 'Severance',
+        releaseYear: 2022,
+        posterUrl: 'https://art.test/severance.jpg',
+      }),
+    ])
+
+    const link = await screen.findByRole('link', { name: 'Severance' })
+    expect(link).toHaveAttribute('href', '/title/series/42')
+    expect(
+      within(link).getByRole('img', { name: 'Severance' }),
+    ).toHaveAttribute('src', 'https://art.test/severance.jpg')
+    expect(within(link).getByText('2022')).toBeInTheDocument()
+  })
+
+  it('takes a removed outside save off the grid', async () => {
+    renderMyList([outsideItem(CatalogKind.MOVIE, 5, { title: 'Heat' }), DUNE])
+
+    const button = await screen.findByRole('button', { name: 'My List: Heat' })
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(button)
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('link', { name: 'Heat' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('link', { name: 'Dune' })).toBeInTheDocument()
+  })
+
+  it('shows a title-only save that can be removed', async () => {
+    renderMyList([outsideItem(CatalogKind.MOVIE, 77)])
+
+    const link = await screen.findByRole('link', { name: 'Unknown title' })
+    expect(link).toHaveAttribute('href', '/title/movie/77')
+    const button = screen.getByRole('button', {
+      name: 'My List: Unknown title',
+    })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('link', { name: 'Unknown title' }),
+      ).not.toBeInTheDocument(),
+    )
+  })
+
+  it('keeps an outside movie and series with one TMDB number as two cards', async () => {
+    renderMyList([
+      outsideItem(CatalogKind.MOVIE, 7, { title: 'Arrival' }),
+      outsideItem(CatalogKind.SERIES, 7, { title: 'The Bear' }),
+    ])
+
+    expect(
+      await screen.findByRole('link', { name: 'Arrival' }),
+    ).toHaveAttribute('href', '/title/movie/7')
+    expect(screen.getByRole('link', { name: 'The Bear' })).toHaveAttribute(
+      'href',
+      '/title/series/7',
+    )
+    expect(cardLinks()).toHaveLength(2)
   })
 
   it('points to Browse when nothing is saved', async () => {

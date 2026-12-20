@@ -7,6 +7,7 @@ import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { useInfiniteQuery } from '@lumavault/ui/rpc'
 import { Link } from '@tanstack/react-router'
 import { GRID_CARD_WIDTH, PagedGrid } from '#/components/browse/title-grid'
+import { OutsideCard } from '#/components/my-list/outside-card'
 import { MyListCardButton } from '#/components/title/my-list-button'
 import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
 import { BROWSE_PAGE_SIZE } from '#/lib/browse'
@@ -75,6 +76,10 @@ export function MyListGrid() {
                 />
               }
             />
+          </li>
+        ) : item.case === 'outsideTitle' ? (
+          <li key={`outside-${item.value.kind}-${item.value.tmdbId}`}>
+            <OutsideCard result={item.value} widthClassName={GRID_CARD_WIDTH} />
           </li>
         ) : null,
       )}

@@ -413,6 +413,17 @@ enum DownloadJobStatus {
   DOWNLOAD_JOB_STATUS_CANCELLED = 5;
 }
 
+// Why a job exists. Claimed in this order: requests, then upgrades, then re-downloads.
+enum DownloadJobKind {
+  DOWNLOAD_JOB_KIND_UNSPECIFIED = 0;
+  // A viewer asked for the title.
+  DOWNLOAD_JOB_KIND_REQUEST = 1;
+  // The upgrade sweep found a better copy of a stored title.
+  DOWNLOAD_JOB_KIND_UPGRADE = 2;
+  // A sweep fetches a stored title again at its quality or better. A few run at a time.
+  DOWNLOAD_JOB_KIND_REDOWNLOAD = 3;
+}
+
 // The step a request is at, in the words a viewer sees. Separate from DownloadStep so admin
 // steps never reach viewers.
 enum ViewerStep {
@@ -625,6 +636,7 @@ message DownloadJob {
   google.protobuf.Timestamp updated_at = 13;
   // Last step the downloader reported, unset when no downloader holds the job.
   DownloadStep step = 14;
+  DownloadJobKind kind = 15;
 }
 
 message ListDownloadJobsRequest {
