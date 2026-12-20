@@ -7,9 +7,13 @@ import {
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
-import { MODE_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
+import {
+  AUTOMATIC_JOB_LABELS,
+  MODE_LABELS,
+} from '#/components/admin/cinema/sources/download-job-labels'
 import {
   groupQueuedByTitle,
+  isAutomaticJob,
   targetBadgeLabel,
   type QueuedJobEntry,
   type QueuedTierGroup,
@@ -212,8 +216,8 @@ function QueuedPosterCard({
           </h4>
           <span className="inline-flex items-center gap-1 truncate text-[11px] text-muted-foreground">
             <ClockIcon className="size-2.5 shrink-0" />
-            {enrichment.isUpgrade
-              ? 'Upgrade'
+            {isAutomaticJob(job)
+              ? AUTOMATIC_JOB_LABELS[job.kind]
               : enrichment.mode !== RequestMode.UNSPECIFIED
                 ? MODE_LABELS[enrichment.mode]
                 : findingSources

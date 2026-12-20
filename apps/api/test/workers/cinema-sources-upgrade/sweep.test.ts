@@ -234,7 +234,11 @@ describe('upgradeLowCopies', () => {
     expect(summary).toMatchObject({ checked: 1, queued: 1, failed: 0 })
     const jobs = await activeJobsFor(tmdbId)
     expect(jobs).toHaveLength(1)
-    expect(jobs[0]).toMatchObject({ priority: 'low', mode: 'when_ready' })
+    expect(jobs[0]).toMatchObject({
+      kind: 'upgrade',
+      priority: 'low',
+      mode: 'when_ready',
+    })
     expect(jobs[0]!.mediaFileId).toBeNull()
     expect(jobs[0]!.candidates!.map((c) => c.streamTitle)).toEqual([
       'movie-4k-web',

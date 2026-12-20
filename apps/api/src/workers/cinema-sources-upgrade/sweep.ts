@@ -201,6 +201,7 @@ async function upgradeFile(
               file.target.episodeNumber,
             ),
       episodeTitle: file.episodeTitle,
+      kind: 'upgrade',
       priority: UPGRADE_JOB_PRIORITY,
       mode: 'when_ready',
       candidates: better.map((c) => toStoredCandidate(sourceOf.get(c)!, c)),
