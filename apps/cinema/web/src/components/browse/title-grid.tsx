@@ -1,5 +1,8 @@
 import type * as React from 'react'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CinemaService,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
@@ -7,6 +10,7 @@ import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { useInfiniteQuery } from '@lumavault/ui/rpc'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useLoadMore } from '#/components/browse/use-load-more'
+import { MyListCardButton } from '#/components/title/my-list-button'
 import { MovieCard, SeriesCard } from '#/components/title/poster-cards'
 import {
   BROWSE_KINDS,
@@ -196,11 +200,32 @@ export function BrowseGrid({ search }: { search: BrowseSearch }) {
       {items.map(({ item }) =>
         item.case === 'movie' ? (
           <li key={`movie-${item.value.id}`}>
-            <MovieCard movie={item.value} widthClassName={GRID_CARD_WIDTH} />
+            <MovieCard
+              movie={item.value}
+              widthClassName={GRID_CARD_WIDTH}
+              action={
+                <MyListCardButton
+                  title={{ kind: CatalogKind.MOVIE, tmdbId: item.value.tmdbId }}
+                  name={item.value.title}
+                />
+              }
+            />
           </li>
         ) : item.case === 'series' ? (
           <li key={`series-${item.value.id}`}>
-            <SeriesCard series={item.value} widthClassName={GRID_CARD_WIDTH} />
+            <SeriesCard
+              series={item.value}
+              widthClassName={GRID_CARD_WIDTH}
+              action={
+                <MyListCardButton
+                  title={{
+                    kind: CatalogKind.SERIES,
+                    tmdbId: item.value.tmdbId,
+                  }}
+                  name={item.value.title}
+                />
+              }
+            />
           </li>
         ) : null,
       )}
