@@ -16,8 +16,8 @@ import {
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useQuery } from '@lumavault/ui/rpc'
 import { EpisodeArt, EpisodeRowFrame } from '#/components/series/episode-list'
-import { SeasonRequest } from '#/components/series/series-seasons'
 import { EpisodeRequest } from '#/components/sources/episode-request'
+import { SeasonRequest } from '#/components/sources/season-request'
 import {
   episodeTarget,
   useRefreshWhenReady,

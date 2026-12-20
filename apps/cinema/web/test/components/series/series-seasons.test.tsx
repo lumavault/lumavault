@@ -296,6 +296,74 @@ describe('Series seasons', () => {
     expect(episodeTitles()).toEqual(['1. Good News About Hell'])
   })
 
+  it('requests the opened season once a source has one of its episodes', async () => {
+    const requests: RequestTitleRequest[] = []
+    renderPage(
+      '/series/s-severance',
+      seriesTitle(partial, { seasons: summaries(1) }),
+      { getTitleSeason: seasonHandler({ 1: [pilot, missing(1, 2)] }) },
+      {
+        requestTitle: (request) => {
+          requests.push(request)
+          return create(RequestTitleResponseSchema)
+        },
+      },
+    )
+
+    const season = await screen.findByRole('button', {
+      name: 'Request Season 1 when ready',
+    })
+    await waitFor(() => expect(season).toBeEnabled())
+    fireEvent.click(season)
+    await confirmAudio()
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.target?.target).toMatchObject({
+      case: 'season',
+      value: { tmdbSeriesId: TMDB_ID, seasonNumber: 1 },
+    })
+  })
+
+  it('keeps Request season disabled when no source has the episodes', async () => {
+    renderPage(
+      '/series/s-severance',
+      seriesTitle(partial, { seasons: summaries(1) }),
+      { getTitleSeason: seasonHandler({ 1: [pilot, missing(1, 2)] }) },
+      { checkRequestable: checkHandler(() => false) },
+    )
+
+    await within(
+      await screen.findByRole('list', { name: 'Episodes' }),
+    ).findByTestId('not-available')
+    expect(
+      screen.getByRole('button', { name: 'Request Season 1 when ready' }),
+    ).toBeDisabled()
+  })
+
+  it('reads the season again on Retry', async () => {
+    const reads: GetTitleSeasonRequest[] = []
+    renderPage('/series/s-severance', seriesTitle(partial), {
+      getTitleSeason: (request) => {
+        reads.push(request)
+        return create(GetTitleSeasonResponseSchema, {
+          seasonNumber: request.seasonNumber,
+          episodes: reads.length > 1 ? [pilot, missing(1, 2)] : [pilot],
+          checked: reads.length > 1,
+        })
+      },
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+
+    await waitFor(() =>
+      expect(episodeTitles()).toEqual([
+        '1. Good News About Hell',
+        '2. Episode 1.2',
+      ]),
+    )
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
   it('shows a fully stored series as before', async () => {
     const full = makeFullSeries(
       { id: 's-severance', tmdbId: TMDB_ID, title: 'Severance' },
