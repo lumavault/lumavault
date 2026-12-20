@@ -13,13 +13,20 @@ import {
   type ListTitlesResponse,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  getTitlesPage,
+  type TitleListEntry,
+} from '#/data/cinema/get-title-list.js'
+import type { TitleCursor } from '#/data/cinema/title-sort.js'
+import {
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import {
+  cinemaCredits,
   cinemaGenres,
+  cinemaPeople,
   cinemaTitleGenres,
 } from '#/db/schemas/cinema/discovery.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
@@ -50,6 +57,7 @@ const {
   insertSeries,
   insertEpisode,
   attachFile,
+  claimObject,
 } = cinemaSeed(() => ctx)
 
 function cinemaClient(
@@ -103,6 +111,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(cinemaMovies)
+  await ctx.db.delete(cinemaPeople)
   await ctx.db.delete(iamObjectClaims)
 })
 
@@ -234,11 +243,8 @@ describe('ListTitles combined list', () => {
     ).toBe(Code.InvalidArgument)
   })
 
-  it('answers Unimplemented for the person filter and rejects unknown sorts', async () => {
+  it('rejects unknown sorts', async () => {
     const client = cinemaClient(alice.headers)
-    expect(await codeOf(client.listTitles({ personId: randomUUID() }))).toBe(
-      Code.Unimplemented,
-    )
     expect(await codeOf(client.listTitles({ sort: 99 as TitleSort }))).toBe(
       Code.InvalidArgument,
     )
@@ -575,6 +581,336 @@ describe('ListTitles sorts', () => {
       expect(
         await codeOf(client.listTitles({ ...request, pageSize: 2, pageToken })),
       ).toBe(Code.InvalidArgument)
+    }
+  })
+})
+
+let nextPersonTmdbId = 1
+async function insertPerson(
+  name: string,
+  photoObjectId: string | null = null,
+): Promise<string> {
+  const [row] = await ctx.db
+    .insert(cinemaPeople)
+    .values({ tmdbId: nextPersonTmdbId++, name, photoObjectId })
+    .returning()
+  return row!.id
+}
+
+async function credit(
+  personId: string,
+  title: { movieId: string } | { seriesId: string },
+  role: 'cast' | 'director' | 'creator',
+) {
+  await ctx.db
+    .insert(cinemaCredits)
+    .values({ personId, ...title, role, position: 0 })
+}
+
+// Alien and Dune are movies, Dark and Dark Matter series, each playable and added in that
+// order, plus one evicted movie and one evicted series.
+async function seedCredits() {
+  const base = Date.UTC(2026, 4, 1, 0, 0, 0)
+  const alien = await insertMovie({ title: 'Alien' })
+  await attachFile({ movieId: alien.id, addedAt: new Date(base) })
+  const dark = await insertSeries({ title: 'Dark' })
+  await attachFile({
+    episodeId: (await insertEpisode(dark.id)).id,
+    addedAt: new Date(base + 1000),
+  })
+  const dune = await insertMovie({ title: 'Dune' })
+  await attachFile({ movieId: dune.id, addedAt: new Date(base + 2000) })
+  const darkMatter = await insertSeries({ title: 'Dark Matter' })
+  await attachFile({
+    episodeId: (await insertEpisode(darkMatter.id)).id,
+    addedAt: new Date(base + 3000),
+  })
+  const evictedMovie = await insertMovie({ title: 'Evicted Movie' })
+  const evictedSeries = await insertSeries({ title: 'Evicted Series' })
+  await insertEpisode(evictedSeries.id)
+
+  const photo = await claimObject()
+  const weaver = await insertPerson('Sigourney Weaver', photo)
+  await credit(weaver, { movieId: alien.id }, 'cast')
+  await credit(weaver, { movieId: alien.id }, 'director')
+  await credit(weaver, { seriesId: dark.id }, 'cast')
+  await credit(weaver, { movieId: evictedMovie.id }, 'cast')
+  const villeneuve = await insertPerson('Denis Villeneuve')
+  await credit(villeneuve, { movieId: dune.id }, 'director')
+  const darko = await insertPerson('Darko Peric')
+  await credit(darko, { movieId: alien.id }, 'cast')
+  await credit(darko, { seriesId: dark.id }, 'cast')
+  await credit(darko, { seriesId: evictedSeries.id }, 'creator')
+  return { weaver, villeneuve, photo }
+}
+
+function titlesOfPage(res: ListTitlesResponse): string[] {
+  return res.items.map((entry) => entry.item.value?.title ?? '')
+}
+
+describe('ListTitles person filter', () => {
+  it('lists each title the person is credited on once, and echoes the person', async () => {
+    const { weaver } = await seedCredits()
+    const client = cinemaClient(alice.headers)
+
+    const res = await client.listTitles({ personId: weaver })
+    expect(titlesOfPage(res)).toEqual(['Dark', 'Alien'])
+    expect(res.person?.id).toBe(weaver)
+    expect(res.person?.name).toBe('Sigourney Weaver')
+    expect(res.person?.photoUrl).not.toBe('')
+
+    expect(
+      titlesOfPage(
+        await client.listTitles({ personId: weaver, kind: CatalogKind.MOVIE }),
+      ),
+    ).toEqual(['Alien'])
+  })
+
+  it('pages through the filtered list and echoes the person on every page', async () => {
+    const { weaver } = await seedCredits()
+    const client = cinemaClient(alice.headers)
+    const collected: string[] = []
+    let pageToken = ''
+    do {
+      const page = await client.listTitles({
+        personId: weaver,
+        pageSize: 1,
+        pageToken,
+      })
+      expect(page.person?.name).toBe('Sigourney Weaver')
+      collected.push(...titlesOfPage(page))
+      pageToken = page.nextPageToken
+    } while (pageToken)
+    expect(collected).toEqual(['Dark', 'Alien'])
+  })
+
+  it('returns an empty list for an unknown person and rejects a malformed one', async () => {
+    await seedCredits()
+    const client = cinemaClient(alice.headers)
+    const res = await client.listTitles({ personId: randomUUID() })
+    expect(res.items).toEqual([])
+    expect(res.person).toBeUndefined()
+    expect(res.nextPageToken).toBe('')
+    expect(await codeOf(client.listTitles({ personId: 'not-a-uuid' }))).toBe(
+      Code.InvalidArgument,
+    )
+  })
+
+  it('refuses a token issued for another person', async () => {
+    const { weaver, villeneuve } = await seedCredits()
+    const client = cinemaClient(alice.headers)
+    const first = await client.listTitles({ personId: weaver, pageSize: 1 })
+    expect(
+      await codeOf(
+        client.listTitles({
+          personId: villeneuve,
+          pageSize: 1,
+          pageToken: first.nextPageToken,
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+  })
+})
+
+describe('ListTitles search by cast and crew', () => {
+  it('finds titles by a cast name and by a director name', async () => {
+    await seedCredits()
+    const client = cinemaClient(alice.headers)
+    expect(titlesOfPage(await client.listTitles({ query: 'weaver' }))).toEqual([
+      'Dark',
+      'Alien',
+    ])
+    expect(
+      titlesOfPage(await client.listTitles({ query: 'VILLENEUVE' })),
+    ).toEqual(['Dune'])
+  })
+
+  it('lists title matches before person-only matches, each in the chosen sort', async () => {
+    await seedCredits()
+    const client = cinemaClient(alice.headers)
+    // Dark matches by title and by Darko, so it is listed once, with the title matches.
+    expect(
+      titlesOfPage(
+        await client.listTitles({ query: 'dark', sort: TitleSort.TITLE }),
+      ),
+    ).toEqual(['Dark', 'Dark Matter', 'Alien'])
+    expect(titlesOfPage(await client.listTitles({ query: 'dark' }))).toEqual([
+      'Dark Matter',
+      'Dark',
+      'Alien',
+    ])
+    expect(titlesOfPage(await client.listTitles({ query: 'alien' }))).toEqual([
+      'Alien',
+    ])
+  })
+
+  it('pages across the two match groups', async () => {
+    await seedCredits()
+    const client = cinemaClient(alice.headers)
+    for (const sort of [TitleSort.TITLE, TitleSort.RECENTLY_ADDED]) {
+      const collected: string[] = []
+      let pageToken = ''
+      do {
+        const page = await client.listTitles({
+          query: 'dark',
+          sort,
+          pageSize: 1,
+          pageToken,
+        })
+        collected.push(...titlesOfPage(page))
+        pageToken = page.nextPageToken
+      } while (pageToken)
+      expect(collected).toEqual(
+        sort === TitleSort.TITLE
+          ? ['Dark', 'Dark Matter', 'Alien']
+          : ['Dark Matter', 'Dark', 'Alien'],
+      )
+    }
+  })
+})
+
+describe('title list data function', () => {
+  function titleOf({ entry }: { entry: TitleListEntry }): string {
+    return entry.kind === 'movie' ? entry.movie.title : entry.series.title
+  }
+
+  function addedAtOf({ entry }: { entry: TitleListEntry }): Date | null {
+    return entry.kind === 'movie' ? entry.movie.addedAt : entry.series.addedAt
+  }
+
+  const base = {
+    sort: 'recent' as const,
+    limit: 100,
+    kinds: { movies: true, series: true },
+  }
+
+  it('lists evicted titles last, not available, only when asked', async () => {
+    await seedCredits()
+    const userId = alice.id
+
+    const off = await getTitlesPage(ctx.db, { ...base, userId })
+    expect(off.map(titleOf)).toEqual(['Dark Matter', 'Dune', 'Dark', 'Alien'])
+
+    const on = await getTitlesPage(ctx.db, {
+      ...base,
+      userId,
+      includeEvicted: true,
+    })
+    expect(on.map(titleOf)).toEqual([
+      'Dark Matter',
+      'Dune',
+      'Dark',
+      'Alien',
+      'Evicted Movie',
+      'Evicted Series',
+    ])
+    expect(on.slice(4).map(addedAtOf)).toEqual([null, null])
+    expect(on.slice(0, 4).every((row) => addedAtOf(row) !== null)).toBe(true)
+  })
+
+  it('counts only playable episodes of partly and fully evicted series', async () => {
+    const partly = await insertSeries({ title: 'Partly' })
+    await attachFile({ episodeId: (await insertEpisode(partly.id)).id })
+    await insertEpisode(partly.id, { episodeNumber: 2 })
+    const fully = await insertSeries({ title: 'Fully' })
+    await insertEpisode(fully.id)
+    await insertEpisode(fully.id, { episodeNumber: 2 })
+    const counts = (rows: { entry: TitleListEntry }[]) =>
+      rows.map(({ entry }) =>
+        entry.kind === 'series'
+          ? [
+              entry.series.title,
+              entry.series.totalEpisodeCount,
+              entry.series.totalSizeBytes,
+              entry.series.addedAt !== null,
+            ]
+          : [],
+      )
+    const series = { ...base, kinds: { movies: false, series: true } }
+
+    expect(
+      counts(await getTitlesPage(ctx.db, { ...series, userId: alice.id })),
+    ).toEqual([['Partly', 1, 1024n, true]])
+    expect(
+      counts(
+        await getTitlesPage(ctx.db, {
+          ...series,
+          userId: alice.id,
+          includeEvicted: true,
+        }),
+      ),
+    ).toEqual([
+      ['Partly', 1, 1024n, true],
+      ['Fully', 0, 0n, false],
+    ])
+  })
+
+  it('trims the text query and lists every title for a blank one', async () => {
+    await seedCredits()
+    const userId = alice.id
+    const all = await getTitlesPage(ctx.db, { ...base, userId })
+    expect(
+      (await getTitlesPage(ctx.db, { ...base, userId, query: '   ' })).map(
+        titleOf,
+      ),
+    ).toEqual(all.map(titleOf))
+    expect(
+      (await getTitlesPage(ctx.db, { ...base, userId, query: ' dune ' })).map(
+        titleOf,
+      ),
+    ).toEqual(['Dune'])
+  })
+
+  it('applies search and the person filter to evicted titles too', async () => {
+    const { weaver } = await seedCredits()
+    const userId = alice.id
+    const search = await getTitlesPage(ctx.db, {
+      ...base,
+      userId,
+      query: 'dark',
+      includeEvicted: true,
+    })
+    expect(search.map(titleOf)).toEqual([
+      'Dark Matter',
+      'Dark',
+      'Alien',
+      'Evicted Series',
+    ])
+    const person = await getTitlesPage(ctx.db, {
+      ...base,
+      userId,
+      personId: weaver,
+      includeEvicted: true,
+    })
+    expect(person.map(titleOf)).toEqual(['Dark', 'Alien', 'Evicted Movie'])
+  })
+
+  it('pages through evicted titles one at a time', async () => {
+    await seedCredits()
+    for (const sort of ['recent', 'title', 'year', 'score'] as const) {
+      const all = await getTitlesPage(ctx.db, {
+        ...base,
+        sort,
+        userId: alice.id,
+        includeEvicted: true,
+      })
+      const collected: string[] = []
+      let after: TitleCursor | undefined
+      for (;;) {
+        const page = await getTitlesPage(ctx.db, {
+          ...base,
+          sort,
+          userId: alice.id,
+          includeEvicted: true,
+          limit: 1,
+          after,
+        })
+        if (page.length === 0) break
+        collected.push(titleOf(page[0]!))
+        after = page[0]!.cursor
+      }
+      expect(collected).toEqual(all.map(titleOf))
+      expect(collected).toHaveLength(6)
     }
   })
 })

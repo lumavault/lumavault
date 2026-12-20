@@ -26,6 +26,7 @@ export interface TitleListFilters {
   kind: CatalogKind
   query?: string
   genreId?: string
+  personId?: string
 }
 
 /** The sort a request asks for. Unspecified means recently added. */
@@ -45,13 +46,13 @@ export function titleSortFromWire(sort: TitleSort): TitleSortKind {
   }
 }
 
-// f fingerprints the filters, g is the search match group (always 0 until person search
-// ranks matches), v is the sort value, t the title key and i the ID. The fingerprint is not
+// f fingerprints the filters, g is the search match group (0 for a title match, 1 for a
+// person-only match), v is the sort value, t the title key and i the ID. The fingerprint is not
 // secret, so each value is bounded to what Postgres accepts and a forged token stays a bad
 // request rather than a failed query.
 const tokenSchema = z.object({
   f: z.string(),
-  g: z.literal(0),
+  g: z.union([z.literal(0), z.literal(1)]),
   v: z.union([z.string(), z.number(), z.null()]),
   t: z.string().refine((key) => !key.includes('\0')),
   i: uuidSchema,
@@ -74,6 +75,7 @@ function fingerprint(filters: TitleListFilters): string {
         filters.kind,
         filters.query ?? '',
         filters.genreId ?? '',
+        filters.personId ?? '',
       ]),
     )
     .digest('base64url')
@@ -87,7 +89,7 @@ export function encodeTitleListToken(
   return Buffer.from(
     JSON.stringify({
       f: fingerprint(filters),
-      g: 0,
+      g: cursor.group,
       v: cursor.value,
       t: cursor.titleKey,
       i: cursor.id,
@@ -111,7 +113,12 @@ export function decodeTitleListToken(
     if (parsed.f !== fingerprint(filters)) {
       throw new Error('token was issued for other filters')
     }
-    return { value: parsed.v, titleKey: parsed.t, id: parsed.i }
+    return {
+      group: parsed.g,
+      value: parsed.v,
+      titleKey: parsed.t,
+      id: parsed.i,
+    }
   } catch {
     throw new ConnectError('page_token is not valid', Code.InvalidArgument)
   }

@@ -417,7 +417,8 @@ enum TitleSort {
 }
 
 message ListTitlesRequest {
-  // Matches titles case-insensitively. Empty lists every title.
+  // Matches a title or the name of anyone credited on it, ignoring case. Titles that match by
+  // title come before titles that match only by a person. Empty lists every title.
   string query = 1;
   // Lists both movies and series when unspecified.
   CatalogKind kind = 2;
