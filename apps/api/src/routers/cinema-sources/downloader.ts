@@ -50,14 +50,17 @@ import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media
 import type {
   MediaFileQuality,
   MediaFileRow,
+  QualityPresetValue,
 } from '#/data/cinema/media-file/types.js'
 import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
 import { createPendingReleases } from '#/data/cinema/pending-release/create-pending-release.js'
+import { movePlaybackEvents } from '#/data/cinema/playback-event/update-playback-event.js'
 import type { ReleaseHistoryTarget } from '#/data/cinema/release-history/types.js'
 import {
   recordReleaseFailure,
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
+import { moveManualSubtitleTracks } from '#/data/cinema/subtitle/update-subtitle.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -88,6 +91,7 @@ import {
   failDownloadAttempt,
   isTorrentCandidate,
   liveDownloadStats,
+  loadQualitySettings,
   releaseHistoryTarget,
 } from '#/services/cinema-sources/index.js'
 import {
@@ -108,6 +112,7 @@ import {
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
   RACE_CANDIDATE_COUNT,
+  REDOWNLOAD_RUNTIME_TOLERANCE_MS,
   REPLACED_COPY_RELEASE_DELAY_MS,
   STORAGE_WAIT_LIMIT_MS,
   STORAGE_WAIT_RETRY_MS,
@@ -306,6 +311,51 @@ function replacesStoredCopy(
   return from === 'play_now' || isHigherPreset(to, from)
 }
 
+/** True when a probed preset is the target or better. Anything meets the Play now floor. */
+function meetsPreset(
+  preset: QualityPresetValue,
+  target: QualityPresetValue,
+): boolean {
+  if (target === 'play_now') {
+    return true
+  }
+  return preset !== 'play_now' && !isHigherPreset(target, preset)
+}
+
+function minutes(ms: bigint): string {
+  return `${Math.round(Number(ms) / 60_000)} min`
+}
+
+/**
+ * Why a re-download's copy may not replace the stored file, or null when it may. It must probe
+ * at the target preset or better, and run within 2 minutes of the stored file. A hand upload has
+ * no stored runtime, so only its preset is checked.
+ */
+function redownloadRefusal(
+  current: MediaFileRow,
+  target: QualityPresetValue,
+  quality: MediaFileQuality,
+): string | null {
+  if (!meetsPreset(quality.matchedPreset, target)) {
+    return `re-download probed at ${quality.matchedPreset}, below its target ${target}`
+  }
+  if (current.durationMs !== null) {
+    const diff = quality.durationMs - current.durationMs
+    if ((diff < 0n ? -diff : diff) > BigInt(REDOWNLOAD_RUNTIME_TOLERANCE_MS)) {
+      return `re-download runs ${minutes(quality.durationMs)}, the stored file ${minutes(current.durationMs)}`
+    }
+  }
+  return null
+}
+
+/** The FinishDownloadJob error for a re-download whose title no longer has a file. */
+function storedFileGoneError(): ConnectError {
+  return new ConnectError(
+    'the re-download ended: the stored file is gone',
+    Code.FailedPrecondition,
+  )
+}
+
 const VIDEO_FILE_RE = /\.(?:mkv|mp4|m4v|avi|webm|m2?ts|mov|wmv)$/i
 const SAMPLE_FILE_RE = /(?:^|[/._\s-])sample(?:[/._\s-]|$)/i
 
@@ -386,11 +436,18 @@ async function recordFinishedRelease(
   })
 }
 
+/** How a finish ended: the file it stored or kept, or a re-download with no file to replace. */
+type FinishOutcome =
+  | { kind: 'stored'; mediaFileId: string; duplicate: boolean }
+  | { kind: 'file_gone' }
+
 /**
  * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
  * in one transaction. When the title already has a file the new copy either replaces it, with
  * the old copy's objects held until its links expire, or is a duplicate: the job then ends with
- * no file and the caller releases the upload.
+ * no file and the caller releases the upload. A re-download never ends as a duplicate: a copy
+ * that misses its target is refused so the next candidate is tried, and a title whose file is
+ * gone ends the job unavailable.
  */
 async function finishJob(
   ctx: ModuleContext,
@@ -398,7 +455,7 @@ async function finishJob(
   objectId: string,
   quality: MediaFileQuality,
   audio: DownloadedAudio,
-): Promise<{ mediaFileId: string; duplicate: boolean }> {
+): Promise<FinishOutcome> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
     throw new ConnectError('no such download job', Code.NotFound)
@@ -436,7 +493,28 @@ async function finishJob(
         : { kind: 'episode', id: target.episodeId },
     )
     const current = existing.status === 'ok' ? existing.source.file : null
-    if (current && !replacesStoredCopy(current, quality)) {
+    if (locked.kind === 'redownload') {
+      if (!current) {
+        const error = 'the stored file is gone'
+        await updateLeasedDownloadJob(tx, lease, {
+          status: 'unavailable',
+          mediaFileId: null,
+          error,
+        })
+        await createDownloadJobEvents(tx, [
+          { jobId: locked.id, kind: 'unavailable', details: { error } },
+        ])
+        return { kind: 'file_gone' as const }
+      }
+      // A hand upload has no preset, so it aims at the library's upgrade preset.
+      const target =
+        current.matchedPreset ?? (await loadQualitySettings(tx)).upgradePreset
+      const refusal = redownloadRefusal(current, target, quality)
+      if (refusal) {
+        // The downloader fails this candidate and moves to the next one.
+        throw new ConnectError(refusal, Code.InvalidArgument)
+      }
+    } else if (current && !replacesStoredCopy(current, quality)) {
       // The job keeps no file link, so a file it did not download never counts as downloaded.
       await updateLeasedDownloadJob(tx, lease, {
         status: 'ready',
@@ -445,7 +523,7 @@ async function finishJob(
       })
       await finished(current.id)
       await recordFinishedRelease(tx, locked, quality, container)
-      return { mediaFileId: current.id, duplicate: true }
+      return { kind: 'stored' as const, mediaFileId: current.id, duplicate: true }
     }
 
     for (const claimed of [stored, ...hlsCopies]) {
@@ -467,6 +545,12 @@ async function finishJob(
       await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
     }
     await createAudioTracks(tx, file.id, audio.tracks)
+    if (current) {
+      // Moved before the link deletes the old file, so the title keeps its plays for eviction
+      // and its hand-added subtitles, whose objects then stay out of the release below.
+      await movePlaybackEvents(tx, current.id, file.id)
+      await moveManualSubtitleTracks(tx, current.id, file.id)
+    }
     const linked = await linkMediaFileToTarget(tx, {
       mediaFileId: file.id,
       target,
@@ -495,7 +579,7 @@ async function finishJob(
     })
     await finished(file.id)
     await recordFinishedRelease(tx, locked, quality, container)
-    return { mediaFileId: file.id, duplicate: false }
+    return { kind: 'stored' as const, mediaFileId: file.id, duplicate: false }
   })
 }
 
@@ -819,6 +903,10 @@ export const module: ApiModule = {
           const quality = storedQualityFromWire(req.quality)
           const audio = downloadedAudioFromWire(req)
           const outcome = await finishJob(ctx, lease, objectId, quality, audio)
+          if (outcome.kind === 'file_gone') {
+            // The job has ended, so the catch below removes the uploads.
+            throw storedFileGoneError()
+          }
           if (outcome.duplicate) {
             await deleteUnclaimedObjects(ctx, uploaded)
           }

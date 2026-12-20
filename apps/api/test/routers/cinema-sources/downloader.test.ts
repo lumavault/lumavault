@@ -38,6 +38,7 @@ import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-downl
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import { getRecentlyAddedMovies } from '#/data/cinema/movie/get-home-movies.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
 import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
@@ -51,7 +52,10 @@ import {
   cinemaSubtitleTracks,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
-import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
+import {
+  cinemaPendingReleases,
+  cinemaQualitySettings,
+} from '#/db/schemas/cinema/quality.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import {
   cinemaDownloadJobs,
@@ -59,6 +63,7 @@ import {
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
+import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient, TmdbError } from '#/lib/tmdb/index.js'
 import {
@@ -1061,10 +1066,12 @@ describe('swapping in an upgraded copy', () => {
     await ctx.db
       .insert(cinemaVideoVariants)
       .values({ mediaFileId: file!.id, objectId: objects.hls })
+    // Extracted from the download, so a replace releases it with the rest of the old copy.
     await ctx.db.insert(cinemaSubtitleTracks).values({
       mediaFileId: file!.id,
       objectId: objects.subtitle,
       language: 'en',
+      source: 'download',
     })
     await ctx.db.insert(cinemaAudioTracks).values({
       mediaFileId: file!.id,
@@ -1075,18 +1082,215 @@ describe('swapping in an upgraded copy', () => {
     return { movie: movie!, file: file!, objects }
   }
 
-  async function finishWith(quality: QualityPreset) {
-    const jobId = await queueJob({})
+  async function finishWith(
+    quality: QualityPreset,
+    options: { kind?: 'redownload'; durationMs?: bigint } = {},
+  ) {
+    const jobId = await queueJob({ kind: options.kind })
     const task = await claim()
     const objectId = await store(task)
     const res = await sourcesClient(admin.headers).finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
       objectId,
-      quality: storedQuality(quality),
+      quality: {
+        ...storedQuality(quality),
+        ...(options.durationMs === undefined
+          ? {}
+          : { durationMs: options.durationMs }),
+      },
     })
     return { jobId, objectId, mediaFileId: res.mediaFileId }
   }
+
+  // Claims a re-download, uploads its copy, and tries to finish it with the given probe.
+  async function tryRedownload(quality: QualityPreset, durationMs?: bigint) {
+    const jobId = await queueJob({ kind: 'redownload' })
+    const task = await claim()
+    const objectId = await store(task)
+    const code = await codeOf(
+      sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: {
+          ...storedQuality(quality),
+          ...(durationMs === undefined ? {} : { durationMs }),
+        },
+      }),
+    )
+    return { jobId, task, objectId, code }
+  }
+
+  describe('finishing a re-download', () => {
+    it('replaces the file at the same preset, keeping its plays and hand-added subtitles', async () => {
+      const old = await storedCopy({ addedAt: new Date() })
+      await ctx.db.insert(cinemaPlaybackEvents).values({
+        userId: viewer.id,
+        movieId: old.movie.id,
+        mediaFileId: old.file.id,
+        kind: 'playback',
+      })
+      const handObject = `obj-hand-sub-${Date.now()}`
+      await ctx.db
+        .insert(iamObjectClaims)
+        .values({ objectId: handObject, app: 'cinema', bytes: 12n })
+      const [hand] = await ctx.db
+        .insert(cinemaSubtitleTracks)
+        .values({
+          mediaFileId: old.file.id,
+          objectId: handObject,
+          language: 'fr',
+          source: 'manual',
+        })
+        .returning()
+
+      // Two minutes longer is still the same cut.
+      const swapped = await finishWith(QualityPreset.QUALITY_PRESET_1080P, {
+        kind: 'redownload',
+        durationMs: 8_160_000n + 120_000n,
+      })
+
+      expect(swapped.mediaFileId).not.toBe(old.file.id)
+      expect(await jobRow(swapped.jobId)).toMatchObject({
+        status: 'ready',
+        mediaFileId: swapped.mediaFileId,
+      })
+
+      const evictionFile = (await getEvictionFiles(ctx.db, new Date(0))).find(
+        (f) => f.mediaFileId === swapped.mediaFileId,
+      )
+      expect(evictionFile?.playback).toMatchObject({ plays: 1, viewers: 1 })
+
+      const { tracks } = await cinemaClient(admin.headers).listSubtitleTracks({
+        mediaFileId: swapped.mediaFileId,
+      })
+      expect(tracks.map((t) => t.id)).toEqual([hand!.id])
+      expect(new URL(tracks[0]!.url).pathname).toBe(`/v1/stream/${handObject}`)
+
+      // The hand-added subtitle stays; the extracted one goes with the old copy.
+      const pending = (await ctx.db.select().from(cinemaPendingReleases)).map(
+        (row) => row.objectId,
+      )
+      expect(pending.sort()).toEqual(Object.values(old.objects).sort())
+    })
+
+    it('refuses a copy below the stored preset and keeps the stored file', async () => {
+      const old = await storedCopy({ addedAt: new Date() })
+      const tried = await tryRedownload(QualityPreset.QUALITY_PRESET_720P)
+
+      expect(tried.code).toBe(Code.InvalidArgument)
+      expect(await ctx.gateway.stat(tried.objectId)).toBeNull()
+      expect(await jobRow(tried.jobId)).toMatchObject({
+        status: 'downloading',
+        attempts: 0,
+      })
+      const [file] = await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.movieId, old.movie.id))
+      expect(file!.id).toBe(old.file.id)
+
+      // The downloader then fails the candidate and is handed the next one.
+      const failed = await sourcesClient(admin.headers).failDownloadJob({
+        jobId: tried.jobId,
+        leaseToken: tried.task.leaseToken,
+        error: 'refused',
+        kind: DownloadFailureKind.RELEASE,
+      })
+      expect(failed.next?.location?.location.value).toBe(
+        'https://cdn.example.com/1.mp4',
+      )
+    })
+
+    it('refuses a copy whose runtime is 3 minutes off', async () => {
+      const old = await storedCopy({ addedAt: new Date() })
+      const tried = await tryRedownload(
+        QualityPreset.QUALITY_PRESET_4K,
+        8_160_000n - 180_000n,
+      )
+
+      expect(tried.code).toBe(Code.InvalidArgument)
+      expect(await ctx.gateway.stat(tried.objectId)).toBeNull()
+      expect((await jobRow(tried.jobId)).status).toBe('downloading')
+      expect(await ctx.db.select().from(cinemaPendingReleases)).toHaveLength(0)
+      const files = await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.movieId, old.movie.id))
+      expect(files.map((f) => f.id)).toEqual([old.file.id])
+    })
+
+    it('aims a hand upload at the upgrade preset, with no runtime to compare', async () => {
+      await ctx.db
+        .insert(cinemaQualitySettings)
+        .values({ upgradePreset: '4k' })
+        .onConflictDoUpdate({
+          target: cinemaQualitySettings.id,
+          set: { upgradePreset: '4k' },
+        })
+      const old = await storedCopy({ addedAt: new Date(), quality: 'none' })
+
+      const below = await tryRedownload(QualityPreset.QUALITY_PRESET_1080P)
+      expect(below.code).toBe(Code.InvalidArgument)
+      await ctx.db
+        .update(cinemaDownloadJobs)
+        .set({ status: 'cancelled' })
+        .where(eq(cinemaDownloadJobs.id, below.jobId))
+
+      const swapped = await finishWith(QualityPreset.QUALITY_PRESET_4K, {
+        kind: 'redownload',
+        durationMs: 1_000n,
+      })
+      expect(swapped.mediaFileId).not.toBe(old.file.id)
+      expect((await jobRow(swapped.jobId)).mediaFileId).toBe(
+        swapped.mediaFileId,
+      )
+    })
+
+    it('ends unavailable and keeps nothing when the title has no file left', async () => {
+      const tried = await tryRedownload(QualityPreset.QUALITY_PRESET_4K)
+
+      expect(tried.code).toBe(Code.FailedPrecondition)
+      expect(await ctx.gateway.stat(tried.objectId)).toBeNull()
+      expect(await jobRow(tried.jobId)).toMatchObject({
+        status: 'unavailable',
+        mediaFileId: null,
+        error: 'the stored file is gone',
+      })
+      expect(await ctx.db.select().from(cinemaMediaFiles)).toHaveLength(0)
+    })
+
+    it('never brings back a file removed while its re-download runs', async () => {
+      const old = await storedCopy({ addedAt: new Date() })
+      const jobId = await queueJob({ kind: 'redownload' })
+      const task = await claim()
+      const objectId = await store(task)
+
+      await cinemaClient(admin.headers).deleteMediaFile({
+        mediaFileId: old.file.id,
+      })
+      expect((await jobRow(jobId)).status).toBe('cancelled')
+
+      expect(
+        await codeOf(
+          sourcesClient(admin.headers).finishDownloadJob({
+            jobId,
+            leaseToken: task.leaseToken,
+            objectId,
+            quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+          }),
+        ),
+      ).toBe(Code.FailedPrecondition)
+      expect(await ctx.gateway.stat(objectId)).toBeNull()
+      expect(
+        await ctx.db
+          .select()
+          .from(cinemaMediaFiles)
+          .where(eq(cinemaMediaFiles.movieId, old.movie.id)),
+      ).toHaveLength(0)
+    })
+  })
 
   it('makes the better copy the title file and holds the old objects until their links expire', async () => {
     const addedAt = new Date('2026-01-01T00:00:00Z')

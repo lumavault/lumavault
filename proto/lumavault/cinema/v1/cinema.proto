@@ -1013,6 +1013,9 @@ message AddSubtitleTrackRequest {
   string label = 5;
   bool is_default = 6;
   bool is_forced = 7;
+  // True when the downloader extracted the track from the file it downloaded. Any other track
+  // was added by hand and moves to the new file when a re-download replaces this one.
+  bool from_download = 8;
 }
 
 message AddSubtitleTrackResponse {
