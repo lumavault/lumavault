@@ -113,6 +113,9 @@ describe('Requests page (/requests)', () => {
       await screen.findByRole('heading', { level: 1, name: 'Requests' }),
     ).toBeInTheDocument()
     expect(await screen.findByText('No requests yet')).toBeInTheDocument()
+    expect(
+      screen.getByText('Titles you request show up here.'),
+    ).toBeInTheDocument()
   })
 
   it('shows an active row with its step and progress', async () => {
@@ -235,8 +238,12 @@ describe('Requests page (/requests)', () => {
     ])
 
     const showItem = await screen.findByRole('listitem', { name: 'Severance' })
-    expect(within(showItem).getByText('2 seasons · 3 episodes')).toBeInTheDocument()
-    expect(within(showItem).getByText('2 in progress · 1 ready')).toBeInTheDocument()
+    expect(
+      within(showItem).getByText('2 seasons · 3 episodes'),
+    ).toBeInTheDocument()
+    expect(
+      within(showItem).getByText('2 in progress · 1 ready'),
+    ).toBeInTheDocument()
     expect(showItem.querySelector('img')).toHaveAttribute(
       'src',
       '/art/severance-poster.jpg',
@@ -255,7 +262,9 @@ describe('Requests page (/requests)', () => {
     expect(s1Rows.map((row) => row.getAttribute('aria-label'))).toEqual([
       'Severance S1 E1',
     ])
-    expect(within(s1Rows[0]!).getByText(/Good News About Hell/)).toBeInTheDocument()
+    expect(
+      within(s1Rows[0]!).getByText(/Good News About Hell/),
+    ).toBeInTheDocument()
     expect(s1Rows[0]!.querySelector('img')).toHaveAttribute(
       'src',
       '/art/s1e1.jpg',
@@ -277,7 +286,9 @@ describe('Requests page (/requests)', () => {
       ).toEqual(['Severance S2 E1', 'Severance S2 E2']),
     )
     const s2Rows = within(dialog).getAllByRole('listitem')
-    expect(within(s2Rows[0]!).getByText(/Hello, Ms\. Cobel/)).toBeInTheDocument()
+    expect(
+      within(s2Rows[0]!).getByText(/Hello, Ms\. Cobel/),
+    ).toBeInTheDocument()
     expect(within(s2Rows[0]!).getByText('Finding a copy')).toBeInTheDocument()
     expect(s2Rows[0]!.querySelector('img')).toHaveAttribute(
       'src',
@@ -298,7 +309,9 @@ describe('Requests page (/requests)', () => {
     ])
 
     const showItem = await screen.findByRole('listitem', { name: 'Severance' })
-    expect(within(showItem).getByText('Season 1 · 1 episode')).toBeInTheDocument()
+    expect(
+      within(showItem).getByText('Season 1 · 1 episode'),
+    ).toBeInTheDocument()
     fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
 
     const dialog = await screen.findByRole('dialog')

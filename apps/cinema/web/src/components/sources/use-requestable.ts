@@ -2,7 +2,6 @@ import { createQueryOptions } from '@connectrpc/connect-query'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useQuery, useTransport } from '@lumavault/ui/rpc'
 import { useQueries } from '@tanstack/react-query'
-import type { DiscoverKind } from '#/components/sources/discover'
 
 export type Requestable = 'checking' | 'yes' | 'no' | 'unknown'
 
@@ -22,7 +21,7 @@ function toRequestable(query: {
 
 // The check takes a single movie or episode, so a series card cannot be checked as a whole.
 export function useRequestable(
-  kind: DiscoverKind,
+  kind: 'movie' | 'series',
   tmdbId: number,
   enabled = true,
 ): Requestable {

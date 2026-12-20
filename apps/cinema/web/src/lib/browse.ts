@@ -13,7 +13,6 @@ export interface BrowseSearch {
   // Library person ID. The list response names the person for the chip.
   person?: string
   sort?: BrowseSort
-  q?: string
 }
 
 export const BROWSE_PAGE_SIZE = 30
@@ -50,7 +49,6 @@ export function isPersonId(value: string): boolean {
 export function parseBrowseSearch(
   search: Record<string, unknown>,
 ): BrowseSearch {
-  const q = typeof search.q === 'string' ? search.q.trim() : ''
   const genre = typeof search.genre === 'string' ? search.genre.trim() : ''
   // A mistyped person ID in a link is dropped here.
   const person =
@@ -70,6 +68,5 @@ export function parseBrowseSearch(
     ...(genre ? { genre } : {}),
     ...(person ? { person } : {}),
     ...(sort ? { sort } : {}),
-    ...(q ? { q } : {}),
   }
 }

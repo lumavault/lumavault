@@ -62,7 +62,7 @@ function CancelRequestButton({ requestId }: { requestId: string }) {
         open={open}
         onOpenChange={setOpen}
         title="Cancel this request?"
-        description="You can request it again from Discover."
+        description="You can request it again from its title page."
         confirmLabel="Cancel request"
         cancelLabel="Keep waiting"
         confirmVariant="destructive"

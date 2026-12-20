@@ -11,8 +11,7 @@ import {
 } from '#/components/browse/title-grid'
 import { isPersonId, type BrowseSearch } from '#/lib/browse'
 
-function headingFor({ q, type }: BrowseSearch): string {
-  if (q) return `Results for “${q}”`
+function headingFor({ type }: BrowseSearch): string {
   if (type === 'movies') return 'Movies'
   if (type === 'series') return 'Series'
   return 'Browse'

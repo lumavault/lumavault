@@ -20,7 +20,6 @@ import {
 } from '@lumavault/ui/rpc'
 import type { AudioChoice } from '#/components/sources/audio-language-dialog'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
-import { useRefreshCatalogResults } from '#/components/sources/discover'
 import { isActiveStep } from '#/components/sources/my-requests'
 import type { JobProgress } from '#/components/sources/request-progress'
 import {
@@ -147,21 +146,17 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
 // Reloads the cached searches, so a title that reached the library shows as a library card. Search
 // results reload only when shown again, so a title turning Ready never fans out one TMDB call per
 // query typed.
-function useRefreshSearchResults(): () => Promise<unknown> {
+function useRefreshSearchResults(): () => Promise<void> {
   const queryClient = useQueryClient()
-  const refreshCatalogResults = useRefreshCatalogResults()
   return React.useCallback(
     () =>
-      Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: createConnectQueryKey({
-            schema: CinemaService.method.searchTitles,
-            cardinality: 'finite',
-          }),
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaService.method.searchTitles,
+          cardinality: 'finite',
         }),
-        refreshCatalogResults(),
-      ]),
-    [queryClient, refreshCatalogResults],
+      }),
+    [queryClient],
   )
 }
 

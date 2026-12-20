@@ -312,12 +312,13 @@ describe('Browse page (/browse)', () => {
     expect(history.location.search).toBe('?q=dun')
   })
 
-  it('links to a Discover search when a text query finds nothing', async () => {
-    renderBrowse('/browse?q=zzz')
+  it('ignores a text query in the URL', async () => {
+    const { requests } = renderBrowse('/browse?q=zzz')
 
-    expect(await screen.findByText('Nothing matches “zzz”')).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'Search all titles' }),
-    ).toHaveAttribute('href', '/discover?q=zzz')
+      await screen.findByRole('heading', { level: 1, name: 'Browse' }),
+    ).toBeInTheDocument()
+    await screen.findByRole('link', { name: 'Dune' })
+    expect(requests[0]?.query).toBe('')
   })
 })
