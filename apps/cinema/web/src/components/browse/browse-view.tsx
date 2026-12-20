@@ -39,7 +39,10 @@ export function BrowseView({ search }: { search: BrowseSearch }) {
   }, [genreUnknown, navigate])
 
   // The person is checked by the list call itself: the first page echoes them for the chip.
-  const genreChecked = !search.genre || (genresQuery.isSuccess && !genreUnknown)
+  // A failed genre list leaves the genre unchecked but still lets the list load, as before.
+  const genreChecked =
+    !search.genre || (!genresQuery.isPending && !genreUnknown)
+  // The parser drops a malformed ID, but the first render can still carry the raw URL value.
   const personValid = !search.person || isPersonId(search.person)
   const result = useBrowseTitles(search, genreChecked && personValid)
   const person = result.data?.pages[0]?.person

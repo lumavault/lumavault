@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
   CatalogKind,
@@ -42,7 +43,7 @@ const GENRES = [
 
 const PERSON_ID = '5f1c2a9e-0b7d-4c3a-8e21-9a4d6b7c8d01'
 
-function renderBrowse(initialPath = '/browse') {
+function renderBrowse(initialPath = '/browse', genresFail = false) {
   const requests: ListTitlesRequest[] = []
   const added: AddToMyListRequest[] = []
   const rendered = renderCinema({
@@ -54,7 +55,12 @@ function renderBrowse(initialPath = '/browse') {
         added.push(req)
         return create(AddToMyListResponseSchema)
       },
-      listGenres: () => create(ListGenresResponseSchema, { genres: GENRES }),
+      listGenres: () => {
+        if (genresFail) {
+          throw new ConnectError('down', Code.Unavailable)
+        }
+        return create(ListGenresResponseSchema, { genres: GENRES })
+      },
       listTitles: (req) => {
         requests.push(req)
         if (req.personId === PERSON_ID) {
@@ -266,6 +272,14 @@ describe('Browse page (/browse)', () => {
     await screen.findByRole('link', { name: 'Dune' })
     expect(history.location.search).toBe('')
     expect(requests.every((req) => req.personId === '')).toBe(true)
+  })
+
+  it('still lists titles when the genre list fails to load', async () => {
+    renderBrowse('/browse?genre=g-drama', true)
+
+    expect(
+      await screen.findByRole('link', { name: 'The Bear' }),
+    ).toBeInTheDocument()
   })
 
   it('offers to clear the filters when nothing matches', async () => {
