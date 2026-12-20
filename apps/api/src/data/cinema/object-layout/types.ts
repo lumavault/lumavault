@@ -19,5 +19,7 @@ export interface ObjectLayout {
   width: number | null
   height: number | null
   videoRange: VideoRangeValue | null
+  // E-AC-3 audio whose header marks Dolby Atmos.
+  atmos: boolean
   fragments: ObjectLayoutFragment[]
 }

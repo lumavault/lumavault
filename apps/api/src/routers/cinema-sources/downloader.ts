@@ -275,11 +275,14 @@ async function inspectObject(
   return { stored, container: detected.container }
 }
 
-/** The object IDs of a download's HLS video and audio copies, empty when it has none. */
+/** The object IDs of a download's HLS video and audio copies and fallbacks, empty when it has none. */
 function hlsCopyObjectIds(audio: DownloadedAudio): string[] {
   return [
     audio.hlsVideoObjectId,
-    ...audio.tracks.map((track) => track.objectId ?? null),
+    ...audio.tracks.flatMap((track) => [
+      track.objectId ?? null,
+      track.aacFallbackObjectId ?? null,
+    ]),
   ].filter((id) => id !== null)
 }
 
@@ -887,7 +890,10 @@ export const module: ApiModule = {
         const uploaded = [
           objectId,
           req.hlsVideoObjectId,
-          ...req.audioTracks.map((track) => track.objectId),
+          ...req.audioTracks.flatMap((track) => [
+            track.objectId,
+            track.aacFallbackObjectId,
+          ]),
         ]
           .map((id) => id.trim())
           .filter((id) => objectIdSchema.safeParse(id).success)

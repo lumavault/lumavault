@@ -70,6 +70,8 @@ export const HLS_STEREO_AUDIO_GROUP = 'stereo'
 export const HLS_SURROUND_AUDIO_GROUP = 'surround'
 // AAC fallbacks are stereo for stereo sources and 5.1 for surround.
 export const HLS_MAX_FALLBACK_CHANNELS = 6
+// CHANNELS for Dolby Atmos in E-AC-3: 16 objects with joint object coding, as Apple's HLS spec names it.
+export const HLS_ATMOS_CHANNELS = '16/JOC'
 
 // Byte-range bounds for parsing fMP4 init and fragment boxes from Storage Gateway objects.
 export const HLS_BOX_HEADER_PROBE_BYTES = 16

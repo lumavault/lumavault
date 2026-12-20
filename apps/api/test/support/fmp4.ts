@@ -200,15 +200,24 @@ export function aacFmp4(
   )
 }
 
+/** A 5.1 E-AC-3 dec3 box as ffmpeg writes it, marked as Atmos when asked. */
+export function dec3(atmos = false): Uint8Array {
+  return box(
+    'dec3',
+    bytes(0x14, 0x00, 0x60, 0x0f, 0x00, ...(atmos ? [0x01, 0x10] : [])),
+  )
+}
+
 /** A 5.1 E-AC-3 audio fMP4 at timescale 48000, at a higher bitrate than aacFmp4. */
 export function eac3Fmp4(
   fragments: Array<{ durations: number[]; sizes: number[] }> = [
     { durations: [96_000], sizes: [2000] },
     { durations: [96_000], sizes: [3000] },
   ],
+  atmos = false,
 ): SyntheticFmp4 {
   return buildFmp4(
-    moov('soun', 48_000, audioEntry('ec-3', box('dec3', bytes(0, 0, 0, 0, 0)))),
+    moov('soun', 48_000, audioEntry('ec-3', dec3(atmos))),
     48_000,
     fragments,
   )

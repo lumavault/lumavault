@@ -61,16 +61,15 @@ func TestConversionConstantsMatchIngest(t *testing.T) {
 		}
 	}
 	values := map[string]string{
-		"H264_PRESET":                   constants.H264Preset,
-		"H264_CRF":                      constants.H264CRF,
-		"H264_KEYFRAME_EXPR":            constants.H264KeyframeExpr,
-		"VIDEO_MIN_FRAG_DURATION_US":    constants.VideoMinFragDurationUS,
-		"AAC_STEREO_BITRATE":            constants.AACStereoBitrate,
-		"AAC_SURROUND_BITRATE":          constants.AACSurroundBitrate,
-		"AAC_MAX_CHANNELS":              strconv.Itoa(constants.AACMaxChannels),
-		"FRAGMENTED_MP4_MOVFLAGS":       constants.FragmentedMP4Movflags,
-		"AUDIO_FRAGMENTED_MP4_MOVFLAGS": constants.AudioFragmentedMP4Movflags,
-		"AUDIO_FRAG_DURATION_US":        constants.AudioFragDurationUS,
+		"H264_PRESET":                constants.H264Preset,
+		"H264_CRF":                   constants.H264CRF,
+		"H264_KEYFRAME_EXPR":         constants.H264KeyframeExpr,
+		"VIDEO_MIN_FRAG_DURATION_US": constants.VideoMinFragDurationUS,
+		"AAC_STEREO_BITRATE":         constants.AACStereoBitrate,
+		"AAC_SURROUND_BITRATE":       constants.AACSurroundBitrate,
+		"AAC_MAX_CHANNELS":           strconv.Itoa(constants.AACMaxChannels),
+		"FRAGMENTED_MP4_MOVFLAGS":    constants.FragmentedMP4Movflags,
+		"AUDIO_FRAG_DURATION_US":     constants.AudioFragDurationUS,
 	}
 	for name, want := range values {
 		if got := tsValue(t, src, name); got != want {

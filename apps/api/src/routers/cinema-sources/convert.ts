@@ -1195,11 +1195,16 @@ const downloadedAudioTrackSchema = z.object({
     z.literal(''),
     requiredObjectIdSchema('audio_tracks.object_id'),
   ]),
+  aacFallbackObjectId: z.union([
+    z.literal(''),
+    requiredObjectIdSchema('audio_tracks.aac_fallback_object_id'),
+  ]),
 })
 
 /**
  * The audio tracks a downloader reports on finish. Every track has an HLS audio copy exactly
- * when the file has an HLS video copy, which a file with no audio has alone.
+ * when the file has an HLS video copy, which a file with no audio has alone. A track's AAC
+ * fallback comes only with its HLS audio copy.
  */
 export function downloadedAudioFromWire(req: {
   audioTracks: DownloadedAudioTrack[]
@@ -1212,6 +1217,7 @@ export function downloadedAudioFromWire(req: {
       )
     : null
   const seen = new Set<number>()
+  const seenObjects = new Set<string>()
   const tracks = req.audioTracks.map((track): NewAudioTrack => {
     const parsed = parseInput(downloadedAudioTrackSchema, track)
     if (seen.has(parsed.streamIndex)) {
@@ -1227,6 +1233,21 @@ export function downloadedAudioFromWire(req: {
         Code.InvalidArgument,
       )
     }
+    if (parsed.aacFallbackObjectId !== '' && parsed.objectId === '') {
+      throw new ConnectError(
+        'an audio track needs an object_id to have an aac_fallback_object_id',
+        Code.InvalidArgument,
+      )
+    }
+    for (const id of [parsed.objectId, parsed.aacFallbackObjectId]) {
+      if (id !== '' && (seenObjects.has(id) || id === hlsVideoObjectId)) {
+        throw new ConnectError(
+          'every audio object_id and aac_fallback_object_id must be its own object',
+          Code.InvalidArgument,
+        )
+      }
+      seenObjects.add(id)
+    }
     return {
       streamIndex: parsed.streamIndex,
       language: normalizeLanguageCode(track.language),
@@ -1235,6 +1256,7 @@ export function downloadedAudioFromWire(req: {
       channels: parsed.channels,
       isDefault: track.isDefault,
       objectId: parsed.objectId || null,
+      aacFallbackObjectId: parsed.aacFallbackObjectId || null,
     }
   })
   return { hlsVideoObjectId, tracks }

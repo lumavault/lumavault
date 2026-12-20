@@ -99,8 +99,8 @@ func TestConvertTakesHLSAudioFromTheSourceInTheMP4Order(t *testing.T) {
 	var langs []string
 	for i, track := range got.Tracks {
 		langs = append(langs, track.Language)
-		if track.StreamIndex != i+1 || track.Default != (i == 0) || track.Codec != "aac" {
-			t.Errorf("track %d = %+v, want stream %d, AAC, default only first", i, track, i+1)
+		if track.StreamIndex != i+1 || track.Default != (i == 0) || track.Codec != "ac3" || track.FallbackPath == "" {
+			t.Errorf("track %d = %+v, want stream %d, AC-3 with a fallback, default only first", i, track, i+1)
 		}
 	}
 	if want := []string{"ta", "hi"}; !slices.Equal(langs, want) {
@@ -174,9 +174,9 @@ func TestConversionsRunTheEncoderOnceAndNeverAtOnce(t *testing.T) {
 		t.Error("two ffmpeg runs overlapped with one conversion slot")
 	}
 	all := runs()
-	// Each conversion writes its MP4, its video piece, and one piece per audio track.
-	if len(all) != 2*2+1+2 {
-		t.Errorf("ffmpeg ran %d times, want 7: %v", len(all), all)
+	// Each conversion writes its MP4, its video piece, and per AC-3 track a piece and its fallback.
+	if len(all) != 2*2+2*(1+2) {
+		t.Errorf("ffmpeg ran %d times, want 10: %v", len(all), all)
 	}
 	encodes := 0
 	for _, args := range all {
@@ -200,20 +200,209 @@ func TestVideoCopyArgsNeverReencode(t *testing.T) {
 	}
 }
 
-func TestAudioCopyArgsCopyOnlyAAC(t *testing.T) {
-	aac := AudioCopyArgs("in.mkv", Stream{Index: 2, Type: "audio", Codec: "aac", Channels: 2}, "out.mp4")
-	if i := slices.Index(aac, "-c:a"); i < 0 || aac[i+1] != "copy" {
-		t.Errorf("AAC args = %v, want a copy", aac)
+func TestAudioPieceArgsCopyOrEncodeByTheRule(t *testing.T) {
+	pieces := audioPieces([]Stream{
+		{Index: 2, Type: "audio", Codec: "aac", Channels: 2},
+		{Index: 3, Type: "audio", Codec: "eac3", Channels: 8},
+		{Index: 4, Type: "audio", Codec: "dts", Channels: 8},
+		{Index: 5, Type: "audio", Codec: "mp3", Channels: 2},
+	})
+	codecArgs := func(args []string) []string {
+		i := slices.Index(args, "-c:a")
+		j := slices.Index(args, "-movflags")
+		return args[i:j]
 	}
-	mp3 := AudioCopyArgs("in.mkv", Stream{Index: 3, Type: "audio", Codec: "mp3", Channels: 2}, "out.mp4")
-	if i := slices.Index(mp3, "-c:a"); i < 0 || mp3[i+1] != "aac" || !slices.Contains(mp3, "192k") {
-		t.Errorf("MP3 args = %v, want stereo AAC", mp3)
+	want := [][]string{
+		{"-c:a", "copy"},
+		{"-c:a", "copy"},
+		{"-c:a", "eac3", "-ac", "6", "-b:a", "640k"},
+		{"-c:a", "aac", "-ac", "2", "-b:a", "192k"},
 	}
-	dts := AudioCopyArgs("in.mkv", Stream{Index: 1, Type: "audio", Codec: "dts", Channels: 8}, "out.mp4")
-	if i := slices.Index(dts, "-ac"); i < 0 || dts[i+1] != "6" || !slices.Contains(dts, "384k") {
-		t.Errorf("7.1 DTS args = %v, want 5.1 AAC", dts)
+	for i, p := range pieces {
+		args := audioPieceArgs("in.mkv", p, "out.mp4")
+		if got := codecArgs(args); !slices.Equal(got, want[i]) {
+			t.Errorf("piece %d codec args = %v, want %v", i, got, want[i])
+		}
+		if j := slices.Index(args, "-map"); j < 0 || args[j+1] != "0:"+strconv.Itoa(p.stream.Index) {
+			t.Errorf("piece %d args = %v, want the source stream mapped", i, args)
+		}
 	}
-	if i := slices.Index(dts, "-map"); i < 0 || dts[i+1] != "0:1" {
-		t.Errorf("args = %v, want the source stream mapped", dts)
+	if got := codecArgs(aacFallbackArgs("in.mkv", pieces[1].stream, "out.mp4")); !slices.Equal(got, []string{"-c:a", "aac", "-ac", "6", "-b:a", "384k"}) {
+		t.Errorf("7.1 E-AC-3 fallback args = %v, want 5.1 AAC", got)
+	}
+}
+
+// track is one audio stream of a sample source.
+type track struct {
+	codec, layout, language, title string
+	comment                        bool
+}
+
+// sampleTracks writes a 1-second source with H.264 video and the given audio streams, each a
+// tone encoded by its codec in its channel layout, and probes its audio back.
+func sampleTracks(t *testing.T, tracks ...track) (string, []Stream) {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), "movie.mkv")
+	args := []string{"-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=10"}
+	for range tracks {
+		args = append(args, "-f", "lavfi", "-i", "sine=duration=1:sample_rate=48000")
+	}
+	args = append(args, "-map", "0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-strict", "-2")
+	for i, tr := range tracks {
+		n := strconv.Itoa(i)
+		args = append(args, "-map", strconv.Itoa(i+1), "-filter:a:"+n, "aformat=channel_layouts="+tr.layout, "-c:a:"+n, tr.codec)
+		if tr.language != "" {
+			args = append(args, "-metadata:s:a:"+n, "language="+tr.language)
+		}
+		if tr.title != "" {
+			args = append(args, "-metadata:s:a:"+n, "title="+tr.title)
+		}
+		if tr.comment {
+			args = append(args, "-disposition:a:"+n, "comment")
+		}
+	}
+	if out, err := exec.Command("ffmpeg", append(args, dst)...).CombinedOutput(); err != nil {
+		t.Fatalf("make sample: %v: %s", err, out)
+	}
+	streams, err := Probe(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dst, audioOrder(streams, "")
+}
+
+// piece is what the rule makes of one stream: its MP4 index, codec, channels, whether it has an
+// AAC fallback, and whether it is the default.
+type piece struct {
+	index    int
+	codec    string
+	channels int
+	fallback bool
+	def      bool
+}
+
+func describePieces(pieces []audioPiece) []piece {
+	out := make([]piece, len(pieces))
+	for i, p := range pieces {
+		out[i] = piece{p.mp4Index, p.codec, p.channels, p.fallback, p.isDefault}
+	}
+	return out
+}
+
+func TestSurroundRuleOnProbedStreams(t *testing.T) {
+	RequireTools(t)
+	cases := []struct {
+		name   string
+		tracks []track
+		want   []piece
+	}{
+		{"AAC is copied with no fallback", []track{{codec: "aac", layout: "stereo"}},
+			[]piece{{1, "aac", 2, false, true}}},
+		{"E-AC-3 is copied with a 5.1 fallback", []track{{codec: "eac3", layout: "5.1"}},
+			[]piece{{1, "eac3", 6, true, true}}},
+		{"AC-3 is copied with a stereo fallback", []track{{codec: "ac3", layout: "stereo"}},
+			[]piece{{1, "ac3", 2, true, true}}},
+		{"TrueHD with a same-language AC-3 5.1 is dropped",
+			[]track{{codec: "truehd", layout: "5.1", language: "eng"}, {codec: "ac3", layout: "5.1", language: "eng"}},
+			[]piece{{2, "ac3", 6, true, true}}},
+		{"TrueHD with an untagged AC-3 5.1 and no tag of its own is dropped",
+			[]track{{codec: "ac3", layout: "5.1"}, {codec: "truehd", layout: "5.1"}},
+			[]piece{{1, "ac3", 6, true, true}}},
+		{"TrueHD beside a commentary AC-3 becomes E-AC-3",
+			[]track{{codec: "truehd", layout: "5.1", language: "eng"}, {codec: "ac3", layout: "5.1", language: "eng", comment: true}},
+			[]piece{{1, "eac3", 6, true, true}, {2, "ac3", 6, true, false}}},
+		{"TrueHD beside a commentary-titled E-AC-3 becomes E-AC-3",
+			[]track{{codec: "truehd", layout: "5.1", language: "eng"}, {codec: "eac3", layout: "5.1", language: "eng", title: "Director's Commentary"}},
+			[]piece{{1, "eac3", 6, true, true}, {2, "eac3", 6, true, false}}},
+		{"TrueHD beside another language's AC-3 becomes E-AC-3",
+			[]track{{codec: "truehd", layout: "5.1", language: "eng"}, {codec: "ac3", layout: "5.1", language: "fre"}},
+			[]piece{{1, "eac3", 6, true, true}, {2, "ac3", 6, true, false}}},
+		{"TrueHD beside a stereo AC-3 becomes E-AC-3",
+			[]track{{codec: "truehd", layout: "5.1", language: "eng"}, {codec: "ac3", layout: "stereo", language: "eng"}},
+			[]piece{{1, "eac3", 6, true, true}, {2, "ac3", 2, true, false}}},
+		{"DTS becomes 5.1 E-AC-3", []track{{codec: "dca", layout: "5.1"}},
+			[]piece{{1, "eac3", 6, true, true}}},
+		{"stereo DTS becomes stereo E-AC-3", []track{{codec: "dca", layout: "stereo"}},
+			[]piece{{1, "eac3", 2, true, true}}},
+		{"FLAC becomes 5.1 AAC", []track{{codec: "flac", layout: "5.1"}},
+			[]piece{{1, "aac", 6, false, true}}},
+		{"7.1 PCM becomes 5.1 AAC", []track{{codec: "pcm_s16le", layout: "7.1"}},
+			[]piece{{1, "aac", 6, false, true}}},
+		{"MP3 becomes AAC", []track{{codec: "libmp3lame", layout: "stereo"}},
+			[]piece{{1, "aac", 2, false, true}}},
+		{"Opus becomes AAC", []track{{codec: "libopus", layout: "stereo"}},
+			[]piece{{1, "aac", 2, false, true}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, audio := sampleTracks(t, tc.tracks...)
+			if got := describePieces(audioPieces(audio)); !slices.Equal(got, tc.want) {
+				t.Errorf("pieces = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSurroundRuleDropsSevenOneTrueHDForItsCompanion(t *testing.T) {
+	// The encoders make at most 5.1, so a 7.1 TrueHD remux is described by hand. Its English
+	// TrueHD goes first, so its AC-3 companion becomes the default.
+	audio := []Stream{
+		{Index: 1, Type: "audio", Codec: "truehd", Channels: 8, Language: "eng"},
+		{Index: 2, Type: "audio", Codec: "ac3", Channels: 6, Language: "fre"},
+		{Index: 3, Type: "audio", Codec: "ac3", Channels: 6, Language: "eng"},
+		{Index: 4, Type: "audio", Codec: "eac3", Channels: 8, Language: "eng", Title: "Commentary"},
+	}
+	want := []piece{{2, "ac3", 6, true, false}, {3, "ac3", 6, true, true}, {4, "eac3", 8, true, false}}
+	if got := describePieces(audioPieces(audio)); !slices.Equal(got, want) {
+		t.Errorf("pieces = %+v, want %+v", got, want)
+	}
+}
+
+func TestConvertKeepsSurroundWithAACFallbacks(t *testing.T) {
+	RequireTools(t)
+	src, _ := sampleTracks(t,
+		track{codec: "eac3", layout: "5.1", language: "eng"},
+		track{codec: "ac3", layout: "stereo", language: "fre"},
+		track{codec: "dca", layout: "5.1", language: "ger"},
+		track{codec: "aac", layout: "stereo", language: "spa"},
+	)
+	got := convertSample(t, New(1), src, "")
+	want := []struct {
+		codec            string
+		channels         int
+		fallbackChannels int
+	}{{"eac3", 6, 6}, {"ac3", 2, 2}, {"eac3", 6, 6}, {"aac", 2, 0}}
+	if len(got.Tracks) != len(want) {
+		t.Fatalf("tracks = %+v, want %d", got.Tracks, len(want))
+	}
+	for i, tr := range got.Tracks {
+		w := want[i]
+		if tr.Codec != w.codec || tr.Channels != w.channels || tr.StreamIndex != i+1 {
+			t.Errorf("track %d = %+v, want stream %d %s with %d channels", i, tr, i+1, w.codec, w.channels)
+		}
+		probeOne(t, tr.Path, w.codec, w.channels)
+		if w.fallbackChannels == 0 {
+			if tr.FallbackPath != "" {
+				t.Errorf("track %d has fallback %s, want none", i, tr.FallbackPath)
+			}
+			continue
+		}
+		probeOne(t, tr.FallbackPath, "aac", w.fallbackChannels)
+	}
+}
+
+// probeOne checks that an HLS audio piece is a fragmented MP4 holding one stream of codec with
+// the given channels.
+func probeOne(t *testing.T, path, codec string, channels int) {
+	t.Helper()
+	streams, err := Probe(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(streams) != 1 || streams[0].Codec != codec || streams[0].Channels != channels {
+		t.Errorf("%s streams = %+v, want one %s stream with %d channels", filepath.Base(path), streams, codec, channels)
+	}
+	if fragments(t, path) == 0 {
+		t.Errorf("%s has no fragments", filepath.Base(path))
 	}
 }

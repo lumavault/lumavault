@@ -112,8 +112,32 @@ var (
 	// 10-bit H.264 decodes in almost no browser, so only these pixel formats are copied as-is.
 	BrowserH264PixelFormats = []string{"yuv420p", "yuvj420p"}
 	BrowserAudioCodecs      = []string{"aac", "mp3"}
-	// Audio codecs copied as-is into an HLS audio piece. The rest, MP3 included, become AAC.
+	// Audio codecs copied as-is into an HLS audio piece with no fallback. MP3 and anything the
+	// surround rule below does not keep become AAC.
 	HLSAudioCopyCodecs = []string{"aac"}
+)
+
+// Surround rule for HLS audio pieces. The downloader alone keeps surround and Atmos, so these
+// are not pinned to the ingest tool. Each track kept as Dolby audio also gets an AAC fallback
+// for players that cannot decode it.
+var (
+	// Copied as-is, Atmos included.
+	HLSSurroundCopyCodecs = []string{"eac3", "ac3"}
+	// Lossless and DTS surround, which Apple players do not decode, become E-AC-3. ffprobe names
+	// DTS-HD as dts too.
+	HLSSurroundEncodeCodecs = []string{"truehd", "dts"}
+)
+
+// Settings for surround audio re-encoded to E-AC-3.
+const (
+	// A TrueHD track is dropped when its language already has a non-commentary copied surround
+	// track of at least this many channels, the 5.1 it would become.
+	TrueHDCodec                = "truehd"
+	TrueHDCompanionMinChannels = 6
+	// Codec name ffprobe gives the E-AC-3 encoder's output.
+	EncodedSurroundCodec = "eac3"
+	EAC3Bitrate          = "640k"
+	EAC3MaxChannels      = 6
 )
 
 // Subtitle rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
@@ -151,14 +175,16 @@ const (
 	SidecarDirName = "sidecars"
 )
 
-// HLS pieces, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal. Every
-// file gets a video-only copy and one audio copy per track.
+// HLS pieces, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal, apart
+// from the audio movflags, which only the downloader needs for E-AC-3 and AC-3. Every file gets
+// a video-only copy and one audio copy per track.
 const (
 	// Video copies split on keyframes, into fragments of at least VideoMinFragDurationUS.
 	FragmentedMP4Movflags  = "+frag_keyframe+empty_moov+default_base_moof"
 	VideoMinFragDurationUS = "2000000"
-	// Audio has no keyframes, so audio copies split every few seconds instead.
-	AudioFragmentedMP4Movflags = "+empty_moov+default_base_moof"
+	// Audio has no keyframes, so audio copies split every few seconds instead. The moov waits
+	// for the first fragment, since ffmpeg writes E-AC-3 and AC-3 headers only from their packets.
+	AudioFragmentedMP4Movflags = "+empty_moov+delay_moov+default_base_moof"
 	AudioFragDurationUS        = "4000000"
 	// Holds a job's HLS copies until they are uploaded.
 	HLSDirName = "hls"

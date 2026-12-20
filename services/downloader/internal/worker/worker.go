@@ -622,6 +622,11 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 		if track.ObjectId, err = w.upload(ctx, task.GetJobId(), t.Path, lease, log); err != nil {
 			return nil, err
 		}
+		if t.FallbackPath != "" {
+			if track.AacFallbackObjectId, err = w.upload(ctx, task.GetJobId(), t.FallbackPath, lease, log); err != nil {
+				return nil, err
+			}
+		}
 		finish.AudioTracks = append(finish.AudioTracks, track)
 	}
 

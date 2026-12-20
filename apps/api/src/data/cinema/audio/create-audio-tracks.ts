@@ -24,6 +24,7 @@ export async function createAudioTracks(
         channels: track.channels ?? 2,
         isDefault: track.isDefault ?? false,
         objectId: track.objectId ?? null,
+        aacFallbackObjectId: track.aacFallbackObjectId ?? null,
       })),
     )
     .returning()

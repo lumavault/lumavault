@@ -47,6 +47,7 @@ const EMPTY_HEADER: SampleEntryInfo = {
   width: null,
   height: null,
   videoRange: null,
+  atmos: false,
 }
 
 function view(bytes: Uint8Array): DataView {

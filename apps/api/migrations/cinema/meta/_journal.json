@@ -232,6 +232,13 @@
       "when": 1797796681296,
       "tag": "0032_subtitle_source",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797798480306,
+      "tag": "0033_object_layout_atmos",
+      "breakpoints": true
     }
   ]
 }
