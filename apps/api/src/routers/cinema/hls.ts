@@ -16,12 +16,16 @@ import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import type { Hono } from 'hono'
 
 import {
+  HLS_AUDIO_GROUP,
   HLS_DEFAULT_BANDWIDTH,
   HLS_EXPIRES_PARAM,
   HLS_FALLBACK_SEGMENT_DURATION_SEC,
+  HLS_MAX_FALLBACK_CHANNELS,
   HLS_MIME_TYPE,
   HLS_SIGNATURE_CONTEXT,
   HLS_SIGNATURE_PARAM,
+  HLS_STEREO_AUDIO_GROUP,
+  HLS_SURROUND_AUDIO_GROUP,
 } from './constants.js'
 import { createMediaUrlSigner, type SignedMediaUrl } from './convert.js'
 import { parseFmp4Layout, type ReadObjectRange } from './hls-bmff.js'
@@ -55,13 +59,6 @@ type LoadLayouts = (
 
 const VIDEO_RANGE_TO_HLS = { sdr: 'SDR', pq: 'PQ', hlg: 'HLG' } as const
 
-// Audio group IDs. The web player drops the surround group, so it keys on these names.
-const AUDIO_GROUP = 'audio'
-const STEREO_AUDIO_GROUP = 'stereo'
-const SURROUND_AUDIO_GROUP = 'surround'
-// AAC fallbacks are stereo for stereo sources and 5.1 for surround.
-const MAX_FALLBACK_CHANNELS = 6
-
 type StoredAudioTrack = AudioTrackRow & { objectId: string }
 
 /** One audio group: a rendition per track, in track order, so every group lists the same tracks. */
@@ -81,19 +78,19 @@ function audioGroups(tracks: readonly StoredAudioTrack[]): AudioGroup[] {
     channels: track.channels,
   }))
   if (!tracks.some((track) => track.aacFallbackObjectId)) {
-    return [{ id: AUDIO_GROUP, renditions: stored }]
+    return [{ id: HLS_AUDIO_GROUP, renditions: stored }]
   }
   const stereo = tracks.map((track, index) =>
     track.aacFallbackObjectId
       ? {
           objectId: track.aacFallbackObjectId,
-          channels: Math.min(track.channels, MAX_FALLBACK_CHANNELS),
+          channels: Math.min(track.channels, HLS_MAX_FALLBACK_CHANNELS),
         }
       : stored[index]!,
   )
   return [
-    { id: STEREO_AUDIO_GROUP, renditions: stereo },
-    { id: SURROUND_AUDIO_GROUP, renditions: stored },
+    { id: HLS_STEREO_AUDIO_GROUP, renditions: stereo },
+    { id: HLS_SURROUND_AUDIO_GROUP, renditions: stored },
   ]
 }
 

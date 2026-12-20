@@ -1,11 +1,11 @@
 import * as React from 'react'
 import type Hls from 'hls.js'
 
-import { HLS_MIME_TYPE } from './constants'
-
-// The API's audio group IDs. A master with a fallback offers each track in both groups.
-const STEREO_AUDIO_GROUP = 'stereo'
-const SURROUND_AUDIO_GROUP = 'surround'
+import {
+  HLS_MIME_TYPE,
+  HLS_STEREO_AUDIO_GROUP,
+  HLS_SURROUND_AUDIO_GROUP,
+} from './constants'
 
 // rejected means the server refused the link, so a fresh link may fix it.
 export type HlsFailure = 'unsupported' | 'failed' | 'rejected'
@@ -20,11 +20,11 @@ export function canPlayHlsNatively(): boolean {
 function dropSurroundLevels(hls: Hls): void {
   const inGroup = (index: number, group: string) =>
     hls.levels[index]?.audioGroups?.includes(group) ?? false
-  if (!hls.levels.some((_level, i) => inGroup(i, STEREO_AUDIO_GROUP))) {
+  if (!hls.levels.some((_level, i) => inGroup(i, HLS_STEREO_AUDIO_GROUP))) {
     return
   }
   for (let i = hls.levels.length - 1; i >= 0; i -= 1) {
-    if (inGroup(i, SURROUND_AUDIO_GROUP)) {
+    if (inGroup(i, HLS_SURROUND_AUDIO_GROUP)) {
       hls.removeLevel(i)
     }
   }

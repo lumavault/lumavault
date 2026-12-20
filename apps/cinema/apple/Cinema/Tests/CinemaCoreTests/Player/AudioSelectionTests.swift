@@ -58,6 +58,8 @@ struct AudioSelectionTests {
         let asset = AVURLAsset(url: try #require(URL(string: "cinematest://api/master.m3u8")))
         asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "audio-selection-tests"))
         let group = try #require(try await asset.loadMediaSelectionGroup(for: .audible))
+        // The resource loader holds its delegate weakly, so keep it alive through the load.
+        withExtendedLifetime(loader) {}
         let languages = group.options.map { $0.extendedLanguageTag ?? "" }
         #expect(languages == ["en", "fr"])
 
