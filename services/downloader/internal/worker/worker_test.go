@@ -355,6 +355,13 @@ func writeHLS(dir string, tracks []convert.AudioTrack) (convert.HLS, error) {
 		if err := os.WriteFile(track.Path, []byte("audio "+track.Language), 0o600); err != nil {
 			return convert.HLS{}, err
 		}
+		// Like the real rule, every track that is not AAC gets an AAC fallback.
+		if track.Codec != "aac" {
+			track.FallbackPath = filepath.Join(dir, "audio."+strconv.Itoa(track.StreamIndex)+".aac.mp4")
+			if err := os.WriteFile(track.FallbackPath, []byte("fallback "+track.Language), 0o600); err != nil {
+				return convert.HLS{}, err
+			}
+		}
 		out.Tracks = append(out.Tracks, track)
 	}
 	return out, nil

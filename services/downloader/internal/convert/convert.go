@@ -39,6 +39,8 @@ type Stream struct {
 	Title   string
 	Default bool
 	Forced  bool
+	// Comment marks a commentary track by its flag.
+	Comment bool
 }
 
 // Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
@@ -197,6 +199,7 @@ func ParseStreams(raw []byte) ([]Stream, error) {
 			Title:           title,
 			Default:         s.Disposition["default"] == 1,
 			Forced:          s.Disposition["forced"] == 1,
+			Comment:         s.Disposition["comment"] == 1,
 		}
 	}
 	return streams, nil

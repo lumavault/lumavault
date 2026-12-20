@@ -599,6 +599,7 @@ describe('a fake downloader working a job', () => {
     const hlsVideoObjectId = await store(task, mp4Copy(1))
     const hindi = await store(task, mp4Copy(2))
     const tamil = await store(task, mp4Copy(3))
+    const hindiFallback = await store(task, mp4Copy(4))
 
     const { mediaFileId } = await sourcesClient(
       admin.headers,
@@ -613,10 +614,11 @@ describe('a fake downloader working a job', () => {
           streamIndex: 1,
           language: 'hi',
           label: 'Hindi',
-          codec: 'aac',
+          codec: 'eac3',
           channels: 6,
           isDefault: true,
           objectId: hindi,
+          aacFallbackObjectId: hindiFallback,
         },
         {
           streamIndex: 2,
@@ -638,7 +640,28 @@ describe('a fake downloader working a job', () => {
       .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
     expect(variants.map((v) => v.objectId)).toEqual([hlsVideoObjectId])
     const claims = await ctx.db.select().from(iamObjectClaims)
-    for (const id of [objectId, hlsVideoObjectId, hindi, tamil]) {
+    const tracks = await ctx.db
+      .select()
+      .from(cinemaAudioTracks)
+      .where(eq(cinemaAudioTracks.mediaFileId, mediaFileId))
+      .orderBy(cinemaAudioTracks.streamIndex)
+    expect(
+      tracks.map((track) => [
+        track.codec,
+        track.objectId,
+        track.aacFallbackObjectId,
+      ]),
+    ).toEqual([
+      ['eac3', hindi, hindiFallback],
+      ['aac', tamil, null],
+    ])
+    for (const id of [
+      objectId,
+      hlsVideoObjectId,
+      hindi,
+      tamil,
+      hindiFallback,
+    ]) {
       expect(claims.find((row) => row.objectId === id)).toMatchObject({
         app: 'cinema',
         uploadedBy: null,
@@ -761,6 +784,33 @@ describe('a fake downloader working a job', () => {
       'video/mp4',
     ])
     expect(playback.audioTracks.map((track) => track.language)).toEqual(['en'])
+  })
+
+  it('refuses an AAC fallback without its audio copy and removes every upload', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const objectId = await store(task)
+    const hlsVideoObjectId = await store(task, mp4Copy(1))
+    const english = await store(task, mp4Copy(2))
+    const fallback = await store(task, mp4Copy(3))
+    expect(
+      await codeOf(
+        sourcesClient(admin.headers).finishDownloadJob({
+          jobId,
+          leaseToken: task.leaseToken,
+          objectId,
+          quality: storedQuality(),
+          hlsVideoObjectId,
+          audioTracks: [
+            { streamIndex: 1, channels: 2, objectId: english },
+            { streamIndex: 2, channels: 6, aacFallbackObjectId: fallback },
+          ],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    for (const id of [objectId, hlsVideoObjectId, english, fallback]) {
+      expect(await ctx.gateway.stat(id)).toBeNull()
+    }
   })
 
   it('refuses HLS audio copies without the video copy and removes every upload', async () => {

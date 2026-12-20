@@ -36,7 +36,7 @@ func TestMultiAudioDownloadStoresHLSCopies(t *testing.T) {
 	path, data := localFile(t, 1024)
 	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
 	tracks := []convert.AudioTrack{
-		{StreamIndex: 1, Language: "hi", Label: "Hindi", Codec: "aac", Channels: 6, Default: true},
+		{StreamIndex: 1, Language: "hi", Label: "Hindi", Codec: "eac3", Channels: 6, Default: true},
 		{StreamIndex: 2, Language: "ta", Codec: "aac", Channels: 2},
 	}
 	h := start(t, api, localFetcher{path}, 1, options{converter: hlsConverter{tracks: tracks}})
@@ -63,6 +63,14 @@ func TestMultiAudioDownloadStoresHLSCopies(t *testing.T) {
 		}
 		if _, stored, ok := h.gateway.Object(got.GetObjectId()); !ok || string(stored) != "audio "+want.Language {
 			t.Errorf("track %d audio copy = %q, want it stored", i, stored)
+		}
+		fallback := got.GetAacFallbackObjectId()
+		if want.Codec == "aac" {
+			if fallback != "" {
+				t.Errorf("AAC track %d sent fallback %q, want none", i, fallback)
+			}
+		} else if _, stored, ok := h.gateway.Object(fallback); !ok || string(stored) != "fallback "+want.Language {
+			t.Errorf("track %d AAC fallback = %q, want it stored", i, stored)
 		}
 	}
 	h.assertTempEmpty(t)

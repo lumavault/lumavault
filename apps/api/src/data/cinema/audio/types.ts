@@ -13,4 +13,5 @@ export type NewAudioTrack = Pick<
   | 'channels'
   | 'isDefault'
   | 'objectId'
+  | 'aacFallbackObjectId'
 >

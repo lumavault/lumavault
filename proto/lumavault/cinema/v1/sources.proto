@@ -1260,8 +1260,11 @@ message DownloadedAudioTrack {
   uint32 channels = 5;
   bool is_default = 6;
   // Object ID of the track's audio-only fragmented MP4 used for HLS playback, empty when the
-  // file has no HLS video.
+  // file has no HLS video. Codec and channels describe this copy.
   string object_id = 7;
+  // Object ID of the track's AAC copy for players that cannot decode codec, empty when the
+  // track is AAC already.
+  string aac_fallback_object_id = 8;
 }
 
 message FinishDownloadJobResponse {
