@@ -18,9 +18,22 @@ import {
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { cinemaSimilarTitles } from '#/db/schemas/cinema/discovery.js'
-import { and, asc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNull,
+  not,
+  or,
+  sql,
+} from 'drizzle-orm'
 
-/** A playable library title stored as similar to a seed, at its TMDB position. */
+import type { SimilarTitle } from './types.js'
+
+/** A title stored as similar to a seed, at its TMDB position. */
 export interface HomeSimilarTitle<T> {
   seed: TitleRef
   position: number
@@ -170,4 +183,129 @@ export async function getHomeSimilarSeries(
   return rows.flatMap((row) =>
     toPlayableSeries([row]).map((series) => toHomeSimilar(row, series)),
   )
+}
+
+/** A stored similar title the library cannot play, as the similar row describes it. */
+export type OutsideSimilarTitle = Omit<SimilarTitle, 'libraryId'>
+
+const outsideColumns = {
+  ...ownerColumns,
+  kind: cinemaSimilarTitles.kind,
+  tmdbId: cinemaSimilarTitles.tmdbId,
+  title: cinemaSimilarTitles.title,
+  year: cinemaSimilarTitles.year,
+  overview: cinemaSimilarTitles.overview,
+  posterPath: cinemaSimilarTitles.posterPath,
+  backdropPath: cinemaSimilarTitles.backdropPath,
+}
+
+function toHomeOutside(
+  row: {
+    seedMovieId: string | null
+    seedSeriesId: string | null
+    position: number
+  } & OutsideSimilarTitle,
+): HomeSimilarTitle<OutsideSimilarTitle> {
+  const { seedMovieId, seedSeriesId, position, ...title } = row
+  return toHomeSimilar({ seedMovieId, seedSeriesId, position }, title)
+}
+
+/**
+ * Movies stored as similar to any seed with no playable library file, evicted ones included,
+ * that the viewer never finished. Ordered by TMDB position. Availability is not checked here.
+ */
+export async function getHomeOutsideSimilarMovies(
+  db: DbOrTx,
+  options: Options,
+): Promise<HomeSimilarTitle<OutsideSimilarTitle>[]> {
+  const owned = ownedBySeeds(options.seeds)
+  if (!owned) {
+    return []
+  }
+  const playable = db
+    .select({ id: cinemaMediaFiles.id })
+    .from(cinemaMediaFiles)
+    .where(eq(cinemaMediaFiles.movieId, cinemaMovies.id))
+  const finished = db
+    .select({ id: cinemaWatchProgress.id })
+    .from(cinemaWatchProgress)
+    .where(
+      and(
+        eq(cinemaWatchProgress.movieId, cinemaMovies.id),
+        eq(cinemaWatchProgress.userId, options.userId),
+        gt(cinemaWatchProgress.watchCount, 0),
+      ),
+    )
+  const rows = await db
+    .select(outsideColumns)
+    .from(cinemaSimilarTitles)
+    .leftJoin(cinemaMovies, eq(cinemaMovies.tmdbId, cinemaSimilarTitles.tmdbId))
+    .where(
+      and(
+        owned,
+        eq(cinemaSimilarTitles.kind, 'movie'),
+        not(exists(playable)),
+        not(exists(finished)),
+      ),
+    )
+    .orderBy(asc(cinemaSimilarTitles.position), asc(cinemaSimilarTitles.id))
+  return rows.map(toHomeOutside)
+}
+
+/**
+ * Series stored as similar to any seed with no playable episode, evicted ones included, unless
+ * the viewer finished every stored episode at least once. Ordered by TMDB position.
+ * Availability is not checked here.
+ */
+export async function getHomeOutsideSimilarSeries(
+  db: DbOrTx,
+  options: Options,
+): Promise<HomeSimilarTitle<OutsideSimilarTitle>[]> {
+  const owned = ownedBySeeds(options.seeds)
+  if (!owned) {
+    return []
+  }
+  const playable = db
+    .select({ id: cinemaMediaFiles.id })
+    .from(cinemaMediaFiles)
+    .innerJoin(
+      cinemaEpisodes,
+      eq(cinemaEpisodes.id, cinemaMediaFiles.episodeId),
+    )
+    .where(eq(cinemaEpisodes.seriesId, cinemaSeries.id))
+  const anyEpisode = db
+    .select({ id: cinemaEpisodes.id })
+    .from(cinemaEpisodes)
+    .where(eq(cinemaEpisodes.seriesId, cinemaSeries.id))
+  const unfinishedEpisode = db
+    .select({ id: cinemaEpisodes.id })
+    .from(cinemaEpisodes)
+    .leftJoin(
+      cinemaWatchProgress,
+      and(
+        eq(cinemaWatchProgress.episodeId, cinemaEpisodes.id),
+        eq(cinemaWatchProgress.userId, options.userId),
+        gt(cinemaWatchProgress.watchCount, 0),
+      ),
+    )
+    .where(
+      and(
+        eq(cinemaEpisodes.seriesId, cinemaSeries.id),
+        isNull(cinemaWatchProgress.id),
+      ),
+    )
+  const rows = await db
+    .select(outsideColumns)
+    .from(cinemaSimilarTitles)
+    .leftJoin(cinemaSeries, eq(cinemaSeries.tmdbId, cinemaSimilarTitles.tmdbId))
+    .where(
+      and(
+        owned,
+        eq(cinemaSimilarTitles.kind, 'series'),
+        not(exists(playable)),
+        or(not(exists(anyEpisode)), exists(unfinishedEpisode)),
+      ),
+    )
+    .orderBy(asc(cinemaSimilarTitles.position), asc(cinemaSimilarTitles.id))
+  return rows.map(toHomeOutside)
 }
