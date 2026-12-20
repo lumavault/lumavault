@@ -8,9 +8,12 @@ import type {
 import type { CatalogMovie } from '#/data/cinema/movie/types.js'
 import type { MyListEntry, MyListTitle } from '#/data/cinema/my-list/types.js'
 import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
+import type { SimilarTitleBasics } from '#/data/cinema/similar-title/types.js'
 import { parseInput, tmdbTitleRefSchema } from '#/lib/validation.js'
 
+import type { CatalogImageUrlSigner } from './catalog-images.js'
 import {
+  catalogSearchResultToWire,
   movieToWire,
   seriesSummaryToWire,
   type ArtUrlSigner,
@@ -34,34 +37,65 @@ export function myListIdsToWire(
   return { movieTmdbIds: idsOf('movie'), seriesTmdbIds: idsOf('series') }
 }
 
-/** A page of My List rows as MyListItems in row order, skipping rows with no library title. */
+/** The key of a saved title in maps of a page's titles, apart by kind. */
+export function myListKey(title: MyListTitle): string {
+  return `${title.kind}:${title.tmdbId}`
+}
+
+// A save outside the library as a CatalogSearchResult. With no basics it is title-only: just its
+// kind and TMDB ID.
+function outsideItemToWire(
+  title: MyListTitle,
+  basics: SimilarTitleBasics | null,
+  imageUrl: CatalogImageUrlSigner,
+): MessageInitShape<typeof MyListItemSchema> {
+  const value = catalogSearchResultToWire(
+    {
+      ...title,
+      title: basics?.title ?? '',
+      overview: basics?.overview ?? '',
+      releaseYear: basics?.year ?? null,
+      posterPath: basics?.posterPath ?? null,
+      backdropPath: basics?.backdropPath ?? null,
+    },
+    undefined,
+    imageUrl,
+  )
+  return { item: { case: 'outsideTitle', value } }
+}
+
+/**
+ * A page of My List rows as MyListItems in row order. A row with a library title is a movie or
+ * series; any other row is an outside title, with its basics from outside when known.
+ */
 export function myListItemsToWire(
   entries: MyListEntry[],
-  movies: CatalogMovie[],
-  series: CatalogSeriesSummary[],
-  artUrl: ArtUrlSigner,
+  library: { movies: CatalogMovie[]; series: CatalogSeriesSummary[] },
+  outside: Map<string, SimilarTitleBasics | null>,
+  urls: { artUrl: ArtUrlSigner; imageUrl: CatalogImageUrlSigner },
 ): MessageInitShape<typeof MyListItemSchema>[] {
-  const moviesByTmdbId = new Map(movies.map((m) => [m.tmdbId, m]))
-  const seriesByTmdbId = new Map(series.map((s) => [s.tmdbId, s]))
-  return entries.flatMap(
-    ({ title }): MessageInitShape<typeof MyListItemSchema>[] => {
-      if (title.kind === 'movie') {
-        const movie = moviesByTmdbId.get(title.tmdbId)
-        return movie
-          ? [{ item: { case: 'movie', value: movieToWire(movie, artUrl) } }]
-          : []
+  const moviesByTmdbId = new Map(library.movies.map((m) => [m.tmdbId, m]))
+  const seriesByTmdbId = new Map(library.series.map((s) => [s.tmdbId, s]))
+  return entries.map(({ title }): MessageInitShape<typeof MyListItemSchema> => {
+    const movie =
+      title.kind === 'movie' ? moviesByTmdbId.get(title.tmdbId) : undefined
+    if (movie) {
+      return { item: { case: 'movie', value: movieToWire(movie, urls.artUrl) } }
+    }
+    const series =
+      title.kind === 'series' ? seriesByTmdbId.get(title.tmdbId) : undefined
+    if (series) {
+      return {
+        item: {
+          case: 'series',
+          value: seriesSummaryToWire(series, urls.artUrl),
+        },
       }
-      const found = seriesByTmdbId.get(title.tmdbId)
-      return found
-        ? [
-            {
-              item: {
-                case: 'series',
-                value: seriesSummaryToWire(found, artUrl),
-              },
-            },
-          ]
-        : []
-    },
-  )
+    }
+    return outsideItemToWire(
+      title,
+      outside.get(myListKey(title)) ?? null,
+      urls.imageUrl,
+    )
+  })
 }
