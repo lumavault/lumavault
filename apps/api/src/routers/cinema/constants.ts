@@ -64,6 +64,12 @@ export const HLS_EXPIRES_PARAM = 'exp'
 // Master BANDWIDTH for a variant whose fragment sizes are unknown.
 export const HLS_DEFAULT_BANDWIDTH = 5_000_000
 export const HLS_FALLBACK_SEGMENT_DURATION_SEC = 6
+// Audio group IDs in a master playlist. The web player drops the surround group by this name.
+export const HLS_AUDIO_GROUP = 'audio'
+export const HLS_STEREO_AUDIO_GROUP = 'stereo'
+export const HLS_SURROUND_AUDIO_GROUP = 'surround'
+// AAC fallbacks are stereo for stereo sources and 5.1 for surround.
+export const HLS_MAX_FALLBACK_CHANNELS = 6
 
 // Byte-range bounds for parsing fMP4 init and fragment boxes from Storage Gateway objects.
 export const HLS_BOX_HEADER_PROBE_BYTES = 16

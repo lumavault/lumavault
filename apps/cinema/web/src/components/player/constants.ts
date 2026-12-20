@@ -20,6 +20,10 @@ export const AUDIO_CODEC_PROBES: Record<string, string> = {
 // MIME type a browser with built-in HLS support, such as Safari, reports it can play.
 export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 
+// The API's audio group IDs. A master with a fallback offers each track in both groups.
+export const HLS_STEREO_AUDIO_GROUP = 'stereo'
+export const HLS_SURROUND_AUDIO_GROUP = 'surround'
+
 export const CONTAINER_PROBES: Record<string, string> = {
   mp4: 'video/mp4',
   mov: 'video/quicktime',

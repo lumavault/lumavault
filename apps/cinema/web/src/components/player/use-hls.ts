@@ -1,7 +1,11 @@
 import * as React from 'react'
 import type Hls from 'hls.js'
 
-import { HLS_MIME_TYPE } from './constants'
+import {
+  HLS_MIME_TYPE,
+  HLS_STEREO_AUDIO_GROUP,
+  HLS_SURROUND_AUDIO_GROUP,
+} from './constants'
 
 // rejected means the server refused the link, so a fresh link may fix it.
 export type HlsFailure = 'unsupported' | 'failed' | 'rejected'
@@ -9,6 +13,21 @@ export type HlsFailure = 'unsupported' | 'failed' | 'rejected'
 // Safari plays HLS itself; other browsers need hls.js.
 export function canPlayHlsNatively(): boolean {
   return document.createElement('video').canPlayType(HLS_MIME_TYPE) !== ''
+}
+
+// Browsers always play the stereo group: some decode E-AC-3 through MSE, and hls.js would
+// otherwise pick between the two groups by bandwidth.
+function dropSurroundLevels(hls: Hls): void {
+  const inGroup = (index: number, group: string) =>
+    hls.levels[index]?.audioGroups?.includes(group) ?? false
+  if (!hls.levels.some((_level, i) => inGroup(i, HLS_STEREO_AUDIO_GROUP))) {
+    return
+  }
+  for (let i = hls.levels.length - 1; i >= 0; i -= 1) {
+    if (inGroup(i, HLS_SURROUND_AUDIO_GROUP)) {
+      hls.removeLevel(i)
+    }
+  }
 }
 
 export interface UseHlsResult {
@@ -51,7 +70,8 @@ export function useHls(
           }
           return
         }
-        const hls = new Hls()
+        // Loading waits for the manifest so the surround variants are gone before a level is picked.
+        const hls = new Hls({ autoStartLoad: false })
         destroy = () => {
           hls.destroy()
           setInstance(null)
@@ -64,6 +84,10 @@ export function useHls(
               status === 401 || status === 403 ? 'rejected' : 'failed',
             )
           }
+        })
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          dropSurroundLevels(hls)
+          hls.startLoad()
         })
         hls.loadSource(url)
         hls.attachMedia(video)
