@@ -233,13 +233,17 @@ describe('SeekBar I-frame previews', () => {
     expect(canvas()).toHaveClass('invisible')
   })
 
-  it('refuses a server that answers a range with the whole file', async () => {
+  it('refuses a server that answers a range with the whole file, and stops asking', async () => {
     ignoreRange = true
     const seek = renderSeekBar()
 
     fireEvent.pointerMove(seek, { clientX: 700 })
-
     await waitFor(() => expect(rangeRequests()).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    fireEvent.pointerMove(seek, { clientX: 100 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(FakeVideoDecoder.configs).toHaveLength(0)
     expect(canvas()).toHaveClass('invisible')
   })

@@ -108,10 +108,19 @@ describe('loadIFrameSource', () => {
     await expect(load()).resolves.toBeNull()
   })
 
-  it('rejects when a playlist request fails, so the caller can retry', async () => {
+  it('resolves null when the server refuses a request', async () => {
     serve({})
 
-    await expect(load()).rejects.toThrow('playlist request failed: 404')
+    await expect(load()).resolves.toBeNull()
+  })
+
+  it('rejects on a server error, so a later hover can retry', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response(null, { status: 503 }))),
+    )
+
+    await expect(load()).rejects.toThrow('preview request failed: 503')
   })
 })
 

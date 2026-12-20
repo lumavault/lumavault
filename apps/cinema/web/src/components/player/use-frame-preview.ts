@@ -89,7 +89,7 @@ function useIFramePreview(
               state.abort.signal,
             ))
           } catch {
-            // A failed request is retried on the next hover.
+            // A network or server error is retried on the next hover.
             state.source = null
             continue
           }

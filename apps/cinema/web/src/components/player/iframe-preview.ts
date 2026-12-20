@@ -113,10 +113,17 @@ export function fragmentAt(fragments: Fragment[], seconds: number): number {
   return low
 }
 
+// A request the server answered wrongly. Only a server error is worth trying again.
+class ResponseError extends Error {
+  constructor(readonly status: number) {
+    super(`preview request failed: ${status}`)
+  }
+}
+
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
   const response = await fetch(url, { signal })
   if (!response.ok) {
-    throw new Error(`playlist request failed: ${response.status}`)
+    throw new ResponseError(response.status)
   }
   return response.text()
 }
@@ -133,16 +140,29 @@ async function fetchRange(
   })
   if (response.status !== 206) {
     await response.body?.cancel()
-    throw new Error(`range request failed: ${response.status}`)
+    throw new ResponseError(response.status)
   }
   return new Uint8Array(await response.arrayBuffer())
 }
 
 /**
  * Reads the master, its I-frame playlist and the init header, then checks the browser can
- * decode the codec. Resolves null when the title or the browser cannot show previews.
+ * decode the codec. Resolves null when the title or the browser cannot show previews, and
+ * rejects on a network or server error, which a later hover may retry.
  */
 export async function loadIFrameSource(
+  masterUrl: string,
+  signal: AbortSignal,
+): Promise<IFrameSource | null> {
+  try {
+    return await readIFrameSource(masterUrl, signal)
+  } catch (error) {
+    if (error instanceof ResponseError && error.status < 500) return null
+    throw error
+  }
+}
+
+async function readIFrameSource(
   masterUrl: string,
   signal: AbortSignal,
 ): Promise<IFrameSource | null> {
