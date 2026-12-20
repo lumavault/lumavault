@@ -399,6 +399,16 @@ export function Player({
     },
   )
   const playWithHlsJs = source.format === 'hls' && !useNativeHls
+  // Starting AirPlay makes Safari play the native alternative source, and hls.js detaches itself.
+  // When AirPlay ends, a fresh video element and hls.js pick up at the same position.
+  const wasAirPlayingRef = React.useRef(false)
+  React.useEffect(() => {
+    if (wasAirPlayingRef.current && !state.airplaying && hls?.media === null) {
+      rememberPlayback()
+      setAttempt((value) => value + 1)
+    }
+    wasAirPlayingRef.current = state.airplaying
+  }, [state.airplaying, hls])
   const audioTracks = useAudioTracks({
     video,
     hls,

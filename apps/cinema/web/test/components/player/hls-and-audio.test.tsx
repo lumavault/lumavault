@@ -52,13 +52,19 @@ class FakeHls {
   listeners = new Map<string, Set<(...args: unknown[]) => void>>()
   loadedUrl: string | null = null
   attachedVideo: HTMLVideoElement | null = null
+  media: HTMLVideoElement | null = null
   destroyed = false
   audioTracks: FakeHlsTrack[] = []
   levels: Array<{ audioGroups?: string[] }> = []
   loadStarted = false
   private _audioTrack = 0
 
-  constructor(public config: { autoStartLoad?: boolean } = {}) {
+  constructor(
+    public config: {
+      autoStartLoad?: boolean
+      preferManagedMediaSource?: boolean
+    } = {},
+  ) {
     FakeHls.instances.push(this)
   }
 
@@ -102,8 +108,11 @@ class FakeHls {
     this.loadedUrl = url
   }
 
+  // Like hls.js, which clears every source child while it attaches.
   attachMedia(video: HTMLVideoElement) {
     this.attachedVideo = video
+    this.media = video
+    video.querySelectorAll('source').forEach((source) => source.remove())
   }
 
   destroy() {
@@ -931,5 +940,155 @@ describe('HLS playback and audio track selection', () => {
     })
 
     expect(hls.audioTrack).toBe(0)
+  })
+
+  describe('Safari AirPlay', () => {
+    const masterUrl = 'http://localhost:8080/v1/objects/o1/master.m3u8'
+
+    function playSafari() {
+      vi.stubGlobal('ManagedMediaSource', class {})
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+      )
+    }
+
+    function renderHlsTitle() {
+      return renderPlayer(() =>
+        playbackResponse({
+          sources: [hlsSource(masterUrl), mp4Source()],
+          movie: makeMovie({ id: 'm-air', title: 'Perfect Blue' }),
+        }),
+      )
+    }
+
+    function stubAirPlay(isWireless: () => boolean) {
+      Object.defineProperty(
+        HTMLMediaElement.prototype,
+        'webkitShowPlaybackTargetPicker',
+        { configurable: true, value: vi.fn() },
+      )
+      Object.defineProperty(
+        HTMLMediaElement.prototype,
+        'webkitCurrentPlaybackTargetIsWireless',
+        { configurable: true, get: isWireless },
+      )
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(
+        HTMLMediaElement.prototype,
+        'webkitShowPlaybackTargetPicker',
+      )
+      Reflect.deleteProperty(
+        HTMLMediaElement.prototype,
+        'webkitCurrentPlaybackTargetIsWireless',
+      )
+    })
+
+    it('prefers ManagedMediaSource and offers the master as a native alternative source', async () => {
+      playSafari()
+      const { router } = renderHlsTitle()
+
+      const video = await findVideo()
+      const hls = FakeHls.instances[0]!
+      expect(hls.config.preferManagedMediaSource).toBe(true)
+      expect(hls.attachedVideo).toBe(video)
+      expect(video).not.toHaveAttribute('src')
+      const source = video.querySelector('source')!
+      expect(source.getAttribute('src')).toBe(masterUrl)
+      expect(source).toHaveAttribute('type', 'application/vnd.apple.mpegurl')
+
+      await router.navigate({ to: '/' })
+      expect(hls.destroyed).toBe(true)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('adds no alternative source where hls.js is the only way to play, even if the browser reports maybe for HLS', async () => {
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+      )
+      renderHlsTitle()
+
+      const video = await findVideo()
+      expect(FakeHls.instances[0]!.config.preferManagedMediaSource).toBe(false)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('adds no alternative source where the browser cannot play HLS itself', async () => {
+      vi.stubGlobal('ManagedMediaSource', class {})
+      renderHlsTitle()
+
+      const video = await findVideo()
+      expect(FakeHls.instances[0]!.config.preferManagedMediaSource).toBe(false)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('plays natively and skips hls.js where MSE is missing', async () => {
+      FakeHls.supported = false
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) => (type === 'application/vnd.apple.mpegurl' ? 'probably' : ''),
+      )
+      renderHlsTitle()
+
+      const video = await findVideo()
+      await waitFor(() => expect(video).toHaveAttribute('src', masterUrl))
+      expect(FakeHls.instances).toHaveLength(0)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('starts over with a fresh hls.js when AirPlay ends after hls.js detached', async () => {
+      playSafari()
+      let wireless = false
+      stubAirPlay(() => wireless)
+      renderHlsTitle()
+
+      const video = await findVideo()
+      const hls = FakeHls.instances[0]!
+      const changed = () =>
+        act(() => {
+          video.dispatchEvent(
+            new Event('webkitcurrentplaybacktargetiswirelesschanged'),
+          )
+        })
+
+      wireless = true
+      changed()
+      // hls.js detaches itself once Safari moves to the alternative source.
+      hls.media = null
+      wireless = false
+      changed()
+
+      await waitFor(() => expect(FakeHls.instances).toHaveLength(2))
+      expect(hls.destroyed).toBe(true)
+      const next = FakeHls.instances[1]!
+      expect(next.loadedUrl).toBe(masterUrl)
+      expect(next.attachedVideo).not.toBe(video)
+      expect(next.attachedVideo?.querySelector('source')).toHaveAttribute(
+        'src',
+        masterUrl,
+      )
+    })
+
+    it('keeps the stream when AirPlay ends and hls.js is still attached', async () => {
+      playSafari()
+      let wireless = true
+      stubAirPlay(() => wireless)
+      renderHlsTitle()
+
+      const video = await findVideo()
+      const changed = () =>
+        act(() => {
+          video.dispatchEvent(
+            new Event('webkitcurrentplaybacktargetiswirelesschanged'),
+          )
+        })
+      changed()
+      wireless = false
+      changed()
+
+      expect(FakeHls.instances).toHaveLength(1)
+      expect(FakeHls.instances[0]!.destroyed).toBe(false)
+    })
   })
 })

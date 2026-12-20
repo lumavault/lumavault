@@ -15,6 +15,27 @@ export function canPlayHlsNatively(): boolean {
   return document.createElement('video').canPlayType(HLS_MIME_TYPE) !== ''
 }
 
+// Safari 17.1 and later: hls.js can play through ManagedMediaSource, and the browser can also
+// play the same playlist natively. The native copy is what AirPlay sends to the Apple TV.
+export function canOfferNativeAlternative(): boolean {
+  return 'ManagedMediaSource' in window && canPlayHlsNatively()
+}
+
+// ManagedMediaSource playback cannot be AirPlayed itself. Safari picks this child source when
+// the viewer starts AirPlay, so the Apple TV loads the playlist directly. hls.js clears all
+// source children while it attaches, so this has to be added afterwards.
+function addNativeAlternative(video: HTMLVideoElement, url: string) {
+  const source = document.createElement('source')
+  source.type = HLS_MIME_TYPE
+  source.src = url
+  source.dataset.nativeAlternative = ''
+  video.appendChild(source)
+}
+
+function removeNativeAlternative(video: HTMLVideoElement) {
+  video.querySelector('source[data-native-alternative]')?.remove()
+}
+
 // Browsers always play the stereo group: some decode E-AC-3 through MSE, and hls.js would
 // otherwise pick between the two groups by bandwidth.
 function dropSurroundLevels(hls: Hls): void {
@@ -39,6 +60,7 @@ export interface UseHlsResult {
 // Plays an HLS playlist through hls.js, loading the library only when a playlist needs it.
 // Prefers hls.js whenever Hls.isSupported() is true because newer Chrome releases report
 // "maybe" for application/vnd.apple.mpegurl without supporting fMP4 byte-range HLS natively.
+// Safari also gets the playlist as a native alternative source so AirPlay keeps working.
 export function useHls(
   video: HTMLVideoElement | null,
   url: string | undefined,
@@ -70,10 +92,16 @@ export function useHls(
           }
           return
         }
+        // Safari plays through ManagedMediaSource, the only kind AirPlay can hand over.
+        const offerNative = canOfferNativeAlternative()
         // Loading waits for the manifest so the surround variants are gone before a level is picked.
-        const hls = new Hls({ autoStartLoad: false })
+        const hls = new Hls({
+          autoStartLoad: false,
+          preferManagedMediaSource: offerNative,
+        })
         destroy = () => {
           hls.destroy()
+          removeNativeAlternative(video)
           setInstance(null)
         }
         // hls.js retries network errors itself and reports fatal only once it gives up.
@@ -91,6 +119,9 @@ export function useHls(
         })
         hls.loadSource(url)
         hls.attachMedia(video)
+        if (offerNative) {
+          addNativeAlternative(video, url)
+        }
         setInstance(hls)
       })
       .catch(() => {
