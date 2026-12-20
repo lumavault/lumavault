@@ -1,13 +1,13 @@
 import { create } from '@bufbuild/protobuf'
 import {
   GetMyListIdsResponseSchema,
-  GetSeriesResponseSchema,
   SetWatchedResponseSchema,
   type SetWatchedRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { partWatched, watched } from '#test/support/cinema-progress'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
+import { seriesTitle } from '#test/support/cinema-title'
 import {
   renderCinema,
   type RenderCinemaOptions,
@@ -34,7 +34,7 @@ function renderSeries(
   return renderCinema({
     initialPath: `/series/${series.id}`,
     cinemaHandlers: {
-      getSeries: () => create(GetSeriesResponseSchema, { series }),
+      getTitle: () => seriesTitle(series),
       ...handlers,
     },
   })

@@ -1,10 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import {
-  GetMovieResponseSchema,
-  GetSeriesResponseSchema,
-  ShelfKind,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { ShelfKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
@@ -30,6 +26,7 @@ import {
 } from '#test/support/cinema-home'
 import { partWatched } from '#test/support/cinema-progress'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
+import { movieTitle, seriesTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -334,9 +331,11 @@ describe('Not available titles in Continue Watching', () => {
               recentlyAddedShelf([severance]),
             ],
           }),
-        getMovie: () => create(GetMovieResponseSchema, { movie: evictedMovie }),
-        getSeries: () =>
-          create(GetSeriesResponseSchema, { series: evictedSeries }),
+        getTitle: (req) =>
+          req.title.case === 'library' &&
+          req.title.value.target.case === 'seriesId'
+            ? seriesTitle(evictedSeries)
+            : movieTitle(evictedMovie),
       },
       sourcesHandlers: {
         checkRequestable: () =>

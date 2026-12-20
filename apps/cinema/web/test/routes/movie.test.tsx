@@ -3,7 +3,6 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
   CatalogKind,
-  GetMovieResponseSchema,
   GetMyListIdsResponseSchema,
   SetWatchedResponseSchema,
   type AddToMyListRequest,
@@ -13,6 +12,7 @@ import {
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { makeMovie } from '#test/support/cinema-catalog'
 import { partWatched, watched } from '#test/support/cinema-progress'
+import { movieTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
@@ -20,7 +20,7 @@ function renderMovie(movie: Movie, handlers = {}) {
   return renderCinema({
     initialPath: `/movie/${movie.id}`,
     cinemaHandlers: {
-      getMovie: () => create(GetMovieResponseSchema, { movie }),
+      getTitle: () => movieTitle(movie),
       ...handlers,
     },
   })
@@ -79,7 +79,7 @@ describe('Movie page', () => {
     renderCinema({
       initialPath: '/movie/m-arrival',
       cinemaHandlers: {
-        getMovie: () => create(GetMovieResponseSchema, { movie }),
+        getTitle: () => movieTitle(movie),
         setWatched: (request) => {
           requests.push(request)
           movie = makeMovie({ ...movie, progress: watched() })
@@ -108,7 +108,7 @@ describe('Movie page', () => {
     renderCinema({
       initialPath: '/movie/m-gone',
       cinemaHandlers: {
-        getMovie: () => {
+        getTitle: () => {
           throw new ConnectError('movie not found', Code.NotFound)
         },
       },
