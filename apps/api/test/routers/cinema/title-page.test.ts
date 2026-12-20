@@ -16,6 +16,9 @@ import {
 import { verifyTicket } from '#/auth/tickets.js'
 import { updateMovieDetails } from '#/data/cinema/movie/update-movie-details.js'
 import { updateSeriesDetails } from '#/data/cinema/series/update-series-details.js'
+import { createSource } from '#/data/cinema/source/create-source.js'
+import { recordUncheckedTitles } from '#/data/cinema/title-availability/create-title-availability.js'
+import { updateTitleAvailability } from '#/data/cinema/title-availability/update-title-availability.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -27,6 +30,8 @@ import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
+import { cinemaSources } from '#/db/schemas/cinema/sources.js'
+import { cinemaTitleAvailability } from '#/db/schemas/cinema/title-availability.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { TmdbError, type TmdbTitleDetails } from '#/lib/tmdb/index.js'
 import { CINEMA_CATALOG_IMAGE_PATH, RPC_PREFIX } from '#/routes.js'
@@ -145,6 +150,29 @@ function fakeTmdb() {
   })
 }
 
+type Provided = { kind: 'movie' | 'series'; tmdbId: number }
+
+// Enables one source and marks these titles as ones a source can provide.
+async function provide(...titles: Provided[]): Promise<void> {
+  await enableSource()
+  await recordUncheckedTitles(ctx.db, titles)
+  await updateTitleAvailability(
+    ctx.db,
+    titles.map((title) => ({ title, answer: 'yes' as const, dueAt: NOW })),
+    NOW,
+  )
+}
+
+async function enableSource(): Promise<void> {
+  const [existing] = await ctx.db.select().from(cinemaSources).limit(1)
+  if (!existing) {
+    await createSource(ctx.db, {
+      manifestUrl: 'https://source.test/manifest.json',
+      name: 'Test source',
+    })
+  }
+}
+
 function serialize(value: unknown): string {
   return JSON.stringify(value, (_key, v) =>
     typeof v === 'bigint' ? v.toString() : v,
@@ -168,6 +196,8 @@ beforeEach(async () => {
   // A fresh client each test also gives a fresh details cache.
   ctx.tmdb = fakeTmdb()
   await ctx.db.delete(cinemaRequests)
+  await ctx.db.delete(cinemaTitleAvailability)
+  await ctx.db.delete(cinemaSources)
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
@@ -197,6 +227,7 @@ describe('GetMovie title details', () => {
     })
     await attachFile({ movieId: reloaded.id })
     await insertSeries({ tmdbId: 1399, title: 'Some Series' })
+    await provide({ kind: 'series', tmdbId: 1399 })
     await updateMovieDetails(
       ctx.db,
       movie.id,
@@ -299,6 +330,10 @@ describe('GetMovie title details', () => {
   it('returns details for an evicted movie', async () => {
     const movie = await insertMovie({ tmdbId: 603 })
     await updateMovieDetails(ctx.db, movie.id, titleDetails(), NOW)
+    await provide(
+      { kind: 'movie', tmdbId: 604 },
+      { kind: 'series', tmdbId: 1399 },
+    )
 
     const res = await cinemaClient(alice.headers).getMovie({
       movieId: movie.id,
@@ -312,6 +347,105 @@ describe('GetMovie title details', () => {
   })
 })
 
+describe('More like this availability', () => {
+  async function libraryMovieWithSimilar(): Promise<string> {
+    const movie = await insertMovie({ tmdbId: 603 })
+    await attachFile({ movieId: movie.id })
+    await updateMovieDetails(ctx.db, movie.id, titleDetails(), NOW)
+    return movie.id
+  }
+
+  const similarIds = async (movieId: string) =>
+    (await cinemaClient(alice.headers).getMovie({ movieId })).similarTitles.map(
+      (s) => s.tmdbId,
+    )
+
+  it('keeps library titles and only the outside titles marked yes', async () => {
+    const movieId = await libraryMovieWithSimilar()
+    const similar = await insertMovie({ tmdbId: 604 })
+    await attachFile({ movieId: similar.id })
+    await enableSource()
+    // Series 1399 is outside and unchecked.
+    expect(await similarIds(movieId)).toEqual([604])
+
+    await provide({ kind: 'series', tmdbId: 1399 })
+    expect(await similarIds(movieId)).toEqual([604, 1399])
+
+    await updateTitleAvailability(
+      ctx.db,
+      [
+        {
+          title: { kind: 'series', tmdbId: 1399 },
+          answer: 'no',
+          dueAt: NOW,
+        },
+      ],
+      NOW,
+    )
+    expect(await similarIds(movieId)).toEqual([604])
+  })
+
+  it('lists only library titles when no source is enabled', async () => {
+    const movieId = await libraryMovieWithSimilar()
+    const similar = await insertMovie({ tmdbId: 604 })
+    await attachFile({ movieId: similar.id })
+    await provide({ kind: 'series', tmdbId: 1399 })
+    await ctx.db.delete(cinemaSources)
+
+    expect(await similarIds(movieId)).toEqual([604])
+  })
+
+  it('filters an outside page and records its unchecked titles for the sweep', async () => {
+    const library = await insertMovie({ tmdbId: 603 })
+    await attachFile({ movieId: library.id })
+    const similar = (tmdbId: number, kind: 'movie' | 'series') => ({
+      tmdbId,
+      kind,
+      title: `T${tmdbId}`,
+      overview: '',
+      releaseYear: null,
+      posterPath: null,
+      backdropPath: null,
+    })
+    tmdbTitles.set(
+      'movie:900',
+      titleDetails({
+        tmdbId: 900,
+        similar: [
+          similar(603, 'movie'),
+          similar(901, 'movie'),
+          similar(902, 'movie'),
+          similar(903, 'series'),
+        ],
+      }),
+    )
+    await provide({ kind: 'movie', tmdbId: 901 })
+    await updateTitleAvailability(
+      ctx.db,
+      [
+        {
+          title: { kind: 'movie', tmdbId: 901 },
+          answer: 'yes',
+          dueAt: new Date('2027-01-01T00:00:00Z'),
+        },
+      ],
+      NOW,
+    )
+
+    const res = await cinemaClient(alice.headers).getTitle({
+      title: { case: 'tmdb', value: { kind: CatalogKind.MOVIE, tmdbId: 900 } },
+    })
+
+    expect(res.similarTitles.map((s) => s.tmdbId)).toEqual([603, 901])
+    const rows = await ctx.db.select().from(cinemaTitleAvailability)
+    expect(rows.map((r) => [r.kind, r.tmdbId, r.answer]).sort()).toEqual([
+      ['movie', 901, 'yes'],
+      ['movie', 902, 'unchecked'],
+      ['series', 903, 'unchecked'],
+    ])
+  })
+})
+
 describe('GetSeries title details', () => {
   it('returns creators as crew and marks a playable similar series, even when evicted', async () => {
     const series = await insertSeries({ tmdbId: 1400, title: 'Evicted' })
@@ -320,6 +454,7 @@ describe('GetSeries title details', () => {
     const ep = await insertEpisode(similar.id)
     await attachFile({ episodeId: ep.id })
     await updateSeriesDetails(ctx.db, series.id, titleDetails(), NOW)
+    await provide({ kind: 'movie', tmdbId: 604 })
 
     const res = await cinemaClient(alice.headers).getSeries({
       seriesId: series.id,
@@ -365,6 +500,10 @@ describe('GetTitle', () => {
     await updateMovieDetails(ctx.db, movie.id, titleDetails(), NOW)
     // An active request on a playable movie still shows Playable.
     await requestTitle(alice, { tmdbMovieId: 603 }, 'downloading')
+    await provide(
+      { kind: 'movie', tmdbId: 604 },
+      { kind: 'series', tmdbId: 1399 },
+    )
     const client = cinemaClient(alice.headers)
 
     const byId = await client.getTitle({
@@ -683,6 +822,7 @@ describe('GetTitle', () => {
         ],
       }),
     )
+    await provide({ kind: 'movie', tmdbId: 777 })
     const [sciFi] = await ctx.db
       .select()
       .from(cinemaGenres)
