@@ -886,6 +886,7 @@ describe('migrations', () => {
         'similar_titles',
         'sources',
         'subtitle_tracks',
+        'title_availability',
         'title_genres',
         'video_variants',
         'watch_progress',
