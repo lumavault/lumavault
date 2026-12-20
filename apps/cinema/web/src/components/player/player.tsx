@@ -147,12 +147,10 @@ export function Player({
   const settingsRef = React.useRef<ViewerSettings | null>(null)
   const [sources, setSources] = React.useState(initialSources)
   const source = sources[0]!
-  // Frame previews seek a file, so an HLS source borrows its fallback file when there is one.
-  const previewSrc = relay
+  // HLS previews decode keyframes from the I-frame playlist; a file keeps its hidden-video preview.
+  const previewSource = relay
     ? undefined
-    : source.format === 'hls'
-      ? sources.find((s) => s.format === 'file')?.url
-      : source.url
+    : { url: source.url, format: source.format }
   // Bumped on every reload so the video element starts over, even with the same link.
   const [attempt, setAttempt] = React.useState(0)
   const [failure, setFailure] = React.useState<PlayerFailure | null>(null)
@@ -570,7 +568,7 @@ export function Player({
         <PlayerControls
           video={video}
           state={state}
-          previewSrc={previewSrc}
+          previewSource={previewSource}
           audioTracks={audioTracks}
           nowPlaying={nowPlaying}
           visible={controls.visible}
