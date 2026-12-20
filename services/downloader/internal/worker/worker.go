@@ -576,14 +576,18 @@ type stored struct {
 }
 
 // store converts a fetched source to the standard file and its HLS pieces and probes its
-// quality. An upgrade that would not beat the stored copy fails here, before anything is
+// quality. A re-download converts at low priority, behind every other job. An upgrade that would not beat the stored copy fails here, before anything is
 // uploaded. Otherwise it writes the subtitles to WebVTT, deletes the source, uploads the file and
 // its pieces, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 	space.WritingCopy(dir)
 	path := filepath.Join(dir, convertedName(src))
-	hls, err := w.converter.Convert(ctx, src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
+	convertCtx := ctx
+	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
+		convertCtx = convert.WithLowPriority(ctx)
+	}
+	hls, err := w.converter.Convert(convertCtx, src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
 	if err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
@@ -597,7 +601,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 			return nil, err
 		}
 	}
-	subs, err := w.converter.Subtitles(ctx, src, filepath.Join(dir, constants.SubtitlesDirName))
+	subs, err := w.converter.Subtitles(convertCtx, src, filepath.Join(dir, constants.SubtitlesDirName))
 	if err != nil {
 		log.Warn("some subtitles could not be extracted", "kept", len(subs), "err", err)
 	}
@@ -607,7 +611,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	space.ReleaseSource()
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
-	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality}
+	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality, ConversionRuleVersion: constants.ConversionRuleVersion}
 	if finish.ObjectId, err = w.upload(ctx, task.GetJobId(), path, lease, log); err != nil {
 		return nil, err
 	}

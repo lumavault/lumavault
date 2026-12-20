@@ -1,4 +1,7 @@
-import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
+import type {
+  DownloadTarget,
+  MissingAudioValue,
+} from '#/data/cinema/download-job/types.js'
 import type {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -21,12 +24,21 @@ export type MediaFileQuality = {
 
 /**
  * What it takes to record a newly uploaded original media file. Downloaded copies carry their
- * quality, and a swapped-in copy keeps the added time of the one it replaces.
+ * quality and conversion rule version, and a swapped-in copy keeps the added time of the one it
+ * replaces.
  */
 export type NewMediaFile = Pick<
   typeof cinemaMediaFiles.$inferInsert,
-  'objectId' | 'filename' | 'container' | 'addedAt'
+  | 'objectId'
+  | 'filename'
+  | 'container'
+  | 'addedAt'
+  | 'conversionRuleVersion'
+  | 'backfillState'
 > & { quality?: MediaFileQuality }
+
+/** queued, failed, or done; null for a file the backfill has not queued. */
+export type BackfillStateValue = NonNullable<MediaFileRow['backfillState']>
 
 /** Match filter for listing library media files. */
 export type MediaFileFilterMode = 'all' | 'unmatched' | 'matched' | 'movies'
@@ -95,4 +107,22 @@ export interface UpgradableMediaFile {
   title: string
   /** The episode name for an episode, null for a movie. */
   episodeTitle: string | null
+}
+
+/** A matched downloaded file made by an older conversion rule, with what its re-download needs. */
+export interface RedownloadableMediaFile {
+  mediaFileId: string
+  /** The stored copy's preset, null when it was never probed. */
+  matchedPreset: QualityPresetValue | null
+  /** The stored copy's runtime, null when it was never probed. */
+  durationMs: bigint | null
+  target: DownloadTarget
+  /** The movie title, or the series title for an episode. */
+  title: string
+  /** The episode name for an episode, null for a movie. */
+  episodeTitle: string | null
+  /** The audio language the job that made the file asked for, null for the original language. */
+  audioLanguage: string | null
+  /** What that job did with no release in its language. */
+  whenAudioMissing: MissingAudioValue | null
 }

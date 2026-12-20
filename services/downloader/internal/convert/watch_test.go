@@ -50,10 +50,8 @@ func TestConvertStopsASilentFFmpeg(t *testing.T) {
 		t.Errorf("took %s to stop a stalled ffmpeg", took)
 	}
 	// The slot is free again for the next job.
-	select {
-	case c.slots <- struct{}{}:
-	default:
-		t.Error("conversion slot still held")
+	if q := c.Queue(); q.Running != 0 {
+		t.Errorf("Queue() = %+v, want the conversion slot free", q)
 	}
 }
 

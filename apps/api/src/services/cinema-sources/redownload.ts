@@ -1,0 +1,169 @@
+// Re-downloads fetch a stored title again at its own quality or better, at the lowest priority.
+// The backfill sweep queues them for files made by an older conversion rule.
+import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import type {
+  DownloadJobRow,
+  DownloadTarget,
+  MissingAudioValue,
+} from '#/data/cinema/download-job/types.js'
+import { markDownloadJobUnavailable } from '#/data/cinema/download-job/update-unranked-download-job.js'
+import type { QualityPresetValue } from '#/data/cinema/media-file/types.js'
+import type { SourceRow } from '#/data/cinema/source/types.js'
+import type { DbOrTx } from '#/db/index.js'
+import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
+import {
+  isHigherPreset,
+  matchPreset,
+  rankCandidates,
+  STORED_CANDIDATE_COUNT,
+  type AddonCandidate,
+} from '#/lib/addons/index.js'
+import type { ModuleContext } from '#/server/modules.js'
+import { episodeDisplayTitle } from '#/services/cinema-library/index.js'
+
+import { candidateContextFor } from './candidate-context.js'
+import {
+  noLookupRedownloadReason,
+  noReleaseAtTargetReason,
+  REDOWNLOAD_JOB_PRIORITY,
+} from './constants.js'
+import { fetchSourceStreams, tmdbClientFor } from './fan-out.js'
+import { loadQualitySettings } from './quality-settings.js'
+import { toStoredCandidate } from './stored-candidate.js'
+
+/** A stored file to fetch again, with the title and audio choice its job carries. */
+export interface RedownloadInput {
+  target: DownloadTarget
+  /** The movie title, or the series title for an episode. */
+  title: string
+  episodeTitle: string | null
+  /** The stored copy's preset, null when it was never probed, which aims at the upgrade preset. */
+  matchedPreset: QualityPresetValue | null
+  /** The stored copy's runtime, null when it was never probed. */
+  durationMs: bigint | null
+  /** ISO 639-1 code the job that made the file asked for, null for the original language. */
+  audioLanguage: string | null
+  /** Null falls back to the default. */
+  whenAudioMissing: MissingAudioValue | null
+}
+
+/**
+ * How queueing went: a job was created (queued, or ended Unavailable at once because nothing
+ * reaches the target), the title already has an active job, or no source answered, so nothing
+ * was created and a later pass tries again.
+ */
+export type RedownloadOutcome =
+  | { kind: 'created'; job: DownloadJobRow }
+  | { kind: 'busy' }
+  | { kind: 'waiting' }
+
+/** True when a probed preset is the target or better. Anything meets the Play now floor. */
+export function meetsPreset(
+  preset: QualityPresetValue,
+  target: QualityPresetValue,
+): boolean {
+  if (target === 'play_now') {
+    return true
+  }
+  return preset !== 'play_now' && !isHigherPreset(target, preset)
+}
+
+/**
+ * Queues a lowest-priority re-download of a stored file, with the releases that reach its
+ * preset (or the upgrade preset when it was never probed) or better. The job is always created once a
+ * source answers: with no release at the target it ends Unavailable with the reason. onCreated
+ * runs in the job's transaction, so callers can record the job with it atomically.
+ */
+export async function queueRedownload(
+  ctx: ModuleContext,
+  input: RedownloadInput,
+  onCreated?: (tx: DbOrTx, job: DownloadJobRow) => Promise<void>,
+): Promise<RedownloadOutcome> {
+  const settings = await loadQualitySettings(ctx.db)
+  const preset = input.matchedPreset ?? settings.upgradePreset
+  const results = await fetchSourceStreams(ctx, input.target)
+  if (results?.length === 0) {
+    return { kind: 'waiting' }
+  }
+  const answered = results?.filter((r) => r.error === null) ?? null
+  if (answered?.length === 0) {
+    return { kind: 'waiting' }
+  }
+
+  const sourceOf = new Map<AddonCandidate, SourceRow>()
+  for (const r of answered ?? []) {
+    for (const candidate of r.candidates) {
+      sourceOf.set(candidate, r.source)
+    }
+  }
+  let kept: StoredCandidate[] = []
+  let originalLanguage: string | null = null
+  if (sourceOf.size > 0) {
+    const context = await candidateContextFor(
+      ctx.db,
+      tmdbClientFor(ctx),
+      input.target,
+      { preset, relayFirst: false },
+      {
+        audioLanguage: input.audioLanguage,
+        whenAudioMissing: input.whenAudioMissing ?? 'fall_back_to_english',
+      },
+    )
+    originalLanguage = context.originalLanguage
+    // The stored copy's own duration judges sizes better than the TMDB runtime.
+    const runtimeMinutes =
+      input.durationMs === null
+        ? context.runtimeMinutes
+        : Number(input.durationMs) / 60_000
+    kept = rankCandidates([...sourceOf.keys()], { ...context, runtimeMinutes })
+      .candidates.filter((r) => r.verdict.kind !== 'dropped')
+      .map((r) => r.candidate)
+      .filter((c) =>
+        meetsPreset(matchPreset(c, runtimeMinutes) ?? 'play_now', preset),
+      )
+      .slice(0, STORED_CANDIDATE_COUNT)
+      .map((c) => toStoredCandidate(sourceOf.get(c)!, c))
+  }
+
+  return ctx.db.transaction(async (tx) => {
+    let job = await createDownloadJobIfNoneActive(tx, {
+      target: input.target,
+      displayTitle:
+        input.target.kind === 'movie'
+          ? input.title
+          : episodeDisplayTitle(
+              input.title,
+              input.target.seasonNumber,
+              input.target.episodeNumber,
+            ),
+      episodeTitle: input.episodeTitle,
+      kind: 'redownload',
+      priority: REDOWNLOAD_JOB_PRIORITY,
+      mode: 'when_ready',
+      audioLanguage: input.audioLanguage,
+      // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
+      originalLanguage,
+      ...(input.whenAudioMissing
+        ? { whenAudioMissing: input.whenAudioMissing }
+        : {}),
+      // An empty list stays unranked, so the job can be ended below.
+      ...(kept.length > 0 ? { candidates: kept } : {}),
+    })
+    if (!job) {
+      return { kind: 'busy' as const }
+    }
+    if (kept.length === 0) {
+      const error =
+        results === null
+          ? noLookupRedownloadReason
+          : noReleaseAtTargetReason(preset)
+      job = (await markDownloadJobUnavailable(tx, job.id, error))!
+      await createDownloadJobEvents(tx, [
+        { jobId: job.id, kind: 'unavailable', details: { error } },
+      ])
+    }
+    await onCreated?.(tx, job)
+    return { kind: 'created' as const, job }
+  })
+}

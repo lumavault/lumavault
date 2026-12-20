@@ -47,7 +47,7 @@ func (c *Converter) readPictures(ctx context.Context, src string, streams []Stre
 	if err := c.acquire(ctx); err != nil {
 		return done, fmt.Errorf("subtitle ocr: %w", err)
 	}
-	defer func() { <-c.slots }()
+	defer c.release()
 	var errs []error
 	for i, s := range streams {
 		if err := c.readPicture(ctx, src, s, subs[i]); err != nil {

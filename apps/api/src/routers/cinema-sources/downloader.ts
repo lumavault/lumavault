@@ -92,6 +92,7 @@ import {
   isTorrentCandidate,
   liveDownloadStats,
   loadQualitySettings,
+  meetsPreset,
   releaseHistoryTarget,
 } from '#/services/cinema-sources/index.js'
 import {
@@ -315,17 +316,6 @@ function replacesStoredCopy(
   return from === 'play_now' || isHigherPreset(to, from)
 }
 
-/** True when a probed preset is the target or better. Anything meets the Play now floor. */
-function meetsPreset(
-  preset: QualityPresetValue,
-  target: QualityPresetValue,
-): boolean {
-  if (target === 'play_now') {
-    return true
-  }
-  return preset !== 'play_now' && !isHigherPreset(target, preset)
-}
-
 function minutes(ms: bigint): string {
   return `${Math.round(Number(ms) / 60_000)} min`
 }
@@ -459,6 +449,7 @@ async function finishJob(
   objectId: string,
   quality: MediaFileQuality,
   audio: DownloadedAudio,
+  ruleVersion: number | null,
 ): Promise<FinishOutcome> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
@@ -548,6 +539,8 @@ async function finishJob(
       quality,
       // An upgrade keeps the title's place in Recently added.
       addedAt: current?.addedAt,
+      conversionRuleVersion: ruleVersion,
+      ...(locked.kind === 'redownload' ? { backfillState: 'done' } : {}),
     })
     if (audio.hlsVideoObjectId) {
       await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
@@ -642,9 +635,25 @@ async function startServing(
 }
 
 /**
+ * True once a job has waited 24 hours for room. A re-download never gives up, since eviction
+ * makes room for it and a file whose re-download ended is never queued again.
+ */
+function storageWaitIsOver(
+  job: DownloadJobRow,
+  waitingSince: Date,
+  now: Date,
+): boolean {
+  return (
+    job.kind !== 'redownload' &&
+    now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS
+  )
+}
+
+/**
  * Deals with a queued job whose expected size does not fit. A Play now job ends at once, since
  * its viewer is waiting to watch. Any other job stays queued and is checked again after the
- * retry wait, keeping its place, until it has waited 24 hours and ends unavailable.
+ * retry wait, keeping its place, until it has waited 24 hours and ends unavailable. A
+ * re-download keeps waiting.
  */
 async function waitOrEndForStorage(
   tx: DbOrTx,
@@ -656,7 +665,7 @@ async function waitOrEndForStorage(
   const gaveUp =
     job.mode === 'asap'
       ? `storage is low: ${refusal}`
-      : now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS
+      : storageWaitIsOver(job, waitingSince, now)
         ? `storage stayed full for 24 hours: ${refusal}`
         : null
   if (gaveUp) {
@@ -916,7 +925,16 @@ export const module: ApiModule = {
 
           const quality = storedQualityFromWire(req.quality)
           const audio = downloadedAudioFromWire(req)
-          const outcome = await finishJob(ctx, lease, objectId, quality, audio)
+          // Zero means the downloader did not say, so the file counts as old.
+          const ruleVersion = req.conversionRuleVersion || null
+          const outcome = await finishJob(
+            ctx,
+            lease,
+            objectId,
+            quality,
+            audio,
+            ruleVersion,
+          )
           if (outcome.kind === 'file_gone') {
             // The job has ended, so the catch below removes the uploads.
             throw storedFileGoneError()
@@ -1001,7 +1019,7 @@ export const module: ApiModule = {
             throw staleLeaseError()
           }
           const waitingSince = job.waitingSince ?? now
-          if (now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS) {
+          if (storageWaitIsOver(job, waitingSince, now)) {
             // Not the copy's fault, so its attempts and release history stay as they are.
             const gaveUp = downloaderError(
               `storage stayed full for 24 hours: ${error}`,

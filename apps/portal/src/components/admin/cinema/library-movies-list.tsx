@@ -8,6 +8,7 @@ import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import {
+  BackfillBadge,
   FileActionsMenu,
   type MediaFileActions,
 } from '#/components/admin/cinema/media-files-columns'
@@ -135,6 +136,7 @@ export function LibraryMoviesList({
                     ) : null}
                   </div>
                 </div>
+                <BackfillBadge state={file.backfillState} />
                 <FileActionsMenu file={file} actions={actions} />
               </li>
             )

@@ -22,6 +22,7 @@ import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { useQuery, useTransport } from '@lumavault/ui/rpc'
 import { episodeCode } from '#/components/admin/cinema/match-target'
 import {
+  BackfillBadge,
   FileActionsMenu,
   type MediaFileActions,
 } from '#/components/admin/cinema/media-files-columns'
@@ -324,6 +325,7 @@ function SeriesEpisodesPanel({
                               <span className="truncate">{file.filename}</span>
                             </div>
                           </div>
+                          <BackfillBadge state={file.backfillState} />
                           <FileActionsMenu file={file} actions={actions} />
                         </li>
                       )

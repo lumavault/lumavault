@@ -28,6 +28,7 @@ export async function createDownloadJobIfNoneActive(
       mode: input.mode,
       audioLanguage: input.audioLanguage ?? null,
       requestedAudioLanguage: input.audioLanguage ?? null,
+      originalLanguage: input.originalLanguage ?? null,
       whenAudioMissing: input.whenAudioMissing,
       candidates: input.candidates ?? null,
     })

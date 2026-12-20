@@ -713,6 +713,7 @@ function leasedTaskBase(row: DownloadJobRow) {
     target: downloadTargetToWire(downloadJobTarget(row)),
     mode: requestModeToWire(row.mode),
     ...taskAudioToWire(row),
+    kind: JOB_KIND_TO_WIRE[row.kind],
   }
 }
 

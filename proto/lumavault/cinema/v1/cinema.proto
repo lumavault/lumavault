@@ -806,6 +806,19 @@ enum MediaFileKind {
   MEDIA_FILE_KIND_ORIGINAL = 1;
 }
 
+// Where a file stands in the re-download backfill, which fetches titles stored by an older
+// conversion rule again.
+enum BackfillState {
+  // The backfill has not queued the file.
+  BACKFILL_STATE_UNSPECIFIED = 0;
+  // Its re-download is queued or running.
+  BACKFILL_STATE_QUEUED = 1;
+  // Its re-download ended without replacing it. The file still plays.
+  BACKFILL_STATE_FAILED = 2;
+  // The file is itself a re-download.
+  BACKFILL_STATE_DONE = 3;
+}
+
 enum MediaFileFilter {
   MEDIA_FILE_FILTER_UNSPECIFIED = 0;
   MEDIA_FILE_FILTER_ALL = 1;
@@ -846,6 +859,7 @@ message MediaFile {
     MatchedEpisode episode = 8;
   }
   google.protobuf.Timestamp added_at = 9;
+  BackfillState backfill_state = 10;
 }
 
 // AudioTrackInput registers an audio stream discovered on an uploaded media file.

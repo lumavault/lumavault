@@ -24,13 +24,13 @@ import {
   candidateContextFor,
   fetchSourceStreams,
   tmdbClientFor,
+  toStoredCandidate,
 } from '#/services/cinema-sources/index.js'
 import {
   getCinemaLibraryStorage,
   releaseObject,
 } from '#/services/quotas/index.js'
 import { evictionShouldStart } from '#/workers/cinema-sources-eviction/index.js'
-import { toStoredCandidate } from '#/workers/cinema-sources-jobs/index.js'
 
 import {
   RELEASE_BATCH_SIZE,

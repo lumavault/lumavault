@@ -1,4 +1,4 @@
-import type { AddonResolution } from '#/lib/addons/index.js'
+import type { AddonResolution, QualityPreset } from '#/lib/addons/index.js'
 
 // How long one fan-out waits for each source before counting it as a miss.
 export const SOURCE_CHECK_TIMEOUT_MS = 5_000
@@ -38,3 +38,26 @@ export const SPEED_HISTORY_POINTS = 120
 export const LIVE_STREAM_PUSH_MS = 1_000
 export const LIVE_STREAM_HEARTBEAT_MS = 15_000
 export const LIVE_STREAM_MAX_OPEN_MS = 5 * 60 * 1000
+
+// Re-downloads never come from a viewer, so they wait behind everything else at the lowest
+// priority.
+export const REDOWNLOAD_JOB_PRIORITY = 'low'
+
+const PRESET_NAMES: Record<QualityPreset, string> = {
+  '4k_remux': '4K Remux',
+  '4k': '4K',
+  '1080p': '1080p',
+  '720p': '720p',
+  play_now: 'Play now',
+}
+
+// Why a re-download ended Unavailable at once, shown in the Portal's Downloads card.
+export const noReleaseAtTargetReason = (preset: QualityPreset) =>
+  `No release reaches the stored copy's ${PRESET_NAMES[preset]} quality.`
+export const noLookupRedownloadReason =
+  'Sources cannot look up this title because it has no IMDb ID.'
+
+// The downloader's current conversion rule, mirrored from ConversionRuleVersion in
+// services/downloader/internal/constants. Files made by an older rule, or before rules were
+// reported, are downloaded again. Bump both together when the rule changes.
+export const CONVERSION_RULE_VERSION = 1

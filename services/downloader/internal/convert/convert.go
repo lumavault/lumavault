@@ -46,12 +46,13 @@ type Stream struct {
 // Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
 // step. Every job, whatever its source, shares one Converter.
 type Converter struct {
-	slots  chan struct{}
+	size   int
 	limits limits
 
-	mu sync.Mutex
-	// waiting holds when each conversion still waiting for a slot started to wait.
-	waiting map[*time.Time]struct{}
+	mu      sync.Mutex
+	running int
+	// waiters holds the conversions waiting for a slot, longest waiting first.
+	waiters []*slotWaiter
 }
 
 // Queue is how many conversions run and wait for a slot, and how long the one waiting longest
@@ -64,41 +65,7 @@ type Queue struct {
 
 // New returns a Converter that runs at most n conversions at once.
 func New(n int) *Converter {
-	return &Converter{slots: make(chan struct{}, n), limits: defaultLimits, waiting: map[*time.Time]struct{}{}}
-}
-
-// Queue reads the conversion queue now.
-func (c *Converter) Queue() Queue {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	q := Queue{Running: len(c.slots), Waiting: len(c.waiting)}
-	for since := range c.waiting {
-		q.OldestWait = max(q.OldestWait, time.Since(*since))
-	}
-	return q
-}
-
-// acquire takes a conversion slot, counting the conversion as waiting while none is free.
-func (c *Converter) acquire(ctx context.Context) error {
-	select {
-	case c.slots <- struct{}{}:
-		return nil
-	default:
-	}
-	since := time.Now()
-	c.mu.Lock()
-	c.waiting[&since] = struct{}{}
-	c.mu.Unlock()
-	var err error
-	select {
-	case c.slots <- struct{}{}:
-	case <-ctx.Done():
-		err = context.Cause(ctx)
-	}
-	c.mu.Lock()
-	delete(c.waiting, &since)
-	c.mu.Unlock()
-	return err
+	return &Converter{size: n, limits: defaultLimits}
 }
 
 // CheckTools reports an error when ffmpeg or ffprobe is not on PATH.
@@ -119,7 +86,7 @@ func (c *Converter) Convert(ctx context.Context, src, dst, hlsDir, language stri
 	if err := c.acquire(ctx); err != nil {
 		return HLS{}, err
 	}
-	defer func() { <-c.slots }()
+	defer c.release()
 
 	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {

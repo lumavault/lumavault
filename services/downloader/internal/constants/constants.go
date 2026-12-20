@@ -37,6 +37,11 @@ const RPCPrefix = "/api/rpc"
 // Header that carries the API key on every API call.
 const APIKeyHeader = "x-api-key"
 
+// ConversionRuleVersion names the conversion rule files are made with, reported at finish. The
+// API downloads files made by an older rule again, so bump it, and CONVERSION_RULE_VERSION in
+// apps/api/src/services/cinema-sources/constants.ts, whenever the rule changes what is stored.
+const ConversionRuleVersion = 1
+
 // Temp disk. A job reserves this many times its source size, since the source, its MP4, its HLS
 // pieces, and room for one extra copy sit on disk together until conversion ends.
 const ConversionSpaceFactor = 4

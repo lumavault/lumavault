@@ -15,6 +15,8 @@ export async function createMediaFile(
       filename: input.filename,
       container: input.container,
       kind: 'original',
+      conversionRuleVersion: input.conversionRuleVersion ?? null,
+      backfillState: input.backfillState ?? null,
       ...input.quality,
       ...(input.addedAt ? { addedAt: input.addedAt } : {}),
     })

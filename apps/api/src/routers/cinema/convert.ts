@@ -5,6 +5,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { LumaVaultClient } from '@lumavault/sdk'
 import {
+  BackfillState,
   CatalogErrorReason,
   CatalogErrorSchema,
   CatalogKind,
@@ -35,6 +36,7 @@ import { signReadTicket } from '#/auth/tickets.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import type { CatalogEpisode } from '#/data/cinema/episode/types.js'
 import type {
+  BackfillStateValue,
   MediaContainerValue,
   MediaFileDetails,
   MediaFileFilterMode,
@@ -174,6 +176,18 @@ export function mediaFileKindToWire(kind: MediaFileKindValue): MediaFileKind {
   return MEDIA_FILE_KIND_TO_WIRE[kind]
 }
 
+const BACKFILL_STATE_TO_WIRE: Record<BackfillStateValue, BackfillState> = {
+  queued: BackfillState.QUEUED,
+  failed: BackfillState.FAILED,
+  done: BackfillState.DONE,
+}
+
+export function backfillStateToWire(
+  state: BackfillStateValue | null,
+): BackfillState {
+  return state ? BACKFILL_STATE_TO_WIRE[state] : BackfillState.UNSPECIFIED
+}
+
 export function mediaContainerToWire(
   container: MediaContainerValue,
 ): MediaContainer {
@@ -265,6 +279,7 @@ export function mediaFileToWire(
           }
         : { case: undefined },
     addedAt: timestampFromDate(file.addedAt),
+    backfillState: backfillStateToWire(file.backfillState),
   }
 }
 
