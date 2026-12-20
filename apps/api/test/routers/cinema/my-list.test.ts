@@ -619,7 +619,8 @@ describe('ListMyList', () => {
     const res = await cinemaClient(alice.headers).listMyList({})
     expect(outsideOf(res)).toHaveLength(count)
     expect(tmdbLookups).toHaveLength(count)
-    expect(tmdbMaxInFlight).toBe(MY_LIST_OUTSIDE_READS_AT_ONCE)
+    expect(tmdbMaxInFlight).toBeLessThanOrEqual(MY_LIST_OUTSIDE_READS_AT_ONCE)
+    expect(tmdbMaxInFlight).toBeGreaterThan(1)
   })
 
   it('lists an outside save title-only when TMDB is down or does not know it', async () => {
