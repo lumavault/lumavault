@@ -75,3 +75,8 @@ export const HLS_MAX_MOOF_BYTES = 4 * 1024 * 1024
 export const TITLE_LIST_FINGERPRINT_LENGTH = 16
 // Outside titles one My List page reads at once, so a page of them does not trip TMDB's rate limit.
 export const MY_LIST_OUTSIDE_READS_AT_ONCE = 8
+
+// Cinema search: shorter queries return nothing, and at most this many library titles that
+// TMDB's page did not return follow it.
+export const SEARCH_MIN_QUERY_LENGTH = 2
+export const SEARCH_LIBRARY_EXTRAS = 30

@@ -1,5 +1,5 @@
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { getMyListMovies } from '#/data/cinema/movie/get-my-list-movies.js'
+import { getMoviesByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { addToMyList } from '#/data/cinema/my-list/create-my-list.js'
 import { removeFromMyList } from '#/data/cinema/my-list/delete-my-list.js'
 import {
@@ -105,7 +105,7 @@ export const module: ApiModule = {
       const idsOf = (kind: 'movie' | 'series') =>
         rows.filter((r) => r.title.kind === kind).map((r) => r.title.tmdbId)
       const [movies, series] = await Promise.all([
-        getMyListMovies(ctx.db, idsOf('movie'), viewer.userId),
+        getMoviesByTmdbIds(ctx.db, idsOf('movie'), viewer.userId),
         getMyListSeries(ctx.db, idsOf('series'), viewer.userId),
       ])
       const inLibrary = new Set([

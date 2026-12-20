@@ -24,6 +24,16 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Searches the library and TMDB at once and returns one ranked list: TMDB's first page with
+  // library titles at their TMDB place, then library titles matched by title that TMDB did not
+  // return, then library titles matched only by a credited name, each library group newest
+  // first. Titles whose files were evicted are listed, marked not available. Queries under 2
+  // characters return nothing. When TMDB fails, is rate-limited or has no key, only the library
+  // part is returned, with outside_titles_missing set.
+  rpc SearchTitles(SearchTitlesRequest) returns (SearchTitlesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Returns full details and the caller's watch progress for one movie, including a movie whose
   // file was removed (marked not available). NotFound only for a movie never in the library.
   rpc GetMovie(GetMovieRequest) returns (GetMovieResponse) {
@@ -445,6 +455,35 @@ message ListTitlesResponse {
   string next_page_token = 2;
   // The person named by person_id, so a client can label the filter. Unset otherwise.
   Person person = 3;
+}
+
+message SearchTitlesRequest {
+  // Matches library titles by title or by the name of anyone credited on them, ignoring case,
+  // and is sent to TMDB search as typed.
+  string query = 1;
+  // Searches both movies and series when unspecified.
+  CatalogKind kind = 2;
+}
+
+// SearchItem is one search result, in the library or not.
+message SearchItem {
+  oneof item {
+    Movie movie = 1;
+    SeriesSummary series = 2;
+    // A TMDB title outside the library.
+    CatalogSearchResult outside_title = 3;
+  }
+}
+
+message SearchTitlesResponse {
+  repeated SearchItem items = 1;
+  // True when TMDB failed, was rate-limited or has no key, so outside titles are missing.
+  bool outside_titles_missing = 2;
+  // The one person credited on a library title whose name contains the query. Unset when no
+  // person or more than one matches.
+  Person person = 3;
+  // True when more library titles matched than the list holds beyond TMDB's page.
+  bool more_library_titles = 4;
 }
 
 message GetMovieRequest {

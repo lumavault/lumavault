@@ -1,9 +1,9 @@
-import { activeClaimOn, uuid } from '#/data/sql.js'
+import { activeClaimOn, likeContains, uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaPeople } from '#/db/schemas/cinema/discovery.js'
+import { cinemaCredits, cinemaPeople } from '#/db/schemas/cinema/discovery.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { eq } from 'drizzle-orm'
+import { and, eq, exists, ilike } from 'drizzle-orm'
 
 import type { PersonSummary } from './types.js'
 
@@ -30,4 +30,42 @@ export async function getPersonById(
   return row
     ? { ...row.person, photoObjectId: row.photo?.objectId ?? null }
     : null
+}
+
+/**
+ * Up to limit people credited on a library title whose name contains the text, ignoring case,
+ * the same name match the title list uses. Evicted titles count, as their credits stay stored.
+ */
+export async function getCreditedPeopleByName(
+  db: DbOrTx,
+  text: string,
+  limit: number,
+): Promise<PersonSummary[]> {
+  const rows = await db
+    .select({
+      person: { id: cinemaPeople.id, name: cinemaPeople.name },
+      photo: { objectId: iamObjectClaims.objectId },
+    })
+    .from(cinemaPeople)
+    .leftJoin(
+      iamObjectClaims,
+      activeClaimOn(iamObjectClaims, cinemaPeople.photoObjectId),
+    )
+    .where(
+      and(
+        ilike(cinemaPeople.name, likeContains(text)),
+        exists(
+          db
+            .select({ id: cinemaCredits.id })
+            .from(cinemaCredits)
+            .where(eq(cinemaCredits.personId, cinemaPeople.id)),
+        ),
+      ),
+    )
+    .orderBy(cinemaPeople.id)
+    .limit(limit)
+  return rows.map((row) => ({
+    ...row.person,
+    photoObjectId: row.photo?.objectId ?? null,
+  }))
 }
