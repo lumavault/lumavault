@@ -15,7 +15,7 @@ public enum ApplePlaybackCapabilities {
         }
         capabilities.videoCodecs = videoCodecs
         capabilities.audioCodecs = ["aac", "ac3", "eac3", "flac"]
-        capabilities.containers = ["mp4", "mov", "hls"]
+        capabilities.containers = ["hls"]
         capabilities.maxHeight = 0
         return capabilities
     }

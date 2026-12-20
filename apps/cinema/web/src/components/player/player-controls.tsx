@@ -41,7 +41,6 @@ import { PlayerBackButton } from './player-message'
 import { SeekBar } from './seek-bar'
 import { SubtitleMenu } from './subtitle-menu'
 import type { AudioTracksState, SelectableAudioTrack } from './use-audio-tracks'
-import type { PreviewSource } from './use-frame-preview'
 import type { MediaState } from './use-media-state'
 
 export interface NowPlaying {
@@ -267,8 +266,8 @@ export function AirPlayButton({
 interface PlayerControlsProps {
   video: HTMLVideoElement
   state: MediaState
-  // Stream for seek bar frame previews; none means no previews.
-  previewSource: PreviewSource | undefined
+  // HLS master for seek bar frame previews; none means no previews.
+  previewUrl: string | undefined
   audioTracks: AudioTracksState
   nowPlaying: NowPlaying | undefined
   visible: boolean
@@ -284,7 +283,7 @@ interface PlayerControlsProps {
 export function PlayerControls({
   video,
   state,
-  previewSource,
+  previewUrl,
   audioTracks,
   nowPlaying,
   visible,
@@ -321,7 +320,7 @@ export function PlayerControls({
         onPointerLeave={() => onHoverChange(false)}
       >
         <SeekBar
-          previewSource={previewSource}
+          previewUrl={previewUrl}
           currentTime={state.currentTime}
           duration={state.duration}
           bufferedEnd={state.bufferedEnd}

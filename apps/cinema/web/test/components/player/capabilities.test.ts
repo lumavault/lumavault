@@ -7,36 +7,21 @@ afterEach(() => {
 })
 
 describe('detectPlaybackCapabilities', () => {
-  it('includes hls when Hls.isSupported() is true even without native canPlayType', () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-      (type) => (type === 'video/mp4' ? 'probably' : ''),
-    )
-    vi.spyOn(Hls, 'isSupported').mockReturnValue(true)
+  it.each([
+    ['hls.js alone', '', true, ['hls']],
+    ['native HLS alone', 'maybe', false, ['hls']],
+    ['both', 'maybe', true, ['hls']],
+    ['neither', '', false, []],
+  ] as const)(
+    'lists the containers for a browser with %s',
+    (_name, nativeAnswer, hlsJs, containers) => {
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) =>
+          type === 'application/vnd.apple.mpegurl' ? nativeAnswer : '',
+      )
+      vi.spyOn(Hls, 'isSupported').mockReturnValue(hlsJs)
 
-    const caps = detectPlaybackCapabilities()
-    expect(caps.containers).toEqual(['mp4', 'hls'])
-  })
-
-  it('does not duplicate hls when both native canPlayType and Hls.isSupported() are true', () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-      (type) =>
-        type === 'video/mp4' || type === 'application/vnd.apple.mpegurl'
-          ? 'probably'
-          : '',
-    )
-    vi.spyOn(Hls, 'isSupported').mockReturnValue(true)
-
-    const caps = detectPlaybackCapabilities()
-    expect(caps.containers).toEqual(['mp4', 'hls'])
-  })
-
-  it('omits hls when neither native canPlayType nor Hls.isSupported() is true', () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-      (type) => (type === 'video/mp4' ? 'probably' : ''),
-    )
-    vi.spyOn(Hls, 'isSupported').mockReturnValue(false)
-
-    const caps = detectPlaybackCapabilities()
-    expect(caps.containers).toEqual(['mp4'])
-  })
+      expect(detectPlaybackCapabilities().containers).toEqual(containers)
+    },
+  )
 })

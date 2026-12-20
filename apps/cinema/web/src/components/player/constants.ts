@@ -24,12 +24,6 @@ export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 export const HLS_STEREO_AUDIO_GROUP = 'stereo'
 export const HLS_SURROUND_AUDIO_GROUP = 'surround'
 
-export const CONTAINER_PROBES: Record<string, string> = {
-  mp4: 'video/mp4',
-  mov: 'video/quicktime',
-  hls: HLS_MIME_TYPE,
-}
-
 // MediaError codes meaning the browser cannot decode the file, rather than failing to fetch it.
 export const MEDIA_ERR_DECODE = 3
 export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4

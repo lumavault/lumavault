@@ -9,6 +9,7 @@ import {
   QUALITY_NOTICE_MS,
 } from '#/components/player/constants'
 import {
+  findNativeVideo,
   findVideo,
   playbackResponse,
   renderPlayer,
@@ -48,13 +49,15 @@ describe('WatchPlayer', () => {
   it('asks for movie sources with what the browser can play', async () => {
     vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
       (type) =>
-        type === 'video/mp4' || type.includes('avc1') || type.includes('mp4a')
-          ? 'probably'
-          : '',
+        type === 'application/vnd.apple.mpegurl'
+          ? 'maybe'
+          : type.includes('avc1') || type.includes('mp4a')
+            ? 'probably'
+            : '',
     )
     const { getPlayback } = renderPlayer(() => playbackResponse())
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     expect(video).toHaveAttribute(
       'src',
       'http://localhost:8080/v1/objects/o1/stream?token=a',
@@ -63,13 +66,13 @@ describe('WatchPlayer', () => {
     expect(req.target?.target).toEqual({ case: 'movieId', value: 'm1' })
     expect(req.capabilities?.videoCodecs).toEqual(['h264'])
     expect(req.capabilities?.audioCodecs).toEqual(['aac'])
-    expect(req.capabilities?.containers).toEqual(['mp4'])
+    expect(req.capabilities?.containers).toEqual(['hls'])
   })
 
   it('takes the whole screen with no top bar', async () => {
     renderPlayer(() => playbackResponse())
 
-    await findVideo()
+    await findNativeVideo()
     expect(screen.getByRole('heading', { name: 'Player' })).toBeInTheDocument()
     expect(screen.queryByRole('banner')).toBeNull()
   })
@@ -80,7 +83,7 @@ describe('WatchPlayer', () => {
       '/watch/episode/e7',
     )
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     expect(getPlayback.mock.calls[0]![0].target?.target).toEqual({
       case: 'episodeId',
       value: 'e7',
@@ -98,7 +101,7 @@ describe('WatchPlayer', () => {
   it('starts at the resume position and plays', async () => {
     renderPlayer(() => playbackResponse({ resumeMs: 754_000n }))
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     expect(video.currentTime).toBe(754)
     expect(play).toHaveBeenCalled()
@@ -108,7 +111,7 @@ describe('WatchPlayer', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { reports } = renderPlayer(() => playbackResponse())
 
-    const video = await vi.waitFor(findVideo)
+    const video = await vi.waitFor(findNativeVideo)
     loadVideo(video)
     fireEvent.play(video)
     playTo(video, 9.5)
@@ -139,7 +142,7 @@ describe('WatchPlayer', () => {
   it('reports progress when leaving the player', async () => {
     const { reports, router } = renderPlayer(() => playbackResponse())
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 100)
     await router.navigate({ to: '/' })
@@ -151,7 +154,7 @@ describe('WatchPlayer', () => {
   it('reports progress when the page is closed', async () => {
     const { reports } = renderPlayer(() => playbackResponse())
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 42)
     fireEvent(window, new Event('pagehide'))
@@ -165,7 +168,7 @@ describe('WatchPlayer', () => {
       playbackResponse({ resumeMs: 600_000n }),
     )
 
-    await findVideo()
+    await findNativeVideo()
     await router.navigate({ to: '/' })
 
     await screen.findByRole('navigation', { name: 'Main' })
@@ -181,7 +184,7 @@ describe('WatchPlayer', () => {
         : playbackResponse({ url: 'http://gw/fresh', resumeMs: 1_000n })
     })
 
-    const stale = await findVideo()
+    const stale = await findNativeVideo()
     loadVideo(stale)
     fireEvent.play(stale)
     playTo(stale, 3600)
@@ -208,7 +211,7 @@ describe('WatchPlayer', () => {
         : playbackResponse({ url: 'http://gw/fresh' })
     })
 
-    const stale = await findVideo()
+    const stale = await findNativeVideo()
     loadVideo(stale)
     playTo(stale, 120)
     fireEvent.pause(stale)
@@ -244,12 +247,17 @@ describe('WatchPlayer', () => {
   })
 
   it.each([
+    ['rejects the stream', () => {}, (video: HTMLVideoElement) => failVideo(video, 4)],
     [
-      'loads without a picture',
-      (video: HTMLVideoElement) => loadVideo(video, { videoWidth: 0 }),
+      'plays no HLS at all',
+      () =>
+        vi
+          .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+          .mockReturnValue(''),
+      () => {},
     ],
-    ['rejects the file', (video: HTMLVideoElement) => failVideo(video, 4)],
-  ])('explains when the browser %s', async (_, fail) => {
+  ])('explains when the browser %s', async (_, setUp, fail) => {
+    setUp()
     renderPlayer(() => playbackResponse())
 
     fail(await findVideo())
@@ -265,17 +273,17 @@ describe('WatchPlayer', () => {
   it('offers a retry when playback fails for another reason', async () => {
     const { getPlayback } = renderPlayer(() => playbackResponse())
 
-    failVideo(await findVideo(), 2)
+    failVideo(await findNativeVideo(), 2)
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
 
     await waitFor(() => expect(getPlayback).toHaveBeenCalledTimes(2))
-    expect(await findVideo()).toBeInTheDocument()
+    expect(await findNativeVideo()).toBeInTheDocument()
   })
 
   it('goes home from Back when the player was opened directly', async () => {
     renderPlayer(() => playbackResponse())
 
-    await findVideo()
+    await findNativeVideo()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
 
     expect(
@@ -288,7 +296,7 @@ describe('WatchPlayer', () => {
     vi.stubGlobal('fetch', fetch)
     const { unmount } = renderPlayer(() => playbackResponse())
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     fireEvent.loadedData(video)
     setPlaying(video, true)
@@ -325,7 +333,7 @@ describe('quality upgrades', () => {
       () => fileId,
     )
 
-    const low = await findVideo()
+    const low = await findNativeVideo()
     loadVideo(low)
     setPlaying(low, true)
     playTo(low, 1800)
@@ -357,7 +365,7 @@ describe('quality upgrades', () => {
       files,
     )
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     fireEvent.pause(video)
     await nextCheck()

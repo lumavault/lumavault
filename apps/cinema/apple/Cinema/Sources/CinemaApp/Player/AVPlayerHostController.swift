@@ -347,7 +347,7 @@ final class AVPlayerHostController {
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {
                         let targetTime = CMTime(value: Int64(seekMs), timescale: 1000)
-                        // Keyframe-friendly tolerance avoids long stalls seeking into remote MP4s.
+                        // Keyframe-friendly tolerance avoids long stalls seeking into remote streams.
                         let tolerance = CMTime(seconds: 1, preferredTimescale: 600)
                         await self.player.seek(
                             to: targetTime,

@@ -7,15 +7,12 @@ import {
   type Client,
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
-import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { READ_TICKET_TTL_SECONDS, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
-import { verifyTicket } from '#/auth/tickets.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -41,9 +38,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { captureLogs } from '#test/support/logs.js'
-import { iamClient } from '#test/support/rpc.js'
 import { eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -57,7 +52,6 @@ import {
 } from 'vitest'
 
 let database: TestDatabase
-let gw: TestGateway
 let ctx: ModuleContext
 let app: Hono
 let superAdmin: TestUser
@@ -117,28 +111,6 @@ function episodeRef(episodeId: string) {
   return { target: { case: 'episodeId' as const, value: episodeId } }
 }
 
-// Builds a synthetic ISO BMFF payload with a valid ftyp header and deterministic trailing bytes
-// so byte-range assertions check exact offsets across the stored object.
-function mediaBytes(
-  majorBrand: string,
-  compatibleBrands: string[],
-  totalSize: number,
-): Uint8Array {
-  const boxSize = 16 + compatibleBrands.length * 4
-  const buf = new Uint8Array(Math.max(totalSize, boxSize))
-  const view = new DataView(buf.buffer)
-  view.setUint32(0, boxSize, false)
-  buf.set(Buffer.from('ftyp', 'ascii'), 4)
-  buf.set(Buffer.from(majorBrand, 'ascii'), 8)
-  compatibleBrands.forEach((brand, index) => {
-    buf.set(Buffer.from(brand, 'ascii'), 16 + index * 4)
-  })
-  for (let i = boxSize; i < buf.length; i++) {
-    buf[i] = (i * 31 + 17) & 0xff
-  }
-  return buf
-}
-
 async function insertMovie(
   overrides: Partial<typeof cinemaMovies.$inferInsert> = {},
 ) {
@@ -181,54 +153,25 @@ async function insertEpisode(
   return { series: series!, episode: episode! }
 }
 
-// Uploads real bytes through the shared-library upload flow into the running Go Gateway,
-// registers the file with AddMediaFile, and links it to a movie or episode.
-async function uploadMatchedFile(options: {
-  bytes: Uint8Array
-  filename: string
-  mimeType: string
-  movieId?: string
-  episodeId?: string
-}) {
-  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  const upload = await sdk.prepareUpload(options.bytes)
-  const { reservationId, uploadTicket } = await iamClient(
-    app,
-    superAdmin.headers,
-  ).prepareUpload({
-    app: App.CINEMA,
-    sizeBytes: BigInt(options.bytes.byteLength),
-    sharedLibrary: true,
-    manifestHash: upload.manifestHash,
-  })
-  const uploaded = await sdk.upload(upload, {
-    namespace: Namespace.CINEMA,
-    filename: options.filename,
-    mimeType: options.mimeType,
-    ticket: uploadTicket,
-  })
-  const { file } = await cinemaClient(superAdmin.headers).addMediaFile({
-    reservationId,
-    objectId: uploaded.id,
-  })
+// Inserts an object claim, so the object counts as stored.
+async function claimObject(prefix: string, bytes = 1024n) {
+  const objectId = `${prefix}-${randomUUID()}`
   await database.db
-    .update(cinemaMediaFiles)
-    .set({
-      movieId: options.movieId ?? null,
-      episodeId: options.episodeId ?? null,
-    })
-    .where(eq(cinemaMediaFiles.id, file!.id))
-  return { file: file!, objectId: uploaded.id }
+    .insert(iamObjectClaims)
+    .values({ objectId, app: 'cinema', bytes })
+  return objectId
 }
 
+// A stored media file. It has HLS by default: a video variant and one English audio track
+// stored on its own. Turn either off to build a file GetPlayback cannot play.
 async function attachClaimedFile(options: {
   movieId?: string
   episodeId?: string
   filename?: string
-  container?: 'mp4' | 'mov'
   sizeBytes?: bigint
   releasedAt?: Date | null
-  hlsVideoObjectId?: string | null
+  videoVariant?: boolean
+  audio?: boolean
 }) {
   const objectId = `obj-${randomUUID()}`
   await database.db.insert(iamObjectClaims).values({
@@ -237,13 +180,6 @@ async function attachClaimedFile(options: {
     bytes: options.sizeBytes ?? 4096n,
     releasedAt: options.releasedAt ?? null,
   })
-  if (options.hlsVideoObjectId) {
-    await database.db.insert(iamObjectClaims).values({
-      objectId: options.hlsVideoObjectId,
-      app: 'cinema',
-      bytes: options.sizeBytes ?? 4096n,
-    })
-  }
   const [row] = await database.db
     .insert(cinemaMediaFiles)
     .values({
@@ -251,13 +187,26 @@ async function attachClaimedFile(options: {
       filename: options.filename ?? 'movie.mp4',
       movieId: options.movieId ?? null,
       episodeId: options.episodeId ?? null,
-      container: options.container ?? 'mp4',
+      container: 'mp4',
     })
     .returning()
-  if (options.hlsVideoObjectId) {
-    await database.db
-      .insert(cinemaVideoVariants)
-      .values({ mediaFileId: row!.id, objectId: options.hlsVideoObjectId })
+  if (options.videoVariant ?? true) {
+    await database.db.insert(cinemaVideoVariants).values({
+      mediaFileId: row!.id,
+      objectId: await claimObject('obj-video', options.sizeBytes ?? 4096n),
+    })
+  }
+  if (options.audio ?? true) {
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: row!.id,
+      streamIndex: 1,
+      language: 'en',
+      label: 'English',
+      codec: 'aac',
+      channels: 2,
+      isDefault: true,
+      objectId: await claimObject('obj-audio'),
+    })
   }
   return row!
 }
@@ -265,10 +214,7 @@ async function attachClaimedFile(options: {
 beforeAll(async () => {
   database = await createTestDatabase()
   await pushAllSchemas(database)
-  gw = await startTestGateway()
-  ctx = createTestContext(database, {
-    env: { LUMAVAULT_GATEWAY_URL: gw.baseUrl },
-  })
+  ctx = createTestContext(database)
   app = createApp(ctx, await loadModules())
 
   superAdmin = await signUp(ctx, 'super@example.com')
@@ -327,7 +273,6 @@ beforeEach(async () => {
 })
 
 afterAll(async () => {
-  gw?.stop()
   await database?.drop()
 })
 
@@ -460,116 +405,6 @@ describe('target validation and missing files', () => {
       case: 'movieId',
       value: movie.id,
     })
-  })
-})
-
-describe('GetPlayback against a running Gateway', () => {
-  it('streams MP4 movies with byte-range requests', async () => {
-    const movie = await insertMovie({ title: 'Arrival' })
-    const payload = mediaBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 16_384)
-    const { objectId } = await uploadMatchedFile({
-      bytes: payload,
-      filename: 'Arrival (2016).mp4',
-      mimeType: 'video/mp4',
-      movieId: movie.id,
-    })
-
-    const client = cinemaClient(alice.headers)
-    const playback = await client.getPlayback({ target: movieRef(movie.id) })
-    expect(playback.resumePositionMs).toBe(0n)
-    expect(playback.durationMs).toBe(0n)
-    expect(playback.sources).toHaveLength(1)
-
-    const source = playback.sources[0]!
-    expect(source.mimeType).toBe('video/mp4')
-    expect(source.expiresAt).toBeDefined()
-
-    const streamParsed = new URL(source.url)
-    expect(streamParsed.origin).toBe(gw.baseUrl)
-    expect(streamParsed.pathname).toBe(`/v1/stream/${objectId}`)
-    expect(streamParsed.searchParams.get('download')).toBeNull()
-    const streamToken = streamParsed.searchParams.get('token')
-    expect(streamToken).toBeTruthy()
-    const streamClaims = verifyTicket(ctx.config.ticketSecret, streamToken!)
-    expect(streamClaims).toMatchObject({ kind: 'rd', objectId })
-    expect(timestampDate(source.expiresAt!).getTime()).toBe(
-      streamClaims.exp * 1000,
-    )
-
-    // Unauthenticated stream request without the signed token is rejected by the Gateway.
-    const unauthRes = await fetch(`${gw.baseUrl}/v1/stream/${objectId}`)
-    expect(unauthRes.status).toBe(401)
-
-    // Leading, middle, and suffix byte-range requests return HTTP 206 with exact bytes.
-    const headRes = await fetch(source.url, {
-      headers: { Range: 'bytes=0-1023' },
-    })
-    expect(headRes.status).toBe(206)
-    expect(headRes.headers.get('accept-ranges')).toBe('bytes')
-    expect(headRes.headers.get('content-type')).toBe('video/mp4')
-    expect(headRes.headers.get('content-range')).toBe(
-      `bytes 0-1023/${payload.byteLength}`,
-    )
-    expect(headRes.headers.get('content-length')).toBe('1024')
-    expect(headRes.headers.get('content-disposition')).toBeNull()
-    expect(new Uint8Array(await headRes.arrayBuffer())).toEqual(
-      payload.subarray(0, 1024),
-    )
-
-    const midRes = await fetch(source.url, {
-      headers: { Range: 'bytes=4096-8191' },
-    })
-    expect(midRes.status).toBe(206)
-    expect(midRes.headers.get('content-range')).toBe(
-      `bytes 4096-8191/${payload.byteLength}`,
-    )
-    expect(new Uint8Array(await midRes.arrayBuffer())).toEqual(
-      payload.subarray(4096, 8192),
-    )
-
-    const tailRes = await fetch(source.url, {
-      headers: { Range: 'bytes=-512' },
-    })
-    expect(tailRes.status).toBe(206)
-    expect(tailRes.headers.get('content-range')).toBe(
-      `bytes ${payload.byteLength - 512}-${payload.byteLength - 1}/${payload.byteLength}`,
-    )
-    expect(new Uint8Array(await tailRes.arrayBuffer())).toEqual(
-      payload.subarray(payload.byteLength - 512),
-    )
-  })
-
-  it('serves QuickTime MOV episodes, ignores v1 PlaybackCapabilities, and supports HTTP GET', async () => {
-    const { episode } = await insertEpisode({ title: 'Kassa' })
-    const payload = mediaBytes('qt  ', ['qt  '], 8_192)
-    await uploadMatchedFile({
-      bytes: payload,
-      filename: 'Andor.S01E01.mov',
-      mimeType: 'video/quicktime',
-      episodeId: episode.id,
-    })
-
-    const getClient = cinemaClient(alice.headers, { useHttpGet: true })
-    const playback = await getClient.getPlayback({
-      target: episodeRef(episode.id),
-      capabilities: {
-        videoCodecs: ['av1'],
-        audioCodecs: ['opus'],
-        containers: ['hls'],
-        maxHeight: 720,
-      },
-    })
-    expect(playback.sources).toHaveLength(1)
-    expect(playback.sources[0]!.mimeType).toBe('video/quicktime')
-
-    const rangeRes = await fetch(playback.sources[0]!.url, {
-      headers: { Range: 'bytes=100-299' },
-    })
-    expect(rangeRes.status).toBe(206)
-    expect(rangeRes.headers.get('content-type')).toBe('video/quicktime')
-    expect(new Uint8Array(await rangeRes.arrayBuffer())).toEqual(
-      payload.subarray(100, 300),
-    )
   })
 })
 
@@ -763,7 +598,7 @@ describe('resume position and duration', () => {
 
   it('returns audioTracks ordered by isDefault desc then streamIndex asc', async () => {
     const movie = await insertMovie({ title: 'Multi Audio' })
-    const file = await attachClaimedFile({ movieId: movie.id })
+    const file = await attachClaimedFile({ movieId: movie.id, audio: false })
 
     await database.db.insert(cinemaAudioTracks).values([
       {
@@ -774,6 +609,7 @@ describe('resume position and duration', () => {
         codec: 'ac3',
         channels: 6,
         isDefault: false,
+        objectId: await claimObject('obj-audio'),
       },
       {
         mediaFileId: file.id,
@@ -783,6 +619,7 @@ describe('resume position and duration', () => {
         codec: 'aac',
         channels: 2,
         isDefault: false,
+        objectId: await claimObject('obj-audio'),
       },
       {
         mediaFileId: file.id,
@@ -792,6 +629,7 @@ describe('resume position and duration', () => {
         codec: 'aac',
         channels: 2,
         isDefault: true,
+        objectId: await claimObject('obj-audio'),
       },
     ])
 
@@ -839,53 +677,20 @@ describe('resume position and duration', () => {
     }
   })
 
-  it('returns HLS master playlist source first when capabilities include hls and the file has a video variant', async () => {
-    const movie = await insertMovie({ title: 'Multi Audio HLS' })
-    const file = await attachClaimedFile({
-      movieId: movie.id,
-      hlsVideoObjectId: `obj-hls-video-${randomUUID()}`,
-    })
-    const enObj = `obj-audio-en-${randomUUID()}`
-    const frObj = `obj-audio-fr-${randomUUID()}`
-
-    await database.db.insert(iamObjectClaims).values([
-      { objectId: enObj, app: 'cinema', bytes: 1024n },
-      { objectId: frObj, app: 'cinema', bytes: 1024n },
-    ])
-    await database.db.insert(cinemaAudioTracks).values([
-      {
-        mediaFileId: file.id,
-        streamIndex: 0,
-        language: 'en',
-        label: 'English',
-        codec: 'aac',
-        channels: 2,
-        isDefault: true,
-        objectId: enObj,
-      },
-      {
-        mediaFileId: file.id,
-        streamIndex: 1,
-        language: 'fr',
-        label: 'French',
-        codec: 'aac',
-        channels: 2,
-        isDefault: false,
-        objectId: frObj,
-      },
-    ])
+  it('returns only the HLS master playlist, whatever the capabilities', async () => {
+    const movie = await insertMovie({ title: 'HLS Movie' })
+    const file = await attachClaimedFile({ movieId: movie.id })
 
     const client = cinemaClient(alice.headers)
     const beforeMs = Date.now()
-    const withHls = await client.getPlayback({
+    const playback = await client.getPlayback({
       target: movieRef(movie.id),
-      capabilities: { containers: ['mp4', 'hls'] },
+      capabilities: { containers: ['hls'] },
     })
 
-    expect(withHls.sources).toHaveLength(2)
-    const [hlsSource, mp4Source] = withHls.sources
+    expect(playback.sources).toHaveLength(1)
+    const [hlsSource] = playback.sources
     expect(hlsSource!.mimeType).toBe('application/vnd.apple.mpegurl')
-    expect(mp4Source!.mimeType).toBe('video/mp4')
 
     const hlsUrl = new URL(hlsSource!.url)
     expect(hlsUrl.pathname).toBe(`${CINEMA_HLS_PATH}/${file.id}/master.m3u8`)
@@ -897,107 +702,48 @@ describe('resume position and duration', () => {
       beforeMs + (READ_TICKET_TTL_SECONDS - 5) * 1000,
     )
 
-    const playlistRes = await app.request(`${hlsUrl.pathname}${hlsUrl.search}`)
-    expect(playlistRes.status).toBe(200)
-    expect(playlistRes.headers.get('content-type')).toBe(
-      'application/vnd.apple.mpegurl',
-    )
-    const playlistBody = await playlistRes.text()
-    expect(playlistBody).toContain('#EXTM3U')
-    expect(playlistBody).toContain('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio"')
-    expect(playlistBody).toContain('NAME="English (Stereo)"')
-    expect(playlistBody).toContain('NAME="French (Stereo)"')
-
-    const withoutHls = await client.getPlayback({
-      target: movieRef(movie.id),
-      capabilities: { containers: ['mp4'] },
-    })
-    expect(withoutHls.sources).toHaveLength(1)
-    expect(withoutHls.sources[0]!.mimeType).toBe('video/mp4')
+    for (const capabilities of [undefined, { containers: ['mp4'] }]) {
+      const other = await client.getPlayback({
+        target: movieRef(movie.id),
+        capabilities,
+      })
+      expect(other.sources.map((source) => source.mimeType)).toEqual([
+        'application/vnd.apple.mpegurl',
+      ])
+    }
   })
 
-  it('returns HLS for a file with a video variant and a single audio track', async () => {
+  it('returns HLS for a file with only some audio tracks stored on their own', async () => {
     const movie = await insertMovie({ title: 'Single Rendition' })
-    const file = await attachClaimedFile({
-      movieId: movie.id,
-      hlsVideoObjectId: `obj-single-video-${randomUUID()}`,
-    })
-    const enObj = `obj-audio-only-en-${randomUUID()}`
-
-    await database.db
-      .insert(iamObjectClaims)
-      .values({ objectId: enObj, app: 'cinema', bytes: 1024n })
-    await database.db.insert(cinemaAudioTracks).values([
-      {
-        mediaFileId: file.id,
-        streamIndex: 0,
-        language: 'en',
-        label: 'English',
-        codec: 'aac',
-        channels: 2,
-        isDefault: true,
-        objectId: enObj,
-      },
-      {
-        mediaFileId: file.id,
-        streamIndex: 1,
-        language: 'es',
-        label: 'Spanish',
-        codec: 'aac',
-        channels: 2,
-        isDefault: false,
-        objectId: null,
-      },
-    ])
-
-    const playback = await cinemaClient(alice.headers).getPlayback({
-      target: movieRef(movie.id),
-      capabilities: { containers: ['hls', 'mp4'] },
-    })
-    expect(playback.sources.map((source) => source.mimeType)).toEqual([
-      'application/vnd.apple.mpegurl',
-      'video/mp4',
-    ])
-  })
-
-  it('returns only progressive MP4 source when a file with a video variant has no audio stored on its own', async () => {
-    const movie = await insertMovie({ title: 'Video Only Variant' })
-    const file = await attachClaimedFile({
-      movieId: movie.id,
-      hlsVideoObjectId: `obj-silent-video-${randomUUID()}`,
-    })
+    const file = await attachClaimedFile({ movieId: movie.id })
     await database.db.insert(cinemaAudioTracks).values({
       mediaFileId: file.id,
-      streamIndex: 0,
-      language: 'en',
-      label: 'English',
+      streamIndex: 2,
+      language: 'es',
+      label: 'Spanish',
       codec: 'aac',
       channels: 2,
-      isDefault: true,
+      isDefault: false,
       objectId: null,
     })
 
     const playback = await cinemaClient(alice.headers).getPlayback({
       target: movieRef(movie.id),
-      capabilities: { containers: ['hls', 'mp4'] },
     })
     expect(playback.sources.map((source) => source.mimeType)).toEqual([
-      'video/mp4',
+      'application/vnd.apple.mpegurl',
     ])
   })
 
-  it('returns only progressive MP4 source when the file has no video variant, whatever its audio', async () => {
-    const movie = await insertMovie({ title: 'Missing HLS Video' })
-    const file = await attachClaimedFile({ movieId: movie.id })
-    const enObj = `obj-audio-nohls-en-${randomUUID()}`
-    const frObj = `obj-audio-nohls-fr-${randomUUID()}`
-
-    await database.db.insert(iamObjectClaims).values([
-      { objectId: enObj, app: 'cinema', bytes: 1024n },
-      { objectId: frObj, app: 'cinema', bytes: 1024n },
-    ])
-    await database.db.insert(cinemaAudioTracks).values([
-      {
+  it.each([
+    ['no audio stored on its own', { audio: false }],
+    ['no video variant', { videoVariant: false }],
+  ])(
+    'fails with NoPlayableSourceError and logs nothing for a file with %s',
+    async (_name, options) => {
+      const movie = await insertMovie({ title: 'Missing HLS' })
+      const file = await attachClaimedFile({ movieId: movie.id, ...options })
+      await database.db.insert(cinemaAudioTracks).values({
         mediaFileId: file.id,
         streamIndex: 0,
         language: 'en',
@@ -1005,27 +751,28 @@ describe('resume position and duration', () => {
         codec: 'aac',
         channels: 2,
         isDefault: true,
-        objectId: enObj,
-      },
-      {
-        mediaFileId: file.id,
-        streamIndex: 1,
-        language: 'fr',
-        label: 'French',
-        codec: 'aac',
-        channels: 2,
-        isDefault: false,
-        objectId: frObj,
-      },
-    ])
+        objectId: null,
+      })
 
-    const playback = await cinemaClient(alice.headers).getPlayback({
-      target: movieRef(movie.id),
-      capabilities: { containers: ['hls', 'mp4'] },
-    })
-    expect(playback.sources).toHaveLength(1)
-    expect(playback.sources[0]!.mimeType).toBe('video/mp4')
-  })
+      const err = await catchConnectError(
+        cinemaClient(alice.headers).getPlayback({
+          target: movieRef(movie.id),
+        }),
+      )
+      expect(err?.code).toBe(Code.FailedPrecondition)
+      expect(err?.rawMessage).toBe('movie has no HLS file')
+      const [detail] = err!.findDetails(NoPlayableSourceErrorSchema)
+      expect(detail?.target?.target).toEqual({
+        case: 'movieId',
+        value: movie.id,
+      })
+      const events = await database.db
+        .select()
+        .from(cinemaPlaybackEvents)
+        .where(eq(cinemaPlaybackEvents.userId, alice.id))
+      expect(events).toHaveLength(0)
+    },
+  )
 })
 
 describe('playback events', () => {

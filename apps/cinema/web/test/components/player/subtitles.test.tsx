@@ -7,7 +7,7 @@ import {
 } from '#/components/player/constants'
 import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import {
-  findVideo,
+  findNativeVideo,
   makeSubtitleTrack,
   playbackResponse,
   renderPlayer,
@@ -88,7 +88,7 @@ describe('Player subtitles on desktop', () => {
     renderPlayer(() =>
       playbackResponse({ movie: makeMovie({ id: 'm1', title: 'Dune' }) }),
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
 
     expect(screen.queryByRole('button', { name: 'Subtitles' })).toBeNull()
@@ -123,7 +123,7 @@ describe('Player subtitles on desktop', () => {
     })
 
     renderPlayer(() => playbackResponse({ subtitles: [en, enSdh, frForced] }))
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
@@ -227,7 +227,7 @@ describe('Player subtitles on desktop', () => {
         subtitles: [en1, en2, enSdh, frEu, frEuForced, ptBr, trForced],
       }),
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
@@ -283,7 +283,7 @@ describe('Player subtitles on desktop', () => {
     )
 
     renderPlayer(() => playbackResponse({ subtitles: [en, fr, de, es] }))
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
@@ -327,7 +327,7 @@ describe('Player subtitles on desktop', () => {
     })
 
     renderPlayer(() => playbackResponse({ subtitles: [fr, de] }))
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
@@ -350,7 +350,7 @@ describe('Player subtitles on desktop', () => {
     )
 
     renderPlayer(() => playbackResponse({ subtitles: [en] }))
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     setPlaying(video, true)
     playTo(video, 2)
@@ -399,7 +399,7 @@ describe('Player subtitles on desktop', () => {
     })
 
     renderPlayer(() => playbackResponse({ subtitles: [en, enForced] }))
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 2)
 
@@ -503,7 +503,7 @@ describe('Player subtitles on desktop', () => {
           })
     }, '/watch/episode/e1')
 
-    const staleVideo = await findVideo()
+    const staleVideo = await findNativeVideo()
     loadVideo(staleVideo)
 
     fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
@@ -571,7 +571,7 @@ describe('Player subtitles on desktop', () => {
         : playbackResponse({ url: 'http://gw/video/v2', subtitles: [fresh] })
     })
 
-    const initialVideo = await findVideo()
+    const initialVideo = await findNativeVideo()
     loadVideo(initialVideo)
     playTo(initialVideo, 2)
 
@@ -623,7 +623,7 @@ describe('Player subtitles on desktop', () => {
         : playbackResponse({ url: 'http://gw/video/v2', subtitles: [fresh] })
     })
 
-    const initialVideo = await findVideo()
+    const initialVideo = await findNativeVideo()
     loadVideo(initialVideo)
     playTo(initialVideo, 2)
 
@@ -663,7 +663,7 @@ describe('Player subtitles on desktop', () => {
         : playbackResponse({ subtitles: [stillExpired] })
     })
 
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 2)
 
@@ -686,7 +686,7 @@ describe('Player subtitles on desktop', () => {
     renderPlayer(() =>
       playbackResponse({ subtitles: [en], originalLanguage: 'ja' }),
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 2)
 
@@ -706,7 +706,7 @@ describe('Player subtitles on desktop', () => {
     const first = renderPlayer(() =>
       playbackResponse({ subtitles: [en], originalLanguage: 'ja' }),
     )
-    const firstVideo = await findVideo()
+    const firstVideo = await findNativeVideo()
     loadVideo(firstVideo)
     playTo(firstVideo, 2)
     await screen.findByTestId('subtitle-overlay')
@@ -719,7 +719,7 @@ describe('Player subtitles on desktop', () => {
     renderPlayer(() =>
       playbackResponse({ subtitles: [en], originalLanguage: 'ko' }),
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 2)
     expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
@@ -736,7 +736,7 @@ describe('Player subtitles on desktop', () => {
     renderPlayer(() =>
       playbackResponse({ subtitles: [en], originalLanguage: 'en' }),
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 2)
     expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
@@ -798,7 +798,7 @@ describe('Player subtitles on touch screens', () => {
     const { unmount } = renderPlayer(() =>
       playbackResponse({ subtitles: [en, fr] }),
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video)
     playTo(video, 2)
 

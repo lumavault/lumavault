@@ -670,11 +670,9 @@ describe('a fake downloader working a job', () => {
 
     const playback = await cinemaClient(admin.headers).getPlayback({
       target: { target: { case: 'movieId', value: file!.movieId! } },
-      capabilities: { containers: ['mp4', 'hls'] },
     })
     expect(playback.sources.map((source) => source.mimeType)).toEqual([
       'application/vnd.apple.mpegurl',
-      'video/mp4',
     ])
     expect(
       playback.audioTracks.map((track) => ({
@@ -750,7 +748,7 @@ describe('a fake downloader working a job', () => {
     ).toEqual([])
   })
 
-  it('stores a single-track file with its track and no HLS copies', async () => {
+  it('stores a single-track file with its track and no HLS copies, which does not play', async () => {
     const jobId = await queueJob({})
     const task = await claim()
     const objectId = await store(task)
@@ -776,14 +774,18 @@ describe('a fake downloader working a job', () => {
         .from(cinemaVideoVariants)
         .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId)),
     ).toEqual([])
-    const playback = await cinemaClient(admin.headers).getPlayback({
-      target: { target: { case: 'movieId', value: file!.movieId! } },
-      capabilities: { containers: ['mp4', 'hls'] },
-    })
-    expect(playback.sources.map((source) => source.mimeType)).toEqual([
-      'video/mp4',
-    ])
-    expect(playback.audioTracks.map((track) => track.language)).toEqual(['en'])
+    const tracks = await ctx.db
+      .select()
+      .from(cinemaAudioTracks)
+      .where(eq(cinemaAudioTracks.mediaFileId, mediaFileId))
+    expect(tracks.map((track) => track.language)).toEqual(['en'])
+    expect(
+      await codeOf(
+        cinemaClient(admin.headers).getPlayback({
+          target: { target: { case: 'movieId', value: file!.movieId! } },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
   })
 
   it('refuses an AAC fallback without its audio copy and removes every upload', async () => {
@@ -1429,12 +1431,10 @@ describe('swapping in an upgraded copy', () => {
       mediaFileId: swapped.mediaFileId,
     })
 
-    const playback = await cinemaClient(admin.headers).getPlayback({
+    const playing = await cinemaClient(admin.headers).getPlaybackFile({
       target: { target: { case: 'movieId', value: old.movie.id } },
     })
-    expect(new URL(playback.sources[0]!.url).pathname).toBe(
-      `/v1/stream/${swapped.objectId}`,
-    )
+    expect(playing.mediaFileId).toBe(swapped.mediaFileId)
 
     // The old copy and its subtitle are gone from the library, but their objects stay claimed
     // and are listed for release once every link handed out for them has expired.

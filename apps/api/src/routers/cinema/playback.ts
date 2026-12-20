@@ -16,11 +16,9 @@ import {
   hlsPlaybackSourceToWire,
   noPlayableSourceError,
   playableRefFromWire,
-  playbackSourceToWire,
   requireCinemaAccess,
   resumePositionFromProgress,
   subtitleTrackToWire,
-  supportsHlsContainer,
   targetNotFoundError,
 } from './convert.js'
 import { createHlsUrlSigner } from './hls.js'
@@ -54,6 +52,11 @@ export const module: ApiModule = {
         listAudioTracksByMediaFileId(ctx.db, lookup.source.file.id),
         getFirstVideoVariant(ctx.db, lookup.source.file.id),
       ])
+      // A variant holds video only, so HLS also needs an audio track stored on its own.
+      const hasHlsAudio = audioTracks.some((track) => track.objectId !== null)
+      if (videoVariant === null || !hasHlsAudio) {
+        throw noPlayableSourceError(target, `${target.kind} has no HLS file`)
+      }
 
       const subtitles = await listActiveSubtitleTracksByMediaFileId(
         ctx.db,
@@ -76,22 +79,10 @@ export const module: ApiModule = {
             ),
         )
       }
-      const signed = signMediaUrl(lookup.source.file.objectId)
-      const mp4Source = playbackSourceToWire(lookup.source.file, signed)
-      // A variant holds video only, so HLS also needs an audio track stored on its own.
-      const hasHlsAudio = audioTracks.some((track) => track.objectId !== null)
-      const sources =
-        videoVariant !== null &&
-        hasHlsAudio &&
-        supportsHlsContainer(req.capabilities)
-          ? [
-              hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
-              mp4Source,
-            ]
-          : [mp4Source]
-
       return {
-        sources,
+        sources: [
+          hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
+        ],
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),
         ),

@@ -41,7 +41,6 @@ import type {
   MediaFileDetails,
   MediaFileFilterMode,
   MediaFileKindValue,
-  MediaFileRow,
 } from '#/data/cinema/media-file/types.js'
 import type { CatalogMovie } from '#/data/cinema/movie/types.js'
 import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
@@ -95,11 +94,6 @@ const MEDIA_FILE_KIND_TO_WIRE: Record<MediaFileKindValue, MediaFileKind> = {
 const MEDIA_CONTAINER_TO_WIRE: Record<MediaContainerValue, MediaContainer> = {
   mp4: MediaContainer.MP4,
   mov: MediaContainer.MOV,
-}
-
-const MEDIA_CONTAINER_TO_MIME: Record<MediaContainerValue, string> = {
-  mp4: 'video/mp4',
-  mov: 'video/quicktime',
 }
 
 // PlaybackCapabilities video codec name for each fMP4 video sample entry. Dolby Vision entries
@@ -192,12 +186,6 @@ export function mediaContainerToWire(
   container: MediaContainerValue,
 ): MediaContainer {
   return MEDIA_CONTAINER_TO_WIRE[container]
-}
-
-export function mediaContainerToMimeType(
-  container: MediaContainerValue,
-): string {
-  return MEDIA_CONTAINER_TO_MIME[container]
 }
 
 /** The list filter named by a request, defaulting UNSPECIFIED to all files. */
@@ -342,18 +330,6 @@ export function noPlayableSourceError(
       }),
     },
   ])
-}
-
-/** An original media file and its signed stream URL as a CinemaService PlaybackSource. */
-export function playbackSourceToWire(
-  file: MediaFileRow,
-  signed: SignedMediaUrl,
-): MessageInitShape<typeof PlaybackSourceSchema> {
-  return {
-    url: signed.url,
-    mimeType: mediaContainerToMimeType(file.container),
-    expiresAt: timestampFromDate(signed.expiresAt),
-  }
 }
 
 /** A subtitle track row and its signed stream URL as a CinemaService SubtitleTrack. */

@@ -174,7 +174,7 @@ function renderPlayNow(
           sources: [
             {
               url: LIBRARY_URL,
-              mimeType: 'video/mp4',
+              mimeType: 'application/vnd.apple.mpegurl',
               expiresAt: timestampFromDate(new Date(Date.now() + 6 * HOUR_MS)),
             },
           ],
@@ -235,7 +235,7 @@ function renderPlayNow(
               state: RelayPlaybackState.READY,
               stream: {
                 url: answer.url,
-                format: RelayStreamFormat.FILE,
+                format: RelayStreamFormat.HLS,
                 expiresAt: timestampFromDate(
                   new Date(Date.now() + (answer.expiresInMs ?? 6 * HOUR_MS)),
                 ),

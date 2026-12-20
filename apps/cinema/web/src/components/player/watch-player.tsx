@@ -14,7 +14,6 @@ import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
-import { HLS_MIME_TYPE } from './constants'
 import {
   Player,
   type PlayerSource,
@@ -49,12 +48,10 @@ function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
   }
 }
 
-// Library sources are HLS playlists or files played with byte ranges, told apart by MIME type.
 function toPlayerSource(source: PlaybackSource): PlayerSource {
   return {
     url: source.url,
     expiresAt: source.expiresAt ? timestampDate(source.expiresAt) : undefined,
-    format: source.mimeType === HLS_MIME_TYPE ? 'hls' : 'file',
   }
 }
 

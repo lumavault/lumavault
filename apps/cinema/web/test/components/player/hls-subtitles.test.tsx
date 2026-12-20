@@ -109,7 +109,6 @@ function installTextTracks(video: HTMLVideoElement, tracks: FakeTextTrack[]) {
 const HOUR_MS = 60 * 60 * 1000
 const source: PlayerSource = {
   url: 'https://relay.example.test/v1/jobs/j1/index.m3u8?token=a',
-  format: 'hls',
   expiresAt: new Date(Date.now() + 6 * HOUR_MS),
 }
 

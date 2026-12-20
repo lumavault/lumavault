@@ -141,14 +141,6 @@ function hlsSource(url = 'http://localhost:8080/v1/objects/o1/master.m3u8') {
   })
 }
 
-function mp4Source(url = 'http://localhost:8080/v1/objects/o1/stream?token=a') {
-  return create(PlaybackSourceSchema, {
-    url,
-    mimeType: 'video/mp4',
-    expiresAt: timestampFromDate(new Date(Date.now() + 6 * 60 * 60 * 1000)),
-  })
-}
-
 const twoAudioTracks = [
   { id: 0, name: 'English', lang: 'en', default: true },
   { id: 1, name: 'Japanese', lang: 'ja', default: false },
@@ -169,7 +161,7 @@ beforeEach(() => {
       }) as unknown as MediaQueryList,
   )
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-    (type) => (type === 'video/mp4' ? 'probably' : ''),
+    () => '',
   )
 })
 
@@ -190,7 +182,7 @@ describe('HLS playback and audio track selection', () => {
   it('attaches hls.js for HLS sources without native support and destroys on unmount', async () => {
     const { router } = renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         movie: makeMovie({ id: 'm1', title: 'Spirited Away' }),
       }),
     )
@@ -212,7 +204,7 @@ describe('HLS playback and audio track selection', () => {
   it('does not treat HLS loadedmetadata with videoWidth 0 as an unsupported stream', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         resumeMs: 45_000n,
         movie: makeMovie({ id: 'm-hls-0', title: 'Silicon Valley' }),
       }),
@@ -287,18 +279,13 @@ describe('HLS playback and audio track selection', () => {
     expect(getPlayback).toHaveBeenCalledTimes(2)
   })
 
-  it('falls back to the progressive MP4 when hls.js hits a fatal media error', async () => {
-    renderPlayer(() =>
-      playbackResponse({
-        sources: [
-          hlsSource('http://gw/master.m3u8'),
-          mp4Source('http://gw/fallback.mp4'),
-        ],
-      }),
+  it('shows an error with Retry when hls.js hits a fatal media error', async () => {
+    const { getPlayback } = renderPlayer(() =>
+      playbackResponse({ sources: [hlsSource('http://gw/master.m3u8')] }),
     )
-    const hlsVideo = await findVideo()
-    loadVideo(hlsVideo)
-    playTo(hlsVideo, 90)
+    const video = await findVideo()
+    loadVideo(video)
+    playTo(video, 90)
 
     act(() => {
       FakeHls.instances[0]!.emit(Hls.Events.ERROR, {
@@ -307,26 +294,13 @@ describe('HLS playback and audio track selection', () => {
       })
     })
 
-    await waitFor(() => expect(FakeHls.instances[0]!.destroyed).toBe(true))
-    const mp4Video = await findVideo()
-    await waitFor(() => expect(mp4Video.src).toBe('http://gw/fallback.mp4'))
-    loadVideo(mp4Video)
-    expect(mp4Video.currentTime).toBe(90)
-    expect(screen.queryByText("Your browser can't play this file.")).toBeNull()
+    expect(
+      await screen.findByRole('button', { name: 'Retry' }),
+    ).toBeInTheDocument()
+    expect(getPlayback).toHaveBeenCalledTimes(1)
   })
 
-  it('previews an HLS title from its I-frame playlist, not its MP4 fallback', async () => {
-    const createdVideos: HTMLVideoElement[] = []
-    const origCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(
-      (tagName: string) => {
-        const el = origCreateElement(tagName)
-        if (tagName === 'video') {
-          createdVideos.push(el as HTMLVideoElement)
-        }
-        return el
-      },
-    )
+  it('previews an HLS title from its I-frame playlist', async () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(new Response(null, { status: 404 })),
     )
@@ -334,12 +308,7 @@ describe('HLS playback and audio track selection', () => {
     vi.stubGlobal('VideoDecoder', class {})
 
     renderPlayer(() =>
-      playbackResponse({
-        sources: [
-          hlsSource('http://gw/master.m3u8'),
-          mp4Source('http://gw/fallback.mp4'),
-        ],
-      }),
+      playbackResponse({ sources: [hlsSource('http://gw/master.m3u8')] }),
     )
 
     const video = await findVideo()
@@ -358,11 +327,6 @@ describe('HLS playback and audio track selection', () => {
         signal: expect.any(AbortSignal),
       }),
     )
-    expect(
-      createdVideos.filter(
-        (v) => v !== video && v.getAttribute('src') !== null,
-      ),
-    ).toHaveLength(0)
   })
 
   it('shows audio selector only when 2+ tracks exist and switches without remounting video', async () => {
@@ -604,7 +568,7 @@ describe('HLS playback and audio track selection', () => {
   it('enriches hls.js tracks with AudioTrack metadata and Intl.DisplayNames', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a0',
@@ -721,7 +685,7 @@ describe('HLS playback and audio track selection', () => {
 
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a-tr',
@@ -775,7 +739,7 @@ describe('HLS playback and audio track selection', () => {
   it('falls back to ffprobe default when neither saved language nor English is present, then first track', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a-fr',
@@ -823,7 +787,7 @@ describe('HLS playback and audio track selection', () => {
   it('starts in the original language before English and the default track', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         originalLanguage: 'ja',
       }),
     )
@@ -852,7 +816,7 @@ describe('HLS playback and audio track selection', () => {
     )
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         movie: makeMovie({ id: 'm1', title: 'Spirited Away' }),
         originalLanguage: 'ja',
       }),
@@ -879,7 +843,7 @@ describe('HLS playback and audio track selection', () => {
     window.localStorage.setItem(AUDIO_LANGUAGE_STORAGE_KEY, 'de')
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a-fr',
@@ -933,7 +897,7 @@ describe('HLS playback and audio track selection', () => {
     function renderHlsTitle() {
       return renderPlayer(() =>
         playbackResponse({
-          sources: [hlsSource(masterUrl), mp4Source()],
+          sources: [hlsSource(masterUrl)],
           movie: makeMovie({ id: 'm-air', title: 'Perfect Blue' }),
         }),
       )

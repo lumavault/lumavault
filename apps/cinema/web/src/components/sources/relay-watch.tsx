@@ -10,7 +10,6 @@ import {
 import {
   CinemaSourcesService,
   RelayPlaybackState,
-  RelayStreamFormat,
   ViewerStep,
   type GetRelayPlaybackResponse,
   type SourceTarget,
@@ -44,7 +43,6 @@ function toPlayerSource(
   return {
     url: stream.url,
     expiresAt: stream.expiresAt ? timestampDate(stream.expiresAt) : undefined,
-    format: stream.format === RelayStreamFormat.HLS ? 'hls' : 'file',
   }
 }
 
