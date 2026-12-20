@@ -108,7 +108,8 @@ export function TopBarSearch() {
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               setValue('')
-              setOpen(false)
+              // The field stays open on the Search page, which shows its prompt once emptied.
+              if (!onSearch) setOpen(false)
             }
           }}
           onBlur={() => {

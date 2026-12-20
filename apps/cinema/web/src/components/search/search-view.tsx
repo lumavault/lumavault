@@ -26,7 +26,8 @@ function SearchResults({
   if (result.isPending) {
     return <GridSkeleton />
   }
-  if (result.isError) {
+  // A failed refetch keeps the results already shown; only a failed first load replaces them.
+  if (result.isLoadingError) {
     return (
       <div className="flex flex-col items-start gap-3 py-12">
         <p>Couldn't search right now.</p>

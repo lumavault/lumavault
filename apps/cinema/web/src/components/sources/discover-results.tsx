@@ -8,6 +8,7 @@ import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { useQuery } from '@lumavault/ui/rpc'
 import { Link } from '@tanstack/react-router'
+import { GRID_CLASS } from '#/components/browse/title-grid'
 import { discoverKind } from '#/components/sources/discover'
 import { OutsideCard } from '#/components/sources/outside-card'
 import {
@@ -16,9 +17,6 @@ import {
 } from '#/components/title/card-classes'
 import { TitleArt } from '#/components/title/title-art'
 import { CompassIcon, SearchIcon, SearchXIcon } from 'lucide-react'
-
-const GRID_CLASS =
-  'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] sm:gap-x-4'
 
 function LibraryMovieCard({ result }: { result: CatalogSearchResult }) {
   return (
@@ -50,7 +48,8 @@ function LibraryMovieCard({ result }: { result: CatalogSearchResult }) {
   )
 }
 
-// Library movies open their usual page; every other title opens the Discover title page.
+// Library movies open their usual page. Everything else, library series included, opens the Discover
+// title page, so a series' missing episodes stay requestable.
 function DiscoverCard({
   result,
   query,
@@ -69,7 +68,13 @@ function DiscoverCard({
     <OutsideCard
       result={result}
       widthClassName="w-full"
-      badge={result.inLibrary ? 'In library' : 'Not in library'}
+      badge={
+        !result.inLibrary
+          ? 'Not in library'
+          : result.libraryId
+            ? 'In library'
+            : undefined
+      }
       checkRequestable
       discoverQuery={query}
     />

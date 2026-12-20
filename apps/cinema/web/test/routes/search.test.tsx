@@ -220,6 +220,23 @@ describe('Search page (/search)', () => {
     ).toBeInTheDocument()
   })
 
+  it('keeps the field open on the Search page when Escape clears it', async () => {
+    const { history } = renderSearch('/search?q=dune')
+
+    const field = await screen.findByRole('searchbox', {
+      name: 'Search titles',
+    })
+    fireEvent.keyDown(field, { key: 'Escape' })
+
+    expect(
+      await screen.findByText('Search for a movie or series'),
+    ).toBeInTheDocument()
+    expect(history.location.search).toBe('')
+    expect(
+      screen.getByRole('searchbox', { name: 'Search titles' }),
+    ).toHaveValue('')
+  })
+
   it('says when nothing matches', async () => {
     renderSearch('/search?q=zzz', () => ({ items: [] }))
 

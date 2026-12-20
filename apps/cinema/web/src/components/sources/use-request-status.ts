@@ -141,19 +141,20 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
   }
 }
 
-// Reloads every cached search, so a title that reached the library shows as a library card.
+// Reloads the cached searches, so a title that reached the library shows as a library card. Search
+// results reload only when shown again, so a title turning Ready never fans out one TMDB call per
+// query typed.
 function useRefreshSearchResults(): () => Promise<unknown> {
   const queryClient = useQueryClient()
   const refreshCatalogResults = useRefreshCatalogResults()
   return React.useCallback(
     () =>
       Promise.all([
-        queryClient.refetchQueries({
+        queryClient.invalidateQueries({
           queryKey: createConnectQueryKey({
             schema: CinemaService.method.searchTitles,
             cardinality: 'finite',
           }),
-          type: 'all',
         }),
         refreshCatalogResults(),
       ]),
