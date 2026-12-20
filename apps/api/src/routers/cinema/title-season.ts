@@ -62,11 +62,11 @@ export const module: ApiModule = {
         episodeNumber: number | null
       }) => `${e.seasonNumber}:${e.episodeNumber}`
       const jobByKey = new Map(jobs.map((job) => [key(job), job]))
-      // A request filed under a stored episode's numbers is that episode's, even when TMDB has
-      // since put a different episode at those numbers.
+      // A request filed under an unplayable stored episode's numbers is that episode's, even when
+      // TMDB has since put a different episode at those numbers.
       const storedKeys = new Set(
         entries
-          .filter((e) => 'stored' in e)
+          .filter((e) => 'stored' in e && e.stored.addedAt === null)
           .map((e) => key(seasonEntryJobKey(e, seasonNumber))),
       )
       const episodes = entries.map((entry) => {

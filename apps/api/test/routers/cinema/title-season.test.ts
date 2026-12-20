@@ -285,6 +285,28 @@ describe('GetTitleSeason', () => {
     ])
   })
 
+  it('gives a request at a playable episode’s old number to the new episode there', async () => {
+    const series = await insertSeries({ tmdbId: 1405 })
+    const moved = await insertEpisode(series.id, {
+      tmdbId: 205,
+      seasonNumber: 1,
+      episodeNumber: 5,
+    })
+    await attachFile({ episodeId: moved.id })
+    setSeason(1405, 1, [tmdbEpisode(999, 5), tmdbEpisode(205, 6)])
+    await requestEpisode(alice, 1405, 1, 5)
+
+    const res = await cinemaClient(alice.headers).getTitleSeason({
+      tmdbSeriesId: 1405,
+      seasonNumber: 1,
+    })
+
+    expect(summary(res)).toEqual([
+      [5, '', 999, TitleState.REQUESTED],
+      [6, moved.id, 205, TitleState.PLAYABLE],
+    ])
+  })
+
   it('serves season 0 specials, also for a series outside the library', async () => {
     const series = await insertSeries({ tmdbId: 1401 })
     const special = await insertEpisode(series.id, {
