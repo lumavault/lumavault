@@ -132,6 +132,22 @@ describe('CastAndCrew', () => {
     ).toBeInTheDocument()
   })
 
+  it('keeps outside cast reachable with the arrow keys', async () => {
+    renderComponent(
+      <CastAndCrew
+        cast={[makeCast('', 'Outside One'), makeCast('', 'Outside Two')]}
+        crew={[]}
+      />,
+    )
+    const cards = (await screen.findAllByText(/Outside/)).map(
+      (name) => name.closest('[tabindex="0"]') as HTMLElement,
+    )
+    const [first, second] = cards
+    first?.focus()
+    fireEvent.keyDown(first as HTMLElement, { key: 'ArrowRight' })
+    expect(second).toHaveFocus()
+  })
+
   it('moves focus between cast cards with the arrow keys', async () => {
     renderComponent(
       <CastAndCrew

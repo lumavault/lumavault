@@ -53,6 +53,12 @@ export function PersonCard({ person, character }: PersonCardProps) {
       {body}
     </Link>
   ) : (
-    <div className={CARD_CLASS}>{body}</div>
+    <div
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- row arrow keys land here when there is no link
+      tabIndex={0}
+      className={CARD_CLASS}
+    >
+      {body}
+    </div>
   )
 }
