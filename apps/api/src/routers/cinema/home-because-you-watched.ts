@@ -6,8 +6,8 @@ import {
   getHomeSimilarMovies,
   getHomeSimilarSeries,
   type HomeSimilarTitle,
-  type OutsideSimilarTitle,
 } from '#/data/cinema/similar-title/get-home-similar-titles.js'
+import type { OutsideSimilarTitle } from '#/data/cinema/similar-title/types.js'
 import { listEnabledSources } from '#/data/cinema/source/get-source.js'
 import { getAvailableTitles } from '#/data/cinema/title-availability/get-title-availability.js'
 import type { TitleKind, TitleRef } from '#/data/cinema/title.js'
@@ -134,8 +134,8 @@ function tmdbKey(kind: TitleKind, tmdbId: number): string {
   return `${kind}:${tmdbId}`
 }
 
-// Library and outside entries name one title by kind and TMDB ID, so an evicted title and its
-// outside twin count once.
+// Names a title by kind and TMDB ID whichever query found it, so an evicted title counts once
+// across seeds and shelves however it is listed.
 function similarKey(entry: SimilarEntry): string {
   switch (entry.kind) {
     case 'movie':

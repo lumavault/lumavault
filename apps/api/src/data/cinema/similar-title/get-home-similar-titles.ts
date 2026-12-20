@@ -31,7 +31,7 @@ import {
   sql,
 } from 'drizzle-orm'
 
-import type { SimilarTitle } from './types.js'
+import type { OutsideSimilarTitle } from './types.js'
 
 /** A title stored as similar to a seed, at its TMDB position. */
 export interface HomeSimilarTitle<T> {
@@ -184,9 +184,6 @@ export async function getHomeSimilarSeries(
     toPlayableSeries([row]).map((series) => toHomeSimilar(row, series)),
   )
 }
-
-/** A stored similar title the library cannot play, as the similar row describes it. */
-export type OutsideSimilarTitle = Omit<SimilarTitle, 'libraryId'>
 
 const outsideColumns = {
   ...ownerColumns,
