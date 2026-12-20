@@ -93,6 +93,13 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Starts an offline download of a library movie or episode. Returns an HLS master link that
+  // lasts 7 days, with every playlist and segment ticket under it, and what the app shows
+  // offline. Logs an offline download play and never queues the next episode. Fails with
+  // FAILED_PRECONDITION and NoPlayableSourceError when the title has no stored HLS file or no
+  // video variant the device plays.
+  rpc StartDownload(StartDownloadRequest) returns (StartDownloadResponse);
+
   // Watch progress. Per-person state that follows the caller across sessions and devices.
 
   // Records playback position and duration for a movie or episode. The most recently watched
@@ -701,6 +708,27 @@ message GetPlaybackFileResponse {
   string media_file_id = 1;
 }
 
+message StartDownloadRequest {
+  PlayableRef target = 1;
+  // What the device decodes. The title's video variant must use one of video_codecs.
+  PlaybackCapabilities capabilities = 2;
+}
+
+message StartDownloadResponse {
+  // The HLS master playlist. Its expires_at is when the download's links stop working.
+  PlaybackSource master = 1;
+  // The media file the master points at, compared with GetPlaybackFile to spot a swap.
+  string media_file_id = 2;
+  // What the app shows offline. Set when the target is a movie.
+  Movie movie = 3;
+  // Set with episode when the target is an episode.
+  SeriesSummary series = 4;
+  Episode episode = 5;
+  repeated AudioTrack audio_tracks = 6;
+  // ISO 639-1 code of the movie's or series' original language from TMDB, empty when unknown.
+  string original_language = 7;
+}
+
 // Watch progress messages.
 
 message ReportProgressRequest {
@@ -989,7 +1017,8 @@ message CatalogError {
   CatalogErrorReason reason = 1;
 }
 
-// Attached to FAILED_PRECONDITION when GetPlayback finds no playable source for a target.
+// Attached to FAILED_PRECONDITION when GetPlayback or StartDownload finds no playable source
+// for a target.
 message NoPlayableSourceError {
   PlayableRef target = 1;
 }

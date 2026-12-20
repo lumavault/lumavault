@@ -100,6 +100,18 @@ const MEDIA_CONTAINER_TO_MIME: Record<MediaContainerValue, string> = {
   mov: 'video/quicktime',
 }
 
+// PlaybackCapabilities video codec name for each fMP4 video sample entry. Dolby Vision entries
+// count as HEVC, which they carry.
+const SAMPLE_ENTRY_TO_VIDEO_CODEC: Record<string, string> = {
+  avc1: 'h264',
+  avc3: 'h264',
+  hvc1: 'hevc',
+  hev1: 'hevc',
+  dvh1: 'hevc',
+  dvhe: 'hevc',
+  av01: 'av1',
+}
+
 const playableTargetSchema = z.discriminatedUnion(
   'case',
   [
@@ -305,22 +317,16 @@ export function targetNotFoundError(target: WatchProgressTarget): ConnectError {
 /** FailedPrecondition error carrying NoPlayableSourceError details when a title has no file. */
 export function noPlayableSourceError(
   target: WatchProgressTarget,
+  message = `${target.kind} has no playable source`,
 ): ConnectError {
-  return new ConnectError(
-    target.kind === 'movie'
-      ? 'movie has no playable source'
-      : 'episode has no playable source',
-    Code.FailedPrecondition,
-    undefined,
-    [
-      {
-        desc: NoPlayableSourceErrorSchema,
-        value: create(NoPlayableSourceErrorSchema, {
-          target: playableRefToWire(target),
-        }),
-      },
-    ],
-  )
+  return new ConnectError(message, Code.FailedPrecondition, undefined, [
+    {
+      desc: NoPlayableSourceErrorSchema,
+      value: create(NoPlayableSourceErrorSchema, {
+        target: playableRefToWire(target),
+      }),
+    },
+  ])
 }
 
 /** An original media file and its signed stream URL as a CinemaService PlaybackSource. */
@@ -371,6 +377,23 @@ export function supportsHlsContainer(
     capabilities?.containers.some(
       (container) => container.toLowerCase() === 'hls',
     ) ?? false
+  )
+}
+
+/** True when the capabilities list the video codec an RFC 6381 codec string names. */
+export function supportsVideoCodec(
+  capabilities: PlaybackCapabilities | undefined,
+  codec: string | null | undefined,
+): boolean {
+  const name = codec
+    ? SAMPLE_ENTRY_TO_VIDEO_CODEC[codec.split('.')[0]!]
+    : undefined
+  return (
+    name !== undefined &&
+    (capabilities?.videoCodecs.some(
+      (supported) => supported.toLowerCase() === name,
+    ) ??
+      false)
   )
 }
 

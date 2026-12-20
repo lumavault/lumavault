@@ -1,0 +1,103 @@
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { DOWNLOAD_PLAYLIST_TTL_SECONDS } from '#/auth/constants.js'
+import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
+import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
+import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
+import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
+import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
+import type { ApiModule } from '#/server/modules.js'
+import { getOriginalLanguage } from '#/services/cinema-library/index.js'
+
+import {
+  audioTrackToWire,
+  createArtUrlSigner,
+  hlsPlaybackSourceToWire,
+  noPlayableSourceError,
+  playableRefFromWire,
+  requireCinemaAccess,
+  supportsHlsContainer,
+  supportsVideoCodec,
+  targetNotFoundError,
+} from './convert.js'
+import {
+  createGatewayRangeReader,
+  createHlsUrlSigner,
+  readObjectLayout,
+} from './hls.js'
+import { getPlayingInfo, logPlaybackEvent } from './play-details.js'
+
+export const module: ApiModule = {
+  name: 'cinema-download',
+  rpc(router, ctx) {
+    const signHlsMasterUrl = createHlsUrlSigner(ctx)
+    const artUrl = createArtUrlSigner(ctx)
+    const readRange = createGatewayRangeReader(ctx)
+
+    // The sweep saves most layouts; one it has not reached yet is read from the Gateway, and
+    // the master request saves it moments later.
+    const loadLayout = async (objectId: string): Promise<ObjectLayout | null> =>
+      (await listObjectLayouts(ctx.db, [objectId])).get(objectId) ??
+      (await readObjectLayout(ctx, objectId, readRange))
+
+    router.rpc(CinemaService.method.startDownload, async (req, call) => {
+      const { viewer } = await requireCinemaAccess(call, ctx)
+      const target = playableRefFromWire(req.target)
+
+      const lookup = await getOriginalMediaFileByTarget(ctx.db, target)
+      if (lookup.status === 'missing_target') {
+        throw targetNotFoundError(target)
+      }
+      if (lookup.status === 'no_file') {
+        throw noPlayableSourceError(target)
+      }
+      const mediaFileId = lookup.source.file.id
+
+      const [allAudioTracks, videoVariant] = await Promise.all([
+        listAudioTracksByMediaFileId(ctx.db, mediaFileId),
+        getFirstVideoVariant(ctx.db, mediaFileId),
+      ])
+      // A variant holds video only, so HLS also needs audio stored on its own, and only those
+      // tracks reach the download.
+      const audioTracks = allAudioTracks.filter(
+        (track) => track.objectId !== null,
+      )
+      if (
+        videoVariant === null ||
+        audioTracks.length === 0 ||
+        !supportsHlsContainer(req.capabilities)
+      ) {
+        throw noPlayableSourceError(target, `${target.kind} has no HLS file`)
+      }
+      const layout = await loadLayout(videoVariant.objectId)
+      if (!supportsVideoCodec(req.capabilities, layout?.codec)) {
+        throw noPlayableSourceError(
+          target,
+          `${target.kind} has no video this device plays`,
+        )
+      }
+
+      const [{ movie, series, episode }, originalLanguage] = await Promise.all([
+        getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
+        getOriginalLanguage(ctx, target),
+      ])
+      await logPlaybackEvent(ctx.db, {
+        userId: viewer.userId,
+        target,
+        mediaFileId,
+        kind: 'offline_download',
+      })
+
+      return {
+        master: hlsPlaybackSourceToWire(
+          signHlsMasterUrl(mediaFileId, DOWNLOAD_PLAYLIST_TTL_SECONDS),
+        ),
+        mediaFileId,
+        movie,
+        series,
+        episode,
+        audioTracks: audioTracks.map(audioTrackToWire),
+        originalLanguage: originalLanguage ?? '',
+      }
+    })
+  },
+}
