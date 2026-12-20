@@ -2,6 +2,7 @@ import * as React from 'react'
 import type Hls from 'hls.js'
 
 import {
+  HLS_CODEC_ERRORS,
   HLS_MIME_TYPE,
   HLS_STEREO_AUDIO_GROUP,
   HLS_SURROUND_AUDIO_GROUP,
@@ -106,8 +107,13 @@ export function useHls(
         }
         // hls.js retries network errors itself and reports fatal only once it gives up.
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data.fatal) {
-            const status = data.response?.code
+          if (!data.fatal) {
+            return
+          }
+          const status = data.response?.code
+          if (HLS_CODEC_ERRORS.has(data.details)) {
+            onFailureRef.current('unsupported')
+          } else {
             onFailureRef.current(
               status === 401 || status === 403 ? 'rejected' : 'failed',
             )

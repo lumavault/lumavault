@@ -24,6 +24,13 @@ export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 export const HLS_STEREO_AUDIO_GROUP = 'stereo'
 export const HLS_SURROUND_AUDIO_GROUP = 'surround'
 
+// Fatal hls.js error details meaning the browser cannot decode the title's codecs.
+export const HLS_CODEC_ERRORS: ReadonlySet<string> = new Set([
+  'manifestIncompatibleCodecsError',
+  'bufferAddCodecError',
+  'bufferIncompatibleCodecsError',
+])
+
 // MediaError codes meaning the browser cannot decode the file, rather than failing to fetch it.
 export const MEDIA_ERR_DECODE = 3
 export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4

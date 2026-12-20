@@ -300,6 +300,29 @@ describe('HLS playback and audio track selection', () => {
     expect(getPlayback).toHaveBeenCalledTimes(1)
   })
 
+  it("says the browser can't play a title whose codecs hls.js refuses", async () => {
+    const { getPlayback } = renderPlayer(() =>
+      playbackResponse({ sources: [hlsSource()] }),
+    )
+    await findVideo()
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+
+    act(() => {
+      FakeHls.instances[0]!.emit(Hls.Events.ERROR, {
+        fatal: true,
+        type: Hls.ErrorTypes.MEDIA_ERROR,
+        details: 'manifestIncompatibleCodecsError',
+      })
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        name: "Your browser can't play this file.",
+      }),
+    ).toBeInTheDocument()
+    expect(getPlayback).toHaveBeenCalledTimes(1)
+  })
+
   it('previews an HLS title from its I-frame playlist', async () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(new Response(null, { status: 404 })),
