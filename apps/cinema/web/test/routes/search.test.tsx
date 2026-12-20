@@ -237,6 +237,29 @@ describe('Search page (/search)', () => {
     ).toHaveValue('')
   })
 
+  it('drops a 1-character draft when the viewer moves to another page', async () => {
+    renderSearch('/')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Search' }))
+    const field = await screen.findByRole('searchbox', {
+      name: 'Search titles',
+    })
+    fireEvent.change(field, { target: { value: 'd' } })
+    // A real click on the link takes focus from the field first.
+    act(() => field.blur())
+    fireEvent.click(screen.getAllByRole('link', { name: 'My List' })[0]!)
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('searchbox', { name: 'Search titles' }),
+      ).not.toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(
+      await screen.findByRole('searchbox', { name: 'Search titles' }),
+    ).toHaveValue('')
+  })
+
   it('says when nothing matches', async () => {
     renderSearch('/search?q=zzz', () => ({ items: [] }))
 

@@ -44,11 +44,14 @@ export function TopBarSearch() {
   )
 
   // Open or close with the page when it changes from elsewhere, such as Back or a nav link, but never mid-typing.
+  // Away from the Search page it also drops an unsent draft, such as a single letter.
+  const { pathname } = location
   React.useEffect(() => {
     if (document.activeElement !== inputRef.current) {
-      setOpen(onSearch)
+      setOpen(pathname === '/search')
+      if (pathname !== '/search') setValue('')
     }
-  }, [onSearch, urlQuery])
+  }, [pathname, urlQuery, setValue])
 
   function openField() {
     setOpen(true)
