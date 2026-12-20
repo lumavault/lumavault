@@ -44,7 +44,9 @@ function statusHandler(
     })
 }
 
-function checkHandler(requestable: boolean): SourcesHandlers['checkRequestable'] {
+function checkHandler(
+  requestable: boolean,
+): SourcesHandlers['checkRequestable'] {
   return () => create(CheckRequestableResponseSchema, { requestable })
 }
 
@@ -255,13 +257,23 @@ describe('Title page actions', () => {
   it.each([
     [TitleState.NOT_IN_LIBRARY, 'Not in the library'],
     [TitleState.REQUESTED, 'Requested'],
-  ])('shows a note and My List on an outside series (%s)', async (state, note) => {
-    renderTitle('/title/series/95396', () =>
-      outsideTitle(CatalogKind.SERIES, 95396, { title: 'Severance' }, { state }),
-    )
+  ])(
+    'shows a note and My List on an outside series (%s)',
+    async (state, note) => {
+      renderTitle('/title/series/95396', () =>
+        outsideTitle(
+          CatalogKind.SERIES,
+          95396,
+          { title: 'Severance' },
+          { state },
+        ),
+      )
 
-    expect(await screen.findByText(note)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'My List' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'When ready' })).toBeNull()
-  })
+      expect(await screen.findByText(note)).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'My List' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'When ready' })).toBeNull()
+    },
+  )
 })

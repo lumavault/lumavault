@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { RequestStatus as Status } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { useNavigate } from '@tanstack/react-router'
 import { useCancelMyRequest } from '#/components/sources/my-requests'
@@ -12,7 +11,6 @@ import {
   useRefreshWhenReady,
   useRequestStatuses,
   useRequestTitle,
-  useRetryCheck,
 } from '#/components/sources/use-request-status'
 import {
   useRequestable,
@@ -23,16 +21,19 @@ import {
   type ActionState,
 } from '#/components/title/action-state'
 import { NotAvailableLabel } from '#/components/title/not-available'
-import { RotateCcwIcon } from 'lucide-react'
+import { RetryButton } from '#/components/title/title-buttons'
 
-const STATUS_TEXT: Record<Requestable, string> = {
+const STATUS_TEXT: Record<Exclude<Requestable, 'no'>, string> = {
   checking: 'Checking if this can be requested…',
   yes: 'Can be requested',
-  no: 'Not available to request right now',
   unknown: "Couldn't check if this can be requested",
 }
 
-function RequestStatus({ requestable }: { requestable: Requestable }) {
+function RequestStatus({
+  requestable,
+}: {
+  requestable: Exclude<Requestable, 'no'>
+}) {
   return (
     <p
       role="status"
@@ -106,7 +107,6 @@ export function MovieRequest({
   const navigate = useNavigate()
   const requestId = useMyActiveRequestId(target)
   const [confirming, setConfirming] = React.useState(false)
-  const retry = useRetryCheck()
   useRefreshWhenReady(statuses.anyReady)
 
   const action: ActionState = pickActionState({
@@ -118,9 +118,12 @@ export function MovieRequest({
   if (action === 'notAvailable') {
     return <NotAvailableLabel className="basis-full" />
   }
-  // The title call's Requested shows as the first paint, before the live status loads.
+  // The title call's Requested shows as the first paint, before the live status loads. If loading
+  // it fails, the buttons stay disabled rather than offering to join a request that may be gone.
   const status =
-    action === 'requested' ? (liveStatus ?? Status.REQUESTED) : liveStatus
+    action === 'requested' && !statuses.failed
+      ? (liveStatus ?? Status.REQUESTED)
+      : liveStatus
   const couldntCheck = action === 'couldntCheck'
 
   return (
@@ -149,19 +152,14 @@ export function MovieRequest({
           )
         }
       />
-      {couldntCheck ? (
-        <Button
-          variant="secondary"
-          onClick={() => void retry()}
-          className="h-11 gap-2 px-5 text-sm font-semibold"
-        >
-          <RotateCcwIcon aria-hidden className="size-4" />
-          Retry
-        </Button>
-      ) : null}
+      {couldntCheck ? <RetryButton /> : null}
       {status === Status.NOT_REQUESTED || couldntCheck ? (
         <div className="order-last basis-full">
-          <RequestStatus requestable={couldntCheck ? 'unknown' : requestable} />
+          <RequestStatus
+            requestable={
+              couldntCheck || requestable === 'no' ? 'unknown' : requestable
+            }
+          />
         </div>
       ) : null}
       <ConfirmCancel

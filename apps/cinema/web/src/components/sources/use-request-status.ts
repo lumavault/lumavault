@@ -61,6 +61,8 @@ export interface RequestStatuses {
   // none is known.
   progressOf: (target: SourceTarget) => JobProgress | undefined
   anyReady: boolean
+  // True once loading the statuses failed, so statusOf stays undefined.
+  failed: boolean
 }
 
 function anyActive(titles: TitleRequestStatus[] | undefined): boolean {
@@ -138,6 +140,7 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
     anyReady: [...byKey.values()].some(
       (title) => title.status === RequestStatus.READY,
     ),
+    failed: query.isError,
   }
 }
 

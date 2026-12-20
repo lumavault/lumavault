@@ -46,9 +46,9 @@ describe('poster cards', () => {
     expect(
       screen.getByRole('button', { name: 'Save series' }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: 'Arrival' }),
-    ).not.toContainElement(screen.getByRole('button', { name: 'Save movie' }))
+    expect(screen.getByRole('link', { name: 'Arrival' })).not.toContainElement(
+      screen.getByRole('button', { name: 'Save movie' }),
+    )
   })
 
   it('opens the movie page from a movie card that is not available', async () => {

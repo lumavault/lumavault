@@ -2,13 +2,13 @@ import {
   TitleState,
   type Movie,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { MovieRequest } from '#/components/sources/movie-request'
-import { useRetryCheck } from '#/components/sources/use-request-status'
-import { NotAvailableLabel } from '#/components/title/not-available'
-import { PlayButton, WatchedButton } from '#/components/title/title-buttons'
+import {
+  PlayButton,
+  RetryButton,
+  WatchedButton,
+} from '#/components/title/title-buttons'
 import { canResume } from '#/lib/progress'
-import { RotateCcwIcon } from 'lucide-react'
 
 // A movie's actions by its title call state: Play and Watched once playable, otherwise its request
 // actions. movie is the library movie, left out for a movie outside the library.
@@ -44,33 +44,27 @@ export function MovieActions({
   )
 }
 
+function SeriesNote({ children }: { children: string }) {
+  return (
+    <span className="text-base font-medium text-muted-foreground">
+      {children}
+    </span>
+  )
+}
+
 // The header note of a series outside the library. Its episodes are requested from their rows.
 export function OutsideSeriesActions({ state }: { state: TitleState }) {
-  const retry = useRetryCheck()
   switch (state) {
     case TitleState.REQUESTED:
-      return <NotAvailableLabel className="text-base">Requested</NotAvailableLabel>
+      return <SeriesNote>Requested</SeriesNote>
     case TitleState.COULDNT_CHECK:
       return (
         <>
-          <NotAvailableLabel className="text-base">
-            Couldn't check this series
-          </NotAvailableLabel>
-          <Button
-            variant="secondary"
-            onClick={() => void retry()}
-            className="h-11 gap-2 px-5 text-sm font-semibold"
-          >
-            <RotateCcwIcon aria-hidden className="size-4" />
-            Retry
-          </Button>
+          <SeriesNote>Couldn't check this series</SeriesNote>
+          <RetryButton />
         </>
       )
     default:
-      return (
-        <NotAvailableLabel className="text-base">
-          Not in the library
-        </NotAvailableLabel>
-      )
+      return <SeriesNote>Not in the library</SeriesNote>
   }
 }
