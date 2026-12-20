@@ -24,6 +24,7 @@ export function EpisodeRequest({
   inLibrary = false,
   requestable = 'yes',
   size = 'sm',
+  label = `episode ${episodeNumber}`,
 }: {
   tmdbSeriesId: number
   seasonNumber: number
@@ -33,6 +34,8 @@ export function EpisodeRequest({
   inLibrary?: boolean
   requestable?: Requestable
   size?: 'sm' | 'lg'
+  // What the buttons act on for screen readers, such as S1 E2 where the season is not shown.
+  label?: string
 }) {
   const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
@@ -64,7 +67,7 @@ export function EpisodeRequest({
       progress={statuses.progressOf(sourceTarget)}
       disabled={isPending || (action !== 'requested' && requestable !== 'yes')}
       requestText={action === 'evicted' ? 'Request again' : undefined}
-      label={`episode ${episodeNumber}`}
+      label={label}
       onRequest={(audio) => request(target, audio)}
       onWatch={(mode, audio) =>
         watch(

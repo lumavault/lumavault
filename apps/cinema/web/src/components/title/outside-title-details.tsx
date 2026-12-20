@@ -69,7 +69,9 @@ export function OutsideTitleDetails({
         }
       />
       {kind === CatalogKind.SERIES && firstSeason !== undefined ? (
+        // A new key resets the chosen season when moving between series.
         <SeriesSeasons
+          key={tmdbId}
           tmdbSeriesId={tmdbId}
           stored={[]}
           summaries={summaries}

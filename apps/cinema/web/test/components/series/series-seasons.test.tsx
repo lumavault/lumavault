@@ -337,12 +337,71 @@ describe('Series header without a playable episode', () => {
       expect(episodeTitles()).toEqual(['1. Episode 1.1', '2. Episode 1.2']),
     )
     expect(screen.getByText('S1 E1')).toBeVisible()
-    const header = screen.getAllByRole('button', {
-      name: 'Request episode 1 when ready',
+    const header = screen.getByRole('button', {
+      name: 'Request S1 E1 when ready',
     })
-    // One in the header and one in the episode row.
-    expect(header).toHaveLength(2)
-    await waitFor(() => expect(header[0]).toBeEnabled())
+    await waitFor(() => expect(header).toBeEnabled())
+    expect(
+      within(episodeList()).getByRole('button', {
+        name: 'Request episode 1 when ready',
+      }),
+    ).toBeEnabled()
+  })
+
+  it('opens the first season again on another outside series', async () => {
+    const { router } = renderCinema({
+      initialPath: `/title/series/${TMDB_ID}`,
+      cinemaHandlers: {
+        getTitle: (request) => {
+          const tmdbId =
+            request.title.case === 'tmdb' ? request.title.value.tmdbId : 0
+          return outsideTitle(
+            CatalogKind.SERIES,
+            tmdbId,
+            { title: `Series ${tmdbId}` },
+            { seasons: summaries(1, 2) },
+          )
+        },
+        getTitleSeason: seasonHandler({
+          1: [missing(1, 1)],
+          2: [missing(2, 1)],
+        }),
+      },
+      sourcesHandlers: {
+        getRequestStatuses: () => create(GetRequestStatusesResponseSchema),
+        listMyRequests: () => create(ListMyRequestsResponseSchema),
+        checkRequestable: checkHandler(() => true),
+      },
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: `Series ${TMDB_ID}`,
+      }),
+    ).toBeInTheDocument()
+    void router.navigate({
+      to: '/title/$kind/$tmdbId',
+      params: { kind: 'series', tmdbId: '1399' },
+    })
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Series 1399' }),
+    ).toBeInTheDocument()
+    await pickSeason('Season 2')
+    await waitFor(() => expect(episodeTitles()).toEqual(['1. Episode 2.1']))
+
+    // The first series is cached, so its page renders at once without a spinner in between.
+    void router.navigate({
+      to: '/title/$kind/$tmdbId',
+      params: { kind: 'series', tmdbId: String(TMDB_ID) },
+    })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: `Series ${TMDB_ID}`,
+      }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(episodeTitles()).toEqual(['1. Episode 1.1']))
   })
 
   it('skips episodes no source has, and says Not available once none can be requested', async () => {
