@@ -98,6 +98,7 @@ export async function queueRedownload(
     }
   }
   let kept: StoredCandidate[] = []
+  let originalLanguage: string | null = null
   if (sourceOf.size > 0) {
     const context = await candidateContextFor(
       ctx.db,
@@ -109,6 +110,7 @@ export async function queueRedownload(
         whenAudioMissing: input.whenAudioMissing ?? 'fall_back_to_english',
       },
     )
+    originalLanguage = context.originalLanguage
     // The stored copy's own duration judges sizes better than the TMDB runtime.
     const runtimeMinutes =
       input.durationMs === null
@@ -140,6 +142,8 @@ export async function queueRedownload(
       priority: REDOWNLOAD_JOB_PRIORITY,
       mode: 'when_ready',
       audioLanguage: input.audioLanguage,
+      // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
+      originalLanguage,
       ...(input.whenAudioMissing
         ? { whenAudioMissing: input.whenAudioMissing }
         : {}),

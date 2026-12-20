@@ -12,15 +12,15 @@ import {
   eq,
   exists,
   gt,
-  inArray,
   isNotNull,
   isNull,
   lt,
-  notExists,
+  not,
   or,
   sql,
 } from 'drizzle-orm'
 
+import { titleHasActiveJob } from './get-redownloadable-media-file.js'
 import type { UpgradableMediaFile, UpgradableMediaFileFilter } from './types.js'
 
 /**
@@ -72,24 +72,7 @@ export async function getUpgradableMediaFiles(
             .from(job)
             .where(eq(job.mediaFileId, f.id)),
         ),
-        notExists(
-          db
-            .select({ one: sql`1` })
-            .from(job)
-            .where(
-              and(
-                inArray(job.status, ['queued', 'downloading']),
-                or(
-                  eq(job.tmdbMovieId, cinemaMovies.tmdbId),
-                  and(
-                    eq(job.tmdbSeriesId, cinemaSeries.tmdbId),
-                    eq(job.seasonNumber, cinemaEpisodes.seasonNumber),
-                    eq(job.episodeNumber, cinemaEpisodes.episodeNumber),
-                  ),
-                ),
-              ),
-            ),
-        ),
+        not(titleHasActiveJob(db)),
       ),
     )
     .orderBy(

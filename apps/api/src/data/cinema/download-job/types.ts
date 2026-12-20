@@ -58,6 +58,8 @@ export interface NewDownloadJob {
   mode: RequestModeValue
   /** ISO 639-1 audio language the viewer asked for; omitted for the title's original language. */
   audioLanguage?: string | null
+  /** The title's original language, when the job comes with candidates already ranked. */
+  originalLanguage?: string | null
   /** Omitted to fall back to English. */
   whenAudioMissing?: MissingAudioValue
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */

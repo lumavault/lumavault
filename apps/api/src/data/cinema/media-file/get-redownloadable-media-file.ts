@@ -1,3 +1,4 @@
+import type { DownloadJobKindValue } from '#/data/cinema/download-job/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaEpisodes,
@@ -6,7 +7,6 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import type { DownloadJobKindValue } from '#/data/cinema/download-job/types.js'
 import {
   and,
   asc,
@@ -57,7 +57,7 @@ export function titleHasActiveJob(
 
 /**
  * Matched files made by a conversion rule older than ruleVersion, or before versions were
- * recorded, that the backfill has never queued and whose title has no active job. Oldest
+ * recorded, that are not queued or failed in the backfill and whose title has no active job. Oldest
  * first. Each carries the audio choice of the newest job that made it, if any.
  */
 export async function getRedownloadableMediaFiles(
@@ -109,7 +109,8 @@ export async function getRedownloadableMediaFiles(
           isNull(f.conversionRuleVersion),
           lt(f.conversionRuleVersion, filter.ruleVersion),
         ),
-        isNull(f.backfillState),
+        // A re-download of an older rule is old again; a failed or queued one waits on the user.
+        or(isNull(f.backfillState), eq(f.backfillState, 'done')),
         or(isNotNull(cinemaMovies.id), isNotNull(cinemaSeries.id)),
         not(titleHasActiveJob(db)),
       ),

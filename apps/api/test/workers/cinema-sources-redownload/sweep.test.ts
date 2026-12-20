@@ -257,6 +257,28 @@ describe('redownloadOldFiles', () => {
     expect(await redownloadsFor(current.tmdbId)).toHaveLength(1)
   })
 
+  it('queues a re-downloaded file again once the rule moves on, but never a failed one', async () => {
+    const done = await addMovieFile({ ruleVersion: CONVERSION_RULE_VERSION })
+    const failed = await addMovieFile()
+    await ctx.db
+      .update(cinemaMediaFiles)
+      .set({ backfillState: 'done' })
+      .where(eq(cinemaMediaFiles.id, done.fileId))
+    await ctx.db
+      .update(cinemaMediaFiles)
+      .set({ backfillState: 'failed' })
+      .where(eq(cinemaMediaFiles.id, failed.fileId))
+
+    expect((await redownloadOldFiles(ctx)).queued).toBe(0)
+    const bumped = await redownloadOldFiles(ctx, {
+      ruleVersion: CONVERSION_RULE_VERSION + 1,
+    })
+
+    expect(bumped.queued).toBe(1)
+    expect(await redownloadsFor(done.tmdbId)).toHaveLength(1)
+    expect(await redownloadsFor(failed.tmdbId)).toHaveLength(0)
+  })
+
   it('ends the job Unavailable and marks the file failed when no release reaches its preset', async () => {
     offered = [releases.web1080p()]
     const file = await addMovieFile({ preset: '4k' })
@@ -285,10 +307,12 @@ describe('redownloadOldFiles', () => {
     await redownloadOldFiles(ctx)
 
     const [job] = await redownloadsFor(file.tmdbId)
-    expect(job!.candidates!.map((c) => c.streamTitle)).toEqual([
-      'movie-4k-web',
-    ])
-    expect(job!.requestedAudioLanguage).toBeNull()
+    expect(job!.candidates!.map((c) => c.streamTitle)).toEqual(['movie-4k-web'])
+    // With no language asked for, the downloader still checks for the original one.
+    expect(job).toMatchObject({
+      requestedAudioLanguage: null,
+      originalLanguage: 'en',
+    })
   })
 
   it('skips unmatched files and titles with an active job', async () => {
