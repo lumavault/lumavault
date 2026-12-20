@@ -2,6 +2,7 @@ import * as React from 'react'
 import {
   CrewRole,
   type CastMember,
+  type CatalogSearchResult,
   type CrewMember,
   type Genre,
   type Person,
@@ -17,6 +18,7 @@ export interface TitleCredits {
   cast: CastMember[]
   crew: CrewMember[]
   trailers: Trailer[]
+  similarTitles: CatalogSearchResult[]
 }
 
 const CREW_LABELS: Record<number, string> = {

@@ -1,4 +1,9 @@
-import { CrewRole } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { create } from '@bufbuild/protobuf'
+import {
+  CatalogKind,
+  CatalogSearchResultSchema,
+  CrewRole,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { screen } from '@testing-library/react'
 import { SeriesDetails } from '#/components/series/series-details'
 import { makeCrew, makeDetails, NO_DETAILS } from '#test/support/cinema-details'
@@ -64,5 +69,32 @@ describe('SeriesDetails', () => {
     renderComponent(<SeriesDetails series={series} details={NO_DETAILS} />)
     await screen.findByRole('heading', { name: 'Season 1' })
     expect(screen.queryByRole('button', { name: 'Trailer' })).toBeNull()
+  })
+})
+
+describe('SeriesDetails similar titles', () => {
+  it('puts More like this after the cast and crew', async () => {
+    renderComponent(
+      <SeriesDetails
+        series={makeFullSeries({ id: 's1', title: 'Severance' }, [
+          makeEpisode(1, 1),
+        ])}
+        details={makeDetails({
+          similarTitles: [
+            create(CatalogSearchResultSchema, {
+              tmdbId: 5,
+              kind: CatalogKind.SERIES,
+              title: 'Dark',
+            }),
+          ],
+        })}
+      />,
+    )
+
+    const cast = await screen.findByRole('region', { name: 'Cast' })
+    const similar = screen.getByRole('region', { name: 'More like this' })
+    expect(
+      cast.compareDocumentPosition(similar) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 })

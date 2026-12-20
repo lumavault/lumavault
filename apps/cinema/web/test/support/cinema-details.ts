@@ -34,6 +34,7 @@ export const NO_DETAILS: TitleCredits = {
   cast: [],
   crew: [],
   trailers: [],
+  similarTitles: [],
 }
 
 export function makeDetails(
@@ -53,6 +54,7 @@ export function makeDetails(
     trailers: [
       create(TrailerSchema, { youtubeKey: 'abc123', name: 'Official Trailer' }),
     ],
+    similarTitles: [],
     ...init,
   }
 }

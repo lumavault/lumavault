@@ -6,6 +6,7 @@ import {
   type TitleCredits,
 } from '#/components/title/cast-and-crew'
 import { ProgressBar } from '#/components/title/progress-bar'
+import { SimilarTitles } from '#/components/title/similar-titles'
 import { PlayButton, WatchedButton } from '#/components/title/title-buttons'
 import { TitleHeader } from '#/components/title/title-header'
 import { TrailerButton } from '#/components/title/trailer-button'
@@ -65,6 +66,7 @@ export function MovieDetails({
         }
       />
       <CastAndCrew cast={details.cast} crew={details.crew} />
+      <SimilarTitles titles={details.similarTitles} />
     </>
   )
 }

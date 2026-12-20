@@ -12,6 +12,7 @@ import {
   CastAndCrew,
   type TitleCredits,
 } from '#/components/title/cast-and-crew'
+import { SimilarTitles } from '#/components/title/similar-titles'
 import { TitleHeader } from '#/components/title/title-header'
 import { TrailerButton } from '#/components/title/trailer-button'
 
@@ -54,6 +55,7 @@ export function OutsideTitleDetails({
         }
       />
       <CastAndCrew cast={details.cast} crew={details.crew} />
+      <SimilarTitles titles={details.similarTitles} />
     </>
   )
 }
