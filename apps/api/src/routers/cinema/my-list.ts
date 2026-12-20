@@ -16,6 +16,7 @@ import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import { getOutsideTitle } from '#/services/cinema-titles/index.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
+import { MY_LIST_OUTSIDE_READS_AT_ONCE } from './constants.js'
 import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
 import {
   myListIdsToWire,
@@ -48,6 +49,25 @@ async function outsideBasics(
     }
     throw err
   }
+}
+
+// The basics of each outside save by key, reading at most MY_LIST_OUTSIDE_READS_AT_ONCE at a
+// time so a page of outside saves does not flood TMDB.
+async function outsideBasicsByKey(
+  ctx: Pick<ModuleContext, 'db' | 'tmdb'>,
+  titles: MyListTitle[],
+): Promise<Map<string, SimilarTitleBasics | null>> {
+  const found = new Map<string, SimilarTitleBasics | null>()
+  let next = 0
+  const reader = async () => {
+    while (next < titles.length) {
+      const title = titles[next++]!
+      found.set(myListKey(title), await outsideBasics(ctx, title))
+    }
+  }
+  const readers = Math.min(MY_LIST_OUTSIDE_READS_AT_ONCE, titles.length)
+  await Promise.all(Array.from({ length: readers }, reader))
+  return found
 }
 
 export const module: ApiModule = {
@@ -92,16 +112,12 @@ export const module: ApiModule = {
         ...movies.map((m) => myListKey({ kind: 'movie', tmdbId: m.tmdbId })),
         ...series.map((s) => myListKey({ kind: 'series', tmdbId: s.tmdbId })),
       ])
-      const outside = await Promise.all(
-        rows
-          .filter((r) => !inLibrary.has(myListKey(r.title)))
-          .map(
-            async (r) =>
-              [myListKey(r.title), await outsideBasics(ctx, r.title)] as const,
-          ),
+      const outside = await outsideBasicsByKey(
+        ctx,
+        rows.map((r) => r.title).filter((t) => !inLibrary.has(myListKey(t))),
       )
       return {
-        items: myListItemsToWire(rows, { movies, series }, new Map(outside), {
+        items: myListItemsToWire(rows, { movies, series }, outside, {
           artUrl,
           imageUrl,
         }),

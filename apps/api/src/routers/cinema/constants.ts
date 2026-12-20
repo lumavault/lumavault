@@ -73,3 +73,5 @@ export const HLS_MAX_MOOF_BYTES = 4 * 1024 * 1024
 
 // Characters of the filter hash a title list page token carries.
 export const TITLE_LIST_FINGERPRINT_LENGTH = 16
+// Outside titles one My List page reads at once, so a page of them does not trip TMDB's rate limit.
+export const MY_LIST_OUTSIDE_READS_AT_ONCE = 8

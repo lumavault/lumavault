@@ -28,6 +28,7 @@ import {
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import type { IamApp } from '#/iam/constants.js'
 import { TmdbError, type TmdbTitleDetails } from '#/lib/tmdb/index.js'
+import { MY_LIST_OUTSIDE_READS_AT_ONCE } from '#/routers/cinema/constants.js'
 import { CINEMA_CATALOG_IMAGE_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
@@ -136,10 +137,18 @@ function expectProxyUrl(url: string, slot: string, file: string): void {
 let tmdbTitles: Map<string, TmdbTitleDetails>
 let tmdbDown: boolean
 let tmdbLookups: string[]
+// TMDB detail reads running now, the most seen at once, and an optional delay per read.
+let tmdbInFlight: number
+let tmdbMaxInFlight: number
+let tmdbDelayMs: number
 
 function fakeTmdb() {
   const details = (kind: string) => async (tmdbId: number) => {
     tmdbLookups.push(`${kind}:${tmdbId}`)
+    tmdbInFlight++
+    tmdbMaxInFlight = Math.max(tmdbMaxInFlight, tmdbInFlight)
+    await new Promise((resolve) => setTimeout(resolve, tmdbDelayMs))
+    tmdbInFlight--
     if (tmdbDown) {
       throw new TmdbError('unavailable', 'TMDB is down')
     }
@@ -192,6 +201,9 @@ beforeEach(async () => {
   tmdbTitles = new Map()
   tmdbDown = false
   tmdbLookups = []
+  tmdbInFlight = 0
+  tmdbMaxInFlight = 0
+  tmdbDelayMs = 0
   // A fresh client each test also gives a fresh details cache.
   ctx.tmdb = fakeTmdb()
   await ctx.db.delete(cinemaMyList)
@@ -594,6 +606,20 @@ describe('ListMyList', () => {
     })
     expectProxyUrl(outside!.posterUrl, 'poster', 'reloaded.jpg')
     expect(tmdbLookups).toEqual(['movie:604'])
+  })
+
+  it('reads at most MY_LIST_OUTSIDE_READS_AT_ONCE outside titles from TMDB at a time', async () => {
+    const base = Date.UTC(2026, 0, 1)
+    const count = MY_LIST_OUTSIDE_READS_AT_ONCE + 4
+    for (let i = 0; i < count; i++) {
+      await saveOutside(alice, 'movie', 700 + i, new Date(base + i * 1000))
+    }
+    tmdbDelayMs = 20
+
+    const res = await cinemaClient(alice.headers).listMyList({})
+    expect(outsideOf(res)).toHaveLength(count)
+    expect(tmdbLookups).toHaveLength(count)
+    expect(tmdbMaxInFlight).toBe(MY_LIST_OUTSIDE_READS_AT_ONCE)
   })
 
   it('lists an outside save title-only when TMDB is down or does not know it', async () => {
