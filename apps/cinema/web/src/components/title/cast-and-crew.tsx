@@ -1,10 +1,13 @@
+import * as React from 'react'
 import {
   CrewRole,
   type CastMember,
   type CrewMember,
   type Genre,
+  type Person,
   type Trailer,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { Link } from '@tanstack/react-router'
 import { MediaRow } from '#/components/title/media-row'
 import { PersonCard } from '#/components/title/person-card'
 
@@ -21,12 +24,17 @@ const CREW_LABELS: Record<number, string> = {
   [CrewRole.CREATOR]: 'Created by',
 }
 
-function crewLines(crew: CrewMember[]): string[] {
+interface CrewLine {
+  label: string
+  people: Person[]
+}
+
+function crewLines(crew: CrewMember[]): CrewLine[] {
   return Object.entries(CREW_LABELS).flatMap(([role, label]) => {
-    const names = crew
+    const people = crew
       .filter((member) => member.role === Number(role) && member.person)
-      .map((member) => member.person?.name)
-    return names.length > 0 ? [`${label} ${names.join(', ')}`] : []
+      .flatMap((member) => (member.person ? [member.person] : []))
+    return people.length > 0 ? [{ label, people }] : []
   })
 }
 
@@ -56,12 +64,28 @@ export function CastAndCrew({
           )}
         </MediaRow>
       ) : null}
-      {lines.map((line) => (
+      {lines.map(({ label, people: names }) => (
         <p
-          key={line}
+          key={label}
           className="px-4 text-sm text-foreground/75 sm:px-8 lg:px-12"
         >
-          {line}
+          {label}{' '}
+          {names.map((person, index) => (
+            <React.Fragment key={person.id || `${index}:${person.name}`}>
+              {index > 0 ? ', ' : null}
+              {person.id ? (
+                <Link
+                  to="/browse"
+                  search={{ person: person.id }}
+                  className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {person.name}
+                </Link>
+              ) : (
+                person.name
+              )}
+            </React.Fragment>
+          ))}
         </p>
       ))}
     </div>

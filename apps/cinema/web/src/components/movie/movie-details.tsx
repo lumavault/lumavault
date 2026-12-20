@@ -36,7 +36,7 @@ export function MovieDetails({
         ].filter(Boolean)}
         ageRating={movie.ageRating}
         score={movie.score}
-        genres={details.genres.map((genre) => genre.name)}
+        genres={details.genres}
         posterUrl={movie.posterUrl}
         backdropUrl={movie.backdropUrl}
         backdropFullUrl={movie.backdropFullUrl}

@@ -3,6 +3,7 @@ import { screen } from '@testing-library/react'
 import { SeriesDetails } from '#/components/series/series-details'
 import { makeCrew, makeDetails, NO_DETAILS } from '#test/support/cinema-details'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
+import { getParagraph } from '#test/support/paragraph'
 import { renderComponent } from '#test/support/render-component'
 import { describe, expect, it } from 'vitest'
 
@@ -45,7 +46,7 @@ describe('SeriesDetails', () => {
     ).toBeTruthy()
     expect(screen.getByText('TV-MA')).toBeInTheDocument()
     expect(screen.getByText('TMDB score 8.7 out of 10')).toBeInTheDocument()
-    expect(screen.getByText('Created by Dan Erickson')).toBeInTheDocument()
+    expect(getParagraph('Created by Dan Erickson')).toBeInTheDocument()
   })
 
   it('shows a Trailer button only when a trailer is stored', async () => {

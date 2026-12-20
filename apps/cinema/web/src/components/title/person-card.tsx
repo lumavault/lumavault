@@ -4,6 +4,7 @@ import {
   AvatarFallback,
   AvatarImage,
 } from '@lumavault/ui/components/ui/avatar'
+import { Link } from '@tanstack/react-router'
 
 // First letters of the first and last words of a name, for people without a usable photo.
 export function initials(name: string): string {
@@ -22,15 +23,15 @@ interface PersonCardProps {
   character: string
 }
 
+const CARD_CLASS =
+  'flex w-28 flex-col items-center gap-2 rounded-md text-center outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-32'
+
 // A round photo with the name and character beneath. The avatar shows initials while the photo
-// is missing, loading, or failed to load. Focusable so the row's arrow keys have somewhere to land.
+// is missing, loading, or failed to load. A person in the library links to Browse filtered to them;
+// one on a title outside the library has no ID and stays plain.
 export function PersonCard({ person, character }: PersonCardProps) {
-  return (
-    <div
-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- row arrow keys; becomes a link with the Browse links
-      tabIndex={0}
-      className="flex w-28 flex-col items-center gap-2 rounded-md text-center outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-32"
-    >
+  const body = (
+    <>
       <Avatar className="size-24 text-2xl sm:size-28">
         {person.photoUrl ? <AvatarImage src={person.photoUrl} alt="" /> : null}
         <AvatarFallback aria-hidden className="text-2xl">
@@ -45,6 +46,13 @@ export function PersonCard({ person, character }: PersonCardProps) {
           </span>
         ) : null}
       </div>
-    </div>
+    </>
+  )
+  return person.id ? (
+    <Link to="/browse" search={{ person: person.id }} className={CARD_CLASS}>
+      {body}
+    </Link>
+  ) : (
+    <div className={CARD_CLASS}>{body}</div>
   )
 }

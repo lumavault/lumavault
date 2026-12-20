@@ -112,7 +112,7 @@ function BrowseEmpty({ search }: { search: BrowseSearch }) {
   const { q } = search
 
   // Sort alone never hides a title, so it does not make an empty page a filtered one.
-  if (search.type || search.genre) {
+  if (search.type || search.genre || search.person) {
     return (
       <EmptyState
         className="border-0"
@@ -122,7 +122,7 @@ function BrowseEmpty({ search }: { search: BrowseSearch }) {
             ? `Nothing matches “${q}” with these filters`
             : 'No titles match these filters'
         }
-        description="Try a different type or genre."
+        description="Try a different type, genre or person."
       >
         <div className="flex flex-wrap justify-center gap-2">
           <Button
@@ -171,14 +171,15 @@ function BrowseEmpty({ search }: { search: BrowseSearch }) {
   )
 }
 
-// Movies and series together, filtered and sorted by the Browse URL.
-export function BrowseGrid({ search }: { search: BrowseSearch }) {
-  const result = useInfiniteQuery(
+// Held back while enabled is false, so a filter that is not yet known to be real never reaches the list call.
+export function useBrowseTitles(search: BrowseSearch, enabled: boolean) {
+  return useInfiniteQuery(
     CinemaService.method.listTitles,
     {
       query: search.q ?? '',
       ...(search.type ? { kind: BROWSE_KINDS[search.type] } : {}),
       genreId: search.genre ?? '',
+      personId: search.person ?? '',
       sort: BROWSE_SORTS[search.sort ?? DEFAULT_BROWSE_SORT],
       pageSize: BROWSE_PAGE_SIZE,
       pageToken: '',
@@ -186,8 +187,19 @@ export function BrowseGrid({ search }: { search: BrowseSearch }) {
     {
       pageParamKey: 'pageToken',
       getNextPageParam: (page) => page.nextPageToken || undefined,
+      enabled,
     },
   )
+}
+
+// Movies and series together, filtered and sorted by the Browse URL.
+export function BrowseGrid({
+  search,
+  result,
+}: {
+  search: BrowseSearch
+  result: ReturnType<typeof useBrowseTitles>
+}) {
   const items = result.data?.pages.flatMap((page) => page.items) ?? []
 
   return (

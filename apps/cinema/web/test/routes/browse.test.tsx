@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
   CatalogKind,
@@ -6,6 +7,7 @@ import {
   GetMyListIdsResponseSchema,
   ListGenresResponseSchema,
   ListTitlesResponseSchema,
+  PersonSchema,
   TitleSort,
   type AddToMyListRequest,
   type ListTitlesRequest,
@@ -39,7 +41,9 @@ const GENRES = [
   create(GenreSchema, { id: 'g-scifi', name: 'Science Fiction' }),
 ]
 
-function renderBrowse(initialPath = '/browse') {
+const PERSON_ID = '5f1c2a9e-0b7d-4c3a-8e21-9a4d6b7c8d01'
+
+function renderBrowse(initialPath = '/browse', genresFail = false) {
   const requests: ListTitlesRequest[] = []
   const added: AddToMyListRequest[] = []
   const rendered = renderCinema({
@@ -51,9 +55,20 @@ function renderBrowse(initialPath = '/browse') {
         added.push(req)
         return create(AddToMyListResponseSchema)
       },
-      listGenres: () => create(ListGenresResponseSchema, { genres: GENRES }),
+      listGenres: () => {
+        if (genresFail) {
+          throw new ConnectError('down', Code.Unavailable)
+        }
+        return create(ListGenresResponseSchema, { genres: GENRES })
+      },
       listTitles: (req) => {
         requests.push(req)
+        if (req.personId === PERSON_ID) {
+          return create(ListTitlesResponseSchema, {
+            items: [movieItem(FIRST_PAGE[0]!)],
+            person: create(PersonSchema, { id: PERSON_ID, name: 'Amy Adams' }),
+          })
+        }
         // Drama holds only the series, so Drama plus Movies is empty.
         if (req.genreId === 'g-drama') {
           return create(ListTitlesResponseSchema, {
@@ -218,6 +233,53 @@ describe('Browse page (/browse)', () => {
     await screen.findByRole('link', { name: 'Dune' })
     expect(history.location.search).toBe('?sort=title')
     expect(requests.every((req) => req.genreId === '')).toBe(true)
+  })
+
+  it('names the person in a chip and clears the filter in one click', async () => {
+    const { history, requests } = renderBrowse(
+      `/browse?person=${PERSON_ID}&sort=title`,
+    )
+
+    const chip = await screen.findByRole('button', {
+      name: 'Clear filter: Amy Adams',
+    })
+    expect(chip).toHaveTextContent('Amy Adams')
+    expect(requests[0]?.personId).toBe(PERSON_ID)
+    expect(screen.queryByRole('link', { name: 'Dune' })).toBeNull()
+
+    fireEvent.click(chip)
+
+    expect(
+      await screen.findByRole('link', { name: 'Dune' }),
+    ).toBeInTheDocument()
+    expect(history.location.search).toBe('?sort=title')
+    expect(screen.queryByRole('button', { name: /Clear filter/ })).toBeNull()
+  })
+
+  it('drops a person the library does not know', async () => {
+    const { history } = renderBrowse(
+      '/browse?person=11111111-1111-4111-8111-111111111111&sort=title',
+    )
+
+    await screen.findByRole('link', { name: 'Dune' })
+    expect(history.location.search).toBe('?sort=title')
+    expect(screen.queryByRole('button', { name: /Clear filter/ })).toBeNull()
+  })
+
+  it('drops a person ID that is not a UUID without asking for it', async () => {
+    const { history, requests } = renderBrowse('/browse?person=nope')
+
+    await screen.findByRole('link', { name: 'Dune' })
+    expect(history.location.search).toBe('')
+    expect(requests.every((req) => req.personId === '')).toBe(true)
+  })
+
+  it('still lists titles when the genre list fails to load', async () => {
+    renderBrowse('/browse?genre=g-drama', true)
+
+    expect(
+      await screen.findByRole('link', { name: 'The Bear' }),
+    ).toBeInTheDocument()
   })
 
   it('offers to clear the filters when nothing matches', async () => {
