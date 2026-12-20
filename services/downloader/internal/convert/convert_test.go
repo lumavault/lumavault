@@ -15,7 +15,9 @@ import (
 
 func TestQueueCountsWaitingConversions(t *testing.T) {
 	c := New(1)
-	c.slots <- struct{}{}
+	if err := c.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() {

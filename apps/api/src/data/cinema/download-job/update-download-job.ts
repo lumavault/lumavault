@@ -89,9 +89,9 @@ export async function raiseDownloadJobToRelayMode(
 /**
  * Locks the next queued job that has candidates, in claim order: requests, then upgrades, then
  * re-downloads, then Play now and Wait for quality jobs in one tier, then the highest priority,
- * then the oldest. Upgrades and re-downloads are skipped while storage is low, meaning some
- * active job waits for space with its retry time still ahead, and re-downloads are skipped
- * once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for space is skipped until
+ * then the oldest. Upgrades are skipped while storage is low, meaning some active job waits for
+ * space with its retry time still ahead. Re-downloads still run then, waiting for eviction to
+ * free room, but are skipped once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for space is skipped until
  * its not-before time, then keeps its place. Concurrent claims skip each other's rows, so two
  * downloaders never get the same job. Call inside a transaction.
  */
@@ -128,7 +128,7 @@ export async function lockNextQueuedDownloadJob(
         eq(t.status, 'queued'),
         isNotNull(t.candidates),
         or(isNull(t.notBefore), lte(t.notBefore, options.now)),
-        or(eq(t.kind, 'request'), not(storageIsLow)),
+        or(ne(t.kind, 'upgrade'), not(storageIsLow)),
         or(ne(t.kind, 'redownload'), not(redownloadsAtCap)),
         options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
       ),

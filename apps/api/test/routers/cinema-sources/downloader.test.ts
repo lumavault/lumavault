@@ -1179,6 +1179,7 @@ describe('swapping in an upgraded copy', () => {
           ? {}
           : { durationMs: options.durationMs }),
       },
+      conversionRuleVersion: 1,
     })
     return { jobId, objectId, mediaFileId: res.mediaFileId }
   }
@@ -1235,6 +1236,15 @@ describe('swapping in an upgraded copy', () => {
       expect(await jobRow(swapped.jobId)).toMatchObject({
         status: 'ready',
         mediaFileId: swapped.mediaFileId,
+      })
+      // The new file records the rule it was made with, and that it is a re-download.
+      const [file] = await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.id, swapped.mediaFileId))
+      expect(file).toMatchObject({
+        conversionRuleVersion: 1,
+        backfillState: 'done',
       })
 
       const evictionFile = (await getEvictionFiles(ctx.db, new Date(0))).find(
@@ -1411,6 +1421,8 @@ describe('swapping in an upgraded copy', () => {
       durationMs: 8_160_000n,
       matchedPreset: '4k',
       addedAt,
+      conversionRuleVersion: 1,
+      backfillState: null,
     })
     expect(await jobRow(swapped.jobId)).toMatchObject({
       status: 'ready',
@@ -3058,6 +3070,19 @@ describe('room check when claiming', () => {
     await passNotBefore(requested)
     expect(await claimedJobId()).toBe(requested)
     expect(await claimedJobId()).toBe(upgrade)
+  })
+
+  it('still claims a re-download while storage is low, so eviction can make room for it', async () => {
+    await leaveRoom(5_000n)
+    await requestedJob(10_000, { tmdbMovieId: MOVIE_TMDB_ID })
+    const redownload = await queueJob({
+      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
+      kind: 'redownload',
+      candidates: [{ ...candidate(0), sizeBytes: 1_000 }],
+    })
+
+    // The requested job finds storage low, and the re-download behind it still goes out.
+    expect(await claimedJobId()).toBe(redownload)
   })
 
   it('ends a queued job that has waited 24 hours for room', async () => {

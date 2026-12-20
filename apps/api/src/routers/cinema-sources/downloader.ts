@@ -92,6 +92,7 @@ import {
   isTorrentCandidate,
   liveDownloadStats,
   loadQualitySettings,
+  meetsPreset,
   releaseHistoryTarget,
 } from '#/services/cinema-sources/index.js'
 import {
@@ -315,17 +316,6 @@ function replacesStoredCopy(
   return from === 'play_now' || isHigherPreset(to, from)
 }
 
-/** True when a probed preset is the target or better. Anything meets the Play now floor. */
-function meetsPreset(
-  preset: QualityPresetValue,
-  target: QualityPresetValue,
-): boolean {
-  if (target === 'play_now') {
-    return true
-  }
-  return preset !== 'play_now' && !isHigherPreset(target, preset)
-}
-
 function minutes(ms: bigint): string {
   return `${Math.round(Number(ms) / 60_000)} min`
 }
@@ -459,6 +449,7 @@ async function finishJob(
   objectId: string,
   quality: MediaFileQuality,
   audio: DownloadedAudio,
+  ruleVersion: number | null,
 ): Promise<FinishOutcome> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
@@ -548,6 +539,8 @@ async function finishJob(
       quality,
       // An upgrade keeps the title's place in Recently added.
       addedAt: current?.addedAt,
+      conversionRuleVersion: ruleVersion,
+      ...(locked.kind === 'redownload' ? { backfillState: 'done' } : {}),
     })
     if (audio.hlsVideoObjectId) {
       await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
@@ -916,7 +909,16 @@ export const module: ApiModule = {
 
           const quality = storedQualityFromWire(req.quality)
           const audio = downloadedAudioFromWire(req)
-          const outcome = await finishJob(ctx, lease, objectId, quality, audio)
+          // Zero means the downloader did not say, so the file counts as old.
+          const ruleVersion = req.conversionRuleVersion || null
+          const outcome = await finishJob(
+            ctx,
+            lease,
+            objectId,
+            quality,
+            audio,
+            ruleVersion,
+          )
           if (outcome.kind === 'file_gone') {
             // The job has ended, so the catch below removes the uploads.
             throw storedFileGoneError()

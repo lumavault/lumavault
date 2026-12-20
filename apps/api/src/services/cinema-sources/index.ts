@@ -1,5 +1,9 @@
 export { candidateContextFor, rankingRulesFor } from './candidate-context.js'
-export { RESOLUTION_HEIGHTS, SOURCE_CHECK_TIMEOUT_MS } from './constants.js'
+export {
+  CONVERSION_RULE_VERSION,
+  RESOLUTION_HEIGHTS,
+  SOURCE_CHECK_TIMEOUT_MS,
+} from './constants.js'
 export {
   failDownloadAttempt,
   isTorrentCandidate,
@@ -27,3 +31,10 @@ export {
   watchLive,
   type LiveStreamTiming,
 } from './live-stream.js'
+export {
+  meetsPreset,
+  queueRedownload,
+  type RedownloadInput,
+  type RedownloadOutcome,
+} from './redownload.js'
+export { toStoredCandidate } from './stored-candidate.js'

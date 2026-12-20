@@ -1,4 +1,8 @@
-import type { MediaFile } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  BackfillState,
+  type MediaFile,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
   DropdownMenu,
@@ -23,6 +27,32 @@ export interface MediaFileActions {
   onMatch: (file: MediaFile) => void
   onSubtitles: (file: MediaFile) => void
   onDelete: (file: MediaFile) => void
+}
+
+/**
+ * Where a file stands in the re-download of old titles, shown only while it is queued or after
+ * it failed. A failed file still plays; re-ingest or delete it.
+ */
+export function BackfillBadge({ state }: { state: BackfillState }) {
+  if (state === BackfillState.QUEUED) {
+    return (
+      <Badge variant="outline" className="shrink-0">
+        Re-download queued
+      </Badge>
+    )
+  }
+  if (state === BackfillState.FAILED) {
+    return (
+      <Badge
+        variant="destructive"
+        className="shrink-0"
+        title="No release at this file's quality. It still plays; re-ingest or delete it."
+      >
+        Re-download failed
+      </Badge>
+    )
+  }
+  return null
 }
 
 export function FileActionsMenu({

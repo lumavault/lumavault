@@ -999,6 +999,9 @@ message DownloadTask {
   // When set, the downloader fails a release with WRONG_AUDIO if none of its audio tracks is in
   // audio_language. Never set when audio_language is empty.
   bool check_audio = 11;
+  // Why the job exists. A re-download's conversion waits until no other job is waiting for the
+  // conversion slot.
+  DownloadJobKind kind = 12;
 }
 
 // The stored copy an upgrade job replaces.
@@ -1248,6 +1251,9 @@ message FinishDownloadJobRequest {
   // Object ID of the video-only fragmented MP4 used for HLS playback. When set, every audio
   // track carries its HLS audio copy, and a file with no audio has no tracks.
   string hls_video_object_id = 6;
+  // The conversion rule the downloader made the file with. The API downloads files made by an
+  // older rule again.
+  uint32 conversion_rule_version = 7;
 }
 
 // One audio stream of a downloaded file.

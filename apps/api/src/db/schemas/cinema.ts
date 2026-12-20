@@ -63,6 +63,14 @@ export const cinemaSubtitleSource = cinemaSchema.enum('subtitle_source', [
   'manual',
 ])
 
+// Where a file stands in the re-download backfill: its re-download is queued, it ended with no
+// replacement, or the file is itself a re-download. Null until the sweep first queues it.
+export const cinemaBackfillState = cinemaSchema.enum('backfill_state', [
+  'queued',
+  'failed',
+  'done',
+])
+
 // One fragment of a stored fMP4: byte offset, byte length, duration in seconds, and the
 // length from its start through its first sample, which the I-frame playlist names.
 export type StoredFragment = [
@@ -375,6 +383,10 @@ export const cinemaMediaFiles = cinemaSchema.table(
     matchedPreset: cinemaQualityPreset('matched_preset'),
     // When the upgrade worker last looked for a better copy, null until it first does.
     upgradeCheckedAt: timestamp('upgrade_checked_at', { withTimezone: true }),
+    // The conversion rule the downloader made the file with, null for files from before it was
+    // reported. The backfill re-downloads files below the current one.
+    conversionRuleVersion: integer('conversion_rule_version'),
+    backfillState: cinemaBackfillState('backfill_state'),
     // Failed match tries in a row for an unmatched file, and when the matcher may try it again.
     matchFailures: integer('match_failures').notNull().default(0),
     nextMatchAt: timestamp('next_match_at', { withTimezone: true }),
@@ -404,6 +416,10 @@ export const cinemaMediaFiles = cinemaSchema.table(
     check(
       'media_files_duration_ms_positive',
       sql`${t.durationMs} is null or ${t.durationMs} > 0`,
+    ),
+    check(
+      'media_files_conversion_rule_version_positive',
+      sql`${t.conversionRuleVersion} is null or ${t.conversionRuleVersion} > 0`,
     ),
     uniqueIndex('media_files_one_original_per_movie')
       .on(t.movieId)
