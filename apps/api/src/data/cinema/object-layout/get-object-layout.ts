@@ -32,6 +32,7 @@ export async function listObjectLayouts(
         width: row.width,
         height: row.height,
         videoRange: row.videoRange,
+        atmos: row.atmos,
         fragments: row.fragments.map(
           ([offset, length, durationSeconds, iframeLength]) => ({
             offset,

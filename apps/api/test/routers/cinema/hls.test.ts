@@ -411,6 +411,57 @@ describe('Cinema HLS playlists', () => {
     ])
   })
 
+  it('marks an Atmos track with CHANNELS 16/JOC and its AAC fallback with its channels', async () => {
+    const video = h264Fmp4()
+    const atmos = eac3Fmp4(undefined, true)
+    const fallback = aacFmp4()
+    const ids = {
+      video: `obj-video-${randomUUID()}`,
+      atmos: `obj-atmos-${randomUUID()}`,
+      fallback: `obj-fallback-${randomUUID()}`,
+    }
+    const objects = new Map([
+      [ids.video, video],
+      [ids.atmos, atmos],
+      [ids.fallback, fallback],
+    ])
+    for (const [id, object] of objects) {
+      await claim(id, object.bytes.byteLength)
+    }
+    const { file } = await insertTitle(ids.video, [])
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 1,
+      language: 'eng',
+      codec: 'eac3',
+      channels: 6,
+      isDefault: true,
+      objectId: ids.atmos,
+      aacFallbackObjectId: ids.fallback,
+    })
+    const memory = memoryObjects(objects)
+    const atmosApp = new Hono()
+    mountCinemaHlsRoutes(
+      atmosApp,
+      { ...ctx, gateway: memory.gateway },
+      { readRange: memory.readRange },
+    )
+    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterBody = await (await atmosApp.request(path(masterUrl))).text()
+    const master = M3U8Parser.parseMasterPlaylist(masterBody, masterUrl)
+    const media = M3U8Parser.parseMasterPlaylistMedia(
+      masterBody,
+      masterUrl,
+      master,
+    )
+    expect(
+      media.AUDIO?.map((track) => [track.groupId, track.channels]),
+    ).toEqual([
+      ['stereo', '6'],
+      ['surround', '16/JOC'],
+    ])
+  })
+
   it('builds every playlist of a swept title from saved layouts with no Gateway reads', async () => {
     const video = h264Fmp4()
     const audio = aacFmp4()

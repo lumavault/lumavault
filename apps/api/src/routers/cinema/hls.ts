@@ -16,6 +16,7 @@ import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import type { Hono } from 'hono'
 
 import {
+  HLS_ATMOS_CHANNELS,
   HLS_AUDIO_GROUP,
   HLS_DEFAULT_BANDWIDTH,
   HLS_EXPIRES_PARAM,
@@ -407,7 +408,14 @@ export function mountCinemaHlsRoutes(
         ['LANGUAGE', quoted(canonicalHlsLanguage(tracks[index]!.language))],
         ['DEFAULT', index === defaultIndex ? 'YES' : 'NO'],
         ['AUTOSELECT', 'YES'],
-        ['CHANNELS', quoted(String(rendition.channels))],
+        [
+          'CHANNELS',
+          quoted(
+            layouts.get(rendition.objectId)?.atmos
+              ? HLS_ATMOS_CHANNELS
+              : String(rendition.channels),
+          ),
+        ],
         ['URI', quoted(objectLink(rendition.objectId, 'media', exp))],
       ]),
     )

@@ -458,6 +458,8 @@ export const cinemaObjectLayouts = cinemaSchema.table('object_layouts', {
   width: integer('width'),
   height: integer('height'),
   videoRange: cinemaVideoRange('video_range'),
+  // E-AC-3 audio whose dec3 header marks Dolby Atmos.
+  atmos: boolean('atmos').notNull().default(false),
   fragments: jsonb('fragments').$type<StoredFragment[]>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
