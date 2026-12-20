@@ -62,15 +62,19 @@ export const module: ApiModule = {
         episodeNumber: number | null
       }) => `${e.seasonNumber}:${e.episodeNumber}`
       const jobByKey = new Map(jobs.map((job) => [key(job), job]))
-      const episodes = entries.map((entry) =>
-        seasonEntryToWire(
-          entry,
-          seasonNumber,
-          jobByKey.get(key(seasonEntryJobKey(entry, seasonNumber))),
-          artUrl,
-          imageUrl,
-        ),
+      // A request filed under a stored episode's numbers is that episode's, even when TMDB has
+      // since put a different episode at those numbers.
+      const storedKeys = new Set(
+        entries
+          .filter((e) => 'stored' in e)
+          .map((e) => key(seasonEntryJobKey(e, seasonNumber))),
       )
+      const episodes = entries.map((entry) => {
+        const k = key(seasonEntryJobKey(entry, seasonNumber))
+        const job =
+          'stored' in entry || !storedKeys.has(k) ? jobByKey.get(k) : undefined
+        return seasonEntryToWire(entry, seasonNumber, job, artUrl, imageUrl)
+      })
       return { seasonNumber, episodes, checked: tmdb !== undefined }
     })
   },
