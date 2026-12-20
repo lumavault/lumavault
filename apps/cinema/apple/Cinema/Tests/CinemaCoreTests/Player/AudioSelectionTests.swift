@@ -1,3 +1,4 @@
+import AVFoundation
 import CinemaCore
 import Foundation
 import LumaVaultSDK
@@ -50,6 +51,23 @@ struct AudioSelectionTests {
         #expect(undetermined.first?.language == "ja")
     }
 
+    // An English E-AC-3 track with an AAC fallback and a French AAC track, as the API lists them:
+    // each track sits in both groups under one NAME, so AVFoundation offers it once.
+    @Test func offersEachTrackOnceAcrossTheStereoAndSurroundGroups() async throws {
+        let loader = PlaylistLoader(body: Self.twoGroupMaster)
+        let asset = AVURLAsset(url: try #require(URL(string: "cinematest://api/master.m3u8")))
+        asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "audio-selection-tests"))
+        let group = try #require(try await asset.loadMediaSelectionGroup(for: .audible))
+        let languages = group.options.map { $0.extendedLanguageTag ?? "" }
+        #expect(languages == ["en", "fr"])
+
+        let recorded = [track(language: "en", isDefault: true), track(language: "fr", isDefault: false)]
+        #expect(AudioSelection.choices(playerLanguages: languages, recorded: recorded) == [
+            AudioChoice(language: "en", isDefault: true),
+            AudioChoice(language: "fr", isDefault: false),
+        ])
+    }
+
     @Test func expectsTheLanguageThePickWillLandOn() {
         let recorded = [track(language: "en", isDefault: true), track(language: "ja", isDefault: false)]
         #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: nil, originalLanguage: "ja") == "ja")
@@ -76,10 +94,46 @@ struct AudioSelectionTests {
         #expect(preference.language(forTitle: "series:0") == "en")
     }
 
+    private static let twoGroupMaster = """
+        #EXTM3U
+        #EXT-X-VERSION:7
+        #EXT-X-INDEPENDENT-SEGMENTS
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="stereo",NAME="English (5.1)",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="6",URI="en-aac.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="stereo",NAME="French (Stereo)",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES,CHANNELS="2",URI="fr.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="surround",NAME="English (5.1)",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="6",URI="en-eac3.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="surround",NAME="French (Stereo)",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES,CHANNELS="2",URI="fr.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=2400000,CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="stereo"
+        video.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=2800000,CODECS="avc1.64001F,ec-3,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="surround"
+        video.m3u8
+
+        """
+
     private func track(language: String, isDefault: Bool) -> Lumavault_Cinema_V1_AudioTrack {
         var track = Lumavault_Cinema_V1_AudioTrack()
         track.language = language
         track.isDefault = isDefault
         return track
+    }
+}
+
+// Serves a master playlist under a custom scheme, since AVFoundation reads HLS only over a loader
+// or HTTP, never from a file URL.
+private final class PlaylistLoader: NSObject, AVAssetResourceLoaderDelegate, Sendable {
+    private let body: Data
+
+    init(body: String) {
+        self.body = Data(body.utf8)
+    }
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        loadingRequest.contentInformationRequest?.contentType = "public.m3u-playlist"
+        loadingRequest.contentInformationRequest?.contentLength = Int64(body.count)
+        loadingRequest.dataRequest?.respond(with: body)
+        loadingRequest.finishLoading()
+        return true
     }
 }

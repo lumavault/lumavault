@@ -199,3 +199,17 @@ export function aacFmp4(
     fragments,
   )
 }
+
+/** A 5.1 E-AC-3 audio fMP4 at timescale 48000, at a higher bitrate than aacFmp4. */
+export function eac3Fmp4(
+  fragments: Array<{ durations: number[]; sizes: number[] }> = [
+    { durations: [96_000], sizes: [2000] },
+    { durations: [96_000], sizes: [3000] },
+  ],
+): SyntheticFmp4 {
+  return buildFmp4(
+    moov('soun', 48_000, audioEntry('ec-3', box('dec3', bytes(0, 0, 0, 0, 0)))),
+    48_000,
+    fragments,
+  )
+}

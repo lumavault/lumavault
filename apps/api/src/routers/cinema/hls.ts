@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { LumaVaultClient } from '@lumavault/sdk'
 import { READ_TICKET_TTL_SECONDS } from '#/auth/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
+import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
 import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
 import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
@@ -53,6 +54,48 @@ type LoadLayouts = (
 ) => Promise<Map<string, ObjectLayout>>
 
 const VIDEO_RANGE_TO_HLS = { sdr: 'SDR', pq: 'PQ', hlg: 'HLG' } as const
+
+// Audio group IDs. The web player drops the surround group, so it keys on these names.
+const AUDIO_GROUP = 'audio'
+const STEREO_AUDIO_GROUP = 'stereo'
+const SURROUND_AUDIO_GROUP = 'surround'
+// AAC fallbacks are stereo for stereo sources and 5.1 for surround.
+const MAX_FALLBACK_CHANNELS = 6
+
+type StoredAudioTrack = AudioTrackRow & { objectId: string }
+
+/** One audio group: a rendition per track, in track order, so every group lists the same tracks. */
+interface AudioGroup {
+  id: string
+  renditions: Array<{ objectId: string; channels: number }>
+}
+
+// Without fallbacks every track sits in one group. With any fallback, "stereo" holds each
+// fallback (or the track itself) and "surround" each track as stored; stereo comes first.
+function audioGroups(tracks: readonly StoredAudioTrack[]): AudioGroup[] {
+  if (tracks.length === 0) {
+    return []
+  }
+  const stored = tracks.map((track) => ({
+    objectId: track.objectId,
+    channels: track.channels,
+  }))
+  if (!tracks.some((track) => track.aacFallbackObjectId)) {
+    return [{ id: AUDIO_GROUP, renditions: stored }]
+  }
+  const stereo = tracks.map((track, index) =>
+    track.aacFallbackObjectId
+      ? {
+          objectId: track.aacFallbackObjectId,
+          channels: Math.min(track.channels, MAX_FALLBACK_CHANNELS),
+        }
+      : stored[index]!,
+  )
+  return [
+    { id: STEREO_AUDIO_GROUP, renditions: stereo },
+    { id: SURROUND_AUDIO_GROUP, renditions: stored },
+  ]
+}
 
 function signature(secret: string, relPath: string, exp: string): string {
   return createHmac('sha256', secret)
@@ -333,8 +376,16 @@ export function mountCinemaHlsRoutes(
     }
     const tracks = (
       await listAudioTracksByMediaFileId(ctx.db, mediaFileId)
-    ).filter((track) => track.objectId !== null)
-    const audioObjectIds = tracks.map((track) => track.objectId!)
+    ).filter((track): track is StoredAudioTrack => track.objectId !== null)
+    const groups = audioGroups(tracks)
+    // A track without a fallback is in both groups, so its object is listed once.
+    const audioObjectIds = [
+      ...new Set(
+        groups.flatMap((group) =>
+          group.renditions.map((rendition) => rendition.objectId),
+        ),
+      ),
+    ]
     // A master without codecs still plays, so an unreadable layout only drops its attributes.
     const layouts = await loadLayouts(
       [variant.objectId, ...audioObjectIds],
@@ -347,39 +398,50 @@ export function mountCinemaHlsRoutes(
     const video = layouts.get(variant.objectId)
     const exp = verified.exp
 
-    // HLS requires unique NAME values and at most one DEFAULT=YES within a group.
+    // HLS requires unique NAME values and at most one DEFAULT=YES within a group, and a track
+    // keeps the same NAME, LANGUAGE and DEFAULT in every group so players show it once.
     const names = formatHlsAudioTrackNames(tracks)
     const defaultIndex = tracks.findIndex((track) => track.isDefault)
-    const media: HlsAttributes[] = tracks.map((track, index) => [
-      ['TYPE', 'AUDIO'],
-      ['GROUP-ID', quoted('audio')],
-      ['NAME', quoted(names[index]!)],
-      ['LANGUAGE', quoted(canonicalHlsLanguage(track.language))],
-      ['DEFAULT', index === defaultIndex ? 'YES' : 'NO'],
-      ['AUTOSELECT', 'YES'],
-      ['URI', quoted(objectLink(track.objectId!, 'media', exp))],
-    ])
-
-    const videoPeak = peakBitrate(video, (f) => f.length)
-    const audioPeak = Math.max(
-      0,
-      ...audioObjectIds.map((id) =>
-        peakBitrate(layouts.get(id), (f) => f.length),
-      ),
-    )
-    const bandwidth =
-      videoPeak > 0 ? videoPeak + audioPeak : HLS_DEFAULT_BANDWIDTH
-    const attributes: HlsAttributes = [
-      ['BANDWIDTH', String(bandwidth)],
-      ...codecsAttribute([
-        video?.codec,
-        ...audioObjectIds.map((id) => layouts.get(id)?.codec),
+    const media: HlsAttributes[] = groups.flatMap((group) =>
+      group.renditions.map((rendition, index): HlsAttributes => [
+        ['TYPE', 'AUDIO'],
+        ['GROUP-ID', quoted(group.id)],
+        ['NAME', quoted(names[index]!)],
+        ['LANGUAGE', quoted(canonicalHlsLanguage(tracks[index]!.language))],
+        ['DEFAULT', index === defaultIndex ? 'YES' : 'NO'],
+        ['AUTOSELECT', 'YES'],
+        ['CHANNELS', quoted(String(rendition.channels))],
+        ['URI', quoted(objectLink(rendition.objectId, 'media', exp))],
       ]),
-      ...videoAttributes(video),
-    ]
-    if (tracks.length > 0) {
-      attributes.push(['AUDIO', quoted('audio')])
+    )
+
+    // One variant line per audio group, or one without audio when the file has no tracks.
+    const videoPeak = peakBitrate(video, (f) => f.length)
+    const variantFor = (group: AudioGroup | undefined) => {
+      const objectIds =
+        group?.renditions.map((rendition) => rendition.objectId) ?? []
+      const audioPeak = Math.max(
+        0,
+        ...objectIds.map((id) => peakBitrate(layouts.get(id), (f) => f.length)),
+      )
+      const attributes: HlsAttributes = [
+        [
+          'BANDWIDTH',
+          String(videoPeak > 0 ? videoPeak + audioPeak : HLS_DEFAULT_BANDWIDTH),
+        ],
+        ...codecsAttribute([
+          video?.codec,
+          ...objectIds.map((id) => layouts.get(id)?.codec),
+        ]),
+        ...videoAttributes(video),
+      ]
+      if (group) {
+        attributes.push(['AUDIO', quoted(group.id)])
+      }
+      return { attributes, uri: objectLink(variant.objectId, 'media', exp) }
     }
+    const variants =
+      groups.length > 0 ? groups.map(variantFor) : [variantFor(undefined)]
 
     const iframeStreams: HlsAttributes[] =
       video && video.fragments.length > 0
@@ -393,13 +455,7 @@ export function mountCinemaHlsRoutes(
           ]
         : []
 
-    const body = renderMasterPlaylist({
-      media,
-      variants: [
-        { attributes, uri: objectLink(variant.objectId, 'media', exp) },
-      ],
-      iframeStreams,
-    })
+    const body = renderMasterPlaylist({ media, variants, iframeStreams })
     return c.body(body, 200, playlistHeaders)
   })
 

@@ -35,7 +35,12 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { aacFmp4, h264Fmp4, type SyntheticFmp4 } from '#test/support/fmp4.js'
+import {
+  aacFmp4,
+  eac3Fmp4,
+  h264Fmp4,
+  type SyntheticFmp4,
+} from '#test/support/fmp4.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
@@ -241,10 +246,16 @@ describe('Cinema HLS playlists', () => {
       master,
     )
     expect(
-      media.AUDIO?.map((track) => [track.name, track.lang, track.default]),
+      media.AUDIO?.map((track) => [
+        track.groupId,
+        track.name,
+        track.lang,
+        track.default,
+        track.channels,
+      ]),
     ).toEqual([
-      ['English (Stereo)', 'en', true],
-      ['French (Stereo)', 'fr', false],
+      ['audio', 'English (Stereo)', 'en', true, '2'],
+      ['audio', 'French (Stereo)', 'fr', false, '2'],
     ])
     expect(media.AUDIO?.[1]?.url).toContain(`/objects/${frId}/media.m3u8`)
 
@@ -298,6 +309,106 @@ describe('Cinema HLS playlists', () => {
     expect(frDetails.fragments.map((f) => f.byteRange)).toEqual(
       fr.fragments.map((f) => [f.offset, f.offset + f.length]),
     )
+  })
+
+  it('offers each track in a stereo and a surround group when any track has an AAC fallback', async () => {
+    const video = h264Fmp4()
+    const surround = eac3Fmp4()
+    const fallback = aacFmp4()
+    const french = aacFmp4([
+      { durations: [96_000], sizes: [400] },
+      { durations: [96_000], sizes: [600] },
+    ])
+    const ids = {
+      video: `obj-video-${randomUUID()}`,
+      surround: `obj-eac3-${randomUUID()}`,
+      fallback: `obj-fallback-${randomUUID()}`,
+      french: `obj-fr-${randomUUID()}`,
+    }
+    const objects = new Map([
+      [ids.video, video],
+      [ids.surround, surround],
+      [ids.fallback, fallback],
+      [ids.french, french],
+    ])
+    for (const [id, object] of objects) {
+      await claim(id, object.bytes.byteLength)
+    }
+    const { file } = await insertTitle(ids.video, [])
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: file.id,
+        streamIndex: 1,
+        language: 'eng',
+        label: 'English 7.1',
+        codec: 'eac3',
+        channels: 8,
+        isDefault: true,
+        objectId: ids.surround,
+        aacFallbackObjectId: ids.fallback,
+      },
+      {
+        mediaFileId: file.id,
+        streamIndex: 2,
+        language: 'fr',
+        label: 'French',
+        codec: 'aac',
+        channels: 2,
+        isDefault: false,
+        objectId: ids.french,
+      },
+    ])
+    const memory = memoryObjects(objects)
+    const groupsApp = new Hono()
+    mountCinemaHlsRoutes(
+      groupsApp,
+      { ...ctx, gateway: memory.gateway },
+      { readRange: memory.readRange },
+    )
+    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterBody = await (await groupsApp.request(path(masterUrl))).text()
+
+    const peak = (object: SyntheticFmp4) =>
+      Math.ceil(
+        Math.max(
+          ...object.fragments.map((f) => (f.length * 8) / f.durationSeconds),
+        ),
+      )
+    const variantLines = masterBody
+      .split('\n')
+      .filter((line) => line.startsWith('#EXT-X-STREAM-INF:'))
+    expect(variantLines).toEqual([
+      `#EXT-X-STREAM-INF:BANDWIDTH=${peak(video) + peak(fallback)},CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="stereo"`,
+      `#EXT-X-STREAM-INF:BANDWIDTH=${peak(video) + peak(surround)},CODECS="avc1.64001F,ec-3,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="surround"`,
+    ])
+
+    const master = M3U8Parser.parseMasterPlaylist(masterBody, masterUrl)
+    expect(master.playlistParsingError).toBeNull()
+    expect(master.levels.map((level) => level.attrs.AUDIO)).toEqual([
+      'stereo',
+      'surround',
+    ])
+    const media = M3U8Parser.parseMasterPlaylistMedia(
+      masterBody,
+      masterUrl,
+      master,
+    )
+    const objectOf = (url: string) => /\/objects\/([^/]+)\//.exec(url)![1]
+    expect(
+      media.AUDIO?.map((track) => [
+        track.groupId,
+        track.name,
+        track.lang,
+        track.default,
+        track.channels,
+        objectOf(track.url),
+      ]),
+    ).toEqual([
+      ['stereo', 'English (7.1)', 'en', true, '6', ids.fallback],
+      ['stereo', 'French (Stereo)', 'fr', false, '2', ids.french],
+      ['surround', 'English (7.1)', 'en', true, '8', ids.surround],
+      ['surround', 'French (Stereo)', 'fr', false, '2', ids.french],
+    ])
   })
 
   it('builds every playlist of a swept title from saved layouts with no Gateway reads', async () => {

@@ -36,6 +36,7 @@ class FakeHls {
   static supported = true
   static Events = {
     ERROR: 'hlsError',
+    MANIFEST_PARSED: 'hlsManifestParsed',
     AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
     AUDIO_TRACK_SWITCHED: 'hlsAudioTrackSwitched',
   }
@@ -53,10 +54,20 @@ class FakeHls {
   attachedVideo: HTMLVideoElement | null = null
   destroyed = false
   audioTracks: FakeHlsTrack[] = []
+  levels: Array<{ audioGroups?: string[] }> = []
+  loadStarted = false
   private _audioTrack = 0
 
-  constructor() {
+  constructor(public config: { autoStartLoad?: boolean } = {}) {
     FakeHls.instances.push(this)
+  }
+
+  removeLevel(index: number) {
+    this.levels.splice(index, 1)
+  }
+
+  startLoad() {
+    this.loadStarted = true
   }
 
   get audioTrack() {
@@ -373,6 +384,89 @@ describe('HLS playback and audio track selection', () => {
     expect(storedAudioChoices()).toEqual({ 'movie:m1': 'ja' })
     expect(await findVideo()).toBe(video)
     expect(video.currentTime).toBe(300)
+  })
+
+  it('plays only the stereo group of a master with an AAC fallback and lists each language once', async () => {
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource()],
+        movie: makeMovie({ id: 'm1', title: 'Dune' }),
+        audioTracks: [
+          create(AudioTrackSchema, {
+            streamIndex: 1,
+            language: 'en',
+            label: 'English',
+            codec: 'eac3',
+            channels: 6,
+            isDefault: true,
+          }),
+          create(AudioTrackSchema, {
+            streamIndex: 2,
+            language: 'fr',
+            label: 'French',
+            codec: 'aac',
+            channels: 2,
+          }),
+        ],
+      }),
+    )
+    const video = await findVideo()
+    loadVideo(video)
+    const hls = FakeHls.instances[0]!
+    expect(hls.config.autoStartLoad).toBe(false)
+
+    hls.levels = [{ audioGroups: ['surround'] }, { audioGroups: ['stereo'] }]
+    act(() => {
+      hls.emit(Hls.Events.MANIFEST_PARSED, {})
+    })
+    expect(hls.levels).toEqual([{ audioGroups: ['stereo'] }])
+    expect(hls.loadStarted).toBe(true)
+
+    // hls.js lists only the playing variant's group, so each track appears once.
+    hls.audioTracks = [
+      {
+        id: 0,
+        name: 'English (5.1)',
+        lang: 'en',
+        default: true,
+        channels: '6',
+      },
+      {
+        id: 1,
+        name: 'French (Stereo)',
+        lang: 'fr',
+        default: false,
+        channels: '2',
+      },
+    ]
+    act(() => {
+      hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+        audioTracks: hls.audioTracks,
+      })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Audio track' }))
+    const options = await screen.findAllByRole('menuitemradio')
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringContaining('English'),
+      expect.stringContaining('French'),
+    ])
+  })
+
+  it('keeps every variant of a master with one audio group', async () => {
+    renderPlayer(() =>
+      playbackResponse({
+        sources: [hlsSource()],
+        movie: makeMovie({ id: 'm1', title: 'Dune' }),
+      }),
+    )
+    loadVideo(await findVideo())
+    const hls = FakeHls.instances[0]!
+    hls.levels = [{ audioGroups: ['audio'] }, { audioGroups: ['audio'] }]
+    act(() => {
+      hls.emit(Hls.Events.MANIFEST_PARSED, {})
+    })
+    expect(hls.levels).toHaveLength(2)
+    expect(hls.loadStarted).toBe(true)
   })
 
   it('keeps an audio switch for the rest of the series using the base BCP-47 subtag', async () => {
