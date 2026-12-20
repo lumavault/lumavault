@@ -56,6 +56,7 @@ export function titleDetails(
         backdropPath: '/b.jpg',
       },
     ],
+    seasons: [],
     ...overrides,
   }
 }

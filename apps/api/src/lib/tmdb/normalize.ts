@@ -23,6 +23,7 @@ import {
   originalLanguageSchema,
   searchEnvelopeSchema,
   seasonDetailsSchema,
+  seasonSummarySchema,
   seriesDetailsSchema,
   seriesFullDetailsSchema,
   tvSearchItemSchema,
@@ -36,6 +37,7 @@ import {
   type TmdbPerson,
   type TmdbSearchResult,
   type TmdbSeasonDetails,
+  type TmdbSeasonSummary,
   type TmdbSeriesDetails,
   type TmdbSimilarTitle,
   type TmdbTitleDetails,
@@ -107,12 +109,18 @@ export function normalizeSeriesDetails(body: unknown): TmdbSeriesDetails {
     posterPath: parseRelativePath(series.poster_path),
     backdropPath: parseRelativePath(series.backdrop_path),
     originalLanguage: parseLanguageCode(series.original_language),
-    seasons: series.seasons.map((season) => ({
-      seasonNumber: season.season_number,
-      name: season.name ?? '',
-      episodeCount: season.episode_count,
-      airDate: parseIsoDate(season.air_date),
-    })),
+    seasons: series.seasons.map(toSeasonSummary),
+  }
+}
+
+function toSeasonSummary(
+  season: z.infer<typeof seasonSummarySchema>,
+): TmdbSeasonSummary {
+  return {
+    seasonNumber: season.season_number,
+    name: season.name ?? '',
+    episodeCount: season.episode_count,
+    airDate: parseIsoDate(season.air_date),
   }
 }
 
@@ -172,6 +180,7 @@ export function normalizeMovieTitleDetails(body: unknown): TmdbTitleDetails {
       ...(movie.recommendations?.results ?? []),
       ...(movie.similar?.results ?? []),
     ]),
+    seasons: [],
   }
 }
 
@@ -201,6 +210,7 @@ export function normalizeSeriesTitleDetails(body: unknown): TmdbTitleDetails {
       ...(series.recommendations?.results ?? []),
       ...(series.similar?.results ?? []),
     ]),
+    seasons: series.seasons.map(toSeasonSummary),
   }
 }
 

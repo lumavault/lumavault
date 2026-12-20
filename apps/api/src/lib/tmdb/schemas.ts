@@ -205,4 +205,5 @@ export const seriesFullDetailsSchema = z.object({
   content_ratings: section({ results: lenientList(contentRatingSchema) }),
   recommendations: section({ results: lenientList(similarSeriesSchema) }),
   similar: section({ results: lenientList(similarSeriesSchema) }),
+  seasons: lenientList(seasonSummarySchema),
 })

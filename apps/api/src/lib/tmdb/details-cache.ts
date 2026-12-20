@@ -4,25 +4,57 @@ import {
   TITLE_DETAILS_CACHE_MAX_ENTRIES,
   TITLE_DETAILS_CACHE_TTL_MS,
 } from './constants.js'
-import type { TmdbClient, TmdbMediaKind, TmdbTitleDetails } from './types.js'
+import type {
+  TmdbClient,
+  TmdbMediaKind,
+  TmdbSeasonDetails,
+  TmdbTitleDetails,
+} from './types.js'
 
-/** Reads full TMDB details for one title through a short in-memory cache. */
+/** Reads full TMDB details for one title, or one season, through a short in-memory cache. */
 export interface TmdbTitleDetailsCache {
   /** The title's details, or null when TMDB does not know it. Failures throw and are not cached. */
   get(kind: TmdbMediaKind, tmdbId: number): Promise<TmdbTitleDetails | null>
+  /** One season's episodes, or null when TMDB does not know it. Failures throw and are not cached. */
+  getSeason(
+    tmdbSeriesId: number,
+    seasonNumber: number,
+  ): Promise<TmdbSeasonDetails | null>
+}
+
+// Caches answers by key, and lets reads of one key that overlap share one fetch.
+function cachedFetcher<V>(now: (() => number) | undefined) {
+  const cache = new TtlCache<string, V>(
+    TITLE_DETAILS_CACHE_TTL_MS,
+    TITLE_DETAILS_CACHE_MAX_ENTRIES,
+    now,
+  )
+  const inFlight = new Map<string, Promise<V>>()
+  return (key: string, fetch: () => Promise<V>): Promise<V> => {
+    const cached = cache.get(key)
+    if (cached) {
+      return Promise.resolve(cached.value)
+    }
+    let pending = inFlight.get(key)
+    if (!pending) {
+      pending = fetch()
+        .then((value) => {
+          cache.set(key, value)
+          return value
+        })
+        .finally(() => inFlight.delete(key))
+      inFlight.set(key, pending)
+    }
+    return pending
+  }
 }
 
 export function createTitleDetailsCache(
   tmdb: TmdbClient,
   options: { now?: () => number } = {},
 ): TmdbTitleDetailsCache {
-  const cache = new TtlCache<string, TmdbTitleDetails | null>(
-    TITLE_DETAILS_CACHE_TTL_MS,
-    TITLE_DETAILS_CACHE_MAX_ENTRIES,
-    options.now,
-  )
-  // Opens of one title that overlap share one fetch.
-  const inFlight = new Map<string, Promise<TmdbTitleDetails | null>>()
+  const details = cachedFetcher<TmdbTitleDetails | null>(options.now)
+  const seasons = cachedFetcher<TmdbSeasonDetails | null>(options.now)
 
   async function fetchDetails(
     kind: TmdbMediaKind,
@@ -40,22 +72,12 @@ export function createTitleDetailsCache(
 
   return {
     get(kind, tmdbId) {
-      const key = `${kind}:${tmdbId}`
-      const cached = cache.get(key)
-      if (cached) {
-        return Promise.resolve(cached.value)
-      }
-      let pending = inFlight.get(key)
-      if (!pending) {
-        pending = fetchDetails(kind, tmdbId)
-          .then((details) => {
-            cache.set(key, details)
-            return details
-          })
-          .finally(() => inFlight.delete(key))
-        inFlight.set(key, pending)
-      }
-      return pending
+      return details(`${kind}:${tmdbId}`, () => fetchDetails(kind, tmdbId))
+    },
+    getSeason(tmdbSeriesId, seasonNumber) {
+      return seasons(`${tmdbSeriesId}:${seasonNumber}`, () =>
+        tmdb.getSeason(tmdbSeriesId, seasonNumber),
+      )
     },
   }
 }

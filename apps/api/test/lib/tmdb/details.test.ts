@@ -259,6 +259,7 @@ describe('getMovieTitleDetails', () => {
       crew: [],
       trailers: [],
       similar: [],
+      seasons: [],
     })
   })
 
@@ -388,6 +389,16 @@ const fullSeries = {
   name: 'Breaking Bad',
   vote_average: 8.9,
   vote_count: 15000,
+  seasons: [
+    { season_number: 0, name: 'Specials', episode_count: 2, air_date: null },
+    {
+      season_number: 1,
+      name: 'Season 1',
+      episode_count: 7,
+      air_date: '2008-01-20',
+    },
+    { name: 'No number' },
+  ],
   genres: [
     { id: 18, name: 'Drama' },
     { id: 10759, name: 'Action & Adventure' },
@@ -459,6 +470,16 @@ describe('getSeriesTitleDetails', () => {
     ])
     expect(details!.similar[0]!.releaseYear).toBe(2010)
     expect(details!.similar[0]!.backdropPath).toBeNull()
+    // A malformed season is dropped and the rest keep specials.
+    expect(details!.seasons).toEqual([
+      { seasonNumber: 0, name: 'Specials', episodeCount: 2, airDate: null },
+      {
+        seasonNumber: 1,
+        name: 'Season 1',
+        episodeCount: 7,
+        airDate: '2008-01-20',
+      },
+    ])
   })
 
   it('maps series genres onto movie genres', async () => {
@@ -506,6 +527,7 @@ describe('getSeriesTitleDetails', () => {
       crew: [],
       trailers: [],
       similar: [],
+      seasons: [],
     })
   })
 

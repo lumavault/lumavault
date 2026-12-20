@@ -140,6 +140,8 @@ export interface TmdbTitleDetails {
   trailers: TmdbTrailer[]
   /** Recommendations first, topped up from similar titles, up to 20. */
   similar: TmdbSimilarTitle[]
+  /** Every season of a series, specials included, in TMDB's order. Empty for a movie. */
+  seasons: TmdbSeasonSummary[]
 }
 
 export interface TmdbTitleDetailsOptions {

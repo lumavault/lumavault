@@ -49,6 +49,14 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Returns one season of any series, in the library or not, for its title page: stored
+  // episodes from the library and missing ones from TMDB, each once with its state. With TMDB
+  // unreachable only stored episodes are listed and checked is false. NotFound when neither the
+  // library nor TMDB has the season.
+  rpc GetTitleSeason(GetTitleSeasonRequest) returns (GetTitleSeasonResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // My List. Per-person saved movies and series. Require Cinema access.
 
   // Saves a movie or series, in the library or not, to the caller's My List. Only the key's
@@ -522,6 +530,24 @@ message GetTitleResponse {
   repeated Trailer trailers = 9;
   // Similar titles in display order, in the library or not. Library titles carry library_id.
   repeated CatalogSearchResult similar_titles = 10;
+  // Every season of a series on TMDB, specials (season 0) included, by season number. Empty for
+  // a movie or when TMDB could not be reached; the series' stored seasons still list.
+  repeated CatalogSeasonSummary seasons = 12;
+}
+
+message GetTitleSeasonRequest {
+  int32 tmdb_series_id = 1;
+  uint32 season_number = 2;
+}
+
+message GetTitleSeasonResponse {
+  uint32 season_number = 1;
+  // Stored and missing episodes by episode number. A stored episode carries its library ID and
+  // TMDB's current numbers. A missing one has an empty id, available false, a still_url through
+  // the API image proxy, and state Not in library or Requested.
+  repeated Episode episodes = 2;
+  // False when TMDB could not be reached, so only stored episodes are listed.
+  bool checked = 3;
 }
 
 // OutsideTitle holds the basics of a movie or series that is not in the library.

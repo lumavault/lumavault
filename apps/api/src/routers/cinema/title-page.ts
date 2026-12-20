@@ -24,10 +24,14 @@ import { getTitleTrailers } from '#/data/cinema/trailer/get-trailer.js'
 import type { DbOrTx } from '#/db/index.js'
 import { parseInput, requiredUuidSchema } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
-import { getOutsideTitle } from '#/services/cinema-titles/index.js'
+import {
+  fetchTitleDetails,
+  getOutsideTitle,
+} from '#/services/cinema-titles/index.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
 import {
+  catalogSeasonSummariesToWire,
   createArtUrlSigner,
   movieToWire,
   requireCinemaAccess,
@@ -115,7 +119,7 @@ async function getSeriesTitle(
   }
   // A playable episode is playable whatever its jobs say, so only the rest need a lookup.
   const missing = episodes.filter((ep) => ep.addedAt === null)
-  const [jobs, details] = await Promise.all([
+  const [jobs, details, tmdb] = await Promise.all([
     getMyLatestRequestedJobs(
       ctx.db,
       userId,
@@ -127,6 +131,8 @@ async function getSeriesTitle(
       })),
     ),
     getTitleDetails(ctx.db, { kind: 'series', id: series.id }),
+    // Only the season list comes from TMDB; stored episodes list without it.
+    fetchTitleDetails(ctx, 'series', series.tmdbId),
   ])
   const episodeKey = (e: {
     seasonNumber: number | null
@@ -149,6 +155,7 @@ async function getSeriesTitle(
       value: seriesToWire(series, episodes, artUrl, states),
     },
     ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
+    seasons: catalogSeasonSummariesToWire(tmdb?.seasons ?? []),
   }
 }
 

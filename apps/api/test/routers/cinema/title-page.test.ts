@@ -471,6 +471,67 @@ describe('GetTitle', () => {
     ])
   })
 
+  it('lists every TMDB season of a library series, and none when TMDB is down', async () => {
+    const series = await insertSeries({ tmdbId: 1399 })
+    await insertEpisode(series.id, { seasonNumber: 1, episodeNumber: 1 })
+    tmdbTitles.set(
+      'series:1399',
+      titleDetails({
+        tmdbId: 1399,
+        seasons: [
+          {
+            seasonNumber: 2,
+            name: 'Season 2',
+            episodeCount: 10,
+            airDate: null,
+          },
+          {
+            seasonNumber: 0,
+            name: 'Specials',
+            episodeCount: 3,
+            airDate: '2010-01-01',
+          },
+          {
+            seasonNumber: 1,
+            name: 'Season 1',
+            episodeCount: 10,
+            airDate: null,
+          },
+        ],
+      }),
+    )
+    const request = {
+      title: {
+        case: 'tmdb' as const,
+        value: { kind: CatalogKind.SERIES, tmdbId: 1399 },
+      },
+    }
+
+    const res = await cinemaClient(alice.headers).getTitle(request)
+
+    expect(
+      res.seasons.map((s) => [
+        s.seasonNumber,
+        s.name,
+        s.episodeCount,
+        s.airDate,
+      ]),
+    ).toEqual([
+      [0, 'Specials', 3, '2010-01-01'],
+      [1, 'Season 1', 10, ''],
+      [2, 'Season 2', 10, ''],
+    ])
+
+    ctx.tmdb = fakeTmdb()
+    tmdbDown = true
+    const down = await cinemaClient(alice.headers).getTitle(request)
+    expect(down.seasons).toEqual([])
+    if (down.title.case !== 'series') {
+      throw new Error('expected a series')
+    }
+    expect(down.title.value.seasons.map((s) => s.seasonNumber)).toEqual([1])
+  })
+
   it('gives a series with no playable episode the state of its first episode', async () => {
     const series = await insertSeries({ tmdbId: 1400 })
     await insertEpisode(series.id, { seasonNumber: 1, episodeNumber: 1 })
@@ -687,6 +748,9 @@ describe('GetTitle', () => {
         releaseYear: 2011,
         posterPath: '/s.jpg',
         backdropPath: null,
+        seasons: [
+          { seasonNumber: 1, name: 'Season 1', episodeCount: 8, airDate: null },
+        ],
       }),
     )
 
@@ -707,6 +771,9 @@ describe('GetTitle', () => {
       },
     })
     expect(res.crew.map((c) => c.role)).toEqual([CrewRole.CREATOR])
+    expect(res.seasons.map((s) => [s.seasonNumber, s.episodeCount])).toEqual([
+      [1, 8],
+    ])
   })
 
   it("returns stored basics as Couldn't check when TMDB is down, and Unavailable with none", async () => {
