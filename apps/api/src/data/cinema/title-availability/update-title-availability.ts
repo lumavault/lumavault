@@ -30,3 +30,18 @@ export async function updateTitleAvailability(
       )
   }
 }
+
+/**
+ * Makes every title whose last answer was this one due now, keeping the answer until it is
+ * checked again. Used when the set of enabled sources changes.
+ */
+export async function makeTitlesDue(
+  db: DbOrTx,
+  answer: 'yes' | 'no',
+  now: Date,
+): Promise<void> {
+  await db
+    .update(cinemaTitleAvailability)
+    .set({ dueAt: now })
+    .where(eq(cinemaTitleAvailability.answer, answer))
+}
