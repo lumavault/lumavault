@@ -1,6 +1,12 @@
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ShelfKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CatalogSearchResultSchema,
+  ShelfItemSchema,
+  ShelfKind,
+  ShelfSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
@@ -211,6 +217,48 @@ describe('Cinema home', () => {
     expect(
       row('Science Fiction').getByRole('link', { name: 'Andor' }),
     ).toHaveAttribute('href', '/series/s-andor')
+  })
+
+  it('shows outside titles on a shelf with the outside card, no badge and My List', async () => {
+    const outside = (tmdbId: number, kind: CatalogKind, title: string) =>
+      create(ShelfItemSchema, {
+        item: {
+          case: 'outsideTitle',
+          value: create(CatalogSearchResultSchema, {
+            kind,
+            tmdbId,
+            title,
+            releaseYear: 2021,
+          }),
+        },
+      })
+    renderHome(
+      makeHome({
+        shelves: [
+          create(ShelfSchema, {
+            kind: ShelfKind.BECAUSE_YOU_WATCHED,
+            title: 'Because you watched Arrival',
+            items: [
+              outside(438631, CatalogKind.MOVIE, 'Dune'),
+              outside(94997, CatalogKind.SERIES, 'House of the Dragon'),
+            ],
+          }),
+        ],
+      }),
+    )
+
+    await screen.findByRole('region', { name: 'Because you watched Arrival' })
+    const shelf = row('Because you watched Arrival')
+    expect(shelf.getByRole('link', { name: 'Dune' })).toHaveAttribute(
+      'href',
+      '/title/movie/438631',
+    )
+    expect(
+      shelf.getByRole('link', { name: 'House of the Dragon' }),
+    ).toHaveAttribute('href', '/title/series/94997')
+    expect(shelf.queryByText('Not in library')).not.toBeInTheDocument()
+    expect(shelf.getAllByRole('button', { name: /my list/i })).toHaveLength(2)
+    expect(shelf.queryByRole('button', { name: /request/i })).toBeNull()
   })
 
   it('shows the title when a poster is missing', async () => {
