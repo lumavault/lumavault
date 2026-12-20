@@ -71,6 +71,47 @@ func TestJobStatsAverageAndTimeLeft(t *testing.T) {
 	}
 }
 
+func TestTimeLeftStaysSteadyThroughPieceBursts(t *testing.T) {
+	const total = 10_000_000
+	t0 := time.Now()
+	var m meter
+	var bytes uint64
+	leftAt := func(s int) float64 {
+		at := t0.Add(time.Duration(s) * time.Second)
+		m.add(at, bytes)
+		st := jobStats(&m, at, bytes, total)
+		if st.SecondsLeft == nil {
+			t.Fatalf("no time left at %d s", s)
+		}
+		return float64(st.GetSecondsLeft())
+	}
+	// A verified 8000 byte piece every 8 seconds is 1000 bytes a second on average, while the
+	// 10 second window sees one or two pieces.
+	m.add(t0, 0)
+	for s := 1; s <= 120; s++ {
+		if s%8 == 0 {
+			bytes += 8000
+		}
+		if s <= 60 {
+			m.add(t0.Add(time.Duration(s)*time.Second), bytes)
+			continue
+		}
+		want := float64(total-bytes) / 1000
+		if got := leftAt(s); got < want*0.85 || got > want*1.15 {
+			t.Fatalf("time left at %d s = %.0f, want within 15%% of %.0f", s, got, want)
+		}
+	}
+	// A lasting drop to 250 bytes a second shows within a few minutes.
+	for s := 121; s <= 300; s++ {
+		bytes += 250
+		m.add(t0.Add(time.Duration(s)*time.Second), bytes)
+	}
+	want := float64(total-bytes) / 250
+	if got := leftAt(301); got < want*0.9 || got > want*1.1 {
+		t.Errorf("time left after the drop = %.0f, want within 10%% of %.0f", got, want)
+	}
+}
+
 func TestLiveStatsReportEverySecondUntilTheFetchEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := &reportClient{start: time.Now()}

@@ -421,7 +421,7 @@ describe('Download job sheet live stats', () => {
     const live = within(sheet).getByRole('region', { name: 'Live' })
     expect(await within(live).findByText('4 MB/s')).toBeInTheDocument()
     expect(timing(live, 'Average speed')).toBe('3 MB/s')
-    expect(timing(live, 'Time left')).toBe('1 h 5 min left')
+    expect(timing(live, 'Time left')).toBe('1 h 15 min left')
     expect(timing(live, 'Seeders')).toBe('9')
     expect(timing(live, 'Peers')).toBe('14 active of 60')
     expect(timing(live, 'Pieces')).toBe('120 of 800')
