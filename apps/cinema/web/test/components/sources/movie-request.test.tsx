@@ -1,0 +1,198 @@
+import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CheckRequestableResponseSchema,
+  GetRequestStatusesResponseSchema,
+  ListMyRequestsResponseSchema,
+  MissingAudio,
+  RequestMode,
+  RequestStatus,
+  RequestTitleResponseSchema,
+  type RequestTitleRequest,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { confirmAudio } from '#test/support/audio-language'
+import { makeMovie } from '#test/support/cinema-catalog'
+import { movieTitle, outsideTitle } from '#test/support/cinema-title'
+import { renderCinema } from '#test/support/render-cinema'
+import { describe, expect, it } from 'vitest'
+
+const TMDB_ID = 693134
+const KEY = `movie:${TMDB_ID}`
+const FORBIDDEN_WORDS =
+  /torrent|magnet|add-?on|source|seeder|stream link|https?:\/\//i
+
+// A fake server for one movie outside the library, whose statuses the test sets by hand.
+function renderMovie() {
+  const statuses = new Map<string, RequestStatus>()
+  // Audio language of the movie's job. A request that joins a job keeps the job's language.
+  const audio = new Map<string, string>()
+  const requests: RequestTitleRequest[] = []
+  // Set by a test to refuse requests as the server does when the library is full.
+  const cinema = { full: false }
+  // Set by a test once the movie reached the library behind the viewer's back.
+  const library = { movieId: '' }
+
+  const rendered = renderCinema({
+    initialPath: `/title/movie/${TMDB_ID}`,
+    cinemaHandlers: {
+      getTitle: () =>
+        library.movieId
+          ? movieTitle(
+              makeMovie({
+                id: library.movieId,
+                tmdbId: TMDB_ID,
+                title: 'Dune: Part Two',
+              }),
+            )
+          : outsideTitle(CatalogKind.MOVIE, TMDB_ID, {
+              title: 'Dune: Part Two',
+            }),
+    },
+    sourcesHandlers: {
+      checkRequestable: () =>
+        create(CheckRequestableResponseSchema, { requestable: true }),
+      listMyRequests: () => create(ListMyRequestsResponseSchema),
+      getRequestStatuses: (req) =>
+        create(GetRequestStatusesResponseSchema, {
+          titles: req.targets.flatMap((target) => {
+            const status = statuses.get(KEY)
+            return status === undefined
+              ? []
+              : [{ target, status, audioLanguage: audio.get(KEY) }]
+          }),
+        }),
+      requestTitle: (req) => {
+        requests.push(req)
+        if (cinema.full) {
+          throw new ConnectError('full', Code.ResourceExhausted)
+        }
+        if (library.movieId) {
+          throw new ConnectError('in library', Code.AlreadyExists)
+        }
+        statuses.set(KEY, RequestStatus.REQUESTED)
+        if (!audio.has(KEY)) {
+          audio.set(KEY, req.audioLanguage)
+        }
+        return create(RequestTitleResponseSchema)
+      },
+    },
+  })
+  return { ...rendered, statuses, audio, requests, cinema, library }
+}
+
+async function findEnabled(name: string) {
+  await screen.findByRole('heading', { level: 1, name: 'Dune: Part Two' })
+  const button = await screen.findByRole('button', { name })
+  await waitFor(() => expect(button).toBeEnabled())
+  return button
+}
+
+describe('Requesting a movie from its title page', () => {
+  it('requests a movie in Hindi that stops when no copy has Hindi audio', async () => {
+    const { requests } = renderMovie()
+
+    fireEvent.click(await findEnabled('When ready'))
+    await confirmAudio({ language: 'Hindi', whenMissing: 'Stop' })
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.mode).toBe(RequestMode.WHEN_READY)
+    expect(requests[0]?.audioLanguage).toBe('hi')
+    expect(requests[0]?.whenAudioMissing).toBe(MissingAudio.STOP)
+    expect(await screen.findByTestId('request-audio')).toHaveTextContent(
+      'Hindi audio',
+    )
+  })
+
+  it('sends the chosen language with Play now', async () => {
+    const { requests } = renderMovie()
+
+    fireEvent.click(await findEnabled('Play now'))
+    await confirmAudio({ language: 'Korean' })
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.mode).toBe(RequestMode.ASAP)
+    expect(requests[0]?.audioLanguage).toBe('ko')
+    expect(requests[0]?.whenAudioMissing).toBe(
+      MissingAudio.FALL_BACK_TO_ENGLISH,
+    )
+  })
+
+  it('sends nothing when the viewer cancels the language choice', async () => {
+    const { requests } = renderMovie()
+
+    fireEvent.click(await findEnabled('When ready'))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Request in which language?',
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(requests).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled()
+  })
+
+  it('shows the language of a download the viewer joined, not the one they picked', async () => {
+    const { audio, requests } = renderMovie()
+    // Another household already asked for the movie in Japanese.
+    audio.set(KEY, 'ja')
+
+    fireEvent.click(await findEnabled('When ready'))
+    await confirmAudio({ language: 'Hindi' })
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(await screen.findByTestId('request-audio')).toHaveTextContent(
+      'Japanese audio',
+    )
+  })
+
+  it('says Cinema is full when a request is refused, and When ready still works later', async () => {
+    const { cinema, requests } = renderMovie()
+    cinema.full = true
+
+    fireEvent.click(await findEnabled('When ready'))
+    await confirmAudio()
+
+    expect(
+      await screen.findByText('Cinema is full right now. Try again later.'),
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
+    expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled()
+
+    cinema.full = false
+    fireEvent.click(screen.getByRole('button', { name: 'When ready' }))
+    await confirmAudio()
+    expect(
+      await screen.findByText('Downloading to library'),
+    ).toBeInTheDocument()
+    expect(requests).toHaveLength(2)
+  })
+
+  it('offers Request again when a movie is Unavailable', async () => {
+    const { statuses, requests } = renderMovie()
+    statuses.set(KEY, RequestStatus.UNAVAILABLE)
+
+    expect(await screen.findByText('Unavailable')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Request again' }))
+    await confirmAudio()
+
+    expect(
+      await screen.findByText('Downloading to library'),
+    ).toBeInTheDocument()
+    expect(requests).toHaveLength(1)
+  })
+
+  it('opens the library page when the movie reached the library meanwhile', async () => {
+    const { library, router } = renderMovie()
+    const request = await findEnabled('When ready')
+    library.movieId = 'm-2'
+
+    fireEvent.click(request)
+    await confirmAudio()
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/movie/m-2'),
+    )
+  })
+})

@@ -34,7 +34,6 @@ const FIRST_PAGE = [
 ]
 const SECOND_PAGE = [makeMovie({ id: 'm-3', title: 'Sicario' })]
 const BEAR = makeSeries({ id: 's-1', tmdbId: 11, title: 'The Bear' })
-const ALL_TITLES = [...FIRST_PAGE, ...SECOND_PAGE]
 
 const GENRES = [
   create(GenreSchema, { id: 'g-drama', name: 'Drama' }),
@@ -73,13 +72,6 @@ function renderBrowse(initialPath = '/browse', genresFail = false) {
         if (req.genreId === 'g-drama') {
           return create(ListTitlesResponseSchema, {
             items: req.kind === CatalogKind.MOVIE ? [] : [seriesItem(BEAR)],
-          })
-        }
-        if (req.query) {
-          return create(ListTitlesResponseSchema, {
-            items: ALL_TITLES.filter((movie) =>
-              movie.title.toLowerCase().includes(req.query.toLowerCase()),
-            ).map(movieItem),
           })
         }
         if (req.kind === CatalogKind.SERIES) {

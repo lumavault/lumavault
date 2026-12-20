@@ -143,19 +143,27 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
   }
 }
 
-// Reloads the cached searches, so a title that reached the library shows as a library card. Search
-// results reload only when shown again, so a title turning Ready never fans out one TMDB call per
-// query typed.
-function useRefreshSearchResults(): () => Promise<void> {
+// Reloads the cached searches and title calls, so a title that reached the library shows as a
+// library card and its title page moves to the library page. Search results reload only when shown
+// again, so a title turning Ready never fans out one TMDB call per query typed.
+function useRefreshSearchResults(): () => Promise<unknown> {
   const queryClient = useQueryClient()
   return React.useCallback(
     () =>
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: CinemaService.method.searchTitles,
-          cardinality: 'finite',
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.searchTitles,
+            cardinality: 'finite',
+          }),
         }),
-      }),
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.getTitle,
+            cardinality: 'finite',
+          }),
+        }),
+      ]),
     [queryClient],
   )
 }
