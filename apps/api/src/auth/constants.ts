@@ -37,6 +37,8 @@ export const TICKET_PREFIX = 'v1.'
 export const UPLOAD_TICKET_TTL_SECONDS = 24 * 60 * 60
 export const READ_TICKET_TTL_SECONDS = 6 * 60 * 60
 export const TICKET_CLOCK_SKEW_SECONDS = 30
+// An offline download's HLS master, and every playlist and read ticket under it, lasts this long.
+export const DOWNLOAD_PLAYLIST_TTL_SECONDS = 7 * 24 * 60 * 60
 // Play now relay tickets use the same format under their own secret and are checked against
 // sdk/testdata/relay-ticket-vectors.json, which the downloader's relay also passes.
 export const RELAY_TICKET_TTL_SECONDS = 6 * 60 * 60
