@@ -5,6 +5,7 @@ import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media
 import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
 import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
 import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
+import { log } from '#/lib/logger.js'
 import type { ApiModule } from '#/server/modules.js'
 import { getOriginalLanguage } from '#/services/cinema-library/index.js'
 
@@ -34,10 +35,24 @@ export const module: ApiModule = {
     const readRange = createGatewayRangeReader(ctx)
 
     // The sweep saves most layouts; one it has not reached yet is read from the Gateway, and
-    // the master request saves it moments later.
-    const loadLayout = async (objectId: string): Promise<ObjectLayout | null> =>
-      (await listObjectLayouts(ctx.db, [objectId])).get(objectId) ??
-      (await readObjectLayout(ctx, objectId, readRange))
+    // the master request saves it moments later. An unreadable one counts as an unknown codec.
+    const loadLayout = async (
+      objectId: string,
+    ): Promise<ObjectLayout | null> => {
+      const saved = (await listObjectLayouts(ctx.db, [objectId])).get(objectId)
+      if (saved) {
+        return saved
+      }
+      try {
+        return await readObjectLayout(ctx, objectId, readRange)
+      } catch (err) {
+        log().error(
+          { err, object_id: objectId },
+          'failed to read an object layout',
+        )
+        return null
+      }
+    }
 
     router.rpc(CinemaService.method.startDownload, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
@@ -61,12 +76,11 @@ export const module: ApiModule = {
       const audioTracks = allAudioTracks.filter(
         (track) => track.objectId !== null,
       )
-      if (
-        videoVariant === null ||
-        audioTracks.length === 0 ||
-        !supportsHlsContainer(req.capabilities)
-      ) {
+      if (videoVariant === null || audioTracks.length === 0) {
         throw noPlayableSourceError(target, `${target.kind} has no HLS file`)
+      }
+      if (!supportsHlsContainer(req.capabilities)) {
+        throw noPlayableSourceError(target, 'device does not play HLS')
       }
       const layout = await loadLayout(videoVariant.objectId)
       if (!supportsVideoCodec(req.capabilities, layout?.codec)) {

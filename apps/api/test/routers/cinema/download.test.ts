@@ -64,7 +64,24 @@ import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+
+// Spies on next-episode queueing, which needs enabled sources to leave any trace in the database.
+const queueNextEpisode = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('#/routers/cinema-sources/auto-queue.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  queueNextEpisode,
+  // loadModules reads module from every router file, and this one registers nothing.
+  module: undefined,
+}))
 
 let database: TestDatabase
 let gw: TestGateway
@@ -263,6 +280,29 @@ async function insertFile(
   return file!
 }
 
+// Stores bytes in the running test Gateway and claims them, returning the object ID.
+async function uploadToGateway(bytes: Uint8Array): Promise<string> {
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const upload = await sdk.prepareUpload(bytes)
+  const { uploadTicket } = await iamClient(
+    app,
+    superAdmin.headers,
+  ).prepareUpload({
+    app: App.CINEMA,
+    sizeBytes: BigInt(bytes.byteLength),
+    sharedLibrary: true,
+    manifestHash: upload.manifestHash,
+  })
+  const uploaded = await sdk.upload(upload, {
+    namespace: Namespace.CINEMA,
+    filename: 'video.mp4',
+    mimeType: 'video/mp4',
+    ticket: uploadTicket,
+  })
+  await claim(uploaded.id, bytes.byteLength)
+  return uploaded.id
+}
+
 async function eventsFor(userId: string) {
   return database.db
     .select()
@@ -313,6 +353,7 @@ beforeAll(async () => {
 }, 120_000)
 
 beforeEach(async () => {
+  queueNextEpisode.mockClear()
   await database.db.delete(cinemaPlaybackEvents)
   await database.db.delete(cinemaObjectLayouts)
   await database.db.delete(cinemaMediaFiles)
@@ -435,7 +476,17 @@ describe('StartDownload', () => {
     expect(reply.series?.id).toBe(series.id)
     expect(reply.episode?.id).toBe(first!.id)
 
-    const events = await eventsFor(alice.id)
+    // Unlike GetPlayback, a download never queues the next episode.
+    expect(queueNextEpisode).not.toHaveBeenCalled()
+    await cinemaClient(alice.headers).getPlayback({
+      target: episodeRef(first!.id),
+      capabilities: IPHONE,
+    })
+    expect(queueNextEpisode).toHaveBeenCalledTimes(1)
+
+    const events = (await eventsFor(alice.id)).filter(
+      (event) => event.kind === 'offline_download',
+    )
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({
       episodeId: first!.id,
@@ -485,11 +536,18 @@ describe('StartDownload', () => {
         capabilities: { ...IPHONE, containers: ['mp4'] },
       },
     ]
+    const messages = []
     for (const request of cases) {
       const err = await catchConnectError(client.startDownload(request))
       expect(err?.code).toBe(Code.FailedPrecondition)
       expect(err?.findDetails(NoPlayableSourceErrorSchema)).toHaveLength(1)
+      messages.push(err?.rawMessage)
     }
+    expect(messages).toEqual([
+      'movie has no playable source',
+      'movie has no HLS file',
+      'device does not play HLS',
+    ])
     expect(await eventsFor(alice.id)).toEqual([])
   })
 
@@ -527,32 +585,47 @@ describe('StartDownload', () => {
   })
 
   it('reads the codec from the Gateway when the variant has no saved layout', async () => {
-    const video = h264Fmp4()
-    const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-    const upload = await sdk.prepareUpload(video.bytes)
-    const { uploadTicket } = await iamClient(
-      app,
-      superAdmin.headers,
-    ).prepareUpload({
-      app: App.CINEMA,
-      sizeBytes: BigInt(video.bytes.byteLength),
-      sharedLibrary: true,
-      manifestHash: upload.manifestHash,
-    })
-    const uploaded = await sdk.upload(upload, {
-      namespace: Namespace.CINEMA,
-      filename: 'video.mp4',
-      mimeType: 'video/mp4',
-      ticket: uploadTicket,
-    })
-    await claim(uploaded.id, video.bytes.byteLength)
+    const videoObjectId = await uploadToGateway(h264Fmp4().bytes)
     const movie = await insertMovie()
-    await insertFile({ movieId: movie.id }, { videoObjectId: uploaded.id })
+    await insertFile({ movieId: movie.id }, { videoObjectId })
 
     const reply = await cinemaClient(alice.headers).startDownload({
       target: movieRef(movie.id),
       capabilities: IPHONE,
     })
     expect(reply.master?.url).toContain('master.m3u8')
+  })
+
+  it('refuses a variant whose layout cannot be read, and logs a Gateway failure', async () => {
+    const missing = await insertMovie()
+    const missingId = `obj-video-${randomUUID()}`
+    await claim(missingId)
+    await insertFile({ movieId: missing.id }, { videoObjectId: missingId })
+    const outage = await insertMovie()
+    const outageId = `obj-video-${randomUUID()}`
+    await claim(outageId)
+    await insertFile({ movieId: outage.id }, { videoObjectId: outageId })
+    const client = cinemaClient(alice.headers)
+    const stat = vi.spyOn(ctx.gateway, 'stat')
+    const logs = captureLogs()
+    try {
+      for (const movie of [missing, outage]) {
+        if (movie === outage) {
+          stat.mockRejectedValueOnce(new Error('gateway down'))
+        }
+        const err = await catchConnectError(
+          client.startDownload({
+            target: movieRef(movie.id),
+            capabilities: IPHONE,
+          }),
+        )
+        expect(err?.code).toBe(Code.FailedPrecondition)
+        expect(err?.rawMessage).toBe('movie has no video this device plays')
+      }
+      expect(logs.lines('error')).toHaveLength(1)
+    } finally {
+      stat.mockRestore()
+      logs.restore()
+    }
   })
 })
