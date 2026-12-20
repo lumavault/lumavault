@@ -104,8 +104,10 @@ async function storeObject(): Promise<string> {
 }
 
 interface FileOptions {
-  /** Null for a hand upload, which has no probed quality and no job. */
+  /** Null for a file with no probed quality. */
   preset?: '1080p' | '4k' | null
+  /** Added with the ingest tool, so no job made it. */
+  ingested?: boolean
   ruleVersion?: number | null
   hls?: boolean
   matched?: boolean
@@ -144,7 +146,7 @@ async function addMovieFile(options: FileOptions = {}) {
       .insert(cinemaVideoVariants)
       .values({ mediaFileId: file!.id, objectId: await storeObject() })
   }
-  if (preset !== null) {
+  if (!options.ingested) {
     await ctx.db.insert(cinemaDownloadJobs).values({
       tmdbMovieId: tmdbId,
       displayTitle: `Movie ${tmdbId}`,
@@ -322,7 +324,7 @@ describe('redownloadOldFiles', () => {
     expect(job!.candidates!.map((c) => c.streamTitle)).toEqual(['movie-4k-web'])
   })
 
-  it('aims a hand upload at the upgrade preset', async () => {
+  it('aims a file with no probed quality at the upgrade preset', async () => {
     const file = await addMovieFile({ preset: null })
 
     await redownloadOldFiles(ctx)
@@ -334,6 +336,14 @@ describe('redownloadOldFiles', () => {
       requestedAudioLanguage: null,
       originalLanguage: 'en',
     })
+  })
+
+  it('leaves files added with the ingest tool alone', async () => {
+    const file = await addMovieFile({ ingested: true })
+
+    expect((await redownloadOldFiles(ctx)).queued).toBe(0)
+    expect(await redownloadsFor(file.tmdbId)).toHaveLength(0)
+    expect((await fileRow(file.fileId))!.backfillState).toBeNull()
   })
 
   it('skips unmatched files and titles with an active job', async () => {

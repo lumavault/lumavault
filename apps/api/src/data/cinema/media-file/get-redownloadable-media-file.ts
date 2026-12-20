@@ -56,9 +56,10 @@ export function titleHasActiveJob(
 }
 
 /**
- * Matched files made by a conversion rule older than ruleVersion, or before versions were
- * recorded, that are not queued or failed in the backfill and whose title has no active job. Oldest
- * first. Each carries the audio choice of the newest job that made it, if any.
+ * Matched downloaded files made by a conversion rule older than ruleVersion, or before versions
+ * were recorded, that are not queued or failed in the backfill and whose title has no active job.
+ * Oldest first. Files added with the ingest tool have no job and are left alone. Each carries the
+ * audio choice of the newest job that made it.
  */
 export async function getRedownloadableMediaFiles(
   db: DbOrTx,
@@ -91,7 +92,6 @@ export async function getRedownloadableMediaFiles(
         title: cinemaEpisodes.title,
       },
       series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
-      // Led by a column that is never null, since Drizzle reads a null first column as no row.
       madeBy: {
         id: madeBy.id,
         audioLanguage: madeBy.audioLanguage,
@@ -102,7 +102,7 @@ export async function getRedownloadableMediaFiles(
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, f.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
-    .leftJoinLateral(madeBy, sql`true`)
+    .innerJoinLateral(madeBy, sql`true`)
     .where(
       and(
         or(
@@ -124,8 +124,8 @@ export async function getRedownloadableMediaFiles(
         mediaFileId: file.id,
         matchedPreset: file.matchedPreset,
         durationMs: file.durationMs,
-        audioLanguage: madeBy?.audioLanguage ?? null,
-        whenAudioMissing: madeBy?.whenAudioMissing ?? null,
+        audioLanguage: madeBy.audioLanguage,
+        whenAudioMissing: madeBy.whenAudioMissing,
       }
       if (movie) {
         return [

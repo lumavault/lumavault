@@ -109,12 +109,12 @@ export interface UpgradableMediaFile {
   episodeTitle: string | null
 }
 
-/** A matched file made by an older conversion rule, with what its re-download needs. */
+/** A matched downloaded file made by an older conversion rule, with what its re-download needs. */
 export interface RedownloadableMediaFile {
   mediaFileId: string
-  /** The stored copy's preset, null for a hand upload. */
+  /** The stored copy's preset, null when it was never probed. */
   matchedPreset: QualityPresetValue | null
-  /** The stored copy's runtime, null for a hand upload. */
+  /** The stored copy's runtime, null when it was never probed. */
   durationMs: bigint | null
   target: DownloadTarget
   /** The movie title, or the series title for an episode. */
@@ -123,6 +123,6 @@ export interface RedownloadableMediaFile {
   episodeTitle: string | null
   /** The audio language the job that made the file asked for, null for the original language. */
   audioLanguage: string | null
-  /** What that job did with no release in its language, null for a hand upload. */
+  /** What that job did with no release in its language. */
   whenAudioMissing: MissingAudioValue | null
 }
