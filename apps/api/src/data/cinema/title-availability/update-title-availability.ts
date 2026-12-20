@@ -1,0 +1,31 @@
+import type { DbOrTx } from '#/db/index.js'
+import { cinemaTitleAvailability } from '#/db/schemas/cinema/title-availability.js'
+import { and, eq } from 'drizzle-orm'
+
+import type { AvailabilityCheck } from './types.js'
+
+/**
+ * Stores check answers. A yes or no replaces the last answer and its check time; an unknown
+ * keeps both. Every check sets the title's next due time.
+ */
+export async function updateTitleAvailability(
+  db: DbOrTx,
+  checks: AvailabilityCheck[],
+  now: Date,
+): Promise<void> {
+  for (const check of checks) {
+    await db
+      .update(cinemaTitleAvailability)
+      .set(
+        check.answer === 'unknown'
+          ? { dueAt: check.dueAt }
+          : { answer: check.answer, checkedAt: now, dueAt: check.dueAt },
+      )
+      .where(
+        and(
+          eq(cinemaTitleAvailability.kind, check.title.kind),
+          eq(cinemaTitleAvailability.tmdbId, check.title.tmdbId),
+        ),
+      )
+  }
+}
