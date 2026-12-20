@@ -103,6 +103,8 @@ interface FileOptions {
   downloaded?: boolean
   addedDaysAgo?: number
   checkedAt?: Date | null
+  /** The language the job that made the file asked for. */
+  audioLanguage?: string
 }
 
 /** Stores a movie with one file, by default a 1080p download added a day ago. */
@@ -143,6 +145,13 @@ async function addMovieFile(options: FileOptions = {}) {
       priority: 'medium',
       status: 'ready',
       mediaFileId: file!.id,
+      ...(options.audioLanguage
+        ? {
+            audioLanguage: options.audioLanguage,
+            requestedAudioLanguage: options.audioLanguage,
+            whenAudioMissing: 'stop' as const,
+          }
+        : {}),
     })
   }
   return { tmdbId, fileId: file!.id }
@@ -256,6 +265,38 @@ describe('upgradeLowCopies', () => {
     })
     expect(again.queued).toBe(0)
     expect(await activeJobsFor(tmdbId)).toHaveLength(1)
+  })
+
+  it('asks for the language the file was requested in, with the audio check on', async () => {
+    offered = [candidate('movie-4k-hindi', { languages: ['hi'] })]
+    const { tmdbId } = await addMovieFile({ audioLanguage: 'hi' })
+
+    await upgradeLowCopies(ctx, { now: () => NOW })
+
+    const [job] = await activeJobsFor(tmdbId)
+    expect(job).toMatchObject({
+      kind: 'upgrade',
+      audioLanguage: 'hi',
+      requestedAudioLanguage: 'hi',
+      whenAudioMissing: 'stop',
+      originalLanguage: 'en',
+      audioCheck: true,
+    })
+  })
+
+  it('stores the original language for a file in its original language', async () => {
+    offered = [candidate('movie-4k-web')]
+    const { tmdbId } = await addMovieFile()
+
+    await upgradeLowCopies(ctx, { now: () => NOW })
+
+    const [job] = await activeJobsFor(tmdbId)
+    expect(job).toMatchObject({
+      audioLanguage: null,
+      requestedAudioLanguage: null,
+      originalLanguage: 'en',
+      audioCheck: true,
+    })
   })
 
   it('records the check and queues nothing when no copy is better', async () => {

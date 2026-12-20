@@ -107,6 +107,10 @@ export interface UpgradableMediaFile {
   title: string
   /** The episode name for an episode, null for a movie. */
   episodeTitle: string | null
+  /** The audio language the job that made the file asked for, null for the original language. */
+  audioLanguage: string | null
+  /** What that job did with no release in its language. */
+  whenAudioMissing: MissingAudioValue | null
 }
 
 /** A matched downloaded file made by an older conversion rule, with what its re-download needs. */

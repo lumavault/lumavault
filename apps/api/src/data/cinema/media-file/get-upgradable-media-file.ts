@@ -9,6 +9,7 @@ import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import {
   and,
   asc,
+  desc,
   eq,
   exists,
   gt,
@@ -26,7 +27,7 @@ import type { UpgradableMediaFile, UpgradableMediaFileFilter } from './types.js'
 /**
  * Downloaded files stored below the upgrade preset, added after addedAfter, not checked since
  * checkedBefore, and whose title has no queued or downloading job. Never-checked files come
- * first, then the longest unchecked. Hand uploads have no job pointing at them and no recorded
+ * first, then the longest unchecked. Each carries the audio choice of the newest job that made it. Hand uploads have no job pointing at them and no recorded
  * quality, so they never match.
  */
 export async function getUpgradableMediaFiles(
@@ -35,6 +36,17 @@ export async function getUpgradableMediaFiles(
 ): Promise<UpgradableMediaFile[]> {
   const f = cinemaMediaFiles
   const job = cinemaDownloadJobs
+  const madeBy = db
+    .select({
+      id: job.id,
+      audioLanguage: job.requestedAudioLanguage,
+      whenAudioMissing: job.whenAudioMissing,
+    })
+    .from(job)
+    .where(eq(job.mediaFileId, f.id))
+    .orderBy(desc(job.createdAt))
+    .limit(1)
+    .as('made_by')
   const rows = await db
     .select({
       file: {
@@ -49,11 +61,18 @@ export async function getUpgradableMediaFiles(
         title: cinemaEpisodes.title,
       },
       series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
+      // Led by a column that is never null, since Drizzle reads a null first column as no row.
+      madeBy: {
+        id: madeBy.id,
+        audioLanguage: madeBy.audioLanguage,
+        whenAudioMissing: madeBy.whenAudioMissing,
+      },
     })
     .from(f)
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, f.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .leftJoinLateral(madeBy, sql`true`)
     .where(
       and(
         isNotNull(f.matchedPreset),
@@ -83,11 +102,13 @@ export async function getUpgradableMediaFiles(
     .limit(filter.limit)
 
   return rows.flatMap<UpgradableMediaFile>(
-    ({ file, movie, episode, series }) => {
+    ({ file, movie, episode, series, madeBy }) => {
       const base = {
         mediaFileId: file.id,
         matchedPreset: file.matchedPreset!,
         durationMs: file.durationMs!,
+        audioLanguage: madeBy?.audioLanguage ?? null,
+        whenAudioMissing: madeBy?.whenAudioMissing ?? null,
       }
       if (movie) {
         return [
