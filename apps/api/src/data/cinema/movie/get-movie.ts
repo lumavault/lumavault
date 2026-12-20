@@ -16,9 +16,10 @@ import {
   backdropFullClaim,
   getMovieQuery,
   posterClaim,
+  toCatalogMovie,
   toPlayableMovies,
 } from './get-movie-query.js'
-import type { MovieArtTarget, PlayableMovie } from './types.js'
+import type { CatalogMovie, MovieArtTarget, PlayableMovie } from './types.js'
 
 /** One playable movie with the caller's progress, or null when missing or it has no files. */
 export async function getPlayableMovieById(
@@ -61,6 +62,23 @@ export async function getPlayableMovieIdsByTmdbIds(
     .innerJoin(cinemaMediaFiles, eq(cinemaMediaFiles.movieId, cinemaMovies.id))
     .where(inArray(cinemaMovies.tmdbId, tmdbIds))
   return new Map(rows.map((row) => [row.tmdbId, row.id]))
+}
+
+/**
+ * Library movies by TMDB ID, with or without a file, so evicted ones come back marked not
+ * available. TMDB IDs with no library movie are left out.
+ */
+export async function getMoviesByTmdbIds(
+  db: DbOrTx,
+  tmdbIds: number[],
+  userId: string,
+): Promise<CatalogMovie[]> {
+  if (tmdbIds.length === 0) {
+    return []
+  }
+  const { query } = getMovieQuery(db, userId)
+  const rows = await query.where(inArray(cinemaMovies.tmdbId, tmdbIds))
+  return rows.map(toCatalogMovie)
 }
 
 /** Keyset-paged movies whose poster or backdrop needs copying, replacing, or clearing. */

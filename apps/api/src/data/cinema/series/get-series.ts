@@ -20,9 +20,11 @@ import {
   backdropFullClaim,
   getSeriesQuery,
   posterClaim,
+  toCatalogSeriesSummary,
   toPlayableSeries,
 } from './get-series-query.js'
 import type {
+  CatalogSeriesSummary,
   PlayableSeriesSummary,
   SeriesArtTarget,
   SeriesHeader,
@@ -88,6 +90,24 @@ export async function getPlayableSeriesIdsByTmdbIds(
     )
     .where(inArray(cinemaSeries.tmdbId, tmdbIds))
   return new Map(rows.map((row) => [row.tmdbId, row.id]))
+}
+
+/**
+ * Library series by TMDB ID, counting only playable episodes as Browse does, so a fully evicted
+ * series comes back with 0 episodes and marked not available. TMDB IDs with no library series
+ * are left out.
+ */
+export async function getSeriesByTmdbIds(
+  db: DbOrTx,
+  tmdbIds: number[],
+  userId: string,
+): Promise<CatalogSeriesSummary[]> {
+  if (tmdbIds.length === 0) {
+    return []
+  }
+  const { query } = getSeriesQuery(db, userId, 'playableCounts')
+  const rows = await query.where(inArray(cinemaSeries.tmdbId, tmdbIds))
+  return rows.map(toCatalogSeriesSummary)
 }
 
 /** Keyset-paged series whose poster or backdrop needs copying, replacing, or clearing. */
