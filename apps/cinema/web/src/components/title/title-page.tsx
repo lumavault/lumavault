@@ -92,6 +92,8 @@ export function TitlePage({
         <SeriesDetails
           key={response.title.value.id}
           series={response.title.value}
+          state={response.state}
+          summaries={response.seasons}
           details={response}
           extraAction={myList}
         />
@@ -103,6 +105,7 @@ export function TitlePage({
           tmdbId={response.tmdbId}
           state={response.state}
           title={response.title.value}
+          summaries={response.seasons}
           details={response}
           extraAction={myList}
         />

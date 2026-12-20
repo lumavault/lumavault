@@ -3,6 +3,7 @@ import {
   CatalogKind,
   CatalogSearchResultSchema,
   CrewRole,
+  TitleState,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { screen } from '@testing-library/react'
 import { SeriesDetails } from '#/components/series/series-details'
@@ -16,6 +17,7 @@ describe('SeriesDetails', () => {
   it('renders a passed-in action in the button row', async () => {
     renderComponent(
       <SeriesDetails
+        state={TitleState.PLAYABLE}
         series={makeFullSeries({ id: 's1', title: 'Severance' }, [
           makeEpisode(1, 1),
         ])}
@@ -37,6 +39,7 @@ describe('SeriesDetails', () => {
     rated.ageRating = 'TV-MA'
     renderComponent(
       <SeriesDetails
+        state={TitleState.PLAYABLE}
         series={rated}
         details={makeDetails({
           crew: [makeCrew('c1', 'Dan Erickson', CrewRole.CREATOR)],
@@ -59,14 +62,24 @@ describe('SeriesDetails', () => {
       makeEpisode(1, 1),
     ])
     const { unmount } = renderComponent(
-      <SeriesDetails series={series} details={makeDetails()} />,
+      <SeriesDetails
+        state={TitleState.PLAYABLE}
+        series={series}
+        details={makeDetails()}
+      />,
     )
     expect(
       await screen.findByRole('button', { name: 'Trailer' }),
     ).toBeInTheDocument()
     unmount()
 
-    renderComponent(<SeriesDetails series={series} details={NO_DETAILS} />)
+    renderComponent(
+      <SeriesDetails
+        state={TitleState.PLAYABLE}
+        series={series}
+        details={NO_DETAILS}
+      />,
+    )
     await screen.findByRole('heading', { name: 'Season 1' })
     expect(screen.queryByRole('button', { name: 'Trailer' })).toBeNull()
   })
@@ -76,6 +89,7 @@ describe('SeriesDetails similar titles', () => {
   it('puts More like this after the cast and crew', async () => {
     renderComponent(
       <SeriesDetails
+        state={TitleState.PLAYABLE}
         series={makeFullSeries({ id: 's1', title: 'Severance' }, [
           makeEpisode(1, 1),
         ])}

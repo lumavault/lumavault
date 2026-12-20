@@ -2,7 +2,6 @@ import * as React from 'react'
 import type { CatalogEpisodeSummary } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
-  RequestStatus,
   type CatalogSeason,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
@@ -18,12 +17,11 @@ import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useQuery } from '@lumavault/ui/rpc'
 import { EpisodeArt, EpisodeRowFrame } from '#/components/series/episode-list'
 import { EpisodeRequest } from '#/components/sources/episode-request'
-import { RequestControl } from '#/components/sources/request-control'
+import { SeasonRequest } from '#/components/sources/season-request'
 import {
   episodeTarget,
   useRefreshWhenReady,
   useRequestStatuses,
-  useRequestTitle,
   type RequestStatuses,
 } from '#/components/sources/use-request-status'
 import { seasonLabel, seasonOrder } from '#/lib/series'
@@ -60,63 +58,6 @@ function CatalogEpisodeRow({
         </div>
       }
     />
-  )
-}
-
-function SeasonRequest({
-  tmdbSeriesId,
-  season,
-  statuses,
-}: {
-  tmdbSeriesId: number
-  season: CatalogSeason
-  statuses: RequestStatuses
-}) {
-  const { request, isPending } = useRequestTitle()
-  const seasonNumber = season.summary?.seasonNumber ?? 0
-  const episodeStatuses = season.episodes.map((episode) =>
-    statuses.statusOf(
-      episodeTarget(tmdbSeriesId, seasonNumber, episode.episodeNumber),
-    ),
-  )
-  const loaded = episodeStatuses.every((status) => status !== undefined)
-  const ready = episodeStatuses.filter(
-    (status) => status === RequestStatus.READY,
-  ).length
-  const requestable = episodeStatuses.some(
-    (status) =>
-      status === RequestStatus.NOT_REQUESTED ||
-      status === RequestStatus.UNAVAILABLE,
-  )
-  const started = episodeStatuses.some(
-    (status) => status !== undefined && status !== RequestStatus.NOT_REQUESTED,
-  )
-
-  return (
-    <>
-      {loaded && requestable ? (
-        <RequestControl
-          size="sm"
-          status={RequestStatus.NOT_REQUESTED}
-          disabled={isPending}
-          label={seasonLabel(seasonNumber)}
-          onRequest={(audio) =>
-            request(
-              { case: 'season', value: { tmdbSeriesId, seasonNumber } },
-              audio,
-            )
-          }
-        />
-      ) : null}
-      {started ? (
-        <span
-          data-testid="season-ready-count"
-          className="text-sm font-medium text-foreground/75"
-        >
-          {ready} of {season.episodes.length} Ready
-        </span>
-      ) : null}
-    </>
   )
 }
 
@@ -220,7 +161,10 @@ export function CatalogSeasons({ tmdbSeriesId }: { tmdbSeriesId: number }) {
         />
         <SeasonRequest
           tmdbSeriesId={tmdbSeriesId}
-          season={season}
+          seasonNumber={seasonNumber}
+          episodeNumbers={season.episodes.map(
+            (episode) => episode.episodeNumber,
+          )}
           statuses={statuses}
         />
       </div>
