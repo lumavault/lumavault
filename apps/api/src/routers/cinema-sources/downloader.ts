@@ -635,9 +635,25 @@ async function startServing(
 }
 
 /**
+ * True once a job has waited 24 hours for room. A re-download never gives up, since eviction
+ * makes room for it and a file whose re-download ended is never queued again.
+ */
+function storageWaitIsOver(
+  job: DownloadJobRow,
+  waitingSince: Date,
+  now: Date,
+): boolean {
+  return (
+    job.kind !== 'redownload' &&
+    now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS
+  )
+}
+
+/**
  * Deals with a queued job whose expected size does not fit. A Play now job ends at once, since
  * its viewer is waiting to watch. Any other job stays queued and is checked again after the
- * retry wait, keeping its place, until it has waited 24 hours and ends unavailable.
+ * retry wait, keeping its place, until it has waited 24 hours and ends unavailable. A
+ * re-download keeps waiting.
  */
 async function waitOrEndForStorage(
   tx: DbOrTx,
@@ -649,7 +665,7 @@ async function waitOrEndForStorage(
   const gaveUp =
     job.mode === 'asap'
       ? `storage is low: ${refusal}`
-      : now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS
+      : storageWaitIsOver(job, waitingSince, now)
         ? `storage stayed full for 24 hours: ${refusal}`
         : null
   if (gaveUp) {
@@ -1003,7 +1019,7 @@ export const module: ApiModule = {
             throw staleLeaseError()
           }
           const waitingSince = job.waitingSince ?? now
-          if (now.getTime() - waitingSince.getTime() >= STORAGE_WAIT_LIMIT_MS) {
+          if (storageWaitIsOver(job, waitingSince, now)) {
             // Not the copy's fault, so its attempts and release history stay as they are.
             const gaveUp = downloaderError(
               `storage stayed full for 24 hours: ${error}`,

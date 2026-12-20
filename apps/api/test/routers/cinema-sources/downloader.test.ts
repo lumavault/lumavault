@@ -1645,6 +1645,26 @@ describe('WaitForStorage', () => {
     ])
   })
 
+  it('keeps a downloading re-download waiting past 24 hours', async () => {
+    const jobId = await queueJob({ kind: 'redownload' })
+    const task = await claim()
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({
+        waitReason: 'low_storage',
+        waitingSince: new Date(Date.now() - STORAGE_WAIT_LIMIT_MS - HOUR),
+      })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+
+    const res = await sourcesClient(admin.headers).waitForStorage({
+      jobId,
+      leaseToken: task.leaseToken,
+      error: 'gateway is out of space',
+    })
+    expect(res.gaveUp).toBe(false)
+    expect((await jobRow(jobId)).status).toBe('downloading')
+  })
+
   it('ends the job unavailable once it has waited 24 hours', async () => {
     const jobId = await queueJob({})
     const task = await claim()
@@ -3105,6 +3125,28 @@ describe('room check when claiming', () => {
     })
     expect(job.error).toContain('storage stayed full for 24 hours')
     expect((await eventKinds(jobId)).at(-1)).toBe('unavailable')
+  })
+
+  it('keeps a re-download waiting for room past 24 hours', async () => {
+    await leaveRoom(5_000n)
+    const jobId = await queueJob({
+      tmdbMovieId: MOVIE_TMDB_ID,
+      kind: 'redownload',
+      candidates: [{ ...candidate(0), sizeBytes: 10_000 }],
+    })
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({
+        waitReason: 'low_storage',
+        waitingSince: new Date(Date.now() - STORAGE_WAIT_LIMIT_MS - HOUR),
+      })
+      .where(eq(cinemaDownloadJobs.id, jobId))
+
+    expect(await claimedJobId()).toBeUndefined()
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'queued',
+      waitReason: 'low_storage',
+    })
   })
 
   it('refuses a Play now job that cannot fit, and its viewer sees there is no space', async () => {

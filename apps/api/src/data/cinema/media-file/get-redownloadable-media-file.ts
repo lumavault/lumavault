@@ -1,3 +1,4 @@
+import { isActiveJob } from '#/data/cinema/download-job/get-download-job.js'
 import type { DownloadJobKindValue } from '#/data/cinema/download-job/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
@@ -13,7 +14,6 @@ import {
   desc,
   eq,
   exists,
-  inArray,
   isNotNull,
   isNull,
   lt,
@@ -40,7 +40,7 @@ export function titleHasActiveJob(
       .from(job)
       .where(
         and(
-          inArray(job.status, ['queued', 'downloading']),
+          isActiveJob(),
           kind ? eq(job.kind, kind) : undefined,
           or(
             eq(job.tmdbMovieId, cinemaMovies.tmdbId),

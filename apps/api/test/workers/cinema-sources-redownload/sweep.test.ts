@@ -41,6 +41,8 @@ const GIB = 1024 ** 3
 let database: TestDatabase
 let ctx: ModuleContext
 let offered: AddonCandidate[]
+// IMDb IDs whose source lookup fails.
+let failing: Set<string>
 let nextTmdbId = 1
 
 function candidate(
@@ -76,7 +78,10 @@ const fakeAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
-  async getStreams() {
+  async getStreams(_manifestUrl, target) {
+    if (failing.has(target.imdbId)) {
+      throw new Error('source is down')
+    }
     return offered
   },
   async getSeriesEpisodes() {
@@ -206,6 +211,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   offered = [releases.web1080p(), releases.web4k()]
+  failing = new Set()
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaVideoVariants)
   await ctx.db.delete(cinemaMediaFiles)
@@ -361,6 +367,24 @@ describe('redownloadOldFiles', () => {
       .set({ status: 'ready' })
       .where(eq(cinemaDownloadJobs.id, first!.id))
     expect((await redownloadOldFiles(ctx)).queued).toBe(1)
+  })
+
+  it('looks past old files no source answers for', async () => {
+    const stuck = []
+    for (let i = 0; i < REDOWNLOAD_ACTIVE_CAP; i++) {
+      const file = await addMovieFile()
+      failing.add(`tt${String(file.tmdbId).padStart(7, '0')}`)
+      stuck.push(file)
+    }
+    const next = await addMovieFile()
+
+    const summary = await redownloadOldFiles(ctx)
+
+    expect(summary).toMatchObject({ queued: 1, waiting: REDOWNLOAD_ACTIVE_CAP })
+    expect(await redownloadsFor(next.tmdbId)).toHaveLength(1)
+    for (const file of stuck) {
+      expect((await fileRow(file.fileId))!.backfillState).toBeNull()
+    }
   })
 
   it('marks a file failed once its re-download is cancelled, and never queues it again', async () => {
