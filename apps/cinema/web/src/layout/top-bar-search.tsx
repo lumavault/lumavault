@@ -2,41 +2,53 @@ import * as React from 'react'
 import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { cn } from '@lumavault/ui/lib/utils'
 import { useLocation, useNavigate } from '@tanstack/react-router'
-import { parseBrowseSearch } from '#/lib/browse'
+import { parseSearchPageSearch, SEARCH_MIN_LENGTH } from '#/lib/search'
 import { ArrowLeftIcon, SearchIcon, XIcon } from 'lucide-react'
 
 const ICON_BUTTON_CLASS =
   'flex size-9 items-center justify-center rounded-full text-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
 
-// A search icon that opens into a field. Typing shows matching titles on the browse page.
+// A search icon that opens into a field. Typing shows library and outside titles on the Search page.
+// The field stays open on the Search page and starts empty on every other page.
 export function TopBarSearch() {
   const location = useLocation()
   const navigate = useNavigate()
-  const onBrowse = location.pathname === '/browse'
-  const browse = parseBrowseSearch(onBrowse ? location.search : {})
-  const urlQuery = browse.q ?? ''
+  const onSearch = location.pathname === '/search'
+  const search = parseSearchPageSearch(onSearch ? location.search : {})
+  const urlQuery = search.q ?? ''
 
   const inputRef = React.useRef<HTMLInputElement>(null)
-  const [open, setOpen] = React.useState(urlQuery !== '')
+  const [open, setOpen] = React.useState(onSearch)
   const { draft: value, setDraft: setValue } = useDebouncedSearch(
     urlQuery,
     (q) => {
-      // Emptying the field away from the browse page has nothing to clear.
-      if (q === '' && !onBrowse) return
+      // Emptying the field on the Search page shows its prompt; elsewhere there is nothing to clear.
+      if (q === '') {
+        if (onSearch) {
+          void navigate({
+            to: '/search',
+            search: { type: search.type },
+            replace: true,
+          })
+        }
+        return
+      }
+      if (q.length < SEARCH_MIN_LENGTH) return
       void navigate({
-        to: '/browse',
-        search: q ? { q } : {},
-        replace: onBrowse,
+        to: '/search',
+        // Typing on the Search page keeps its type; from anywhere else it starts at All.
+        search: { q, type: onSearch ? search.type : undefined },
+        replace: onSearch,
       })
     },
   )
 
-  // Open or close with the URL when it changes from elsewhere, such as Back or a nav link, but never mid-typing.
+  // Open or close with the page when it changes from elsewhere, such as Back or a nav link, but never mid-typing.
   React.useEffect(() => {
     if (document.activeElement !== inputRef.current) {
-      setOpen(urlQuery !== '')
+      setOpen(onSearch)
     }
-  }, [urlQuery])
+  }, [onSearch, urlQuery])
 
   function openField() {
     setOpen(true)
@@ -100,9 +112,9 @@ export function TopBarSearch() {
             }
           }}
           onBlur={() => {
-            if (value.trim() === '') setOpen(false)
+            if (value.trim() === '' && !onSearch) setOpen(false)
           }}
-          placeholder="Titles"
+          placeholder="Movies and series"
           aria-label="Search titles"
           className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-foreground/50 md:w-36 md:flex-none lg:w-48 [&::-webkit-search-cancel-button]:hidden"
         />

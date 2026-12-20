@@ -7,22 +7,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
+import { TypeSwitch } from '#/components/browse/type-switch'
 import {
   BROWSE_SORT_LABELS,
   DEFAULT_BROWSE_SORT,
   type BrowseSearch,
   type BrowseSort,
-  type BrowseType,
 } from '#/lib/browse'
 
 const ALL_GENRES = 'all'
-
-const TYPES: { type: BrowseType | undefined; label: string }[] = [
-  { type: undefined, label: 'All' },
-  { type: 'movies', label: 'Movies' },
-  { type: 'series', label: 'Series' },
-]
 
 const SORTS = Object.keys(BROWSE_SORT_LABELS) as BrowseSort[]
 
@@ -53,19 +47,7 @@ export function BrowseControls({ search, genres }: BrowseControlsProps) {
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <nav aria-label="Type" className="flex gap-1 rounded-full bg-card p-1">
-        {TYPES.map((item) => (
-          <Link
-            key={item.label}
-            to="/browse"
-            search={(prev) => ({ ...prev, type: item.type })}
-            aria-current={item.type === search.type ? 'page' : undefined}
-            className="rounded-full px-4 py-1.5 text-sm font-medium text-foreground/70 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-foreground aria-[current=page]:text-background motion-reduce:transition-none"
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
+      <TypeSwitch to="/browse" type={search.type} />
       <Select
         items={genreItems}
         value={search.genre ?? ALL_GENRES}

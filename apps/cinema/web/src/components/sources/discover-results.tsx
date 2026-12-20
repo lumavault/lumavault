@@ -1,14 +1,80 @@
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CinemaService,
+  type CatalogSearchResult,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { useQuery } from '@lumavault/ui/rpc'
-import { DiscoverCard } from '#/components/sources/discover-card'
+import { Link } from '@tanstack/react-router'
+import { discoverKind } from '#/components/sources/discover'
+import { OutsideCard } from '#/components/sources/outside-card'
+import {
+  ART_HOVER_CLASS,
+  CARD_LINK_CLASS,
+} from '#/components/title/card-classes'
+import { TitleArt } from '#/components/title/title-art'
 import { CompassIcon, SearchIcon, SearchXIcon } from 'lucide-react'
 
 const GRID_CLASS =
   'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] sm:gap-x-4'
+
+function LibraryMovieCard({ result }: { result: CatalogSearchResult }) {
+  return (
+    <Link
+      to="/movie/$movieId"
+      params={{ movieId: result.libraryId }}
+      aria-label={result.title}
+      className={`${CARD_LINK_CLASS} w-full`}
+    >
+      <TitleArt
+        title={result.title}
+        src={result.posterUrl}
+        aspect="poster"
+        className={ART_HOVER_CLASS}
+      >
+        <span className="absolute top-2 left-2 rounded-sm bg-scrim/80 px-1.5 py-0.5 text-xs font-semibold">
+          In library
+        </span>
+      </TitleArt>
+      <div className="mt-2 flex flex-col px-0.5">
+        <span className="truncate text-sm font-semibold">{result.title}</span>
+        {result.releaseYear ? (
+          <span className="text-xs text-muted-foreground">
+            {result.releaseYear}
+          </span>
+        ) : null}
+      </div>
+    </Link>
+  )
+}
+
+// Library movies open their usual page; every other title opens the Discover title page.
+function DiscoverCard({
+  result,
+  query,
+}: {
+  result: CatalogSearchResult
+  query: string
+}) {
+  const kind = discoverKind(result.kind)
+  if (!kind) {
+    return null
+  }
+  if (kind === 'movie' && result.inLibrary && result.libraryId) {
+    return <LibraryMovieCard result={result} />
+  }
+  return (
+    <OutsideCard
+      result={result}
+      widthClassName="w-full"
+      badge={result.inLibrary ? 'In library' : 'Not in library'}
+      checkRequestable
+      discoverQuery={query}
+    />
+  )
+}
 
 // A page-wide field, separate from the top bar's library search.
 export function DiscoverSearchField({

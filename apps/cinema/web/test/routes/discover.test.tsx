@@ -135,6 +135,7 @@ describe('Discover page (/discover)', () => {
     // Library titles and series are never checked.
     await waitFor(() => expect(checks).toHaveLength(2))
     expect(screen.getByText('In library')).toBeInTheDocument()
+    expect(screen.getAllByText('Not in library')).toHaveLength(3)
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
   })
 

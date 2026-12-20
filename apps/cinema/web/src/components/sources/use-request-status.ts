@@ -141,6 +141,26 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
   }
 }
 
+// Reloads every cached search, so a title that reached the library shows as a library card.
+function useRefreshSearchResults(): () => Promise<unknown> {
+  const queryClient = useQueryClient()
+  const refreshCatalogResults = useRefreshCatalogResults()
+  return React.useCallback(
+    () =>
+      Promise.all([
+        queryClient.refetchQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.searchTitles,
+            cardinality: 'finite',
+          }),
+          type: 'all',
+        }),
+        refreshCatalogResults(),
+      ]),
+    [queryClient, refreshCatalogResults],
+  )
+}
+
 // The modes watched through the Play now watch page.
 export type RelayMode = RequestMode.ASAP | RequestMode.WAIT_FOR_QUALITY
 
@@ -151,7 +171,7 @@ type RequestTargetInit = NonNullable<
 // Requests a movie, an episode, or a season, then reloads the statuses on the page.
 export function useRequestTitle() {
   const queryClient = useQueryClient()
-  const refreshCatalogResults = useRefreshCatalogResults()
+  const refreshSearchResults = useRefreshSearchResults()
   const mutation = useMutation(CinemaSourcesService.method.requestTitle, {
     onSuccess: () =>
       Promise.all([
@@ -172,7 +192,7 @@ export function useRequestTitle() {
       const { code } = ConnectError.from(error)
       // The title reached the library meanwhile, so reload it to open its library page.
       if (code === Code.AlreadyExists) {
-        void refreshCatalogResults()
+        void refreshSearchResults()
         return
       }
       toast.error(
@@ -213,10 +233,10 @@ export function useRequestTitle() {
 // and the library pages, so a title that was not available can be played again.
 export function useRefreshWhenReady(anyReady: boolean) {
   const queryClient = useQueryClient()
-  const refreshCatalogResults = useRefreshCatalogResults()
+  const refreshSearchResults = useRefreshSearchResults()
   React.useEffect(() => {
     if (anyReady) {
-      void refreshCatalogResults()
+      void refreshSearchResults()
       void queryClient.invalidateQueries({
         queryKey: createConnectQueryKey({
           schema: CinemaService,
@@ -224,5 +244,5 @@ export function useRefreshWhenReady(anyReady: boolean) {
         }),
       })
     }
-  }, [anyReady, refreshCatalogResults, queryClient])
+  }, [anyReady, refreshSearchResults, queryClient])
 }

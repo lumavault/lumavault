@@ -1,3 +1,5 @@
+import { create } from '@bufbuild/protobuf'
+import { SearchTitlesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { goToUrl } from '#/lib/navigation'
@@ -152,7 +154,12 @@ describe('Cinema layout', () => {
   })
 
   it('closes the mobile search overlay without losing an active search query', async () => {
-    renderCinema({ initialPath: '/browse?q=dune' })
+    renderCinema({
+      initialPath: '/search?q=dune',
+      cinemaHandlers: {
+        searchTitles: () => create(SearchTitlesResponseSchema),
+      },
+    })
 
     expect(
       await screen.findByRole('searchbox', { name: 'Search titles' }),

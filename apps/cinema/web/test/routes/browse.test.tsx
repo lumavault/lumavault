@@ -298,43 +298,18 @@ describe('Browse page (/browse)', () => {
     expect(history.location.search).toBe('')
   })
 
-  it('searches from the top bar with only the query, and clearing returns to the grid', async () => {
-    const { history, requests } = renderBrowse('/browse?type=movies')
+  it('sends a top-bar search to the Search page without the Browse filters', async () => {
+    const { history } = renderBrowse('/browse?type=movies')
 
     await screen.findByRole('link', { name: 'Dune' })
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     fireEvent.change(
       await screen.findByRole('searchbox', { name: 'Search titles' }),
-      {
-        target: { value: 'dun' },
-      },
+      { target: { value: 'dun' } },
     )
 
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: 'Results for “dun”',
-      }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(history.location.pathname).toBe('/search'))
     expect(history.location.search).toBe('?q=dun')
-    expect(requests.at(-1)).toMatchObject({
-      query: 'dun',
-      kind: CatalogKind.UNSPECIFIED,
-    })
-    expect(
-      await screen.findByRole('link', { name: 'Dune' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('link', { name: 'Arrival' }),
-    ).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Browse' }),
-    ).toBeInTheDocument()
-    await waitFor(() =>
-      expect(screen.getByRole('link', { name: 'Arrival' })).toBeInTheDocument(),
-    )
   })
 
   it('links to a Discover search when a text query finds nothing', async () => {
