@@ -6,7 +6,8 @@ import type { AvailabilityCheck } from './types.js'
 
 /**
  * Stores check answers. A yes or no replaces the last answer and its check time; an unknown
- * keeps both. Every check sets the title's next due time.
+ * keeps both. Every check sets the title's next due time. Pass a transaction to store the
+ * batch all or nothing.
  */
 export async function updateTitleAvailability(
   db: DbOrTx,

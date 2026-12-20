@@ -1,4 +1,4 @@
-import type { TitleRef } from '#/data/cinema/title.js'
+import type { TitleKind, TitleRef } from '#/data/cinema/title.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaEpisodes,
@@ -24,8 +24,8 @@ import {
 import type { AvailabilityTitle } from './types.js'
 
 // Matches availability rows for these titles, split by kind so each kind uses one IN list.
-function isOneOf(titles: { kind: string; tmdbId: number }[]): SQL | undefined {
-  const tmdbIdsOf = (kind: string) =>
+function isOneOf(titles: AvailabilityTitle[]): SQL | undefined {
+  const tmdbIdsOf = (kind: TitleKind) =>
     titles.filter((t) => t.kind === kind).map((t) => t.tmdbId)
   const movieIds = tmdbIdsOf('movie')
   const seriesIds = tmdbIdsOf('series')
