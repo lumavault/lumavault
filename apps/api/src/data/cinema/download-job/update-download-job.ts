@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import {
+  cinemaDownloadJobs,
+  type StoredCandidate,
+} from '#/db/schemas/cinema/requests.js'
 import {
   and,
   count,
@@ -321,7 +324,9 @@ export interface ClearQueuedSiblingCandidatesInput {
 /**
  * Clears ranked candidates on queued sibling episode jobs whose remaining untried candidates
  * reference any of the failed info hashes, so the next candidate sweep re-ranks them against the
- * updated release history. Jobs already downloading or finished are left untouched.
+ * updated release history. A re-download instead drops just those candidates and keeps the rest,
+ * since the candidate sweep would rank it at the When ready preset rather than its file's. Jobs
+ * already downloading or finished are left untouched. Returns the IDs of the jobs changed.
  */
 export async function clearQueuedSiblingCandidates(
   db: DbOrTx,
@@ -337,6 +342,7 @@ export async function clearQueuedSiblingCandidates(
   const siblings = await db
     .select({
       id: t.id,
+      kind: t.kind,
       candidates: t.candidates,
       attempts: t.attempts,
     })
@@ -353,34 +359,50 @@ export async function clearQueuedSiblingCandidates(
       ),
     )
 
-  const idsToClear = siblings
-    .filter((row) =>
-      (row.candidates ?? [])
-        .slice(row.attempts)
-        .some(
-          (candidate) =>
-            candidate.transport === 'bittorrent' &&
-            typeof candidate.infoHash === 'string' &&
-            hashes.has(candidate.infoHash.toLowerCase()),
-        ),
-    )
-    .map((row) => row.id)
-
-  if (idsToClear.length === 0) {
+  const failed = (candidate: StoredCandidate) =>
+    candidate.transport === 'bittorrent' &&
+    typeof candidate.infoHash === 'string' &&
+    hashes.has(candidate.infoHash.toLowerCase())
+  const affected = siblings.filter((row) =>
+    (row.candidates ?? []).slice(row.attempts).some(failed),
+  )
+  if (affected.length === 0) {
     return []
   }
 
-  const cleared = await db
-    .update(t)
-    .set({
-      candidates: null,
-      attempts: 0,
-      leaseExpirations: 0,
-      error: null,
-      raceWinner: null,
-    })
-    .where(and(inArray(t.id, idsToClear), eq(t.status, 'queued')))
-    .returning({ id: t.id })
-
-  return cleared.map((row) => row.id)
+  const changed: string[] = []
+  const idsToClear = affected
+    .filter((row) => row.kind !== 'redownload')
+    .map((row) => row.id)
+  if (idsToClear.length > 0) {
+    const cleared = await db
+      .update(t)
+      .set({
+        candidates: null,
+        attempts: 0,
+        leaseExpirations: 0,
+        error: null,
+        raceWinner: null,
+      })
+      .where(and(inArray(t.id, idsToClear), eq(t.status, 'queued')))
+      .returning({ id: t.id })
+    changed.push(...cleared.map((row) => row.id))
+  }
+  // With none left, the next claim ends the re-download as having no candidates to try.
+  for (const row of affected.filter((r) => r.kind === 'redownload')) {
+    const candidates = row.candidates!
+    const kept = [
+      ...candidates.slice(0, row.attempts),
+      ...candidates.slice(row.attempts).filter((c) => !failed(c)),
+    ]
+    const [updated] = await db
+      .update(t)
+      .set({ candidates: kept })
+      .where(and(eq(t.id, row.id), eq(t.status, 'queued')))
+      .returning({ id: t.id })
+    if (updated) {
+      changed.push(updated.id)
+    }
+  }
+  return changed
 }

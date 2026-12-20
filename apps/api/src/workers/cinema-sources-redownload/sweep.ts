@@ -12,7 +12,7 @@ import {
   type RedownloadOutcome,
 } from '#/services/cinema-sources/index.js'
 
-import { REDOWNLOAD_ACTIVE_CAP } from './constants.js'
+import { REDOWNLOAD_ACTIVE_CAP, REDOWNLOAD_BATCH_SIZE } from './constants.js'
 
 export interface RedownloadSweepSummary {
   /** Queued files whose re-download ended without replacing them. */
@@ -29,6 +29,7 @@ export interface RedownloadSweepSummary {
 
 export interface RedownloadSweepOptions {
   activeCap?: number
+  batchSize?: number
   ruleVersion?: number
   shouldStop?: () => boolean
   onError?: (err: unknown) => void
@@ -59,10 +60,10 @@ export async function redownloadOldFiles(
   }
   const files = await getRedownloadableMediaFiles(ctx.db, {
     ruleVersion: options.ruleVersion ?? CONVERSION_RULE_VERSION,
-    limit: room,
+    limit: options.batchSize ?? REDOWNLOAD_BATCH_SIZE,
   })
   for (const file of files) {
-    if (options.shouldStop?.()) {
+    if (options.shouldStop?.() || summary.queued >= room) {
       break
     }
     try {

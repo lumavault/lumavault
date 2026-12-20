@@ -423,6 +423,7 @@ describe('clearQueuedSiblingCandidates', () => {
     candidates: StoredCandidate[] | null
     attempts?: number
     status?: 'queued' | 'downloading' | 'ready'
+    kind?: 'redownload'
   }): Promise<DownloadJobRow> {
     const [row] = await database.db
       .insert(cinemaDownloadJobs)
@@ -436,6 +437,7 @@ describe('clearQueuedSiblingCandidates', () => {
         status: options.status ?? 'queued',
         candidates: options.candidates,
         attempts: options.attempts ?? 0,
+        ...(options.kind ? { kind: options.kind } : {}),
       })
       .returning()
     return row!
@@ -505,6 +507,44 @@ describe('clearQueuedSiblingCandidates', () => {
     expect((await byId(ep5AlreadyPast.id)).candidates).not.toBeNull()
     expect((await byId(season2.id)).candidates).not.toBeNull()
     expect((await byId(otherSeries.id)).candidates).not.toBeNull()
+  })
+
+  it('drops only the failed releases from a queued re-download, so it keeps its own target', async () => {
+    const failedPack = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 1,
+      candidates: [torrent('a')],
+    })
+    const redownload = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 2,
+      candidates: [torrent('c'), torrent('a'), torrent('b')],
+      attempts: 1,
+      kind: 'redownload',
+    })
+    const emptied = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 3,
+      candidates: [torrent('a')],
+      kind: 'redownload',
+    })
+
+    const changed = await clearQueuedSiblingCandidates(database.db, {
+      tmdbSeriesId: SERIES_ID,
+      seasonNumber: 1,
+      failedInfoHashes: ['a'.repeat(40)],
+      excludeJobId: failedPack.id,
+    })
+
+    expect(changed.sort()).toEqual([redownload.id, emptied.id].sort())
+    expect(await byId(redownload.id)).toMatchObject({
+      attempts: 1,
+      candidates: [torrent('c'), torrent('b')].map((c) =>
+        expect.objectContaining({ infoHash: c.infoHash }),
+      ),
+    })
+    // With nothing left to try, the next claim ends it.
+    expect((await byId(emptied.id)).candidates).toEqual([])
   })
 
   it('clears matching queued episodes across all seasons when seasonNumber is null', async () => {

@@ -150,3 +150,5 @@ export async function getOutsideTitle(
     seasons: details.seasons,
   }
 }
+
+export { keepAvailableSimilar } from './available-similar.js'

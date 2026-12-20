@@ -46,7 +46,7 @@ export function BackfillBadge({ state }: { state: BackfillState }) {
       <Badge
         variant="destructive"
         className="shrink-0"
-        title="No release at this file's quality. It still plays; re-ingest or delete it."
+        title="Its re-download ended without replacing it, as the Downloads card says. It still plays; re-ingest or delete it."
       >
         Re-download failed
       </Badge>

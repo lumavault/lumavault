@@ -41,6 +41,8 @@ const GIB = 1024 ** 3
 let database: TestDatabase
 let ctx: ModuleContext
 let offered: AddonCandidate[]
+// IMDb IDs whose source lookup fails.
+let failing: Set<string>
 let nextTmdbId = 1
 
 function candidate(
@@ -76,7 +78,10 @@ const fakeAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
-  async getStreams() {
+  async getStreams(_manifestUrl, target) {
+    if (failing.has(target.imdbId)) {
+      throw new Error('source is down')
+    }
     return offered
   },
   async getSeriesEpisodes() {
@@ -99,8 +104,10 @@ async function storeObject(): Promise<string> {
 }
 
 interface FileOptions {
-  /** Null for a hand upload, which has no probed quality and no job. */
+  /** Null for a file with no probed quality. */
   preset?: '1080p' | '4k' | null
+  /** Added with the ingest tool, so no job made it. */
+  ingested?: boolean
   ruleVersion?: number | null
   hls?: boolean
   matched?: boolean
@@ -139,7 +146,7 @@ async function addMovieFile(options: FileOptions = {}) {
       .insert(cinemaVideoVariants)
       .values({ mediaFileId: file!.id, objectId: await storeObject() })
   }
-  if (preset !== null) {
+  if (!options.ingested) {
     await ctx.db.insert(cinemaDownloadJobs).values({
       tmdbMovieId: tmdbId,
       displayTitle: `Movie ${tmdbId}`,
@@ -206,6 +213,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   offered = [releases.web1080p(), releases.web4k()]
+  failing = new Set()
   await ctx.db.delete(cinemaDownloadJobs)
   await ctx.db.delete(cinemaVideoVariants)
   await ctx.db.delete(cinemaMediaFiles)
@@ -301,7 +309,22 @@ describe('redownloadOldFiles', () => {
     expect(await redownloadsFor(file.tmdbId)).toHaveLength(1)
   })
 
-  it('aims a hand upload at the upgrade preset', async () => {
+  it('aims an upgraded file at the preset it was upgraded to, not the one first asked for', async () => {
+    const file = await addMovieFile({ preset: '4k' })
+    // A When ready request at 1080p made the title; a later upgrade stored the 4K copy.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ kind: 'upgrade', priority: 'low' })
+      .where(eq(cinemaDownloadJobs.mediaFileId, file.fileId))
+
+    await redownloadOldFiles(ctx)
+
+    const [job] = await redownloadsFor(file.tmdbId)
+    expect(job!.status).toBe('queued')
+    expect(job!.candidates!.map((c) => c.streamTitle)).toEqual(['movie-4k-web'])
+  })
+
+  it('aims a file with no probed quality at the upgrade preset', async () => {
     const file = await addMovieFile({ preset: null })
 
     await redownloadOldFiles(ctx)
@@ -313,6 +336,14 @@ describe('redownloadOldFiles', () => {
       requestedAudioLanguage: null,
       originalLanguage: 'en',
     })
+  })
+
+  it('leaves files added with the ingest tool alone', async () => {
+    const file = await addMovieFile({ ingested: true })
+
+    expect((await redownloadOldFiles(ctx)).queued).toBe(0)
+    expect(await redownloadsFor(file.tmdbId)).toHaveLength(0)
+    expect((await fileRow(file.fileId))!.backfillState).toBeNull()
   })
 
   it('skips unmatched files and titles with an active job', async () => {
@@ -346,6 +377,24 @@ describe('redownloadOldFiles', () => {
       .set({ status: 'ready' })
       .where(eq(cinemaDownloadJobs.id, first!.id))
     expect((await redownloadOldFiles(ctx)).queued).toBe(1)
+  })
+
+  it('looks past old files no source answers for', async () => {
+    const stuck = []
+    for (let i = 0; i < REDOWNLOAD_ACTIVE_CAP; i++) {
+      const file = await addMovieFile()
+      failing.add(`tt${String(file.tmdbId).padStart(7, '0')}`)
+      stuck.push(file)
+    }
+    const next = await addMovieFile()
+
+    const summary = await redownloadOldFiles(ctx)
+
+    expect(summary).toMatchObject({ queued: 1, waiting: REDOWNLOAD_ACTIVE_CAP })
+    expect(await redownloadsFor(next.tmdbId)).toHaveLength(1)
+    for (const file of stuck) {
+      expect((await fileRow(file.fileId))!.backfillState).toBeNull()
+    }
   })
 
   it('marks a file failed once its re-download is cancelled, and never queues it again', async () => {

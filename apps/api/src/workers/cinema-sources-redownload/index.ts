@@ -8,7 +8,11 @@ import {
   type RedownloadSweepSummary,
 } from './sweep.js'
 
-export { REDOWNLOAD_ACTIVE_CAP, REDOWNLOAD_INTERVAL_MS } from './constants.js'
+export {
+  REDOWNLOAD_ACTIVE_CAP,
+  REDOWNLOAD_BATCH_SIZE,
+  REDOWNLOAD_INTERVAL_MS,
+} from './constants.js'
 export {
   redownloadOldFiles,
   type RedownloadSweepOptions,
@@ -109,7 +113,9 @@ export function formatRedownloadSummary(
 ): string {
   const plural = (n: number, one: string, many: string) =>
     `${n} ${n === 1 ? one : many}`
-  const parts = [`Queued ${plural(summary.queued, 're-download', 're-downloads')}`]
+  const parts = [
+    `Queued ${plural(summary.queued, 're-download', 're-downloads')}`,
+  ]
   if (summary.unavailable > 0) {
     parts.push(`${summary.unavailable} with no release at their quality`)
   }

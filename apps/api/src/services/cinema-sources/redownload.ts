@@ -38,9 +38,9 @@ export interface RedownloadInput {
   /** The movie title, or the series title for an episode. */
   title: string
   episodeTitle: string | null
-  /** The stored copy's preset, null for a hand upload, which aims at the upgrade preset. */
+  /** The stored copy's preset, null when it was never probed, which aims at the upgrade preset. */
   matchedPreset: QualityPresetValue | null
-  /** The stored copy's runtime, null for a hand upload. */
+  /** The stored copy's runtime, null when it was never probed. */
   durationMs: bigint | null
   /** ISO 639-1 code the job that made the file asked for, null for the original language. */
   audioLanguage: string | null
@@ -71,7 +71,7 @@ export function meetsPreset(
 
 /**
  * Queues a lowest-priority re-download of a stored file, with the releases that reach its
- * preset (or the upgrade preset for a hand upload) or better. The job is always created once a
+ * preset (or the upgrade preset when it was never probed) or better. The job is always created once a
  * source answers: with no release at the target it ends Unavailable with the reason. onCreated
  * runs in the job's transaction, so callers can record the job with it atomically.
  */

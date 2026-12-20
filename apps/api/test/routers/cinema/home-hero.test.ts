@@ -75,4 +75,25 @@ describe('buildHeroes', () => {
     })
     expect(ids(heroes)).toEqual(['m:same', 's:same'])
   })
+
+  it('never picks an outside title from Because you watched', () => {
+    const outside = {
+      kind: 'outsideTitle' as const,
+      title: {
+        kind: 'movie' as const,
+        tmdbId: 7,
+        title: 'Outside',
+        overview: '',
+        releaseYear: null,
+        posterPath: null,
+        backdropPath: 'backdrop.jpg',
+      },
+    }
+    const heroes = buildHeroes({
+      ...empty,
+      recentlyAdded: [],
+      becauseYouWatched: [outside, movie('a')],
+    })
+    expect(ids(heroes)).toEqual(['m:a'])
+  })
 })
