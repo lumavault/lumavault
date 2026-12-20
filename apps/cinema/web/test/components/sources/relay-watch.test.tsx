@@ -56,6 +56,7 @@ import {
   setPlaying,
   stubMediaPlayback,
 } from '#test/support/video'
+import { outsideTitle } from '#test/support/cinema-title'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
@@ -127,6 +128,17 @@ function renderPlayNow(
     cinemaHandlers: {
       searchCatalog: () =>
         create(SearchCatalogResponseSchema, { results: [MOVIE, SERIES] }),
+      getTitle: (req) => {
+        const title = [MOVIE, SERIES].find(
+          (result) =>
+            req.title.case === 'tmdb' &&
+            result.tmdbId === req.title.value.tmdbId,
+        )
+        if (!title) {
+          throw new ConnectError('no such title', Code.NotFound)
+        }
+        return outsideTitle(title.kind, title.tmdbId, { title: title.title })
+      },
       reportProgress: (req) => {
         reports.push(req)
         return create(ReportProgressResponseSchema)

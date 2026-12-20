@@ -61,6 +61,8 @@ export interface RequestStatuses {
   // none is known.
   progressOf: (target: SourceTarget) => JobProgress | undefined
   anyReady: boolean
+  // True once loading the statuses failed, so statusOf stays undefined.
+  failed: boolean
 }
 
 function anyActive(titles: TitleRequestStatus[] | undefined): boolean {
@@ -138,6 +140,7 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
     anyReady: [...byKey.values()].some(
       (title) => title.status === RequestStatus.READY,
     ),
+    failed: query.isError,
   }
 }
 
@@ -225,4 +228,24 @@ export function useRefreshWhenReady(anyReady: boolean) {
       })
     }
   }, [anyReady, refreshCatalogResults, queryClient])
+}
+
+// Reloads the title call and the availability check after either could not reach TMDB or the sources.
+export function useRetryCheck() {
+  const queryClient = useQueryClient()
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaService.method.getTitle,
+          cardinality: 'finite',
+        }),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaSourcesService.method.checkRequestable,
+          cardinality: 'finite',
+        }),
+      }),
+    ])
 }
