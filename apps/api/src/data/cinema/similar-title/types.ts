@@ -19,6 +19,9 @@ export interface SimilarTitle {
   libraryId: string | null
 }
 
+/** A stored similar title the library cannot play, as the similar row describes it. */
+export type OutsideSimilarTitle = Omit<SimilarTitle, 'libraryId'>
+
 /**
  * A similar title with the active poster and backdrop object IDs of its library title, so a
  * page shows stored art for titles in the library. Both are null outside the library.

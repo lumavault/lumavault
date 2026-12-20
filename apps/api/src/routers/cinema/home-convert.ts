@@ -94,11 +94,20 @@ function continueWatchingItemToWire(
   }
 }
 
+export type OutsideTitleEntry = {
+  kind: 'outsideTitle'
+  title: TmdbSearchResult
+  libraryId?: string
+}
+
 export type ShelfEntry =
   | { kind: 'movie'; movie: CatalogMovie }
   | { kind: 'series'; series: CatalogSeriesSummary }
-  | { kind: 'outsideTitle'; title: TmdbSearchResult; libraryId?: string }
+  | OutsideTitleEntry
   | { kind: 'continueWatching'; entry: ContinueWatchingEntry }
+
+/** A Because you watched shelf entry: a playable library title or an available outside one. */
+export type SimilarEntry = CatalogEntry | OutsideTitleEntry
 
 /** One Home shelf as a shelf builder returns it, before conversion to the wire. */
 export interface HomeShelf<E extends ShelfEntry = ShelfEntry> {
