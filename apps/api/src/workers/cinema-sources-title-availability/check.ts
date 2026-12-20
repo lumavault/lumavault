@@ -68,8 +68,9 @@ export async function checkTitleAvailability(
     watchedPositionMs: WATCHED_POSITION_MS,
     limit: SEED_TITLE_LIMIT,
   })
+  const pickedAt = now()
   const titles = await getDueTitles(ctx.db, {
-    now: now(),
+    now: pickedAt,
     seeds,
     limit: options.batchSize ?? TITLE_AVAILABILITY_BATCH_SIZE,
   })
@@ -90,6 +91,8 @@ export async function checkTitleAvailability(
       ctx.db,
       [{ title, answer, dueAt: new Date(at.getTime() + RECHECK_MS[answer]) }],
       at,
+      // A source change during the check made the title due again; that wins.
+      { dueBy: pickedAt },
     )
     summary[answer] += 1
   }

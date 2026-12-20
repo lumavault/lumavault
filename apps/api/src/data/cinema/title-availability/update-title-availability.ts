@@ -1,18 +1,20 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaTitleAvailability } from '#/db/schemas/cinema/title-availability.js'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, lte } from 'drizzle-orm'
 
 import type { AvailabilityCheck } from './types.js'
 
 /**
  * Stores check answers. A yes or no replaces the last answer and its check time; an unknown
  * keeps both. Every check sets the title's next due time. Pass a transaction to store the
- * batch all or nothing.
+ * batch all or nothing. With dueBy, a title made due again after that time is left alone, so a
+ * check that started before a source change cannot overwrite it.
  */
 export async function updateTitleAvailability(
   db: DbOrTx,
   checks: AvailabilityCheck[],
   now: Date,
+  options: { dueBy?: Date } = {},
 ): Promise<void> {
   for (const check of checks) {
     await db
@@ -26,6 +28,9 @@ export async function updateTitleAvailability(
         and(
           eq(cinemaTitleAvailability.kind, check.title.kind),
           eq(cinemaTitleAvailability.tmdbId, check.title.tmdbId),
+          options.dueBy
+            ? lte(cinemaTitleAvailability.dueAt, options.dueBy)
+            : undefined,
         ),
       )
   }

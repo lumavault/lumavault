@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
+import { makeTitlesDue } from '#/data/cinema/title-availability/update-title-availability.js'
 import {
   cinemaMediaFiles,
   cinemaMovies,
@@ -47,6 +48,8 @@ const LONG_AGO = new Date('2020-01-01T00:00:00Z')
 type Behavior = 'offers' | 'fails'
 let behaviors: Map<string, Behavior>
 let asked: AddonStreamTarget[]
+// Runs while a source is being asked, to change things mid-check.
+let duringAsk: (() => Promise<void>) | null
 // TMDB IDs TMDB does not know, and those whose lookups fail.
 let unknownToTmdb: Set<number>
 let tmdbFails: Set<number>
@@ -90,6 +93,7 @@ const fakeAddons: AddonClient = {
   },
   async getStreams(_url, target) {
     asked.push(target)
+    await duringAsk?.()
     const behavior = behaviors.get(target.imdbId)
     if (behavior === 'fails') {
       throw new Error('source down')
@@ -186,6 +190,7 @@ afterAll(async () => {
 beforeEach(async () => {
   behaviors = new Map()
   asked = []
+  duringAsk = null
   unknownToTmdb = new Set()
   tmdbFails = new Set()
   seasonsOf = new Map()
@@ -318,6 +323,19 @@ describe('checkTitleAvailability', () => {
     await run(1)
 
     expect(asked.map((t) => t.imdbId)).toEqual([imdb(32)])
+  })
+
+  it('keeps a title made due again by a source change during its check', async () => {
+    const madeDueAt = new Date(NOW.getTime() + 1000)
+    duringAsk = () => makeTitlesDue(ctx.db, 'yes', madeDueAt)
+    await addTitles([{ kind: 'movie', tmdbId: 60, answer: 'yes' }])
+
+    await run()
+
+    expect(await rowOf('movie', 60)).toMatchObject({
+      answer: 'yes',
+      dueAt: madeDueAt,
+    })
   })
 
   it('leaves source health alone', async () => {

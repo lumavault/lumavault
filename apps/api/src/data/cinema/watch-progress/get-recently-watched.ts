@@ -31,7 +31,11 @@ export async function getRecentlyWatchedTitles(
       ),
     )
     .groupBy(cinemaWatchProgress.movieId, cinemaEpisodes.seriesId)
-    .orderBy(desc(watchedAt))
+    .orderBy(
+      desc(watchedAt),
+      desc(cinemaWatchProgress.movieId),
+      desc(cinemaEpisodes.seriesId),
+    )
     .limit(options.limit)
   return rows.flatMap((row): TitleRef[] => {
     if (row.movieId) {

@@ -17,5 +17,6 @@ export const RETRY_UNKNOWN_MS = HOUR_MS
 // Recently watched library titles whose similar titles are checked before the rest.
 export const SEED_TITLE_LIMIT = 20
 
-// How far into a title a viewer must get for it to count as watched, as on Home.
+// How far into a title a viewer must get for it to count as watched. Keep in step with
+// HOME_WATCHED_POSITION_MS, so the sweep favors the titles Home builds shelves from.
 export const WATCHED_POSITION_MS = 10n * 60n * 1000n
