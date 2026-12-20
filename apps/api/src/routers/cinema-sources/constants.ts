@@ -38,6 +38,13 @@ export const MAX_PLAYBACK_EVENTS_PER_VIEWER = 200
 // lifetime, plus 5 minutes for a GetPlayback read that raced the swap.
 export const REPLACED_COPY_RELEASE_DELAY_MS = (6 * 60 + 5) * 60 * 1000
 
+// A re-download replaces the stored file only when their runtimes differ by at most this much,
+// so a different cut of the title is refused.
+export const REDOWNLOAD_RUNTIME_TOLERANCE_MS = 2 * 60 * 1000
+
+// Why a re-download ends unavailable when its title no longer has a file to replace.
+export const STORED_FILE_GONE_ERROR = 'the stored file is gone'
+
 // A viewer's Requests page keeps finished requests this long after their job ends.
 export const MY_FINISHED_REQUESTS_MS = 30 * 24 * 60 * 60 * 1000
 

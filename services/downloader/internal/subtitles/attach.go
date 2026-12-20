@@ -77,6 +77,7 @@ func (a *Attacher) store(ctx context.Context, mediaFileID string, sub convert.Su
 		Label:         sub.Label,
 		IsDefault:     sub.Default,
 		IsForced:      sub.Forced,
+		FromDownload:  true,
 	})
 	if err != nil {
 		return fmt.Errorf("add subtitle track: %w", err)

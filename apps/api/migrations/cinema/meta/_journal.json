@@ -225,6 +225,13 @@
       "when": 1797666342853,
       "tag": "0031_download_job_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797796681296,
+      "tag": "0032_subtitle_source",
+      "breakpoints": true
     }
   ]
 }

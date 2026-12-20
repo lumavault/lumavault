@@ -180,6 +180,7 @@ export const module: ApiModule = {
           label,
           isDefault: req.isDefault,
           isForced: req.isForced,
+          source: req.fromDownload ? 'download' : 'manual',
         })
       } catch (err) {
         if (isUniqueViolation(err)) {

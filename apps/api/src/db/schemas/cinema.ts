@@ -56,6 +56,13 @@ export const cinemaVideoRange = cinemaSchema.enum('video_range', [
   'hlg',
 ])
 
+// Where a subtitle track came from: extracted by the downloader from the file it fetched, or
+// added by hand. Hand-added tracks move to the new file when a re-download replaces the old one.
+export const cinemaSubtitleSource = cinemaSchema.enum('subtitle_source', [
+  'download',
+  'manual',
+])
+
 // One fragment of a stored fMP4: byte offset, byte length, duration in seconds, and the
 // length from its start through its first sample, which the I-frame playlist names.
 export type StoredFragment = [
@@ -476,6 +483,7 @@ export const cinemaSubtitleTracks = cinemaSchema.table(
     label: text('label').notNull().default(''),
     isDefault: boolean('is_default').notNull().default(false),
     isForced: boolean('is_forced').notNull().default(false),
+    source: cinemaSubtitleSource('source').notNull().default('manual'),
     addedAt: timestamp('added_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
