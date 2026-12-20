@@ -1,3 +1,4 @@
+import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { screen } from '@testing-library/react'
 import { MovieDetails } from '#/components/movie/movie-details'
 import { makeMovie } from '#test/support/cinema-catalog'
@@ -11,6 +12,7 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={NO_DETAILS}
         extraAction={<button type="button">Save movie</button>}
       />,
@@ -31,6 +33,7 @@ describe('MovieDetails', () => {
           ageRating: 'PG-13',
           score: 7.84,
         })}
+        state={TitleState.PLAYABLE}
         details={makeDetails()}
       />,
     )
@@ -52,6 +55,7 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={NO_DETAILS}
       />,
     )
@@ -66,6 +70,7 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={makeDetails()}
       />,
     )
@@ -79,6 +84,7 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={NO_DETAILS}
       />,
     )

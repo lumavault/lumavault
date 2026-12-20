@@ -75,6 +75,7 @@ export function TitlePage({
       ) : (
         <MovieDetails
           movie={response.title.value}
+          state={response.state}
           details={response}
           extraAction={myList}
         />
@@ -100,6 +101,7 @@ export function TitlePage({
         <OutsideTitleDetails
           kind={response.kind}
           tmdbId={response.tmdbId}
+          state={response.state}
           title={response.title.value}
           details={response}
           extraAction={myList}

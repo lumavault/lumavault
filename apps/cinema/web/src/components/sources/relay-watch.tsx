@@ -2,6 +2,7 @@ import * as React from 'react'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import {
+  CatalogKind,
   CinemaService,
   type GetPlaybackResponse,
   type PlayableRef,
@@ -26,7 +27,6 @@ import type { NowPlaying } from '#/components/player/player-controls'
 import { PlayerMessage } from '#/components/player/player-message'
 import { toRefreshedPlayback } from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
-import { useCachedCatalogResult } from '#/components/sources/discover'
 import {
   PreparingScreen,
   useMyActiveRequestId,
@@ -48,22 +48,32 @@ function toPlayerSource(
   }
 }
 
-// Title from the cached Discover search, when the viewer came from there.
+// The title's name from the title call, shared with the title page the viewer came from.
 function useNowPlaying(target: SourceTarget): NowPlaying | undefined {
   const { case: kind, value } = target.target
-  const result = useCachedCatalogResult(
-    kind === 'episode' ? 'series' : 'movie',
-    kind === 'episode' ? value.tmdbSeriesId : (value ?? Number.NaN),
+  const title = useQuery(
+    CinemaService.method.getTitle,
+    {
+      title: {
+        case: 'tmdb',
+        value:
+          kind === 'episode'
+            ? { kind: CatalogKind.SERIES, tmdbId: value.tmdbSeriesId }
+            : { kind: CatalogKind.MOVIE, tmdbId: value },
+      },
+    },
+    { enabled: kind !== undefined, staleTime: Infinity },
   )
-  if (!result) {
+  const name = title.data?.title.value?.title
+  if (!name) {
     return undefined
   }
   return kind === 'episode'
     ? {
-        title: result.title,
+        title: name,
         detail: episodeCode(value.seasonNumber, value.episodeNumber),
       }
-    : { title: result.title }
+    : { title: name }
 }
 
 // Waits until a Play now or Wait for quality title can be watched, then plays it, saving progress to its library

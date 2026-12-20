@@ -171,11 +171,11 @@ describe('Discover page (/discover)', () => {
       await screen.findByRole('link', { name: 'Dune (1984), not available' }),
     )
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Not available to request right now',
+    expect(await screen.findByTestId('not-available')).toHaveTextContent(
+      'Not available',
     )
-    expect(screen.getByRole('button', { name: 'When ready' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Play now' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'When ready' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Play now' })).toBeNull()
   })
 
   it('shows a series without checking it', async () => {

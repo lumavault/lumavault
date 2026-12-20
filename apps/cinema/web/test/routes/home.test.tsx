@@ -383,12 +383,9 @@ describe('Not available titles in Continue Watching', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Dune' }),
     ).toBeInTheDocument()
-    expect(screen.getByTestId('not-available')).toHaveTextContent(
-      'Not available',
-    )
     expect(screen.queryByRole('link', { name: /^(Play|Resume)$/ })).toBeNull()
 
-    const request = await screen.findByRole('button', { name: 'When ready' })
+    const request = await screen.findByRole('button', { name: 'Request again' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
     await confirmAudio()

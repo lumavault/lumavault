@@ -2,17 +2,17 @@ import type * as React from 'react'
 import {
   CatalogKind,
   type OutsideTitle,
+  type TitleState,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import {
-  movieTarget,
-  useRefreshWhenReady,
-  useRequestStatuses,
-} from '#/components/sources/use-request-status'
 import {
   CastAndCrew,
   type TitleCredits,
 } from '#/components/title/cast-and-crew'
 import { SimilarTitles } from '#/components/title/similar-titles'
+import {
+  MovieActions,
+  OutsideSeriesActions,
+} from '#/components/title/title-actions'
 import { TitleHeader } from '#/components/title/title-header'
 import { TrailerButton } from '#/components/title/trailer-button'
 
@@ -21,21 +21,18 @@ import { TrailerButton } from '#/components/title/trailer-button'
 export function OutsideTitleDetails({
   kind,
   tmdbId,
+  state,
   title,
   details,
   extraAction,
 }: {
   kind: CatalogKind
   tmdbId: number
+  state: TitleState
   title: OutsideTitle
   details: TitleCredits
   extraAction?: React.ReactNode
 }) {
-  const statuses = useRequestStatuses(
-    kind === CatalogKind.MOVIE ? [movieTarget(tmdbId)] : [],
-  )
-  useRefreshWhenReady(statuses.anyReady)
-
   return (
     <>
       <TitleHeader
@@ -49,6 +46,11 @@ export function OutsideTitleDetails({
         backdropUrl={title.backdropUrl}
         actions={
           <>
+            {kind === CatalogKind.MOVIE ? (
+              <MovieActions tmdbId={tmdbId} state={state} />
+            ) : (
+              <OutsideSeriesActions state={state} />
+            )}
             <TrailerButton trailers={details.trailers} />
             {extraAction}
           </>

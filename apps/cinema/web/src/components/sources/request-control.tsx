@@ -20,6 +20,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
   SparklesIcon,
+  XIcon,
 } from 'lucide-react'
 
 const SIZE_CLASS = {
@@ -40,6 +41,10 @@ interface RequestControlProps {
   label?: string
   disabled?: boolean
   size?: keyof typeof SIZE_CLASS
+  // Text of the When ready button, such as Request again for a title whose file was removed.
+  requestText?: string
+  // Withdraws the viewer's own request while it is on its way. Left out when there is none.
+  onCancel?: () => void
 }
 
 const RELAY_MODES: RelayMode[] = [
@@ -127,6 +132,8 @@ function RequestButtons({
   onJoin,
   disabled = false,
   size = 'lg',
+  requestText = 'When ready',
+  onCancel,
 }: Omit<RequestControlProps, 'onRequest' | 'onWatch'> & {
   onRequest: () => void
   onWatch?: (mode: RelayMode) => void
@@ -176,6 +183,17 @@ function RequestButtons({
             </Button>
           ) : null}
           <RequestProgress progress={progress} />
+          {onCancel ? (
+            <Button
+              variant="secondary"
+              aria-label={label ? `Cancel ${label}` : undefined}
+              onClick={onCancel}
+              className={sizeClass}
+            >
+              <XIcon aria-hidden className="size-4" />
+              Cancel
+            </Button>
+          ) : null}
         </span>
       )
     }
@@ -226,7 +244,7 @@ function RequestButtons({
             className={sizeClass}
           >
             <PlusIcon aria-hidden className="size-4" />
-            When ready
+            {requestText}
           </Button>
         </span>
       )
