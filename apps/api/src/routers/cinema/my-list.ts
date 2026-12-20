@@ -6,22 +6,75 @@ import {
   getMyListPage,
   getMyListTitles,
 } from '#/data/cinema/my-list/get-my-list.js'
+import type { MyListTitle } from '#/data/cinema/my-list/types.js'
 import { getMyListSeries } from '#/data/cinema/series/get-my-list-series.js'
+import { getStoredSimilarTitleBasics } from '#/data/cinema/similar-title/get-similar-title.js'
+import type { SimilarTitleBasics } from '#/data/cinema/similar-title/types.js'
 import { paged } from '#/lib/paging.js'
-import type { ApiModule } from '#/server/modules.js'
+import { TmdbError } from '#/lib/tmdb/index.js'
+import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { getOutsideTitle } from '#/services/cinema-titles/index.js'
 
+import { createCatalogImageUrlSigner } from './catalog-images.js'
+import { MY_LIST_OUTSIDE_READS_AT_ONCE } from './constants.js'
 import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
 import {
   myListIdsToWire,
   myListItemsToWire,
+  myListKey,
   myListTitleFromWire,
 } from './my-list-convert.js'
 import { assertUuidCursor } from './title-list-convert.js'
+
+// The basics of a save outside the library: a stored similar title first, else TMDB, never
+// stored. Null when TMDB does not know the title or cannot be reached, so the row lists title-only.
+async function outsideBasics(
+  ctx: Pick<ModuleContext, 'db' | 'tmdb'>,
+  title: MyListTitle,
+): Promise<SimilarTitleBasics | null> {
+  const stored = await getStoredSimilarTitleBasics(
+    ctx.db,
+    title.kind,
+    title.tmdbId,
+  )
+  if (stored) {
+    return stored
+  }
+  try {
+    const found = await getOutsideTitle(ctx, title.kind, title.tmdbId)
+    return found?.basics ?? null
+  } catch (err) {
+    if (err instanceof TmdbError) {
+      return null
+    }
+    throw err
+  }
+}
+
+// The basics of each outside save by key, reading at most MY_LIST_OUTSIDE_READS_AT_ONCE at a
+// time so a page of outside saves does not flood TMDB.
+async function outsideBasicsByKey(
+  ctx: Pick<ModuleContext, 'db' | 'tmdb'>,
+  titles: MyListTitle[],
+): Promise<Map<string, SimilarTitleBasics | null>> {
+  const found = new Map<string, SimilarTitleBasics | null>()
+  let next = 0
+  const reader = async () => {
+    while (next < titles.length) {
+      const title = titles[next++]!
+      found.set(myListKey(title), await outsideBasics(ctx, title))
+    }
+  }
+  const readers = Math.min(MY_LIST_OUTSIDE_READS_AT_ONCE, titles.length)
+  await Promise.all(Array.from({ length: readers }, reader))
+  return found
+}
 
 export const module: ApiModule = {
   name: 'cinema-my-list',
   rpc(router, ctx) {
     const artUrl = createArtUrlSigner(ctx)
+    const imageUrl = createCatalogImageUrlSigner(ctx)
 
     router.rpc(CinemaService.method.addToMyList, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
@@ -55,8 +108,19 @@ export const module: ApiModule = {
         getMyListMovies(ctx.db, idsOf('movie'), viewer.userId),
         getMyListSeries(ctx.db, idsOf('series'), viewer.userId),
       ])
+      const inLibrary = new Set([
+        ...movies.map((m) => myListKey({ kind: 'movie', tmdbId: m.tmdbId })),
+        ...series.map((s) => myListKey({ kind: 'series', tmdbId: s.tmdbId })),
+      ])
+      const outside = await outsideBasicsByKey(
+        ctx,
+        rows.map((r) => r.title).filter((t) => !inLibrary.has(myListKey(t))),
+      )
       return {
-        items: myListItemsToWire(rows, movies, series, artUrl),
+        items: myListItemsToWire(rows, { movies, series }, outside, {
+          artUrl,
+          imageUrl,
+        }),
         nextPageToken,
       }
     })

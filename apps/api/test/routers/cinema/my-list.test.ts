@@ -10,6 +10,7 @@ import {
   CatalogKind,
   CinemaService,
   TmdbTitleRefSchema,
+  type CatalogSearchResult,
   type ListMyListResponse,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { getMyListTitles } from '#/data/cinema/my-list/get-my-list.js'
@@ -20,12 +21,18 @@ import {
   cinemaMovies,
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
-import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
+import {
+  cinemaMyList,
+  cinemaSimilarTitles,
+} from '#/db/schemas/cinema/discovery.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import type { IamApp } from '#/iam/constants.js'
-import { RPC_PREFIX } from '#/routes.js'
+import { TmdbError, type TmdbTitleDetails } from '#/lib/tmdb/index.js'
+import { MY_LIST_OUTSIDE_READS_AT_ONCE } from '#/routers/cinema/constants.js'
+import { CINEMA_CATALOG_IMAGE_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { titleDetails } from '#test/support/cinema-details.js'
 import { cinemaSeed, myListTitleOf } from '#test/support/cinema.js'
 import {
   createTestContext,
@@ -37,6 +44,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
+import { fakeTmdbClient } from '#test/support/tmdb.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -92,7 +100,8 @@ function seriesRef(series: { tmdbId: number }): TitleKey {
   return { kind: CatalogKind.SERIES, tmdbId: series.tmdbId }
 }
 
-// Each listed item as kind:id with its available flag, in response order.
+// Each listed item as kind:id with its available flag, in response order. An outside title is
+// outside-kind:tmdbId and never available.
 function itemsOf(res: ListMyListResponse): [string, boolean][] {
   return res.items.map((entry) => {
     const { item } = entry
@@ -102,7 +111,54 @@ function itemsOf(res: ListMyListResponse): [string, boolean][] {
     if (item.case === 'series') {
       return [`series:${item.value.id}`, item.value.available]
     }
+    if (item.case === 'outsideTitle') {
+      const kind = item.value.kind === CatalogKind.MOVIE ? 'movie' : 'series'
+      return [`outside-${kind}:${item.value.tmdbId}`, false]
+    }
     throw new Error('unexpected My List item')
+  })
+}
+
+// The outside titles of a list response, in response order.
+function outsideOf(res: ListMyListResponse): CatalogSearchResult[] {
+  return res.items.flatMap(({ item }) =>
+    item.case === 'outsideTitle' ? [item.value] : [],
+  )
+}
+
+function expectProxyUrl(url: string, slot: string, file: string): void {
+  const parsed = new URL(url)
+  expect(`${parsed.origin}${parsed.pathname}`).toBe(
+    `${ctx.config.apiUrl}${CINEMA_CATALOG_IMAGE_PATH}/${slot}/${file}`,
+  )
+}
+
+// What the fake TMDB knows, keyed by kind and TMDB ID, whether it is down, and every lookup.
+let tmdbTitles: Map<string, TmdbTitleDetails>
+let tmdbDown: boolean
+let tmdbLookups: string[]
+// TMDB detail reads running now, the most seen at once, and an optional delay per read.
+let tmdbInFlight: number
+let tmdbMaxInFlight: number
+let tmdbDelayMs: number
+
+function fakeTmdb() {
+  const details = (kind: string) => async (tmdbId: number) => {
+    tmdbLookups.push(`${kind}:${tmdbId}`)
+    tmdbInFlight++
+    tmdbMaxInFlight = Math.max(tmdbMaxInFlight, tmdbInFlight)
+    await new Promise((resolve) => setTimeout(resolve, tmdbDelayMs))
+    tmdbInFlight--
+    if (tmdbDown) {
+      throw new TmdbError('unavailable', 'TMDB is down')
+    }
+    return tmdbTitles.get(`${kind}:${tmdbId}`) ?? null
+  }
+  return fakeTmdbClient({
+    getMovieOriginalLanguage: async () => null,
+    getSeriesOriginalLanguage: async () => null,
+    getMovieTitleDetails: details('movie'),
+    getSeriesTitleDetails: details('series'),
   })
 }
 
@@ -142,6 +198,14 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
+  tmdbTitles = new Map()
+  tmdbDown = false
+  tmdbLookups = []
+  tmdbInFlight = 0
+  tmdbMaxInFlight = 0
+  tmdbDelayMs = 0
+  // A fresh client each test also gives a fresh details cache.
+  ctx.tmdb = fakeTmdb()
   await ctx.db.delete(cinemaMyList)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
@@ -258,7 +322,7 @@ describe('AddToMyList and RemoveFromMyList', () => {
     })
   })
 
-  it('saves a title outside the library, kept in the IDs and skipped by the list', async () => {
+  it('saves a title outside the library, kept in the IDs and listed as outside', async () => {
     const client = cinemaClient(alice.headers)
     await client.addToMyList({ title: movieRef({ tmdbId: 900_001 }) })
     await client.addToMyList({ title: seriesRef({ tmdbId: 900_002 }) })
@@ -266,7 +330,10 @@ describe('AddToMyList and RemoveFromMyList', () => {
       movieTmdbIds: [900_001],
       seriesTmdbIds: [900_002],
     })
-    expect(itemsOf(await client.listMyList({}))).toEqual([])
+    expect(itemsOf(await client.listMyList({}))).toEqual([
+      ['outside-series:900002', false],
+      ['outside-movie:900001', false],
+    ])
   })
 
   it('keeps a movie and a series with the same TMDB ID apart', async () => {
@@ -361,7 +428,7 @@ describe('AddToMyList and RemoveFromMyList', () => {
     })
   })
 
-  it('keeps the save of a deleted movie or series in the IDs, skipped by the list until the title is back', async () => {
+  it('keeps the save of a deleted movie or series, listed as outside until the title is back', async () => {
     const movie = await playableMovie('Dune')
     const series = await insertSeries({ title: 'Severance' })
     await insertEpisode(series.id)
@@ -381,7 +448,10 @@ describe('AddToMyList and RemoveFromMyList', () => {
         movieTmdbIds: [movie.tmdbId],
         seriesTmdbIds: [series.tmdbId],
       })
-      expect(itemsOf(await client.listMyList({}))).toEqual([])
+      expect(itemsOf(await client.listMyList({}))).toEqual([
+        [`outside-series:${series.tmdbId}`, false],
+        [`outside-movie:${movie.tmdbId}`, false],
+      ])
     }
     expect(await getMyListTitles(ctx.db, alice.id)).toEqual(
       expect.arrayContaining([
@@ -395,6 +465,7 @@ describe('AddToMyList and RemoveFromMyList', () => {
     const client = cinemaClient(alice.headers)
     expect((await client.getMyListIds({})).movieTmdbIds).toEqual([back.tmdbId])
     expect(itemsOf(await client.listMyList({}))).toEqual([
+      [`outside-series:${series.tmdbId}`, false],
       [`movie:${back.id}`, false],
     ])
   })
@@ -439,21 +510,156 @@ describe('ListMyList', () => {
     expect(res.nextPageToken).toBe('')
   })
 
-  it('fills a page past saves whose library title is gone', async () => {
+  async function saveOutside(
+    u: TestUser,
+    kind: 'movie' | 'series',
+    tmdbId: number,
+    addedAt: Date,
+  ): Promise<void> {
+    await ctx.db.insert(cinemaMyList).values({
+      userId: u.id,
+      kind,
+      tmdbId,
+      addedAt,
+    })
+  }
+
+  it('pages library and outside saves together in save order', async () => {
     const kept = await insertMovie({ title: 'Kept' })
     const base = Date.UTC(2026, 0, 1)
-    await saveAt(alice, { movieId: kept.id }, new Date(base))
-    for (let i = 0; i < 3; i++) {
-      await ctx.db.insert(cinemaMyList).values({
-        userId: alice.id,
-        kind: 'movie',
-        tmdbId: 900_000 + i,
-        addedAt: new Date(base + (i + 1) * 1000),
-      })
+    await saveAt(alice, { movieId: kept.id }, new Date(base + 2000))
+    await saveOutside(alice, 'movie', 900_001, new Date(base + 3000))
+    await saveOutside(alice, 'series', 900_002, new Date(base + 1000))
+    const client = cinemaClient(alice.headers)
+
+    const first = await client.listMyList({ pageSize: 2 })
+    expect(itemsOf(first)).toEqual([
+      ['outside-movie:900001', false],
+      [`movie:${kept.id}`, false],
+    ])
+    const second = await client.listMyList({
+      pageSize: 2,
+      pageToken: first.nextPageToken,
+    })
+    expect(itemsOf(second)).toEqual([['outside-series:900002', false]])
+    expect(second.nextPageToken).toBe('')
+  })
+
+  it('reads an outside save from a stored similar title before TMDB, with proxied art', async () => {
+    const library = await playableMovie('Library')
+    await ctx.db.insert(cinemaSimilarTitles).values({
+      movieId: library.id,
+      position: 0,
+      kind: 'series',
+      tmdbId: 1399,
+      title: 'Stored Series',
+      year: 2011,
+      overview: 'Stored overview.',
+      posterPath: '/stored-poster.jpg',
+      backdropPath: '/stored-backdrop.jpg',
+    })
+    tmdbTitles.set('series:1399', titleDetails({ title: 'TMDB Series' }))
+    await saveOutside(alice, 'series', 1399, new Date())
+
+    const [outside] = outsideOf(
+      await cinemaClient(alice.headers).listMyList({}),
+    )
+    expect(outside).toMatchObject({
+      kind: CatalogKind.SERIES,
+      tmdbId: 1399,
+      title: 'Stored Series',
+      overview: 'Stored overview.',
+      releaseYear: 2011,
+      inLibrary: false,
+      libraryId: '',
+    })
+    expectProxyUrl(outside!.posterUrl, 'poster', 'stored-poster.jpg')
+    expectProxyUrl(outside!.backdropUrl, 'backdrop', 'stored-backdrop.jpg')
+    expect(tmdbLookups).toEqual([])
+  })
+
+  it('reads an outside save from TMDB when nothing is stored, for that page only', async () => {
+    const base = Date.UTC(2026, 0, 1)
+    tmdbTitles.set(
+      'movie:604',
+      titleDetails({
+        tmdbId: 604,
+        title: 'Reloaded',
+        overview: 'TMDB overview.',
+        releaseYear: 2003,
+        posterPath: '/reloaded.jpg',
+        backdropPath: null,
+      }),
+    )
+    await saveOutside(alice, 'movie', 604, new Date(base + 2000))
+    await saveOutside(alice, 'movie', 605, new Date(base + 1000))
+
+    const res = await cinemaClient(alice.headers).listMyList({ pageSize: 1 })
+    const [outside] = outsideOf(res)
+    expect(outside).toMatchObject({
+      kind: CatalogKind.MOVIE,
+      tmdbId: 604,
+      title: 'Reloaded',
+      overview: 'TMDB overview.',
+      releaseYear: 2003,
+      backdropUrl: '',
+    })
+    expectProxyUrl(outside!.posterUrl, 'poster', 'reloaded.jpg')
+    expect(tmdbLookups).toEqual(['movie:604'])
+  })
+
+  it('reads at most MY_LIST_OUTSIDE_READS_AT_ONCE outside titles from TMDB at a time', async () => {
+    const base = Date.UTC(2026, 0, 1)
+    const count = MY_LIST_OUTSIDE_READS_AT_ONCE + 4
+    for (let i = 0; i < count; i++) {
+      await saveOutside(alice, 'movie', 700 + i, new Date(base + i * 1000))
     }
-    const res = await cinemaClient(alice.headers).listMyList({ pageSize: 2 })
-    expect(itemsOf(res)).toEqual([[`movie:${kept.id}`, false]])
-    expect(res.nextPageToken).toBe('')
+    tmdbDelayMs = 20
+
+    const res = await cinemaClient(alice.headers).listMyList({})
+    expect(outsideOf(res)).toHaveLength(count)
+    expect(tmdbLookups).toHaveLength(count)
+    expect(tmdbMaxInFlight).toBeLessThanOrEqual(MY_LIST_OUTSIDE_READS_AT_ONCE)
+    expect(tmdbMaxInFlight).toBeGreaterThan(1)
+  })
+
+  it('lists an outside save title-only when TMDB is down or does not know it', async () => {
+    const base = Date.UTC(2026, 0, 1)
+    await saveOutside(alice, 'movie', 604, new Date(base + 1000))
+    const client = cinemaClient(alice.headers)
+
+    // TMDB knows nothing about 604.
+    expect(outsideOf(await client.listMyList({}))).toMatchObject([
+      { kind: CatalogKind.MOVIE, tmdbId: 604, title: '', posterUrl: '' },
+    ])
+
+    tmdbDown = true
+    ctx.tmdb = fakeTmdb()
+    expect(outsideOf(await client.listMyList({}))).toMatchObject([
+      {
+        kind: CatalogKind.MOVIE,
+        tmdbId: 604,
+        title: '',
+        releaseYear: 0,
+        posterUrl: '',
+      },
+    ])
+  })
+
+  it('lists an outside save as a library item once the title joins the library', async () => {
+    await saveOutside(alice, 'movie', 604, new Date())
+    const client = cinemaClient(alice.headers)
+    expect(itemsOf(await client.listMyList({}))).toEqual([
+      ['outside-movie:604', false],
+    ])
+
+    const joined = await insertMovie({ title: 'Joined', tmdbId: 604 })
+    await attachFile({ movieId: joined.id })
+    tmdbLookups = []
+    expect(itemsOf(await client.listMyList({}))).toEqual([
+      [`movie:${joined.id}`, true],
+    ])
+    expect(tmdbLookups).toEqual([])
   })
 
   it('pages with no gaps or repeats when a save lands between pages', async () => {
