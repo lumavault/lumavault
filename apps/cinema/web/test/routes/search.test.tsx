@@ -200,6 +200,15 @@ describe('Search page (/search)', () => {
     expect(searches).toHaveLength(0)
   })
 
+  it('counts one emoji as one character', async () => {
+    const { searches } = renderSearch('/search?q=%F0%9F%8E%AC')
+
+    expect(
+      await screen.findByText('Search for a movie or series'),
+    ).toBeInTheDocument()
+    expect(searches).toHaveLength(0)
+  })
+
   it('shows the prompt with the field open, and again after emptying the field', async () => {
     const { history } = renderSearch('/search')
 

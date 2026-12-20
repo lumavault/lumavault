@@ -10,8 +10,9 @@ export interface SearchPageSearch {
   type?: BrowseType
 }
 
+// Counts characters as the server does, so one emoji is one character.
 export function isSearchable(q: string | undefined): q is string {
-  return (q?.length ?? 0) >= SEARCH_MIN_LENGTH
+  return [...(q ?? '')].length >= SEARCH_MIN_LENGTH
 }
 
 export function searchKind(type: BrowseType | undefined): CatalogKind {

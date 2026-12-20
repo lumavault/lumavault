@@ -2,7 +2,7 @@ import * as React from 'react'
 import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { cn } from '@lumavault/ui/lib/utils'
 import { useLocation, useNavigate } from '@tanstack/react-router'
-import { parseSearchPageSearch, SEARCH_MIN_LENGTH } from '#/lib/search'
+import { isSearchable, parseSearchPageSearch } from '#/lib/search'
 import { ArrowLeftIcon, SearchIcon, XIcon } from 'lucide-react'
 
 const ICON_BUTTON_CLASS =
@@ -33,7 +33,7 @@ export function TopBarSearch() {
         }
         return
       }
-      if (q.length < SEARCH_MIN_LENGTH) return
+      if (!isSearchable(q)) return
       void navigate({
         to: '/search',
         // Typing on the Search page keeps its type; from anywhere else it starts at All.
