@@ -531,6 +531,11 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     // Runs while getPlayback is waiting, after it took its reply, to act out a race.
     var beforePlaybackReturns: (@MainActor () async -> Void)?
     private var fileChecks = 0
+    private var playbackCalls = 0
+
+    func playbackCallCount() -> Int {
+        lock.withLock { playbackCalls }
+    }
 
     func enqueueFileID(_ id: String) {
         lock.withLock { fileIDs.append(.success(id)) }
@@ -582,7 +587,8 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
     ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse {
         let next: Result<Lumavault_Cinema_V1_GetPlaybackResponse, Error> = lock.withLock {
-            playbackQueue.isEmpty ? .success(Lumavault_Cinema_V1_GetPlaybackResponse()) : playbackQueue.removeFirst()
+            playbackCalls += 1
+            return playbackQueue.isEmpty ? .success(Lumavault_Cinema_V1_GetPlaybackResponse()) : playbackQueue.removeFirst()
         }
         if let hook = beforePlaybackReturns {
             await hook()
@@ -621,5 +627,222 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
         watched: Bool
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
         Lumavault_Cinema_V1_SetWatchedResponse()
+    }
+}
+
+// Finished downloads play from the device, online or offline.
+@Suite
+struct LocalPlaybackTests {
+    static let assetURL = URL(fileURLWithPath: "/tmp/Library/com.apple.UserManagedAssets.A/ep.movpkg")
+
+    static func item(positionMs: UInt64 = 0) -> LocalPlaybackItem {
+        LocalPlaybackItem(
+            assetURL: assetURL,
+            title: "Severance",
+            subtitle: "S1E1",
+            artworkURL: "",
+            audioTracks: [],
+            originalLanguage: "en",
+            titleKey: "series:s-1",
+            devicePositionMs: positionMs
+        )
+    }
+
+    static func episode(_ id: String) -> Lumavault_Cinema_V1_Episode {
+        var episode = Lumavault_Cinema_V1_Episode()
+        episode.id = id
+        return episode
+    }
+
+    @Test @MainActor func aFinishedDownloadPlaysLocallyFromTheServersPosition() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 40_000))
+        let client = FakePlayerCinemaClient()
+        var response = Lumavault_Cinema_V1_GetPlaybackResponse()
+        response.resumePositionMs = 30_000
+        response.nextEpisode = Self.episode("ep-2")
+        client.enqueuePlayback(response)
+        let local = FakeLocalSource()
+        local.items[.episode(id: "ep-1")] = Self.item(positionMs: 90_000)
+
+        let model = CinemaPlayerSessionModel(
+            target: .episode(id: "ep-1"),
+            client: client,
+            localSource: local,
+            clock: { clock.now }
+        )
+        await model.load()
+
+        let stream = model.currentStream
+        #expect(stream?.isLocal == true)
+        #expect(stream?.url == Self.assetURL)
+        #expect(stream?.nextEpisode?.id == "ep-2")
+        #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 30_000)
+        #expect(local.nextLookups == 0)
+
+        // Plays on past the file check and saves both positions.
+        model.markReadyAfterSeek(positionMs: 30_000, durationMs: 600_000)
+        await model.handleTimeTick(positionMs: 30_000, durationMs: 600_000, isPlaying: true)
+        clock.advance(by: 120)
+        await model.handleTimeTick(positionMs: 150_000, durationMs: 600_000, isPlaying: true)
+        #expect(client.fileCheckCount() == 0)
+        #expect(local.saved.last == SavedPosition(target: .episode(id: "ep-1"), positionMs: 150_000))
+        #expect(client.progressReports().last?.positionMs == 150_000)
+
+        // A failure never asks for a fresh link, which a download does not need.
+        clock.advance(by: 3600)
+        await model.handlePlaybackFailure(isUnsupportedDecode: false)
+        #expect(client.playbackCallCount() == 1)
+        #expect(model.state == .failed(.network("Something went wrong playing this title.")))
+    }
+
+    @Test @MainActor func offlineThePlayerCallsNoServerMethod() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 50_000))
+        let client = FakePlayerCinemaClient()
+        let local = FakeLocalSource()
+        local.items[.episode(id: "ep-1")] = Self.item(positionMs: 90_000)
+        local.items[.episode(id: "ep-3")] = Self.item()
+        local.next[.episode(id: "ep-1")] = Self.episode("ep-3")
+
+        let model = CinemaPlayerSessionModel(
+            target: .episode(id: "ep-1"),
+            client: client,
+            localSource: local,
+            isOnline: { false },
+            clock: { clock.now }
+        )
+        await model.load()
+        #expect(model.prepareInitialSeekOnReady(durationMs: 100_000) == 90_000)
+        #expect(model.currentStream?.nextEpisode?.id == "ep-3")
+
+        model.markReadyAfterSeek(positionMs: 90_000, durationMs: 100_000)
+        await model.handleTimeTick(positionMs: 91_000, durationMs: 100_000, isPlaying: true)
+        clock.advance(by: 120)
+        await model.handleTimeTick(positionMs: 95_000, durationMs: 100_000, isPlaying: true)
+        await model.handlePause()
+        await model.handleDidPlayToEndTime()
+        await model.playNextEpisode()
+        await model.handleDismiss()
+
+        #expect(model.target == .episode(id: "ep-3"))
+        #expect(model.currentStream?.isLocal == true)
+        #expect(local.saved.last == SavedPosition(target: .episode(id: "ep-1"), positionMs: 100_000))
+        #expect(client.playbackCallCount() == 0)
+        #expect(client.fileCheckCount() == 0)
+        #expect(client.progressReports().isEmpty)
+    }
+
+    @Test @MainActor func aFailingGetPlaybackFallsBackToTheDevicePosition() async {
+        let client = FakePlayerCinemaClient()
+        client.enqueueError(ConnectError(code: .notFound, message: "episode not found"))
+        let local = FakeLocalSource()
+        local.items[.episode(id: "ep-1")] = Self.item(positionMs: 42_000)
+        local.next[.episode(id: "ep-1")] = Self.episode("ep-2")
+
+        let model = CinemaPlayerSessionModel(target: .episode(id: "ep-1"), client: client, localSource: local)
+        await model.load()
+
+        #expect(client.playbackCallCount() == 1)
+        #expect(model.currentStream?.isLocal == true)
+        #expect(model.currentStream?.nextEpisode?.id == "ep-2")
+        #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 42_000)
+    }
+
+    @Test @MainActor func aServerThatDoesNotAnswerFallsBackAfterTheTimeout() async {
+        let client = FakePlayerCinemaClient()
+        client.beforePlaybackReturns = { try? await Task.sleep(for: .seconds(5)) }
+        let local = FakeLocalSource()
+        local.serverTimeout = .milliseconds(50)
+        local.items[.episode(id: "ep-1")] = Self.item(positionMs: 42_000)
+
+        let model = CinemaPlayerSessionModel(target: .episode(id: "ep-1"), client: client, localSource: local)
+        let started = Date()
+        await model.load()
+
+        #expect(Date().timeIntervalSince(started) < 2)
+        #expect(model.currentStream?.isLocal == true)
+        #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 42_000)
+    }
+
+    @Test @MainActor func goingOfflineMidEpisodeOffersOnlyADownloadedNextEpisode() async {
+        let client = FakePlayerCinemaClient()
+        var response = Lumavault_Cinema_V1_GetPlaybackResponse()
+        response.nextEpisode = Self.episode("ep-2")
+        client.enqueuePlayback(response)
+        let local = FakeLocalSource()
+        local.items[.episode(id: "ep-1")] = Self.item()
+        local.items[.episode(id: "ep-3")] = Self.item()
+        local.next[.episode(id: "ep-1")] = Self.episode("ep-3")
+        let network = MutableFlag(true)
+
+        let model = CinemaPlayerSessionModel(
+            target: .episode(id: "ep-1"),
+            client: client,
+            localSource: local,
+            isOnline: { network.value }
+        )
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 100_000)
+        await model.handleTimeTick(positionMs: 75_000, durationMs: 100_000, isPlaying: true)
+        #expect(model.nextEpisodePrompt?.episode.id == "ep-2")
+
+        network.value = false
+        await model.handleTimeTick(positionMs: 76_000, durationMs: 100_000, isPlaying: true)
+        #expect(model.nextEpisodePrompt?.episode.id == "ep-3")
+        await model.playNextEpisode()
+        #expect(model.target == .episode(id: "ep-3"))
+
+        // With no later download, the prompt goes away rather than offer a stream.
+        local.next = [:]
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 100_000)
+        await model.handleTimeTick(positionMs: 90_000, durationMs: 100_000, isPlaying: true)
+        #expect(model.nextEpisodePrompt == nil)
+        #expect(client.playbackCallCount() == 1)
+    }
+
+    @Test @MainActor func offlineATitleThatIsNotDownloadedDoesNotPlay() async {
+        let client = FakePlayerCinemaClient()
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            localSource: FakeLocalSource(),
+            isOnline: { false }
+        )
+        await model.load()
+        #expect(model.state == .failed(.network("Only finished downloads play offline.")))
+        #expect(client.playbackCallCount() == 0)
+    }
+}
+
+@MainActor
+private final class MutableFlag {
+    var value: Bool
+
+    init(_ value: Bool) { self.value = value }
+}
+
+private struct SavedPosition: Equatable {
+    let target: PlaybackTarget
+    let positionMs: UInt64
+}
+
+@MainActor
+private final class FakeLocalSource: LocalPlaybackSource {
+    var serverTimeout: Duration = .seconds(3)
+    var items: [PlaybackTarget: LocalPlaybackItem] = [:]
+    var next: [PlaybackTarget: Lumavault_Cinema_V1_Episode] = [:]
+    private(set) var saved: [SavedPosition] = []
+    private(set) var nextLookups = 0
+
+    func item(for target: PlaybackTarget) -> LocalPlaybackItem? {
+        items[target]
+    }
+
+    func nextDownloadedEpisode(after target: PlaybackTarget) -> Lumavault_Cinema_V1_Episode? {
+        nextLookups += 1
+        return next[target]
+    }
+
+    func savePosition(target: PlaybackTarget, positionMs: UInt64, durationMs: UInt64) {
+        saved.append(SavedPosition(target: target, positionMs: positionMs))
     }
 }
