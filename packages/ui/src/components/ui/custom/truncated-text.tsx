@@ -2,22 +2,30 @@ import * as React from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '#components/ui/popover'
 import { cn } from '#lib/utils'
 
-// Whether the text overflows its line, checked after every render and whenever the line resizes.
-// It reads the node from a plain ref, since the element swaps between a span and a button.
-function useCutOff(ref: React.RefObject<HTMLElement | null>): boolean {
-  const [cutOff, setCutOff] = React.useState(false)
-  React.useLayoutEffect(() => {
+// Sets whether the text overflows its line, measured after every render and whenever it resizes.
+// It reads the node from a plain ref, and element names the kind of element on screen, so the
+// observer is only replaced when the span and the button swap.
+function useCutOff(
+  ref: React.RefObject<HTMLElement | null>,
+  element: 'span' | 'button',
+  setCutOff: (cutOff: boolean) => void,
+) {
+  const check = React.useCallback(() => {
+    const node = ref.current
+    if (node) {
+      setCutOff(node.scrollWidth > node.clientWidth)
+    }
+  }, [ref, setCutOff])
+  React.useLayoutEffect(check)
+  React.useEffect(() => {
     const node = ref.current
     if (!node) {
       return
     }
-    const check = () => setCutOff(node.scrollWidth > node.clientWidth)
-    check()
     const observer = new ResizeObserver(check)
     observer.observe(node)
     return () => observer.disconnect()
-  })
-  return cutOff
+  }, [ref, check, element])
 }
 
 // The popover is portaled out of the line, so it copies the line's text style to look the same.
@@ -55,10 +63,14 @@ function TruncatedText({ children, className }: TruncatedTextProps) {
   const setRef = React.useCallback((node: HTMLElement | null) => {
     ref.current = node
   }, [])
-  const cutOff = useCutOff(ref)
+  const [open, setOpen] = React.useState(false)
+  const [cutOff, setCutOff] = React.useState(false)
+  // An open popover stays until it is closed, even if new text now fits the line.
+  const element = cutOff || open ? 'button' : 'span'
+  useCutOff(ref, element, setCutOff)
   const [textStyle, setTextStyle] = React.useState<React.CSSProperties>({})
   const lineClass = cn('block min-w-0 truncate', className)
-  if (!cutOff) {
+  if (element === 'span') {
     return (
       <span ref={setRef} className={lineClass}>
         {children}
@@ -67,10 +79,12 @@ function TruncatedText({ children, className }: TruncatedTextProps) {
   }
   return (
     <Popover
-      onOpenChange={(open) => {
-        if (open) {
+      open={open}
+      onOpenChange={(next) => {
+        if (next) {
           setTextStyle(textStyleOf(ref.current))
         }
+        setOpen(next)
       }}
     >
       <PopoverTrigger

@@ -33,4 +33,17 @@ describe('TruncatedText', () => {
 
     expect(await screen.findByRole('dialog')).toHaveTextContent(TEXT)
   })
+
+  it('keeps an open popover when new text fits the line', async () => {
+    overflow(true)
+    const { rerender } = render(<TruncatedText>{TEXT}</TruncatedText>)
+    fireEvent.click(screen.getByRole('button', { name: TEXT }))
+    await screen.findByRole('dialog')
+
+    vi.restoreAllMocks()
+    overflow(false)
+    rerender(<TruncatedText>Short</TruncatedText>)
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('Short')
+  })
 })
