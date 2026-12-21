@@ -241,7 +241,9 @@ export function WorkerSlotDialog({
                               : 'Waiting for transfer size'}
                       </span>
                       <span className="font-medium">
-                        {percent === null ? '—' : `${percent.toFixed(1)}%`}
+                        {percent === null
+                          ? '—'
+                          : `${conversion ? percent : percent.toFixed(1)}%`}
                       </span>
                     </div>
                     <Progress

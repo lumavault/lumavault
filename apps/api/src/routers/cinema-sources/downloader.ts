@@ -852,6 +852,10 @@ export const module: ApiModule = {
             },
             live,
           )
+        } else {
+          // The fetch or the main conversion just ended, so the Portal stops showing it now
+          // rather than when the entry expires.
+          liveDownloadStats.clearJob(row.id, lease.leaseToken)
         }
         return {
           leaseExpiresAt: timestampFromDate(row.leaseExpiresAt!),

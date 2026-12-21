@@ -25,9 +25,9 @@ import {
   type CandidateVerdictSchema,
   type ConversionProgress,
   type ConversionProgressSchema,
-  type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
+  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
@@ -60,8 +60,8 @@ import type {
 } from '#/data/cinema/download-job-event/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
-  DownloadJobKindValue,
   DownloadJobRow,
+  DownloadJobKindValue,
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
@@ -1116,9 +1116,7 @@ export function speedHistoryToWire(
 ): MessageInitShape<typeof SpeedHistorySchema> {
   return {
     bytesPerSecond: history.bytesPerSecond.map((s) => BigInt(s)),
-    newestAt: history.newestAt
-      ? timestampFromDate(history.newestAt)
-      : undefined,
+    newestAt: history.newestAt ? timestampFromDate(history.newestAt) : undefined,
   }
 }
 

@@ -2124,6 +2124,14 @@ describe('live stats', () => {
     expect(
       liveDownloadStats.jobs().find((j) => j.jobId === jobId),
     ).toMatchObject({ stats: { bytesPerSecond: 5_000 }, conversion: null })
+
+    // Once a report carries neither, the job leaves the live stats at once.
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1000n,
+    })
+    expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(false)
   })
 
   it('keeps no stats for a report on a lost lease', async () => {

@@ -738,7 +738,7 @@ describe('Live download stats', () => {
     expect(
       within(dialog).getByText('Converting · 1 h 15 min left'),
     ).toBeInTheDocument()
-    expect(within(dialog).getByText('42.0%')).toBeInTheDocument()
+    expect(within(dialog).getByText('42%')).toBeInTheDocument()
     fireEvent.keyDown(dialog, { key: 'Escape' })
 
     // A conversion that reports no progress, such as one of unknown length, shows its step only.

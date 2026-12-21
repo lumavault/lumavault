@@ -121,6 +121,17 @@ describe('live stats store', () => {
     ])
   })
 
+  it('forgets a job on a clear under its lease only', () => {
+    const { store } = setup()
+    store.recordJob(JOB, LEASE, converting(50))
+    store.clearJob(JOB, 'lease-old')
+    expect(store.jobs()).toHaveLength(1)
+    const before = store.version()
+    store.clearJob(JOB, LEASE.leaseToken)
+    expect(store.jobs()).toEqual([])
+    expect(store.version()).not.toBe(before)
+  })
+
   it('starts a job from conversion progress alone', () => {
     const { clock, store } = setup()
     store.recordJob(JOB, LEASE, converting(5))

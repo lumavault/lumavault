@@ -105,8 +105,8 @@ func convertWithProgress(t *testing.T) [][2]time.Duration {
 
 func TestConvertReportsTheMainConversionsProgress(t *testing.T) {
 	// Every ffmpeg run prints the same progress, but only the main conversion reports it. Each
-	// run lingers a moment, so its last line is heard before it exits.
-	fakeTools(t, "", `for i in 2 5 10; do printf 'out_time_us=%s000000\nprogress=continue\n' $i; done; sleep 0.1`)
+	// run lingers well inside the end deadline, so its last line is heard before it exits.
+	fakeTools(t, "", `for i in 2 5 10; do printf 'out_time_us=%s000000\nprogress=continue\n' $i; done; sleep 0.3`)
 	want := [][2]time.Duration{
 		{2 * time.Second, 10 * time.Second},
 		{5 * time.Second, 10 * time.Second},

@@ -30,6 +30,8 @@ export interface LiveStatsStore {
    * A new lease token starts the job's history over.
    */
   recordJob(jobId: string, lease: LiveJobLease, report: LiveJobReport): void
+  /** Forgets a job's live report once a progress report under its lease carries none. */
+  clearJob(jobId: string, leaseToken: string): void
   /** Keeps the downloader status from a claim poll or progress report. */
   recordDownloader(status: DownloaderStatusValue): void
   /** Every job whose stats have not expired. */
@@ -166,6 +168,12 @@ export function createLiveStatsStore(
         entry.report = report
       }
       version++
+    },
+    clearJob(jobId, leaseToken) {
+      if (entries.get(jobId)?.leaseToken === leaseToken) {
+        entries.delete(jobId)
+        version++
+      }
     },
     recordDownloader(status) {
       downloader = { status, at: now() }
