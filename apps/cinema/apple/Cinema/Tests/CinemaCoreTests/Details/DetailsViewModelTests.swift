@@ -174,29 +174,140 @@ struct DetailsViewModelTests {
         #expect(client.lastWatchedCall() == WatchedCall(target: .episode(id: "ep-1"), watched: false))
         #expect(viewModel.activeSeason?.episodes.first?.progress.finished == false)
     }
+
+    #if !os(tvOS)
+    @Test @MainActor func onlyAnAvailableMovieOffersDownload() async {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        for available in [true, false] {
+            var response = Lumavault_Cinema_V1_GetMovieResponse()
+            response.movie.id = "m1"
+            response.movie.available = available
+            let client = FakeDetailsCinemaClient(movieResponse: .success(response))
+            let viewModel = MovieDetailViewModel(
+                movieID: "m1",
+                client: client,
+                downloads: DownloadStarterTests.starter(h, client: client)
+            )
+            await viewModel.loadIfNeeded()
+            #expect(viewModel.offersDownload == available)
+            #expect(viewModel.download == nil)
+        }
+
+        var response = Lumavault_Cinema_V1_GetMovieResponse()
+        response.movie.id = "m1"
+        response.movie.available = true
+        let withoutDownloads = MovieDetailViewModel(
+            movieID: "m1",
+            client: FakeDetailsCinemaClient(movieResponse: .success(response))
+        )
+        await withoutDownloads.loadIfNeeded()
+        #expect(withoutDownloads.offersDownload == false)
+    }
+
+    @Test @MainActor func aMovieDownloadStartsAndARefusalShowsItsMessage() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var movie = Lumavault_Cinema_V1_GetMovieResponse()
+        movie.movie.id = "m1"
+        movie.movie.available = true
+
+        let client = FakeDetailsCinemaClient(
+            movieResponse: .success(movie),
+            downloadResponse: .success(DownloadStarterTests.movieResponse())
+        )
+        let viewModel = MovieDetailViewModel(movieID: "m1", client: client, downloads: DownloadStarterTests.starter(h, client: client))
+        await viewModel.loadIfNeeded()
+        await viewModel.startDownload()
+        #expect(viewModel.actionError == nil)
+        #expect(viewModel.download?.state == .waiting)
+        #expect(try h.saved().map(\.id) == ["movie:m1"])
+
+        let refusing = FakeDetailsCinemaClient(
+            movieResponse: .success(movie),
+            downloadResponse: .failure(ConnectError(code: .failedPrecondition, message: "no playable variant"))
+        )
+        let refused = MovieDetailViewModel(movieID: "m2", client: refusing, downloads: DownloadStarterTests.starter(h, client: refusing))
+        await refused.loadIfNeeded()
+        await refused.startDownload()
+        #expect(refused.actionError == "Can't download to this device yet.")
+        #expect(refused.download == nil)
+    }
+
+    @Test @MainActor func aDownloadKeepsItsControlAfterTheMovieLeavesTheLibrary() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie("m1"))
+
+        var response = Lumavault_Cinema_V1_GetMovieResponse()
+        response.movie.id = "m1"
+        response.movie.available = false
+        let client = FakeDetailsCinemaClient(movieResponse: .success(response))
+        let viewModel = MovieDetailViewModel(movieID: "m1", client: client, downloads: DownloadStarterTests.starter(h, client: client))
+        await viewModel.loadIfNeeded()
+        #expect(viewModel.offersDownload)
+        #expect(viewModel.download?.id == "movie:m1")
+    }
+
+    @Test @MainActor func onlyAvailableEpisodesOfferDownload() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var available = Lumavault_Cinema_V1_Episode()
+        available.id = "e1"
+        available.available = true
+        var gone = Lumavault_Cinema_V1_Episode()
+        gone.id = "e2"
+
+        var download = DownloadStarterTests.movieResponse()
+        download.clearMovie()
+        download.series.id = "s1"
+        download.episode.id = "e1"
+        let client = FakeDetailsCinemaClient(downloadResponse: .success(download))
+        let viewModel = SeriesDetailViewModel(seriesID: "s1", client: client, downloads: DownloadStarterTests.starter(h, client: client))
+        await viewModel.loadIfNeeded()
+
+        #expect(viewModel.offersDownload(available))
+        #expect(!viewModel.offersDownload(gone))
+
+        await viewModel.startDownload(available)
+        #expect(viewModel.actionError == nil)
+        #expect(viewModel.download(for: available)?.state == .waiting)
+        #expect(client.startedDownloads() == [.episode(id: "e1")])
+    }
+    #endif
 }
 
-private struct WatchedCall: Equatable, Sendable {
+struct WatchedCall: Equatable, Sendable {
     let target: PlaybackTarget
     let watched: Bool
 }
 
-private final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
+// Shared with the download starter tests.
+final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
     private let lock = NSLock()
     private let movieResponse: Result<Lumavault_Cinema_V1_GetMovieResponse, Error>
     private let seriesResponse: Result<Lumavault_Cinema_V1_GetSeriesResponse, Error>
+    private let downloadResponse: Result<Lumavault_Cinema_V1_StartDownloadResponse, Error>
     private var watchedCall: WatchedCall?
+    private var downloadTargets: [PlaybackTarget] = []
 
     init(
         movieResponse: Result<Lumavault_Cinema_V1_GetMovieResponse, Error> = .success(Lumavault_Cinema_V1_GetMovieResponse()),
-        seriesResponse: Result<Lumavault_Cinema_V1_GetSeriesResponse, Error> = .success(Lumavault_Cinema_V1_GetSeriesResponse())
+        seriesResponse: Result<Lumavault_Cinema_V1_GetSeriesResponse, Error> = .success(Lumavault_Cinema_V1_GetSeriesResponse()),
+        downloadResponse: Result<Lumavault_Cinema_V1_StartDownloadResponse, Error> = .success(Lumavault_Cinema_V1_StartDownloadResponse())
     ) {
         self.movieResponse = movieResponse
         self.seriesResponse = seriesResponse
+        self.downloadResponse = downloadResponse
     }
 
     func lastWatchedCall() -> WatchedCall? {
         lock.withLock { watchedCall }
+    }
+
+    func startedDownloads() -> [PlaybackTarget] {
+        lock.withLock { downloadTargets }
     }
 
     func getHome() async throws -> Lumavault_Cinema_V1_GetHomeResponse {
@@ -225,6 +336,14 @@ private final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sen
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
     ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse {
         Lumavault_Cinema_V1_GetPlaybackResponse()
+    }
+
+    func startDownload(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse {
+        lock.withLock { downloadTargets.append(target) }
+        return try downloadResponse.get()
     }
 
     func getPlaybackFile(target: PlaybackTarget) async throws -> String {

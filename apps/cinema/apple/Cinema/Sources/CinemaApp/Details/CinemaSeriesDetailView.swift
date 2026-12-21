@@ -12,11 +12,19 @@ public struct CinemaSeriesDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    public init(seriesID: String, client: any CinemaLibraryClient, router: CinemaRouter) {
+    // userID names the person whose downloads this page starts, on iPhone and iPad.
+    public init(seriesID: String, client: any CinemaLibraryClient, router: CinemaRouter, userID: String) {
         self.seriesID = seriesID
         self.client = client
         self.router = router
+        #if os(iOS)
+        let downloads = DownloadIndexStore(userID: userID).map {
+            DownloadStarter(client: client, engine: .shared, store: $0)
+        }
+        _viewModel = State(initialValue: SeriesDetailViewModel(seriesID: seriesID, client: client, downloads: downloads))
+        #else
         _viewModel = State(initialValue: SeriesDetailViewModel(seriesID: seriesID, client: client))
+        #endif
     }
 
     public var body: some View {
@@ -128,7 +136,8 @@ public struct CinemaSeriesDetailView: View {
                                                     onPlay: { router.play(.episode(id: episode.id)) },
                                                     onToggleWatched: {
                                                         Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
-                                                    }
+                                                    },
+                                                    accessory: downloadControl(for: episode, seriesTitle: series.title)
                                                 )
                                                 if index < season.episodes.count - 1 {
                                                     Rectangle()
@@ -209,6 +218,25 @@ public struct CinemaSeriesDetailView: View {
         .onChange(of: router.playbackRevision) { _, _ in
             Task { await viewModel.refresh() }
         }
+    }
+
+    @ViewBuilder
+    private func downloadControl(for episode: Lumavault_Cinema_V1_Episode, seriesTitle: String) -> some View {
+        #if os(iOS)
+        if viewModel.offersDownload(episode) {
+            let code = CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber)
+            DetailDownloadButton(
+                entry: viewModel.download(for: episode),
+                isStarting: viewModel.isStartingDownload(episode),
+                size: 36,
+                name: "\(seriesTitle) \(code)",
+                onStart: { Task { await viewModel.startDownload(episode) } },
+                onPause: { viewModel.pauseDownload(episode) },
+                onResume: { Task { await viewModel.resumeDownload(episode) } },
+                onDelete: { Task { await viewModel.deleteDownload(episode) } }
+            )
+        }
+        #endif
     }
 
     private var headerTitle: String {
@@ -435,12 +463,14 @@ private struct TVEpisodeCard: View {
     }
 }
 #else
-private struct EpisodeRow: View {
+private struct EpisodeRow<Accessory: View>: View {
     let episode: Lumavault_Cinema_V1_Episode
     let isRegularWidth: Bool
     let isUpdatingWatched: Bool
     let onPlay: () -> Void
     let onToggleWatched: () -> Void
+    // Sits before the row's menu, for the Download control.
+    let accessory: Accessory
 
     private var stillWidth: CGFloat {
         isRegularWidth ? 168 : 128
@@ -515,6 +545,8 @@ private struct EpisodeRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!episode.available)
+
+                accessory
 
                 Menu {
                     Button(action: onToggleWatched) {

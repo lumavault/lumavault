@@ -11,11 +11,19 @@ public struct CinemaMovieDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    public init(movieID: String, client: any CinemaLibraryClient, router: CinemaRouter) {
+    // userID names the person whose downloads this page starts, on iPhone and iPad.
+    public init(movieID: String, client: any CinemaLibraryClient, router: CinemaRouter, userID: String) {
         self.movieID = movieID
         self.client = client
         self.router = router
+        #if os(iOS)
+        let downloads = DownloadIndexStore(userID: userID).map {
+            DownloadStarter(client: client, engine: .shared, store: $0)
+        }
+        _viewModel = State(initialValue: MovieDetailViewModel(movieID: movieID, client: client, downloads: downloads))
+        #else
         _viewModel = State(initialValue: MovieDetailViewModel(movieID: movieID, client: client))
+        #endif
     }
 
     public var body: some View {
@@ -102,6 +110,29 @@ public struct CinemaMovieDetailView: View {
                                             .font(.headline)
                                             .foregroundStyle(CinemaTheme.mutedForeground)
                                     }
+
+                                    #if os(iOS)
+                                    if viewModel.offersDownload {
+                                        DetailDownloadButton(
+                                            entry: viewModel.download,
+                                            isStarting: viewModel.isStartingDownload,
+                                            size: 46,
+                                            name: movie.title,
+                                            onStart: { Task { await viewModel.startDownload() } },
+                                            onPause: { viewModel.pauseDownload() },
+                                            onResume: { Task { await viewModel.resumeDownload() } },
+                                            onDelete: { Task { await viewModel.deleteDownload() } }
+                                        )
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .fill(CinemaTheme.secondarySurface)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .stroke(CinemaTheme.border, lineWidth: 1)
+                                        )
+                                    }
+                                    #endif
 
                                     Menu {
                                         Button {
@@ -234,6 +265,118 @@ public struct CinemaMovieDetailView: View {
         #endif
     }
 }
+
+#if os(iOS)
+// The Download control on a movie page and an episode row: Download, then progress, then
+// Downloaded, with Pause, Resume and Delete download in its menu.
+struct DetailDownloadButton: View {
+    let entry: DownloadEntry?
+    let isStarting: Bool
+    let size: CGFloat
+    // What the confirmation and accessibility labels call the title.
+    let name: String
+    let onStart: () -> Void
+    let onPause: () -> Void
+    let onResume: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isConfirmingDelete = false
+
+    var body: some View {
+        Group {
+            if let entry {
+                Menu {
+                    Text(status(entry))
+                    switch entry.state {
+                    case .waiting, .downloading:
+                        Button("Pause", systemImage: "pause.circle", action: onPause)
+                    case .paused:
+                        Button("Resume", systemImage: "arrow.down.circle", action: onResume)
+                    case .stopped:
+                        Button("Download again", systemImage: "arrow.clockwise", action: onStart)
+                    case .downloaded:
+                        EmptyView()
+                    }
+                    Button("Delete download", systemImage: "trash", role: .destructive) {
+                        isConfirmingDelete = true
+                    }
+                } label: {
+                    icon(entry)
+                        .frame(width: size, height: size)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(status(entry)), \(name)")
+            } else if isStarting {
+                ProgressView()
+                    .tint(CinemaTheme.accent)
+                    .frame(width: size, height: size)
+                    .accessibilityLabel("Starting download, \(name)")
+            } else {
+                Button(action: onStart) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(CinemaTheme.foreground)
+                        .frame(width: size, height: size)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Download \(name)")
+            }
+        }
+        .confirmationDialog("Delete download?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+            Button("Delete download", role: .destructive, action: onDelete)
+        } message: {
+            Text("\(name) will be removed from this device.")
+        }
+    }
+
+    @ViewBuilder
+    private func icon(_ entry: DownloadEntry) -> some View {
+        switch entry.state {
+        case .waiting, .downloading:
+            ZStack {
+                Circle()
+                    .stroke(CinemaTheme.border, lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: min(max(entry.progress, 0), 1))
+                    .stroke(CinemaTheme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: "pause.fill")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(CinemaTheme.foreground)
+            }
+            .frame(width: 22, height: 22)
+        case .paused:
+            Image(systemName: "pause.circle")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(CinemaTheme.mutedForeground)
+        case .downloaded:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(CinemaTheme.accent)
+        case .stopped:
+            Image(systemName: "exclamationmark.circle")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.red.opacity(0.92))
+        }
+    }
+
+    private func status(_ entry: DownloadEntry) -> String {
+        switch entry.state {
+        case .waiting:
+            return "Waiting to download"
+        case .downloading:
+            return "Downloading \(Int((min(max(entry.progress, 0), 1) * 100).rounded()))%"
+        case .paused:
+            return "Download paused"
+        case .downloaded:
+            return "Downloaded"
+        case .stopped:
+            return entry.stopReason?.message ?? "Download stopped"
+        }
+    }
+}
+#endif
 
 struct DetailBackdropHeader: View {
     let backdropURL: String

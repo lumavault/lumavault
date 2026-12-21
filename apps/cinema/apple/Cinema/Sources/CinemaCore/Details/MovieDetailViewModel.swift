@@ -75,13 +75,27 @@ public final class MovieDetailViewModel {
     public private(set) var actionError: String?
 
     private let client: any CinemaLibraryClient
+    #if !os(tvOS)
+    // Nil where this page offers no downloads.
+    public private(set) var downloads: DownloadStarter?
+    #endif
 
     public init(movieID: String, client: any CinemaLibraryClient) {
         self.movieID = movieID
         self.client = client
     }
 
+    #if !os(tvOS)
+    public convenience init(movieID: String, client: any CinemaLibraryClient, downloads: DownloadStarter?) {
+        self.init(movieID: movieID, client: client)
+        self.downloads = downloads
+    }
+    #endif
+
     public func loadIfNeeded() async {
+        #if !os(tvOS)
+        await downloads?.activate()
+        #endif
         if case .loaded = state {
             return
         }
@@ -142,3 +156,44 @@ public final class MovieDetailViewModel {
         }
     }
 }
+
+#if !os(tvOS)
+extension MovieDetailViewModel {
+    private var target: PlaybackTarget {
+        .movie(id: movieID)
+    }
+
+    public var download: DownloadEntry? {
+        downloads?.entry(for: target)
+    }
+
+    // Available movies offer Download. One already on the device keeps its control after it
+    // leaves the library, so it can still be deleted.
+    public var offersDownload: Bool {
+        guard downloads != nil, case .loaded(let model) = state else { return false }
+        return model.isAvailable || download != nil
+    }
+
+    public var isStartingDownload: Bool {
+        downloads?.isStarting(target) == true
+    }
+
+    public func startDownload() async {
+        guard let downloads else { return }
+        actionError = nil
+        actionError = await downloads.start(target)
+    }
+
+    public func pauseDownload() {
+        downloads?.pause(target)
+    }
+
+    public func resumeDownload() async {
+        await downloads?.resume(target)
+    }
+
+    public func deleteDownload() async {
+        await downloads?.delete(target)
+    }
+}
+#endif

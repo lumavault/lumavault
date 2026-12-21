@@ -180,6 +180,13 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
         Lumavault_Cinema_V1_GetPlaybackResponse()
     }
 
+    func startDownload(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse {
+        Lumavault_Cinema_V1_StartDownloadResponse()
+    }
+
     func getPlaybackFile(target: PlaybackTarget) async throws -> String {
         ""
     }

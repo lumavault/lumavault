@@ -130,11 +130,22 @@ public final class SeriesDetailViewModel {
     public private(set) var actionError: String?
 
     private let client: any CinemaLibraryClient
+    #if !os(tvOS)
+    // Nil where this page offers no downloads.
+    public private(set) var downloads: DownloadStarter?
+    #endif
 
     public init(seriesID: String, client: any CinemaLibraryClient) {
         self.seriesID = seriesID
         self.client = client
     }
+
+    #if !os(tvOS)
+    public convenience init(seriesID: String, client: any CinemaLibraryClient, downloads: DownloadStarter?) {
+        self.init(seriesID: seriesID, client: client)
+        self.downloads = downloads
+    }
+    #endif
 
     public var activeSeason: Lumavault_Cinema_V1_Season? {
         guard case .loaded(let model) = state else { return nil }
@@ -146,6 +157,9 @@ public final class SeriesDetailViewModel {
     }
 
     public func loadIfNeeded() async {
+        #if !os(tvOS)
+        await downloads?.activate()
+        #endif
         if case .loaded = state {
             return
         }
@@ -235,3 +249,39 @@ public final class SeriesDetailViewModel {
         }
     }
 }
+
+#if !os(tvOS)
+extension SeriesDetailViewModel {
+    public func download(for episode: Lumavault_Cinema_V1_Episode) -> DownloadEntry? {
+        downloads?.entry(for: .episode(id: episode.id))
+    }
+
+    // Available episodes offer Download. One already on the device keeps its control after it
+    // leaves the library, so it can still be deleted.
+    public func offersDownload(_ episode: Lumavault_Cinema_V1_Episode) -> Bool {
+        downloads != nil && (episode.available || download(for: episode) != nil)
+    }
+
+    public func isStartingDownload(_ episode: Lumavault_Cinema_V1_Episode) -> Bool {
+        downloads?.isStarting(.episode(id: episode.id)) == true
+    }
+
+    public func startDownload(_ episode: Lumavault_Cinema_V1_Episode) async {
+        guard let downloads else { return }
+        actionError = nil
+        actionError = await downloads.start(.episode(id: episode.id))
+    }
+
+    public func pauseDownload(_ episode: Lumavault_Cinema_V1_Episode) {
+        downloads?.pause(.episode(id: episode.id))
+    }
+
+    public func resumeDownload(_ episode: Lumavault_Cinema_V1_Episode) async {
+        await downloads?.resume(.episode(id: episode.id))
+    }
+
+    public func deleteDownload(_ episode: Lumavault_Cinema_V1_Episode) async {
+        await downloads?.delete(.episode(id: episode.id))
+    }
+}
+#endif

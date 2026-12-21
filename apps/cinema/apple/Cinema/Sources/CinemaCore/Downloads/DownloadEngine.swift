@@ -288,15 +288,6 @@ public final class DownloadEngine {
         await retryWaiting()
     }
 
-    #if DEBUG
-    // Adds an entry without starting it, for the debug seed.
-    public func seed(_ entry: DownloadEntry) {
-        guard store != nil, !isIndexUnreadable, self.entry(entry.id) == nil else { return }
-        entries.append(entry)
-        save()
-    }
-    #endif
-
     // MARK: Running tasks
 
     func run(_ id: String) async {
