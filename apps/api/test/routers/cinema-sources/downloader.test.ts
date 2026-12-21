@@ -1762,6 +1762,19 @@ describe('swapping in an upgraded copy', () => {
       expect((await jobRow(jobId)).status).toBe('downloading')
     })
 
+    it('stops holding a failed candidate copy room once the job moves on', async () => {
+      const { jobId, task } = await startUpgrade()
+      await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+      expect((await jobRow(jobId)).copyTicketBytes).toBeGreaterThan(0n)
+      const res = await sourcesClient(admin.headers).failDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        error: 'probed below its target',
+      })
+      expect(res.next).toBeDefined()
+      expect((await jobRow(jobId)).copyTicketBytes).toBe(0n)
+    })
+
     it('makes a copy sent with the finish fit whole, then holds its room until finish', async () => {
       const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
       const prepare = (sizeBytes: bigint, copyKind?: CopyKind) =>
