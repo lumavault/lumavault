@@ -124,7 +124,7 @@ func readProgress(ctx context.Context, r io.Reader, moved chan<- progress) {
 
 // enforce cancels ctx with ErrStalled when no progress arrives in time. Before the end of the
 // source the stall timeout applies; at the end, or when the duration is unknown, ffmpeg may be
-// rewriting the file in silence, so the deadline grows with the file's size.
+// finishing the file in silence, so the deadline grows with the file's size.
 func (w watch) enforce(ctx context.Context, cancel context.CancelCauseFunc, lim limits, moved <-chan progress) {
 	wait := lim.stall
 	if w.duration <= 0 {

@@ -45,14 +45,14 @@ type Uploader interface {
 	Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error)
 }
 
-// Converter writes a source file to dst as the standard MP4 with the audio track in language
-// first, and its HLS pieces to hlsDir, holding one conversion slot for all of it. Subtitles writes
-// the source's text subtitles, with loose subtitle files under its folder, to WebVTT in dir, and
-// returns the tracks it wrote even when some failed. Quality probes the converted file. Queue
-// reads how many conversions run and wait.
+// Converter writes a source file's HLS pieces to dir, with the audio track in language first,
+// holding one conversion slot for all of it. Subtitles writes the source's text subtitles, with
+// loose subtitle files under its folder, to WebVTT in dir, and returns the tracks it wrote even
+// when some failed. Quality probes the converted pieces. Queue reads how many conversions run
+// and wait.
 type Converter interface {
-	Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error)
-	Quality(ctx context.Context, path string) (convert.Quality, error)
+	Convert(ctx context.Context, src, dir, language string) (convert.HLS, error)
+	Quality(ctx context.Context, file convert.HLS) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
 	Queue() convert.Queue
 }
@@ -575,23 +575,22 @@ type stored struct {
 	subtitles   []convert.Subtitle
 }
 
-// store converts a fetched source to the standard file and its HLS pieces and probes its
-// quality. A re-download converts at low priority, behind every other job. An upgrade that would not beat the stored copy fails here, before anything is
-// uploaded. Otherwise it writes the subtitles to WebVTT, deletes the source, uploads the file and
-// its pieces, and finishes the job with its quality and audio tracks.
+// store converts a fetched source to its HLS pieces and probes their quality. A re-download
+// converts at low priority, behind every other job. An upgrade that would not beat the stored
+// copy fails here, before anything is uploaded. Otherwise it writes the subtitles to WebVTT,
+// deletes the source, uploads the pieces, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 	space.WritingCopy(dir)
-	path := filepath.Join(dir, convertedName(src))
 	convertCtx := ctx
 	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
 		convertCtx = convert.WithLowPriority(ctx)
 	}
-	hls, err := w.converter.Convert(convert.WithProgress(convertCtx, lease.converted), src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
+	hls, err := w.converter.Convert(convert.WithProgress(convertCtx, lease.converted), src, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
 	if err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
-	probed, err := w.converter.Quality(ctx, path)
+	probed, err := w.converter.Quality(ctx, hls)
 	if err != nil {
 		return nil, fmt.Errorf("probe: %w", err)
 	}
@@ -611,9 +610,8 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	space.ReleaseSource()
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
-	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality, ConversionRuleVersion: constants.ConversionRuleVersion}
-	if finish.ObjectId, err = w.upload(ctx, task.GetJobId(), path, lease, log); err != nil {
-		return nil, err
+	finish := &cinemav1.FinishDownloadJobRequest{
+		JobId: task.GetJobId(), Filename: convertedName(src), Quality: quality, ConversionRuleVersion: constants.ConversionRuleVersion,
 	}
 	if finish.HlsVideoObjectId, err = w.upload(ctx, task.GetJobId(), hls.VideoPath, lease, log); err != nil {
 		return nil, err
@@ -820,10 +818,15 @@ func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCau
 	}
 }
 
-// convertedName is the source's name with the standard file's extension.
+// convertedName is the name the library shows for a converted source: the source's own with an
+// MP4 extension. A torrent can name its file anything, and the API refuses a finish whose name
+// holds a path separator or is too long, so both are fixed here.
 func convertedName(src string) string {
 	base := filepath.Base(src)
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	stem := strings.ReplaceAll(strings.TrimSuffix(base, filepath.Ext(base)), `\`, "_")
+	stem = stem[:min(len(stem), constants.MaxFilenameLength-len(constants.ConvertedExt))]
+	// Also drops a character the cut split in two.
+	stem = strings.TrimSpace(strings.ToValidUTF8(stem, ""))
 	if stem == "" {
 		stem = constants.DefaultSourceName
 	}

@@ -423,7 +423,7 @@ func TestPlayNowCandidateStallsAfterGettingDiskSpace(t *testing.T) {
 }
 
 func TestRaceWaitsForASiblingToFreeDiskSpace(t *testing.T) {
-	// The harness disk is 1 GiB and each reservation is four times its source for what is
+	// The harness disk is 1 GiB and each reservation is three times its source for what is
 	// converted from it, so the second racer waits for disk until the first one stalls out and
 	// gives its space back.
 	path, _ := localFile(t, 128)

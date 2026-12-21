@@ -14,7 +14,8 @@ import (
 // ErrNoDuration marks a converted file whose duration ffprobe cannot read.
 var ErrNoDuration = errors.New("file has no duration")
 
-// Quality is what a converted file holds: its video frame, codec, length, and size.
+// Quality is what a converted file holds: its video frame, codec, and length, and the size of
+// its video and main audio together, what one viewer streams.
 type Quality struct {
 	Width     int
 	Height    int
@@ -23,14 +24,25 @@ type Quality struct {
 	SizeBytes int64
 }
 
-// Quality probes a converted file's video stream, duration, and size.
-func (c *Converter) Quality(ctx context.Context, path string) (Quality, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return Quality{}, err
+// Quality probes a converted file's video piece, and adds up the sizes of that piece and the
+// default track's audio piece.
+func (c *Converter) Quality(ctx context.Context, file HLS) (Quality, error) {
+	paths := []string{file.VideoPath}
+	for _, t := range file.Tracks {
+		if t.Default {
+			paths = append(paths, t.Path)
+		}
+	}
+	var size int64
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return Quality{}, err
+		}
+		size += info.Size()
 	}
 	var out strings.Builder
-	args := []string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams", path}
+	args := []string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams", file.VideoPath}
 	if err := runProbe(ctx, c.limits, args, &out); err != nil {
 		return Quality{}, err
 	}
@@ -38,7 +50,7 @@ func (c *Converter) Quality(ctx context.Context, path string) (Quality, error) {
 	if err != nil {
 		return Quality{}, err
 	}
-	q.SizeBytes = info.Size()
+	q.SizeBytes = size
 	return q, nil
 }
 

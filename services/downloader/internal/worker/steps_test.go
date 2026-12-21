@@ -49,9 +49,9 @@ type gatedConverter struct {
 	jobID string
 }
 
-func (g gatedConverter) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
+func (g gatedConverter) Convert(ctx context.Context, src, dir, language string) (convert.HLS, error) {
 	waitFor(g.t, "the converting step", func() bool { return g.api.sawStep(g.jobID, cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING) })
-	return g.copyConverter.Convert(ctx, src, dst, hlsDir, language)
+	return g.copyConverter.Convert(ctx, src, dir, language)
 }
 
 // gateSaving holds the upload until the API has seen the saving step.
@@ -184,7 +184,7 @@ func TestRaceReportsStatsForEveryRacer(t *testing.T) {
 // failingConverter fails every conversion.
 type failingConverter struct{ copyConverter }
 
-func (failingConverter) Convert(context.Context, string, string, string, string) (convert.HLS, error) {
+func (failingConverter) Convert(context.Context, string, string, string) (convert.HLS, error) {
 	return convert.HLS{}, errors.New("bad video")
 }
 

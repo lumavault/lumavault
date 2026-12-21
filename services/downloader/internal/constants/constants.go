@@ -42,9 +42,9 @@ const APIKeyHeader = "x-api-key"
 // apps/api/src/services/cinema-sources/constants.ts, whenever the rule changes what is stored.
 const ConversionRuleVersion = 1
 
-// Temp disk. A job reserves this many times its source size, since the source, its MP4, its HLS
-// pieces, and room for one extra copy sit on disk together until conversion ends.
-const ConversionSpaceFactor = 4
+// Temp disk. A job reserves this many times its source size, since the source, its HLS pieces,
+// and room for one extra copy sit on disk together until conversion ends.
+const ConversionSpaceFactor = 3
 
 // How often a job waiting for scratch space checks the disk again, so space freed outside
 // the downloader wakes it.
@@ -63,6 +63,8 @@ const (
 	// Used when a link's path gives no usable file name.
 	DefaultSourceName = "video"
 	ConvertedExt      = ".mp4"
+	// Longest file name the API takes, MAX_FILENAME_LENGTH in apps/api/src/lib/constants.ts.
+	MaxFilenameLength = 255
 )
 
 // HTTPS fetching.
@@ -116,7 +118,6 @@ var (
 	BrowserVideoCodecs = []string{"h264", "hevc", "av1"}
 	// 10-bit H.264 decodes in almost no browser, so only these pixel formats are copied as-is.
 	BrowserH264PixelFormats = []string{"yuv420p", "yuvj420p"}
-	BrowserAudioCodecs      = []string{"aac", "mp3"}
 	// Audio codecs copied as-is into an HLS audio piece with no fallback. MP3 and anything the
 	// surround rule below does not keep become AAC.
 	HLSAudioCopyCodecs = []string{"aac"}
@@ -197,8 +198,7 @@ const (
 
 // Settings for streams that must be re-encoded.
 const (
-	// Codec names ffprobe gives the encoders' output.
-	EncodedVideoCodec = "h264"
+	// Codec name ffprobe gives the AAC encoder's output.
 	EncodedAudioCodec = "aac"
 	H264Preset        = "veryfast"
 	H264CRF           = "20"

@@ -37,7 +37,7 @@ func convertFake(t *testing.T, c *Converter) (time.Duration, error) {
 	t.Helper()
 	dir := t.TempDir()
 	start := time.Now()
-	_, err := c.Convert(context.Background(), filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "hls"), "")
+	_, err := c.Convert(context.Background(), filepath.Join(dir, "in.mkv"), filepath.Join(dir, "hls"), "")
 	return time.Since(start), err
 }
 
@@ -71,9 +71,9 @@ func TestConvertLetsSlowProgressFinish(t *testing.T) {
 	}
 }
 
-func TestConvertGivesTheFaststartPassTheEndDeadline(t *testing.T) {
+func TestConvertGivesAQuietEndTheEndDeadline(t *testing.T) {
 	// At the end of the ten second source ffmpeg goes quiet for longer than the stall timeout
-	// but within the end deadline, as it does while it moves the index to the front.
+	// but within the end deadline.
 	fakeTools(t, "", `printf 'out_time_us=10000000\nprogress=continue\n'; sleep 0.6`)
 	if _, err := convertFake(t, fastConverter()); err != nil {
 		t.Fatalf("err = %v, want a finished conversion", err)
@@ -97,14 +97,14 @@ func convertWithProgress(t *testing.T) [][2]time.Duration {
 	var p progressCalls
 	dir := t.TempDir()
 	ctx := WithProgress(context.Background(), p.hear)
-	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "hls"), ""); err != nil {
+	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "hls"), ""); err != nil {
 		t.Fatalf("err = %v, want a finished conversion", err)
 	}
 	return p.calls
 }
 
 func TestConvertReportsTheMainConversionsProgress(t *testing.T) {
-	// Every ffmpeg run prints the same progress, but only the main conversion reports it. Each
+	// Every ffmpeg run prints the same progress, but only the video piece reports it. Each
 	// run lingers well inside the end deadline, so its last line is heard before it exits.
 	fakeTools(t, "", `for i in 2 5 10; do printf 'out_time_us=%s000000\nprogress=continue\n' $i; done; sleep 0.3`)
 	want := [][2]time.Duration{

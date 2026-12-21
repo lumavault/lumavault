@@ -16,9 +16,9 @@ type priorityConverter struct {
 	low *atomic.Bool
 }
 
-func (c priorityConverter) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
+func (c priorityConverter) Convert(ctx context.Context, src, dir, language string) (convert.HLS, error) {
 	c.low.Store(convert.IsLowPriority(ctx))
-	return c.hlsConverter.Convert(ctx, src, dst, hlsDir, language)
+	return c.hlsConverter.Convert(ctx, src, dir, language)
 }
 
 func TestFinishReportsTheConversionRule(t *testing.T) {

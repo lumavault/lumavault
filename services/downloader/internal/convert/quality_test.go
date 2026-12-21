@@ -3,8 +3,7 @@ package convert
 import (
 	"context"
 	"errors"
-	"os/exec"
-	"path/filepath"
+	"os"
 	"testing"
 	"time"
 )
@@ -33,19 +32,27 @@ func TestParseQualityNeedsVideoAndDuration(t *testing.T) {
 	}
 }
 
-func TestQualityProbesAConvertedFile(t *testing.T) {
+func TestQualityMeasuresTheVideoAndMainAudioPieces(t *testing.T) {
 	RequireTools(t)
-	dst := filepath.Join(t.TempDir(), "out.mp4")
-	gen := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=128x96:rate=10",
-		"-c:v", "libx264", "-pix_fmt", "yuv420p", dst)
-	if out, err := gen.CombinedOutput(); err != nil {
-		t.Fatalf("make sample: %v: %s", err, out)
-	}
-	q, err := New(1).Quality(context.Background(), dst)
+	src := sampleSource(t, 4, []string{"-c:v", "libx264", "-pix_fmt", "yuv420p"}, "ac3", "eng", "fra")
+	c := New(1)
+	file := convertSample(t, c, src, "fr")
+	q, err := c.Quality(context.Background(), file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.Width != 128 || q.Height != 96 || q.Codec != "h264" || q.Duration < 1900*time.Millisecond || q.SizeBytes == 0 {
-		t.Errorf("quality = %+v", q)
+	var want int64
+	for _, path := range []string{file.VideoPath, file.Tracks[0].Path} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want += info.Size()
+	}
+	if q.SizeBytes != want {
+		t.Errorf("size = %d, want the video and default audio pieces' %d", q.SizeBytes, want)
+	}
+	if q.Width != 64 || q.Height != 48 || q.Codec != "h264" || (q.Duration-4*time.Second).Abs() > 100*time.Millisecond {
+		t.Errorf("quality = %+v, want 64x48 H.264 for 4 seconds", q)
 	}
 }

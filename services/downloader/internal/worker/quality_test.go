@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 )
 
@@ -66,7 +69,7 @@ type qualityConverter struct {
 	q convert.Quality
 }
 
-func (c qualityConverter) Quality(_ context.Context, _ string) (convert.Quality, error) {
+func (c qualityConverter) Quality(context.Context, convert.HLS) (convert.Quality, error) {
 	return c.q, nil
 }
 
@@ -87,6 +90,46 @@ func TestFinishCarriesProbedQuality(t *testing.T) {
 	}
 	if got := api.quality["job-1"]; !proto.Equal(got, want) {
 		t.Errorf("finish quality = %v, want %v", got, want)
+	}
+}
+
+func TestConverted4KSamplesKeepTheirTier(t *testing.T) {
+	if err := convert.CheckTools(); err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []struct {
+		name, video string
+		want        cinemav1.QualityPreset
+	}{
+		// Noise keeps the first far above 15 GiB an hour, and a flat picture the second far below.
+		{"Remux", "testsrc=duration=1:size=3840x2160:rate=5,noise=alls=60:allf=t", cinemav1.QualityPreset_QUALITY_PRESET_4K_REMUX},
+		{"WEB", "color=duration=1:size=3840x2160:rate=5", cinemav1.QualityPreset_QUALITY_PRESET_4K},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), tc.name+".mkv")
+			if out, err := exec.Command(constants.FFmpegBinary, "-nostdin", "-v", "error", "-f", "lavfi", "-i", tc.video,
+				"-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "ac3", src).CombinedOutput(); err != nil {
+				t.Fatalf("make sample: %v: %s", err, out)
+			}
+			api := newFakeAPI(task("job-1", "https://example.com/movie.mkv"))
+			h := start(t, api, localFetcher{src}, 1, options{converter: convert.New(1)})
+			h.waitDone(t, 1)
+			h.shutdown()
+			api.mu.Lock()
+			defer api.mu.Unlock()
+
+			finish := api.finishes["job-1"]
+			if got := finish.GetQuality().GetMatchedPreset(); got != tc.want {
+				t.Errorf("preset = %s, want %s (failures %v)", got, tc.want, api.failures["job-1"])
+			}
+			if finish.GetObjectId() != "" || finish.GetFilename() != tc.name+".mp4" {
+				t.Errorf("finished with MP4 %q named %q, want no MP4 and %s.mp4", finish.GetObjectId(), finish.GetFilename(), tc.name)
+			}
+			// The video piece, the AC-3 piece, and its AAC fallback.
+			if n := len(api.manifests["job-1"]); n != 3 {
+				t.Errorf("uploaded %d files, want 3", n)
+			}
+		})
 	}
 }
 
