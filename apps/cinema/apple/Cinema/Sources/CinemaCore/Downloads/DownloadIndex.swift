@@ -230,7 +230,7 @@ public struct DownloadIndexStore: Sendable {
         return name
     }
 
-    private func write(_ data: Data, to url: URL) throws {
+    func write(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(
             at: folder,
             withIntermediateDirectories: true,

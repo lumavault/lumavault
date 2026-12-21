@@ -16,7 +16,7 @@ public struct NextEpisodeChoice: Equatable, Sendable {
 
 public enum SeriesOrdering {
     // Season 0 holds specials and appears after numbered seasons, matching Cinema web.
-    private static func seasonOrder(_ seasonNumber: UInt32) -> UInt32 {
+    public static func seasonOrder(_ seasonNumber: UInt32) -> UInt32 {
         seasonNumber == 0 ? UInt32.max : seasonNumber
     }
 
@@ -225,6 +225,9 @@ public final class SeriesDetailViewModel {
             }
             let model = SeriesDetailModel(from: response.series)
             state = .loaded(model)
+            #if !os(tvOS)
+            downloads?.refreshSeasons(model.seasons, seriesID: model.id)
+            #endif
             if selectedSeasonNumber == nil
                 || !model.seasons.contains(where: { $0.seasonNumber == selectedSeasonNumber }) {
                 selectedSeasonNumber = model.nextEpisode?.episode.seasonNumber ?? model.seasons.first?.seasonNumber
@@ -272,7 +275,10 @@ extension SeriesDetailViewModel {
     public func startDownload(_ episode: Lumavault_Cinema_V1_Episode) async {
         guard let downloads else { return }
         actionError = nil
-        actionError = Self.episodeMessage(await downloads.start(.episode(id: episode.id)), episode)
+        actionError = Self.episodeMessage(
+            await downloads.start(.episode(id: episode.id), season: loadedSeason(of: episode)),
+            episode
+        )
     }
 
     public func pauseDownload(_ episode: Lumavault_Cinema_V1_Episode) {
@@ -287,6 +293,12 @@ extension SeriesDetailViewModel {
         guard let downloads else { return }
         actionError = nil
         actionError = Self.episodeMessage(await downloads.delete(.episode(id: episode.id)), episode)
+    }
+
+    // The season holding the episode, as this page loaded it, for the saved season.
+    private func loadedSeason(of episode: Lumavault_Cinema_V1_Episode) -> Lumavault_Cinema_V1_Season? {
+        guard case .loaded(let model) = state else { return nil }
+        return model.seasons.first { $0.episodes.contains { $0.id == episode.id } }
     }
 
     // The page shows one message for every row, so it names the episode.
