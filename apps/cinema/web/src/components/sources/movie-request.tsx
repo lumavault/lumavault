@@ -1,9 +1,8 @@
 import * as React from 'react'
 import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { RequestStatus as Status } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
 import { useNavigate } from '@tanstack/react-router'
-import { useCancelMyRequest } from '#/components/sources/my-requests'
+import { ConfirmCancel } from '#/components/sources/confirm-cancel'
 import { useMyActiveRequestId } from '#/components/sources/relay-preparing'
 import { RequestControl } from '#/components/sources/request-control'
 import {
@@ -46,38 +45,6 @@ function RequestStatus({
     >
       {STATUS_TEXT[requestable]}
     </p>
-  )
-}
-
-// Asks before withdrawing the viewer's own request.
-function ConfirmCancel({
-  requestId,
-  open,
-  onOpenChange,
-}: {
-  requestId: string | undefined
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const { cancel, pendingId } = useCancelMyRequest(
-    "Couldn't cancel this request.",
-  )
-  return (
-    <ConfirmDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Cancel this request?"
-      description="You can request it again later."
-      confirmLabel="Cancel request"
-      cancelLabel="Keep waiting"
-      confirmVariant="destructive"
-      isPending={requestId !== undefined && pendingId === requestId}
-      onConfirm={() => {
-        if (requestId) {
-          cancel(requestId, { onSuccess: () => onOpenChange(false) })
-        }
-      }}
-    />
   )
 }
 

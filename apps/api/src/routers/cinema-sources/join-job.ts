@@ -6,10 +6,7 @@ import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create
 import { getDownloadJobByIdForUpdate } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getActiveDownloadJob } from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
-import type {
-  DownloadJobRow,
-  NewDownloadJob,
-} from '#/data/cinema/download-job/types.js'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import {
   raiseDownloadJobPriority,
   raiseDownloadJobToRelayMode,
@@ -18,6 +15,7 @@ import { createOrRaiseRequest } from '#/data/cinema/request/create-request.js'
 import type { DbOrTx } from '#/db/index.js'
 
 import { requestModeToWire, requestPriorityToWire } from './convert.js'
+import type { PlannedJob } from './request-plan.js'
 
 /**
  * Locks an active job, so a join and a cancel never interleave. Null when the job finished or
@@ -41,7 +39,7 @@ export async function lockActiveJob(
 export async function joinOrQueueJob(
   tx: DbOrTx,
   userId: string,
-  job: NewDownloadJob,
+  job: PlannedJob,
 ): Promise<DownloadJobRow> {
   for (let pass = 0; pass < 2; pass++) {
     const created = await createDownloadJobIfNoneActive(tx, job)
@@ -57,6 +55,7 @@ export async function joinOrQueueJob(
         jobId: row.id,
         priority: job.priority,
         mode: job.mode,
+        autoQueued: job.autoQueued,
       })
       await createDownloadJobEvents(tx, [
         {

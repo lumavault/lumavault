@@ -1,5 +1,5 @@
-// Serves HMAC-signed HLS master, media and I-frame playlists for Cinema playback, because media
-// elements and hls.js do not send Authorization Bearer headers. Playlists are built from saved
+// Serves HMAC-signed HLS master, media, I-frame and subtitle playlists for Cinema playback, because
+// media elements and hls.js do not send Authorization Bearer headers. Playlists are built from saved
 // object layouts, and every link under a master expires with it.
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { LumaVaultClient } from '@lumavault/sdk'
@@ -9,6 +9,7 @@ import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
 import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
 import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
+import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
 import { log } from '#/lib/logger.js'
 import { CINEMA_HLS_PATH } from '#/routes.js'
@@ -23,14 +24,20 @@ import {
   HLS_FALLBACK_SEGMENT_DURATION_SEC,
   HLS_MAX_FALLBACK_CHANNELS,
   HLS_MIME_TYPE,
+  HLS_SDH_CHARACTERISTICS,
   HLS_SIGNATURE_CONTEXT,
   HLS_SIGNATURE_PARAM,
   HLS_STEREO_AUDIO_GROUP,
+  HLS_SUBTITLE_GROUP,
   HLS_SURROUND_AUDIO_GROUP,
 } from './constants.js'
 import { createMediaUrlSigner, type SignedMediaUrl } from './convert.js'
 import { parseFmp4Layout, type ReadObjectRange } from './hls-bmff.js'
-import { canonicalHlsLanguage, formatHlsAudioTrackNames } from './hls-labels.js'
+import {
+  canonicalHlsLanguage,
+  formatHlsAudioTrackNames,
+  formatHlsSubtitleTracks,
+} from './hls-labels.js'
 
 export type HlsUrlSigner = (
   mediaFileId: string,
@@ -197,6 +204,16 @@ function codecsAttribute(
   return [['CODECS', quoted([...new Set(codecs)].join(','))]]
 }
 
+function mediaPlaylistHead(longestSegmentSeconds: number): string[] {
+  return [
+    '#EXTM3U',
+    '#EXT-X-VERSION:7',
+    `#EXT-X-TARGETDURATION:${Math.max(1, Math.ceil(longestSegmentSeconds))}`,
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXT-X-PLAYLIST-TYPE:VOD',
+  ]
+}
+
 function renderMediaPlaylist(
   segmentUrl: string,
   layout: ObjectLayout,
@@ -206,17 +223,9 @@ function renderMediaPlaylist(
     (max, fragment) => Math.max(max, fragment.durationSeconds),
     0,
   )
-  const targetDuration = Math.max(
-    1,
-    Math.ceil(maxDuration || HLS_FALLBACK_SEGMENT_DURATION_SEC),
+  const lines = mediaPlaylistHead(
+    maxDuration || HLS_FALLBACK_SEGMENT_DURATION_SEC,
   )
-  const lines = [
-    '#EXTM3U',
-    '#EXT-X-VERSION:7',
-    `#EXT-X-TARGETDURATION:${targetDuration}`,
-    '#EXT-X-MEDIA-SEQUENCE:0',
-    '#EXT-X-PLAYLIST-TYPE:VOD',
-  ]
   if (iframesOnly) {
     lines.push('#EXT-X-I-FRAMES-ONLY')
   }
@@ -249,6 +258,19 @@ function renderMediaPlaylist(
     )
   }
   lines.push('#EXT-X-ENDLIST')
+  return `${lines.join('\n')}\n`
+}
+
+// One WebVTT piece as long as the video, since the stored track is one whole-title file.
+function renderSubtitlePlaylist(
+  subtitleUrl: string,
+  video: ObjectLayout,
+): string {
+  const duration =
+    video.fragments.reduce((sum, f) => sum + f.durationSeconds, 0) ||
+    HLS_FALLBACK_SEGMENT_DURATION_SEC
+  const lines = mediaPlaylistHead(duration)
+  lines.push(`#EXTINF:${duration.toFixed(6)},`, subtitleUrl, '#EXT-X-ENDLIST')
   return `${lines.join('\n')}\n`
 }
 
@@ -296,7 +318,7 @@ export function createHlsUrlSigner(
   }
 }
 
-/** Mounts the HMAC-signed Cinema HLS master, media and I-frame playlist routes on app. */
+/** Mounts the HMAC-signed Cinema HLS master, media, I-frame and subtitle playlist routes on app. */
 export function mountCinemaHlsRoutes(
   app: Hono,
   ctx: Pick<ModuleContext, 'config' | 'db' | 'gateway'>,
@@ -356,6 +378,19 @@ export function mountCinemaHlsRoutes(
       expSeconds,
     )
 
+  // Names the video too, since the subtitle playlist's one piece is as long as the video.
+  const subtitleLink = (
+    videoObjectId: string,
+    subtitleObjectId: string,
+    expSeconds: number,
+  ) =>
+    signHlsPath(
+      apiUrl,
+      ticketSecret,
+      `/objects/${videoObjectId}/subtitles/${subtitleObjectId}.m3u8`,
+      expSeconds,
+    )
+
   app.get(`${CINEMA_HLS_PATH}/:mediaFileId/master.m3u8`, async (c) => {
     const mediaFileId = c.req.param('mediaFileId')
     const verified = verifyHlsQuery(
@@ -372,9 +407,13 @@ export function mountCinemaHlsRoutes(
     if (!variant) {
       return c.body(null, 404)
     }
-    const tracks = (
-      await listAudioTracksByMediaFileId(ctx.db, mediaFileId)
-    ).filter((track): track is StoredAudioTrack => track.objectId !== null)
+    const [allTracks, subtitleTracks] = await Promise.all([
+      listAudioTracksByMediaFileId(ctx.db, mediaFileId),
+      listActiveSubtitleTracksByMediaFileId(ctx.db, mediaFileId),
+    ])
+    const tracks = allTracks.filter(
+      (track): track is StoredAudioTrack => track.objectId !== null,
+    )
     const groups = audioGroups(tracks)
     // A track without a fallback is in both groups, so its object is listed once.
     const audioObjectIds = [
@@ -420,6 +459,35 @@ export function mountCinemaHlsRoutes(
       ]),
     )
 
+    // DEFAULT=NO so no player turns a track on because a release marked it default.
+    // AUTOSELECT=YES lets Apple's automatic choice show forced lines and follow the Accessibility
+    // caption setting.
+    const subtitleNames = formatHlsSubtitleTracks(subtitleTracks)
+    for (const [index, track] of subtitleTracks.entries()) {
+      const { name, language, sdh } = subtitleNames[index]!
+      const attributes: HlsAttributes = [
+        ['TYPE', 'SUBTITLES'],
+        ['GROUP-ID', quoted(HLS_SUBTITLE_GROUP)],
+        ['NAME', quoted(name)],
+      ]
+      if (language !== 'und') {
+        attributes.push(['LANGUAGE', quoted(language)])
+      }
+      attributes.push(
+        ['DEFAULT', 'NO'],
+        ['AUTOSELECT', 'YES'],
+        ['FORCED', track.isForced ? 'YES' : 'NO'],
+      )
+      if (sdh) {
+        attributes.push(['CHARACTERISTICS', quoted(HLS_SDH_CHARACTERISTICS)])
+      }
+      attributes.push([
+        'URI',
+        quoted(subtitleLink(variant.objectId, track.objectId, exp)),
+      ])
+      media.push(attributes)
+    }
+
     // One variant line per audio group, or one without audio when the file has no tracks.
     const videoPeak = peakBitrate(video, (f) => f.length)
     const variantFor = (group: AudioGroup | undefined) => {
@@ -442,6 +510,9 @@ export function mountCinemaHlsRoutes(
       ]
       if (group) {
         attributes.push(['AUDIO', quoted(group.id)])
+      }
+      if (subtitleTracks.length > 0) {
+        attributes.push(['SUBTITLES', quoted(HLS_SUBTITLE_GROUP)])
       }
       return { attributes, uri: objectLink(variant.objectId, 'media', exp) }
     }
@@ -489,6 +560,35 @@ export function mountCinemaHlsRoutes(
       return c.body(body, 200, playlistHeaders)
     })
   }
+
+  app.get(
+    `${CINEMA_HLS_PATH}/objects/:objectId/subtitles/:subtitleFile{[^/]+\\.m3u8}`,
+    async (c) => {
+      const objectId = c.req.param('objectId')
+      const subtitleObjectId = c.req
+        .param('subtitleFile')
+        .slice(0, -'.m3u8'.length)
+      const verified = verifyHlsQuery(
+        ticketSecret,
+        `/objects/${objectId}/subtitles/${subtitleObjectId}.m3u8`,
+        c.req.query(HLS_EXPIRES_PARAM),
+        c.req.query(HLS_SIGNATURE_PARAM),
+        Math.floor(now() / 1000),
+      )
+      if ('status' in verified) {
+        return c.body(null, verified.status)
+      }
+      const video = (await loadLayouts([objectId])).get(objectId)
+      if (!video) {
+        return c.body(null, 404)
+      }
+      const body = renderSubtitlePlaylist(
+        segmentUrl(subtitleObjectId, verified.exp),
+        video,
+      )
+      return c.body(body, 200, playlistHeaders)
+    },
+  )
 }
 
 export const module: ApiModule = {

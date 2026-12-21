@@ -158,6 +158,18 @@ export async function updateMediaFileMatchRetry(
     .where(eq(cinemaMediaFiles.id, mediaFileId))
 }
 
+/** Sets the copies a file still waits for and the ones that failed for it. */
+export async function setMediaFileCopyKinds(
+  db: DbOrTx,
+  mediaFileId: string,
+  kinds: Pick<MediaFileRow, 'pendingCopyKinds' | 'failedCopyKinds'>,
+): Promise<void> {
+  await db
+    .update(cinemaMediaFiles)
+    .set(kinds)
+    .where(eq(cinemaMediaFiles.id, mediaFileId))
+}
+
 /** Records where a file stands in the re-download backfill. */
 export async function setMediaFileBackfillState(
   db: DbOrTx,

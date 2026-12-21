@@ -128,6 +128,30 @@ function findMatchingTrack(
   return undefined
 }
 
+// Compares tags like eng and en as one language.
+function sameLanguage(a: string, b: string): boolean {
+  const canonical = canonicalLanguage(a)
+  return canonical
+    ? canonical === canonicalLanguage(b)
+    : a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+// The track of a new stream that is the one playing: same name, else same language and kind.
+// Relay and library playlists name tracks by different rules, so the name alone may miss.
+export function findSameTrack(
+  track: SubtitleTrack,
+  tracks: readonly SubtitleTrack[],
+): SubtitleTrack | undefined {
+  return (
+    tracks.find((item) => item.label === track.label) ??
+    tracks.find(
+      (item) =>
+        item.isForced === track.isForced &&
+        sameLanguage(item.language, track.language),
+    )
+  )
+}
+
 export function resolveRegularTrack(
   tracks: readonly SubtitleTrack[],
   preferredLanguage: string | null,

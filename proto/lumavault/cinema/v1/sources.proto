@@ -154,12 +154,15 @@ service CinemaSourcesService {
   // lease lost, so the downloader stops and deletes its temp files.
   rpc ReportDownloadProgress(ReportDownloadProgressRequest) returns (ReportDownloadProgressResponse);
 
-  // Marks a Play now or Wait for quality job as ready to serve from the relay, and says
-  // whether the relay serves it as a file or as HLS.
+  // Marks a Play now or Wait for quality job as ready to serve from the relay.
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
-  // its HLS copies. Call it once per object. Stored objects record no uploader.
+  // its HLS copies. Call it once per object. Stored objects record no uploader. With copy_kind
+  // set it is for a quality copy of the file a finished job stored, under that job's lease
+  // token, and is refused with FailedPrecondition once that file was removed or replaced or no
+  // longer waits for that copy, and with ResourceExhausted when the copy does not fit, which
+  // skips it.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
   // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
@@ -167,6 +170,17 @@ service CinemaSourcesService {
   // video copy and one HLS audio copy per audio track. An upgrade job's file replaces the
   // stored copy.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
+
+  // Adds one uploaded quality copy as a video variant of the file a finished job stored, under
+  // that job's lease token. Fails with FailedPrecondition when the job stored no file, the file
+  // was removed or replaced since, or it no longer waits for that copy because the copy was
+  // never planned, already added or skipped, and then deletes the upload.
+  rpc AddCopy(AddCopyRequest) returns (AddCopyResponse);
+
+  // Ends a planned copy of the file a finished job stored without adding it: one that failed
+  // for good is not wanted for that file again, one refused for space is only dropped. Does
+  // nothing once the file is gone.
+  rpc SkipCopy(SkipCopyRequest) returns (SkipCopyResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
   // when the job has used its attempts and is now unavailable.
@@ -182,6 +196,10 @@ service CinemaSourcesService {
   // downloader preempts a When ready job to make room for a Play now job, and for each
   // unfinished job when the downloader shuts down.
   rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
+
+  // Returns the quality copies to make from the leased job's converted video, in the order to
+  // make them, from what the downloader probed. Empty when the video gets no copies.
+  rpc PlanCopies(PlanCopiesRequest) returns (PlanCopiesResponse);
 }
 
 // A movie or episode identified by its catalog IDs, as SearchCatalog returns them.
@@ -397,6 +415,37 @@ enum VideoCodec {
   VIDEO_CODEC_AV1 = 3;
 }
 
+// Dynamic range of a probed video.
+enum VideoRange {
+  VIDEO_RANGE_UNSPECIFIED = 0;
+  VIDEO_RANGE_SDR = 1;
+  // HDR10 and other PQ video.
+  VIDEO_RANGE_PQ = 2;
+  VIDEO_RANGE_HLG = 3;
+}
+
+// A quality copy of a stored file: an H.264 copy at one quality tier, or the 4K HEVC 10-bit
+// copy of a remux. An HEVC or AV1 original's own-size H.264 copy is the H.264 kind of its own
+// tier.
+enum CopyKind {
+  COPY_KIND_UNSPECIFIED = 0;
+  COPY_KIND_H264_1080P = 1;
+  COPY_KIND_H264_720P = 2;
+  COPY_KIND_H264_480P = 3;
+  COPY_KIND_HEVC_4K = 4;
+}
+
+// How a copy maps the source's dynamic range.
+enum ToneMap {
+  TONE_MAP_UNSPECIFIED = 0;
+  // Keep the source's range.
+  TONE_MAP_NONE = 1;
+  // Map PQ to standard range, BT.709.
+  TONE_MAP_PQ_TO_SDR = 2;
+  // Map HLG to standard range, BT.709.
+  TONE_MAP_HLG_TO_SDR = 3;
+}
+
 enum RequestPriority {
   REQUEST_PRIORITY_UNSPECIFIED = 0;
   REQUEST_PRIORITY_HIGH = 1;
@@ -492,6 +541,9 @@ message MyRequest {
   string poster_url = 11;
   // Episode still link served through the API image proxy, empty for a movie or when unknown.
   string still_url = 12;
+  // True for an episode queued automatically, after one the caller played or asked for, that
+  // the caller has not finished watching. Requesting the episode makes it the caller's own.
+  bool auto_queued = 13;
 }
 
 message ListMyRequestsRequest {}
@@ -562,21 +614,13 @@ enum RelayPlaybackState {
   RELAY_PLAYBACK_STATE_READY = 3;
 }
 
-// How the relay serves a file.
-enum RelayStreamFormat {
-  RELAY_STREAM_FORMAT_UNSPECIFIED = 0;
-  // The file itself, with HTTP byte ranges.
-  RELAY_STREAM_FORMAT_FILE = 1;
-  // An HLS playlist of short segments, for files the browser cannot play as they are.
-  RELAY_STREAM_FORMAT_HLS = 2;
-}
-
-// A signed relay link for one viewer and one job.
+// A signed relay link to one job's HLS playlist, for one viewer.
 message RelayStream {
-  // Carries its token in the query string, so a video element can use it as is.
+  // Carries its token in the query string, so a player can use it as is.
   string url = 1;
   google.protobuf.Timestamp expires_at = 2;
-  RelayStreamFormat format = 3;
+  reserved 3;
+  reserved "format";
 }
 
 message GetRelayPlaybackRequest {
@@ -644,6 +688,8 @@ message ListDownloadJobsRequest {
   string page_token = 2;
   // Only jobs in these statuses. Empty lists jobs in every status.
   repeated DownloadJobStatus statuses = 3;
+  // Matches the job's title, case-insensitively. Empty lists every job.
+  string query = 4;
 }
 
 message ListDownloadJobsResponse {
@@ -812,7 +858,8 @@ message AttemptFailedEvent {
 message ReleasedEvent {}
 
 message ServingStartedEvent {
-  RelayStreamFormat format = 1;
+  reserved 1;
+  reserved "format";
 }
 
 // The relay's player started waiting on data, or the torrent lost its peers.
@@ -931,6 +978,8 @@ message EvictionFactor {
 message ListEvictionsRequest {
   uint32 page_size = 1;
   string page_token = 2;
+  // Matches the evicted title, case-insensitively. Empty lists every eviction.
+  string query = 3;
 }
 
 message ListEvictionsResponse {
@@ -1079,6 +1128,17 @@ message ReportDownloadProgressRequest {
   // Unset until a Play now or Wait for quality race has a winner.
   DownloadJobStats stats = 8;
   DownloaderStatus downloader = 9;
+  // Set only while the job's main conversion runs on a source of known length.
+  ConversionProgress conversion = 10;
+}
+
+// How far a job's main conversion is, the long encode at the Converting step. Never sent to
+// viewers.
+message ConversionProgress {
+  // Whole percent of the source's length converted, 0 to 100.
+  uint32 percent = 1;
+  // Unset until the encode speed is known.
+  optional uint32 seconds_left = 2;
 }
 
 // Live stats for one job, measured from the job's own bytes so jobs sharing a torrent do not
@@ -1150,8 +1210,11 @@ message WatchDownloadStatsResponse {
 
 message LiveDownloadJob {
   string job_id = 1;
+  // Unset while the job's fetch is not live, such as while it converts.
   DownloadJobStats stats = 2;
   SpeedHistory speed_history = 3;
+  // Set only while the job's main conversion reports progress.
+  ConversionProgress conversion = 4;
 }
 
 message WatchRequestStatsRequest {
@@ -1221,7 +1284,8 @@ message ReportDownloadProgressResponse {
 message StartServingDownloadRequest {
   string job_id = 1;
   string lease_token = 2;
-  RelayStreamFormat format = 3;
+  reserved 3;
+  reserved "format";
 }
 
 message StartServingDownloadResponse {}
@@ -1233,6 +1297,8 @@ message PrepareDownloadUploadRequest {
   // Lowercase hex SHA-256 of the one manifest the ticket may commit, computed the same way as
   // IamService PrepareUpload's manifest_hash. Required.
   string manifest_hash = 4;
+  // Set for a quality copy of the file the finished job stored.
+  CopyKind copy_kind = 5;
 }
 
 message PrepareDownloadUploadResponse {
@@ -1243,7 +1309,8 @@ message PrepareDownloadUploadResponse {
 message FinishDownloadJobRequest {
   string job_id = 1;
   string lease_token = 2;
-  // Object ID returned by StorageService.CommitObject.
+  // Object ID of the whole MP4 returned by StorageService.CommitObject, empty for a file stored
+  // only as HLS pieces, which then needs hls_video_object_id and filename.
   string object_id = 3;
   StoredQuality quality = 4;
   // Every audio track of the file, in stream order.
@@ -1254,6 +1321,13 @@ message FinishDownloadJobRequest {
   // The conversion rule the downloader made the file with. The API downloads files made by an
   // older rule again.
   uint32 conversion_rule_version = 7;
+  // The quality copies the downloader will add later with AddCopy, from PlanCopies. Their
+  // estimated size counts toward the library until each is added or skipped, for 7 days at
+  // most.
+  repeated CopyKind planned_copies = 8;
+  // The name the library shows for the file. When empty the MP4's stored filename is used, so
+  // it is required when object_id is empty.
+  string filename = 9;
 }
 
 // One audio stream of a downloaded file.
@@ -1275,6 +1349,9 @@ message DownloadedAudioTrack {
 
 message FinishDownloadJobResponse {
   string media_file_id = 1;
+  // True when the job's own file was not stored because the title already had one, which
+  // media_file_id then names. A duplicate gets no copies.
+  bool duplicate = 2;
 }
 
 message FailDownloadJobRequest {
@@ -1313,3 +1390,74 @@ message ReleaseDownloadJobRequest {
 }
 
 message ReleaseDownloadJobResponse {}
+
+// The converted video's stream as the downloader probed it.
+message ProbedVideo {
+  // Display size in square pixels.
+  uint32 width = 1;
+  uint32 height = 2;
+  VideoCodec codec = 3;
+  VideoRange range = 4;
+  // Dolby Vision profile, unset when the video has no Dolby Vision.
+  optional uint32 dolby_vision_profile = 5;
+  // Average video bitrate over the whole file, in bits per second.
+  uint64 bitrate = 6;
+}
+
+message PlanCopiesRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  ProbedVideo video = 3;
+}
+
+// One copy to make. Rates are in bits per second; an encoder that caps its rate holds
+// max_bitrate over buffer_bits, and one that targets a rate aims at average_bitrate.
+message PlannedCopy {
+  CopyKind kind = 1;
+  VideoCodec codec = 2;
+  // Exact output size: the source fitted into the kind's box, never upscaled, both rounded to
+  // even, which can add a pixel to an odd source side.
+  uint32 width = 3;
+  uint32 height = 4;
+  uint64 average_bitrate = 5;
+  uint64 max_bitrate = 6;
+  uint64 buffer_bits = 7;
+  ToneMap tone_map = 8;
+}
+
+message PlanCopiesResponse {
+  // In the order to make them.
+  repeated PlannedCopy copies = 1;
+}
+
+message AddCopyRequest {
+  // The finished job and the lease token it finished under.
+  string job_id = 1;
+  string lease_token = 2;
+  CopyKind kind = 3;
+  // Object ID of the copy's video-only fragmented MP4, from StorageService.CommitObject.
+  string object_id = 4;
+}
+
+message AddCopyResponse {}
+
+// Why a planned copy ends without being added.
+enum CopySkipReason {
+  COPY_SKIP_REASON_UNSPECIFIED = 0;
+  // Encoding kept failing; the copy is not wanted for this file again.
+  COPY_SKIP_REASON_FAILED = 1;
+  // The library had no room for it.
+  COPY_SKIP_REASON_NO_SPACE = 2;
+}
+
+message SkipCopyRequest {
+  // The finished job and the lease token it finished under.
+  string job_id = 1;
+  string lease_token = 2;
+  CopyKind kind = 3;
+  CopySkipReason reason = 4;
+  // The last error, for the log.
+  string error = 5;
+}
+
+message SkipCopyResponse {}

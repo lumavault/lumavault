@@ -1254,6 +1254,48 @@ describe('rankCandidates by seeder health', () => {
     expect(pair(null, 1)).toEqual(['bluray', 'web'])
   })
 
+  it('puts a strong 1080p release ahead of 4K ones under 50 seeders', () => {
+    const order = (
+      seeders4k: number | null,
+      seeders1080p: number,
+      preset: CandidateContext['preset'] = '4k',
+    ) =>
+      labels(
+        rankCandidates(
+          [
+            candidate('4k', {
+              resolution: '2160p',
+              releaseType: preset === '4k_remux' ? 'remux' : 'web',
+              seeders: seeders4k,
+            }),
+            candidate('1080p', { seeders: seeders1080p }),
+          ],
+          byPreset(preset),
+        ),
+      )
+    expect(order(49, 50)).toEqual(['1080p', '4k'])
+    expect(order(49, 50, '4k_remux')).toEqual(['1080p', '4k'])
+    expect(order(50, 900)).toEqual(['4k', '1080p'])
+    // No strong 1080p release to step down to.
+    expect(order(1, 49)).toEqual(['4k', '1080p'])
+    // A direct link has no seeder count.
+    expect(order(null, 900)).toEqual(['4k', '1080p'])
+  })
+
+  it('keeps a thin 4K release first when the only strong 1080p hash is known bad', () => {
+    const ranked = rankCandidates(
+      [
+        hashedTorrent('1080p-bad', OTHER_HASH_A, { seeders: 900 }),
+        hashedTorrent('4k-thin', OTHER_HASH_B, {
+          resolution: '2160p',
+          seeders: 20,
+        }),
+      ],
+      byPreset('4k', { badInfoHashes: new Set([OTHER_HASH_A]) }),
+    )
+    expect(labels(ranked)).toEqual(['4k-thin', '1080p-bad'])
+  })
+
   it('puts a healthy fresh torrent ahead of a known-good hash that is nearly dead', () => {
     const ranked = rankCandidates(
       [

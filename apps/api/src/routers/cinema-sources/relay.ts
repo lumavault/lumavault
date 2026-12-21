@@ -30,12 +30,10 @@ import type { ApiModule } from '#/server/modules.js'
 import { RELAY_KEEP_AFTER_FINISH_MS } from './constants.js'
 import {
   noRelayPlaybackError,
-  relayStreamFormatToWire,
   requestModeToWire,
   sourceTargetFromWire,
   viewerPercentFor,
   viewerStepFor,
-  type RelayStreamFormatValue,
 } from './convert.js'
 
 type RelayState = 'none' | 'preparing' | 'still_preparing' | 'ready'
@@ -71,15 +69,16 @@ export function relayState(
   }
 }
 
-/** The relay address for one job, with the viewer's ticket in the query string. */
+/** The relay's HLS playlist for one job, with the viewer's ticket in the query string. */
 export function relayStreamUrl(
   relayUrl: string,
   jobId: string,
-  format: RelayStreamFormatValue,
   ticket: string,
 ): string {
-  const path = format === 'hls' ? 'index.m3u8' : 'stream'
-  const url = new URL(`/v1/jobs/${encodeURIComponent(jobId)}/${path}`, relayUrl)
+  const url = new URL(
+    `/v1/jobs/${encodeURIComponent(jobId)}/index.m3u8`,
+    relayUrl,
+  )
   url.searchParams.set('token', ticket)
   return url.toString()
 }
@@ -156,7 +155,6 @@ export const module: ApiModule = {
             ...running,
           }
         }
-        const format = job.servingFormat!
         const signed = signRelayTicket(
           ctx.config.relaySecret,
           { jobId: job.id, userId: viewer.userId },
@@ -165,14 +163,8 @@ export const module: ApiModule = {
         return {
           state: RelayPlaybackState.READY,
           stream: {
-            url: relayStreamUrl(
-              ctx.config.relayUrl,
-              job.id,
-              format,
-              signed.ticket,
-            ),
+            url: relayStreamUrl(ctx.config.relayUrl, job.id, signed.ticket),
             expiresAt: timestampFromDate(signed.expiresAt),
-            format: relayStreamFormatToWire(format),
           },
           libraryTarget: libraryRef,
           subtitles: await getLibrarySubtitles(

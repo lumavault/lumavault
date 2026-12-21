@@ -8,6 +8,8 @@ public struct CinemaPlayerView: View {
     public let client: any CinemaLibraryClient
     public let coordinator: CinemaPlayerCoordinator
     public let onDismiss: () -> Void
+    private let localSource: (any LocalPlaybackSource)?
+    private let isOnline: @MainActor () -> Bool
 
     @State private var sessionModel: CinemaPlayerSessionModel
     #if os(iOS)
@@ -21,11 +23,15 @@ public struct CinemaPlayerView: View {
         target: PlaybackTarget,
         client: any CinemaLibraryClient,
         coordinator: CinemaPlayerCoordinator,
+        localSource: (any LocalPlaybackSource)? = nil,
+        isOnline: @escaping @MainActor () -> Bool = { true },
         onDismiss: @escaping () -> Void
     ) {
         self.target = target
         self.client = client
         self.coordinator = coordinator
+        self.localSource = localSource
+        self.isOnline = isOnline
         self.onDismiss = onDismiss
 
         #if os(iOS)
@@ -36,7 +42,12 @@ public struct CinemaPlayerView: View {
         } else {
             let previous = coordinator.retainedPlaybackObject as? AVPlayerHostController
             coordinator.retainedPlaybackObject = nil
-            let model = CinemaPlayerSessionModel(target: target, client: client)
+            let model = CinemaPlayerSessionModel(
+                target: target,
+                client: client,
+                localSource: localSource,
+                isOnline: isOnline
+            )
             _sessionModel = State(initialValue: model)
             _host = State(initialValue: nil)
             if let previous {
@@ -202,13 +213,6 @@ public struct CinemaPlayerView: View {
                     }
             }
         }
-        #if os(iOS)
-        .overlay(alignment: .topTrailing) {
-            if let host {
-                SubtitleMenuButton(subtitles: host.subtitles)
-            }
-        }
-        #endif
         // Rely on AVPlayerViewController's native close button instead of duplicating one.
         // Only the Next Episode prompt sits above the player, strictly within its own bounds.
         .overlay(alignment: .bottomTrailing) {
@@ -348,46 +352,6 @@ public struct CinemaPlayerView: View {
         }
     }
 }
-
-#if os(iOS)
-// Captions button for the library's subtitle tracks, which AVKit's own menu cannot list on iOS.
-private struct SubtitleMenuButton: View {
-    let subtitles: SubtitleOverlayController
-
-    var body: some View {
-        if !subtitles.tracks.isEmpty && subtitles.isButtonVisible {
-            Menu {
-                Picker("Subtitles", selection: selection) {
-                    Text("Off").tag(String?.none)
-                    ForEach(subtitles.tracks) { track in
-                        Text(track.displayName).tag(Optional(track.id))
-                    }
-                }
-            } label: {
-                Image(systemName: subtitles.activeTrackID == nil ? "captions.bubble" : "captions.bubble.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Color.black.opacity(0.45), in: Circle())
-            }
-            .simultaneousGesture(TapGesture().onEnded { subtitles.showButton() })
-            .accessibilityLabel("Subtitles")
-            .padding(.top, 64)
-            .padding(.trailing, 16)
-            .transition(.opacity)
-        }
-    }
-
-    private var selection: Binding<String?> {
-        Binding(
-            get: { subtitles.activeTrackID },
-            set: { id in
-                subtitles.select(subtitles.tracks.first { $0.id == id })
-            }
-        )
-    }
-}
-#endif
 
 private struct NextEpisodeOverlayCard: View {
     let episode: Lumavault_Cinema_V1_Episode

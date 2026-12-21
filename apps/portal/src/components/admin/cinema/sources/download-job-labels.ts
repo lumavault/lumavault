@@ -5,7 +5,6 @@ import {
   DownloadJobKind,
   DownloadStep,
   FileChoiceReason,
-  RelayStreamFormat,
   RequestMode,
   RequestPriority,
   type CandidateVerdict,
@@ -62,12 +61,6 @@ export const FILE_CHOICE_LABELS: Record<FileChoiceReason, string> = {
   [FileChoiceReason.UNSPECIFIED]: '',
   [FileChoiceReason.SOURCE_INDEX]: 'named by the source',
   [FileChoiceReason.LARGEST_VIDEO]: 'largest video file',
-}
-
-export const RELAY_FORMAT_LABELS: Record<RelayStreamFormat, string> = {
-  [RelayStreamFormat.UNSPECIFIED]: 'unknown format',
-  [RelayStreamFormat.FILE]: 'the file as is',
-  [RelayStreamFormat.HLS]: 'HLS segments',
 }
 
 /** A verdict in a few words, with ranks counted from 1. */

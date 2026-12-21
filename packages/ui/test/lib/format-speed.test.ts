@@ -9,11 +9,24 @@ describe('formatSpeed', () => {
 })
 
 describe('formatTimeLeft', () => {
-  it('rounds time left up to whole minutes', () => {
+  it('rounds time left up to whole minutes under 10 min', () => {
     expect(formatTimeLeft(20)).toBe('Under 1 min left')
     expect(formatTimeLeft(61)).toBe('2 min left')
+    expect(formatTimeLeft(540)).toBe('9 min left')
+  })
+
+  it('rounds up to 5 min steps under an hour', () => {
+    expect(formatTimeLeft(541)).toBe('10 min left')
+    expect(formatTimeLeft(660)).toBe('15 min left')
+    expect(formatTimeLeft(3300)).toBe('55 min left')
+    expect(formatTimeLeft(3420)).toBe('1 h left')
+  })
+
+  it('rounds up to 15 min steps from an hour up', () => {
     expect(formatTimeLeft(3600)).toBe('1 h left')
-    expect(formatTimeLeft(3900)).toBe('1 h 5 min left')
+    expect(formatTimeLeft(3660)).toBe('1 h 15 min left')
+    expect(formatTimeLeft(4500)).toBe('1 h 15 min left')
+    expect(formatTimeLeft(7260)).toBe('2 h 15 min left')
   })
 })
 

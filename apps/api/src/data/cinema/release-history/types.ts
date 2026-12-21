@@ -34,7 +34,6 @@ export interface ReleaseHistoryMetadata {
   releaseType?: AddonReleaseType | null
   releaseGroup?: string | null
   bingeGroup?: string | null
-  servingFormat?: ReleaseHistoryRow['servingFormat']
 }
 
 /** Input for recording a successful torrent download. */

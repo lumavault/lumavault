@@ -5,7 +5,7 @@ import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/ge
 import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
 import { log } from '#/lib/logger.js'
-import { queueNextEpisode } from '#/routers/cinema-sources/auto-queue.js'
+import { queueNextEpisodes } from '#/routers/cinema-sources/auto-queue.js'
 import type { ApiModule } from '#/server/modules.js'
 import { getOriginalLanguage } from '#/services/cinema-library/index.js'
 
@@ -50,45 +50,55 @@ export const module: ApiModule = {
         throw noPlayableSourceError(target)
       }
 
+      const { file } = lookup.source
       const [audioTracks, videoVariant] = await Promise.all([
-        listAudioTracksByMediaFileId(ctx.db, lookup.source.file.id),
-        getFirstVideoVariant(ctx.db, lookup.source.file.id),
+        listAudioTracksByMediaFileId(ctx.db, file.id),
+        getFirstVideoVariant(ctx.db, file.id),
       ])
+
+      // A variant holds video only, so HLS also needs an audio track stored on its own.
+      const hasHls =
+        videoVariant !== null &&
+        audioTracks.some((track) => track.objectId !== null)
+      const playsHls = hasHls && supportsHlsContainer(req.capabilities)
+      const sources = [
+        ...(playsHls
+          ? [hlsPlaybackSourceToWire(signHlsMasterUrl(file.id))]
+          : []),
+        ...(lookup.source.hasMp4 && file.objectId !== null
+          ? [playbackSourceToWire(file, signMediaUrl(file.objectId))]
+          : []),
+      ]
+      if (sources.length === 0) {
+        throw noPlayableSourceError(
+          target,
+          hasHls
+            ? 'device does not play HLS'
+            : `${target.kind} has no HLS file`,
+        )
+      }
 
       const subtitles = await listActiveSubtitleTracksByMediaFileId(
         ctx.db,
-        lookup.source.file.id,
+        file.id,
       )
       await logPlaybackEvent(ctx.db, {
         userId: viewer.userId,
         target,
-        mediaFileId: lookup.source.file.id,
+        mediaFileId: file.id,
         kind: 'playback',
       })
-      // Queueing the next episode waits on the catalog, so it runs after the reply and a
+      // Queueing the next episodes waits on the catalog, so it runs after the reply and a
       // failure never costs the viewer their playback.
       if (target.kind === 'episode') {
-        void queueNextEpisode(ctx, viewer.userId, target.id).catch(
+        void queueNextEpisodes(ctx, viewer.userId, target.id).catch(
           (err: unknown) =>
             log().error(
               { err, episode_id: target.id },
-              'failed to queue the next episode',
+              'failed to queue the next episodes',
             ),
         )
       }
-      const signed = signMediaUrl(lookup.source.file.objectId)
-      const mp4Source = playbackSourceToWire(lookup.source.file, signed)
-      // A variant holds video only, so HLS also needs an audio track stored on its own.
-      const hasHlsAudio = audioTracks.some((track) => track.objectId !== null)
-      const sources =
-        videoVariant !== null &&
-        hasHlsAudio &&
-        supportsHlsContainer(req.capabilities)
-          ? [
-              hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
-              mp4Source,
-            ]
-          : [mp4Source]
 
       return {
         sources,
@@ -99,7 +109,7 @@ export const module: ApiModule = {
         durationMs: progress?.durationMs ?? 0n,
         audioTracks: audioTracks.map(audioTrackToWire),
         originalLanguage: originalLanguage ?? '',
-        mediaFileId: lookup.source.file.id,
+        mediaFileId: file.id,
         ...playing,
       }
     })

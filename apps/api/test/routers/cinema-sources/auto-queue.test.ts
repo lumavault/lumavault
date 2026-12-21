@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { createClient, type Client } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CinemaService,
+  type Series,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   MissingAudio,
@@ -19,6 +23,7 @@ import {
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaSeries,
+  cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import {
   cinemaDownloadJobEvents,
@@ -31,7 +36,7 @@ import {
   type TmdbEpisodeDetails,
   type TmdbSeasonDetails,
 } from '#/lib/tmdb/index.js'
-import { queueNextEpisode } from '#/routers/cinema-sources/auto-queue.js'
+import { queueNextEpisodes } from '#/routers/cinema-sources/auto-queue.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import {
@@ -62,7 +67,7 @@ import {
   vi,
 } from 'vitest'
 
-// Playback queues the next episode in the background without waiting. Spy on it so each test
+// Playback queues the next episodes in the background without waiting. Spy on it so each test
 // can wait for those runs, or one can still be writing when the next test clears the tables.
 vi.mock('#/routers/cinema-sources/auto-queue.js', { spy: true })
 
@@ -196,6 +201,38 @@ async function waitForJob(seasonNumber: number, episodeNumber: number) {
   })
 }
 
+// Waits for the given number of jobs queued in the background after a playback reply.
+async function waitForJobCount(count: number) {
+  return vi.waitFor(async () => {
+    const all = await jobs()
+    expect(all).toHaveLength(count)
+    return all
+  })
+}
+
+function episodeTarget(seasonNumber: number, episodeNumber: number) {
+  return {
+    target: {
+      case: 'episode' as const,
+      value: { tmdbSeriesId: SERIES_TMDB_ID, seasonNumber, episodeNumber },
+    },
+  }
+}
+
+// The caller's Requests page entries as SxEy labels with their auto-queued flag.
+async function myAutoQueued(account: TestUser) {
+  const { requests } = await sourcesClient(account).listMyRequests({})
+  return Object.fromEntries(
+    requests.map((r) => {
+      const ep = r.target!.target.value as {
+        seasonNumber: number
+        episodeNumber: number
+      }
+      return [`S${ep.seasonNumber}E${ep.episodeNumber}`, r.autoQueued]
+    }),
+  )
+}
+
 async function statusOf(
   account: TestUser,
   seasonNumber: number,
@@ -265,8 +302,8 @@ beforeAll(async () => {
 })
 
 afterEach(async () => {
-  const runs = vi.mocked(queueNextEpisode).mock.results.map((r) => r.value)
-  vi.mocked(queueNextEpisode).mockClear()
+  const runs = vi.mocked(queueNextEpisodes).mock.results.map((r) => r.value)
+  vi.mocked(queueNextEpisodes).mockClear()
   await Promise.allSettled(runs)
 })
 
@@ -284,41 +321,39 @@ beforeEach(async () => {
   await setSourceEnabled(ctx.db, sourceId, true)
 })
 
-describe('queueing the next episode on playback', () => {
-  it('queues the next episode for the viewer who pressed play', async () => {
-    const episodeId = await addEpisodeToLibrary(1, 4)
+describe('queueing the next episodes on playback', () => {
+  it('auto-queues the next three episodes for the viewer who pressed play', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 1)
     await play(alice, episodeId)
 
-    const job = await waitForJob(1, 5)
-    expect(job).toMatchObject({
-      tmdbSeriesId: SERIES_TMDB_ID,
-      priority: 'medium',
-      mode: 'when_ready',
-      status: 'queued',
+    const queued = await waitForJobCount(3)
+    const byEpisode = Object.fromEntries(
+      queued.map((j) => [`S${j.seasonNumber}E${j.episodeNumber}`, j]),
+    )
+    expect(byEpisode).toMatchObject({
+      S1E2: { priority: 'medium', mode: 'when_ready', status: 'queued' },
+      S1E3: { priority: 'low', mode: 'when_ready', status: 'queued' },
+      S1E4: { priority: 'low', mode: 'when_ready', status: 'queued' },
     })
     const requests = await ctx.db.select().from(cinemaRequests)
-    expect(requests).toMatchObject([
-      { userId: alice.id, jobId: job.id, priority: 'medium' },
-    ])
-    expect(await statusOf(alice, 1, 5)).toBe(RequestStatus.REQUESTED)
-    expect(await statusOf(bob, 1, 5)).toBe(RequestStatus.NOT_REQUESTED)
+    expect(requests).toHaveLength(3)
+    expect(requests.every((r) => r.userId === alice.id && r.autoQueued)).toBe(
+      true,
+    )
+    expect(await statusOf(alice, 1, 2)).toBe(RequestStatus.REQUESTED)
+    expect(await statusOf(bob, 1, 2)).toBe(RequestStatus.NOT_REQUESTED)
+    expect(await myAutoQueued(alice)).toEqual({
+      S1E2: true,
+      S1E3: true,
+      S1E4: true,
+    })
     const { requests: mine } = await sourcesClient(alice).listMyRequests({})
-    expect(mine).toHaveLength(1)
-    expect(mine[0]!.mode).toBe(RequestMode.WHEN_READY)
+    expect(mine.every((r) => r.mode === RequestMode.WHEN_READY)).toBe(true)
   })
 
   it("keeps the audio choice of the viewer's newest job on the series", async () => {
     await sourcesClient(alice).requestTitle({
-      target: {
-        target: {
-          case: 'episode',
-          value: {
-            tmdbSeriesId: SERIES_TMDB_ID,
-            seasonNumber: 1,
-            episodeNumber: 1,
-          },
-        },
-      },
+      target: episodeTarget(1, 1),
       audioLanguage: 'hi',
       whenAudioMissing: MissingAudio.STOP,
     })
@@ -343,16 +378,7 @@ describe('queueing the next episode on playback', () => {
 
   it('keeps asking for the chosen audio after a job fell back to English', async () => {
     await sourcesClient(alice).requestTitle({
-      target: {
-        target: {
-          case: 'episode',
-          value: {
-            tmdbSeriesId: SERIES_TMDB_ID,
-            seasonNumber: 1,
-            episodeNumber: 1,
-          },
-        },
-      },
+      target: episodeTarget(1, 1),
       audioLanguage: 'ja',
     })
     await ctx.db
@@ -369,38 +395,59 @@ describe('queueing the next episode on playback', () => {
     })
   })
 
-  it('queues one job and one request when the episode is played again', async () => {
+  it('queues each job and request once when the episode is played again', async () => {
     const episodeId = await addEpisodeToLibrary(1, 4)
     await play(alice, episodeId)
-    const job = await waitForJob(1, 5)
+    await waitForJobCount(3)
 
     await play(alice, episodeId)
-    expect(await queueNextEpisode(ctx, alice.id, episodeId)).toBeNull()
-    expect(await jobs()).toHaveLength(1)
-    expect(await ctx.db.select().from(cinemaRequests)).toHaveLength(1)
-    expect(await ctx.db.select().from(cinemaDownloadJobEvents)).toMatchObject([
-      { jobId: job.id, kind: 'requested' },
+    expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
+    expect(await jobs()).toHaveLength(3)
+    expect(await ctx.db.select().from(cinemaRequests)).toHaveLength(3)
+    const events = await ctx.db.select().from(cinemaDownloadJobEvents)
+    expect(events.map((e) => e.kind)).toEqual([
+      'requested',
+      'requested',
+      'requested',
     ])
   })
 
-  it('crosses into the first episode of the next season', async () => {
+  it('crosses into the next season and stops at the first unaired episode', async () => {
     const episodeId = await addEpisodeToLibrary(1, 5)
     await play(alice, episodeId)
-    await waitForJob(2, 1)
+    const queued = await waitForJobCount(2)
+    expect(
+      queued.map((j) => [j.seasonNumber, j.episodeNumber, j.priority]).sort(),
+    ).toEqual([
+      [2, 1, 'medium'],
+      [2, 2, 'low'],
+    ])
   })
 
   it('queues nothing after the last aired episode', async () => {
     const episodeId = await addEpisodeToLibrary(2, 2)
     await play(alice, episodeId)
-    expect(await queueNextEpisode(ctx, alice.id, episodeId)).toBeNull()
+    expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)
   })
 
-  it('queues nothing when the next episode is already in the library', async () => {
-    const episodeId = await addEpisodeToLibrary(1, 4)
-    await addEpisodeToLibrary(1, 5)
+  it('skips episodes already in the library, and the first one left is medium', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await addEpisodeToLibrary(1, 4)
+    const rows = await queueNextEpisodes(ctx, alice.id, episodeId)
+    expect(
+      rows.map((j) => [j.seasonNumber, j.episodeNumber, j.priority]),
+    ).toEqual([
+      [1, 5, 'medium'],
+      [2, 1, 'low'],
+    ])
+  })
+
+  it('queues nothing when the next episodes are all in the library', async () => {
+    const episodeId = await addEpisodeToLibrary(2, 1)
+    await addEpisodeToLibrary(2, 2)
     await play(alice, episodeId)
-    expect(await queueNextEpisode(ctx, alice.id, episodeId)).toBeNull()
+    expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)
   })
 
@@ -410,7 +457,7 @@ describe('queueing the next episode on playback', () => {
     await setSharedLibraryCapBytes(ctx.db, 'cinema', 1024n)
     const playback = await play(alice, episodeId)
     expect(playback.sources).not.toHaveLength(0)
-    expect(await queueNextEpisode(ctx, alice.id, episodeId)).toBeNull()
+    expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)
   })
 
@@ -418,7 +465,7 @@ describe('queueing the next episode on playback', () => {
     const episodeId = await addEpisodeToLibrary(1, 4)
     await setSourceEnabled(ctx.db, sourceId, false)
     await play(alice, episodeId)
-    expect(await queueNextEpisode(ctx, alice.id, episodeId)).toBeNull()
+    expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)
   })
 
@@ -439,7 +486,104 @@ describe('queueing the next episode on playback', () => {
       const job = await waitForJob(1, 5)
       expect(job.priority).toBe('medium')
     })
-    expect(await jobs()).toHaveLength(5)
+    // S1E5 joined, S2E1 and S2E2 queued new.
+    await waitForJobCount(7)
     expect(await statusOf(alice, 1, 5)).toBe(RequestStatus.REQUESTED)
+  })
+})
+
+describe('auto-queued requests', () => {
+  it('becomes the viewer’s own request when they ask for the episode', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 1)
+    await queueNextEpisodes(ctx, alice.id, episodeId)
+
+    // Asking for S1E2 also queues S1E3 alongside it, which stays auto-queued.
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 2) })
+    expect(await myAutoQueued(alice)).toEqual({
+      S1E2: false,
+      S1E3: true,
+      S1E4: true,
+    })
+    expect(await waitForJob(1, 2)).toMatchObject({ priority: 'high' })
+  })
+
+  it('never relabels a request the viewer made themselves', async () => {
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 2) })
+    const episodeId = await addEpisodeToLibrary(1, 1)
+    await queueNextEpisodes(ctx, alice.id, episodeId)
+    expect(await myAutoQueued(alice)).toEqual({
+      S1E2: false,
+      S1E3: true,
+      S1E4: true,
+    })
+  })
+
+  it('labels the episode the request queues alongside the one asked for', async () => {
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 1) })
+    expect(await myAutoQueued(alice)).toEqual({ S1E1: false, S1E2: true })
+  })
+
+  it('keeps the label on the series page until the viewer finishes the episode', async () => {
+    const played = await addEpisodeToLibrary(1, 1)
+    await queueNextEpisodes(ctx, alice.id, played)
+    // S1E2 arrives in the library and Alice watches part of it.
+    const arrived = await addEpisodeToLibrary(1, 2)
+    await ctx.db.insert(cinemaWatchProgress).values({
+      userId: alice.id,
+      episodeId: arrived,
+      positionMs: 60_000n,
+      durationMs: 2_700_000n,
+    })
+
+    const season = async (account: TestUser) => {
+      const res = await cinemaClient(account).getTitleSeason({
+        tmdbSeriesId: SERIES_TMDB_ID,
+        seasonNumber: 1,
+      })
+      return res.episodes.map((e) => e.autoQueued)
+    }
+    // GetTitle lists only the stored episodes, S1E1 and S1E2.
+    const title = async () => {
+      const res = await cinemaClient(alice).getTitle({
+        title: {
+          case: 'tmdb',
+          value: { kind: CatalogKind.SERIES, tmdbId: SERIES_TMDB_ID },
+        },
+      })
+      const series = res.title.value as Series
+      return series.seasons.flatMap((s) => s.episodes.map((e) => e.autoQueued))
+    }
+    expect(await season(alice)).toEqual([false, true, true, true, false])
+    expect(await season(bob)).toEqual([false, false, false, false, false])
+    expect(await title()).toEqual([false, true])
+
+    await ctx.db
+      .update(cinemaWatchProgress)
+      .set({ finished: true })
+      .where(eq(cinemaWatchProgress.episodeId, arrived))
+    expect(await season(alice)).toEqual([false, false, true, true, false])
+    expect(await title()).toEqual([false, false])
+    expect((await myAutoQueued(alice)).S1E2).toBe(false)
+  })
+
+  it('drops the label when the episode’s job ends without a file', async () => {
+    const played = await addEpisodeToLibrary(1, 1)
+    await queueNextEpisodes(ctx, alice.id, played)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'unavailable' })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 3))
+
+    const res = await cinemaClient(alice).getTitleSeason({
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+    })
+    expect(res.episodes.map((e) => e.autoQueued)).toEqual([
+      false,
+      true,
+      false,
+      true,
+      false,
+    ])
   })
 })

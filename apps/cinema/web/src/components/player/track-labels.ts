@@ -313,6 +313,8 @@ function numberDuplicateLabels(labels: readonly string[]): string[] {
   })
 }
 
+// MP4 file playback only, down to subtitleTrackLabels, with the signs, songs, CC and forced
+// patterns above: playlists name tracks on the server. LUM-495 deletes it with file playback.
 export interface SubtitleLabelInput {
   label: string
   language: string

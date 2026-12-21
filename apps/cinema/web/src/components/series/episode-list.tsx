@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '@lumavault/ui/components/ui/dropdown-menu'
 import { cn } from '@lumavault/ui/lib/utils'
+import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import { EpisodeRequest } from '#/components/sources/episode-request'
 import type { RequestStatuses } from '#/components/sources/use-request-status'
 import type { Requestable } from '#/components/sources/use-requestable'
@@ -58,6 +59,7 @@ export function EpisodeRowFrame({
   runtimeMinutes,
   art,
   badge,
+  note,
   trailing,
 }: {
   episodeNumber: number
@@ -66,6 +68,8 @@ export function EpisodeRowFrame({
   runtimeMinutes: number
   art: React.ReactNode
   badge?: React.ReactNode
+  // A line under the title, such as the auto-queued label.
+  note?: React.ReactNode
   trailing: React.ReactNode
 }) {
   const runtime = formatRuntime(runtimeMinutes)
@@ -87,6 +91,7 @@ export function EpisodeRowFrame({
             </span>
           ) : null}
         </div>
+        {note}
         {overview ? (
           <TruncatedText
             lines={3}
@@ -168,6 +173,7 @@ function RequestableEpisodeRow({
         </EpisodeArt>
       }
       badge={episode.progress?.finished ? <WatchedBadge /> : null}
+      note={episode.autoQueued ? <AutoQueuedNote /> : null}
       trailing={
         <div className="flex shrink-0 items-center gap-1 self-center">
           <EpisodeRequest
@@ -178,6 +184,7 @@ function RequestableEpisodeRow({
             titleState={episode.state}
             inLibrary={stored}
             requestable={requestable}
+            autoQueued={episode.autoQueued}
           />
           {stored ? <EpisodeMenu episode={episode} /> : null}
         </div>
@@ -218,6 +225,7 @@ function EpisodeRow({ episode }: { episode: Episode }) {
         </PlayLink>
       }
       badge={watched ? <WatchedBadge /> : null}
+      note={episode.autoQueued ? <AutoQueuedNote /> : null}
       trailing={<EpisodeMenu episode={episode} />}
     />
   )

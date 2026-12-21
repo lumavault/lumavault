@@ -272,6 +272,43 @@ describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
     ).toMatchObject({ kind: 'redownload', status: 'downloading' })
   })
 
+  it('hands out a season queued at once in season and episode order, after older titles', async () => {
+    const older = await queue('high')
+    // One transaction, as a season request queues its episodes, so they share a created time.
+    await database.db.transaction(async (tx) => {
+      for (const [seasonNumber, episodeNumber] of [
+        [2, 1],
+        [1, 3],
+        [1, 1],
+        [1, 2],
+      ] as const) {
+        await createDownloadJobIfNoneActive(tx, {
+          target: {
+            kind: 'episode',
+            tmdbSeriesId: 7,
+            seasonNumber,
+            episodeNumber,
+          },
+          displayTitle: 'Series',
+          priority: 'high',
+          mode: 'when_ready',
+          candidates: CANDIDATES,
+        })
+      }
+    })
+
+    const claimed = []
+    for (let i = 0; i < 5; i++) {
+      claimed.push(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))
+    }
+    expect(claimed[0]?.id).toBe(older.id)
+    expect(
+      claimed
+        .slice(1)
+        .map((row) => `S${row?.seasonNumber}E${row?.episodeNumber}`),
+    ).toEqual(['S1E1', 'S1E2', 'S1E3', 'S2E1'])
+  })
+
   it('never gives the same job to two concurrent claims', async () => {
     await queue('high')
     await queue('high')

@@ -35,7 +35,8 @@ const GIB = 1024 ** 3
  * files a browser plays directly first; when nothing passes the floor it ranks by the When
  * ready preset instead, so the job still downloads a copy and the viewer waits for the
  * stored file. Any other preset ranks its own matches first, then steps down the ladder,
- * then falls back to the simple rule of 1080p, then 720p, then anything else. Remuxes count
+ * then falls back to the simple rule of 1080p, then 720p, then anything else. A thinly
+ * seeded 4K torrent joins the 1080p tier when a strong 1080p one is on offer. Remuxes count
  * only for the 4K Remux preset. Inside a tier, releases that hint at the chosen audio
  * language come first, then releases in a healthier seeder bucket. The best
  * STORED_CANDIDATE_COUNT ranked are stored.
@@ -177,6 +178,21 @@ function rankByLadder(
     }
     return [{ candidate, tier: tier === -1 ? tiers.length : tier }]
   })
+  // In the 1080p tier, seeder health puts the strong release ahead of the thin 4K ones.
+  const hdTier = tiers.indexOf(QUALITY_PRESETS['1080p'])
+  const hasStrongHd = ranked.some(
+    ({ candidate, tier }) =>
+      tier === hdTier &&
+      healthRank(candidate) === 0 &&
+      !isBadHash(candidate, context),
+  )
+  if (hasStrongHd) {
+    for (const entry of ranked) {
+      if (entry.tier < hdTier && isThin4k(entry.candidate)) {
+        entry.tier = hdTier
+      }
+    }
+  }
   return ranked
     .sort((a, b) => {
       const rule = tiers[a.tier]
@@ -287,6 +303,18 @@ function healthRank(candidate: AddonCandidate): number {
   const seeders = candidate.seeders ?? -1
   const bucket = SEEDER_HEALTH_BUCKETS.findIndex((min) => seeders >= min)
   return bucket === -1 ? SEEDER_HEALTH_BUCKETS.length : bucket
+}
+
+/**
+ * A 4K torrent below the strong seeder bucket, too slow to be worth it over a strong 1080p
+ * one. Unknown counts, as direct links have, are not thin.
+ */
+export function isThin4k(candidate: AddonCandidate): boolean {
+  return (
+    candidate.resolution === '2160p' &&
+    candidate.seeders !== null &&
+    healthRank(candidate) > 0
+  )
 }
 
 // The rules for every preset, checked in this order. Null when the candidate passes.

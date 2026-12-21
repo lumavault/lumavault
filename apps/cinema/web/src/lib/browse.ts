@@ -1,6 +1,8 @@
 import {
   CatalogKind,
+  CrewRole,
   TitleSort,
+  type PersonCredit,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 
 export type BrowseType = 'movies' | 'series'
@@ -69,4 +71,26 @@ export function parseBrowseSearch(
     ...(person ? { person } : {}),
     ...(sort ? { sort } : {}),
   }
+}
+
+const CREW_ROLE_LABELS: Partial<Record<CrewRole, string>> = {
+  [CrewRole.DIRECTOR]: 'Director',
+  [CrewRole.CREATOR]: 'Creator',
+}
+
+/**
+ * What a person did on a title, such as "as Ripley · Director". A cast credit with no
+ * character name reads Actor. Empty when there is nothing to say.
+ */
+export function personRoleLabel(credit: PersonCredit | undefined): string {
+  if (!credit) {
+    return ''
+  }
+  const cast = credit.cast
+    ? credit.character
+      ? [`as ${credit.character}`]
+      : ['Actor']
+    : []
+  const crew = credit.crewRoles.flatMap((role) => CREW_ROLE_LABELS[role] ?? [])
+  return [...cast, ...crew].join(' · ')
 }

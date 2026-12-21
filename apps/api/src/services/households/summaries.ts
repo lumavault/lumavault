@@ -15,7 +15,7 @@ import type { HouseholdSummary } from './types.js'
  */
 export async function getHouseholdSummaries(
   db: DbOrTx,
-  page: { after?: PageCursor; limit: number; now: Date },
+  page: { query?: string; after?: PageCursor; limit: number; now: Date },
 ): Promise<HouseholdSummary[]> {
   const rows = await getHouseholdPage(db, page)
   if (rows.length === 0) {

@@ -10,6 +10,7 @@ import {
 } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 import { auditActor } from '#/services/audit/index.js'
+import { getCopiesInFlightBytes } from '#/services/cinema-library/index.js'
 import {
   getCinemaLibraryStorage,
   setCinemaLibraryCap,
@@ -19,10 +20,13 @@ import { evictionToWire, libraryStorageToWire } from './convert.js'
 
 export const module: ApiModule = {
   name: 'cinema-sources-storage',
-  // Downloads with no stored file yet count toward the shared library cap.
+  // Downloads with no stored file yet, and copies finished downloads will still add, count
+  // toward the shared library cap.
   appData: {
     app: 'cinema',
-    sharedLibraryInFlightBytes: getDownloadJobInFlightBytes,
+    sharedLibraryInFlightBytes: async (db) =>
+      (await getDownloadJobInFlightBytes(db)) +
+      (await getCopiesInFlightBytes(db)),
   },
   rpc(router, ctx) {
     router.rpc(
@@ -53,13 +57,14 @@ export const module: ApiModule = {
 
     router.rpc(CinemaSourcesService.method.listEvictions, async (req, call) => {
       await requireSuperAdmin(call, ctx)
+      const query = req.query.trim() || undefined
       const { rows, nextPageToken } = await paged(
         req,
         (after, limit) => {
           if (after) {
             parseInput(uuidSchema, after.id, 'page_token is not valid')
           }
-          return getEvictionPage(ctx.db, { after, limit })
+          return getEvictionPage(ctx.db, { query, after, limit })
         },
         (item) => ({
           createdAt: item.eviction.evictedAt,

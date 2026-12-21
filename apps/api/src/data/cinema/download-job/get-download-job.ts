@@ -57,9 +57,19 @@ export function whenReadyLast(): SQL {
 }
 
 /**
+ * Breaks ties between jobs queued at the same moment by season, then episode, so a season
+ * request, whose episodes share one created time, downloads from its first episode.
+ */
+export function episodeOrder(): SQL[] {
+  const t = cinemaDownloadJobs
+  return [asc(t.seasonNumber), asc(t.episodeNumber), asc(t.id)]
+}
+
+/**
  * The order queued jobs are claimed in: requests, then upgrades, then re-downloads, then Play
- * now and Wait for quality in one tier, then the highest priority, then the oldest. The claim
- * and the place in line both sort by it, so they never disagree.
+ * now and Wait for quality in one tier, then the highest priority, then the oldest, then season
+ * and episode. The claim, the place in line and the Portal queue all sort by it, so they never
+ * disagree.
  */
 export function queueOrder(): SQL[] {
   const t = cinemaDownloadJobs
@@ -68,7 +78,7 @@ export function queueOrder(): SQL[] {
     whenReadyLast(),
     asc(t.priority),
     asc(t.createdAt),
-    asc(t.id),
+    ...episodeOrder(),
   ]
 }
 

@@ -33,6 +33,9 @@ public final class DownloadEngine {
     public internal(set) var errorMessage: String?
     public internal(set) var allowsCellular: Bool
     public internal(set) var store: DownloadIndexStore?
+    // Bumped each time a folder is opened, including reopening the same one after its
+    // downloads were deleted, so work begun before then can tell it is stale.
+    @ObservationIgnored public internal(set) var openCount = 0
 
     struct TaskRef: Hashable {
         var network: DownloadNetwork
@@ -70,6 +73,12 @@ public final class DownloadEngine {
     // whose count already includes some of the saved bytes, until their first progress.
     @ObservationIgnored var bytesBeforeTask: [String: Int64] = [:]
     @ObservationIgnored var failureCounts: [String: Int] = [:]
+    // Not-found failures in a row. The first retries at once; from the second the object counts
+    // as missing, for onMissingObject or, when iOS woke the app in the background, the next
+    // foreground check to confirm.
+    @ObservationIgnored var notFoundCounts: [String: Int] = [:]
+    // Set by FileChangeCheck while someone is signed in.
+    @ObservationIgnored public var onMissingObject: (@MainActor (String) -> Void)?
     @ObservationIgnored var retries: [String: @MainActor () -> Void] = [:]
     @ObservationIgnored var lastProgressSave = Date.distantPast
     // Runs started from session events, kept until done so tests can wait for them.
@@ -102,8 +111,9 @@ public final class DownloadEngine {
 
     // MARK: Launch and the person's folder
 
-    // Opens the one person's folder on the device, if there is exactly one, sweeps unlisted
-    // assets, then reconnects to the background sessions. Runs once per process.
+    // Opens the one person's folder on the device, if there is exactly one, sweeps its unused
+    // saved seasons and unlisted assets, then reconnects to the background sessions. Runs once
+    // per process.
     public func launch() async {
         if launching == nil {
             launching = Task { await performLaunch() }
@@ -133,6 +143,11 @@ public final class DownloadEngine {
         if userIDs.count == 1, let store = DownloadIndexStore(userID: userIDs[0], homeDirectory: homeDirectory) {
             open(store)
         }
+        if let store, !isIndexUnreadable {
+            let saved = SavedSeasonStore(store: store)
+            let entries = entries
+            await Task.detached { saved.sweep(entries: entries) }.value
+        }
         if let listed = DownloadIndexStore.listedAssetPaths(homeDirectory: homeDirectory, userIDs: userIDs) {
             let home = homeDirectory
             await Task.detached { _ = DownloadIndexStore.sweepUnlistedAssets(homeDirectory: home, listed: listed) }.value
@@ -142,9 +157,11 @@ public final class DownloadEngine {
 
     func open(_ store: DownloadIndexStore) {
         self.store = store
+        openCount += 1
         tasks = [:]
         starting = []
         failureCounts = [:]
+        notFoundCounts = [:]
         bytesBeforeTask = [:]
         do {
             entries = try store.load()
@@ -201,12 +218,16 @@ public final class DownloadEngine {
     // MARK: Controls
 
     // Adds a download and starts it at once. A download already listed for the target is
-    // deleted first, so the new one starts over.
-    public func start(_ entry: DownloadEntry) async throws {
+    // deleted first, so the new one starts over. With ifOpenCount, it starts only if no folder
+    // was opened since, so a start begun before a sign-out never brings the download back.
+    public func start(_ entry: DownloadEntry, ifOpenCount expected: Int? = nil) async throws {
         await launch()
         guard store != nil, !isIndexUnreadable else { throw DownloadEngineError.noDownloadsFolder }
         if let existing = self.entry(entry.id) {
             guard await delete(existing) else { throw DownloadEngineError.couldNotReplace }
+        }
+        if let expected, expected != openCount {
+            throw DownloadEngineError.folderReopened
         }
         var fresh = entry
         fresh.state = .waiting
@@ -288,15 +309,6 @@ public final class DownloadEngine {
         await retryWaiting()
     }
 
-    #if DEBUG
-    // Adds an entry without starting it, for the debug seed.
-    public func seed(_ entry: DownloadEntry) {
-        guard store != nil, !isIndexUnreadable, self.entry(entry.id) == nil else { return }
-        entries.append(entry)
-        save()
-    }
-    #endif
-
     // MARK: Running tasks
 
     func run(_ id: String) async {
@@ -343,7 +355,8 @@ public final class DownloadEngine {
             }
         } catch {
             guard attempts[id] == attempt else { return }
-            fail(id, .other)
+            // Loading a master the server no longer has fails here, before any task runs.
+            fail(id, DownloadFailure(error: error) == .notFound ? .notFound : .other)
         }
     }
 
@@ -409,6 +422,7 @@ public final class DownloadEngine {
         cancelRetry(id)
         runAfterCancel.remove(id)
         failureCounts[id] = nil
+        notFoundCounts[id] = nil
     }
 
     func cancelRetry(_ id: String) {
@@ -457,5 +471,6 @@ public final class DownloadEngine {
 public enum DownloadEngineError: Error, Equatable {
     case noDownloadsFolder
     case couldNotReplace
+    case folderReopened
 }
 #endif

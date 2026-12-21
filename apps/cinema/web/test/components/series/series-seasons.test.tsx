@@ -11,6 +11,7 @@ import {
   type GetTitleSeasonRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CancelMyRequestResponseSchema,
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
@@ -241,6 +242,150 @@ describe('Series seasons', () => {
     expect(
       await within(episodeList()).findByTestId('request-progress'),
     ).toBeInTheDocument()
+  })
+
+  it('makes an auto-queued episode the viewer’s own on When ready', async () => {
+    const requests: RequestTitleRequest[] = []
+    const target = {
+      case: 'episode' as const,
+      value: { tmdbSeriesId: TMDB_ID, seasonNumber: 1, episodeNumber: 2 },
+    }
+    renderPage(
+      '/series/s-severance',
+      seriesTitle(partial, { seasons: summaries(1) }),
+      {
+        // The episode stops being auto-queued once the viewer asks for it.
+        getTitleSeason: (request) =>
+          create(GetTitleSeasonResponseSchema, {
+            seasonNumber: request.seasonNumber,
+            episodes: [
+              pilot,
+              makeEpisode(1, 2, {
+                id: '',
+                available: false,
+                state: TitleState.REQUESTED,
+                autoQueued: requests.length === 0,
+              }),
+            ],
+            checked: true,
+          }),
+      },
+      {
+        getRequestStatuses: (request) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: request.targets.map((t) => ({
+              target: t,
+              status: RequestStatus.REQUESTED,
+              step: ViewerStep.WAITING_IN_LINE,
+            })),
+          }),
+        listMyRequests: () =>
+          create(ListMyRequestsResponseSchema, {
+            requests: [
+              {
+                id: 'r-e2',
+                target: { target },
+                step: ViewerStep.WAITING_IN_LINE,
+                autoQueued: true,
+              },
+            ],
+          }),
+        requestTitle: (request) => {
+          requests.push(request)
+          return create(RequestTitleResponseSchema)
+        },
+      },
+    )
+
+    const note = await within(
+      await screen.findByRole('list', { name: 'Episodes' }),
+    ).findByText('Automatically queued for you')
+    const row = note.closest('li')!
+    expect(
+      within(episodeList()).getAllByText('Automatically queued for you'),
+    ).toHaveLength(1)
+    expect(within(row).getByTestId('request-progress')).toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: 'Play episode 2 now' }),
+    ).toBeInTheDocument()
+
+    // When ready joins the job as it is, so it asks for no audio language.
+    fireEvent.click(
+      within(row).getByRole('button', {
+        name: 'Request episode 2 when ready',
+      }),
+    )
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.target?.target).toMatchObject(target)
+    // The season reads again, so the label and the extra buttons go away.
+    await waitFor(() =>
+      expect(
+        within(episodeList()).queryByText('Automatically queued for you'),
+      ).not.toBeInTheDocument(),
+    )
+    expect(
+      within(episodeList()).queryByRole('button', { name: 'Cancel episode 2' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('cancels an auto-queued episode after the viewer confirms', async () => {
+    const cancels: string[] = []
+    const target = {
+      case: 'episode' as const,
+      value: { tmdbSeriesId: TMDB_ID, seasonNumber: 1, episodeNumber: 2 },
+    }
+    renderPage(
+      '/series/s-severance',
+      seriesTitle(partial, { seasons: summaries(1) }),
+      {
+        getTitleSeason: seasonHandler({
+          1: [
+            pilot,
+            makeEpisode(1, 2, {
+              id: '',
+              available: false,
+              state: TitleState.REQUESTED,
+              autoQueued: true,
+            }),
+          ],
+        }),
+      },
+      {
+        getRequestStatuses: (request) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: request.targets.map((t) => ({
+              target: t,
+              status: RequestStatus.REQUESTED,
+              step: ViewerStep.WAITING_IN_LINE,
+            })),
+          }),
+        listMyRequests: () =>
+          create(ListMyRequestsResponseSchema, {
+            requests: [
+              {
+                id: 'r-e2',
+                target: { target },
+                step: ViewerStep.WAITING_IN_LINE,
+                autoQueued: true,
+              },
+            ],
+          }),
+        cancelMyRequest: (request) => {
+          cancels.push(request.requestId)
+          return create(CancelMyRequestResponseSchema)
+        },
+      },
+    )
+
+    fireEvent.click(
+      await within(
+        await screen.findByRole('list', { name: 'Episodes' }),
+      ).findByRole('button', { name: 'Cancel episode 2' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Cancel request' }),
+    )
+    await waitFor(() => expect(cancels).toEqual(['r-e2']))
   })
 
   it('shows Request again for an evicted episode a source has, and Not available otherwise', async () => {

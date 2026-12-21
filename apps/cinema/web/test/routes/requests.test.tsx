@@ -50,6 +50,7 @@ function episode(
     posterUrl?: string
     stillUrl?: string
     percent?: number
+    autoQueued?: boolean
   } = {},
 ): MyRequest {
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -298,6 +299,26 @@ describe('Requests page (/requests)', () => {
     expect(within(s2Rows[1]!).getByText('Waiting in line')).toBeInTheDocument()
     expect(
       within(dialog).getByRole('button', { name: 'Cancel Severance S2 E1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('labels an auto-queued episode inside the show dialog', async () => {
+    renderRequests([
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.WAITING_IN_LINE, {
+        autoQueued: true,
+      }),
+      episode('r-e1', 'Severance', 95396, 1, 1, ViewerStep.READY),
+    ])
+
+    const showItem = await screen.findByRole('listitem', { name: 'Severance' })
+    fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
+    const dialog = await screen.findByRole('dialog')
+    const [first, second] = within(dialog).getAllByRole('listitem')
+    expect(
+      within(first!).queryByText('Automatically queued for you'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(second!).getByText('Automatically queued for you'),
     ).toBeInTheDocument()
   })
 
