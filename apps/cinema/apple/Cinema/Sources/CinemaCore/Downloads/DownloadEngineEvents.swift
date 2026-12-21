@@ -64,7 +64,6 @@ extension DownloadEngine {
         entries[index].bytesDownloaded = base + bytesReceived
         failureCounts[id] = nil
         notFoundCounts[id] = nil
-        missingObjectIDs.remove(id)
         if entries[index].state == .waiting {
             entries[index].state = .downloading
             save()
@@ -104,7 +103,6 @@ extension DownloadEngine {
             if count == 1 {
                 spawnRun(id)
             } else {
-                missingObjectIDs.insert(id)
                 scheduleBackoff(id)
                 onMissingObject?(id)
             }
@@ -117,6 +115,11 @@ extension DownloadEngine {
             markWaiting(index)
             scheduleBackoff(id)
         }
+    }
+
+    // The object failed with not-found twice in a row, with nothing else in between.
+    public func isMissingObject(_ id: String) -> Bool {
+        (notFoundCounts[id] ?? 0) >= 2
     }
 
     func spawnRun(_ id: String) {

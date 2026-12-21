@@ -201,10 +201,42 @@ struct FileChangeCheckTests {
         h.wifi.send(1, id, .finished(.notFound))
         await h.engine.settle()
         h.wifi.send(2, id, .finished(.notFound))
-        #expect(h.engine.missingObjectIDs == [id])
+        #expect(h.engine.isMissingObject(id))
         #expect(h.engine.entry(id)?.state == .waiting)
 
         await Self.check(h, files: FakePlaybackFiles(.success("file-m1"))).checkAll()
+
+        #expect(h.engine.entry(id)?.stopReason == .fileChanged)
+    }
+
+    @Test func aFailureBetweenNotFoundsClearsTheMissingObject() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+
+        h.wifi.send(1, id, .finished(.notFound))
+        await h.engine.settle()
+        h.wifi.send(2, id, .finished(.notFound))
+        await h.retries.fireAll()
+        h.wifi.send(3, id, .finished(.other))
+        #expect(!h.engine.isMissingObject(id))
+
+        await Self.check(h, files: FakePlaybackFiles(.success("file-m1"))).checkAll()
+
+        #expect(h.engine.entry(id)?.state == .waiting)
+    }
+
+    @Test func theForegroundCheckOpensThePersonsFolder() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        try h.store.save([DownloadEngineHarness.movie(state: .paused)])
+        // A second folder at launch leaves the engine with none open.
+        try DownloadIndexStore(userID: "user-2", homeDirectory: h.home)!.save([])
+        await h.engine.launch()
+        #expect(h.engine.store == nil)
+
+        await Self.check(h, files: FakePlaybackFiles(.success("file-new"))).checkAll()
 
         #expect(h.engine.entry(id)?.stopReason == .fileChanged)
     }
@@ -222,7 +254,7 @@ struct FileChangeCheckTests {
         h.wifi.send(2, id, .finished(.other))
 
         #expect(files.calls.isEmpty)
-        #expect(h.engine.missingObjectIDs.isEmpty)
+        #expect(!h.engine.isMissingObject(id))
         #expect(h.engine.entry(id)?.state == .waiting)
     }
 

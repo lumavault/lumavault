@@ -63,6 +63,15 @@ struct DownloadsView: View {
         } message: { entry in
             Text("\(DownloadRowText.title(entry)) will be removed from this device.")
         }
+        .alert(
+            startMessage ?? "",
+            isPresented: Binding(
+                get: { startMessage != nil },
+                set: { if !$0 { startMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        }
     }
 
     @ViewBuilder
@@ -81,8 +90,8 @@ struct DownloadsView: View {
 
     @ViewBuilder
     private func list(_ model: DownloadsViewModel) -> some View {
-        if let message = startMessage ?? model.errorMessage {
-            Text(message)
+        if let errorMessage = model.errorMessage {
+            Text(errorMessage)
                 .font(.footnote)
                 .foregroundStyle(CinemaTheme.mutedForeground)
                 .padding(.horizontal, 16)

@@ -73,12 +73,10 @@ public final class DownloadEngine {
     // whose count already includes some of the saved bytes, until their first progress.
     @ObservationIgnored var bytesBeforeTask: [String: Int64] = [:]
     @ObservationIgnored var failureCounts: [String: Int] = [:]
-    // Not-found failures in a row. The first retries at once; the next ones ask
-    // onMissingObject to confirm the file changed.
+    // Not-found failures in a row. The first retries at once; from the second the object counts
+    // as missing, for onMissingObject or, when iOS woke the app in the background, the next
+    // foreground check to confirm.
     @ObservationIgnored var notFoundCounts: [String: Int] = [:]
-    // Entries whose objects went missing twice in a row, for the foreground check to confirm
-    // when no one could confirm them at the time, as when iOS woke the app in the background.
-    @ObservationIgnored public internal(set) var missingObjectIDs: Set<String> = []
     // Set by FileChangeCheck while someone is signed in.
     @ObservationIgnored public var onMissingObject: (@MainActor (String) -> Void)?
     @ObservationIgnored var retries: [String: @MainActor () -> Void] = [:]
@@ -158,7 +156,6 @@ public final class DownloadEngine {
         starting = []
         failureCounts = [:]
         notFoundCounts = [:]
-        missingObjectIDs = []
         bytesBeforeTask = [:]
         do {
             entries = try store.load()
@@ -420,7 +417,6 @@ public final class DownloadEngine {
         runAfterCancel.remove(id)
         failureCounts[id] = nil
         notFoundCounts[id] = nil
-        missingObjectIDs.remove(id)
     }
 
     func cancelRetry(_ id: String) {

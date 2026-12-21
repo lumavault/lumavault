@@ -34,8 +34,8 @@ public final class FileChangeCheck {
 
     // The app came to the front with the server reachable.
     public func checkAll() async {
-        await engine.launch()
-        guard engine.store?.folder == store.folder else { return }
+        // With two folders at launch the engine opened neither; this person's is the one left.
+        await engine.activate(store)
         for entry in engine.entries where Self.isChecked(entry) {
             await check(entry.id)
         }
@@ -53,7 +53,7 @@ public final class FileChangeCheck {
         guard engine.openCount == openCount, let current = engine.entry(id), Self.isChecked(current),
               current.mediaFileID == entry.mediaFileID else { return }
         // A missing object counts only within the download's 7 days.
-        let isMissing = engine.missingObjectIDs.contains(id) && (current.expiresAt.map { engine.now() < $0 } ?? true)
+        let isMissing = engine.isMissingObject(id) && (current.expiresAt.map { engine.now() < $0 } ?? true)
         if let reason = Self.stopReason(mediaFileID: current.mediaFileID, playbackFileID: fileID, isMissing: isMissing) {
             engine.stop(id, reason: reason)
         }
