@@ -49,6 +49,9 @@ export const PENDING_COPIES_MS = 7 * 24 * 60 * 60 * 1000
 // Why a re-download ends unavailable when its title no longer has a file to replace.
 export const STORED_FILE_GONE_ERROR = 'the stored file is gone'
 
+// Playing a library episode auto-queues this many aired episodes after it.
+export const AUTO_QUEUE_EPISODES_AHEAD = 3
+
 // A viewer's Requests page keeps finished requests this long after their job ends.
 export const MY_FINISHED_REQUESTS_MS = 30 * 24 * 60 * 60 * 1000
 

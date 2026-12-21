@@ -1,0 +1,1 @@
+ALTER TABLE "cinema"."requests" ADD COLUMN "auto_queued" boolean DEFAULT false NOT NULL;

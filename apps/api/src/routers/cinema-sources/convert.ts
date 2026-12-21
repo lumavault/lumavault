@@ -467,7 +467,7 @@ const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 
 /** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
 export function myRequestToWire(
-  { request, job, libraryId }: MyRequestItem,
+  { request, job, libraryId, finished }: MyRequestItem,
   imageUrl: CatalogImageUrlSigner,
 ): MessageInitShape<typeof MyRequestSchema> {
   return {
@@ -486,6 +486,7 @@ export function myRequestToWire(
     episodeTitle: job.episodeTitle ?? '',
     posterUrl: imageUrl('poster', job.posterPath),
     stillUrl: imageUrl('still', job.stillPath),
+    autoQueued: request.autoQueued && !finished,
   }
 }
 

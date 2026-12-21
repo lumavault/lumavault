@@ -1,5 +1,5 @@
 {
-  "id": "e11068d6-6d42-478e-a82c-f6756a6ac82e",
+  "id": "7df19c3f-e819-41a9-b3e6-144185694302",
   "prevId": "3dc4040b-9034-48f0-af98-d71959242e64",
   "version": "7",
   "dialect": "postgresql",
@@ -125,12 +125,8 @@
           "tableFrom": "audio_tracks",
           "tableTo": "media_files",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "media_file_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["media_file_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -139,12 +135,8 @@
           "tableFrom": "audio_tracks",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -153,12 +145,8 @@
           "tableFrom": "audio_tracks",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "aac_fallback_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["aac_fallback_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -168,16 +156,12 @@
         "audio_tracks_object_id_unique": {
           "name": "audio_tracks_object_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "object_id"
-          ]
+          "columns": ["object_id"]
         },
         "audio_tracks_aac_fallback_object_id_unique": {
           "name": "audio_tracks_aac_fallback_object_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "aac_fallback_object_id"
-          ]
+          "columns": ["aac_fallback_object_id"]
         }
       },
       "policies": {},
@@ -344,12 +328,8 @@
           "tableFrom": "episodes",
           "tableTo": "series",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["series_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -358,12 +338,8 @@
           "tableFrom": "episodes",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "still_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["still_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -373,9 +349,7 @@
         "episodes_tmdb_id_unique": {
           "name": "episodes_tmdb_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tmdb_id"
-          ]
+          "columns": ["tmdb_id"]
         }
       },
       "policies": {},
@@ -504,18 +478,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "pending_copy_kinds": {
-          "name": "pending_copy_kinds",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "pending_copies_until": {
-          "name": "pending_copies_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "match_failures": {
           "name": "match_failures",
           "type": "integer",
@@ -599,12 +561,8 @@
           "tableFrom": "media_files",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -613,12 +571,8 @@
           "tableFrom": "media_files",
           "tableTo": "movies",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["movie_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -627,12 +581,8 @@
           "tableFrom": "media_files",
           "tableTo": "episodes",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "episode_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["episode_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -642,9 +592,7 @@
         "media_files_object_id_unique": {
           "name": "media_files_object_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "object_id"
-          ]
+          "columns": ["object_id"]
         }
       },
       "policies": {},
@@ -672,10 +620,6 @@
         "media_files_failed_copy_kinds_known": {
           "name": "media_files_failed_copy_kinds_known",
           "value": "\"cinema\".\"media_files\".\"failed_copy_kinds\" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k']::text[]"
-        },
-        "media_files_pending_copy_kinds_known": {
-          "name": "media_files_pending_copy_kinds_known",
-          "value": "\"cinema\".\"media_files\".\"pending_copy_kinds\" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k']::text[]"
         },
         "media_files_conversion_rule_version_positive": {
           "name": "media_files_conversion_rule_version_positive",
@@ -951,12 +895,8 @@
           "tableFrom": "movies",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "poster_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["poster_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -965,12 +905,8 @@
           "tableFrom": "movies",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "backdrop_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["backdrop_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -979,12 +915,8 @@
           "tableFrom": "movies",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "backdrop_full_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["backdrop_full_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -994,9 +926,7 @@
         "movies_tmdb_id_unique": {
           "name": "movies_tmdb_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tmdb_id"
-          ]
+          "columns": ["tmdb_id"]
         }
       },
       "policies": {},
@@ -1115,12 +1045,8 @@
           "tableFrom": "object_layouts",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1392,12 +1318,8 @@
           "tableFrom": "series",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "poster_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["poster_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1406,12 +1328,8 @@
           "tableFrom": "series",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "backdrop_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["backdrop_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1420,12 +1338,8 @@
           "tableFrom": "series",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "backdrop_full_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["backdrop_full_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1435,9 +1349,7 @@
         "series_tmdb_id_unique": {
           "name": "series_tmdb_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tmdb_id"
-          ]
+          "columns": ["tmdb_id"]
         }
       },
       "policies": {},
@@ -1566,12 +1478,8 @@
           "tableFrom": "subtitle_tracks",
           "tableTo": "media_files",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "media_file_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["media_file_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1580,12 +1488,8 @@
           "tableFrom": "subtitle_tracks",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -1595,9 +1499,7 @@
         "subtitle_tracks_object_id_unique": {
           "name": "subtitle_tracks_object_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "object_id"
-          ]
+          "columns": ["object_id"]
         }
       },
       "policies": {},
@@ -1669,12 +1571,8 @@
           "tableFrom": "video_variants",
           "tableTo": "media_files",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "media_file_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["media_file_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1683,12 +1581,8 @@
           "tableFrom": "video_variants",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -1698,9 +1592,7 @@
         "video_variants_object_id_unique": {
           "name": "video_variants_object_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "object_id"
-          ]
+          "columns": ["object_id"]
         }
       },
       "policies": {},
@@ -1845,12 +1737,8 @@
           "tableFrom": "watch_progress",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1859,12 +1747,8 @@
           "tableFrom": "watch_progress",
           "tableTo": "movies",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["movie_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1873,12 +1757,8 @@
           "tableFrom": "watch_progress",
           "tableTo": "episodes",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "episode_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["episode_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2034,12 +1914,8 @@
           "tableFrom": "credits",
           "tableTo": "people",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "person_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["person_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2048,12 +1924,8 @@
           "tableFrom": "credits",
           "tableTo": "movies",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["movie_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2062,12 +1934,8 @@
           "tableFrom": "credits",
           "tableTo": "series",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["series_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2122,9 +1990,7 @@
         "genres_tmdb_id_unique": {
           "name": "genres_tmdb_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tmdb_id"
-          ]
+          "columns": ["tmdb_id"]
         }
       },
       "policies": {},
@@ -2240,12 +2106,8 @@
           "tableFrom": "my_list",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2360,12 +2222,8 @@
           "tableFrom": "people",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "photo_object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["photo_object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -2375,9 +2233,7 @@
         "people_tmdb_id_unique": {
           "name": "people_tmdb_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tmdb_id"
-          ]
+          "columns": ["tmdb_id"]
         }
       },
       "policies": {},
@@ -2544,12 +2400,8 @@
           "tableFrom": "similar_titles",
           "tableTo": "movies",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["movie_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2558,12 +2410,8 @@
           "tableFrom": "similar_titles",
           "tableTo": "series",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["series_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2688,12 +2536,8 @@
           "tableFrom": "title_genres",
           "tableTo": "genres",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "genre_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["genre_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2702,12 +2546,8 @@
           "tableFrom": "title_genres",
           "tableTo": "movies",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["movie_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2716,12 +2556,8 @@
           "tableFrom": "title_genres",
           "tableTo": "series",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["series_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2784,12 +2620,8 @@
           "tableFrom": "pending_releases",
           "tableTo": "object_claims",
           "schemaTo": "iam",
-          "columnsFrom": [
-            "object_id"
-          ],
-          "columnsTo": [
-            "object_id"
-          ],
+          "columnsFrom": ["object_id"],
+          "columnsTo": ["object_id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -3109,12 +2941,8 @@
           "tableFrom": "release_history",
           "tableTo": "sources",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "source_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -3244,12 +3072,8 @@
           "tableFrom": "download_job_events",
           "tableTo": "download_jobs",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3258,12 +3082,8 @@
           "tableFrom": "download_job_events",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -3633,12 +3453,8 @@
           "tableFrom": "download_jobs",
           "tableTo": "media_files",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "media_file_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["media_file_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -3736,6 +3552,13 @@
           "notNull": true,
           "default": "'when_ready'"
         },
+        "auto_queued": {
+          "name": "auto_queued",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3767,12 +3590,8 @@
           "tableFrom": "requests",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3781,12 +3600,8 @@
           "tableFrom": "requests",
           "tableTo": "download_jobs",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3796,10 +3611,7 @@
         "requests_user_job_unique": {
           "name": "requests_user_job_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "user_id",
-            "job_id"
-          ]
+          "columns": ["user_id", "job_id"]
         }
       },
       "policies": {},
@@ -3870,9 +3682,7 @@
         "sources_manifest_url_unique": {
           "name": "sources_manifest_url_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "manifest_url"
-          ]
+          "columns": ["manifest_url"]
         }
       },
       "policies": {},
@@ -3969,12 +3779,8 @@
           "tableFrom": "evictions",
           "tableTo": "movies",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["movie_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -3983,12 +3789,8 @@
           "tableFrom": "evictions",
           "tableTo": "episodes",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "episode_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["episode_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -4088,12 +3890,8 @@
           "tableFrom": "playback_events",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4102,12 +3900,8 @@
           "tableFrom": "playback_events",
           "tableTo": "movies",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["movie_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4116,12 +3910,8 @@
           "tableFrom": "playback_events",
           "tableTo": "episodes",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "episode_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["episode_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4130,12 +3920,8 @@
           "tableFrom": "playback_events",
           "tableTo": "media_files",
           "schemaTo": "cinema",
-          "columnsFrom": [
-            "media_file_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["media_file_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -4252,88 +4038,52 @@
     "cinema.backfill_state": {
       "name": "backfill_state",
       "schema": "cinema",
-      "values": [
-        "queued",
-        "failed",
-        "done"
-      ]
+      "values": ["queued", "failed", "done"]
     },
     "cinema.media_container": {
       "name": "media_container",
       "schema": "cinema",
-      "values": [
-        "mp4",
-        "mov"
-      ]
+      "values": ["mp4", "mov"]
     },
     "cinema.media_file_kind": {
       "name": "media_file_kind",
       "schema": "cinema",
-      "values": [
-        "original"
-      ]
+      "values": ["original"]
     },
     "cinema.quality_preset": {
       "name": "quality_preset",
       "schema": "cinema",
-      "values": [
-        "4k_remux",
-        "4k",
-        "1080p",
-        "720p",
-        "play_now"
-      ]
+      "values": ["4k_remux", "4k", "1080p", "720p", "play_now"]
     },
     "cinema.subtitle_source": {
       "name": "subtitle_source",
       "schema": "cinema",
-      "values": [
-        "download",
-        "manual"
-      ]
+      "values": ["download", "manual"]
     },
     "cinema.video_codec": {
       "name": "video_codec",
       "schema": "cinema",
-      "values": [
-        "h264",
-        "hevc",
-        "av1"
-      ]
+      "values": ["h264", "hevc", "av1"]
     },
     "cinema.video_range": {
       "name": "video_range",
       "schema": "cinema",
-      "values": [
-        "sdr",
-        "pq",
-        "hlg"
-      ]
+      "values": ["sdr", "pq", "hlg"]
     },
     "cinema.credit_role": {
       "name": "credit_role",
       "schema": "cinema",
-      "values": [
-        "cast",
-        "director",
-        "creator"
-      ]
+      "values": ["cast", "director", "creator"]
     },
     "cinema.title_kind": {
       "name": "title_kind",
       "schema": "cinema",
-      "values": [
-        "movie",
-        "series"
-      ]
+      "values": ["movie", "series"]
     },
     "cinema.release_history_status": {
       "name": "release_history_status",
       "schema": "cinema",
-      "values": [
-        "good",
-        "bad"
-      ]
+      "values": ["good", "bad"]
     },
     "cinema.download_job_event_kind": {
       "name": "download_job_event_kind",
@@ -4364,22 +4114,12 @@
     "cinema.download_job_kind": {
       "name": "download_job_kind",
       "schema": "cinema",
-      "values": [
-        "request",
-        "upgrade",
-        "redownload"
-      ]
+      "values": ["request", "upgrade", "redownload"]
     },
     "cinema.download_job_status": {
       "name": "download_job_status",
       "schema": "cinema",
-      "values": [
-        "queued",
-        "downloading",
-        "ready",
-        "unavailable",
-        "cancelled"
-      ]
+      "values": ["queued", "downloading", "ready", "unavailable", "cancelled"]
     },
     "cinema.download_step": {
       "name": "download_step",
@@ -4396,52 +4136,32 @@
     "cinema.download_wait_reason": {
       "name": "download_wait_reason",
       "schema": "cinema",
-      "values": [
-        "low_storage"
-      ]
+      "values": ["low_storage"]
     },
     "cinema.missing_audio": {
       "name": "missing_audio",
       "schema": "cinema",
-      "values": [
-        "fall_back_to_english",
-        "stop"
-      ]
+      "values": ["fall_back_to_english", "stop"]
     },
     "cinema.request_mode": {
       "name": "request_mode",
       "schema": "cinema",
-      "values": [
-        "when_ready",
-        "asap",
-        "wait_for_quality"
-      ]
+      "values": ["when_ready", "asap", "wait_for_quality"]
     },
     "cinema.request_priority": {
       "name": "request_priority",
       "schema": "cinema",
-      "values": [
-        "high",
-        "medium",
-        "low"
-      ]
+      "values": ["high", "medium", "low"]
     },
     "cinema.playback_event_kind": {
       "name": "playback_event_kind",
       "schema": "cinema",
-      "values": [
-        "playback",
-        "offline_download"
-      ]
+      "values": ["playback", "offline_download"]
     },
     "cinema.title_availability_answer": {
       "name": "title_availability_answer",
       "schema": "cinema",
-      "values": [
-        "unchecked",
-        "yes",
-        "no"
-      ]
+      "values": ["unchecked", "yes", "no"]
     }
   },
   "schemas": {},
