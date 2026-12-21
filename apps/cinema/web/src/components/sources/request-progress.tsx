@@ -1,10 +1,9 @@
-import * as React from 'react'
 import {
   RequestMode,
   ViewerStep,
   type TitleLiveStats,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
 import { languageName } from '#/components/sources/audio-language-dialog'
@@ -14,7 +13,6 @@ import {
   overallProgress,
   stepLabel,
 } from '#/components/sources/my-requests'
-import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
 
 // What is running for a title, from the request status or the relay playback reply.
 export interface JobProgress {
@@ -49,27 +47,6 @@ export function progressText(progress?: JobProgress): string {
   return 'Downloading to library'
 }
 
-// Whether any line of the box is cut off, checked after every render and when the box resizes.
-function useCutOff(box: React.RefObject<HTMLElement | null>): boolean {
-  const [cutOff, setCutOff] = React.useState(false)
-  const check = React.useCallback(() => {
-    const lines = box.current?.querySelectorAll<HTMLElement>('.truncate') ?? []
-    setCutOff(
-      Array.from(lines).some((line) => line.scrollWidth > line.clientWidth),
-    )
-  }, [box])
-  React.useLayoutEffect(check)
-  React.useEffect(() => {
-    if (!box.current) {
-      return
-    }
-    const observer = new ResizeObserver(check)
-    observer.observe(box.current)
-    return () => observer.disconnect()
-  }, [box, check])
-  return cutOff
-}
-
 export function RequestProgress({
   progress,
   className,
@@ -79,49 +56,19 @@ export function RequestProgress({
 }) {
   const step = progress?.step ?? ViewerStep.UNSPECIFIED
   const text = progressText(progress)
-  const box = React.useRef<HTMLSpanElement>(null)
-  const [expanded, setExpanded] = React.useState(false)
-  const cutOff = useCutOff(box)
   // A fixed width and one fixed-height slot per line keep the box the same size through every
   // step and stats update, so the buttons and text around it never move. Text that does not fit
-  // is cut off until the viewer expands the box, which lets every line wrap.
-  const line = expanded ? 'break-words' : 'truncate'
-  const audioHeight = expanded ? 'min-h-4' : 'h-4'
-  const statsHeight = expanded ? 'min-h-5' : 'h-5'
+  // opens in full in a popover.
   return (
     <span
-      ref={box}
       data-testid="request-progress"
       className={cn(
         'inline-flex w-80 max-w-full flex-col gap-1 text-sm font-medium text-muted-foreground',
         className,
       )}
     >
-      <span className="flex items-start gap-1">
-        <span className={cn('min-w-0', line)}>{text}</span>
-        {cutOff || expanded ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-expanded={expanded}
-            aria-label={
-              expanded
-                ? 'Show less download status'
-                : 'Show all download status'
-            }
-            onClick={() => setExpanded(!expanded)}
-            className="shrink-0"
-          >
-            {expanded ? (
-              <ChevronUpIcon aria-hidden className="size-4" />
-            ) : (
-              <ChevronDownIcon aria-hidden className="size-4" />
-            )}
-          </Button>
-        ) : null}
-      </span>
-      <span className={cn('text-xs font-normal', audioHeight, line)}>
+      <TruncatedText>{text}</TruncatedText>
+      <span className="h-4 truncate text-xs font-normal">
         {progress?.audioLanguage ? (
           <span data-testid="request-audio">
             {languageName(progress.audioLanguage)} audio
@@ -133,16 +80,13 @@ export function RequestProgress({
         aria-label="Downloading to library"
         className="w-28 sm:w-32"
       />
-      <span className={cn('flex items-center', statsHeight)}>
+      <span className="flex h-5 items-center">
         <DownloadStats
           placeInLine={progress?.placeInLine}
           live={progress?.live}
-          className={cn(
-            'min-w-0 text-xs font-normal',
-            expanded ? 'flex-wrap' : 'flex-nowrap',
-          )}
-          textClassName={cn('tabular-nums', line)}
+          className="min-w-0 flex-nowrap text-xs font-normal"
           buttonClassName="shrink-0"
+          truncate
         />
       </span>
     </span>
