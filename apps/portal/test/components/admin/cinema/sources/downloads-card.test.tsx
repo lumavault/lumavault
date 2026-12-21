@@ -554,6 +554,27 @@ describe('Cinema downloads card', () => {
     expect(screen.getByText('1 downloading · 1 waiting')).toBeInTheDocument()
   })
 
+  it('searches download history on the server, from the first page', async () => {
+    const calls = renderDownloads({
+      jobs: [DOWNLOADING, QUEUED],
+      secondPage: [READY],
+    })
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Heat (1995)')
+
+    fireEvent.change(screen.getByLabelText('Search download titles'), {
+      target: { value: 'arrival' },
+    })
+    await waitFor(() =>
+      expect(calls.list.at(-1)).toMatchObject({
+        query: 'arrival',
+        pageToken: '',
+      }),
+    )
+  })
+
   it('shows an empty state in History when there are no jobs', async () => {
     renderDownloads({ jobs: [] })
     await openHistoryTab()

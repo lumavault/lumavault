@@ -499,6 +499,30 @@ describe('evictions', () => {
     expect(second.nextPageToken).toBe('')
   })
 
+  it('searches evicted titles across every page', async () => {
+    const lastActivityAt = new Date('2026-01-01T00:00:00Z')
+    await ctx.db.insert(cinemaEvictions).values(
+      ['Heat', 'Dune', 'Dune Part Two'].map((displayTitle, index) => ({
+        displayTitle,
+        sizeBytes: 100n,
+        lastActivityAt,
+        evictedAt: new Date(Date.UTC(2026, 2, 1 + index)),
+      })),
+    )
+    const client = sourcesClient(superAdmin.headers)
+    const first = await client.listEvictions({ query: 'dune', pageSize: 1 })
+    expect(first.evictions.map((e) => e.displayTitle)).toEqual([
+      'Dune Part Two',
+    ])
+    const second = await client.listEvictions({
+      query: 'dune',
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    })
+    expect(second.evictions.map((e) => e.displayTitle)).toEqual(['Dune'])
+    expect(second.nextPageToken).toBe('')
+  })
+
   it('returns the keep score and its factors, and leaves them empty on older rows', async () => {
     const lastActivityAt = new Date('2026-01-01T00:00:00Z')
     await ctx.db.insert(cinemaEvictions).values([

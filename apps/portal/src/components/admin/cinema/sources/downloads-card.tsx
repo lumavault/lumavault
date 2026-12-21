@@ -60,7 +60,13 @@ interface DownloadsCardProps {
   /** Every running job and the front of the queue, for the live view. */
   activeJobs: DownloadJob[]
   isPending: boolean
+  /** The live view failed to load. */
   errorMessage: string | undefined
+  /** The history page failed to load. Shown inside the table, so its search box stays. */
+  historyErrorMessage: string | undefined
+  /** Search text the server matches against the job's title. */
+  query: string
+  onQueryChange: (query: string) => void
   hasPrevious: boolean
   nextPageToken: string
   onPrevious: () => void
@@ -72,6 +78,9 @@ export function DownloadsCard({
   activeJobs,
   isPending,
   errorMessage,
+  historyErrorMessage,
+  query,
+  onQueryChange,
   hasPrevious,
   nextPageToken,
   onPrevious,
@@ -276,9 +285,18 @@ export function DownloadsCard({
                 title="Download history"
                 rowNoun={{ singular: 'download', plural: 'downloads' }}
                 columns={columns}
-                data={jobs}
+                data={historyErrorMessage ? [] : jobs}
                 getRowId={(row) => row.id}
                 initialColumnVisibility={DOWNLOAD_JOBS_HIDDEN_COLUMNS}
+                serverSearch={{
+                  query,
+                  onQueryChange,
+                  placeholder: 'Search download titles',
+                  shortcut: {
+                    id: 'admin.cinema.downloads.search',
+                    label: 'Search download history',
+                  },
+                }}
                 onRowOpen={setOpenJob}
                 facetedFilterInformation={{
                   columnId: 'status',
@@ -286,11 +304,24 @@ export function DownloadsCard({
                   options: DOWNLOAD_STATUS_OPTIONS,
                 }}
                 emptyState={
-                  <EmptyState
-                    icon={<DownloadIcon />}
-                    title="No downloads yet."
-                    description="Titles viewers request from a source show up here."
-                  />
+                  historyErrorMessage ? (
+                    <StatusAlert
+                      variant="destructive"
+                      description={historyErrorMessage}
+                    />
+                  ) : query ? (
+                    <EmptyState
+                      icon={<DownloadIcon />}
+                      title="No matching downloads"
+                      description={`No download title matched "${query}".`}
+                    />
+                  ) : (
+                    <EmptyState
+                      icon={<DownloadIcon />}
+                      title="No downloads yet."
+                      description="Titles viewers request from a source show up here."
+                    />
+                  )
                 }
                 emptyMessage="No downloads with this status on this page."
                 cursorPagination={{

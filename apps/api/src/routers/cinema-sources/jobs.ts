@@ -50,13 +50,14 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const statuses = jobStatusesFromWire(req.statuses)
+        const query = req.query.trim() || undefined
         const { rows, nextPageToken } = await paged(
           req,
           (after, limit) => {
             if (after) {
               parseInput(uuidSchema, after.id, 'page_token is not valid')
             }
-            return getDownloadJobPage(ctx.db, { after, limit, statuses })
+            return getDownloadJobPage(ctx.db, { after, limit, statuses, query })
           },
           (row) => ({ createdAt: row.createdAt, id: row.id }),
         )

@@ -43,6 +43,8 @@ function AdminCinemaPage() {
   const evictionsPagination = useCursorPagination()
   const [tab, setTab] = React.useState<LibraryTabKey>('movies')
   const [query, setQuery] = React.useState('')
+  const [downloadsQuery, setDownloadsQuery] = React.useState('')
+  const [evictionsQuery, setEvictionsQuery] = React.useState('')
 
   const moviesQuery = useQuery(
     CinemaService.method.listMediaFiles,
@@ -99,7 +101,11 @@ function AdminCinemaPage() {
 
   const jobsQuery = useQuery(
     CinemaSourcesService.method.listDownloadJobs,
-    { pageSize: PAGE_SIZE, pageToken: downloadsPagination.pageToken },
+    {
+      query: downloadsQuery,
+      pageSize: PAGE_SIZE,
+      pageToken: downloadsPagination.pageToken,
+    },
     {
       // The history page refreshes every few seconds, so it loads only while its tab is open.
       enabled: section === 'downloads',
@@ -120,9 +126,13 @@ function AdminCinemaPage() {
     {},
   )
 
-  const evictionsQuery = useQuery(
+  const evictionsListQuery = useQuery(
     CinemaSourcesService.method.listEvictions,
-    { pageSize: PAGE_SIZE, pageToken: evictionsPagination.pageToken },
+    {
+      query: evictionsQuery,
+      pageSize: PAGE_SIZE,
+      pageToken: evictionsPagination.pageToken,
+    },
     { placeholderData: (previous) => previous },
   )
 
@@ -221,13 +231,23 @@ function AdminCinemaPage() {
             activeJobs={activeJobs.jobs ?? []}
             isPending={jobsQuery.isPending || activeJobs.isPending}
             errorMessage={
-              (jobsQuery.error ?? activeJobs.error)
+              activeJobs.error
+                ? rpcErrorMessage(activeJobs.error, 'Could not load downloads.')
+                : undefined
+            }
+            historyErrorMessage={
+              jobsQuery.error
                 ? rpcErrorMessage(
-                    jobsQuery.error ?? activeJobs.error,
-                    'Could not load downloads.',
+                    jobsQuery.error,
+                    'Could not load download history.',
                   )
                 : undefined
             }
+            query={downloadsQuery}
+            onQueryChange={(next) => {
+              setDownloadsQuery(next)
+              downloadsPagination.reset()
+            }}
             hasPrevious={downloadsPagination.hasPrevious}
             nextPageToken={jobsQuery.data?.nextPageToken ?? ''}
             onPrevious={downloadsPagination.goPrevious}
@@ -269,18 +289,23 @@ function AdminCinemaPage() {
 
         <TabsContent value="evictions">
           <EvictionsCard
-            evictions={evictionsQuery.data?.evictions ?? []}
-            isPending={evictionsQuery.isPending}
+            evictions={evictionsListQuery.data?.evictions ?? []}
+            isPending={evictionsListQuery.isPending}
             errorMessage={
-              evictionsQuery.error
+              evictionsListQuery.error
                 ? rpcErrorMessage(
-                    evictionsQuery.error,
+                    evictionsListQuery.error,
                     'Could not load evictions.',
                   )
                 : undefined
             }
+            query={evictionsQuery}
+            onQueryChange={(next) => {
+              setEvictionsQuery(next)
+              evictionsPagination.reset()
+            }}
             hasPrevious={evictionsPagination.hasPrevious}
-            nextPageToken={evictionsQuery.data?.nextPageToken ?? ''}
+            nextPageToken={evictionsListQuery.data?.nextPageToken ?? ''}
             onPrevious={evictionsPagination.goPrevious}
             onNext={evictionsPagination.goNext}
           />
