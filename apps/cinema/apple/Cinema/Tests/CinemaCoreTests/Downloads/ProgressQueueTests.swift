@@ -58,20 +58,41 @@ struct ProgressQueueTests {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
         let queue = try makeQueue(h)
+        let beforeFinish = Self.report("m1", at: 50_000, minutesIn: 0)
         let finish = Self.report("m1", at: 96_000, minutesIn: 1)
         let restarted = Self.report("m1", at: 4_000, minutesIn: 5)
 
-        queue.add(Self.report("m1", at: 50_000, minutesIn: 0))
+        queue.add(beforeFinish)
         queue.add(finish)
         queue.add(Self.report("m1", at: 2_000, minutesIn: 3))
         queue.add(restarted)
-        #expect(queue.load() == [finish, restarted])
+        #expect(queue.load() == [beforeFinish, finish, restarted])
 
-        // The finish goes first, so the server counts it before the newer position replaces it.
+        // The finish goes before the newer position, so the server counts it before it is replaced.
         let client = RecordingProgressClient()
         #expect(await queue.send(client: client))
-        #expect(client.sent == [Self.sent(finish), Self.sent(restarted)])
+        #expect(client.sent == [beforeFinish, finish, restarted].map(Self.sent))
         #expect(queue.load().isEmpty)
+    }
+
+    @Test func aRewatchOfAFinishedTitleCountsAgain() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let queue = try makeQueue(h)
+        let nearlyDone = Self.report("m1", at: 94_000, minutesIn: 3)
+        let finish = Self.report("m1", at: 97_000, minutesIn: 4)
+
+        queue.add(Self.report("m1", at: 2_000, minutesIn: 1))
+        queue.add(Self.report("m1", at: 60_000, minutesIn: 2))
+        queue.add(nearlyDone)
+        queue.add(finish)
+        queue.add(Self.report("m1", at: 96_000, minutesIn: 3.5))
+
+        // The unfinished report marks the title unfinished again, so the finish adds a watch.
+        #expect(queue.load() == [nearlyDone, finish])
+        let client = RecordingProgressClient()
+        #expect(await queue.send(client: client))
+        #expect(client.sent == [nearlyDone, finish].map(Self.sent))
     }
 
     @Test func aNetworkFailureKeepsTheReports() async throws {

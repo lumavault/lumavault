@@ -31,9 +31,11 @@ public struct ProgressQueue: Sendable {
         folder.appending(path: Self.fileName, directoryHint: .notDirectory)
     }
 
-    // Keeps only the newest report per title, plus the newest finish if a later report started
-    // over, so the watch count still goes up once. Writes only into an existing folder, which the
-    // index created with its file protection and backup rule.
+    // Keeps at most three reports per title, so the watch count still goes up once: the newest,
+    // the newest finish, and the newest unfinished one before that finish. The last makes a
+    // rewatch of a title the server holds as finished count again, as it would online. Writes
+    // only into an existing folder, which the index created with its file protection and backup
+    // rule.
     func add(_ report: Report) {
         guard FileManager.default.fileExists(atPath: folder.path) else { return }
         var all = load()
@@ -43,12 +45,11 @@ public struct ProgressQueue: Sendable {
     }
 
     static func kept(_ reports: [Report]) -> [Report] {
-        guard let latest = reports.max(by: { $0.watchedAt < $1.watchedAt }) else { return [] }
-        if latest.isFinish {
-            return [latest]
-        }
-        let finish = reports.filter(\.isFinish).max { $0.watchedAt < $1.watchedAt }
-        return [finish, latest].compactMap { $0 }
+        let newest = { (reports: [Report]) in reports.max { $0.watchedAt < $1.watchedAt } }
+        guard let latest = newest(reports) else { return [] }
+        guard let finish = newest(reports.filter(\.isFinish)) else { return [latest] }
+        let beforeFinish = newest(reports.filter { !$0.isFinish && $0.watchedAt < finish.watchedAt })
+        return [beforeFinish, finish, latest == finish ? nil : latest].compactMap { $0 }
     }
 
     // Sends the queued reports, or only one title's, oldest first. A report goes once the server
