@@ -73,6 +73,12 @@ public final class DownloadEngine {
     // whose count already includes some of the saved bytes, until their first progress.
     @ObservationIgnored var bytesBeforeTask: [String: Int64] = [:]
     @ObservationIgnored var failureCounts: [String: Int] = [:]
+    // Not-found failures in a row. The first retries at once; from the second the object counts
+    // as missing, for onMissingObject or, when iOS woke the app in the background, the next
+    // foreground check to confirm.
+    @ObservationIgnored var notFoundCounts: [String: Int] = [:]
+    // Set by FileChangeCheck while someone is signed in.
+    @ObservationIgnored public var onMissingObject: (@MainActor (String) -> Void)?
     @ObservationIgnored var retries: [String: @MainActor () -> Void] = [:]
     @ObservationIgnored var lastProgressSave = Date.distantPast
     // Runs started from session events, kept until done so tests can wait for them.
@@ -149,6 +155,7 @@ public final class DownloadEngine {
         tasks = [:]
         starting = []
         failureCounts = [:]
+        notFoundCounts = [:]
         bytesBeforeTask = [:]
         do {
             entries = try store.load()
@@ -342,7 +349,8 @@ public final class DownloadEngine {
             }
         } catch {
             guard attempts[id] == attempt else { return }
-            fail(id, .other)
+            // Loading a master the server no longer has fails here, before any task runs.
+            fail(id, DownloadFailure(error: error) == .notFound ? .notFound : .other)
         }
     }
 
@@ -408,6 +416,7 @@ public final class DownloadEngine {
         cancelRetry(id)
         runAfterCancel.remove(id)
         failureCounts[id] = nil
+        notFoundCounts[id] = nil
     }
 
     func cancelRetry(_ id: String) {
