@@ -8,6 +8,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaSourcesService,
   DownloadFailureKind,
+  type ConversionProgress,
   type DownloaderStatus,
   type DownloadJobStats,
   type TorrentFileChoiceSchema,
@@ -120,6 +121,7 @@ import {
   STORED_FILE_GONE_ERROR,
 } from './constants.js'
 import {
+  conversionProgressFromWire,
   downloadedAudioFromWire,
   downloaderStatusFromWire,
   downloadJobStatsFromWire,
@@ -132,7 +134,7 @@ import {
   staleLeaseError,
   storedQualityFromWire,
   type DownloadedAudio,
-  type DownloadJobStatsValue,
+  type LiveJobReport,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
 
@@ -147,17 +149,29 @@ const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
 })
 const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
-// Bad stats are dropped, never refused, so a stats bug cannot cost a job its lease.
-function liveStatsFrom(req: {
-  jobId: string
-  stats?: DownloadJobStats
-}): DownloadJobStatsValue | null {
+// Bad stats or conversion progress are dropped, never refused, so a bug in them cannot cost a
+// job its lease.
+function dropBad<T>(jobId: string, what: string, parse: () => T): T | null {
   try {
-    return downloadJobStatsFromWire(req.stats)
+    return parse()
   } catch (err) {
-    log().warn({ err, jobId: req.jobId }, 'dropped bad download stats')
+    log().warn({ err, jobId }, `dropped bad ${what}`)
     return null
   }
+}
+
+function liveReportFrom(req: {
+  jobId: string
+  stats?: DownloadJobStats
+  conversion?: ConversionProgress
+}): LiveJobReport | null {
+  const stats = dropBad(req.jobId, 'download stats', () =>
+    downloadJobStatsFromWire(req.stats),
+  )
+  const conversion = dropBad(req.jobId, 'conversion progress', () =>
+    conversionProgressFromWire(req.conversion),
+  )
+  return stats || conversion ? { stats, conversion } : null
 }
 
 function recordDownloaderStatus(status: DownloaderStatus | undefined): void {
@@ -790,7 +804,7 @@ export const module: ApiModule = {
         downloaderContact.record()
         recordDownloaderStatus(req.downloader)
         const lease = leaseFrom(req)
-        const stats = liveStatsFrom(req)
+        const live = liveReportFrom(req)
         const downloadedBytes = parseInput(
           nonNegativeBigintSchema,
           req.downloadedBytes,
@@ -829,15 +843,19 @@ export const module: ApiModule = {
         if (!row) {
           return { cancelled: true }
         }
-        if (stats) {
+        if (live) {
           liveDownloadStats.recordJob(
             row.id,
             {
               leaseToken: lease.leaseToken,
               leaseExpiresAt: row.leaseExpiresAt!,
             },
-            stats,
+            live,
           )
+        } else {
+          // The fetch or the main conversion just ended, so the Portal stops showing it now
+          // rather than when the entry expires.
+          liveDownloadStats.clearJob(row.id, lease.leaseToken)
         }
         return {
           leaseExpiresAt: timestampFromDate(row.leaseExpiresAt!),

@@ -29,6 +29,14 @@ type lease struct {
 	live  bool
 	meter meter
 	swarm func() *cinemav1.TorrentSwarm
+	// conversion is set while the main conversion reports progress on a source of known length.
+	conversion *conversion
+}
+
+// conversion is how far the main conversion is into the source, and its speed meter.
+type conversion struct {
+	done, length time.Duration
+	meter        meter
 }
 
 func newLease(task *cinemav1.DownloadTask) *lease {
@@ -52,6 +60,7 @@ func (l *lease) reset(task *cinemav1.DownloadTask) {
 	l.live = len(task.GetRace()) == 0
 	l.meter = meter{}
 	l.swarm = nil
+	l.conversion = nil
 }
 
 // startLive starts stats for a race winner, which fetched before the lease saw it.
@@ -150,6 +159,21 @@ func (l *lease) servingStarted() {
 	}
 }
 
+// converted records how far the main conversion is into a source of length. A zero length ends
+// it, and so does one too short to count in microseconds. It is the job's convert.ProgressFunc.
+func (l *lease) converted(done, length time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if length.Microseconds() <= 0 {
+		l.conversion = nil
+		return
+	}
+	if l.conversion == nil {
+		l.conversion = &conversion{}
+	}
+	l.conversion.done, l.conversion.length = done, length
+}
+
 // FileChosen queues the torrent file choice for the next progress report.
 func (l *lease) FileChosen(choice *cinemav1.TorrentFileChoice) {
 	l.mu.Lock()
@@ -184,13 +208,19 @@ type leaseState struct {
 	choice     *cinemav1.TorrentFileChoice
 	// stats is nil while the candidate's fetch is not live.
 	stats *cinemav1.DownloadJobStats
+	// conversion is nil unless the main conversion reports progress.
+	conversion *cinemav1.ConversionProgress
 }
 
-// state reads the lease at a moment and, while the fetch is live, samples its speed then. Call
-// it once per check, since each call adds a sample.
+// state reads the lease at a moment and, while the fetch is live or the conversion reports,
+// samples its speed then. Call it once per check, since each call adds a sample.
 func (l *lease) state(at time.Time) leaseState {
 	l.mu.Lock()
 	s := leaseState{token: l.tok, step: l.step, downloaded: l.downloaded, total: l.total, choice: l.choice}
+	if c := l.conversion; c != nil {
+		c.meter.add(at, uint64(c.done.Microseconds()))
+		s.conversion = conversionProgress(&c.meter, c.done, c.length)
+	}
 	if !l.live {
 		l.mu.Unlock()
 		return s

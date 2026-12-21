@@ -2097,6 +2097,43 @@ describe('live stats', () => {
     expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(false)
   })
 
+  it('keeps conversion progress, and drops a bad one without losing the stats', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1000n,
+      step: DownloadStep.CONVERTING,
+      conversion: { percent: 42, secondsLeft: 600 },
+    })
+    expect(
+      liveDownloadStats.jobs().find((j) => j.jobId === jobId),
+    ).toMatchObject({
+      stats: null,
+      conversion: { percent: 42, secondsLeft: 600 },
+    })
+
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1000n,
+      stats,
+      conversion: { percent: 101 },
+    })
+    expect(
+      liveDownloadStats.jobs().find((j) => j.jobId === jobId),
+    ).toMatchObject({ stats: { bytesPerSecond: 5_000 }, conversion: null })
+
+    // Once a report carries neither, the job leaves the live stats at once.
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1000n,
+    })
+    expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(false)
+  })
+
   it('keeps no stats for a report on a lost lease', async () => {
     const jobId = await queueJob({})
     await claim()

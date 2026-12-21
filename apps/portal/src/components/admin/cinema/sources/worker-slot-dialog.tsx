@@ -7,6 +7,7 @@ import {
   SourceTransport,
   type DownloaderStatus,
   type DownloadJob,
+  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
@@ -22,6 +23,7 @@ import {
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { Separator } from '@lumavault/ui/components/ui/separator'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { formatTimeLeft } from '@lumavault/ui/lib/format-speed'
 import { cn } from '@lumavault/ui/lib/utils'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import {
@@ -34,7 +36,7 @@ import { JobStatusBadge } from '#/components/admin/cinema/sources/download-jobs-
 import {
   classifyQueueTier,
   isAutomaticJob,
-  jobProgressPercent,
+  runningJobPercent,
   targetBadgeLabel,
   tierMetaFor,
   type EnrichedJob,
@@ -85,6 +87,7 @@ export interface InspectedJob {
 
 interface WorkerSlotDialogProps {
   inspected: InspectedJob | null
+  live: LiveDownloadJob | undefined
   onClose: () => void
   onOpenTimeline: (job: DownloadJob) => void
   onCancel: (job: DownloadJob) => void
@@ -92,6 +95,7 @@ interface WorkerSlotDialogProps {
 
 export function WorkerSlotDialog({
   inspected,
+  live,
   onClose,
   onOpenTimeline,
   onCancel,
@@ -102,7 +106,8 @@ export function WorkerSlotDialog({
   const tier =
     job && enrichment ? tierMetaFor(classifyQueueTier(job, enrichment)) : null
   const activeCandidate = job ? job.candidates[job.attempts] : undefined
-  const percent = job ? jobProgressPercent(job) : null
+  const percent = job ? runningJobPercent(job, live) : null
+  const conversion = live?.conversion
   const currentStepIdx = job ? stepRank(job.step) : -1
   const targetLabel = job ? targetBadgeLabel(job) : null
 
@@ -225,14 +230,20 @@ export function WorkerSlotDialog({
                   <div className="mt-1 flex flex-col gap-1">
                     <div className="flex items-center justify-between text-xs lv-num">
                       <span className="text-muted-foreground">
-                        {job.totalBytes && job.totalBytes > 0n
-                          ? `${formatBytes(job.downloadedBytes)} of ${formatBytes(job.totalBytes)}`
-                          : job.downloadedBytes > 0n
-                            ? `${formatBytes(job.downloadedBytes)} downloaded`
-                            : 'Waiting for transfer size'}
+                        {conversion
+                          ? conversion.secondsLeft === undefined
+                            ? 'Converting'
+                            : `Converting · ${formatTimeLeft(conversion.secondsLeft)}`
+                          : job.totalBytes && job.totalBytes > 0n
+                            ? `${formatBytes(job.downloadedBytes)} of ${formatBytes(job.totalBytes)}`
+                            : job.downloadedBytes > 0n
+                              ? `${formatBytes(job.downloadedBytes)} downloaded`
+                              : 'Waiting for transfer size'}
                       </span>
                       <span className="font-medium">
-                        {percent === null ? '—' : `${percent.toFixed(1)}%`}
+                        {percent === null
+                          ? '—'
+                          : `${conversion ? percent : percent.toFixed(1)}%`}
                       </span>
                     </div>
                     <Progress

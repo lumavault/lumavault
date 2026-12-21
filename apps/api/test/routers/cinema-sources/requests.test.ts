@@ -1318,17 +1318,20 @@ describe('WatchRequestStats', () => {
       job.id,
       { leaseToken, leaseExpiresAt },
       {
-        bytesPerSecond: 100,
-        averageBytesPerSecond: 90,
-        secondsLeft: 6,
-        swarm: {
-          piecesDone: 7,
-          piecesTotal: 10,
-          connectedSeeders: 4,
-          activePeers: 6,
-          knownPeers: 50,
-          peersShared: true,
+        stats: {
+          bytesPerSecond: 100,
+          averageBytesPerSecond: 90,
+          secondsLeft: 6,
+          swarm: {
+            piecesDone: 7,
+            piecesTotal: 10,
+            connectedSeeders: 4,
+            activePeers: 6,
+            knownPeers: 50,
+            peersShared: true,
+          },
         },
+        conversion: null,
       },
     )
     liveDownloadStats.recordDownloader({
