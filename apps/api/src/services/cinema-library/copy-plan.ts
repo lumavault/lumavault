@@ -1,6 +1,9 @@
 // The one rule for which quality copies a file gets. The downloader asks it with what it probed
 // after conversion; the backfill sweep and the Portal read it over stored files.
-import { listCopyPlanMediaFiles } from '#/data/cinema/media-file/get-copy-plan-media-file.js'
+import {
+  listCopyPlanMediaFiles,
+  listPendingCopies,
+} from '#/data/cinema/media-file/get-copy-plan-media-file.js'
 import type {
   CopyKindValue,
   CopyPlanMediaFile,
@@ -104,6 +107,29 @@ export function planCopies(
       toneMap: spec.codec === 'h264' ? toneMapFor(video.range) : 'none',
     }
   })
+}
+
+/**
+ * A copy's expected size before it exists: its kind's average rate over the file's runtime. A
+ * file with no recorded runtime counts as zero.
+ */
+export function copyEstimateBytes(
+  kind: CopyKindValue,
+  durationMs: bigint | null,
+): bigint {
+  const spec = COPY_KIND_SPECS.find((candidate) => candidate.kind === kind)!
+  return ((durationMs ?? 0n) * BigInt(spec.averageBitrate)) / 8000n
+}
+
+/** The expected size of every copy finished downloads will still add, for the library cap. */
+export async function getCopiesInFlightBytes(db: DbOrTx): Promise<bigint> {
+  let total = 0n
+  for (const file of await listPendingCopies(db, new Date())) {
+    for (const kind of file.pendingCopyKinds) {
+      total += copyEstimateBytes(kind, file.durationMs)
+    }
+  }
+  return total
 }
 
 /** The copies of a plan the file does not hold yet and that have not failed for it. */

@@ -10,6 +10,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CandidateOutcome,
   CopyKind,
+  CopySkipReason,
   DownloadJobKind,
   DownloadJobStatus,
   DownloadStep,
@@ -795,6 +796,22 @@ export function staleLeaseError(): ConnectError {
   )
 }
 
+/** The copy calls' error once the finished job's file was never stored, or was removed or replaced. */
+export function copyFileGoneError(): ConnectError {
+  return new ConnectError(
+    "the job's file was not stored or is gone",
+    Code.FailedPrecondition,
+  )
+}
+
+/** The copy calls' error for a kind the file does not wait for: never planned, added or skipped. */
+export function copyNotPendingError(): ConnectError {
+  return new ConnectError(
+    'the file does not wait for this copy',
+    Code.FailedPrecondition,
+  )
+}
+
 /** The shared Cinema library's cap and usage as a LibraryStorage message. */
 export function libraryStorageToWire(
   storage: LibraryStorage,
@@ -1021,6 +1038,31 @@ const TONE_MAP_TO_WIRE: Record<PlannedCopy['toneMap'], ToneMap> = {
   none: ToneMap.NONE,
   pq_to_sdr: ToneMap.PQ_TO_SDR,
   hlg_to_sdr: ToneMap.HLG_TO_SDR,
+}
+
+const COPY_KIND_FROM_WIRE = Object.fromEntries(
+  Object.entries(COPY_KIND_TO_WIRE).map(([kind, wire]) => [wire, kind]),
+) as Partial<Record<CopyKind, CopyKindValue>>
+
+/** A copy kind from the downloader, refused when unset or unknown. */
+export function copyKindFromWire(kind: CopyKind): CopyKindValue {
+  const value = COPY_KIND_FROM_WIRE[kind]
+  if (!value) {
+    throw new ConnectError('copy kind is required', Code.InvalidArgument)
+  }
+  return value
+}
+
+/** The planned copies a finish names, each once, in the order sent. */
+export function plannedCopiesFromWire(kinds: CopyKind[]): CopyKindValue[] {
+  return [...new Set(kinds.map(copyKindFromWire))]
+}
+
+/** Whether a skipped copy failed for good, refused when the reason is unset or unknown. */
+export function copySkipFailedFromWire(reason: CopySkipReason): boolean {
+  if (reason === CopySkipReason.FAILED) return true
+  if (reason === CopySkipReason.NO_SPACE) return false
+  throw new ConnectError('skip reason is required', Code.InvalidArgument)
 }
 
 /** One planned copy as a PlannedCopy message. */

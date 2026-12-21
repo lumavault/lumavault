@@ -274,6 +274,13 @@
       "when": 1797838132384,
       "tag": "0038_request_auto_queued",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797839977879,
+      "tag": "0039_media_file_pending_copies",
+      "breakpoints": true
     }
   ]
 }
