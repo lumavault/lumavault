@@ -587,7 +587,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
 		convertCtx = convert.WithLowPriority(ctx)
 	}
-	hls, err := w.converter.Convert(convertCtx, src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
+	hls, err := w.converter.Convert(convert.WithProgress(convertCtx, lease.converted), src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
 	if err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}

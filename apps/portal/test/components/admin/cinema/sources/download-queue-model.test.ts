@@ -6,6 +6,7 @@ import {
   DownloadJobKind,
   DownloadJobSchema,
   DownloadJobStatus,
+  LiveDownloadJobSchema,
   RequestMode,
   RequestPriority,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -17,6 +18,7 @@ import {
   classifyQueueTier,
   EMPTY_ENRICHMENT,
   groupQueuedByTitle,
+  runningJobPercent,
   summarizeJobEvents,
   type EnrichedJob,
 } from '#/components/admin/cinema/sources/download-queue-model'
@@ -329,5 +331,19 @@ describe('download-queue-model', () => {
       kind: CatalogKind.SERIES,
       tmdbId: 136315,
     })
+  })
+
+  it('shows a running job by its conversion while that reports, otherwise by its download', () => {
+    const job = makeJob({ downloadedBytes: 400n, totalBytes: 400n })
+    const converting = create(LiveDownloadJobSchema, {
+      jobId: job.id,
+      conversion: { percent: 42 },
+    })
+    expect(runningJobPercent(job, converting)).toBe(42)
+    expect(
+      runningJobPercent(job, create(LiveDownloadJobSchema, { jobId: job.id })),
+    ).toBe(100)
+    expect(runningJobPercent(job, undefined)).toBe(100)
+    expect(runningJobPercent(makeJob({}), undefined)).toBeNull()
   })
 })

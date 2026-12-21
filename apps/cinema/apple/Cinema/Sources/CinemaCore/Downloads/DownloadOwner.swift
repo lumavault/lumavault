@@ -40,6 +40,8 @@ public final class DownloadOwner {
         guard isSignedIn else { return }
         await enqueue {
             self.readyUserID = nil
+            // A first download still waiting on the server has no folder for the loop below.
+            self.engine.openCount += 1
             for userID in DownloadIndexStore.userIDs(homeDirectory: self.homeDirectory) {
                 await self.deleteDownloads(userID: userID)
             }
@@ -86,6 +88,10 @@ public final class DownloadOwner {
         guard let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory) else { return }
         await engine.launch()
         let isOpen = engine.store?.folder == store.folder
+        if isOpen {
+            // Marks a download start still waiting on the server as stale before any await.
+            engine.openCount += 1
+        }
         if isOpen, !engine.isIndexUnreadable {
             for entry in engine.entries {
                 await engine.delete(entry)

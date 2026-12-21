@@ -177,9 +177,6 @@ struct DownloadIndexTests {
         await model.loadIfNeeded()
         #expect(model.isIndexUnreadable)
         #expect(model.entries.isEmpty)
-        #if DEBUG
-        model.seedSampleIfRequested(arguments: [DownloadsViewModel.seedLaunchArgument])
-        #endif
         #expect(try Data(contentsOf: store.indexURL) == garbage)
     }
 
@@ -209,25 +206,5 @@ struct DownloadIndexTests {
         let plainAsset = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/APP/Library/X/a.movpkg")
         #expect(privateHome.relativeAssetPath(for: plainAsset) == "Library/X/a.movpkg")
     }
-
-    #if DEBUG
-    @MainActor
-    @Test func debugSeedAddsOneSampleEntryOnlyWhenAsked() async throws {
-        let home = Self.makeHome()
-        defer { try? FileManager.default.removeItem(at: home) }
-        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
-        let engine = Self.engine(home)
-        await engine.activate(store)
-        let model = DownloadsViewModel(engine: engine, store: store, freeSpace: { nil })
-
-        model.seedSampleIfRequested(arguments: [])
-        #expect(model.entries.isEmpty)
-
-        model.seedSampleIfRequested(arguments: [DownloadsViewModel.seedLaunchArgument])
-        model.seedSampleIfRequested(arguments: [DownloadsViewModel.seedLaunchArgument])
-        #expect(model.entries.count == 1)
-        #expect(try store.load().count == 1)
-    }
-    #endif
 }
 #endif

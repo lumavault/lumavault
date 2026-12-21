@@ -1106,6 +1106,17 @@ message ReportDownloadProgressRequest {
   // Unset until a Play now or Wait for quality race has a winner.
   DownloadJobStats stats = 8;
   DownloaderStatus downloader = 9;
+  // Set only while the job's main conversion runs on a source of known length.
+  ConversionProgress conversion = 10;
+}
+
+// How far a job's main conversion is, the long encode at the Converting step. Never sent to
+// viewers.
+message ConversionProgress {
+  // Whole percent of the source's length converted, 0 to 100.
+  uint32 percent = 1;
+  // Unset until the encode speed is known.
+  optional uint32 seconds_left = 2;
 }
 
 // Live stats for one job, measured from the job's own bytes so jobs sharing a torrent do not
@@ -1177,8 +1188,11 @@ message WatchDownloadStatsResponse {
 
 message LiveDownloadJob {
   string job_id = 1;
+  // Unset while the job's fetch is not live, such as while it converts.
   DownloadJobStats stats = 2;
   SpeedHistory speed_history = 3;
+  // Set only while the job's main conversion reports progress.
+  ConversionProgress conversion = 4;
 }
 
 message WatchRequestStatsRequest {

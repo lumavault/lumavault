@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -110,6 +111,78 @@ func TestTimeLeftStaysSteadyThroughPieceBursts(t *testing.T) {
 	if got := leftAt(301); got < want*0.9 || got > want*1.1 {
 		t.Errorf("time left after the drop = %.0f, want within 10%% of %.0f", got, want)
 	}
+}
+
+func TestConversionProgressGivesPercentAndShrinkingTimeLeft(t *testing.T) {
+	const length = 100 * time.Second
+	t0 := time.Now()
+	var m meter
+	lastLeft := uint32(math.MaxUint32)
+	// The encode moves through the source at half real time, so 100 seconds of source take 200.
+	for s := 0; s <= 160; s++ {
+		done := time.Duration(s) * time.Second / 2
+		m.add(t0.Add(time.Duration(s)*time.Second), uint64(done.Microseconds()))
+		p := conversionProgress(&m, done, length)
+		if want := uint32(done * 100 / length); p.GetPercent() != want {
+			t.Fatalf("percent at %d s = %d, want %d", s, p.GetPercent(), want)
+		}
+		if s == 0 {
+			if p.SecondsLeft != nil {
+				t.Errorf("time left before any speed = %d, want unset", p.GetSecondsLeft())
+			}
+			continue
+		}
+		if p.GetSecondsLeft() > lastLeft {
+			t.Fatalf("time left at %d s = %d, up from %d", s, p.GetSecondsLeft(), lastLeft)
+		}
+		lastLeft = p.GetSecondsLeft()
+	}
+	// 20 seconds of source are left at half speed.
+	if lastLeft < 36 || lastLeft > 44 {
+		t.Errorf("time left near the end = %d, want about 40", lastLeft)
+	}
+	if p := conversionProgress(&m, length+time.Second, length); p.GetPercent() != 100 || p.GetSecondsLeft() != 0 {
+		t.Errorf("progress past the source's end = %v, want 100%% and no time left", p)
+	}
+}
+
+func TestConversionProgressReportsEverySecondUntilItEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &reportClient{start: time.Now()}
+		w := New(client, nil, nil, copyConverter{}, nil, &fakeTunnel{}, Config{ProgressInterval: 15 * time.Second}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		l := newLease(&cinemav1.DownloadTask{JobId: "job-1", LeaseToken: "lease", LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute))})
+		l.fetchEnded()
+		l.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		go w.keepLease(ctx, cancel, "job-1", l, w.log)
+
+		time.Sleep(500 * time.Millisecond)
+		for s := range 4 {
+			l.converted(time.Duration(s+1)*10*time.Second, 100*time.Second)
+			time.Sleep(time.Second)
+		}
+		synctest.Wait()
+		got := client.take()
+		assertTimes(t, "converting", got, 1*time.Second, 2*time.Second, 3*time.Second, 4*time.Second)
+		for i, r := range got {
+			if want := uint32(i+1) * 10; r.req.GetConversion().GetPercent() != want {
+				t.Errorf("report %d percent = %d, want %d", i, r.req.GetConversion().GetPercent(), want)
+			}
+		}
+		if last := got[len(got)-1].req.GetConversion(); last.SecondsLeft == nil {
+			t.Errorf("last conversion progress = %v, want a time left", last)
+		}
+
+		l.converted(0, 0)
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		for _, r := range client.take() {
+			if r.req.GetConversion() != nil {
+				t.Errorf("report at %s carried conversion progress after it ended", r.at)
+			}
+		}
+	})
 }
 
 func TestLiveStatsReportEverySecondUntilTheFetchEnds(t *testing.T) {

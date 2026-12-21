@@ -96,7 +96,16 @@ func (c *Converter) Convert(ctx context.Context, src, dst, hlsDir, language stri
 	if err != nil {
 		return HLS{}, err
 	}
-	if err := runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: dst}, args); err != nil {
+	w := watch{duration: duration, sizeOf: dst}
+	report := progressFrom(ctx)
+	if report != nil && duration > 0 {
+		w.report = func(done time.Duration) { report(done, duration) }
+	}
+	err = runFFmpeg(ctx, c.limits, w, args)
+	if w.report != nil {
+		report(0, 0)
+	}
+	if err != nil {
 		return HLS{}, err
 	}
 	video, _ := firstVideo(streams)

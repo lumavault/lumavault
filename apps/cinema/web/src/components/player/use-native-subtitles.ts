@@ -1,3 +1,4 @@
+// MP4 file playback only: LUM-495 deletes this file with file playback.
 import * as React from 'react'
 import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 

@@ -33,6 +33,9 @@ public final class DownloadEngine {
     public internal(set) var errorMessage: String?
     public internal(set) var allowsCellular: Bool
     public internal(set) var store: DownloadIndexStore?
+    // Bumped each time a folder is opened, including reopening the same one after its
+    // downloads were deleted, so work begun before then can tell it is stale.
+    @ObservationIgnored public internal(set) var openCount = 0
 
     struct TaskRef: Hashable {
         var network: DownloadNetwork
@@ -142,6 +145,7 @@ public final class DownloadEngine {
 
     func open(_ store: DownloadIndexStore) {
         self.store = store
+        openCount += 1
         tasks = [:]
         starting = []
         failureCounts = [:]
@@ -201,12 +205,16 @@ public final class DownloadEngine {
     // MARK: Controls
 
     // Adds a download and starts it at once. A download already listed for the target is
-    // deleted first, so the new one starts over.
-    public func start(_ entry: DownloadEntry) async throws {
+    // deleted first, so the new one starts over. With ifOpenCount, it starts only if no folder
+    // was opened since, so a start begun before a sign-out never brings the download back.
+    public func start(_ entry: DownloadEntry, ifOpenCount expected: Int? = nil) async throws {
         await launch()
         guard store != nil, !isIndexUnreadable else { throw DownloadEngineError.noDownloadsFolder }
         if let existing = self.entry(entry.id) {
             guard await delete(existing) else { throw DownloadEngineError.couldNotReplace }
+        }
+        if let expected, expected != openCount {
+            throw DownloadEngineError.folderReopened
         }
         var fresh = entry
         fresh.state = .waiting
@@ -287,15 +295,6 @@ public final class DownloadEngine {
         await moveToCurrentNetwork()
         await retryWaiting()
     }
-
-    #if DEBUG
-    // Adds an entry without starting it, for the debug seed.
-    public func seed(_ entry: DownloadEntry) {
-        guard store != nil, !isIndexUnreadable, self.entry(entry.id) == nil else { return }
-        entries.append(entry)
-        save()
-    }
-    #endif
 
     // MARK: Running tasks
 
@@ -457,5 +456,6 @@ public final class DownloadEngine {
 public enum DownloadEngineError: Error, Equatable {
     case noDownloadsFolder
     case couldNotReplace
+    case folderReopened
 }
 #endif

@@ -17,12 +17,7 @@ import {
 import { ChevronDownIcon, SubtitlesIcon } from 'lucide-react'
 
 import { SUBTITLE_SHORT_LIST_LANGUAGE } from './constants'
-import {
-  baseLanguage,
-  canonicalLanguage,
-  subtitleTrackLabel,
-  subtitleTrackLabels,
-} from './track-labels'
+import { baseLanguage, canonicalLanguage } from './track-labels'
 
 interface SubtitleMenuProps {
   tracks: readonly SubtitleTrack[]
@@ -45,7 +40,6 @@ export function SubtitleMenu({
     return null
   }
 
-  const labels = subtitleTrackLabels(tracks)
   const shortList = tracks.filter(
     (track) =>
       baseLanguage(track.language) === SUBTITLE_SHORT_LIST_LANGUAGE ||
@@ -107,7 +101,8 @@ export function SubtitleMenu({
                 Off
               </CommandItem>
               {visibleTracks.map((track) => {
-                const label = labels.get(track.id) ?? subtitleTrackLabel(track)
+                // Names come from the playlist, already unique and readable.
+                const label = track.label
                 const canonical = canonicalLanguage(track.language)
                 const keywords = [track.language, canonical].filter(Boolean)
                 return (
