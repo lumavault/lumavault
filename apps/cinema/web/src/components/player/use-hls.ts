@@ -154,6 +154,9 @@ export function useHls(
         hls.attachMedia(video)
         if (offerNative) {
           addNativeAlternative(video, url)
+          // hls.js turns remote playback off on every ManagedMediaSource attach, which hides
+          // AirPlay. The alternative source keeps the stream opening with it back on.
+          video.disableRemotePlayback = false
         }
         setInstance(hls)
       })

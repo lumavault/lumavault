@@ -115,6 +115,10 @@ class FakeHls {
   attachMedia(video: HTMLVideoElement) {
     this.attachedVideo = video
     this.media = video
+    // Like hls.js, a ManagedMediaSource attach turns remote playback off.
+    if (this.config.preferManagedMediaSource) {
+      video.disableRemotePlayback = true
+    }
     video.querySelectorAll('source').forEach((source) => source.remove())
   }
 
@@ -979,6 +983,7 @@ describe('HLS playback and audio track selection', () => {
       const source = video.querySelector('source')!
       expect(source.getAttribute('src')).toBe(masterUrl)
       expect(source).toHaveAttribute('type', 'application/vnd.apple.mpegurl')
+      expect(video.disableRemotePlayback).toBe(false)
 
       await router.navigate({ to: '/' })
       expect(hls.destroyed).toBe(true)
