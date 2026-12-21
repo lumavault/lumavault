@@ -104,7 +104,9 @@ const MEDIA_CONTAINER_TO_MIME: Record<MediaContainerValue, string> = {
 
 // PlaybackCapabilities video codec name for each fMP4 video sample entry. Dolby Vision entries
 // count as HEVC, which they carry.
-const SAMPLE_ENTRY_TO_VIDEO_CODEC: Record<string, string> = {
+const SAMPLE_ENTRY_TO_VIDEO_CODEC: Partial<
+  Record<string, 'h264' | 'hevc' | 'av1'>
+> = {
   avc1: 'h264',
   avc3: 'h264',
   hvc1: 'hevc',
@@ -395,14 +397,19 @@ export function supportsHlsContainer(
   )
 }
 
+/** The video codec an RFC 6381 codec string names, undefined for audio or an unknown entry. */
+export function videoCodecName(
+  codec: string | null | undefined,
+): 'h264' | 'hevc' | 'av1' | undefined {
+  return codec ? SAMPLE_ENTRY_TO_VIDEO_CODEC[codec.split('.')[0]!] : undefined
+}
+
 /** True when the capabilities list the video codec an RFC 6381 codec string names. */
 export function supportsVideoCodec(
   capabilities: PlaybackCapabilities | undefined,
   codec: string | null | undefined,
 ): boolean {
-  const name = codec
-    ? SAMPLE_ENTRY_TO_VIDEO_CODEC[codec.split('.')[0]!]
-    : undefined
+  const name = videoCodecName(codec)
   return (
     name !== undefined &&
     (capabilities?.videoCodecs.some(

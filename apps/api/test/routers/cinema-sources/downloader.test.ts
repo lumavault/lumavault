@@ -15,6 +15,7 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  CopyKind,
   DownloadFailureKind,
   DownloadJobStatus,
   DownloadStep,
@@ -23,7 +24,9 @@ import {
   RequestMode,
   RequestPriority,
   StoredQualitySchema,
+  ToneMap,
   VideoCodec,
+  VideoRange,
   ViewerStep,
   type DownloadTask,
   type LiveDownloadJob,
@@ -2111,6 +2114,73 @@ describe('live stats', () => {
   })
 })
 
+describe('PlanCopies', () => {
+  const hdrRemux = {
+    width: 3840,
+    height: 2160,
+    codec: VideoCodec.HEVC,
+    range: VideoRange.PQ,
+    bitrate: 60_000_000n,
+  }
+
+  it('plans tone-mapped H.264 copies of a 4K HDR remux under the lease', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const { copies } = await sourcesClient(admin.headers).planCopies({
+      jobId,
+      leaseToken: task.leaseToken,
+      video: hdrRemux,
+    })
+    expect(copies.map((copy) => [copy.kind, copy.width, copy.height])).toEqual([
+      [CopyKind.H264_1080P, 1920, 1080],
+      [CopyKind.H264_720P, 1280, 720],
+      [CopyKind.H264_480P, 854, 480],
+    ])
+    expect(copies[0]).toMatchObject({
+      codec: VideoCodec.H264,
+      averageBitrate: 6_000_000n,
+      maxBitrate: 9_000_000n,
+      bufferBits: 18_000_000n,
+      toneMap: ToneMap.PQ_TO_SDR,
+    })
+  })
+
+  it('plans no copies for Dolby Vision 5', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const { copies } = await sourcesClient(admin.headers).planCopies({
+      jobId,
+      leaseToken: task.leaseToken,
+      video: { ...hdrRemux, dolbyVisionProfile: 5 },
+    })
+    expect(copies).toEqual([])
+  })
+
+  it('refuses a stale lease and a video with no codec', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const client = sourcesClient(admin.headers)
+    expect(
+      await codeOf(
+        client.planCopies({
+          jobId,
+          leaseToken: '00000000-0000-4000-8000-000000000000',
+          video: hdrRemux,
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(
+      await codeOf(
+        client.planCopies({
+          jobId,
+          leaseToken: task.leaseToken,
+          video: { ...hdrRemux, codec: VideoCodec.UNSPECIFIED },
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+  })
+})
+
 describe('access', () => {
   it('gives a viewer PermissionDenied on every downloader and job RPC', async () => {
     const jobId = await queueJob({})
@@ -2128,6 +2198,7 @@ describe('access', () => {
       () => client.finishDownloadJob({ ...lease, objectId: 'obj' }),
       () => client.failDownloadJob({ ...lease, error: 'x' }),
       () => client.reportRaceWinner({ ...lease, candidateIndex: 0 }),
+      () => client.planCopies({ ...lease }),
       () => client.listDownloadJobs({}),
       () => client.cancelDownloadJob({ jobId }),
     ]

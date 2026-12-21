@@ -260,6 +260,13 @@
       "when": 1797807389215,
       "tag": "0036_drop_relay_stream_format",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797836853080,
+      "tag": "0037_media_file_failed_copy_kinds",
+      "breakpoints": true
     }
   ]
 }

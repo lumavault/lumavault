@@ -84,6 +84,7 @@ import { unsupportedMediaFormatError } from '#/routers/cinema/convert.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import {
   fetchCatalogTarget,
+  planCopies,
   resolveTmdb,
   upsertCatalogTarget,
 } from '#/services/cinema-library/index.js'
@@ -127,6 +128,8 @@ import {
   downloadStepToWire,
   downloadTaskToWire,
   notRelayJobError,
+  plannedCopyToWire,
+  probedVideoFromWire,
   raceCandidates,
   serviceUnavailableError,
   staleLeaseError,
@@ -1050,6 +1053,20 @@ export const module: ApiModule = {
         })
       },
     )
+
+    router.rpc(CinemaSourcesService.method.planCopies, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const lease = leaseFrom(req)
+      const video = probedVideoFromWire(req.video)
+      const job = await getDownloadJobById(ctx.db, lease.jobId)
+      if (!job) {
+        throw new ConnectError('no such download job', Code.NotFound)
+      }
+      if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
+        throw staleLeaseError()
+      }
+      return { copies: planCopies(video).map(plannedCopyToWire) }
+    })
 
     router.rpc(
       CinemaSourcesService.method.releaseDownloadJob,
