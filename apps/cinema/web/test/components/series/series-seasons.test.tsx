@@ -11,6 +11,7 @@ import {
   type GetTitleSeasonRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CancelMyRequestResponseSchema,
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
@@ -241,6 +242,90 @@ describe('Series seasons', () => {
     expect(
       await within(episodeList()).findByTestId('request-progress'),
     ).toBeInTheDocument()
+  })
+
+  it('lets the viewer keep or cancel an auto-queued episode', async () => {
+    const requests: RequestTitleRequest[] = []
+    const cancels: string[] = []
+    const target = {
+      case: 'episode' as const,
+      value: { tmdbSeriesId: TMDB_ID, seasonNumber: 1, episodeNumber: 2 },
+    }
+    renderPage(
+      '/series/s-severance',
+      seriesTitle(partial, { seasons: summaries(1) }),
+      {
+        getTitleSeason: seasonHandler({
+          1: [
+            { ...pilot, autoQueued: false },
+            makeEpisode(1, 2, {
+              id: '',
+              available: false,
+              state: TitleState.REQUESTED,
+              autoQueued: true,
+            }),
+          ],
+        }),
+      },
+      {
+        getRequestStatuses: (request) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: request.targets.map((t) => ({
+              target: t,
+              status: RequestStatus.REQUESTED,
+              step: ViewerStep.WAITING_IN_LINE,
+            })),
+          }),
+        listMyRequests: () =>
+          create(ListMyRequestsResponseSchema, {
+            requests: [
+              {
+                id: 'r-e2',
+                target: { target },
+                step: ViewerStep.WAITING_IN_LINE,
+                autoQueued: true,
+              },
+            ],
+          }),
+        requestTitle: (request) => {
+          requests.push(request)
+          return create(RequestTitleResponseSchema)
+        },
+        cancelMyRequest: (request) => {
+          cancels.push(request.requestId)
+          return create(CancelMyRequestResponseSchema)
+        },
+      },
+    )
+
+    const note = await within(
+      await screen.findByRole('list', { name: 'Episodes' }),
+    ).findByText('Automatically queued for you')
+    const row = note.closest('li')!
+    expect(
+      within(episodeList()).getAllByText('Automatically queued for you'),
+    ).toHaveLength(1)
+    expect(within(row).getByTestId('request-progress')).toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: 'Play episode 2 now' }),
+    ).toBeInTheDocument()
+
+    // When ready joins the job as it is, so it asks for no audio language.
+    fireEvent.click(
+      within(row).getByRole('button', {
+        name: 'Request episode 2 when ready',
+      }),
+    )
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.target?.target).toMatchObject(target)
+
+    fireEvent.click(
+      await within(row).findByRole('button', { name: 'Cancel episode 2' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Cancel request' }),
+    )
+    await waitFor(() => expect(cancels).toEqual(['r-e2']))
   })
 
   it('shows Request again for an evicted episode a source has, and Not available otherwise', async () => {

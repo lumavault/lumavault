@@ -194,6 +194,13 @@ export function useRequestTitle() {
             cardinality: 'finite',
           }),
         }),
+        // A request or cancel can change an episode's auto-queued label.
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.getTitleSeason,
+            cardinality: 'finite',
+          }),
+        }),
       ]),
     onError: (error) => {
       const { code } = ConnectError.from(error)

@@ -45,6 +45,9 @@ interface RequestControlProps {
   requestText?: string
   // Withdraws the viewer's own request while it is on its way. Left out when there is none.
   onCancel?: () => void
+  // The viewer's request was queued for them automatically, so while it is on its way the buttons
+  // stay to make it their own, joining the job as it is.
+  autoQueued?: boolean
 }
 
 const RELAY_MODES: RelayMode[] = [
@@ -106,6 +109,7 @@ export function RequestControl(props: RequestControlProps) {
         onRequest={() => setPending(RequestMode.WHEN_READY)}
         onWatch={onWatch ? setPending : undefined}
         onJoin={onWatch ? (mode) => onWatch(mode, ORIGINAL_AUDIO) : undefined}
+        onKeep={() => onRequest(ORIGINAL_AUDIO)}
       />
       <AudioLanguageDialog
         open={pending !== undefined}
@@ -134,11 +138,15 @@ function RequestButtons({
   size = 'lg',
   requestText = 'When ready',
   onCancel,
+  autoQueued = false,
+  onKeep,
 }: Omit<RequestControlProps, 'onRequest' | 'onWatch'> & {
   onRequest: () => void
   onWatch?: (mode: RelayMode) => void
   // Opens a job already on its way, which keeps its own audio language.
   onJoin?: (mode: RelayMode) => void
+  // Makes an auto-queued request the viewer's own When ready one, keeping the job's language.
+  onKeep?: () => void
 }) {
   const sizeClass = SIZE_CLASS[size]
   // The first relay mode a title's job gets keeps it, so only that one is left to join.
@@ -160,11 +168,56 @@ function RequestButtons({
       ))}
     </>
   ) : null
+  const cancelButton = onCancel ? (
+    <Button
+      variant="secondary"
+      aria-label={label ? `Cancel ${label}` : undefined}
+      onClick={onCancel}
+      className={sizeClass}
+    >
+      <XIcon aria-hidden className="size-4" />
+      Cancel
+    </Button>
+  ) : null
 
   switch (status) {
     case RequestStatus.REQUESTED:
     case RequestStatus.PREPARING: {
       const preparing = status === RequestStatus.PREPARING
+      if (autoQueued) {
+        return (
+          <span
+            data-request-status="auto-queued"
+            className="inline-flex flex-wrap items-center gap-3"
+          >
+            {onJoin
+              ? modes.map((mode, index) => (
+                  <WatchButton
+                    key={mode}
+                    mode={mode}
+                    onWatch={onJoin}
+                    label={label}
+                    disabled={disabled}
+                    primary={index === 0}
+                    sizeClass={sizeClass}
+                  />
+                ))
+              : null}
+            <Button
+              variant={onJoin ? 'secondary' : 'default'}
+              disabled={disabled}
+              aria-label={label ? `Request ${label} when ready` : undefined}
+              onClick={onKeep}
+              className={sizeClass}
+            >
+              <PlusIcon aria-hidden className="size-4" />
+              {requestText}
+            </Button>
+            <RequestProgress progress={progress} />
+            {cancelButton}
+          </span>
+        )
+      }
       return (
         <span
           data-request-status={preparing ? 'preparing' : 'requested'}
@@ -183,17 +236,7 @@ function RequestButtons({
             </Button>
           ) : null}
           <RequestProgress progress={progress} />
-          {onCancel ? (
-            <Button
-              variant="secondary"
-              aria-label={label ? `Cancel ${label}` : undefined}
-              onClick={onCancel}
-              className={sizeClass}
-            >
-              <XIcon aria-hidden className="size-4" />
-              Cancel
-            </Button>
-          ) : null}
+          {cancelButton}
         </span>
       )
     }
