@@ -224,13 +224,16 @@ async function insertEpisode() {
 }
 
 // A stored media file for the target. With hls, it gets a video variant and one stored audio
-// track whose layouts are saved unless the variant's video is given as a Gateway object.
+// track whose layouts are saved unless the variant's video is given as a Gateway object, and
+// mp4 false stores it with no MP4.
 async function insertFile(
   target: { movieId?: string; episodeId?: string },
-  hls?: { video?: SyntheticFmp4; videoObjectId?: string },
+  hls?: { video?: SyntheticFmp4; videoObjectId?: string; mp4?: boolean },
 ) {
-  const objectId = `obj-${randomUUID()}`
-  await claim(objectId)
+  const objectId = hls?.mp4 === false ? null : `obj-${randomUUID()}`
+  if (objectId) {
+    await claim(objectId)
+  }
   const [file] = await database.db
     .insert(cinemaMediaFiles)
     .values({
@@ -517,6 +520,18 @@ describe('StartDownload', () => {
         sql`alter table cinema.playback_events drop constraint reject_all`,
       )
     }
+  })
+
+  it('starts a download for a file stored with no MP4', async () => {
+    const movie = await insertMovie()
+    const file = await insertFile({ movieId: movie.id }, { mp4: false })
+
+    const reply = await cinemaClient(alice.headers).startDownload({
+      target: movieRef(movie.id),
+      capabilities: IPHONE,
+    })
+    expect(reply.mediaFileId).toBe(file.id)
+    expect(reply.master?.mimeType).toBe('application/vnd.apple.mpegurl')
   })
 
   it('fails with FAILED_PRECONDITION for a title with no file or no HLS file', async () => {

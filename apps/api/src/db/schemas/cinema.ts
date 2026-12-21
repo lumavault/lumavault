@@ -375,8 +375,8 @@ export const cinemaMediaFiles = cinemaSchema.table(
   'media_files',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    // The whole MP4, null for a file stored only as HLS pieces.
     objectId: text('object_id')
-      .notNull()
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     filename: text('filename').notNull(),

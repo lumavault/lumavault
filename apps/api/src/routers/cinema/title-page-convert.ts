@@ -174,7 +174,7 @@ export interface TitleCrewCredit {
   role: 'director' | 'creator'
 }
 
-const CREW_ROLE_TO_WIRE: Record<TitleCrewCredit['role'], CrewRole> = {
+export const CREW_ROLE_TO_WIRE: Record<TitleCrewCredit['role'], CrewRole> = {
   director: CrewRole.DIRECTOR,
   creator: CrewRole.CREATOR,
 }

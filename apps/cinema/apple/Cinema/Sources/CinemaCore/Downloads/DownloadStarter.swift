@@ -7,7 +7,8 @@ import LumaVaultSDK
 import Observation
 
 // Starts a download from a movie page or an episode row: asks the server for a 7-day master,
-// saves the poster beside the index, and hands the entry to the engine.
+// saves the poster beside the index, and hands the entry to the engine. An episode started from
+// the series page also saves its season's details afterwards.
 @Observable
 @MainActor
 public final class DownloadStarter {
@@ -21,7 +22,9 @@ public final class DownloadStarter {
     @ObservationIgnored public let store: DownloadIndexStore
     @ObservationIgnored private let client: any CinemaLibraryClient
     @ObservationIgnored private let capabilities: @MainActor () -> Lumavault_Cinema_V1_PlaybackCapabilities
-    @ObservationIgnored private let loadPoster: @Sendable (String) async -> Data?
+    @ObservationIgnored private let loadArt: @Sendable (String) async -> Data?
+    // The latest season save. Each waits for the one before, so an older list never lands last.
+    @ObservationIgnored private(set) var seasonSave: Task<Void, Never>?
 
     public init(
         client: any CinemaLibraryClient,
@@ -30,7 +33,7 @@ public final class DownloadStarter {
         capabilities: @escaping @MainActor () -> Lumavault_Cinema_V1_PlaybackCapabilities = {
             ApplePlaybackCapabilities.current()
         },
-        loadPoster: @escaping @Sendable (String) async -> Data? = { url in
+        loadArt: @escaping @Sendable (String) async -> Data? = { url in
             await SignedArtLoader.shared.loadData(for: url)
         }
     ) {
@@ -38,7 +41,7 @@ public final class DownloadStarter {
         self.engine = engine
         self.store = store
         self.capabilities = capabilities
-        self.loadPoster = loadPoster
+        self.loadArt = loadArt
     }
 
     // Opens the person's downloads in the engine, so pages show each title's state.
@@ -64,8 +67,10 @@ public final class DownloadStarter {
         startingIDs.contains(target.id)
     }
 
-    // Returns a message to show when the download could not start.
-    public func start(_ target: PlaybackTarget) async -> String? {
+    // Returns a message to show when the download could not start. season is the episode's
+    // season as the series page loaded it; Download again from the Downloads tab has none and
+    // keeps the saved one.
+    public func start(_ target: PlaybackTarget, season: Lumavault_Cinema_V1_Season? = nil) async -> String? {
         guard !startingIDs.contains(target.id) else { return nil }
         startingIDs.insert(target.id)
         defer { startingIDs.remove(target.id) }
@@ -92,7 +97,7 @@ public final class DownloadStarter {
         }
 
         let posterURL = response.hasMovie ? response.movie.posterURL : response.series.posterURL
-        let posterData = posterURL.isEmpty ? nil : await loadPoster(posterURL)
+        let posterData = posterURL.isEmpty ? nil : await loadArt(posterURL)
         // Another page may have started this title meanwhile.
         guard isCurrent, !isListed(target) else { return nil }
         let posterPath = posterData.flatMap { try? store.savePoster($0) } ?? ""
@@ -107,6 +112,9 @@ public final class DownloadStarter {
         )
         do {
             try await engine.start(entry, ifOpenCount: openCount)
+            if let season, response.hasSeries {
+                saveSeasons([season], seriesID: response.series.id, openCount: openCount)
+            }
             return nil
         } catch {
             if let posterURL = store.posterURL(for: entry) {
@@ -114,6 +122,70 @@ public final class DownloadStarter {
             }
             return isCurrent ? Self.failedMessage : nil
         }
+    }
+
+    // The series page loaded online: saves again each of its seasons that has a download.
+    public func refreshSeasons(_ seasons: [Lumavault_Cinema_V1_Season], seriesID: String) {
+        saveSeasons(seasons, seriesID: seriesID, openCount: nil)
+    }
+
+    // Saves in the background, after the download is handed to the engine, so stills never
+    // delay or fail a start. A start passes the open count it started under, so a sign-out
+    // while an earlier save runs drops this one; a refresh reads it after opening the folder
+    // and keeps only seasons that have a download.
+    private func saveSeasons(
+        _ seasons: [Lumavault_Cinema_V1_Season],
+        seriesID: String,
+        openCount: Int?
+    ) {
+        let previous = seasonSave
+        seasonSave = Task { [weak self] in
+            await previous?.value
+            await self?.performSeasonSave(seasons, seriesID: seriesID, startedOpenCount: openCount)
+        }
+    }
+
+    private func performSeasonSave(
+        _ seasons: [Lumavault_Cinema_V1_Season],
+        seriesID: String,
+        startedOpenCount: Int?
+    ) async {
+        let onlyWithDownloads = startedOpenCount == nil
+        if onlyWithDownloads {
+            await activate()
+        }
+        guard isOpen, !engine.isIndexUnreadable else { return }
+        let openCount = engine.openCount
+        if let startedOpenCount, startedOpenCount != openCount { return }
+        let entries = engine.entries
+        let seasons = !onlyWithDownloads ? seasons : seasons.filter { season in
+            SavedSeasonStore.isUsed(
+                seasonNumber: season.seasonNumber,
+                episodeIDs: Set(season.episodes.map(\.id)),
+                seriesID: seriesID,
+                entries: entries
+            )
+        }
+        guard !seasons.isEmpty else { return }
+
+        let saved = SavedSeasonStore(store: store)
+        let loadArt = loadArt
+        var stillPaths: [String: String] = [:]
+        await withTaskGroup(of: (String, Data?).self) { group in
+            for episode in seasons.flatMap(\.episodes) where !episode.stillURL.isEmpty {
+                let url = episode.stillURL
+                group.addTask { (episode.id, await loadArt(url)) }
+            }
+            for await (episodeID, data) in group {
+                // A sign-out meanwhile deleted the folder, and a write would make it again.
+                guard let data, engine.openCount == openCount else { continue }
+                if let path = try? saved.saveStill(data) {
+                    stillPaths[episodeID] = path
+                }
+            }
+        }
+        guard isOpen, engine.openCount == openCount else { return }
+        try? saved.save(seasons.map { SavedSeason(from: $0, stillPaths: stillPaths) }, seriesID: seriesID)
     }
 
     public func pause(_ target: PlaybackTarget) {

@@ -324,7 +324,8 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
     func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,
-        durationMs: UInt64
+        durationMs: UInt64,
+        watchedAt: Date?
     ) async throws -> Lumavault_Cinema_V1_ReportProgressResponse {
         Lumavault_Cinema_V1_ReportProgressResponse()
     }

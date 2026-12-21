@@ -10,7 +10,7 @@ import {
   pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
@@ -64,5 +64,27 @@ describe('video variants', () => {
     ).toBe(later.id)
     expect(await getVideoVariantByObjectId(database.db, 'missing')).toBeNull()
     expect(await getFirstVideoVariant(database.db, 'not-a-uuid')).toBeNull()
+  })
+  it('keeps the order variants were added in one transaction, so a copy never plays first', async () => {
+    const mediaFileId = await addFile()
+    const objectIds: string[] = []
+    for (let i = 0; i < 6; i++) {
+      objectIds.push(await claimObject(database, 10n))
+    }
+    await database.db.transaction(async (tx) => {
+      for (const objectId of objectIds) {
+        await createVideoVariant(tx, mediaFileId, objectId)
+      }
+    })
+
+    expect(
+      (await getFirstVideoVariant(database.db, mediaFileId))?.objectId,
+    ).toBe(objectIds[0])
+    const rows = await database.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+      .orderBy(asc(cinemaVideoVariants.createdAt), asc(cinemaVideoVariants.id))
+    expect(rows.map((row) => row.objectId)).toEqual(objectIds)
   })
 })
