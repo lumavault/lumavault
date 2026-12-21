@@ -123,7 +123,7 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
         sideOffset={({ anchor }) => -anchor.height}
         style={textStyle}
         className={cn(
-          'w-max max-w-sm min-w-(--anchor-width) gap-0 rounded-md bg-popover/70 p-1 shadow-lg ring-1 ring-foreground/10 backdrop-blur-xl break-words whitespace-normal data-closed:animate-none! data-open:animate-none!',
+          'block w-max max-w-sm min-w-(--anchor-width) rounded-md bg-popover/70 p-1 shadow-lg ring-1 ring-foreground/10 backdrop-blur-xl break-words whitespace-normal transition-none data-closed:animate-none! data-open:animate-none!',
         )}
       >
         {children}
