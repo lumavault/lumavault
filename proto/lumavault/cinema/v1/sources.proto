@@ -1309,7 +1309,8 @@ message PrepareDownloadUploadResponse {
 message FinishDownloadJobRequest {
   string job_id = 1;
   string lease_token = 2;
-  // Object ID returned by StorageService.CommitObject.
+  // Object ID of the whole MP4 returned by StorageService.CommitObject, empty for a file stored
+  // only as HLS pieces, which then needs hls_video_object_id and filename.
   string object_id = 3;
   StoredQuality quality = 4;
   // Every audio track of the file, in stream order.
@@ -1324,6 +1325,9 @@ message FinishDownloadJobRequest {
   // estimated size counts toward the library until each is added or skipped, for 7 days at
   // most.
   repeated CopyKind planned_copies = 8;
+  // The name the library shows for the file. When empty the MP4's stored filename is used, so
+  // it is required when object_id is empty.
+  string filename = 9;
 }
 
 // One audio stream of a downloaded file.

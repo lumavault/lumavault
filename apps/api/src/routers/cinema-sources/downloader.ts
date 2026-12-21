@@ -144,6 +144,7 @@ import {
   downloadStepFromWire,
   downloadStepToWire,
   downloadTaskToWire,
+  finishedUploadFromWire,
   notRelayJobError,
   plannedCopiesFromWire,
   plannedCopyToWire,
@@ -153,6 +154,7 @@ import {
   staleLeaseError,
   storedQualityFromWire,
   type DownloadedAudio,
+  type FinishedUpload,
   type LiveJobReport,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
@@ -510,14 +512,17 @@ type FinishOutcome =
 async function finishJob(
   ctx: ModuleContext,
   lease: DownloadJobLease,
-  objectId: string,
+  upload: FinishedUpload,
   quality: MediaFileQuality,
   audio: DownloadedAudio,
   ruleVersion: number | null,
   plannedCopies: CopyKindValue[],
 ): Promise<FinishOutcome> {
   const job = await getLeasedJob(ctx, lease)
-  const { stored, container } = await inspectObject(ctx, objectId)
+  const mp4 = upload.objectId ? await inspectObject(ctx, upload.objectId) : null
+  // HLS copies are always MP4, so a file without its own MP4 takes that container.
+  const container = mp4?.container ?? 'mp4'
+  const filename = upload.filename ?? mp4?.stored.filename ?? ''
   const hlsCopies = await Promise.all(
     hlsCopyObjectIds(audio).map((id) => inspectHlsCopy(ctx, id)),
   )
@@ -584,7 +589,7 @@ async function finishJob(
       }
     }
 
-    for (const claimed of [stored, ...hlsCopies]) {
+    for (const claimed of [...(mp4 ? [mp4.stored] : []), ...hlsCopies]) {
       await claimServerObject(tx, {
         app: 'cinema',
         objectId: claimed.id,
@@ -592,8 +597,8 @@ async function finishJob(
       })
     }
     const file = await createMediaFile(tx, {
-      objectId,
-      filename: stored.filename,
+      objectId: upload.objectId,
+      filename,
       container,
       quality,
       // An upgrade keeps the title's place in Recently added.
@@ -975,10 +980,12 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
-        const objectId = parseInput(objectIdSchema, req.objectId)
+        const objectId = req.objectId.trim()
+          ? parseInput(objectIdSchema, req.objectId)
+          : null
         // Every upload the request names, so a refused finish can remove them all.
         const uploaded = [
-          objectId,
+          req.objectId,
           req.hlsVideoObjectId,
           ...req.audioTracks.flatMap((track) => [
             track.objectId,
@@ -1006,13 +1013,14 @@ export const module: ApiModule = {
 
           const quality = storedQualityFromWire(req.quality)
           const audio = downloadedAudioFromWire(req)
+          const upload = finishedUploadFromWire(objectId, req.filename, audio)
           // Zero means the downloader did not say, so the file counts as old.
           const ruleVersion = req.conversionRuleVersion || null
           const plannedCopies = plannedCopiesFromWire(req.plannedCopies)
           const outcome = await finishJob(
             ctx,
             lease,
-            objectId,
+            upload,
             quality,
             audio,
             ruleVersion,

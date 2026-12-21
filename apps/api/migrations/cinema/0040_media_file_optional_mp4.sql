@@ -1,0 +1,1 @@
+ALTER TABLE "cinema"."media_files" ALTER COLUMN "object_id" DROP NOT NULL;
