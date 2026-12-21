@@ -229,19 +229,24 @@ async function attachClaimedFile(options: {
   sizeBytes?: bigint
   releasedAt?: Date | null
   hlsVideoObjectId?: string | null
+  // False for a file stored only as HLS pieces.
+  mp4?: boolean
 }) {
-  const objectId = `obj-${randomUUID()}`
-  await database.db.insert(iamObjectClaims).values({
-    objectId,
-    app: 'cinema',
-    bytes: options.sizeBytes ?? 4096n,
-    releasedAt: options.releasedAt ?? null,
-  })
+  const objectId = options.mp4 === false ? null : `obj-${randomUUID()}`
+  if (objectId) {
+    await database.db.insert(iamObjectClaims).values({
+      objectId,
+      app: 'cinema',
+      bytes: options.sizeBytes ?? 4096n,
+      releasedAt: options.releasedAt ?? null,
+    })
+  }
   if (options.hlsVideoObjectId) {
     await database.db.insert(iamObjectClaims).values({
       objectId: options.hlsVideoObjectId,
       app: 'cinema',
       bytes: options.sizeBytes ?? 4096n,
+      releasedAt: objectId ? null : (options.releasedAt ?? null),
     })
   }
   const [row] = await database.db
@@ -1087,6 +1092,84 @@ describe('playback events', () => {
       )
     }
     expect(await eventsFor(alice.id)).toHaveLength(0)
+  })
+})
+
+describe('a file stored only as HLS pieces', () => {
+  async function insertHlsOnlyFile(movieId: string, releasedAt?: Date) {
+    const file = await attachClaimedFile({
+      movieId,
+      mp4: false,
+      hlsVideoObjectId: `obj-hls-only-video-${randomUUID()}`,
+      releasedAt,
+    })
+    const audioId = `obj-hls-only-audio-${randomUUID()}`
+    await database.db
+      .insert(iamObjectClaims)
+      .values({ objectId: audioId, app: 'cinema', bytes: 1024n })
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 1,
+      language: 'en',
+      label: 'English',
+      codec: 'aac',
+      channels: 2,
+      isDefault: true,
+      objectId: audioId,
+    })
+    return file
+  }
+
+  it('plays over HLS alone, with no MP4 source', async () => {
+    const movie = await insertMovie({ title: 'HLS Only' })
+    const file = await insertHlsOnlyFile(movie.id)
+    const client = cinemaClient(alice.headers)
+
+    const playback = await client.getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['hls', 'mp4'] },
+    })
+    expect(playback.sources.map((source) => source.mimeType)).toEqual([
+      'application/vnd.apple.mpegurl',
+    ])
+    expect(playback.mediaFileId).toBe(file.id)
+    expect(
+      await client.getPlaybackFile({ target: movieRef(movie.id) }),
+    ).toMatchObject({ mediaFileId: file.id })
+  })
+
+  it('refuses a device without HLS, and logs no playback', async () => {
+    const movie = await insertMovie({ title: 'HLS Only, MP4 Device' })
+    await insertHlsOnlyFile(movie.id)
+
+    const err = await catchConnectError(
+      cinemaClient(alice.headers).getPlayback({
+        target: movieRef(movie.id),
+        capabilities: { containers: ['mp4'] },
+      }),
+    )
+    expect(err?.code).toBe(Code.FailedPrecondition)
+    expect(err?.rawMessage).toBe('device does not play HLS')
+    expect(err?.findDetails(NoPlayableSourceErrorSchema)).toHaveLength(1)
+    expect(await database.db.select().from(cinemaPlaybackEvents)).toEqual([])
+  })
+
+  it('is unavailable once its video variant claim is released', async () => {
+    const movie = await insertMovie({ title: 'HLS Only, Released' })
+    await insertHlsOnlyFile(movie.id, new Date())
+    const client = cinemaClient(alice.headers)
+
+    expect(
+      await codeOf(
+        client.getPlayback({
+          target: movieRef(movie.id),
+          capabilities: { containers: ['hls', 'mp4'] },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(
+      await client.getPlaybackFile({ target: movieRef(movie.id) }),
+    ).toMatchObject({ mediaFileId: '' })
   })
 })
 

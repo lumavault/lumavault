@@ -13,11 +13,13 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import {
   and,
   eq,
+  exists,
   ilike,
   isNotNull,
   isNull,
@@ -162,6 +164,33 @@ export async function getMediaFilePage(
     .limit(page.limit)
 }
 
+const variantClaim = alias(iamObjectClaims, 'media_file_variant_claim')
+
+/**
+ * True when the file's MP4 or one of its video variants still has an active claim, so a file
+ * stored only as HLS pieces counts as playable like one with an MP4.
+ */
+function hasActiveVideo(db: DbOrTx): SQL<boolean> {
+  return sql<boolean>`${or(
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(iamObjectClaims)
+        .where(activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId)),
+    ),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(cinemaVideoVariants)
+        .innerJoin(
+          variantClaim,
+          activeClaimOn(variantClaim, cinemaVideoVariants.objectId),
+        )
+        .where(eq(cinemaVideoVariants.mediaFileId, cinemaMediaFiles.id)),
+    ),
+  )}`
+}
+
 async function lookupOriginalForTarget(
   db: DbOrTx,
   targetTable: typeof cinemaMovies | typeof cinemaEpisodes,
@@ -173,7 +202,7 @@ async function lookupOriginalForTarget(
     .select({
       targetId: targetTable.id,
       file: cinemaMediaFiles,
-      claim: { bytes: iamObjectClaims.bytes },
+      playable: hasActiveVideo(db),
     })
     .from(targetTable)
     .leftJoin(
@@ -183,10 +212,6 @@ async function lookupOriginalForTarget(
         eq(cinemaMediaFiles.kind, 'original'),
       ),
     )
-    .leftJoin(
-      iamObjectClaims,
-      activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId),
-    )
     .where(eq(targetTable.id, uuid(targetId)))
     .limit(1)
     .catch(noRowsOnBadUuid)
@@ -194,7 +219,7 @@ async function lookupOriginalForTarget(
   if (!row) {
     return { status: 'missing_target' }
   }
-  if (!row.file || !row.claim) {
+  if (!row.file || !row.playable) {
     return { status: 'no_file' }
   }
   return {
@@ -203,7 +228,7 @@ async function lookupOriginalForTarget(
   }
 }
 
-/** Resolves a movie or episode and its active original media file. */
+/** Resolves a movie or episode and its original media file with an active MP4 or video variant. */
 export function getOriginalMediaFileByTarget(
   db: DbOrTx,
   target: MediaFileTarget,

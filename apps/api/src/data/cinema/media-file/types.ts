@@ -82,7 +82,7 @@ export type LinkMediaFileResult =
 export type MediaFileTarget =
   { kind: 'movie'; id: string } | { kind: 'episode'; id: string }
 
-/** An original media file whose object still has an active claim. */
+/** An original media file whose MP4 or a video variant still has an active claim. */
 export interface PlayableOriginalFile {
   file: MediaFileRow
 }

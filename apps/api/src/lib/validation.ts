@@ -7,6 +7,7 @@ import {
 } from '#/auth/constants.js'
 import { MAX_PG_BIGINT, MAX_PG_INT } from '#/db/constants.js'
 import { API_KEY_KINDS } from '#/iam/constants.js'
+import { MAX_FILENAME_LENGTH } from '#/lib/constants.js'
 import { z } from 'zod'
 
 export const emailSchema = z.email()
@@ -44,6 +45,15 @@ export function requiredObjectIdSchema(field = 'object_id') {
       (value) => value !== '.' && value !== '..' && !/[/\\]/.test(value),
       `${field} is not valid`,
     )
+}
+
+/** Schema for an optional file name: trimmed, not too long, with no path separators. */
+export function optionalFilenameSchema(field: string) {
+  return z
+    .string()
+    .trim()
+    .max(MAX_FILENAME_LENGTH, `${field} is too long`)
+    .refine((value) => !/[/\\]/.test(value), `${field} is not valid`)
 }
 
 /** Schema for a required lowercase hex SHA-256 field. */

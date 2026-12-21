@@ -100,6 +100,7 @@ import {
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
   normalizeLanguageCode,
+  optionalFilenameSchema,
   parseInput,
   positiveIntSchema,
   requiredObjectIdSchema,
@@ -1325,6 +1326,42 @@ export function titleDownloadStatsToWire(
           }
         : undefined,
   }
+}
+
+/**
+ * What a finish uploaded besides its HLS pieces: the whole MP4, null for a file stored only as
+ * HLS, and the name to show, null to use the MP4's stored filename.
+ */
+export interface FinishedUpload {
+  objectId: string | null
+  filename: string | null
+}
+
+const finishFilenameSchema = optionalFilenameSchema('filename')
+
+/**
+ * The MP4 and filename a finish reports. A file with no MP4 plays from its HLS video, so it
+ * needs one, and has no stored filename to fall back on.
+ */
+export function finishedUploadFromWire(
+  objectId: string | null,
+  rawFilename: string,
+  audio: DownloadedAudio,
+): FinishedUpload {
+  const filename = parseInput(finishFilenameSchema, rawFilename) || null
+  if (objectId === null && audio.hlsVideoObjectId === null) {
+    throw new ConnectError(
+      'a finish needs object_id or hls_video_object_id',
+      Code.InvalidArgument,
+    )
+  }
+  if (objectId === null && filename === null) {
+    throw new ConnectError(
+      'filename is required when object_id is empty',
+      Code.InvalidArgument,
+    )
+  }
+  return { objectId, filename }
 }
 
 /** A finished download's audio tracks and the object ID of its HLS video copy, when it has one. */
