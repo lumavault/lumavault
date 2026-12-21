@@ -1,6 +1,7 @@
 import type * as React from 'react'
 import type { Episode } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -77,8 +78,11 @@ export function EpisodeRowFrame({
       {art}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-baseline gap-3">
-          <h3 className="text-row min-w-0 truncate">
-            <span className="text-foreground/60">{episodeNumber}.</span> {title}
+          <h3 className="text-row min-w-0">
+            <TruncatedText>
+              <span className="text-foreground/60">{episodeNumber}.</span>{' '}
+              {title}
+            </TruncatedText>
           </h3>
           {badge}
           {runtime ? (
@@ -89,9 +93,12 @@ export function EpisodeRowFrame({
         </div>
         {note}
         {overview ? (
-          <p className="line-clamp-3 max-w-prose text-sm text-pretty text-foreground/75">
+          <TruncatedText
+            lines={3}
+            className="max-w-prose text-sm text-pretty text-foreground/75"
+          >
             {overview}
-          </p>
+          </TruncatedText>
         ) : null}
       </div>
       {trailing}

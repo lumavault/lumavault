@@ -14,6 +14,7 @@ import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { ShortcutKeys } from '@lumavault/ui/components/ui/custom/shortcut-keys'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useAppForm } from '@lumavault/ui/form'
@@ -212,9 +213,9 @@ export function PasskeysCard() {
                       </span>
                       <div className="flex min-w-0 flex-col">
                         <span className="flex items-center gap-1.5">
-                          <span className="truncate font-medium">
+                          <TruncatedText className="font-medium">
                             {pk.name || 'Unnamed passkey'}
-                          </span>
+                          </TruncatedText>
                           {synced ? (
                             <Badge variant="secondary">
                               <CloudIcon data-icon="inline-start" />
