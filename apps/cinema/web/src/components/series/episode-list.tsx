@@ -70,35 +70,37 @@ export function EpisodeRowFrame({
 }) {
   const runtime = formatRuntime(runtimeMinutes)
   return (
-    // The row wraps: when the actions and a readable text column do not fit beside the art, the
-    // actions move to their own line under them.
-    <li className="flex flex-wrap items-start gap-x-4 gap-y-3 border-b border-border py-4 last:border-b-0 sm:gap-x-6">
+    // Actions that do not fit beside a readable text column move to their own line. That line sits
+    // right under the text, or under the art too on phones, where the text column is too narrow.
+    <li className="flex flex-wrap items-start gap-x-4 gap-y-3 border-b border-border py-4 last:border-b-0 sm:flex-nowrap sm:gap-x-6">
       {art}
-      <div className="flex min-w-0 flex-[1_1_10rem] flex-col gap-1 sm:flex-[1_1_16rem]">
-        <div className="flex items-baseline gap-3">
-          <h3 className="text-row min-w-0">
-            <TruncatedText>
-              <span className="text-foreground/60">{episodeNumber}.</span>{' '}
-              {title}
+      <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:flex-wrap sm:items-start sm:gap-x-6 sm:gap-y-3 sm:self-stretch">
+        <div className="flex min-w-0 flex-[1_1_8rem] flex-col gap-1 sm:flex-[1_1_16rem]">
+          <div className="flex items-baseline gap-3">
+            <h3 className="text-row min-w-0">
+              <TruncatedText>
+                <span className="text-foreground/60">{episodeNumber}.</span>{' '}
+                {title}
+              </TruncatedText>
+            </h3>
+            {badge}
+            {runtime ? (
+              <span className="ml-auto shrink-0 text-sm text-foreground/60">
+                {runtime}
+              </span>
+            ) : null}
+          </div>
+          {overview ? (
+            <TruncatedText
+              lines={3}
+              className="max-w-prose text-sm text-pretty text-foreground/75"
+            >
+              {overview}
             </TruncatedText>
-          </h3>
-          {badge}
-          {runtime ? (
-            <span className="ml-auto shrink-0 text-sm text-foreground/60">
-              {runtime}
-            </span>
           ) : null}
         </div>
-        {overview ? (
-          <TruncatedText
-            lines={3}
-            className="max-w-prose text-sm text-pretty text-foreground/75"
-          >
-            {overview}
-          </TruncatedText>
-        ) : null}
+        {trailing}
       </div>
-      {trailing}
     </li>
   )
 }
@@ -171,7 +173,7 @@ function RequestableEpisodeRow({
       }
       badge={episode.progress?.finished ? <WatchedBadge /> : null}
       trailing={
-        <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 self-center">
+        <div className="flex max-w-full min-w-0 items-center gap-1 self-center">
           <EpisodeRequest
             tmdbSeriesId={tmdbSeriesId}
             seasonNumber={episode.seasonNumber}
