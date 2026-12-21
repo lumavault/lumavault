@@ -157,6 +157,7 @@ public final class CinemaPlayerSessionModel {
     private var swapFallback: (generation: Int, previous: ActivePlaybackStream)?
     // A better copy that would not play, so the check stops swapping to it every minute.
     private var rejectedFileID: String?
+    @ObservationIgnored private var offlineUpNext: (generation: Int, episode: Lumavault_Cinema_V1_Episode?)?
 
     public init(
         target: PlaybackTarget,
@@ -592,12 +593,16 @@ public final class CinemaPlayerSessionModel {
     }
 
     // Offline, Up Next offers only downloaded episodes, even for a download that started online.
+    // The lookup reads the disk, so it runs once per stream rather than on every time tick.
     private var upNextEpisode: Lumavault_Cinema_V1_Episode? {
         guard let stream = currentStream else { return nil }
-        if stream.isLocal, !isOnline() {
-            return localSource?.nextDownloadedEpisode(after: stream.target)
+        guard stream.isLocal, !isOnline() else { return stream.nextEpisode }
+        if let cached = offlineUpNext, cached.generation == stream.generation {
+            return cached.episode
         }
-        return stream.nextEpisode
+        let next = localSource?.nextDownloadedEpisode(after: stream.target)
+        offlineUpNext = (stream.generation, next)
+        return next
     }
 
     private static func failure(for error: Error) -> PlayerFailureKind {
