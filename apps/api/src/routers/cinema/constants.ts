@@ -1,3 +1,5 @@
+import { DOWNLOAD_PLAYLIST_TTL_SECONDS } from '#/auth/constants.js'
+
 // Row and hero limits and shelf titles for the Cinema home screen.
 export const HOME_HERO_LIMIT = 5
 export const HOME_ROW_LIMIT = 20
@@ -55,6 +57,10 @@ export const CATALOG_IMAGE_SIGNATURE_PARAM = 'sig'
 // Limits for uploaded WebVTT subtitle tracks.
 export const SUBTITLE_MAX_BYTES = 10 * 1024 * 1024
 export const SUBTITLE_LABEL_MAX_LENGTH = 200
+// A deleted subtitle track's object is released this long after the delete: the life of a
+// 7-day download master, plus 5 minutes for a master read that raced the delete.
+export const SUBTITLE_RELEASE_DELAY_MS =
+  DOWNLOAD_PLAYLIST_TTL_SECONDS * 1000 + 5 * 60 * 1000
 
 // HLS playlist MIME type and HMAC signing parameters.
 export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
@@ -72,6 +78,11 @@ export const HLS_SURROUND_AUDIO_GROUP = 'surround'
 export const HLS_MAX_FALLBACK_CHANNELS = 6
 // CHANNELS for Dolby Atmos in E-AC-3: 16 objects with joint object coding, as Apple's HLS spec names it.
 export const HLS_ATMOS_CHANNELS = '16/JOC'
+// Subtitle group ID in a master playlist, the same as the Play now relay's.
+export const HLS_SUBTITLE_GROUP = 'subs'
+// CHARACTERISTICS of an SDH or CC track, so the system's caption setting can prefer it.
+export const HLS_SDH_CHARACTERISTICS =
+  'public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound'
 
 // Byte-range bounds for parsing fMP4 init and fragment boxes from Storage Gateway objects.
 export const HLS_BOX_HEADER_PROBE_BYTES = 16

@@ -43,12 +43,6 @@ export const cinemaMissingAudio = cinemaSchema.enum('missing_audio', [
   'stop',
 ])
 
-// How the relay serves a Play now or Wait for quality job's file: as is, or as an HLS playlist.
-export const cinemaRelayStreamFormat = cinemaSchema.enum(
-  'relay_stream_format',
-  ['file', 'hls'],
-)
-
 // Queued and downloading jobs are active; the rest are kept as history.
 export const cinemaDownloadJobStatus = cinemaSchema.enum(
   'download_job_status',
@@ -190,8 +184,7 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     mode: cinemaRequestMode('mode').notNull().default('when_ready'),
     // Index of the candidate that won the Play now race, null until reported.
     raceWinner: integer('race_winner'),
-    // Set together once the relay can serve the job.
-    servingFormat: cinemaRelayStreamFormat('serving_format'),
+    // Set once the relay can serve the job.
     servingStartedAt: timestamp('serving_started_at', { withTimezone: true }),
     // When the relay last reported a stall, cleared by a progress report without one.
     stalledAt: timestamp('stalled_at', { withTimezone: true }),
@@ -248,10 +241,6 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     check(
       'download_jobs_race_winner_range',
       sql`${t.raceWinner} is null or ${t.raceWinner} between 0 and 2`,
-    ),
-    check(
-      'download_jobs_serving_set_together',
-      sql`(${t.servingFormat} is null) = (${t.servingStartedAt} is null)`,
     ),
     check(
       'download_jobs_wait_set_together',

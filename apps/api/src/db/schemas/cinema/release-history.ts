@@ -13,7 +13,6 @@ import {
 
 import { cinemaQualityPreset } from '../cinema.js'
 import { cinemaSchema } from '../namespaces.js'
-import { cinemaRelayStreamFormat } from './requests.js'
 import { cinemaSources } from './sources.js'
 
 // Tables in the cinema Postgres schema for torrent release history: which info hashes
@@ -54,7 +53,6 @@ export const cinemaReleaseHistory = cinemaSchema.table(
     releaseType: text('release_type').$type<AddonReleaseType>(),
     releaseGroup: text('release_group'),
     bingeGroup: text('binge_group'),
-    servingFormat: cinemaRelayStreamFormat('serving_format'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

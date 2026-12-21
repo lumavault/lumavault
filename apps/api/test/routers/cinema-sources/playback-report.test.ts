@@ -103,7 +103,6 @@ async function insertJob(
       mode: options.mode ?? 'asap',
       status: 'downloading',
       servingStartedAt: (options.serving ?? true) ? new Date() : null,
-      servingFormat: (options.serving ?? true) ? 'file' : null,
     })
     .returning()
   return row!.id

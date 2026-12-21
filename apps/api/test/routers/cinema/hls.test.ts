@@ -8,6 +8,7 @@ import {
   cinemaAudioTracks,
   cinemaMediaFiles,
   cinemaObjectLayouts,
+  cinemaSubtitleTracks,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
@@ -15,6 +16,7 @@ import type { StorageGateway } from '#/lib/storage-gateway.js'
 import {
   HLS_EXPIRES_PARAM,
   HLS_MIME_TYPE,
+  HLS_SDH_CHARACTERISTICS,
   HLS_SIGNATURE_PARAM,
 } from '#/routers/cinema/constants.js'
 import { parseFmp4Layout } from '#/routers/cinema/hls-bmff.js'
@@ -140,6 +142,41 @@ async function insertTitle(videoObjectId: string, audioObjectIds: string[]) {
   return { file: file!, tracks }
 }
 
+// Subtitle tracks of a media file, each with a claimed object; returns their object IDs.
+async function insertSubtitles(
+  mediaFileId: string,
+  tracks: Array<{
+    language: string | null
+    label: string
+    isDefault?: boolean
+    isForced?: boolean
+  }>,
+): Promise<string[]> {
+  const objectIds: string[] = []
+  for (const track of tracks) {
+    const objectId = `obj-vtt-${randomUUID()}`
+    await claim(objectId, 1)
+    await database.db
+      .insert(cinemaSubtitleTracks)
+      .values({ mediaFileId, objectId, ...track })
+    objectIds.push(objectId)
+  }
+  return objectIds
+}
+
+// Saves the layout of each object, as the sweep does.
+async function saveLayouts(objects: ReadonlyArray<[string, SyntheticFmp4]>) {
+  for (const [id, object] of objects) {
+    await createObjectLayout(
+      database.db,
+      id,
+      await parseFmp4Layout(id, object.bytes.byteLength, async (_o, s, n) =>
+        object.bytes.subarray(s, s + n),
+      ),
+    )
+  }
+}
+
 // A Gateway that fails every call, to prove a request made none.
 const noGateway = new Proxy(
   {},
@@ -225,8 +262,10 @@ describe('Cinema HLS playlists', () => {
       ),
     )
     expect(masterBody).toContain(
-      `#EXT-X-STREAM-INF:BANDWIDTH=${videoPeak + audioPeak},CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="audio"`,
+      `#EXT-X-STREAM-INF:BANDWIDTH=${videoPeak + audioPeak},CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="audio"\n`,
     )
+    // A file with no subtitle tracks has no subtitles group.
+    expect(masterBody).not.toContain('SUBTITLES')
     expect(masterBody).toContain(
       `#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=${iframePeak},CODECS="avc1.64001F",RESOLUTION=1280x720,VIDEO-RANGE=SDR,URI=`,
     )
@@ -545,6 +584,9 @@ describe('Cinema HLS playlists', () => {
     await claim(videoId, video.bytes.byteLength)
     await claim(audioId, audio.bytes.byteLength)
     const { file } = await insertTitle(videoId, [audioId])
+    const [subtitleId] = await insertSubtitles(file.id, [
+      { language: 'en', label: 'English' },
+    ])
     const memory = memoryObjects(
       new Map([
         [videoId, video],
@@ -571,7 +613,8 @@ describe('Cinema HLS playlists', () => {
     const links = [...masterBody.matchAll(/(http[^"\n]+\.m3u8\?[^"\n]+)/g)].map(
       (m) => m[1]!,
     )
-    expect(links).toHaveLength(3)
+    expect(links).toHaveLength(4)
+    expect(links.some((link) => link.includes(subtitleId!))).toBe(true)
     for (const link of links) {
       expect(new URL(link).searchParams.get(HLS_EXPIRES_PARAM)).toBe(
         String(masterExp),
@@ -585,6 +628,147 @@ describe('Cinema HLS playlists', () => {
 
     nowMs = (masterExp + 1) * 1000
     expect((await clockApp.request(path(links[0]!))).status).toBe(401)
+  })
+
+  it('lists subtitle tracks in one group named by every variant, each a piece as long as the video', async () => {
+    const video = h264Fmp4()
+    const surround = eac3Fmp4()
+    const fallback = aacFmp4()
+    const ids = {
+      video: `obj-video-${randomUUID()}`,
+      surround: `obj-eac3-${randomUUID()}`,
+      fallback: `obj-fallback-${randomUUID()}`,
+    }
+    const objects: Array<[string, SyntheticFmp4]> = [
+      [ids.video, video],
+      [ids.surround, surround],
+      [ids.fallback, fallback],
+    ]
+    for (const [id, object] of objects) {
+      await claim(id, object.bytes.byteLength)
+    }
+    await saveLayouts(objects)
+    const { file } = await insertTitle(ids.video, [])
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 1,
+      language: 'en',
+      label: 'English',
+      codec: 'eac3',
+      channels: 6,
+      isDefault: true,
+      objectId: ids.surround,
+      aacFallbackObjectId: ids.fallback,
+    })
+    // Listed default first, then full before forced, then by label.
+    const [english, sdh, spanish, subrip, forced] = await insertSubtitles(
+      file.id,
+      [
+        { language: 'eng', label: 'English', isDefault: true },
+        { language: 'en', label: 'English SDH' },
+        { language: null, label: 'Español' },
+        { language: 'en', label: 'SubRip' },
+        { language: 'en', label: 'English', isForced: true },
+      ],
+    )
+
+    const offline = new Hono()
+    mountCinemaHlsRoutes(
+      offline,
+      { ...ctx, gateway: noGateway },
+      { readRange: noReads },
+    )
+    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterBody = await (await offline.request(path(masterUrl))).text()
+    const lines = masterBody.split('\n')
+    const subtitleLines = lines.filter((line) =>
+      line.startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES'),
+    )
+    const withoutUri = (line: string) => line.replace(/,URI="[^"]+"$/, '')
+    expect(subtitleLines.map(withoutUri)).toEqual([
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (1)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO',
+      `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (CC)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,CHARACTERISTICS="${HLS_SDH_CHARACTERISTICS}"`,
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Spanish",LANGUAGE="es",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (2)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (Forced)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES',
+    ])
+    const subtitleUrls = subtitleLines.map(
+      (line) => /,URI="([^"]+)"$/.exec(line)![1]!,
+    )
+    expect(subtitleUrls.map((url) => new URL(url).pathname)).toEqual(
+      [english, sdh, spanish, subrip, forced].map(
+        (id) => `${CINEMA_HLS_PATH}/objects/${ids.video}/subtitles/${id}.m3u8`,
+      ),
+    )
+
+    // Both the stereo and the surround variant name the one subtitles group.
+    const variantLines = lines.filter((line) =>
+      line.startsWith('#EXT-X-STREAM-INF:'),
+    )
+    expect(variantLines).toHaveLength(2)
+    for (const line of variantLines) {
+      expect(line).toMatch(/,SUBTITLES="subs"$/)
+    }
+
+    // hls.js reads the same group, names, languages and forced flags.
+    const master = M3U8Parser.parseMasterPlaylist(masterBody, masterUrl)
+    expect(master.playlistParsingError).toBeNull()
+    const media = M3U8Parser.parseMasterPlaylistMedia(
+      masterBody,
+      masterUrl,
+      master,
+    )
+    expect(
+      media.SUBTITLES?.map((track) => [
+        track.groupId,
+        track.name,
+        track.lang,
+        track.default,
+        track.autoselect,
+        track.forced,
+      ]),
+    ).toEqual([
+      ['subs', 'English (1)', 'en', false, false, false],
+      ['subs', 'English (CC)', 'en', false, false, false],
+      ['subs', 'Spanish', 'es', false, false, false],
+      ['subs', 'English (2)', 'en', false, false, false],
+      ['subs', 'English (Forced)', 'en', false, false, true],
+    ])
+
+    // The subtitle playlist is one finished WebVTT piece, as long as the video, linking to the
+    // stored object through the Gateway.
+    const duration = video.fragments.reduce(
+      (sum, f) => sum + f.durationSeconds,
+      0,
+    )
+    const forcedUrl = subtitleUrls[4]!
+    const res = await offline.request(path(forcedUrl))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe(HLS_MIME_TYPE)
+    const body = await res.text()
+    const pieceUrl = body.split('\n').find((line) => line.startsWith('http'))!
+    expect(body).toBe(
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:7',
+        `#EXT-X-TARGETDURATION:${Math.ceil(duration)}`,
+        '#EXT-X-MEDIA-SEQUENCE:0',
+        '#EXT-X-PLAYLIST-TYPE:VOD',
+        `#EXTINF:${duration.toFixed(6)},`,
+        pieceUrl,
+        '#EXT-X-ENDLIST',
+        '',
+      ].join('\n'),
+    )
+    expect(new URL(pieceUrl).origin).toBe(new URL(gw.baseUrl).origin)
+    expect(pieceUrl).toContain(forced!)
+    const details = parseLevel(body, forcedUrl, 'subtitle' as never)
+    expect(details.fragments.map((f) => f.duration)).toEqual([duration])
+    expect(details.live).toBe(false)
+
+    // A subtitle link signed for another track is refused.
+    const tampered = forcedUrl.replace(forced!, english!)
+    expect((await offline.request(path(tampered))).status).toBe(403)
   })
 
   it('returns 401/403 for missing, tampered, cross-path, or expired HMAC signatures', async () => {

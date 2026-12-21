@@ -166,6 +166,7 @@ async function upgradeFile(
     }
   }
   let better: AddonCandidate[] = []
+  let originalLanguage: string | null = null
   if (sourceOf.size > 0) {
     const context = await candidateContextFor(
       ctx.db,
@@ -175,7 +176,12 @@ async function upgradeFile(
         preset: upgradePreset,
         relayFirst: false,
       },
+      {
+        audioLanguage: file.audioLanguage,
+        whenAudioMissing: file.whenAudioMissing ?? 'fall_back_to_english',
+      },
     )
+    originalLanguage = context.originalLanguage
     // The stored copy's own duration judges sizes better than the TMDB runtime.
     const runtimeMinutes = Number(file.durationMs) / 60_000
     better = rankCandidates([...sourceOf.keys()], {
@@ -204,6 +210,12 @@ async function upgradeFile(
       kind: 'upgrade',
       priority: UPGRADE_JOB_PRIORITY,
       mode: 'when_ready',
+      audioLanguage: file.audioLanguage,
+      // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
+      originalLanguage,
+      ...(file.whenAudioMissing
+        ? { whenAudioMissing: file.whenAudioMissing }
+        : {}),
       candidates: better.map((c) => toStoredCandidate(sourceOf.get(c)!, c)),
     })
     if (job) {

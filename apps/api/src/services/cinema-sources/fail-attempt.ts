@@ -134,7 +134,6 @@ async function startCandidate(
     downloadedBytes: 0n,
     totalBytes: null,
     // The next candidate's file is not on disk yet, so viewers see Preparing again.
-    servingFormat: null,
     servingStartedAt: null,
     stalledAt: null,
     downloaderStep: null,
