@@ -66,35 +66,35 @@ interface TruncatedTextProps {
  * button, so never place it inside a link or another button.
  */
 function TruncatedText({ children, className, lines }: TruncatedTextProps) {
-  const ref = React.useRef<HTMLElement>(null)
-  // A callback ref takes both the span and the button.
-  const setRef = React.useCallback((node: HTMLElement | null) => {
-    ref.current = node
-  }, [])
+  const ref = React.useRef<HTMLSpanElement>(null)
   const [open, setOpen] = React.useState(false)
   const [cutOff, setCutOff] = React.useState(false)
   // An open popover stays until it is closed, even if new text now fits the line.
   const element = cutOff || open ? 'button' : 'span'
   useCutOff(ref, element, setCutOff)
   const [textStyle, setTextStyle] = React.useState<React.CSSProperties>({})
-  const lineClass = cn(
-    'block min-w-0',
-    lines ? 'overflow-hidden' : 'truncate',
-    className,
-  )
-  const clampStyle: React.CSSProperties | undefined = lines
-    ? {
-        display: '-webkit-box',
-        WebkitBoxOrient: 'vertical',
-        WebkitLineClamp: lines,
+  // The inner span clips the text, so a clamp cuts at the text's own edge and the hover box's
+  // padding around it never shows part of a hidden line.
+  const text = (
+    <span
+      ref={ref}
+      className={cn('block', lines ? 'overflow-hidden' : 'truncate')}
+      style={
+        lines
+          ? {
+              display: '-webkit-box',
+              WebkitBoxOrient: 'vertical',
+              WebkitLineClamp: lines,
+            }
+          : undefined
       }
-    : undefined
+    >
+      {children}
+    </span>
+  )
+  const lineClass = cn('block min-w-0', className)
   if (element === 'span') {
-    return (
-      <span ref={setRef} className={lineClass} style={clampStyle}>
-        {children}
-      </span>
-    )
+    return <span className={lineClass}>{text}</span>
   }
   return (
     <Popover
@@ -107,16 +107,14 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
       }}
     >
       <PopoverTrigger
-        ref={setRef}
         // The negative margin and matching padding draw the box around the text without moving it. The
         // max width keeps a block button from growing to its full text, as buttons do outside flex rows.
-        style={clampStyle}
         className={cn(
           lineClass,
           '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted',
         )}
       >
-        {children}
+        {text}
       </PopoverTrigger>
       <PopoverContent
         side="bottom"
