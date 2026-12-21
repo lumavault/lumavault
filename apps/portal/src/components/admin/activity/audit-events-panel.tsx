@@ -82,6 +82,15 @@ export function AuditEventsPanel({
               description="No audited actions match these filters."
             />
           }
+          serverSearch={{
+            query: filters.query,
+            onQueryChange: (query) => onFiltersChange({ ...filters, query }),
+            placeholder: 'Search actor or household',
+            shortcut: {
+              id: 'admin.activity.audit.search',
+              label: 'Search the audit trail',
+            },
+          }}
           cursorPagination={pagination}
         />
       )}

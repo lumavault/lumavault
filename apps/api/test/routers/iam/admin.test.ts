@@ -316,6 +316,18 @@ describe('households', () => {
     expect(households.map((h) => h.household?.name)).toContain('Home')
   })
 
+  it("searches households by name and by their Owner's name or email", async () => {
+    const lake = await makeHousehold('Lakeside', 'harbor-owner@example.com')
+    const client = iamClient(app, adminHeaders)
+    const idsOf = async (query: string) =>
+      (await client.listHouseholds({ query })).households.map(
+        (h) => h.household!.id,
+      )
+    expect(await idsOf('lakesi')).toEqual([lake.id])
+    expect(await idsOf('HARBOR-OWNER@')).toEqual([lake.id])
+    expect(await idsOf('lake%')).toEqual([])
+  })
+
   it('pages through households without repeats', async () => {
     for (let i = 0; i < 3; i++) {
       await makeHousehold(`Paged ${i}`, `paged${i}@example.com`)
@@ -335,6 +347,20 @@ describe('households', () => {
     expect(seen).toEqual(all)
     expect(new Set(seen).size).toBe(seen.length)
     expect(seen.length).toBeGreaterThanOrEqual(5)
+
+    // A search pages through its own matches, so a match past the first page is still found.
+    const matched: string[] = []
+    pageToken = ''
+    do {
+      const page = await client.listHouseholds({
+        query: 'PAGED',
+        pageSize: 1,
+        pageToken,
+      })
+      matched.push(...page.households.map((h) => h.household!.name))
+      pageToken = page.nextPageToken
+    } while (pageToken)
+    expect(matched).toEqual(['Paged 0', 'Paged 1', 'Paged 2'])
 
     expect(await codeOf(client.listHouseholds({ pageToken: 'garbage' }))).toBe(
       Code.InvalidArgument,

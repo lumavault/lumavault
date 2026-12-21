@@ -61,6 +61,15 @@ export function WorkerRunsPanel({
               description="No kept worker runs match these filters."
             />
           }
+          serverSearch={{
+            query: filters.query,
+            onQueryChange: (query) => onFiltersChange({ ...filters, query }),
+            placeholder: 'Search worker or result',
+            shortcut: {
+              id: 'admin.activity.runs.search',
+              label: 'Search worker runs',
+            },
+          }}
           cursorPagination={pagination}
         />
       )}

@@ -63,7 +63,7 @@ const registry = createWorkerRegistry([
   },
   {
     id: 'nightly',
-    name: 'Nightly',
+    name: 'Overnight backup',
     description: 'Fails every night.',
     schedule: 'Every night',
     async run() {
@@ -179,7 +179,7 @@ describe('ListAuditEvents', () => {
     })
   })
 
-  it('filters by actor, household, action and time', async () => {
+  it('filters by search text, household, action and time', async () => {
     const client = iamClient(app, adminHeaders)
     const byAction = await client.listAuditEvents({
       action: AuditAction.HOUSEHOLD_ALLOWANCE_UPDATE,
@@ -189,14 +189,23 @@ describe('ListAuditEvents', () => {
     const byHousehold = await client.listAuditEvents({ householdId })
     expect(byHousehold.events.map((e) => e.householdId)).toEqual([householdId])
 
-    const byActor = await client.listAuditEvents({ actorEmail: 'ROOT@' })
+    const byActor = await client.listAuditEvents({ query: 'ROOT@' })
     expect(byActor.events.length).toBeGreaterThan(0)
     expect(
       byActor.events.every((e) => e.actorEmail === 'root@example.com'),
     ).toBe(true)
+    expect((await client.listAuditEvents({ query: 'r%t' })).events).toEqual([])
+
+    // Root acts on Smiths, so only the household name can match this.
+    const byHouseholdName = await client.listAuditEvents({ query: 'SMITHS' })
     expect(
-      (await client.listAuditEvents({ actorEmail: 'r%t' })).events,
-    ).toEqual([])
+      byHouseholdName.events.some((e) => e.actorEmail === 'root@example.com'),
+    ).toBe(true)
+    expect(
+      byHouseholdName.events.every(
+        (e) => e.householdName === 'Smiths' || /smiths/i.test(e.actorEmail),
+      ),
+    ).toBe(true)
 
     const future = timestampFromDate(new Date(Date.now() + 60_000))
     expect((await client.listAuditEvents({ since: future })).events).toEqual([])
@@ -270,6 +279,16 @@ describe('ListWorkerRuns', () => {
 
     const tidy = await client.listWorkerRuns({ workerId: 'tidy' })
     expect(tidy.runs.every((r) => r.workerId === 'tidy')).toBe(true)
+
+    // The worker name lives in code, the id and result text in Postgres; search covers all three.
+    const workersOf = async (query: string) =>
+      new Set(
+        (await client.listWorkerRuns({ query })).runs.map((r) => r.workerId),
+      )
+    expect(await workersOf('OVERNIGHT')).toEqual(new Set(['nightly']))
+    expect(await workersOf('tid')).toEqual(new Set(['tidy']))
+    expect(await workersOf('quota')).toEqual(new Set(['nightly']))
+    expect(await workersOf('no such run')).toEqual(new Set())
 
     const future = timestampFromDate(new Date(Date.now() + 60_000))
     expect((await client.listWorkerRuns({ since: future })).runs).toEqual([])

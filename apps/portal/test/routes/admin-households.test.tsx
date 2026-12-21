@@ -296,4 +296,55 @@ describe('Super-Admin households route (/admin/households)', () => {
     expect(await within(fullView).findByText('Second Home')).toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: 'Households' })).toBe(fullView)
   })
+
+  it('searches every household on the server, from its first page', async () => {
+    const household = (id: string, name: string) => ({
+      household: {
+        id,
+        name,
+        ownerUserId: `owner-${id}`,
+        allowance: {
+          storageCapBytes: 100n * 1024n ** 3n,
+          enabledApps: [App.PHOTOS],
+          memberLimit: 2,
+        },
+      },
+      usage: { usedBytes: 0n, reservedBytes: 0n, remainingBytes: 0n },
+      memberCount: 1,
+    })
+    const requests: { query: string; pageToken: string }[] = []
+    renderPortal({
+      initialPath: '/admin/households',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listHouseholds: (req) => {
+          requests.push({ query: req.query, pageToken: req.pageToken })
+          if (req.query === 'far') {
+            return create(ListHouseholdsResponseSchema, {
+              households: [household('house-9', 'Far Away Home')],
+            })
+          }
+          return req.pageToken === 'page-2'
+            ? create(ListHouseholdsResponseSchema, {
+                households: [household('house-2', 'Second Home')],
+              })
+            : create(ListHouseholdsResponseSchema, {
+                households: [household('house-1', 'First Home')],
+                nextPageToken: 'page-2',
+              })
+        },
+      },
+    })
+
+    await screen.findByText('First Home')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Second Home')
+
+    fireEvent.change(screen.getByLabelText('Search households or owners'), {
+      target: { value: 'far' },
+    })
+
+    expect(await screen.findByText('Far Away Home')).toBeInTheDocument()
+    expect(requests.at(-1)).toEqual({ query: 'far', pageToken: '' })
+  })
 })

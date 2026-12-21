@@ -34,7 +34,7 @@ export const module: ApiModule = {
     router.rpc(IamService.method.listAuditEvents, async (req, call) => {
       await requireSuperAdmin(call, ctx)
       const filter = {
-        actorEmail: req.actorEmail.trim() || undefined,
+        query: req.query.trim() || undefined,
         householdId: req.householdId || undefined,
         action: auditActionFromWire(req.action),
         since: dateOf(req.since),
@@ -57,8 +57,16 @@ export const module: ApiModule = {
           Code.InvalidArgument,
         )
       }
+      const query = req.query.trim() || undefined
+      const lowered = query?.toLowerCase()
       const filter = {
         workerId: req.workerId || undefined,
+        query,
+        queryWorkerIds: lowered
+          ? (await ctx.workers.list(ctx))
+              .filter((w) => w.name.toLowerCase().includes(lowered))
+              .map((w) => w.id)
+          : undefined,
         status: STATUS_FROM_WIRE[req.status],
         since: dateOf(req.since),
         until: dateOf(req.until),
