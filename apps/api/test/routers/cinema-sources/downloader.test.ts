@@ -864,7 +864,6 @@ describe('a fake downloader working a job', () => {
   it('refuses a filename with a path separator or over 255 characters', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
     for (const filename of [
       'dir/movie.mp4',
       'dir\\movie.mp4',
@@ -875,7 +874,8 @@ describe('a fake downloader working a job', () => {
           sourcesClient(admin.headers).finishDownloadJob({
             jobId,
             leaseToken: task.leaseToken,
-            objectId,
+            // A fresh upload each time, since a refused finish removes its uploads.
+            objectId: await store(task),
             quality: storedQuality(),
             filename,
           }),

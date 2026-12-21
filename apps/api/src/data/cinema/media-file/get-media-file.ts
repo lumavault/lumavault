@@ -166,28 +166,27 @@ export async function getMediaFilePage(
 
 const variantClaim = alias(iamObjectClaims, 'media_file_variant_claim')
 
-/**
- * True when the file's MP4 or one of its video variants still has an active claim, so a file
- * stored only as HLS pieces counts as playable like one with an MP4.
- */
-function hasActiveVideo(db: DbOrTx): SQL<boolean> {
-  return sql<boolean>`${or(
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(iamObjectClaims)
-        .where(activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId)),
-    ),
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(cinemaVideoVariants)
-        .innerJoin(
-          variantClaim,
-          activeClaimOn(variantClaim, cinemaVideoVariants.objectId),
-        )
-        .where(eq(cinemaVideoVariants.mediaFileId, cinemaMediaFiles.id)),
-    ),
+// Whether the joined file's MP4 still has an active claim.
+function hasActiveMp4(db: DbOrTx): SQL<boolean> {
+  return sql<boolean>`${exists(
+    db
+      .select({ one: sql`1` })
+      .from(iamObjectClaims)
+      .where(activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId)),
+  )}`
+}
+
+// Whether one of the joined file's video variants still has an active claim.
+function hasActiveVariant(db: DbOrTx): SQL<boolean> {
+  return sql<boolean>`${exists(
+    db
+      .select({ one: sql`1` })
+      .from(cinemaVideoVariants)
+      .innerJoin(
+        variantClaim,
+        activeClaimOn(variantClaim, cinemaVideoVariants.objectId),
+      )
+      .where(eq(cinemaVideoVariants.mediaFileId, cinemaMediaFiles.id)),
   )}`
 }
 
@@ -202,7 +201,8 @@ async function lookupOriginalForTarget(
     .select({
       targetId: targetTable.id,
       file: cinemaMediaFiles,
-      playable: hasActiveVideo(db),
+      hasMp4: hasActiveMp4(db),
+      hasVariant: hasActiveVariant(db),
     })
     .from(targetTable)
     .leftJoin(
@@ -219,12 +219,13 @@ async function lookupOriginalForTarget(
   if (!row) {
     return { status: 'missing_target' }
   }
-  if (!row.file || !row.playable) {
+  // A file stored only as HLS pieces plays from its variant like one with an MP4.
+  if (!row.file || !(row.hasMp4 || row.hasVariant)) {
     return { status: 'no_file' }
   }
   return {
     status: 'ok',
-    source: { file: row.file },
+    source: { file: row.file, hasMp4: row.hasMp4 },
   }
 }
 

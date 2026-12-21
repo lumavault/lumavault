@@ -65,7 +65,7 @@ export const module: ApiModule = {
         ...(playsHls
           ? [hlsPlaybackSourceToWire(signHlsMasterUrl(file.id))]
           : []),
-        ...(file.objectId !== null
+        ...(lookup.source.hasMp4 && file.objectId !== null
           ? [playbackSourceToWire(file, signMediaUrl(file.objectId))]
           : []),
       ]

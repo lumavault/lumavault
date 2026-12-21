@@ -35,6 +35,10 @@ export function requiredUrlSchema(field: string) {
     .refine((value) => URL.canParse(value), `${field} is not a valid link`)
 }
 
+function hasNoPathSeparator(value: string): boolean {
+  return !/[/\\]/.test(value)
+}
+
 /** Schema for a required, trimmed Storage Gateway object ID without path separators. */
 export function requiredObjectIdSchema(field = 'object_id') {
   return z
@@ -42,7 +46,7 @@ export function requiredObjectIdSchema(field = 'object_id') {
     .trim()
     .min(1, `${field} is required`)
     .refine(
-      (value) => value !== '.' && value !== '..' && !/[/\\]/.test(value),
+      (value) => value !== '.' && value !== '..' && hasNoPathSeparator(value),
       `${field} is not valid`,
     )
 }
@@ -53,7 +57,7 @@ export function optionalFilenameSchema(field: string) {
     .string()
     .trim()
     .max(MAX_FILENAME_LENGTH, `${field} is too long`)
-    .refine((value) => !/[/\\]/.test(value), `${field} is not valid`)
+    .refine(hasNoPathSeparator, `${field} is not valid`)
 }
 
 /** Schema for a required lowercase hex SHA-256 field. */

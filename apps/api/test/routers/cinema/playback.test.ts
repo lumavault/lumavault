@@ -1154,6 +1154,44 @@ describe('a file stored only as HLS pieces', () => {
     expect(await database.db.select().from(cinemaPlaybackEvents)).toEqual([])
   })
 
+  it('offers no MP4 source once the MP4 claim is released and the variant still plays', async () => {
+    const movie = await insertMovie({ title: 'MP4 Released' })
+    const file = await attachClaimedFile({
+      movieId: movie.id,
+      releasedAt: new Date(),
+      hlsVideoObjectId: `obj-released-mp4-video-${randomUUID()}`,
+    })
+    const audioId = `obj-released-mp4-audio-${randomUUID()}`
+    await database.db
+      .insert(iamObjectClaims)
+      .values({ objectId: audioId, app: 'cinema', bytes: 1024n })
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 1,
+      codec: 'aac',
+      channels: 2,
+      isDefault: true,
+      objectId: audioId,
+    })
+    const client = cinemaClient(alice.headers)
+
+    const playback = await client.getPlayback({
+      target: movieRef(movie.id),
+      capabilities: { containers: ['hls', 'mp4'] },
+    })
+    expect(playback.sources.map((source) => source.mimeType)).toEqual([
+      'application/vnd.apple.mpegurl',
+    ])
+    expect(
+      await codeOf(
+        client.getPlayback({
+          target: movieRef(movie.id),
+          capabilities: { containers: ['mp4'] },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+  })
+
   it('is unavailable once its video variant claim is released', async () => {
     const movie = await insertMovie({ title: 'HLS Only, Released' })
     await insertHlsOnlyFile(movie.id, new Date())
