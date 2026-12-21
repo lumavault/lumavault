@@ -46,7 +46,7 @@ struct DownloadStarterTests {
             engine: h.engine,
             store: h.store,
             capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
-            loadPoster: { _ in poster }
+            loadArt: { _ in poster }
         )
     }
 
@@ -160,7 +160,7 @@ struct DownloadStarterTests {
             engine: engine,
             store: store,
             capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
-            loadPoster: { _ in
+            loadArt: { _ in
                 await engine.open(store)
                 return Self.posterBytes
             }
@@ -182,7 +182,7 @@ struct DownloadStarterTests {
             engine: engine,
             store: h.store,
             capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
-            loadPoster: { _ in
+            loadArt: { _ in
                 await owner.signOut(isSignedIn: true, client: nil)
                 return Self.posterBytes
             }
