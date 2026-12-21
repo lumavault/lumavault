@@ -2,7 +2,10 @@ import {
   isActiveJob,
   isJobFor,
 } from '#/data/cinema/download-job/get-download-job.js'
-import { isRelayMode } from '#/data/cinema/download-job/modes.js'
+import {
+  isPriorityAtLeast,
+  isRelayMode,
+} from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
@@ -20,7 +23,7 @@ import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
-import { and, desc, eq, gt, or } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, or } from 'drizzle-orm'
 
 import type { MyRequestItem, RemainingRequests, RequestRow } from './types.js'
 
@@ -135,7 +138,8 @@ export async function getMyLatestRequestedJobs(
 
 /**
  * Episodes of a series whose newest job the viewer has a request on that was auto-queued, so a
- * request the viewer made themselves on a later job wins.
+ * request the viewer made themselves on a later job wins. Jobs that ended without a file or were
+ * cancelled are left out, since those episodes are not coming.
  */
 export async function getMyAutoQueuedEpisodes(
   db: DbOrTx,
@@ -152,7 +156,11 @@ export async function getMyAutoQueuedEpisodes(
     .from(cinemaRequests)
     .innerJoin(t, eq(t.id, cinemaRequests.jobId))
     .where(
-      and(eq(cinemaRequests.userId, userId), eq(t.tmdbSeriesId, tmdbSeriesId)),
+      and(
+        eq(cinemaRequests.userId, userId),
+        eq(t.tmdbSeriesId, tmdbSeriesId),
+        inArray(t.status, ['queued', 'downloading', 'ready']),
+      ),
     )
     .orderBy(t.seasonNumber, t.episodeNumber, desc(t.createdAt), desc(t.id))
   return rows.flatMap((row) =>
@@ -190,11 +198,9 @@ export async function getRemainingRequests(
     .select({ priority: cinemaRequests.priority, mode: cinemaRequests.mode })
     .from(cinemaRequests)
     .where(eq(cinemaRequests.jobId, jobId))
-  // Postgres declares priorities high first, so the enum order is the ranking.
-  const order = cinemaRequests.priority.enumValues
   const priority = rows.reduce<RemainingRequests['priority']>(
     (best, row) =>
-      best === null || order.indexOf(row.priority) < order.indexOf(best)
+      best === null || !isPriorityAtLeast(best, row.priority)
         ? row.priority
         : best,
     null,

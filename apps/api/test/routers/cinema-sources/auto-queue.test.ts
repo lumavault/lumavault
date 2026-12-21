@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { createClient, type Client } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CatalogKind,
+  CinemaService,
+  type Series,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   MissingAudio,
@@ -538,14 +542,48 @@ describe('auto-queued requests', () => {
       })
       return res.episodes.map((e) => e.autoQueued)
     }
+    // GetTitle lists only the stored episodes, S1E1 and S1E2.
+    const title = async () => {
+      const res = await cinemaClient(alice).getTitle({
+        title: {
+          case: 'tmdb',
+          value: { kind: CatalogKind.SERIES, tmdbId: SERIES_TMDB_ID },
+        },
+      })
+      const series = res.title.value as Series
+      return series.seasons.flatMap((s) => s.episodes.map((e) => e.autoQueued))
+    }
     expect(await season(alice)).toEqual([false, true, true, true, false])
     expect(await season(bob)).toEqual([false, false, false, false, false])
+    expect(await title()).toEqual([false, true])
 
     await ctx.db
       .update(cinemaWatchProgress)
       .set({ finished: true })
       .where(eq(cinemaWatchProgress.episodeId, arrived))
     expect(await season(alice)).toEqual([false, false, true, true, false])
+    expect(await title()).toEqual([false, false])
     expect((await myAutoQueued(alice)).S1E2).toBe(false)
+  })
+
+  it('drops the label when the episode’s job ends without a file', async () => {
+    const played = await addEpisodeToLibrary(1, 1)
+    await queueNextEpisodes(ctx, alice.id, played)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'unavailable' })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 3))
+
+    const res = await cinemaClient(alice).getTitleSeason({
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+    })
+    expect(res.episodes.map((e) => e.autoQueued)).toEqual([
+      false,
+      true,
+      false,
+      true,
+      false,
+    ])
   })
 })

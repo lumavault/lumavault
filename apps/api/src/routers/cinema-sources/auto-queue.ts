@@ -1,6 +1,7 @@
 // Keeps a series going while someone watches it: playing an episode auto-queues the next aired
 // ones for that viewer, so they count as the viewer's requests and fair share.
 import { getActiveDownloadJob } from '#/data/cinema/download-job/get-download-job.js'
+import { isPriorityAtLeast } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { getEpisodeTmdbIds } from '#/data/cinema/episode/get-episode.js'
 import {
@@ -8,7 +9,6 @@ import {
   getMyLatestSeriesJob,
 } from '#/data/cinema/request/get-request.js'
 import { listEnabledSources } from '#/data/cinema/source/get-source.js'
-import { cinemaRequestPriority } from '#/db/schemas/cinema/requests.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 
@@ -64,14 +64,12 @@ export async function queueNextEpisodes(
     ),
   ])
   const mineIds = new Set(mine.map((job) => job.id))
-  // Postgres declares priorities high first, so the enum order is the ranking.
-  const rank = cinemaRequestPriority.enumValues
   const due = jobs.filter((job, i) => {
     const current = active[i]
     return !(
       current &&
       mineIds.has(current.id) &&
-      rank.indexOf(current.priority) <= rank.indexOf(job.priority)
+      isPriorityAtLeast(current.priority, job.priority)
     )
   })
   if (due.length === 0) {
