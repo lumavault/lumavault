@@ -460,7 +460,8 @@ export function mountCinemaHlsRoutes(
     )
 
     // DEFAULT=NO so no player turns a track on because a release marked it default.
-    // AUTOSELECT=NO until the Apple app drops its own overlay, or subtitles would show twice.
+    // AUTOSELECT=YES lets Apple's automatic choice show forced lines and follow the Accessibility
+    // caption setting.
     const subtitleNames = formatHlsSubtitleTracks(subtitleTracks)
     for (const [index, track] of subtitleTracks.entries()) {
       const { name, language, sdh } = subtitleNames[index]!
@@ -474,7 +475,7 @@ export function mountCinemaHlsRoutes(
       }
       attributes.push(
         ['DEFAULT', 'NO'],
-        ['AUTOSELECT', 'NO'],
+        ['AUTOSELECT', 'YES'],
         ['FORCED', track.isForced ? 'YES' : 'NO'],
       )
       if (sdh) {

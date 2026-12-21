@@ -35,11 +35,11 @@ final class AVPlayerHostController {
     let model: CinemaPlayerSessionModel
     let player: AVPlayer
     let controller: AVPlayerViewController
-    let subtitles: SubtitleOverlayController
 
     private weak var coordinator: CinemaPlayerCoordinator?
     private let delegateProxy = PlayerControllerDelegateProxy()
     private let audio = AudioTrackSelector()
+    private let subtitles = SubtitleTrackSelector()
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
     private var handledReadyGeneration: Int?
@@ -101,7 +101,6 @@ final class AVPlayerHostController {
         self.coordinator = coordinator
         self.player = AVPlayer()
         self.controller = AVPlayerViewController()
-        self.subtitles = SubtitleOverlayController(player: player, controller: controller)
 
         delegateProxy.owner = self
         Self.prepareAudioSessionAsync()
@@ -160,14 +159,11 @@ final class AVPlayerHostController {
             subtitle: stream.subtitle,
             artwork: nil
         )
-        observeItem(item, stream: stream)
-        player.replaceCurrentItem(with: item)
-        subtitles.setTracks(
-            stream.subtitleTracks,
-            audioLanguage: audio.expectedLanguage(for: stream),
-            sameTitle: loadedTitleKey == stream.titleKey
-        )
+        let sameTitle = loadedTitleKey == stream.titleKey
         loadedTitleKey = stream.titleKey
+        subtitles.detach()
+        observeItem(item, stream: stream, sameTitle: sameTitle)
+        player.replaceCurrentItem(with: item)
 
         // Start buffering and playback immediately when starting from 0 so the player never
         // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
@@ -242,7 +238,7 @@ final class AVPlayerHostController {
         countdownTask = nil
         artworkTask?.cancel()
         artworkTask = nil
-        subtitles.teardown()
+        subtitles.reset()
         audio.reset()
 
         // Stop playback and release media resources immediately before waiting on progress RPC.
@@ -297,7 +293,6 @@ final class AVPlayerHostController {
                 guard let self else { return }
                 if newStatus == .playing {
                     self.wantsAutoPlay = false
-                    self.subtitles.playbackResumed()
                 }
                 if oldStatus == .playing && newStatus == .paused {
                     await self.model.handlePause()
@@ -322,7 +317,7 @@ final class AVPlayerHostController {
         }
     }
 
-    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream) {
+    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream, sameTitle: Bool) {
         let generation = stream.generation
         itemStatusObservation?.invalidate()
         if let endObserver {
@@ -342,7 +337,8 @@ final class AVPlayerHostController {
                     guard let playingItem = self.player.currentItem else { return }
                     let audioLanguage = await self.audio.applyPreferred(to: playingItem, stream: stream)
                     guard self.loadedGeneration == generation, self.player.currentItem != nil else { return }
-                    self.subtitles.audioLanguageChanged(audioLanguage)
+                    await self.subtitles.start(on: playingItem, audioLanguage: audioLanguage, sameTitle: sameTitle)
+                    guard self.loadedGeneration == generation, self.player.currentItem != nil else { return }
                     let durationMs = Self.milliseconds(from: duration)
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {

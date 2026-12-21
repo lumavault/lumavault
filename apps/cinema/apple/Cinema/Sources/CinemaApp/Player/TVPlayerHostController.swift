@@ -15,8 +15,8 @@ final class TVPlayerHostController {
     let player: AVPlayer
     let controller: AVPlayerViewController
 
-    private let subtitles: SubtitleOverlayController
     private let audio = AudioTrackSelector()
+    private let subtitles = SubtitleTrackSelector()
     private weak var coordinator: CinemaPlayerCoordinator?
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
@@ -50,7 +50,6 @@ final class TVPlayerHostController {
         self.coordinator = coordinator
         self.player = AVPlayer()
         self.controller = AVPlayerViewController()
-        self.subtitles = SubtitleOverlayController(player: player, controller: controller)
 
         configureAudioSession()
         controller.player = player
@@ -84,14 +83,11 @@ final class TVPlayerHostController {
             subtitle: stream.subtitle,
             artworkData: nil
         )
-        observeItem(item, stream: stream)
-        player.replaceCurrentItem(with: item)
-        subtitles.setTracks(
-            stream.subtitleTracks,
-            audioLanguage: audio.expectedLanguage(for: stream),
-            sameTitle: loadedTitleKey == stream.titleKey
-        )
+        let sameTitle = loadedTitleKey == stream.titleKey
         loadedTitleKey = stream.titleKey
+        subtitles.detach()
+        observeItem(item, stream: stream, sameTitle: sameTitle)
+        player.replaceCurrentItem(with: item)
 
         artworkTask?.cancel()
         if !stream.artworkURL.isEmpty {
@@ -146,7 +142,7 @@ final class TVPlayerHostController {
 
         await model.handleDismiss()
 
-        subtitles.teardown()
+        subtitles.reset()
         audio.reset()
         loadedTitleKey = nil
         player.pause()
@@ -203,7 +199,7 @@ final class TVPlayerHostController {
         }
     }
 
-    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream) {
+    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream, sameTitle: Bool) {
         let generation = stream.generation
         itemStatusObservation?.invalidate()
         if let endObserver {
@@ -225,7 +221,10 @@ final class TVPlayerHostController {
                     guard !self.isTornDown, self.loadedGeneration == generation, self.player.currentItem != nil else {
                         return
                     }
-                    self.subtitles.audioLanguageChanged(audioLanguage)
+                    await self.subtitles.start(on: playingItem, audioLanguage: audioLanguage, sameTitle: sameTitle)
+                    guard !self.isTornDown, self.loadedGeneration == generation, self.player.currentItem != nil else {
+                        return
+                    }
                     let durationMs = Self.milliseconds(from: duration)
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {

@@ -686,11 +686,11 @@ describe('Cinema HLS playlists', () => {
     )
     const withoutUri = (line: string) => line.replace(/,URI="[^"]+"$/, '')
     expect(subtitleLines.map(withoutUri)).toEqual([
-      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (1)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO',
-      `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (CC)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,CHARACTERISTICS="${HLS_SDH_CHARACTERISTICS}"`,
-      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Spanish",LANGUAGE="es",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO',
-      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (2)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO',
-      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (Forced)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (1)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO',
+      `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (CC)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,CHARACTERISTICS="${HLS_SDH_CHARACTERISTICS}"`,
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Spanish",LANGUAGE="es",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (2)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English (Forced)",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,FORCED=YES',
     ])
     const subtitleUrls = subtitleLines.map(
       (line) => /,URI="([^"]+)"$/.exec(line)![1]!,
@@ -728,11 +728,11 @@ describe('Cinema HLS playlists', () => {
         track.forced,
       ]),
     ).toEqual([
-      ['subs', 'English (1)', 'en', false, false, false],
-      ['subs', 'English (CC)', 'en', false, false, false],
-      ['subs', 'Spanish', 'es', false, false, false],
-      ['subs', 'English (2)', 'en', false, false, false],
-      ['subs', 'English (Forced)', 'en', false, false, true],
+      ['subs', 'English (1)', 'en', false, true, false],
+      ['subs', 'English (CC)', 'en', false, true, false],
+      ['subs', 'Spanish', 'es', false, true, false],
+      ['subs', 'English (2)', 'en', false, true, false],
+      ['subs', 'English (Forced)', 'en', false, true, true],
     ])
 
     // The subtitle playlist is one finished WebVTT piece, as long as the video, linking to the
