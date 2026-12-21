@@ -70,9 +70,11 @@ export function EpisodeRowFrame({
 }) {
   const runtime = formatRuntime(runtimeMinutes)
   return (
-    <li className="flex items-start gap-4 border-b border-border py-4 last:border-b-0 sm:gap-6">
+    // The row wraps: when the actions and a readable text column do not fit beside the art, the
+    // actions move to their own line under them.
+    <li className="flex flex-wrap items-start gap-x-4 gap-y-3 border-b border-border py-4 last:border-b-0 sm:gap-x-6">
       {art}
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-0 flex-[1_1_10rem] flex-col gap-1 sm:flex-[1_1_16rem]">
         <div className="flex items-baseline gap-3">
           <h3 className="text-row min-w-0">
             <TruncatedText>
@@ -169,7 +171,7 @@ function RequestableEpisodeRow({
       }
       badge={episode.progress?.finished ? <WatchedBadge /> : null}
       trailing={
-        <div className="flex shrink-0 items-center gap-1 self-center">
+        <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 self-center">
           <EpisodeRequest
             tmdbSeriesId={tmdbSeriesId}
             seasonNumber={episode.seasonNumber}
