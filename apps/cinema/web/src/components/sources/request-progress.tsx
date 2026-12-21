@@ -3,6 +3,7 @@ import {
   ViewerStep,
   type TitleLiveStats,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
 import { languageName } from '#/components/sources/audio-language-dialog'
@@ -55,30 +56,39 @@ export function RequestProgress({
 }) {
   const step = progress?.step ?? ViewerStep.UNSPECIFIED
   const text = progressText(progress)
+  // A fixed width and one fixed-height slot per line keep the box the same size through every
+  // step and stats update, so the buttons and text around it never move. Text that does not fit
+  // opens in full in a popover.
   return (
     <span
       data-testid="request-progress"
       className={cn(
-        'inline-flex flex-col gap-1 text-sm font-medium text-muted-foreground',
+        'inline-flex w-80 max-w-full flex-col gap-1 text-sm font-medium text-muted-foreground',
         className,
       )}
     >
-      <span>{text}</span>
-      {progress?.audioLanguage ? (
-        <span data-testid="request-audio" className="text-xs font-normal">
-          {languageName(progress.audioLanguage)} audio
-        </span>
-      ) : null}
+      <TruncatedText>{text}</TruncatedText>
+      <span className="h-4 truncate text-xs font-normal">
+        {progress?.audioLanguage ? (
+          <span data-testid="request-audio">
+            {languageName(progress.audioLanguage)} audio
+          </span>
+        ) : null}
+      </span>
       <Progress
         value={overallProgress(step, progress?.percent)}
         aria-label="Downloading to library"
         className="w-28 sm:w-32"
       />
-      <DownloadStats
-        placeInLine={progress?.placeInLine}
-        live={progress?.live}
-        className="text-xs font-normal"
-      />
+      <span className="flex h-5 items-center">
+        <DownloadStats
+          placeInLine={progress?.placeInLine}
+          live={progress?.live}
+          className="min-w-0 flex-nowrap text-xs font-normal"
+          buttonClassName="shrink-0"
+          truncate
+        />
+      </span>
     </span>
   )
 }
