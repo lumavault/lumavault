@@ -13,7 +13,10 @@ import {
   getLibraryMovieById,
   getLibraryMovieByTmdbId,
 } from '#/data/cinema/movie/get-movie-page.js'
-import { getMyLatestRequestedJobs } from '#/data/cinema/request/get-request.js'
+import {
+  getMyAutoQueuedEpisodes,
+  getMyLatestRequestedJobs,
+} from '#/data/cinema/request/get-request.js'
 import {
   getLibrarySeriesById,
   getLibrarySeriesByTmdbId,
@@ -130,7 +133,7 @@ async function getSeriesTitle(
   }
   // A playable episode is playable whatever its jobs say, so only the rest need a lookup.
   const missing = episodes.filter((ep) => ep.addedAt === null)
-  const [jobs, details, tmdb] = await Promise.all([
+  const [jobs, autoQueued, details, tmdb] = await Promise.all([
     getMyLatestRequestedJobs(
       ctx.db,
       userId,
@@ -141,6 +144,7 @@ async function getSeriesTitle(
         episodeNumber: ep.episodeNumber,
       })),
     ),
+    getMyAutoQueuedEpisodes(ctx.db, userId, series.tmdbId),
     getTitleDetails(ctx.db, { kind: 'series', id: series.id }),
     // Only the season list comes from TMDB; stored episodes list without it.
     fetchTitleDetails(ctx, 'series', series.tmdbId),
@@ -156,6 +160,12 @@ async function getSeriesTitle(
       titleStateOf(ep.addedAt !== null, jobByEpisode.get(episodeKey(ep))),
     ]),
   )
+  const autoKeys = new Set(autoQueued.map(episodeKey))
+  const autoQueuedIds = new Set(
+    episodes
+      .filter((ep) => autoKeys.has(episodeKey(ep)) && !ep.progress?.finished)
+      .map((ep) => ep.id),
+  )
   const artUrl = createArtUrlSigner(ctx)
   return {
     kind: CatalogKind.SERIES,
@@ -163,7 +173,7 @@ async function getSeriesTitle(
     state: seriesStateOf(episodes, states),
     title: {
       case: 'series',
-      value: seriesToWire(series, episodes, artUrl, states),
+      value: seriesToWire(series, episodes, artUrl, states, autoQueuedIds),
     },
     ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
     seasons: catalogSeasonSummariesToWire(tmdb?.seasons ?? []),

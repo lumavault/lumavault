@@ -47,6 +47,7 @@ function groupSeasons(
   episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
   states: Map<string, TitleState> | undefined,
+  autoQueued: Set<string> | undefined,
 ): MessageInitShape<typeof SeasonSchema>[] {
   const seasons: {
     seasonNumber: number
@@ -56,6 +57,7 @@ function groupSeasons(
     const wire = {
       ...episodeToWire(ep, artUrl),
       state: states?.get(ep.id) ?? TitleState.UNSPECIFIED,
+      autoQueued: autoQueued?.has(ep.id) ?? false,
     }
     const last = seasons[seasons.length - 1]
     if (last && last.seasonNumber === ep.seasonNumber) {
@@ -69,17 +71,18 @@ function groupSeasons(
 
 /**
  * A series with its episodes, file or not, grouped into ascending seasons. Each episode carries
- * its state when states has it.
+ * its state when states has it, and is marked auto-queued when autoQueued has its ID.
  */
 export function seriesToWire(
   series: CatalogSeriesSummary,
   episodes: CatalogEpisode[],
   artUrl: ArtUrlSigner,
   states?: Map<string, TitleState>,
+  autoQueued?: Set<string>,
 ): MessageInitShape<typeof SeriesSchema> {
   return {
     ...seriesBaseFields(series, artUrl),
-    seasons: groupSeasons(episodes, artUrl, states),
+    seasons: groupSeasons(episodes, artUrl, states, autoQueued),
   }
 }
 

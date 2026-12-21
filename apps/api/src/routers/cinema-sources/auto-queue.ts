@@ -1,6 +1,7 @@
-// Keeps a series going while someone watches it: playing an episode queues the next aired one
-// for that viewer, as if they had asked for it, so it counts as their request and fair share.
+// Keeps a series going while someone watches it: playing an episode auto-queues the next aired
+// ones for that viewer, so they count as the viewer's requests and fair share.
 import { getActiveDownloadJob } from '#/data/cinema/download-job/get-download-job.js'
+import { isPriorityAtLeast } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { getEpisodeTmdbIds } from '#/data/cinema/episode/get-episode.js'
 import {
@@ -12,54 +13,73 @@ import type { ModuleContext } from '#/server/modules.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 
 import { joinOrQueueJob } from './join-job.js'
-import { planNextEpisode } from './request-plan.js'
+import { planNextEpisodes } from './request-plan.js'
 
 /**
- * Queues the episode after a library episode a viewer just started, medium and When ready, or
- * raises its active job to medium. A new job takes the audio choice of the viewer's newest job on
- * the series. Returns the job, or null when nothing was done: no enabled
- * source, a full library, no next aired episode, the next one already in the
- * library, or the viewer already on its job at medium or higher.
+ * Auto-queues the aired episodes after a library episode a viewer just started, When ready, the
+ * next one medium and the rest low, or raises their active jobs to that. New jobs take the audio
+ * choice of the viewer's newest job on the series. Returns the jobs queued or joined, in episode
+ * order. An episode is skipped when it is in the library or the viewer is already on its job at
+ * that priority or higher. Nothing is queued with no enabled source or a full library.
  */
-export async function queueNextEpisode(
+export async function queueNextEpisodes(
   ctx: ModuleContext,
   userId: string,
   episodeId: string,
-): Promise<DownloadJobRow | null> {
+): Promise<DownloadJobRow[]> {
   const [sources, played, storage] = await Promise.all([
     listEnabledSources(ctx.db),
     getEpisodeTmdbIds(ctx.db, episodeId),
     getCinemaLibraryStorage(ctx),
   ])
   if (sources.length === 0 || !played) {
-    return null
+    return []
   }
   if (storage.capBytes !== null && storage.usedBytes >= storage.capBytes) {
-    return null
+    return []
   }
   const [planned, latest] = await Promise.all([
-    planNextEpisode(ctx, played, userId),
+    planNextEpisodes(ctx, played, userId),
     getMyLatestSeriesJob(ctx.db, userId, played.tmdbSeriesId),
   ])
-  if (!planned) {
-    return null
+  if (planned.length === 0) {
+    return []
   }
   // The viewer keeps watching in the audio language they last asked for on this series, even
   // when that job fell back to English.
-  const job = latest
-    ? {
-        ...planned,
+  const jobs = latest
+    ? planned.map((job) => ({
+        ...job,
         audioLanguage: latest.requestedAudioLanguage,
         whenAudioMissing: latest.whenAudioMissing,
-      }
+      }))
     : planned
   // Replaying an episode must not log another join on a job the viewer already asked for.
-  const [active, [mine]] = await Promise.all([
-    getActiveDownloadJob(ctx.db, job.target),
-    getMyLatestRequestedJobs(ctx.db, userId, [job.target]),
+  const [active, mine] = await Promise.all([
+    Promise.all(jobs.map((job) => getActiveDownloadJob(ctx.db, job.target))),
+    getMyLatestRequestedJobs(
+      ctx.db,
+      userId,
+      jobs.map((job) => job.target),
+    ),
   ])
-  if (active && active.priority !== 'low' && mine?.id === active.id) {
-    return null
+  const mineIds = new Set(mine.map((job) => job.id))
+  const due = jobs.filter((job, i) => {
+    const current = active[i]
+    return !(
+      current &&
+      mineIds.has(current.id) &&
+      isPriorityAtLeast(current.priority, job.priority)
+    )
+  })
+  if (due.length === 0) {
+    return []
   }
-  return ctx.db.transaction((tx) => joinOrQueueJob(tx, userId, job))
+  return ctx.db.transaction(async (tx) => {
+    const joined: DownloadJobRow[] = []
+    for (const job of due) {
+      joined.push(await joinOrQueueJob(tx, userId, job))
+    }
+    return joined
+  })
 }

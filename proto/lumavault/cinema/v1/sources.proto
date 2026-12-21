@@ -526,6 +526,9 @@ message MyRequest {
   string poster_url = 11;
   // Episode still link served through the API image proxy, empty for a movie or when unknown.
   string still_url = 12;
+  // True for an episode queued automatically, after one the caller played or asked for, that
+  // the caller has not finished watching. Requesting the episode makes it the caller's own.
+  bool auto_queued = 13;
 }
 
 message ListMyRequestsRequest {}

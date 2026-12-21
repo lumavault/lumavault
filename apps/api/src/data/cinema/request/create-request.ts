@@ -9,7 +9,8 @@ import { and, eq, gt, inArray } from 'drizzle-orm'
 
 /**
  * Records a viewer's request for a job's title. Asking again keeps one row and raises its
- * priority and mode when the new one is higher or faster.
+ * priority and mode when the new one is higher or faster. A request the viewer makes themselves
+ * turns an auto-queued row into their own; an auto-queued one never relabels their own.
  */
 export async function createOrRaiseRequest(
   db: DbOrTx,
@@ -18,6 +19,7 @@ export async function createOrRaiseRequest(
     jobId: string
     priority: RequestPriorityValue
     mode: RequestModeValue
+    autoQueued: boolean
   },
 ): Promise<void> {
   const t = cinemaRequests
@@ -41,4 +43,10 @@ export async function createOrRaiseRequest(
     .update(t)
     .set({ priority: input.priority })
     .where(and(sameRow, gt(t.priority, input.priority)))
+  if (!input.autoQueued) {
+    await db
+      .update(t)
+      .set({ autoQueued: false })
+      .where(and(sameRow, eq(t.autoQueued, true)))
+  }
 }
