@@ -101,8 +101,8 @@ is not covered here.
 ## 3. Get the stack files
 
 Pick the version to run. Each image is tagged with the full git commit it was built from, and
-all four images share one tag. Use a commit on `main` whose "Publish images" run finished, from
-the repository's Actions tab.
+all four images share one tag. Use a commit on `main` whose "Publish images" and "CI" runs both
+passed, from the repository's Actions tab.
 
 Make a folder for the stack and download the compose file and the settings template from that
 commit:
@@ -481,11 +481,19 @@ Sign in to the NAS over SSH and run the upgrade script in the stack folder:
 cd ~/lumavault && ./upgrade.sh
 ```
 
-It upgrades to the newest commit on `main` whose images are published. To pick the version
-yourself, add its commit hash, full or short:
+It upgrades to the newest commit on `main` whose images are published and whose CI run on
+`main` passed. To pick the version yourself, add its commit hash, full or short:
 
 ```bash
 ./upgrade.sh 28335bd
+```
+
+A commit gets its images about two minutes after it lands, while CI is still testing it. Naming
+a commit takes it as soon as its images exist, without waiting for CI, and warns when CI has not
+passed for it. To take the newest commit on `main` that way, name `main`:
+
+```bash
+./upgrade.sh main
 ```
 
 The script does the risky checks while the old version is still serving:
@@ -499,9 +507,9 @@ The script does the risky checks while the old version is still serving:
   upgraded, and starts the stack again. It waits until every container is healthy.
 - Downloads that were running start again from the beginning once the stack is back.
 
-It ends by saying whether newer commits on `main` are still waiting for their images. A commit
-gets its images a few minutes after it lands, once its tests pass, so run the script again later
-to pick those up.
+It ends by listing the newer commits on `main` it skipped, and why: no images yet, or tests
+still running or failed. Run the script again later to pick those up. The script reads CI
+results from GitHub with `jq`, which UGOS Pro includes.
 
 To upgrade by hand instead, set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit, download
 that commit's `compose.yaml` as in step 3, run `docker compose stop downloader`, then
