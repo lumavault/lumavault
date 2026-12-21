@@ -480,7 +480,7 @@ describe('Player subtitles from the playlist', () => {
     expect(screen.queryByRole('option', { name: /Show more/ })).toBeNull()
   })
 
-  it('moves captions as the controls hide and show', async () => {
+  it('moves captions as the controls hide and show, and keeps them in full screen', async () => {
     rememberSubtitles(true, 'en')
     renderLibraryTitle()
     const { video, textTracks } = await playlistLoads([entry('English', 'en')])
@@ -496,6 +496,17 @@ describe('Player subtitles from the playlist', () => {
     act(() => vi.advanceTimersByTime(3_000))
     expect(overlay).toHaveAttribute('data-controls-visible', 'false')
     expect(overlay).toHaveClass('bottom-8')
+
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      value: document.documentElement,
+    })
+    fireEvent(document, new Event('fullscreenchange'))
+    expect(screen.getByTestId('subtitle-overlay')).toBeVisible()
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      value: null,
+    })
   })
 
   it('turns on English subtitles when the original audio is not English', async () => {

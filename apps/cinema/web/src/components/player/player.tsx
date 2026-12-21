@@ -94,8 +94,6 @@ interface PlayerProps {
   onCheckFile?: () => Promise<string>
 }
 
-// A file's tracks never reach the playlist subtitle hook.
-
 type PlayerFailure = 'unsupported' | 'failed'
 
 interface ViewerSettings {
