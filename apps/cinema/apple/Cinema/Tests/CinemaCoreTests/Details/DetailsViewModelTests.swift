@@ -275,6 +275,23 @@ struct DetailsViewModelTests {
         #expect(viewModel.download(for: available)?.state == .waiting)
         #expect(client.startedDownloads() == [.episode(id: "e1")])
     }
+
+    @Test @MainActor func anEpisodeRefusalNamesTheEpisode() async {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var episode = Lumavault_Cinema_V1_Episode()
+        episode.id = "e1"
+        episode.seasonNumber = 2
+        episode.episodeNumber = 3
+        episode.available = true
+        let client = FakeDetailsCinemaClient(
+            downloadResponse: .failure(ConnectError(code: .failedPrecondition, message: "no playable variant"))
+        )
+        let viewModel = SeriesDetailViewModel(seriesID: "s1", client: client, downloads: DownloadStarterTests.starter(h, client: client))
+
+        await viewModel.startDownload(episode)
+        #expect(viewModel.actionError == "S2 E3: Can't download to this device yet.")
+    }
     #endif
 }
 

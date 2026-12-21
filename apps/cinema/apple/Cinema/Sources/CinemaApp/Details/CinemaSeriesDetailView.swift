@@ -215,6 +215,11 @@ public struct CinemaSeriesDetailView: View {
         .task {
             await viewModel.loadIfNeeded()
         }
+        #if os(iOS)
+        .task {
+            await viewModel.activateDownloads()
+        }
+        #endif
         .onChange(of: router.playbackRevision) { _, _ in
             Task { await viewModel.refresh() }
         }

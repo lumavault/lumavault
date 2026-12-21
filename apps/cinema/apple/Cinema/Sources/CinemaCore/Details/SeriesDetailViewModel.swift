@@ -157,9 +157,6 @@ public final class SeriesDetailViewModel {
     }
 
     public func loadIfNeeded() async {
-        #if !os(tvOS)
-        await downloads?.activate()
-        #endif
         if case .loaded = state {
             return
         }
@@ -252,6 +249,11 @@ public final class SeriesDetailViewModel {
 
 #if !os(tvOS)
 extension SeriesDetailViewModel {
+    // Opens the person's downloads, alongside loading the series, so rows show their state.
+    public func activateDownloads() async {
+        await downloads?.activate()
+    }
+
     public func download(for episode: Lumavault_Cinema_V1_Episode) -> DownloadEntry? {
         downloads?.entry(for: .episode(id: episode.id))
     }
@@ -259,7 +261,8 @@ extension SeriesDetailViewModel {
     // Available episodes offer Download. One already on the device keeps its control after it
     // leaves the library, so it can still be deleted.
     public func offersDownload(_ episode: Lumavault_Cinema_V1_Episode) -> Bool {
-        downloads != nil && (episode.available || download(for: episode) != nil)
+        guard let downloads, !downloads.isIndexUnreadable else { return false }
+        return episode.available || download(for: episode) != nil
     }
 
     public func isStartingDownload(_ episode: Lumavault_Cinema_V1_Episode) -> Bool {
@@ -269,7 +272,7 @@ extension SeriesDetailViewModel {
     public func startDownload(_ episode: Lumavault_Cinema_V1_Episode) async {
         guard let downloads else { return }
         actionError = nil
-        actionError = await downloads.start(.episode(id: episode.id))
+        actionError = Self.episodeMessage(await downloads.start(.episode(id: episode.id)), episode)
     }
 
     public func pauseDownload(_ episode: Lumavault_Cinema_V1_Episode) {
@@ -281,7 +284,16 @@ extension SeriesDetailViewModel {
     }
 
     public func deleteDownload(_ episode: Lumavault_Cinema_V1_Episode) async {
-        await downloads?.delete(.episode(id: episode.id))
+        guard let downloads else { return }
+        actionError = nil
+        actionError = Self.episodeMessage(await downloads.delete(.episode(id: episode.id)), episode)
+    }
+
+    // The page shows one message for every row, so it names the episode.
+    private static func episodeMessage(_ message: String?, _ episode: Lumavault_Cinema_V1_Episode) -> String? {
+        message.map {
+            "\(CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber)): \($0)"
+        }
     }
 }
 #endif

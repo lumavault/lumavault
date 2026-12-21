@@ -10,7 +10,7 @@ import Testing
 @MainActor
 @Suite
 struct DownloadStarterTests {
-    static let posterBytes = Data("poster".utf8)
+    nonisolated static let posterBytes = Data("poster".utf8)
     static let expiresAt = Date(timeIntervalSince1970: 1_600_000)
 
     static func movieResponse(id: String = "m1") -> Lumavault_Cinema_V1_StartDownloadResponse {
@@ -149,6 +149,57 @@ struct DownloadStarterTests {
         #expect(!FileManager.default.fileExists(atPath: oldPosterURL.path))
     }
 
+    @Test func aSignOutDuringTheStartDropsIt() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let engine = h.engine!
+        let store = h.store
+        // The owner's delete routine reopens the folder while the poster loads.
+        let starter = DownloadStarter(
+            client: FakeDetailsCinemaClient(downloadResponse: .success(Self.movieResponse())),
+            engine: engine,
+            store: store,
+            capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
+            loadPoster: { _ in
+                await engine.open(store)
+                return Self.posterBytes
+            }
+        )
+
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        #expect(engine.entries.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: store.folder.path))
+        #expect(h.wifi.started.isEmpty)
+    }
+
+    @Test func aTitleAlreadyDownloadingIsNotStartedAgain() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let client = FakeDetailsCinemaClient(downloadResponse: .success(Self.movieResponse()))
+        let starter = Self.starter(h, client: client)
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+
+        // As from the same title open in another tab.
+        #expect(await Self.starter(h, client: client).start(.movie(id: "m1")) == nil)
+
+        #expect(client.startedDownloads().count == 1)
+        #expect(h.wifi.started.count == 1)
+    }
+
+    @Test func anUnreadableIndexStartsNothing() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        try FileManager.default.createDirectory(at: h.store.folder, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: h.store.indexURL)
+        let client = FakeDetailsCinemaClient(downloadResponse: .success(Self.movieResponse()))
+        let starter = Self.starter(h, client: client)
+        await starter.activate()
+
+        #expect(starter.isIndexUnreadable)
+        #expect(await starter.start(.movie(id: "m1")) == DownloadStarter.failedMessage)
+        #expect(client.startedDownloads().isEmpty)
+    }
+
     @Test func pauseResumeAndDeleteReachTheEngine() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
@@ -163,7 +214,7 @@ struct DownloadStarterTests {
         await starter.resume(target)
         #expect(starter.entry(for: target)?.state == .waiting)
 
-        await starter.delete(target)
+        #expect(await starter.delete(target) == nil)
         #expect(starter.entry(for: target) == nil)
         #expect(try h.saved().isEmpty)
     }

@@ -93,9 +93,6 @@ public final class MovieDetailViewModel {
     #endif
 
     public func loadIfNeeded() async {
-        #if !os(tvOS)
-        await downloads?.activate()
-        #endif
         if case .loaded = state {
             return
         }
@@ -167,10 +164,15 @@ extension MovieDetailViewModel {
         downloads?.entry(for: target)
     }
 
+    // Opens the person's downloads, alongside loading the movie, so the page shows its state.
+    public func activateDownloads() async {
+        await downloads?.activate()
+    }
+
     // Available movies offer Download. One already on the device keeps its control after it
     // leaves the library, so it can still be deleted.
     public var offersDownload: Bool {
-        guard downloads != nil, case .loaded(let model) = state else { return false }
+        guard let downloads, !downloads.isIndexUnreadable, case .loaded(let model) = state else { return false }
         return model.isAvailable || download != nil
     }
 
@@ -193,7 +195,9 @@ extension MovieDetailViewModel {
     }
 
     public func deleteDownload() async {
-        await downloads?.delete(target)
+        guard let downloads else { return }
+        actionError = nil
+        actionError = await downloads.delete(target)
     }
 }
 #endif

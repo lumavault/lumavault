@@ -47,8 +47,17 @@ public final class DownloadStarter {
     }
 
     public func entry(for target: PlaybackTarget) -> DownloadEntry? {
-        guard engine.store?.folder == store.folder else { return nil }
+        guard isOpen else { return nil }
         return engine.entry(target.id)
+    }
+
+    // Set when the person's index exists but can't be read, so nothing can be added to it.
+    public var isIndexUnreadable: Bool {
+        isOpen && engine.isIndexUnreadable
+    }
+
+    private var isOpen: Bool {
+        engine.store?.folder == store.folder
     }
 
     public func isStarting(_ target: PlaybackTarget) -> Bool {
@@ -62,6 +71,13 @@ public final class DownloadStarter {
         defer { startingIDs.remove(target.id) }
 
         await activate()
+        guard isOpen, !engine.isIndexUnreadable else { return Self.failedMessage }
+        // A sign-out, a person switch or lost access while this start waits deletes the
+        // folder and reopens it; the start must not bring the download back.
+        let openCount = engine.openCount
+        var isCurrent: Bool { engine.openCount == openCount }
+        guard !isListed(target) else { return nil }
+
         let response: Lumavault_Cinema_V1_StartDownloadResponse
         do {
             response = try await client.startDownload(target: target, capabilities: capabilities())
@@ -75,7 +91,11 @@ public final class DownloadStarter {
             return Self.failedMessage
         }
 
-        let posterPath = await savePoster(from: response.hasMovie ? response.movie.posterURL : response.series.posterURL)
+        let posterURL = response.hasMovie ? response.movie.posterURL : response.series.posterURL
+        let posterData = posterURL.isEmpty ? nil : await loadPoster(posterURL)
+        // Another page may have started this title meanwhile.
+        guard isCurrent, !isListed(target) else { return nil }
+        let posterPath = savePoster(posterData)
         let entry = DownloadEntry(
             target: target,
             mediaFileID: response.mediaFileID,
@@ -104,15 +124,25 @@ public final class DownloadStarter {
         await engine.resume(target.id)
     }
 
-    public func delete(_ target: PlaybackTarget) async {
-        guard let entry = entry(for: target) else { return }
-        await engine.delete(entry)
+    // Returns a message to show when the download could not be deleted.
+    public func delete(_ target: PlaybackTarget) async -> String? {
+        guard let entry = entry(for: target) else { return nil }
+        guard await engine.delete(entry) else {
+            return engine.errorMessage ?? DownloadEngine.deleteFailedMessage
+        }
+        return nil
+    }
+
+    // Listed and not stopped: a stopped download is what Download again replaces.
+    private func isListed(_ target: PlaybackTarget) -> Bool {
+        guard let entry = entry(for: target) else { return false }
+        return entry.state != .stopped
     }
 
     // A fresh name each time, because starting over deletes the old entry's poster after this
     // one is written.
-    private func savePoster(from url: String) async -> String {
-        guard !url.isEmpty, let data = await loadPoster(url) else { return "" }
+    private func savePoster(_ data: Data?) -> String {
+        guard let data else { return "" }
         let name = "poster-\(UUID().uuidString)"
         do {
             try FileManager.default.createDirectory(

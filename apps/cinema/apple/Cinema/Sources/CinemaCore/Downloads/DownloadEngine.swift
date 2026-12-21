@@ -33,6 +33,9 @@ public final class DownloadEngine {
     public internal(set) var errorMessage: String?
     public internal(set) var allowsCellular: Bool
     public internal(set) var store: DownloadIndexStore?
+    // Bumped each time a folder is opened, including reopening the same one after its
+    // downloads were deleted, so work begun before then can tell it is stale.
+    @ObservationIgnored public internal(set) var openCount = 0
 
     struct TaskRef: Hashable {
         var network: DownloadNetwork
@@ -142,6 +145,7 @@ public final class DownloadEngine {
 
     func open(_ store: DownloadIndexStore) {
         self.store = store
+        openCount += 1
         tasks = [:]
         starting = []
         failureCounts = [:]
