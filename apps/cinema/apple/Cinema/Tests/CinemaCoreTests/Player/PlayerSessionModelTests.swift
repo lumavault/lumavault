@@ -785,6 +785,16 @@ struct LocalPlaybackTests {
         await model.handlePause()
         #expect(client.progressReports().count == 2)
         #expect(local.queued.count == 1)
+
+        // Connect reports a failed DNS lookup as unknown, with the URL error beside it.
+        client.enqueueReportError(ConnectError(
+            code: .unknown,
+            message: "A server with the specified hostname could not be found.",
+            exception: URLError(.dnsLookupFailed)
+        ))
+        await model.handleTimeTick(positionMs: 22_000, durationMs: 100_000, isPlaying: false)
+        await model.handlePause()
+        #expect(local.queued.last?.positionMs == 22_000)
     }
 
     @Test @MainActor func aStreamsFailedReportIsNotQueued() async {

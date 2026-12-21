@@ -460,9 +460,11 @@ public final class CinemaPlayerSessionModel {
         }
     }
 
+    // Connect reports some lost connections, such as a failed DNS lookup, as unknown, with the
+    // URL error kept beside it.
     private static func isNetworkFailure(_ error: Error) -> Bool {
         if let error = error as? ConnectError {
-            return error.code == .unavailable || error.code == .deadlineExceeded
+            return error.code == .unavailable || error.code == .deadlineExceeded || error.exception is URLError
         }
         return error is URLError
     }
