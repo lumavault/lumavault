@@ -50,7 +50,25 @@ function textStyleOf(node: HTMLElement | null): React.CSSProperties {
 }
 
 // The popover keeps its own 10px padding, 6px more than the line's 4px.
+const POPOVER_PADDING = 10
 const POPOVER_INSET = 6
+// The widest the popover gets, 24rem, and the gap it keeps from the screen's right edge.
+const POPOVER_MAX_WIDTH = 384
+const VIEWPORT_MARGIN = 8
+
+// Caps the popover at the room right of the text, so it opens over the text instead of sliding left.
+function roomRightOf(node: HTMLElement | null): React.CSSProperties {
+  if (!node) {
+    return {}
+  }
+  const left = node.getBoundingClientRect().left - POPOVER_PADDING
+  return {
+    maxWidth: Math.min(
+      POPOVER_MAX_WIDTH,
+      window.innerWidth - left - VIEWPORT_MARGIN,
+    ),
+  }
+}
 
 interface TruncatedTextProps {
   children: React.ReactNode
@@ -101,7 +119,10 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
       open={open}
       onOpenChange={(next) => {
         if (next) {
-          setTextStyle(textStyleOf(ref.current))
+          setTextStyle({
+            ...textStyleOf(ref.current),
+            ...roomRightOf(ref.current),
+          })
         }
         setOpen(next)
       }}
