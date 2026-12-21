@@ -1,16 +1,11 @@
 import type * as React from 'react'
 import type { Episode } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@lumavault/ui/components/ui/dropdown-menu'
+import { DropdownMenuItem } from '@lumavault/ui/components/ui/dropdown-menu'
 import { cn } from '@lumavault/ui/lib/utils'
 import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import { EpisodeRequest } from '#/components/sources/episode-request'
+import { MoreMenu } from '#/components/sources/more-menu'
 import type { RequestStatuses } from '#/components/sources/use-request-status'
 import type { Requestable } from '#/components/sources/use-requestable'
 import { NOT_AVAILABLE_ART_CLASS } from '#/components/title/not-available'
@@ -19,33 +14,18 @@ import { ProgressBar } from '#/components/title/progress-bar'
 import { TitleArt } from '#/components/title/title-art'
 import { useSetWatched } from '#/components/title/use-title-actions'
 import { formatRuntime } from '#/lib/format'
-import { CheckIcon, EllipsisIcon, PlayIcon, RotateCcwIcon } from 'lucide-react'
+import { CheckIcon, PlayIcon, RotateCcwIcon } from 'lucide-react'
 
-function EpisodeMenu({ episode }: { episode: Episode }) {
+function WatchedMenuItem({ episode }: { episode: Episode }) {
   const playable = { case: 'episodeId', value: episode.id } as const
   const watched = Boolean(episode.progress?.finished)
   const { setWatched } = useSetWatched()
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-lg"
-            aria-label={`More for episode ${episode.episodeNumber}`}
-          />
-        }
-      >
-        <EllipsisIcon className="size-5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-48">
-        <DropdownMenuItem onClick={() => setWatched(playable, !watched)}>
-          {watched ? <RotateCcwIcon /> : <CheckIcon />}
-          {watched ? 'Mark unwatched' : 'Mark watched'}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <DropdownMenuItem onClick={() => setWatched(playable, !watched)}>
+      {watched ? <RotateCcwIcon /> : <CheckIcon />}
+      {watched ? 'Mark unwatched' : 'Mark watched'}
+    </DropdownMenuItem>
   )
 }
 
@@ -189,8 +169,8 @@ function RequestableEpisodeRow({
             inLibrary={stored}
             requestable={requestable}
             autoQueued={episode.autoQueued}
+            menuItems={stored ? <WatchedMenuItem episode={episode} /> : null}
           />
-          {stored ? <EpisodeMenu episode={episode} /> : null}
         </div>
       }
     />
@@ -230,7 +210,11 @@ function EpisodeRow({ episode }: { episode: Episode }) {
       }
       badge={watched ? <WatchedBadge /> : null}
       note={episode.autoQueued ? <AutoQueuedNote /> : null}
-      trailing={<EpisodeMenu episode={episode} />}
+      trailing={
+        <MoreMenu label={`episode ${episode.episodeNumber}`}>
+          <WatchedMenuItem episode={episode} />
+        </MoreMenu>
+      }
     />
   )
 }
