@@ -1,3 +1,4 @@
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   ViewerStep,
@@ -289,6 +290,13 @@ export function useCancelMyRequest(
         queryClient.invalidateQueries({
           queryKey: createConnectQueryKey({
             schema: CinemaSourcesService.method.listMyRequests,
+            cardinality: 'finite',
+          }),
+        }),
+        // A request or cancel can change an episode's auto-queued label.
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.getTitleSeason,
             cardinality: 'finite',
           }),
         }),

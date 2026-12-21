@@ -202,16 +202,10 @@ describe('Super-Admin households route (/admin/households)', () => {
     const fullView = await screen.findByRole('dialog', { name: 'Households' })
     expect(within(fullView).getByText('Full House')).toBeInTheDocument()
 
-    // The hidden cap status column feeds filters only, so search never matches its words.
-    const search = within(fullView).getByRole('textbox', {
-      name: 'Search Households',
-    })
-    fireEvent.change(search, { target: { value: 'over' } })
+    // A server-paged table cannot search the loaded page alone, so its full view has no page-only box.
     expect(
-      await within(fullView).findByText('No rows match these filters.'),
-    ).toBeInTheDocument()
-    fireEvent.change(search, { target: { value: '' } })
-    expect(await within(fullView).findByText('Full House')).toBeInTheDocument()
+      within(fullView).queryByRole('textbox', { name: 'Search Households' }),
+    ).not.toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'j' })
     fireEvent.keyDown(window, { key: 'Enter' })
@@ -295,5 +289,56 @@ describe('Super-Admin households route (/admin/households)', () => {
 
     expect(await within(fullView).findByText('Second Home')).toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: 'Households' })).toBe(fullView)
+  })
+
+  it('searches every household on the server, from its first page', async () => {
+    const household = (id: string, name: string) => ({
+      household: {
+        id,
+        name,
+        ownerUserId: `owner-${id}`,
+        allowance: {
+          storageCapBytes: 100n * 1024n ** 3n,
+          enabledApps: [App.PHOTOS],
+          memberLimit: 2,
+        },
+      },
+      usage: { usedBytes: 0n, reservedBytes: 0n, remainingBytes: 0n },
+      memberCount: 1,
+    })
+    const requests: { query: string; pageToken: string }[] = []
+    renderPortal({
+      initialPath: '/admin/households',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listHouseholds: (req) => {
+          requests.push({ query: req.query, pageToken: req.pageToken })
+          if (req.query === 'far') {
+            return create(ListHouseholdsResponseSchema, {
+              households: [household('house-9', 'Far Away Home')],
+            })
+          }
+          return req.pageToken === 'page-2'
+            ? create(ListHouseholdsResponseSchema, {
+                households: [household('house-2', 'Second Home')],
+              })
+            : create(ListHouseholdsResponseSchema, {
+                households: [household('house-1', 'First Home')],
+                nextPageToken: 'page-2',
+              })
+        },
+      },
+    })
+
+    await screen.findByText('First Home')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Second Home')
+
+    fireEvent.change(screen.getByLabelText('Search households or owners'), {
+      target: { value: 'far' },
+    })
+
+    expect(await screen.findByText('Far Away Home')).toBeInTheDocument()
+    expect(requests.at(-1)).toEqual({ query: 'far', pageToken: '' })
   })
 })

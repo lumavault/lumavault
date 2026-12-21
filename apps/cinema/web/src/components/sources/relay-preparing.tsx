@@ -30,9 +30,16 @@ import { MODE_TEXT } from '#/components/sources/request-progress'
 import { CheckIcon, CircleIcon, LoaderCircleIcon } from 'lucide-react'
 
 // The viewer's own active request for this title, which Cancel withdraws. Undefined when
-// someone else asked for it, so there is nothing of theirs to take back.
-export function useMyActiveRequestId(target: SourceTarget): string | undefined {
-  const requests = useQuery(CinemaSourcesService.method.listMyRequests, {})
+// someone else asked for it, so there is nothing of theirs to take back, or while disabled.
+export function useMyActiveRequestId(
+  target: SourceTarget,
+  enabled = true,
+): string | undefined {
+  const requests = useQuery(
+    CinemaSourcesService.method.listMyRequests,
+    {},
+    { enabled },
+  )
   return requests.data?.requests.find(
     (request) =>
       request.target &&

@@ -53,7 +53,9 @@ function useTitleSeason(
   const query = useQuery(
     CinemaService.method.getTitleSeason,
     { tmdbSeriesId, seasonNumber },
-    { enabled: seasonNumber !== undefined },
+    // Read again on every visit: playback auto-queues episodes in the background, and their
+    // labels should show when the viewer comes back from the player.
+    { enabled: seasonNumber !== undefined, refetchOnMount: 'always' },
   )
   const episodes = query.data
     ? [...query.data.episodes].sort((a, b) => a.episodeNumber - b.episodeNumber)
@@ -276,6 +278,7 @@ export function SeriesRequestAction({
         titleState={first.state}
         inLibrary={first.id !== ''}
         requestable={requestable}
+        autoQueued={first.autoQueued}
       />
       {requestable === 'unknown' ? <RetryButton /> : null}
     </>

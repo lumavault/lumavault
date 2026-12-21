@@ -181,6 +181,10 @@ service CinemaSourcesService {
   // downloader preempts a When ready job to make room for a Play now job, and for each
   // unfinished job when the downloader shuts down.
   rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
+
+  // Returns the quality copies to make from the leased job's converted video, in the order to
+  // make them, from what the downloader probed. Empty when the video gets no copies.
+  rpc PlanCopies(PlanCopiesRequest) returns (PlanCopiesResponse);
 }
 
 // A movie or episode identified by its catalog IDs, as SearchCatalog returns them.
@@ -396,6 +400,37 @@ enum VideoCodec {
   VIDEO_CODEC_AV1 = 3;
 }
 
+// Dynamic range of a probed video.
+enum VideoRange {
+  VIDEO_RANGE_UNSPECIFIED = 0;
+  VIDEO_RANGE_SDR = 1;
+  // HDR10 and other PQ video.
+  VIDEO_RANGE_PQ = 2;
+  VIDEO_RANGE_HLG = 3;
+}
+
+// A quality copy of a stored file: an H.264 copy at one quality tier, or the 4K HEVC 10-bit
+// copy of a remux. An HEVC or AV1 original's own-size H.264 copy is the H.264 kind of its own
+// tier.
+enum CopyKind {
+  COPY_KIND_UNSPECIFIED = 0;
+  COPY_KIND_H264_1080P = 1;
+  COPY_KIND_H264_720P = 2;
+  COPY_KIND_H264_480P = 3;
+  COPY_KIND_HEVC_4K = 4;
+}
+
+// How a copy maps the source's dynamic range.
+enum ToneMap {
+  TONE_MAP_UNSPECIFIED = 0;
+  // Keep the source's range.
+  TONE_MAP_NONE = 1;
+  // Map PQ to standard range, BT.709.
+  TONE_MAP_PQ_TO_SDR = 2;
+  // Map HLG to standard range, BT.709.
+  TONE_MAP_HLG_TO_SDR = 3;
+}
+
 enum RequestPriority {
   REQUEST_PRIORITY_UNSPECIFIED = 0;
   REQUEST_PRIORITY_HIGH = 1;
@@ -491,6 +526,9 @@ message MyRequest {
   string poster_url = 11;
   // Episode still link served through the API image proxy, empty for a movie or when unknown.
   string still_url = 12;
+  // True for an episode queued automatically, after one the caller played or asked for, that
+  // the caller has not finished watching. Requesting the episode makes it the caller's own.
+  bool auto_queued = 13;
 }
 
 message ListMyRequestsRequest {}
@@ -635,6 +673,8 @@ message ListDownloadJobsRequest {
   string page_token = 2;
   // Only jobs in these statuses. Empty lists jobs in every status.
   repeated DownloadJobStatus statuses = 3;
+  // Matches the job's title, case-insensitively. Empty lists every job.
+  string query = 4;
 }
 
 message ListDownloadJobsResponse {
@@ -923,6 +963,8 @@ message EvictionFactor {
 message ListEvictionsRequest {
   uint32 page_size = 1;
   string page_token = 2;
+  // Matches the evicted title, case-insensitively. Empty lists every eviction.
+  string query = 3;
 }
 
 message ListEvictionsResponse {
@@ -1320,3 +1362,42 @@ message ReleaseDownloadJobRequest {
 }
 
 message ReleaseDownloadJobResponse {}
+
+// The converted video's stream as the downloader probed it.
+message ProbedVideo {
+  // Display size in square pixels.
+  uint32 width = 1;
+  uint32 height = 2;
+  VideoCodec codec = 3;
+  VideoRange range = 4;
+  // Dolby Vision profile, unset when the video has no Dolby Vision.
+  optional uint32 dolby_vision_profile = 5;
+  // Average video bitrate over the whole file, in bits per second.
+  uint64 bitrate = 6;
+}
+
+message PlanCopiesRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  ProbedVideo video = 3;
+}
+
+// One copy to make. Rates are in bits per second; an encoder that caps its rate holds
+// max_bitrate over buffer_bits, and one that targets a rate aims at average_bitrate.
+message PlannedCopy {
+  CopyKind kind = 1;
+  VideoCodec codec = 2;
+  // Exact output size: the source fitted into the kind's box, never upscaled, both rounded to
+  // even, which can add a pixel to an odd source side.
+  uint32 width = 3;
+  uint32 height = 4;
+  uint64 average_bitrate = 5;
+  uint64 max_bitrate = 6;
+  uint64 buffer_bits = 7;
+  ToneMap tone_map = 8;
+}
+
+message PlanCopiesResponse {
+  // In the order to make them.
+  repeated PlannedCopy copies = 1;
+}

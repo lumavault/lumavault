@@ -43,6 +43,8 @@ function AdminCinemaPage() {
   const evictionsPagination = useCursorPagination()
   const [tab, setTab] = React.useState<LibraryTabKey>('movies')
   const [query, setQuery] = React.useState('')
+  const [downloadsSearch, setDownloadsSearch] = React.useState('')
+  const [evictionsSearch, setEvictionsSearch] = React.useState('')
 
   const moviesQuery = useQuery(
     CinemaService.method.listMediaFiles,
@@ -99,7 +101,11 @@ function AdminCinemaPage() {
 
   const jobsQuery = useQuery(
     CinemaSourcesService.method.listDownloadJobs,
-    { pageSize: PAGE_SIZE, pageToken: downloadsPagination.pageToken },
+    {
+      query: downloadsSearch,
+      pageSize: PAGE_SIZE,
+      pageToken: downloadsPagination.pageToken,
+    },
     {
       // The history page refreshes every few seconds, so it loads only while its tab is open.
       enabled: section === 'downloads',
@@ -122,7 +128,11 @@ function AdminCinemaPage() {
 
   const evictionsQuery = useQuery(
     CinemaSourcesService.method.listEvictions,
-    { pageSize: PAGE_SIZE, pageToken: evictionsPagination.pageToken },
+    {
+      query: evictionsSearch,
+      pageSize: PAGE_SIZE,
+      pageToken: evictionsPagination.pageToken,
+    },
     { placeholderData: (previous) => previous },
   )
 
@@ -219,15 +229,26 @@ function AdminCinemaPage() {
           <DownloadsCard
             jobs={jobsQuery.data?.jobs ?? []}
             activeJobs={activeJobs.jobs ?? []}
-            isPending={jobsQuery.isPending || activeJobs.isPending}
+            isPending={activeJobs.isPending}
+            historyIsPending={jobsQuery.isPending}
             errorMessage={
-              (jobsQuery.error ?? activeJobs.error)
+              activeJobs.error
+                ? rpcErrorMessage(activeJobs.error, 'Could not load downloads.')
+                : undefined
+            }
+            historyErrorMessage={
+              jobsQuery.error
                 ? rpcErrorMessage(
-                    jobsQuery.error ?? activeJobs.error,
-                    'Could not load downloads.',
+                    jobsQuery.error,
+                    'Could not load download history.',
                   )
                 : undefined
             }
+            query={downloadsSearch}
+            onQueryChange={(next) => {
+              setDownloadsSearch(next)
+              downloadsPagination.reset()
+            }}
             hasPrevious={downloadsPagination.hasPrevious}
             nextPageToken={jobsQuery.data?.nextPageToken ?? ''}
             onPrevious={downloadsPagination.goPrevious}
@@ -279,6 +300,11 @@ function AdminCinemaPage() {
                   )
                 : undefined
             }
+            query={evictionsSearch}
+            onQueryChange={(next) => {
+              setEvictionsSearch(next)
+              evictionsPagination.reset()
+            }}
             hasPrevious={evictionsPagination.hasPrevious}
             nextPageToken={evictionsQuery.data?.nextPageToken ?? ''}
             onPrevious={evictionsPagination.goPrevious}

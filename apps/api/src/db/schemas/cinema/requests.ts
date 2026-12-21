@@ -295,6 +295,9 @@ export const cinemaRequests = cinemaSchema.table(
       .references(() => cinemaDownloadJobs.id, { onDelete: 'cascade' }),
     priority: cinemaRequestPriority('priority').notNull(),
     mode: cinemaRequestMode('mode').notNull().default('when_ready'),
+    // Queued for the viewer as the episodes after one they played or asked for, not asked for
+    // themselves. Asking for the title clears it.
+    autoQueued: boolean('auto_queued').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

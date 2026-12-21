@@ -9,6 +9,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CandidateOutcome,
+  CopyKind,
   DownloadJobKind,
   DownloadJobStatus,
   DownloadStep,
@@ -19,15 +20,17 @@ import {
   RequestPriority,
   RequestStatus,
   SourceTransport,
+  ToneMap,
   VideoCodec,
+  VideoRange,
   ViewerStep,
   CandidateDropReason as WireDropReason,
   type CandidateVerdictSchema,
   type ConversionProgress,
   type ConversionProgressSchema,
+  type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
-  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
@@ -38,6 +41,8 @@ import {
   type EvictionSchema,
   type LibraryStorageSchema,
   type MyRequestSchema,
+  type PlannedCopySchema,
+  type ProbedVideo,
   type QualityPresets,
   type QualityPresetsSchema,
   type RankedCandidateSchema,
@@ -60,8 +65,8 @@ import type {
 } from '#/data/cinema/download-job-event/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
-  DownloadJobRow,
   DownloadJobKindValue,
+  DownloadJobRow,
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
@@ -71,7 +76,10 @@ import type {
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
-import type { MediaFileQuality } from '#/data/cinema/media-file/types.js'
+import type {
+  CopyKindValue,
+  MediaFileQuality,
+} from '#/data/cinema/media-file/types.js'
 import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
 import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
@@ -100,6 +108,10 @@ import {
   matchTargetFromWire,
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
+import type {
+  PlannedCopy,
+  ProbedVideo as ProbedVideoValue,
+} from '#/services/cinema-library/index.js'
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
 import type { LibraryStorage } from '#/services/quotas/index.js'
 import { z } from 'zod'
@@ -454,7 +466,7 @@ const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 
 /** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
 export function myRequestToWire(
-  { request, job, libraryId }: MyRequestItem,
+  { request, job, libraryId, finished }: MyRequestItem,
   imageUrl: CatalogImageUrlSigner,
 ): MessageInitShape<typeof MyRequestSchema> {
   return {
@@ -473,6 +485,7 @@ export function myRequestToWire(
     episodeTitle: job.episodeTitle ?? '',
     posterUrl: imageUrl('poster', job.posterPath),
     stillUrl: imageUrl('still', job.stillPath),
+    autoQueued: request.autoQueued && !finished,
   }
 }
 
@@ -954,6 +967,78 @@ export function storedQualityFromWire(
   })
 }
 
+const VIDEO_RANGE_FROM_WIRE: Partial<
+  Record<VideoRange, ProbedVideoValue['range']>
+> = {
+  [VideoRange.SDR]: 'sdr',
+  [VideoRange.PQ]: 'pq',
+  [VideoRange.HLG]: 'hlg',
+}
+
+const probedVideoSchema = z.object({
+  width: positiveIntSchema('video.width'),
+  height: positiveIntSchema('video.height'),
+  codec: z.enum(['h264', 'hevc', 'av1'], {
+    error: 'video.codec is required',
+  }),
+  range: z.enum(['sdr', 'pq', 'hlg'], { error: 'video.range is required' }),
+  dolbyVisionProfile: nonNegativeIntSchema(
+    'video.dolby_vision_profile',
+  ).nullable(),
+  bitrate: nonNegativeBigintSchema.transform(Number),
+})
+
+/** The converted video a downloader probed before asking for its copy plan. */
+export function probedVideoFromWire(
+  video: ProbedVideo | undefined,
+): ProbedVideoValue {
+  if (!video) {
+    throw new ConnectError('video is required', Code.InvalidArgument)
+  }
+  return parseInput(probedVideoSchema, {
+    width: video.width,
+    height: video.height,
+    codec: VIDEO_CODEC_FROM_WIRE[video.codec],
+    range: VIDEO_RANGE_FROM_WIRE[video.range],
+    dolbyVisionProfile: video.dolbyVisionProfile ?? null,
+    bitrate: video.bitrate,
+  })
+}
+
+const COPY_KIND_TO_WIRE: Record<CopyKindValue, CopyKind> = {
+  h264_1080p: CopyKind.H264_1080P,
+  h264_720p: CopyKind.H264_720P,
+  h264_480p: CopyKind.H264_480P,
+  hevc_4k: CopyKind.HEVC_4K,
+}
+
+const COPY_CODEC_TO_WIRE: Record<PlannedCopy['codec'], VideoCodec> = {
+  h264: VideoCodec.H264,
+  hevc: VideoCodec.HEVC,
+}
+
+const TONE_MAP_TO_WIRE: Record<PlannedCopy['toneMap'], ToneMap> = {
+  none: ToneMap.NONE,
+  pq_to_sdr: ToneMap.PQ_TO_SDR,
+  hlg_to_sdr: ToneMap.HLG_TO_SDR,
+}
+
+/** One planned copy as a PlannedCopy message. */
+export function plannedCopyToWire(
+  copy: PlannedCopy,
+): MessageInitShape<typeof PlannedCopySchema> {
+  return {
+    kind: COPY_KIND_TO_WIRE[copy.kind],
+    codec: COPY_CODEC_TO_WIRE[copy.codec],
+    width: copy.width,
+    height: copy.height,
+    averageBitrate: BigInt(copy.averageBitrate),
+    maxBitrate: BigInt(copy.maxBitrate),
+    bufferBits: BigInt(copy.bufferBits),
+    toneMap: TONE_MAP_TO_WIRE[copy.toneMap],
+  }
+}
+
 /** A torrent's swarm as one job reports it. Peer counts are for the whole torrent. */
 export interface TorrentSwarmValue {
   piecesDone: number
@@ -1116,7 +1201,9 @@ export function speedHistoryToWire(
 ): MessageInitShape<typeof SpeedHistorySchema> {
   return {
     bytesPerSecond: history.bytesPerSecond.map((s) => BigInt(s)),
-    newestAt: history.newestAt ? timestampFromDate(history.newestAt) : undefined,
+    newestAt: history.newestAt
+      ? timestampFromDate(history.newestAt)
+      : undefined,
   }
 }
 

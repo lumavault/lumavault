@@ -76,10 +76,10 @@ import {
 } from 'vitest'
 
 // Spies on next-episode queueing, which needs enabled sources to leave any trace in the database.
-const queueNextEpisode = vi.hoisted(() => vi.fn(async () => {}))
+const queueNextEpisodes = vi.hoisted(() => vi.fn(async () => []))
 vi.mock('#/routers/cinema-sources/auto-queue.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  queueNextEpisode,
+  queueNextEpisodes,
   // loadModules reads module from every router file, and this one registers nothing.
   module: undefined,
 }))
@@ -354,7 +354,7 @@ beforeAll(async () => {
 }, 120_000)
 
 beforeEach(async () => {
-  queueNextEpisode.mockClear()
+  queueNextEpisodes.mockClear()
   await database.db.delete(cinemaPlaybackEvents)
   await database.db.delete(cinemaObjectLayouts)
   await database.db.delete(cinemaMediaFiles)
@@ -478,12 +478,12 @@ describe('StartDownload', () => {
     expect(reply.episode?.id).toBe(first!.id)
 
     // Unlike GetPlayback, a download never queues the next episode.
-    expect(queueNextEpisode).not.toHaveBeenCalled()
+    expect(queueNextEpisodes).not.toHaveBeenCalled()
     await cinemaClient(alice.headers).getPlayback({
       target: episodeRef(first!.id),
       capabilities: IPHONE,
     })
-    expect(queueNextEpisode).toHaveBeenCalledTimes(1)
+    expect(queueNextEpisodes).toHaveBeenCalledTimes(1)
 
     const events = (await eventsFor(alice.id)).filter(
       (event) => event.kind === 'offline_download',

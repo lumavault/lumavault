@@ -1,5 +1,6 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   EvictionFactorKind,
@@ -8,7 +9,7 @@ import {
   ListSourcesResponseSchema,
   type ListEvictionsRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { formatDateTime } from '#/lib/format'
 import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
@@ -79,6 +80,9 @@ function renderEvictions(pages: Record<string, ListEvictionsResponseInit>) {
       listSources: () => create(ListSourcesResponseSchema, {}),
       listEvictions: (req) => {
         calls.list.push(req)
+        if (req.query === 'boom') {
+          throw new ConnectError('evictions down', Code.Unavailable)
+        }
         return create(ListEvictionsResponseSchema, pages[req.pageToken] ?? {})
       },
     },
@@ -183,5 +187,35 @@ describe('Cinema evictions card', () => {
     expect(await screen.findByText('Dune S01E02')).toBeInTheDocument()
     expect(calls.list.at(-1)?.pageToken).toBe('page-2')
     expect(screen.queryByText('Heat (1995)')).not.toBeInTheDocument()
+  })
+
+  it('keeps the search box after a failed search, so it can be cleared', async () => {
+    renderEvictions({ '': { evictions: [HEAT] } })
+    await screen.findByText('Heat (1995)')
+
+    fireEvent.change(screen.getByLabelText('Search evicted titles'), {
+      target: { value: 'boom' },
+    })
+    expect(await screen.findByText(/evictions down/)).toBeInTheDocument()
+
+    fireEvent.click(evictionsCard().getByRole('button', { name: 'Clear' }))
+    expect(await screen.findByText('Heat (1995)')).toBeInTheDocument()
+  })
+
+  it('searches every eviction on the server, from the first page', async () => {
+    const calls = renderEvictions({
+      '': { evictions: [HEAT], nextPageToken: 'page-2' },
+      'page-2': { evictions: [DUNE] },
+    })
+    await screen.findByText('Heat (1995)')
+    fireEvent.click(evictionsCard().getByRole('button', { name: 'Next' }))
+    await screen.findByText('Dune S01E02')
+
+    fireEvent.change(screen.getByLabelText('Search evicted titles'), {
+      target: { value: 'heat' },
+    })
+    await waitFor(() =>
+      expect(calls.list.at(-1)).toMatchObject({ query: 'heat', pageToken: '' }),
+    )
   })
 })
