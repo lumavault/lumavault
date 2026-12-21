@@ -2,9 +2,15 @@ import type { CopyKindValue } from '#/data/cinema/media-file/types.js'
 
 import type { QualityTier } from './copy-plan.js'
 
-// Quality tiers, shared with Cinema Sources' presets and the downloader's stored quality. A
-// video reaches a tier by width or height, whichever gets there first, since widescreen films
-// are shorter than their tier (1080p is often 1920x800).
+// Quality tiers, highest first.
+export const TIERS: readonly QualityTier[] = ['4k', '1080p', '720p', '480p']
+
+// Dolby Vision profile 5 has no HDR10 base layer, so copies would come out in the wrong colours.
+export const DOLBY_VISION_NO_COPIES = 5
+
+// Where each tier above 480p starts, shared with Cinema Sources' presets and the downloader's
+// stored quality. A video reaches a tier by width or height, whichever gets there first, since
+// widescreen films are shorter than their tier (1080p is often 1920x800).
 export const TIER_MIN_SIZE: readonly {
   tier: QualityTier
   width: number

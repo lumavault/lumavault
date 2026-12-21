@@ -4,14 +4,15 @@ import {
   cinemaObjectLayouts,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
-import { asc, desc, eq } from 'drizzle-orm'
+import { asc, desc, eq, isNotNull, or } from 'drizzle-orm'
 
 import type { CopyPlanMediaFile } from './types.js'
 
 /**
- * Every media file that has a video variant, newest first, with each variant's saved layout
- * oldest first and the copy kinds that failed for it. The copy rule reads which copies each
- * file still wants from these.
+ * Every media file matched to a movie or episode that has a video variant, newest first, with
+ * each variant's saved layout oldest first and the copy kinds that failed for it. The copy rule
+ * reads which copies each file still wants from these. Unmatched files are left out, since no
+ * re-download can serve them.
  */
 export async function listCopyPlanMediaFiles(
   db: DbOrTx,
@@ -40,6 +41,12 @@ export async function listCopyPlanMediaFiles(
     .leftJoin(
       cinemaObjectLayouts,
       eq(cinemaObjectLayouts.objectId, cinemaVideoVariants.objectId),
+    )
+    .where(
+      or(
+        isNotNull(cinemaMediaFiles.movieId),
+        isNotNull(cinemaMediaFiles.episodeId),
+      ),
     )
     .orderBy(
       desc(cinemaMediaFiles.addedAt),

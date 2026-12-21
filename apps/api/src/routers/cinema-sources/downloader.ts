@@ -181,6 +181,22 @@ function leaseFrom(req: {
 }
 
 /** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
+// The job a lease names, read without a lock. Fails NotFound for no such job and with the stale
+// lease error once the job left downloading or another lease took it.
+async function getLeasedJob(
+  ctx: ModuleContext,
+  lease: DownloadJobLease,
+): Promise<DownloadJobRow> {
+  const job = await getDownloadJobById(ctx.db, lease.jobId)
+  if (!job) {
+    throw new ConnectError('no such download job', Code.NotFound)
+  }
+  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
+    throw staleLeaseError()
+  }
+  return job
+}
+
 function downloaderError(raw: string, fallback: string): string {
   return raw.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) || fallback
 }
@@ -450,13 +466,7 @@ async function finishJob(
   audio: DownloadedAudio,
   ruleVersion: number | null,
 ): Promise<FinishOutcome> {
-  const job = await getDownloadJobById(ctx.db, lease.jobId)
-  if (!job) {
-    throw new ConnectError('no such download job', Code.NotFound)
-  }
-  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
-    throw staleLeaseError()
-  }
+  const job = await getLeasedJob(ctx, lease)
   const { stored, container } = await inspectObject(ctx, objectId)
   const hlsCopies = await Promise.all(
     hlsCopyObjectIds(audio).map((id) => inspectHlsCopy(ctx, id)),
@@ -595,13 +605,7 @@ async function startServing(
   ctx: ModuleContext,
   lease: DownloadJobLease,
 ): Promise<void> {
-  const job = await getDownloadJobById(ctx.db, lease.jobId)
-  if (!job) {
-    throw new ConnectError('no such download job', Code.NotFound)
-  }
-  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
-    throw staleLeaseError()
-  }
+  const job = await getLeasedJob(ctx, lease)
   if (!isRelayMode(job.mode)) {
     throw notRelayJobError()
   }
@@ -1058,13 +1062,7 @@ export const module: ApiModule = {
       await requireSuperAdmin(call, ctx)
       const lease = leaseFrom(req)
       const video = probedVideoFromWire(req.video)
-      const job = await getDownloadJobById(ctx.db, lease.jobId)
-      if (!job) {
-        throw new ConnectError('no such download job', Code.NotFound)
-      }
-      if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
-        throw staleLeaseError()
-      }
+      await getLeasedJob(ctx, lease)
       return { copies: planCopies(video).map(plannedCopyToWire) }
     })
 

@@ -13,18 +13,15 @@ import { videoCodecName } from '#/routers/cinema/convert.js'
 import {
   COPY_BUFFER_SECONDS,
   COPY_KIND_SPECS,
+  DOLBY_VISION_NO_COPIES,
   HEVC_4K_COPY_ENABLED,
   HEVC_4K_COPY_MIN_SOURCE_BITRATE,
   TIER_MIN_SIZE,
+  TIERS,
 } from './constants.js'
 
 /** A quality tier, highest first. */
 export type QualityTier = '4k' | '1080p' | '720p' | '480p'
-
-const TIERS: readonly QualityTier[] = ['4k', '1080p', '720p', '480p']
-
-// Dolby Vision profile 5 has no HDR10 base layer, so copies would come out in the wrong colours.
-const DOLBY_VISION_NO_COPIES = 5
 
 export type VideoCodecValue = MediaFileQuality['videoCodec']
 
@@ -137,8 +134,8 @@ export function copyKindOf(
 }
 
 /**
- * Every media file that still wants copies, newest first. Files whose original has no saved
- * layout yet are left out until it is saved.
+ * Every matched media file that still wants copies, newest first. A file is left out while any
+ * of its variants has no saved layout, since what it holds is not known until then.
  */
 export async function listMediaFilesWantingCopies(
   db: DbOrTx,
@@ -147,33 +144,36 @@ export async function listMediaFilesWantingCopies(
   const files = await listCopyPlanMediaFiles(db)
   return files.flatMap((file) => {
     const original = storedVideo(file)
-    if (!original) {
+    const copies = file.variants.slice(1).map(({ layout }) => layout)
+    if (
+      !original ||
+      copies.some((layout) => !layout?.width || !layout.height)
+    ) {
       return []
     }
     const held = new Set(
-      file.variants.slice(1).flatMap(({ layout }) => {
-        const kind =
-          layout?.width && layout.height
-            ? copyKindOf(
-                videoCodecName(layout.codec),
-                layout.width,
-                layout.height,
-              )
-            : null
+      copies.flatMap((layout) => {
+        const kind = copyKindOf(
+          videoCodecName(layout!.codec),
+          layout!.width!,
+          layout!.height!,
+        )
         return kind ? [kind] : []
       }),
     )
-    const copies = wantedCopies(
+    const wanted = wantedCopies(
       planCopies(original, options),
       held,
       file.failedCopyKinds,
     )
-    return copies.length > 0 ? [{ mediaFileId: file.id, copies }] : []
+    return wanted.length > 0 ? [{ mediaFileId: file.id, copies: wanted }] : []
   })
 }
 
 // The original's probe as its saved layout tells it. Dolby Vision 5 is named by its own
 // sample entry, as in dvh1.05.06; other Dolby Vision keeps an HEVC entry and counts as HDR10.
+// A file with no recorded duration, only an old hand upload, reads as 0 bits per second and so
+// never gets the 4K HEVC copy.
 function storedVideo(file: CopyPlanMediaFile): ProbedVideo | null {
   const layout = file.variants[0]?.layout
   const codec = videoCodecName(layout?.codec)

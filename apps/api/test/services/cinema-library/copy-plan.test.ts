@@ -5,7 +5,7 @@ import {
   planCopies,
   type ProbedVideo,
 } from '#/services/cinema-library/index.js'
-import { claimObject } from '#test/support/cinema-objects.js'
+import { addMovie, claimObject } from '#test/support/cinema-objects.js'
 import {
   createTestDatabase,
   pushAllSchemas,
@@ -149,17 +149,20 @@ describe('listMediaFilesWantingCopies', () => {
     })
   }
 
-  async function addFile(original?: {
-    codec: string
-    width: number
-    height: number
-  }): Promise<string> {
+  let nextTmdbId = 1
+
+  async function addFile(
+    original?: { codec: string; width: number; height: number },
+    matched = true,
+  ): Promise<string> {
+    const movie = matched ? await addMovie(database, nextTmdbId++) : null
     const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
         objectId: await claimObject(database, 1000n),
         filename: 'video.mp4',
         container: 'mp4',
+        movieId: movie?.id ?? null,
       })
       .returning()
     if (original) {
@@ -204,6 +207,17 @@ describe('listMediaFilesWantingCopies', () => {
       'h264_720p',
       'h264_480p',
     ])
+  })
+
+  it('leaves a file out while a copy has no saved layout, and unmatched files', async () => {
+    const fileId = await addFile(h264)
+    await createVideoVariant(
+      database.db,
+      fileId,
+      await claimObject(database, 10n),
+    )
+    expect(await wanted(fileId)).toBeUndefined()
+    expect(await wanted(await addFile(h264, false))).toBeUndefined()
   })
 
   it('leaves out Dolby Vision 5 and files with no saved layout', async () => {

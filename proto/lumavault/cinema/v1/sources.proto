@@ -1366,7 +1366,8 @@ message PlanCopiesRequest {
 message PlannedCopy {
   CopyKind kind = 1;
   VideoCodec codec = 2;
-  // Exact output size: the source fitted into the kind's box, never larger, both even.
+  // Exact output size: the source fitted into the kind's box, never upscaled, both rounded to
+  // even, which can add a pixel to an odd source side.
   uint32 width = 3;
   uint32 height = 4;
   uint64 average_bitrate = 5;
