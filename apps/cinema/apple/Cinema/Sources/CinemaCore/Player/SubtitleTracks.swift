@@ -1,65 +1,32 @@
 import Foundation
-import LumaVaultSDK
 
-// One subtitle track the viewer can pick in the player.
-public struct PlaybackSubtitleTrack: Equatable, Sendable, Identifiable {
-    public let id: String
+// One subtitle track the stream offers, as the player lists it from the playlist.
+public struct SubtitleOption: Equatable, Sendable {
+    public let name: String
     public let language: String
-    public let displayName: String
-    // A forced track holds only the lines spoken in another language.
+    // A forced track holds only the lines spoken in another language. The system shows it on
+    // its own, and its menu does not list it.
     public let isForced: Bool
-    public let url: URL
 
-    public init(id: String, language: String, displayName: String, isForced: Bool, url: URL) {
-        self.id = id
+    public init(name: String, language: String, isForced: Bool) {
+        self.name = name
         self.language = language
-        self.displayName = displayName
         self.isForced = isForced
-        self.url = url
-    }
-
-    // Tracks without a usable link are left out, since there is nothing to load for them.
-    public static func tracks(
-        from wire: [Lumavault_Cinema_V1_SubtitleTrack],
-        locale: Locale = .current
-    ) -> [PlaybackSubtitleTrack] {
-        wire.compactMap { track in
-            guard let url = URL(string: track.url), !track.url.isEmpty else { return nil }
-            return PlaybackSubtitleTrack(
-                id: track.id,
-                language: track.language,
-                displayName: displayName(for: track, locale: locale),
-                isForced: track.isForced,
-                url: url
-            )
-        }
-    }
-
-    private static func displayName(
-        for track: Lumavault_Cinema_V1_SubtitleTrack,
-        locale: Locale
-    ) -> String {
-        var name = track.label
-        if name.isEmpty {
-            name = locale.localizedString(forIdentifier: track.language) ?? track.language
-        }
-        if name.isEmpty {
-            name = "Unknown"
-        }
-        if track.isForced && !name.localizedCaseInsensitiveContains("forced") {
-            name += " (Forced)"
-        }
-        return name
     }
 }
 
-// Remembers the subtitle language the viewer last chose, and whether it was a forced track, so
-// the next title starts with the same kind. Choices made while the audio is in another
-// language are kept apart: such titles show English subtitles until the viewer turns them off
-// during one.
+// Who decides the subtitles: the system, or a pick of a track or of none.
+public enum SubtitleSelection: Equatable, Sendable {
+    // The system chooses, which shows forced lines and honours the Accessibility caption setting.
+    case automatic
+    case chosen(SubtitleOption?)
+}
+
+// Remembers the subtitle language the viewer last chose, one setting for all titles. Choices
+// made while the audio is in another language are kept apart: such titles show English
+// subtitles until the viewer turns them off during one.
 public struct SubtitlePreference: Sendable {
     public static let languageKey = "cinema.subtitleLanguage"
-    public static let forcedKey = "cinema.subtitleForced"
     public static let foreignAudioLanguageKey = "cinema.subtitleForeignAudioLanguage"
     public static let foreignAudioOffKey = "cinema.subtitleForeignAudioOff"
 
@@ -74,66 +41,137 @@ public struct SubtitlePreference: Sendable {
         defaults.string(forKey: Self.languageKey)
     }
 
-    // A track with no language cannot be matched on the next title, so choosing it saves off.
-    public func save(_ track: PlaybackSubtitleTrack?, foreignAudio: Bool = false) {
-        let language = track?.language ?? ""
+    // Only a full track with a language is remembered. A forced track, or one with no language
+    // that cannot be matched on the next title, saves off.
+    public func save(_ track: SubtitleOption?, foreignAudio: Bool) {
+        let language = track.flatMap { $0.isForced ? nil : $0.language } ?? ""
         if foreignAudio {
             defaults.set(language.isEmpty, forKey: Self.foreignAudioOffKey)
             if !language.isEmpty {
                 defaults.set(language, forKey: Self.foreignAudioLanguageKey)
             }
-            return
-        }
-        if !language.isEmpty {
-            defaults.set(language, forKey: Self.languageKey)
-            defaults.set(track?.isForced ?? false, forKey: Self.forcedKey)
-        } else {
+        } else if language.isEmpty {
             defaults.removeObject(forKey: Self.languageKey)
-            defaults.removeObject(forKey: Self.forcedKey)
+        } else {
+            defaults.set(language, forKey: Self.languageKey)
         }
     }
 
-    // The saved language's track, falling back to one that shares its base language, so a
-    // saved "en" still picks "en-US". The first match in the server's order wins. Only tracks
-    // of the saved kind count: a viewer who chose a forced track gets nothing rather than
-    // every line subtitled, and the other way round. Foreign audio picks a full track.
-    public func preferredTrack(
-        in tracks: [PlaybackSubtitleTrack],
-        foreignAudio: Bool = false
-    ) -> PlaybackSubtitleTrack? {
+    // The saved language's full track, falling back to one that shares its base language, so a
+    // saved "en" still picks "en-US". The first match in the playlist's order wins.
+    public func preferredTrack(in tracks: [SubtitleOption], foreignAudio: Bool) -> SubtitleOption? {
+        let full = tracks.filter { !$0.isForced }
         if foreignAudio {
             guard !defaults.bool(forKey: Self.foreignAudioOffKey) else { return nil }
             let language = defaults.string(forKey: Self.foreignAudioLanguageKey) ?? CinemaLanguage.fallback
-            return Self.match(language, in: tracks.filter { !$0.isForced })
+            return Self.match(language, in: full)
         }
         guard let language else { return nil }
-        let forced = defaults.bool(forKey: Self.forcedKey)
-        return Self.match(language, in: tracks.filter { $0.isForced == forced })
+        return Self.match(language, in: full)
     }
 
-    // The track a new stream starts on. A new link or a better copy of the same title keeps the
-    // playing track, or Off when the viewer chose Off, and a new title starts from the saved choice.
-    public func trackForNewStream(
-        _ tracks: [PlaybackSubtitleTrack],
-        previous: PlaybackSubtitleTrack?,
-        sameTitle: Bool,
-        viewerPicked: Bool,
-        foreignAudio: Bool
-    ) -> PlaybackSubtitleTrack? {
-        guard sameTitle, previous != nil || viewerPicked else {
-            return preferredTrack(in: tracks, foreignAudio: foreignAudio)
-        }
-        guard let previous else { return nil }
-        return tracks.first { $0.id == previous.id }
-            ?? tracks.first { $0.language == previous.language && $0.isForced == previous.isForced }
-    }
-
-    private static func match(_ language: String, in candidates: [PlaybackSubtitleTrack]) -> PlaybackSubtitleTrack? {
+    private static func match(_ language: String, in candidates: [SubtitleOption]) -> SubtitleOption? {
         if let exact = candidates.first(where: { $0.language == language }) {
             return exact
         }
         let base = CinemaLanguage.base(language)
         guard !base.isEmpty else { return nil }
         return candidates.first { CinemaLanguage.base($0.language) == base }
+    }
+}
+
+// Decides when the app steps in on the system's subtitle choice, and which changes are the
+// viewer's to remember. The app picks a track only for its own rules: English for foreign audio,
+// and the remembered language on a new title. Otherwise the system keeps choosing.
+public struct SubtitleRules: Sendable {
+    public private(set) var tracks: [SubtitleOption] = []
+    public private(set) var selection: SubtitleSelection = .automatic
+
+    private let preference: SubtitlePreference
+    private var foreignAudio = false
+    // Once the viewer picks for this title, an audio switch no longer changes subtitles.
+    private var viewerPicked = false
+    // Handing the choice back to the system lands later than the call, so the stale manual
+    // selection seen in between is not the viewer's.
+    private var awaitingAutomatic = false
+
+    public init(preference: SubtitlePreference = SubtitlePreference()) {
+        self.preference = preference
+    }
+
+    // A new stream is ready, starting under the system's choice. Returns what to apply. A
+    // refresh or better copy of the same title keeps the playing track, or Off.
+    public mutating func start(
+        tracks newTracks: [SubtitleOption],
+        audioLanguage: String,
+        sameTitle: Bool
+    ) -> SubtitleSelection {
+        let previous = selection
+        tracks = newTracks
+        foreignAudio = CinemaLanguage.isForeign(audioLanguage)
+        awaitingAutomatic = false
+        if !sameTitle {
+            viewerPicked = false
+        }
+        if sameTitle, case .chosen(let playing) = previous {
+            if let playing {
+                selection = matching(playing).map { .chosen($0) } ?? .automatic
+            } else {
+                selection = .chosen(nil)
+            }
+        } else if sameTitle {
+            selection = .automatic
+        } else {
+            selection = ruleSelection()
+        }
+        return selection
+    }
+
+    // The audio language changed mid-title. Returns what to apply, or nil to leave it.
+    public mutating func audioChanged(to language: String) -> SubtitleSelection? {
+        let foreign = CinemaLanguage.isForeign(language)
+        guard foreign != foreignAudio else { return nil }
+        foreignAudio = foreign
+        guard !viewerPicked else { return nil }
+        let target = ruleSelection()
+        guard target != selection else { return nil }
+        awaitingAutomatic = target == .automatic
+        selection = target
+        return target
+    }
+
+    // The player reported its selection. The system's own picks and the app's are left alone;
+    // anything else is the viewer's, and is remembered.
+    public mutating func playerChanged(to current: SubtitleSelection) {
+        if awaitingAutomatic {
+            if current == .automatic {
+                awaitingAutomatic = false
+            }
+            return
+        }
+        guard current != selection else { return }
+        selection = current
+        guard case .chosen(let track) = current else { return }
+        viewerPicked = true
+        preference.save(track, foreignAudio: foreignAudio)
+    }
+
+    // The player closed, so the next stream is a new title.
+    public mutating func reset() {
+        tracks = []
+        selection = .automatic
+        foreignAudio = false
+        viewerPicked = false
+        awaitingAutomatic = false
+    }
+
+    private func ruleSelection() -> SubtitleSelection {
+        preference.preferredTrack(in: tracks, foreignAudio: foreignAudio).map { .chosen($0) } ?? .automatic
+    }
+
+    // The same track in the new stream: by name first, then by language and kind.
+    private func matching(_ track: SubtitleOption) -> SubtitleOption? {
+        tracks.first { $0.name == track.name }
+            ?? tracks.first { $0.language == track.language && $0.isForced == track.isForced }
     }
 }

@@ -18,6 +18,12 @@ public protocol CinemaLibraryClient: Sendable {
         target: PlaybackTarget,
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
     ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse
+    // A 7-day download master for a library title the device can play. Fails with
+    // FAILED_PRECONDITION when the device can't play it.
+    func startDownload(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse
     // The ID of the stored file the target plays now, empty when none is stored.
     func getPlaybackFile(target: PlaybackTarget) async throws -> String
     func reportProgress(
@@ -79,6 +85,16 @@ public final class ConnectCinemaLibraryClient: CinemaLibraryClient, Sendable {
         request.target = target.playableRef
         request.capabilities = capabilities
         return try await client.getPlayback(request: request, headers: [:]).result.get()
+    }
+
+    public func startDownload(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse {
+        var request = Lumavault_Cinema_V1_StartDownloadRequest()
+        request.target = target.playableRef
+        request.capabilities = capabilities
+        return try await client.startDownload(request: request, headers: [:]).result.get()
     }
 
     public func getPlaybackFile(target: PlaybackTarget) async throws -> String {

@@ -306,6 +306,11 @@ export function DownloadsCard({
       </CardContent>
       <WorkerSlotDialog
         inspected={inspectedJob}
+        live={
+          inspectedJob
+            ? liveStats.jobs.get(inspectedJob.entry.job.id)
+            : undefined
+        }
         onClose={() => setInspectedTarget(null)}
         onOpenTimeline={setOpenJob}
         onCancel={setCancelJob}

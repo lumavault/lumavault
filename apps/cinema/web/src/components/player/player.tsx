@@ -2,7 +2,6 @@ import * as React from 'react'
 import type {
   AudioTrack,
   Episode,
-  SubtitleTrack,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { cn } from '@lumavault/ui/lib/utils'
@@ -61,7 +60,6 @@ export interface PlayerSource {
 export interface RefreshedPlayback {
   // The player plays the first source.
   sources: PlayerSource[]
-  subtitles: SubtitleTrack[]
   // Audio tracks of the stored file, when the link points at one.
   audioTracks?: AudioTrack[]
   // The stored file the link points at; unset for a link to a title still downloading.
@@ -70,7 +68,6 @@ export interface RefreshedPlayback {
 
 interface PlayerProps {
   initialSources: PlayerSource[]
-  initialSubtitles: SubtitleTrack[]
   initialAudioTracks?: AudioTrack[]
   // ISO 639-1 code of the title's original language, empty when unknown.
   originalLanguage?: string
@@ -78,7 +75,7 @@ interface PlayerProps {
   titleKey?: string
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
-  // Asks the server for fresh stream and subtitle links, rejecting when none is available.
+  // Asks the server for fresh stream links, rejecting when none is available.
   onRefreshPlayback: () => Promise<RefreshedPlayback>
   nowPlaying?: NowPlaying
   nextEpisode?: Episode
@@ -96,6 +93,8 @@ interface PlayerProps {
   // asks every minute and moves to a new file at the same position.
   onCheckFile?: () => Promise<string>
 }
+
+// A file's tracks never reach the playlist subtitle hook.
 
 type PlayerFailure = 'unsupported' | 'failed'
 
@@ -119,7 +118,6 @@ function hasExpired(source: PlayerSource): boolean {
 
 export function Player({
   initialSources,
-  initialSubtitles,
   initialAudioTracks,
   originalLanguage = '',
   titleKey = '',
@@ -220,19 +218,10 @@ export function Player({
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
-  const refreshSubtitleTracks = React.useCallback(async () => {
-    const fresh = await onRefreshPlayback()
-    return fresh.subtitles
-  }, [onRefreshPlayback])
   const fileLanguage = fileAudioLanguage(protoAudioTracks, originalLanguage)
   // Updated once the audio tracks load or the viewer switches, so subtitles can follow.
   const [audioLanguage, setAudioLanguage] = React.useState(fileLanguage)
   const subtitles = useSubtitles({
-    initialTracks: initialSubtitles,
-    nativeControls,
-    video,
-    currentTime: state.currentTime,
-    onRefreshSubtitles: refreshSubtitleTracks,
     foreignAudio: isForeignAudio(audioLanguage),
   })
   usePlayerShortcuts(
@@ -270,7 +259,6 @@ export function Player({
       fileIdRef.current = fresh.fileId
     }
     setSources(fresh.sources)
-    subtitles.replaceTracks(fresh.subtitles)
     if (fresh.audioTracks) {
       setProtoAudioTracks(fresh.audioTracks)
     }
@@ -347,6 +335,15 @@ export function Player({
     setFailure(failure)
   }
 
+  // Subtitle links expire with the stream, so a refused one refreshes the stream once it has
+  // expired. Refusing a link that has not expired would refresh again on every load.
+  const refreshExpiredSubtitles = () => {
+    if (!refreshedRef.current && hasExpired(source)) {
+      refreshedRef.current = true
+      void reload()
+    }
+  }
+
   const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
     const code = event.currentTarget.error?.code
     const cannotDecode =
@@ -358,12 +355,16 @@ export function Player({
     video,
     source.url,
     (hlsFailure: HlsFailure) => {
-      if (hlsFailure === 'unsupported') {
+      if (hlsFailure === 'subtitles-rejected') {
+        refreshExpiredSubtitles()
+      } else if (hlsFailure === 'unsupported') {
         setFailure('unsupported')
       } else {
         handleStreamFailure('failed', hlsFailure === 'rejected')
       }
     },
+    (instance) => hlsSubtitles.chooseBeforeLoad(instance),
+    () => hlsSubtitles.trackDropped(),
   )
   const playWithHlsJs = !useNativeHls
   // Starting AirPlay makes Safari play the native alternative source, and hls.js detaches itself.
@@ -390,23 +391,17 @@ export function Player({
   React.useEffect(() => {
     setAudioLanguage(playingLanguage)
   }, [playingLanguage])
-  // A relay stream carries its subtitles while it downloads. Library tracks win once the
-  // relay reply has them.
-  const liveSubtitles = useHlsSubtitles({
-    enabled: relay && !subtitles.tracks.some((track) => track.url),
+  const hlsSubtitles = useHlsSubtitles({
     video,
     hls,
     nativeHls: useNativeHls,
+    tracks: subtitles.tracks,
     activeTrackId: subtitles.activeTrackId,
     showNative: nativeControls,
+    airplaying: state.airplaying,
+    onTracks: subtitles.replaceTracks,
     onSelectTrack: subtitles.selectTrack,
   })
-  const { replaceTracks } = subtitles
-  React.useEffect(() => {
-    if (liveSubtitles.tracks.length > 0) {
-      replaceTracks(liveSubtitles.tracks)
-    }
-  }, [liveSubtitles.tracks, replaceTracks])
 
   if (failure === 'unsupported') {
     return (
@@ -464,28 +459,10 @@ export function Player({
           report()
         }}
         onError={playWithHlsJs ? undefined : handleError}
-      >
-        {nativeControls
-          ? subtitles.nativeTracks.map((track) => (
-              <track
-                key={track.id}
-                data-track-id={track.id}
-                kind="subtitles"
-                src={track.src}
-                srcLang={track.srcLang}
-                label={track.label}
-                default={track.isDefault}
-              />
-            ))
-          : null}
-      </video>
+      ></video>
       {!nativeControls ? (
         <CaptionOverlay
-          cues={
-            liveSubtitles.activeCues.length > 0
-              ? liveSubtitles.activeCues
-              : subtitles.activeCues
-          }
+          cues={hlsSubtitles.activeCues}
           controlsVisible={controls.visible}
         />
       ) : null}

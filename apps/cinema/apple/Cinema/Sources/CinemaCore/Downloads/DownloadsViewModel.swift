@@ -52,9 +52,6 @@ public final class DownloadsViewModel {
         guard !hasLoaded else { return }
         hasLoaded = true
         await engine.activate(store)
-        #if DEBUG
-        seedSampleIfRequested()
-        #endif
     }
 
     public func refreshFreeSpace() {
@@ -83,42 +80,5 @@ public final class DownloadsViewModel {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage
     }
-
-    #if DEBUG
-    // Launch argument that adds a sample entry so the tab can be checked before real
-    // downloads exist. LUM-516 removes it.
-    public static let seedLaunchArgument = "-SeedSampleDownload"
-
-    public func seedSampleIfRequested(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        guard arguments.contains(Self.seedLaunchArgument), isOpen else { return }
-        engine.seed(DownloadEntry(
-            target: .movie(id: "sample-movie"),
-            mediaFileID: "sample-media-file",
-            state: .downloading,
-            progress: 0.42,
-            bytesDownloaded: 1_850_000_000,
-            details: OfflineDetails(
-                title: .movie(DownloadedMovie(
-                    id: "sample-movie",
-                    title: "Sample Movie",
-                    releaseYear: 2024,
-                    runtimeMinutes: 118,
-                    overview: "A sample download for checking the Downloads tab."
-                )),
-                audioTracks: [
-                    DownloadedAudioTrack(
-                        id: "audio-1",
-                        language: "en",
-                        label: "English",
-                        codec: "eac3",
-                        channels: 6,
-                        isDefault: true
-                    ),
-                ],
-                originalLanguage: "en"
-            )
-        ))
-    }
-    #endif
 }
 #endif

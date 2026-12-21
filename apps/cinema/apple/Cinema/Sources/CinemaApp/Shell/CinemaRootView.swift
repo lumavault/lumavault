@@ -269,9 +269,9 @@ private struct CinemaMainShellView: View {
     private func detailDestination(for route: CinemaDetailRoute) -> some View {
         switch route {
         case .movie(let id):
-            CinemaMovieDetailView(movieID: id, client: client, router: router)
+            CinemaMovieDetailView(movieID: id, client: client, router: router, userID: viewer.user.id)
         case .series(let id):
-            CinemaSeriesDetailView(seriesID: id, client: client, router: router)
+            CinemaSeriesDetailView(seriesID: id, client: client, router: router, userID: viewer.user.id)
         }
     }
 }

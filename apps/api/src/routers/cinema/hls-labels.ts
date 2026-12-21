@@ -114,6 +114,18 @@ function foldText(value: string): string {
     .trim()
 }
 
+// A Node build without full ICU has no data for some locales, so a missing one is skipped.
+function nativeLanguageName(code: string): string | undefined {
+  try {
+    return new Intl.DisplayNames([code], {
+      type: 'language',
+      fallback: 'none',
+    }).of(code)
+  } catch {
+    return undefined
+  }
+}
+
 // Folded English and native language names mapped to their codes, built on first use.
 let labelLanguages: Map<string, string> | null = null
 
@@ -121,13 +133,7 @@ function languageFromLabel(rawLabel: string): string {
   if (!labelLanguages) {
     labelLanguages = new Map()
     for (const code of COMMON_MEDIA_LANGUAGES) {
-      const names = [
-        standardLanguageNames.of(code),
-        new Intl.DisplayNames([code], {
-          type: 'language',
-          fallback: 'none',
-        }).of(code),
-      ]
+      const names = [standardLanguageNames.of(code), nativeLanguageName(code)]
       for (const name of names) {
         if (name) {
           labelLanguages.set(foldText(name), code)

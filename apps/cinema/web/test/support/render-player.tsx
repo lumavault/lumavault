@@ -3,6 +3,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import {
   GetPlaybackFileResponseSchema,
   GetPlaybackResponseSchema,
+  PlaybackSourceSchema,
   ReportProgressResponseSchema,
   SubtitleTrackSchema,
   type AudioTrack,
@@ -42,6 +43,18 @@ export function makeSubtitleTrack(
     expiresAt: timestampFromDate(
       new Date(Date.now() + (options.expiresInMs ?? 6 * HOUR_MS)),
     ),
+  })
+}
+
+// A library HLS master link, as GetPlayback returns it.
+export function hlsSource(
+  url = 'http://localhost:4000/cinema/hls/f1/master.m3u8?token=a',
+  expiresInMs = 6 * HOUR_MS,
+) {
+  return create(PlaybackSourceSchema, {
+    url,
+    mimeType: 'application/vnd.apple.mpegurl',
+    expiresAt: timestampFromDate(new Date(Date.now() + expiresInMs)),
   })
 }
 

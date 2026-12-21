@@ -56,6 +56,9 @@ class FakeHls {
   destroyed = false
   audioTracks: FakeHlsTrack[] = []
   levels: Array<{ audioGroups?: string[] }> = []
+  allSubtitleTracks = []
+  subtitleTrack = -1
+  subtitleDisplay = true
   loadStarted = false
   private _audioTrack = 0
 

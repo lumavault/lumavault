@@ -158,7 +158,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
         if (!fresh) {
           throw new Error('relay link not ready')
         }
-        return { sources: [fresh], subtitles: response.subtitles }
+        return { sources: [fresh] }
       } catch (err) {
         if (
           !libraryTargetRef.current ||
@@ -195,7 +195,6 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     <Player
       relay={!library}
       initialSources={[source]}
-      initialSubtitles={playback.data.subtitles}
       originalLanguage={library?.originalLanguage}
       resumePositionMs={0n}
       nowPlaying={nowPlaying}

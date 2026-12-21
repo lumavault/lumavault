@@ -401,7 +401,10 @@ describe('WatchDownloadStats', () => {
   it('sends a snapshot on open, then a new report within a second', async () => {
     const jobId = crypto.randomUUID()
     const jobLease = lease()
-    liveDownloadStats.recordJob(jobId, jobLease, stats(100))
+    liveDownloadStats.recordJob(jobId, jobLease, {
+      stats: stats(100),
+      conversion: null,
+    })
     const abort = new AbortController()
     const stream = sourcesClient(admin.headers)
       .watchDownloadStats({}, { signal: abort.signal })
@@ -413,7 +416,10 @@ describe('WatchDownloadStats', () => {
       expect(job?.stats?.swarm?.connectedSeeders).toBe(4)
       expect(job?.speedHistory).toBeDefined()
 
-      liveDownloadStats.recordJob(jobId, jobLease, stats(250))
+      liveDownloadStats.recordJob(jobId, jobLease, {
+        stats: stats(250),
+        conversion: null,
+      })
       const started = Date.now()
       for (;;) {
         const next = (await stream.next()).value!

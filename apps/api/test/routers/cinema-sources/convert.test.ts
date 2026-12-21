@@ -1,6 +1,7 @@
 import { create, toJson } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  ConversionProgressSchema,
   DownloaderStatusSchema,
   DownloadJobStatsSchema,
   DownloadStep,
@@ -10,6 +11,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import {
+  conversionProgressFromWire,
   downloaderStatusFromWire,
   downloadJobEventToWire,
   downloadJobStatsFromWire,
@@ -19,6 +21,7 @@ import {
   titleDownloadStatsToWire,
   viewerStepFor,
   type DownloaderStatusValue,
+  type DownloadJobStatsValue,
   type LiveJobStats,
 } from '#/routers/cinema-sources/convert.js'
 import { describe, expect, it } from 'vitest'
@@ -70,7 +73,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
   }
 }
 
-function torrentLive(): LiveJobStats {
+function torrentLive(): LiveJobStats & { stats: DownloadJobStatsValue } {
   return {
     stats: {
       bytesPerSecond: 2_000_000,
@@ -89,6 +92,15 @@ function torrentLive(): LiveJobStats {
       bytesPerSecond: [1_000_000, 2_000_000],
       newestAt: NEWEST_AT,
     },
+    conversion: null,
+  }
+}
+
+function convertingLive(): LiveJobStats {
+  return {
+    stats: null,
+    speedHistory: { bytesPerSecond: [], newestAt: null },
+    conversion: { percent: 42, secondsLeft: 3_900 },
   }
 }
 
@@ -160,6 +172,30 @@ describe('downloadJobStatsFromWire', () => {
   })
 })
 
+describe('conversionProgressFromWire', () => {
+  it('returns null when the report carries no conversion progress', () => {
+    expect(conversionProgressFromWire(undefined)).toBeNull()
+  })
+
+  it('reads the percent and time left, which stays unset until known', () => {
+    expect(
+      conversionProgressFromWire(
+        create(ConversionProgressSchema, { percent: 42, secondsLeft: 3_900 }),
+      ),
+    ).toEqual({ percent: 42, secondsLeft: 3_900 })
+    expect(
+      conversionProgressFromWire(create(ConversionProgressSchema, {})),
+    ).toEqual({ percent: 0, secondsLeft: null })
+  })
+
+  it('rejects a percent over 100', () => {
+    const wire = create(ConversionProgressSchema, { percent: 101 })
+    expect(codeOf(() => conversionProgressFromWire(wire))).toBe(
+      Code.InvalidArgument,
+    )
+  })
+})
+
 describe('downloaderStatusFromWire', () => {
   it('returns null when the request carries no status', () => {
     expect(downloaderStatusFromWire(undefined)).toBeNull()
@@ -191,6 +227,16 @@ describe('downloadStatsToWire', () => {
     )
     expect(wire.downloader?.publicIp).toBe('203.0.113.7')
     expect(wire.downloader?.diskFloorBytes).toBe(50_000_000_000n)
+  })
+
+  it('carries a converting job with its progress and no stats', () => {
+    const wire = create(
+      WatchDownloadStatsResponseSchema,
+      downloadStatsToWire([{ jobId: 'job-1', ...convertingLive() }], null),
+    )
+    expect(wire.jobs[0]?.stats).toBeUndefined()
+    expect(wire.jobs[0]?.conversion?.percent).toBe(42)
+    expect(wire.jobs[0]?.conversion?.secondsLeft).toBe(3_900)
   })
 
   it('leaves the downloader unset and history time unset when empty', () => {
@@ -261,6 +307,20 @@ describe('titleDownloadStatsToWire', () => {
     )
     expect(wire.step).toBe(ViewerStep.FINDING_A_COPY)
     expect(wire.placeInLine).toBe(3)
+    expect(wire.live).toBeUndefined()
+  })
+
+  it('keeps conversion progress from viewers, who see Finishing up', () => {
+    const wire = create(
+      TitleDownloadStatsSchema,
+      titleDownloadStatsToWire(
+        MOVIE,
+        jobRow({ downloaderStep: 'converting' }),
+        convertingLive(),
+        null,
+      ),
+    )
+    expect(wire.step).toBe(ViewerStep.FINISHING_UP)
     expect(wire.live).toBeUndefined()
   })
 

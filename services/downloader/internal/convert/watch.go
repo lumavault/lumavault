@@ -36,10 +36,30 @@ var defaultLimits = limits{
 }
 
 // watch says how to judge one ffmpeg run's progress. duration is the source's length, or zero
-// when unknown; sizeOf is the file whose size sets the end deadline.
+// when unknown; sizeOf is the file whose size sets the end deadline. report, when set, hears how
+// far into the source each change in progress is.
 type watch struct {
 	duration time.Duration
 	sizeOf   string
+	report   func(done time.Duration)
+}
+
+// ProgressFunc hears how far the main conversion is into the source, and the source's length.
+// It hears two zeros once that run ends.
+type ProgressFunc func(done, length time.Duration)
+
+// progressKey carries the ProgressFunc of a context made by WithProgress.
+type progressKey struct{}
+
+// WithProgress returns a context whose main conversion reports its progress to f. A source of
+// unknown length reports nothing.
+func WithProgress(ctx context.Context, f ProgressFunc) context.Context {
+	return context.WithValue(ctx, progressKey{}, f)
+}
+
+func progressFrom(ctx context.Context) ProgressFunc {
+	f, _ := ctx.Value(progressKey{}).(ProgressFunc)
+	return f
 }
 
 // progress is the part of one ffmpeg -progress block that shows work moving.
@@ -49,19 +69,25 @@ type progress struct {
 }
 
 // runFFmpeg runs ffmpeg with its progress on stdout and stops it once that progress stops
-// moving for too long.
+// moving for too long. It returns only once the watch is done, so report is never called after.
 func runFFmpeg(ctx context.Context, lim limits, w watch, args []string) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	r, pw := io.Pipe()
 	defer r.Close()
 	moved := make(chan progress)
+	watched := make(chan struct{})
 	go readProgress(ctx, r, moved)
-	go w.enforce(ctx, cancel, lim, moved)
+	go func() {
+		defer close(watched)
+		w.enforce(ctx, cancel, lim, moved)
+	}()
 
 	args = append([]string{"-progress", "pipe:1", "-nostats"}, args...)
 	err := run(ctx, constants.FFmpegBinary, args, pw)
 	pw.Close()
+	cancel(nil)
+	<-watched
 	return err
 }
 
@@ -111,6 +137,9 @@ func (w watch) enforce(ctx context.Context, cancel context.CancelCauseFunc, lim 
 		case <-ctx.Done():
 			return
 		case p := <-moved:
+			if w.report != nil {
+				w.report(max(p.outTime, 0))
+			}
 			wait = lim.stall
 			if w.duration <= 0 || float64(p.outTime) >= constants.FFmpegEndFraction*float64(w.duration) {
 				wait = w.endDeadline(lim)

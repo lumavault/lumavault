@@ -20,7 +20,6 @@ public struct ActivePlaybackStream: Equatable, Sendable {
     public let subtitle: String?
     public let artworkURL: String
     public let nextEpisode: Lumavault_Cinema_V1_Episode?
-    public let subtitleTracks: [PlaybackSubtitleTrack]
     public let audioTracks: [Lumavault_Cinema_V1_AudioTrack]
     // ISO 639-1 code of the title's original language, empty when unknown.
     public let originalLanguage: String
@@ -407,7 +406,6 @@ public final class CinemaPlayerSessionModel {
                 subtitle: metadata.subtitle,
                 artworkURL: metadata.artworkURL,
                 nextEpisode: response.hasNextEpisode ? response.nextEpisode : nil,
-                subtitleTracks: PlaybackSubtitleTrack.tracks(from: response.subtitles),
                 audioTracks: response.audioTracks,
                 originalLanguage: response.originalLanguage,
                 titleKey: Self.titleKey(of: response),

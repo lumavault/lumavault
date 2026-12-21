@@ -591,6 +591,13 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
         return try next.get()
     }
 
+    func startDownload(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse {
+        Lumavault_Cinema_V1_StartDownloadResponse()
+    }
+
     func getPlaybackFile(target: PlaybackTarget) async throws -> String {
         let next: Result<String, Error> = lock.withLock {
             fileChecks += 1

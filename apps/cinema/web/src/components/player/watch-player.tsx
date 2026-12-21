@@ -71,7 +71,6 @@ export function toRefreshedPlayback(
   }
   return {
     sources: playback.sources.map(toPlayerSource),
-    subtitles: playback.subtitles,
     audioTracks: playback.audioTracks,
     fileId: playback.mediaFileId,
   }
@@ -152,7 +151,6 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
   return (
     <Player
       initialSources={sources.map(toPlayerSource)}
-      initialSubtitles={playback.data.subtitles}
       initialAudioTracks={audioTracks}
       originalLanguage={playback.data.originalLanguage}
       titleKey={titleKeyOf(playback.data)}
