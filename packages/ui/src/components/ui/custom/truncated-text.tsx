@@ -42,16 +42,12 @@ function textStyleOf(node: HTMLElement | null): React.CSSProperties {
     font: style.font,
     letterSpacing: style.letterSpacing,
     fontVariantNumeric: style.fontVariantNumeric,
-    textWrap: style.getPropertyValue(
-      'text-wrap',
-    ) as React.CSSProperties['textWrap'],
+    // Only the wrap style: the line's own no-wrap must not stop the popover from wrapping.
+    textWrapStyle: style.getPropertyValue(
+      'text-wrap-style',
+    ) as React.CSSProperties['textWrapStyle'],
   }
 }
-
-// Clips the popover to the line's own box, so on open it grows out of the line. Once open, the clip
-// reaches past the popover so its shadow shows.
-const GROW_FROM_LINE =
-  '[clip-path:inset(-2rem_round_var(--radius-md))] transition-[clip-path] duration-200 ease-out data-starting-style:[clip-path:inset(0_calc(100%_-_var(--anchor-width))_calc(100%_-_var(--anchor-height))_0_round_var(--radius-md))] data-ending-style:[clip-path:inset(0_calc(100%_-_var(--anchor-width))_calc(100%_-_var(--anchor-height))_0_round_var(--radius-md))] motion-reduce:transition-none'
 
 interface TruncatedTextProps {
   children: React.ReactNode
@@ -62,9 +58,9 @@ interface TruncatedTextProps {
 
 /**
  * Text that ends in an ellipsis when it does not fit its line, or its lines when lines is set. Only
- * then it turns into a button: hovering shows a rounded box behind the text, and pressing it grows
- * that box into a frosted popover over the text with all of it, so nothing around it moves. It renders a button, so
- * never place it inside a link or another button.
+ * then it turns into a button: hovering shows a rounded box behind the text, and pressing it opens
+ * a frosted popover laid over the text with all of it, so nothing around it moves. It renders a
+ * button, so never place it inside a link or another button.
  */
 function TruncatedText({ children, className, lines }: TruncatedTextProps) {
   const ref = React.useRef<HTMLElement>(null)
@@ -115,7 +111,7 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
         style={clampStyle}
         className={cn(
           lineClass,
-          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none transition-opacity duration-200 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:opacity-0',
+          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:opacity-0',
         )}
       >
         {children}
@@ -128,7 +124,6 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
         style={textStyle}
         className={cn(
           'w-max max-w-sm min-w-(--anchor-width) gap-0 rounded-md bg-popover/70 p-1 shadow-lg ring-1 ring-foreground/10 backdrop-blur-xl break-words whitespace-normal data-closed:animate-none! data-open:animate-none!',
-          GROW_FROM_LINE,
         )}
       >
         {children}
