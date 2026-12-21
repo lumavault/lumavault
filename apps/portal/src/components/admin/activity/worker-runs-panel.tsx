@@ -39,40 +39,44 @@ export function WorkerRunsPanel({
         workers={[...workerNames].map(([value, label]) => ({ value, label }))}
         statuses={statuses}
       />
-      {isPending ? (
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-        </div>
-      ) : error ? (
-        <StatusAlert
-          variant="destructive"
-          description={rpcErrorMessage(error, 'Could not load worker runs.')}
-        />
-      ) : (
-        <DataTable
-          columns={workerRunsColumns(workerNames)}
-          data={runs}
-          getRowId={(row) => row.id}
-          emptyState={
+      {/* Loading and errors render inside the table, so its search box stays to clear a search. */}
+      <DataTable
+        columns={workerRunsColumns(workerNames)}
+        data={error ? [] : runs}
+        getRowId={(row) => row.id}
+        emptyState={
+          isPending ? (
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : error ? (
+            <StatusAlert
+              variant="destructive"
+              description={rpcErrorMessage(
+                error,
+                'Could not load worker runs.',
+              )}
+            />
+          ) : (
             <EmptyState
               icon={<WrenchIcon />}
               title="No matching runs"
               description="No kept worker runs match these filters."
             />
-          }
-          serverSearch={{
-            query: filters.query,
-            onQueryChange: (query) => onFiltersChange({ ...filters, query }),
-            placeholder: 'Search worker or result',
-            shortcut: {
-              id: 'admin.activity.runs.search',
-              label: 'Search worker runs',
-            },
-          }}
-          cursorPagination={pagination}
-        />
-      )}
+          )
+        }
+        serverSearch={{
+          query: filters.query,
+          onQueryChange: (query) => onFiltersChange({ ...filters, query }),
+          placeholder: 'Search worker or result',
+          shortcut: {
+            id: 'admin.activity.runs.search',
+            label: 'Search worker runs',
+          },
+        }}
+        cursorPagination={pagination}
+      />
     </div>
   )
 }

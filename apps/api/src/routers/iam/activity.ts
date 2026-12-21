@@ -63,9 +63,9 @@ export const module: ApiModule = {
         workerId: req.workerId || undefined,
         query,
         queryWorkerIds: lowered
-          ? (await ctx.workers.list(ctx))
-              .filter((w) => w.name.toLowerCase().includes(lowered))
-              .map((w) => w.id)
+          ? [...ctx.workers.names()]
+              .filter(([, name]) => name.toLowerCase().includes(lowered))
+              .map(([id]) => id)
           : undefined,
         status: STATUS_FROM_WIRE[req.status],
         since: dateOf(req.since),

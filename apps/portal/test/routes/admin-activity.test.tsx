@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
 import {
   App,
   AuditAction,
@@ -127,6 +128,37 @@ describe('Super-Admin activity route (/admin/activity)', () => {
       target: { value: 'smiths' },
     })
     await waitFor(() => expect(requests.at(-1)?.query).toBe('smiths'))
+  })
+
+  it('keeps the search box after a failed search, so the search can be cleared', async () => {
+    renderPortal({
+      initialPath: '/admin/activity',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listHouseholds: () => create(ListHouseholdsResponseSchema, {}),
+        listAuditEvents: (req) => {
+          if (req.query === 'boom') {
+            throw new ConnectError('audit store down', Code.Unavailable)
+          }
+          return create(ListAuditEventsResponseSchema, {
+            events: [allowanceChange],
+          })
+        },
+      },
+    })
+
+    expect(
+      await screen.findAllByText('Household allowance changed'),
+    ).not.toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Search actor or household'), {
+      target: { value: 'boom' },
+    })
+    expect(await screen.findByText(/audit store down/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(
+      await screen.findAllByText('Household allowance changed'),
+    ).not.toHaveLength(0)
   })
 
   it('lists a failed worker run on the worker runs tab, and searches runs on the server', async () => {
