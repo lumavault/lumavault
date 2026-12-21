@@ -96,6 +96,11 @@ const HDR_PATTERNS: ReadonlyArray<readonly [RegExp, AddonHdr]> = [
 ]
 
 const UPSCALED_RE = /\bupscal(?:e|ed|ing)\b/i
+// Some upscales say only AI, as in "2160p BluRay AI AV1". It counts only after the resolution
+// on the same line, so titles such as "AI Artificial Intelligence 2001 1080p" pass, and not
+// for AI-made subtitles or dubs.
+const AI_UPSCALED_RE =
+  /\b(?:\d{3,4}p|[48]k|uhd)\b.*\bai\b(?![ ._-]*(?:sub|dub))/i
 const THREE_D_RE = /\b(?:3d|h-?sbs|sbs|h-?ou|half[ .-]?(?:sbs|ou))\b/i
 
 // Site names such as "www.UHD-Movies.org" or "wolfmax4k.com" say nothing about the file.
@@ -341,7 +346,7 @@ export function parseHdr(text: string): AddonHdr | null {
 }
 
 export function isUpscaled(text: string): boolean {
-  return UPSCALED_RE.test(text)
+  return UPSCALED_RE.test(text) || AI_UPSCALED_RE.test(text)
 }
 
 export function is3d(text: string): boolean {

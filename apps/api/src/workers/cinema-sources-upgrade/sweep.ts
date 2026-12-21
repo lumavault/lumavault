@@ -12,6 +12,7 @@ import { getQualitySettings } from '#/data/cinema/quality-settings/get-quality-s
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import {
   isHigherPreset,
+  isThin4k,
   matchPreset,
   rankCandidates,
   STORED_CANDIDATE_COUNT,
@@ -191,6 +192,8 @@ async function upgradeFile(
       .candidates.filter((r) => r.verdict.kind !== 'dropped')
       .map((r) => r.candidate)
       .filter((c) => climbs(matchPreset(c, runtimeMinutes), file.matchedPreset))
+      // The file plays already, so a slow 4K torrent waits for more seeders.
+      .filter((c) => !isThin4k(c))
       .slice(0, STORED_CANDIDATE_COUNT)
   }
 

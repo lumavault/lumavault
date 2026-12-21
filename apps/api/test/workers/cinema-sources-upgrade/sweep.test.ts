@@ -26,6 +26,7 @@ import { SYSTEM_ACTOR } from '#/services/audit/index.js'
 import { setCinemaLibraryCap } from '#/services/quotas/index.js'
 import {
   CINEMA_SOURCES_UPGRADE_WORKER_ID,
+  UPGRADE_CHECK_INTERVAL_MS,
   upgradeLowCopies,
 } from '#/workers/cinema-sources-upgrade/index.js'
 import { createTestContext } from '#test/support/context.js'
@@ -377,6 +378,21 @@ describe('upgradeLowCopies', () => {
     expect(active.map((c) => c.objectId)).toEqual([later])
   })
 
+  it('waits for a 4K torrent to reach the strong seeder bucket', async () => {
+    const { tmdbId } = await addMovieFile({ preset: '1080p' })
+    offered = [candidate('thin-4k', { seeders: 49 })]
+
+    const thin = await upgradeLowCopies(ctx, { now: () => NOW })
+    expect(thin).toMatchObject({ checked: 1, queued: 0, failed: 0 })
+    expect(await activeJobsFor(tmdbId)).toHaveLength(0)
+
+    offered = [candidate('strong-4k', { seeders: 50 })]
+    const later = new Date(NOW.getTime() + UPGRADE_CHECK_INTERVAL_MS + 1)
+    const strong = await upgradeLowCopies(ctx, { now: () => later })
+    expect(strong).toMatchObject({ checked: 1, queued: 1, failed: 0 })
+    expect(await activeJobsFor(tmdbId)).toHaveLength(1)
+  })
+
   it('still upgrades to a higher quality tier over a remembered lower-tier torrent and demotes bad 4K hashes', async () => {
     const remembered1080pHash = '1'.repeat(40)
     const bad4kHash = '2'.repeat(40)
@@ -422,7 +438,7 @@ describe('upgradeLowCopies', () => {
         },
         resolution: '2160p',
         sizeBytes: 20 * GIB,
-        seeders: 20,
+        seeders: 60,
       }),
     ]
 
