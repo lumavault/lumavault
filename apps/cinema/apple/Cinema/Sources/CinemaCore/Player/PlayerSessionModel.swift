@@ -85,6 +85,14 @@ public protocol LocalPlaybackSource: AnyObject {
     // The episode Up Next offers when the server can't say: the next downloaded one.
     func nextDownloadedEpisode(after target: PlaybackTarget) -> Lumavault_Cinema_V1_Episode?
     func savePosition(target: PlaybackTarget, positionMs: UInt64, durationMs: UInt64)
+    // Keeps a report the server could not take, to send later with when it was watched.
+    func queueProgress(target: PlaybackTarget, positionMs: UInt64, durationMs: UInt64, watchedAt: Date)
+    // Sends this title's queued reports within timeout. Returns false when one is still queued.
+    func sendQueuedProgress(
+        for target: PlaybackTarget,
+        client: any CinemaLibraryClient,
+        within timeout: Duration
+    ) async -> Bool
 }
 
 // How the player names a title, the same for streams and downloads.
@@ -406,11 +414,22 @@ public final class CinemaPlayerSessionModel {
         let position = min(lastKnownPositionMs, lastKnownDurationMs)
         let duration = lastKnownDurationMs
 
-        if currentStream?.isLocal == true {
+        let isLocal = currentStream?.isLocal == true
+        let watchedAt = clock()
+        if isLocal {
             localSource?.savePosition(target: reportTarget, positionMs: position, durationMs: duration)
         }
-        // Offline reports are dropped until the progress queue exists to hold them.
-        guard isOnline() else { return }
+        guard isOnline() else {
+            if isLocal {
+                localSource?.queueProgress(
+                    target: reportTarget,
+                    positionMs: position,
+                    durationMs: duration,
+                    watchedAt: watchedAt
+                )
+            }
+            return
+        }
 
         if let last = lastReportedKey,
            last.0 == reportTarget,
@@ -420,11 +439,34 @@ public final class CinemaPlayerSessionModel {
         }
         lastReportedKey = (reportTarget, position, duration)
 
-        _ = try? await client.reportProgress(
-            target: reportTarget,
-            positionMs: position,
-            durationMs: duration
-        )
+        // Live reports carry no watched-at time, so a device clock running slow never drops them.
+        do {
+            _ = try await client.reportProgress(
+                target: reportTarget,
+                positionMs: position,
+                durationMs: duration,
+                watchedAt: nil
+            )
+        } catch where isLocal && Self.isNetworkFailure(error) {
+            // The server dropped out before the app counted it as offline: keep the report.
+            localSource?.queueProgress(
+                target: reportTarget,
+                positionMs: position,
+                durationMs: duration,
+                watchedAt: watchedAt
+            )
+        } catch {
+            // Streams report again within seconds, so a failed one is not worth keeping.
+        }
+    }
+
+    // Connect reports some lost connections, such as a failed DNS lookup, as unknown, with the
+    // URL error kept beside it.
+    private static func isNetworkFailure(_ error: Error) -> Bool {
+        if let error = error as? ConnectError {
+            return error.code == .unavailable || error.code == .deadlineExceeded || error.exception is URLError
+        }
+        return error is URLError
     }
 
     private enum StartPosition {
@@ -524,11 +566,21 @@ public final class CinemaPlayerSessionModel {
     ) async -> Bool {
         var resumeMs = item.devicePositionMs
         var response: Lumavault_Cinema_V1_GetPlaybackResponse?
-        if isOnline() {
-            // Queued offline progress is sent here first, once the progress queue exists.
-            response = await playback(for: activeTarget, within: localSource?.serverTimeout ?? .zero)
+        if isOnline(), let localSource {
+            // Progress queued for this title goes first, so the server's position includes it.
+            // Both calls share the one timeout.
+            let deadline = ContinuousClock.now + localSource.serverTimeout
+            let allSent = await localSource.sendQueuedProgress(
+                for: activeTarget,
+                client: client,
+                within: localSource.serverTimeout
+            )
             guard target == activeTarget, streamGeneration == startGeneration else { return false }
-            if let response {
+            response = await playback(for: activeTarget, within: max(deadline - ContinuousClock.now, .zero))
+            guard target == activeTarget, streamGeneration == startGeneration else { return false }
+            // While this title's report is still queued, the server's position is older than the
+            // device's.
+            if let response, allSent {
                 resumeMs = response.resumePositionMs
             }
         }
@@ -673,7 +725,7 @@ public final class CinemaPlayerSessionModel {
 
 // Hands the first answer of a race to a waiting continuation and drops the rest.
 @MainActor
-private final class FirstAnswer<Value: Sendable> {
+final class FirstAnswer<Value: Sendable> {
     private var continuation: CheckedContinuation<Value, Never>?
 
     init(_ continuation: CheckedContinuation<Value, Never>) {

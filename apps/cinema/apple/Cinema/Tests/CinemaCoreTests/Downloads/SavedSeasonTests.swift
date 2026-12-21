@@ -338,7 +338,7 @@ struct SavedSeasonTests {
         h.wifi.deliverCancellations()
         #expect(await starter.start(.episode(id: "e1"), season: Self.season(1, [e1, e2])) == nil)
 
-        await owner.signOut(isSignedIn: true)
+        await owner.signOut(isSignedIn: true, client: nil)
         await gate.release()
         await starter.seasonSave?.value
 
@@ -369,7 +369,7 @@ struct SavedSeasonTests {
         // A series page load queues a refresh behind the save still waiting on a still.
         starter.refreshSeasons([Self.season(1, [e1, Self.episode("e2", number: 2)])], seriesID: "s1")
 
-        await owner.signOut(isSignedIn: true)
+        await owner.signOut(isSignedIn: true, client: nil)
         await gate.release()
         await starter.seasonSave?.value
 
@@ -389,7 +389,7 @@ struct SavedSeasonTests {
             capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
             loadArt: { url in
                 if url.contains("/still/") {
-                    await owner.signOut(isSignedIn: true)
+                    await owner.signOut(isSignedIn: true, client: nil)
                 }
                 return Self.stillBytes
             }
