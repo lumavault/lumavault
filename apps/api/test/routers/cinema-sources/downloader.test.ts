@@ -841,7 +841,7 @@ describe('a fake downloader working a job', () => {
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
-  it('refuses a finish with no MP4 and no filename and removes its HLS pieces', async () => {
+  it('refuses a finish with no MP4 and no audio track, which could not play, and removes its HLS video', async () => {
     const jobId = await queueJob({})
     const task = await claim()
     const hlsVideoObjectId = await store(task, mp4Copy(1))
@@ -851,6 +851,31 @@ describe('a fake downloader working a job', () => {
         leaseToken: task.leaseToken,
         quality: storedQuality(),
         hlsVideoObjectId,
+        filename: 'silent.mp4',
+      })
+      .catch((e: unknown) => ConnectError.from(e))
+    expect(err).toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: 'a finish with no object_id needs an audio track',
+    })
+    expect(await ctx.gateway.stat(hlsVideoObjectId)).toBeNull()
+    expect((await jobRow(jobId)).status).toBe('downloading')
+  })
+
+  it('refuses a finish with no MP4 and no filename and removes its HLS pieces', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    const hlsVideoObjectId = await store(task, mp4Copy(1))
+    const english = await store(task, mp4Copy(2))
+    const err = await sourcesClient(admin.headers)
+      .finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        quality: storedQuality(),
+        hlsVideoObjectId,
+        audioTracks: [
+          { streamIndex: 1, codec: 'aac', channels: 2, objectId: english },
+        ],
       })
       .catch((e: unknown) => ConnectError.from(e))
     expect(err).toMatchObject({
@@ -858,6 +883,7 @@ describe('a fake downloader working a job', () => {
       rawMessage: 'filename is required when object_id is empty',
     })
     expect(await ctx.gateway.stat(hlsVideoObjectId)).toBeNull()
+    expect(await ctx.gateway.stat(english)).toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 

@@ -1340,8 +1340,9 @@ export interface FinishedUpload {
 const finishFilenameSchema = optionalFilenameSchema('filename')
 
 /**
- * The MP4 and filename a finish reports. A file with no MP4 plays from its HLS video, so it
- * needs one, and has no stored filename to fall back on.
+ * The MP4 and filename a finish reports. A file with no MP4 plays only over HLS, so it needs
+ * the HLS video and an audio track stored on its own, and has no stored filename to fall back
+ * on.
  */
 export function finishedUploadFromWire(
   objectId: string | null,
@@ -1352,6 +1353,13 @@ export function finishedUploadFromWire(
   if (objectId === null && audio.hlsVideoObjectId === null) {
     throw new ConnectError(
       'a finish needs object_id or hls_video_object_id',
+      Code.InvalidArgument,
+    )
+  }
+  // With an HLS video every track carries its own audio copy, so any track is enough.
+  if (objectId === null && audio.tracks.length === 0) {
+    throw new ConnectError(
+      'a finish with no object_id needs an audio track',
       Code.InvalidArgument,
     )
   }
