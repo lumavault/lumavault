@@ -635,6 +635,8 @@ message ListDownloadJobsRequest {
   string page_token = 2;
   // Only jobs in these statuses. Empty lists jobs in every status.
   repeated DownloadJobStatus statuses = 3;
+  // Matches the job's title, case-insensitively. Empty lists every job.
+  string query = 4;
 }
 
 message ListDownloadJobsResponse {
@@ -923,6 +925,8 @@ message EvictionFactor {
 message ListEvictionsRequest {
   uint32 page_size = 1;
   string page_token = 2;
+  // Matches the evicted title, case-insensitively. Empty lists every eviction.
+  string query = 3;
 }
 
 message ListEvictionsResponse {

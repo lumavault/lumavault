@@ -53,13 +53,14 @@ export const module: ApiModule = {
 
     router.rpc(CinemaSourcesService.method.listEvictions, async (req, call) => {
       await requireSuperAdmin(call, ctx)
+      const query = req.query.trim() || undefined
       const { rows, nextPageToken } = await paged(
         req,
         (after, limit) => {
           if (after) {
             parseInput(uuidSchema, after.id, 'page_token is not valid')
           }
-          return getEvictionPage(ctx.db, { after, limit })
+          return getEvictionPage(ctx.db, { query, after, limit })
         },
         (item) => ({
           createdAt: item.eviction.evictedAt,

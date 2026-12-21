@@ -296,6 +296,32 @@ describe('ListDownloadJobs', () => {
     expect(all.jobs).toHaveLength(3)
   })
 
+  it('searches job titles across every page', async () => {
+    await ctx.db.insert(cinemaDownloadJobs).values(
+      ['Arrival', 'Blade Runner', 'Blade Runner 2049'].map((title, index) => ({
+        tmdbMovieId: 700 + index,
+        displayTitle: title,
+        priority: 'high' as const,
+        mode: 'when_ready' as const,
+        status: 'ready' as const,
+      })),
+    )
+    const client = sourcesClient(admin.headers)
+    const titles: string[] = []
+    let pageToken = ''
+    do {
+      const page = await client.listDownloadJobs({
+        query: 'BLADE',
+        pageSize: 1,
+        pageToken,
+      })
+      titles.push(...page.jobs.map((job) => job.displayTitle))
+      pageToken = page.nextPageToken
+    } while (pageToken)
+    expect(titles.sort()).toEqual(['Blade Runner', 'Blade Runner 2049'])
+    expect((await client.listDownloadJobs({ query: 'r_n' })).jobs).toEqual([])
+  })
+
   it('fails with InvalidArgument for an unspecified status', async () => {
     expect(
       await codeOf(

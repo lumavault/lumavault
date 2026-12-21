@@ -202,6 +202,9 @@ function renderDownloads(
       listSources: () => create(ListSourcesResponseSchema, {}),
       listDownloadJobs: (req) => {
         calls.list.push(req)
+        if (req.query === 'boom') {
+          throw new ConnectError('history down', Code.Unavailable)
+        }
         if (req.statuses.length > 0) {
           return create(ListDownloadJobsResponseSchema, {
             jobs: jobs.filter(
@@ -552,6 +555,41 @@ describe('Cinema downloads card', () => {
 
     expect(await screen.findByText('Heat (1995)')).toBeInTheDocument()
     expect(screen.getByText('1 downloading · 1 waiting')).toBeInTheDocument()
+  })
+
+  it('searches download history on the server, from the first page', async () => {
+    const calls = renderDownloads({
+      jobs: [DOWNLOADING, QUEUED],
+      secondPage: [READY],
+    })
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Heat (1995)')
+
+    fireEvent.change(screen.getByLabelText('Search download titles'), {
+      target: { value: 'arrival' },
+    })
+    await waitFor(() =>
+      expect(calls.list.at(-1)).toMatchObject({
+        query: 'arrival',
+        pageToken: '',
+      }),
+    )
+  })
+
+  it('keeps the History search box after a failed search, so it can be cleared', async () => {
+    renderDownloads()
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+
+    fireEvent.change(screen.getByLabelText('Search download titles'), {
+      target: { value: 'boom' },
+    })
+    expect(await screen.findByText(/history down/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(await screen.findByText('Arrival (2016)')).toBeInTheDocument()
   })
 
   it('shows an empty state in History when there are no jobs', async () => {
