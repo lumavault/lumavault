@@ -202,16 +202,10 @@ describe('Super-Admin households route (/admin/households)', () => {
     const fullView = await screen.findByRole('dialog', { name: 'Households' })
     expect(within(fullView).getByText('Full House')).toBeInTheDocument()
 
-    // The hidden cap status column feeds filters only, so search never matches its words.
-    const search = within(fullView).getByRole('textbox', {
-      name: 'Search Households',
-    })
-    fireEvent.change(search, { target: { value: 'over' } })
+    // A server-paged table cannot search the loaded page alone, so its full view has no page-only box.
     expect(
-      await within(fullView).findByText('No rows match these filters.'),
-    ).toBeInTheDocument()
-    fireEvent.change(search, { target: { value: '' } })
-    expect(await within(fullView).findByText('Full House')).toBeInTheDocument()
+      within(fullView).queryByRole('textbox', { name: 'Search Households' }),
+    ).not.toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'j' })
     fireEvent.keyDown(window, { key: 'Enter' })
