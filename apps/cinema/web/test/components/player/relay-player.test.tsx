@@ -90,13 +90,11 @@ function renderRelayPlayer(
   } = {},
 ) {
   const onRefreshPlayback =
-    options.onRefreshPlayback ??
-    vi.fn(async () => ({ sources: [source], subtitles: [] }))
+    options.onRefreshPlayback ?? vi.fn(async () => ({ sources: [source] }))
   const rootRoute = createRootRoute({
     component: () => (
       <Player
         initialSources={[source]}
-        initialSubtitles={[]}
         resumePositionMs={0n}
         onReportProgress={() => {}}
         onRefreshPlayback={onRefreshPlayback}
@@ -231,7 +229,6 @@ describe('Player with a relay stream', () => {
     )
     const onRefreshPlayback = vi.fn(async () => ({
       sources: [second],
-      subtitles: [],
     }))
     renderRelayPlayer(first, { onRefreshPlayback })
 
@@ -260,7 +257,6 @@ describe('Player with a relay stream', () => {
     browserPlaysHls(false)
     const onRefreshPlayback = vi.fn(async () => ({
       sources: [relaySource('hls')],
-      subtitles: [],
     }))
     renderRelayPlayer(relaySource('hls'), { onRefreshPlayback })
 

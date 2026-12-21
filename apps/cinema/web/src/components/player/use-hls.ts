@@ -1,5 +1,6 @@
 import * as React from 'react'
 import type Hls from 'hls.js'
+import type { ErrorData, PlaylistContextType, PlaylistLevelType } from 'hls.js'
 
 import {
   HLS_MIME_TYPE,
@@ -7,8 +8,10 @@ import {
   HLS_SURROUND_AUDIO_GROUP,
 } from './constants'
 
-// rejected means the server refused the link, so a fresh link may fix it.
-export type HlsFailure = 'unsupported' | 'failed' | 'rejected'
+// rejected means the server refused the link, so a fresh link may fix it. subtitles-rejected
+// means it refused a subtitle link while the video plays on.
+export type HlsFailure =
+  'unsupported' | 'failed' | 'rejected' | 'subtitles-rejected'
 
 // Safari plays HLS itself; other browsers need hls.js.
 export function canPlayHlsNatively(): boolean {
@@ -51,6 +54,15 @@ function dropSurroundLevels(hls: Hls): void {
   }
 }
 
+// A subtitle playlist or a subtitle piece that failed to load. hls.js loads lazily, so its
+// enums are compared by value.
+function isSubtitleError(data: ErrorData): boolean {
+  return (
+    data.context?.type === ('subtitleTrack' as PlaylistContextType) ||
+    data.frag?.type === ('subtitle' as PlaylistLevelType)
+  )
+}
+
 export interface UseHlsResult {
   hls: Hls | null
   // True once hls.js reports MSE is unsupported and the browser can play HLS natively.
@@ -61,15 +73,20 @@ export interface UseHlsResult {
 // Prefers hls.js whenever Hls.isSupported() is true because newer Chrome releases report
 // "maybe" for application/vnd.apple.mpegurl without supporting fMP4 byte-range HLS natively.
 // Safari also gets the playlist as a native alternative source so AirPlay keeps working.
+// onManifest runs once the playlist is read and before anything loads, so a subtitle track
+// can be chosen before hls.js picks one.
 export function useHls(
   video: HTMLVideoElement | null,
   url: string | undefined,
   onFailure: (failure: HlsFailure) => void,
+  onManifest: (hls: Hls) => void,
 ): UseHlsResult {
   const [instance, setInstance] = React.useState<Hls | null>(null)
   const [useNative, setUseNative] = React.useState(false)
   const onFailureRef = React.useRef(onFailure)
   onFailureRef.current = onFailure
+  const onManifestRef = React.useRef(onManifest)
+  onManifestRef.current = onManifest
 
   React.useEffect(() => {
     setUseNative(false)
@@ -106,15 +123,26 @@ export function useHls(
         }
         // hls.js retries network errors itself and reports fatal only once it gives up.
         hls.on(Hls.Events.ERROR, (_event, data) => {
+          const status = data.response?.code
+          const rejected = status === 401 || status === 403
+          if (isSubtitleError(data)) {
+            // A subtitle piece that fails stops all loading, so the video plays on without it.
+            if (data.fatal) {
+              hls.subtitleTrack = -1
+              hls.startLoad(video.currentTime)
+            }
+            if (rejected) {
+              onFailureRef.current('subtitles-rejected')
+            }
+            return
+          }
           if (data.fatal) {
-            const status = data.response?.code
-            onFailureRef.current(
-              status === 401 || status === 403 ? 'rejected' : 'failed',
-            )
+            onFailureRef.current(rejected ? 'rejected' : 'failed')
           }
         })
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           dropSurroundLevels(hls)
+          onManifestRef.current(hls)
           hls.startLoad()
         })
         hls.loadSource(url)

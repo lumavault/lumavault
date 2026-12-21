@@ -36,6 +36,7 @@ import {
   isForeignAudio,
   useAudioTracks,
 } from './use-audio-tracks'
+import { fileTrackChoices, useFileSubtitles } from './use-file-subtitles'
 import { useFileWatch } from './use-file-watch'
 import { useHls, type HlsFailure } from './use-hls'
 import { useHlsSubtitles } from './use-hls-subtitles'
@@ -63,7 +64,8 @@ export interface PlayerSource {
 export interface RefreshedPlayback {
   // Best source first; an HLS playlist may be followed by its file as a fallback.
   sources: PlayerSource[]
-  subtitles: SubtitleTrack[]
+  // Signed WebVTT links, which only MP4 file playback reads. LUM-495 removes them.
+  subtitles?: SubtitleTrack[]
   // Audio tracks of the stored file, when the link points at one.
   audioTracks?: AudioTrack[]
   // The stored file the link points at; unset for a link to a title still downloading.
@@ -72,7 +74,8 @@ export interface RefreshedPlayback {
 
 interface PlayerProps {
   initialSources: PlayerSource[]
-  initialSubtitles: SubtitleTrack[]
+  // Signed WebVTT links, which only MP4 file playback reads. LUM-495 removes them.
+  initialSubtitles?: SubtitleTrack[]
   initialAudioTracks?: AudioTrack[]
   // ISO 639-1 code of the title's original language, empty when unknown.
   originalLanguage?: string
@@ -80,7 +83,7 @@ interface PlayerProps {
   titleKey?: string
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
-  // Asks the server for fresh stream and subtitle links, rejecting when none is available.
+  // Asks the server for fresh stream links, rejecting when none is available.
   onRefreshPlayback: () => Promise<RefreshedPlayback>
   nowPlaying?: NowPlaying
   nextEpisode?: Episode
@@ -98,6 +101,9 @@ interface PlayerProps {
   // asks every minute and moves to a new file at the same position.
   onCheckFile?: () => Promise<string>
 }
+
+// A file's tracks never reach the playlist subtitle hook.
+const NO_TRACKS: SubtitleTrack[] = []
 
 type PlayerFailure = 'unsupported' | 'failed'
 
@@ -225,20 +231,37 @@ export function Player({
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
-  const refreshSubtitleTracks = React.useCallback(async () => {
-    const fresh = await onRefreshPlayback()
-    return fresh.subtitles
-  }, [onRefreshPlayback])
   const fileLanguage = fileAudioLanguage(protoAudioTracks, originalLanguage)
   // Updated once the audio tracks load or the viewer switches, so subtitles can follow.
   const [audioLanguage, setAudioLanguage] = React.useState(fileLanguage)
   const subtitles = useSubtitles({
-    initialTracks: initialSubtitles,
+    foreignAudio: isForeignAudio(audioLanguage),
+  })
+  // MP4 file playback only, down to the file subtitles hook: LUM-495 deletes it.
+  const [fileSubtitles, setFileSubtitles] = React.useState(
+    initialSubtitles ?? [],
+  )
+  const refreshFileSubtitles = React.useCallback(async () => {
+    const fresh = await onRefreshPlayback()
+    return fresh.subtitles ?? []
+  }, [onRefreshPlayback])
+  const playsFile = source.format === 'file'
+  const { replaceTracks } = subtitles
+  React.useEffect(() => {
+    if (playsFile) {
+      replaceTracks(fileTrackChoices(fileSubtitles))
+    }
+  }, [playsFile, fileSubtitles, replaceTracks])
+  const fileCues = useFileSubtitles({
+    enabled: playsFile,
+    tracks: fileSubtitles,
+    activeTrackId: subtitles.activeTrackId,
     nativeControls,
     video,
     currentTime: state.currentTime,
-    onRefreshSubtitles: refreshSubtitleTracks,
-    foreignAudio: isForeignAudio(audioLanguage),
+    onRefreshSubtitles: refreshFileSubtitles,
+    onRefreshedTracks: setFileSubtitles,
+    onSelectTrack: subtitles.selectTrack,
   })
   usePlayerShortcuts(
     video,
@@ -275,7 +298,9 @@ export function Player({
       fileIdRef.current = fresh.fileId
     }
     setSources(fresh.sources)
-    subtitles.replaceTracks(fresh.subtitles)
+    if (fresh.subtitles) {
+      setFileSubtitles(fresh.subtitles)
+    }
     if (fresh.audioTracks) {
       setProtoAudioTracks(fresh.audioTracks)
     }
@@ -378,6 +403,15 @@ export function Player({
     setFailure(failure)
   }
 
+  // Subtitle links expire with the stream, so a refused one refreshes the stream once it has
+  // expired. Refusing a link that has not expired would refresh again on every load.
+  const refreshExpiredSubtitles = () => {
+    if (!refreshedRef.current && hasExpired(source)) {
+      refreshedRef.current = true
+      void reload()
+    }
+  }
+
   const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
     const code = event.currentTarget.error?.code
     const cannotDecode =
@@ -389,12 +423,15 @@ export function Player({
     video,
     source.format === 'hls' ? source.url : undefined,
     (hlsFailure: HlsFailure) => {
-      if (hlsFailure !== 'unsupported') {
+      if (hlsFailure === 'subtitles-rejected') {
+        refreshExpiredSubtitles()
+      } else if (hlsFailure !== 'unsupported') {
         handleStreamFailure('failed', hlsFailure === 'rejected')
       } else if (!fallBackToFile()) {
         setFailure('unsupported')
       }
     },
+    (instance) => hlsSubtitles.chooseBeforeLoad(instance),
   )
   const playWithHlsJs = source.format === 'hls' && !useNativeHls
   // Starting AirPlay makes Safari play the native alternative source, and hls.js detaches itself.
@@ -421,26 +458,17 @@ export function Player({
   React.useEffect(() => {
     setAudioLanguage(playingLanguage)
   }, [playingLanguage])
-  // A relay stream carries its subtitles while it downloads. Library tracks win once the
-  // relay reply has them.
-  const liveSubtitles = useHlsSubtitles({
-    enabled:
-      relay &&
-      source.format === 'hls' &&
-      !subtitles.tracks.some((track) => track.url),
+  const hlsSubtitles = useHlsSubtitles({
     video,
     hls,
-    nativeHls: useNativeHls,
+    nativeHls: source.format === 'hls' && useNativeHls,
+    tracks: playsFile ? NO_TRACKS : subtitles.tracks,
     activeTrackId: subtitles.activeTrackId,
     showNative: nativeControls,
+    airplaying: state.airplaying,
+    onTracks: subtitles.replaceTracks,
     onSelectTrack: subtitles.selectTrack,
   })
-  const { replaceTracks } = subtitles
-  React.useEffect(() => {
-    if (liveSubtitles.tracks.length > 0) {
-      replaceTracks(liveSubtitles.tracks)
-    }
-  }, [liveSubtitles.tracks, replaceTracks])
 
   if (failure === 'unsupported') {
     return (
@@ -499,8 +527,8 @@ export function Player({
         }}
         onError={playWithHlsJs ? undefined : handleError}
       >
-        {nativeControls
-          ? subtitles.nativeTracks.map((track) => (
+        {nativeControls && playsFile
+          ? fileCues.nativeTracks.map((track) => (
               <track
                 key={track.id}
                 data-track-id={track.id}
@@ -515,11 +543,7 @@ export function Player({
       </video>
       {!nativeControls ? (
         <CaptionOverlay
-          cues={
-            liveSubtitles.activeCues.length > 0
-              ? liveSubtitles.activeCues
-              : subtitles.activeCues
-          }
+          cues={playsFile ? fileCues.activeCues : hlsSubtitles.activeCues}
           controlsVisible={controls.visible}
         />
       ) : null}

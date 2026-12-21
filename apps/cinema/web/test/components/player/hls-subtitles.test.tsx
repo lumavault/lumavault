@@ -1,4 +1,5 @@
-import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { create } from '@bufbuild/protobuf'
+import { EpisodeSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -15,51 +16,128 @@ import {
   type PlayerSource,
   type RefreshedPlayback,
 } from '#/components/player/player'
-import { findVideo, makeSubtitleTrack } from '#test/support/render-player'
+import { makeSeries } from '#test/support/cinema-catalog'
+import {
+  findVideo,
+  hlsSource,
+  makeSubtitleTrack,
+  playbackResponse,
+  renderPlayer,
+} from '#test/support/render-player'
 import {
   loadVideo,
+  setPlaying,
   stubMediaPlayback,
   textTrackList,
 } from '#test/support/video'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Handler = (event: string, data: { fatal?: boolean }) => void
+vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
 
-interface FakeHlsInstance {
-  subtitleTracks: Array<{ name: string; lang: string; forced: boolean }>
-  subtitleTrack: number
-  subtitleDisplay: boolean
-  emit: (event: string, data?: { fatal?: boolean }) => void
+// One subtitle entry of a playlist, as hls.js lists it.
+interface PlaylistTrack {
+  name: string
+  lang: string
+  forced: boolean
+  default: boolean
+  autoselect: boolean
 }
 
-const hls = vi.hoisted(() => ({
-  instances: [] as FakeHlsInstance[],
+interface ErrorData {
+  fatal: boolean
+  response?: { code: number }
+  context?: { type: string }
+  frag?: { type: string }
+}
+
+type Handler = (event: string, data: unknown) => void
+
+const fake = vi.hoisted(() => ({
+  instances: [] as Array<{
+    allSubtitleTracks: PlaylistTrack[]
+    subtitleTrack: number
+    subtitleDisplay: boolean
+    media: HTMLVideoElement | null
+    destroyed: boolean
+    loadedUrl: string | null
+    loadStart: {
+      option: PlaylistTrack | null
+      subtitleTrack: number
+      subtitleDisplay: boolean
+    } | null
+    startPositions: number[]
+    readPlaylist: (tracks: PlaylistTrack[]) => void
+    emit: (event: string, data?: unknown) => void
+  }>,
   supported: true,
 }))
 
 vi.mock('hls.js', () => {
+  // Like hls.js: until told otherwise, the first variant's load turns on a DEFAULT=YES track.
   class FakeHls {
     static Events = {
       ERROR: 'hlsError',
+      MANIFEST_PARSED: 'hlsManifestParsed',
       AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
       AUDIO_TRACK_SWITCHED: 'hlsAudioTrackSwitched',
-      SUBTITLE_TRACKS_UPDATED: 'hlsSubtitleTracksUpdated',
     }
     static isSupported() {
-      return hls.supported
+      return fake.supported
     }
-    loadSource = vi.fn()
-    attachMedia = vi.fn()
-    destroy = vi.fn()
     audioTracks = []
     audioTrack = -1
-    subtitleTracks: FakeHlsInstance['subtitleTracks'] = []
-    subtitleTrack = -1
+    levels = []
+    allSubtitleTracks: PlaylistTrack[] = []
     subtitleDisplay = true
-    handlers = new Map<string, Handler[]>()
+    media: HTMLVideoElement | null = null
+    destroyed = false
+    loadedUrl: string | null = null
+    loadStart: (typeof fake.instances)[number]['loadStart'] = null
+    startPositions: number[] = []
+    private option: PlaylistTrack | null = null
+    private selectDefault = true
+    private track = -1
+    private handlers = new Map<string, Handler[]>()
     constructor() {
-      hls.instances.push(this)
+      fake.instances.push(this)
     }
+    get subtitleTrack() {
+      return this.track
+    }
+    set subtitleTrack(index: number) {
+      this.selectDefault = false
+      this.track = index
+    }
+    setSubtitleOption(option: PlaylistTrack) {
+      this.selectDefault = false
+      this.option = option
+    }
+    startLoad(startPosition = -1) {
+      this.startPositions.push(startPosition)
+      if (this.loadStart) {
+        return
+      }
+      this.loadStart = {
+        option: this.option,
+        subtitleTrack: this.track,
+        subtitleDisplay: this.subtitleDisplay,
+      }
+      if (this.option) {
+        this.track = this.allSubtitleTracks.indexOf(this.option)
+      } else if (this.selectDefault) {
+        this.track = this.allSubtitleTracks.findIndex((track) => track.default)
+      }
+    }
+    loadSource(url: string) {
+      this.loadedUrl = url
+    }
+    attachMedia(video: HTMLVideoElement) {
+      this.media = video
+    }
+    destroy() {
+      this.destroyed = true
+    }
+    removeLevel() {}
     on(event: string, handler: Handler) {
       this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler])
     }
@@ -69,14 +147,33 @@ vi.mock('hls.js', () => {
         (this.handlers.get(event) ?? []).filter((item) => item !== handler),
       )
     }
-    emit(event: string, data: { fatal?: boolean } = {}) {
+    emit(event: string, data: unknown = {}) {
       for (const handler of this.handlers.get(event) ?? []) {
         handler(event, data)
       }
     }
+    readPlaylist(tracks: PlaylistTrack[]) {
+      this.allSubtitleTracks = tracks
+      this.emit(FakeHls.Events.MANIFEST_PARSED)
+    }
   }
   return { default: FakeHls }
 })
+
+function entry(
+  name: string,
+  lang: string,
+  options: Partial<PlaylistTrack> = {},
+): PlaylistTrack {
+  return {
+    name,
+    lang,
+    forced: false,
+    default: false,
+    autoselect: false,
+    ...options,
+  }
+}
 
 // A text track as hls.js or Safari creates it from the playlist.
 class FakeTextTrack extends EventTarget {
@@ -95,239 +192,671 @@ class FakeTextTrack extends EventTarget {
   }
 }
 
-// Adds the tracks hls.js or Safari creates from the playlist, firing addtrack as browsers do.
-function installTextTracks(video: HTMLVideoElement, tracks: FakeTextTrack[]) {
-  const list = textTrackList(video)
-  tracks.forEach((track, index) => Object.assign(list, { [index]: track }))
-  Object.assign(list, { length: tracks.length })
+// Puts these tracks on the video, firing addtrack as browsers do.
+function installTextTracks(
+  video: HTMLVideoElement,
+  tracks: readonly PlaylistTrack[],
+): FakeTextTrack[] {
+  const textTracks = tracks.map(
+    (track) => new FakeTextTrack(track.name, track.lang),
+  )
+  const list = textTrackList(video) as EventTarget & Record<number, unknown>
+  const previous = (list as unknown as { length: number }).length
+  for (let index = 0; index < previous; index += 1) {
+    Reflect.deleteProperty(list, index)
+  }
+  textTracks.forEach((track, index) => Object.assign(list, { [index]: track }))
+  Object.assign(list, { length: textTracks.length })
   act(() => {
     list.dispatchEvent(new Event('addtrack'))
   })
-  return list
-}
-
-const HOUR_MS = 60 * 60 * 1000
-const source: PlayerSource = {
-  url: 'https://relay.example.test/v1/jobs/j1/index.m3u8?token=a',
-  format: 'hls',
-  expiresAt: new Date(Date.now() + 6 * HOUR_MS),
-}
-
-function renderRelayPlayer(
-  options: {
-    initialSubtitles?: SubtitleTrack[]
-    onRefreshPlayback?: () => Promise<RefreshedPlayback>
-  } = {},
-) {
-  const rootRoute = createRootRoute({
-    component: () => (
-      <Player
-        initialSources={[source]}
-        initialSubtitles={options.initialSubtitles ?? []}
-        resumePositionMs={0n}
-        onReportProgress={() => {}}
-        onRefreshPlayback={
-          options.onRefreshPlayback ??
-          (async () => ({ sources: [source], subtitles: [] }))
-        }
-        relay
-      />
-    ),
-  })
-  const router = createRouter({
-    routeTree: rootRoute,
-    history: createMemoryHistory({ initialEntries: ['/'] }),
-  })
-  render(<RouterProvider router={router} />)
-}
-
-// Pretends to be Safari (native HLS) or Chromium (hls.js).
-function browserPlaysHls(native: boolean) {
-  hls.supported = !native
-  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-    (type) =>
-      native && type === 'application/vnd.apple.mpegurl' ? 'maybe' : '',
-  )
-}
-
-function preferLanguage(language: string) {
-  window.localStorage.setItem(
-    SUBTITLE_PREF_STORAGE_KEY,
-    JSON.stringify({ enabled: true, language }),
-  )
+  return textTracks
 }
 
 async function latestHls(count = 1) {
-  await waitFor(() => expect(hls.instances.length).toBe(count))
-  return hls.instances[count - 1]!
+  await waitFor(() => expect(fake.instances.length).toBe(count))
+  return fake.instances[count - 1]!
 }
 
-// The relay playlist names English and Japanese; hls.js reports them once it reads it.
-async function streamListsTracks(count = 1) {
+// hls.js reads the playlist, the player chooses a track, and the video starts.
+async function playlistLoads(tracks: PlaylistTrack[], count = 1) {
   const video = await findVideo()
-  const english = new FakeTextTrack('English', 'en')
-  const japanese = new FakeTextTrack('Japanese', 'ja')
-  installTextTracks(video, [english, japanese])
   const instance = await latestHls(count)
-  instance.subtitleTracks = [
-    { name: 'English', lang: 'en', forced: false },
-    { name: 'Japanese', lang: 'ja', forced: false },
-  ]
-  act(() => instance.emit('hlsSubtitleTracksUpdated'))
-  return { video, instance, english, japanese }
+  act(() => instance.readPlaylist(tracks))
+  const textTracks = installTextTracks(video, tracks)
+  loadVideo(video)
+  return { video, instance, textTracks }
+}
+
+function rememberSubtitles(enabled: boolean, language: string | null) {
+  window.localStorage.setItem(
+    SUBTITLE_PREF_STORAGE_KEY,
+    JSON.stringify({ enabled, language }),
+  )
+}
+
+function rememberedSubtitles() {
+  return JSON.parse(window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)!)
+}
+
+// GetPlayback still signs WebVTT links, which only MP4 file playback reads.
+const unusedLink = makeSubtitleTrack({ id: 'link-en', label: 'Link English' })
+
+function renderLibraryTitle(options: { originalLanguage?: string } = {}) {
+  return renderPlayer(() =>
+    playbackResponse({
+      sources: [hlsSource()],
+      subtitles: [unusedLink],
+      ...options,
+    }),
+  )
+}
+
+async function openMenu() {
+  fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+  return screen.findByRole('option', { name: 'Off' })
+}
+
+async function pick(name: string) {
+  await openMenu()
+  const more = screen.queryByRole('option', { name: /Show more/ })
+  if (more && !screen.queryByRole('option', { name })) {
+    fireEvent.click(more)
+  }
+  fireEvent.click(await screen.findByRole('option', { name }))
+}
+
+// The setup's matchMedia is a mock that restoring leaves as last set, so every test sets it.
+function setTouchScreen(touch: boolean) {
+  vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query) =>
+      ({
+        matches: touch && query === TOUCH_ONLY_QUERY,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }) as unknown as MediaQueryList,
+  )
 }
 
 beforeEach(() => {
+  setTouchScreen(false)
   stubMediaPlayback()
-  hls.instances.length = 0
-  hls.supported = true
+  fake.instances.length = 0
+  fake.supported = true
+  window.localStorage.clear()
+  vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('en-US')
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('')
 })
 
 afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  window.localStorage.clear()
 })
 
-describe('Player with relay HLS subtitles', () => {
-  it('lists the stream tracks, picks one by preference, and draws its cues', async () => {
-    browserPlaysHls(false)
-    preferLanguage('en')
-    renderRelayPlayer()
-    const { video, instance, english } = await streamListsTracks()
-    loadVideo(video)
+describe('Player subtitles from the playlist', () => {
+  it('hides the subtitles button when the playlist has no tracks', async () => {
+    renderLibraryTitle()
+    await playlistLoads([])
 
-    await waitFor(() => expect(instance.subtitleTrack).toBe(0))
+    expect(screen.queryByRole('button', { name: 'Subtitles' })).toBeNull()
+    fireEvent.keyDown(window, { key: 'c' })
+    expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
+  })
+
+  it('chooses the remembered track before the stream loads and draws its cues safely', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    rememberSubtitles(true, 'fr')
+    renderLibraryTitle()
+    const tracks = [
+      entry('English', 'en'),
+      entry('English SDH', 'en'),
+      entry('French', 'fr'),
+      entry('French Forced', 'fr', { forced: true }),
+    ]
+    const { instance, textTracks } = await playlistLoads(tracks)
+
+    expect(instance.loadStart).toEqual({
+      option: tracks[2],
+      subtitleTrack: -1,
+      subtitleDisplay: false,
+    })
+    expect(instance.subtitleTrack).toBe(2)
     expect(instance.subtitleDisplay).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    // Names show as the playlist gives them.
+    await openMenu()
+    expect(screen.getByRole('option', { name: 'English' })).toBeInTheDocument()
     expect(
-      await screen.findByRole('option', { name: 'English' }),
+      screen.getByRole('option', { name: 'English SDH' }),
     ).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'French' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'French Forced' })).toBeNull()
     fireEvent.click(screen.getByRole('option', { name: 'Show more (1)' }))
     expect(
-      await screen.findByRole('option', { name: 'Japanese' }),
+      await screen.findByRole('option', { name: 'French Forced' }),
     ).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
 
-    // Cues sit on the source timeline, so a cue at 64 seconds shows mid-file.
-    act(() => english.showCue(64, 66, '<i>Hello</i> there'))
+    act(() =>
+      textTracks[2]!.showCue(
+        64,
+        66,
+        '<i>Bonjour</i> &amp; <img src="x" onerror="alert(1)">bienvenue',
+      ),
+    )
     const overlay = await screen.findByTestId('subtitle-overlay')
-    expect(overlay.querySelector('i')).toHaveTextContent('Hello')
-    expect(overlay).toHaveTextContent('Hello there')
+    expect(overlay.querySelector('i')).toHaveTextContent('Bonjour')
+    expect(overlay.querySelector('img')).toBeNull()
+    expect(overlay).toHaveTextContent('Bonjour & bienvenue')
 
-    fireEvent.click(screen.getByRole('option', { name: 'Japanese' }))
-    await waitFor(() => expect(instance.subtitleTrack).toBe(1))
+    // Another track's cues never reach the overlay.
+    act(() => textTracks[0]!.showCue(64, 66, 'Hello'))
+    expect(overlay).not.toHaveTextContent('Hello')
+    expect(screen.queryByRole('option', { name: 'Link English' })).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('uses library tracks instead when the relay reply has them', async () => {
-    browserPlaysHls(false)
-    preferLanguage('en')
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response('WEBVTT\n', { status: 200 }))
-    const library = makeSubtitleTrack({
-      id: 'lib-en',
-      language: 'en',
-      label: 'English (CC)',
+  it('never lets hls.js turn on a track by itself', async () => {
+    renderLibraryTitle()
+    const { instance } = await playlistLoads([
+      entry('English', 'en', { default: true, autoselect: true }),
+      entry('French Forced', 'fr', { forced: true, autoselect: true }),
+    ])
+
+    expect(instance.loadStart).toMatchObject({
+      option: null,
+      subtitleTrack: -1,
+      subtitleDisplay: false,
     })
-    renderRelayPlayer({ initialSubtitles: [library] })
-    const { video, instance } = await streamListsTracks()
+    expect(instance.subtitleTrack).toBe(-1)
+    expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
+  })
+
+  it('shows the forced track in the viewer language while subtitles are off, and C toggles full subtitles', async () => {
+    renderLibraryTitle()
+    const { instance, textTracks } = await playlistLoads([
+      entry('English', 'en'),
+      entry('English Forced', 'en', { forced: true, autoselect: true }),
+    ])
+
+    expect(instance.subtitleTrack).toBe(1)
+    act(() => textTracks[1]!.showCue(1, 6, 'Foreign sign translation'))
+    expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
+      'Foreign sign translation',
+    )
+
+    fireEvent.keyDown(window, { key: 'c' })
+    await waitFor(() => expect(instance.subtitleTrack).toBe(0))
+    act(() => textTracks[0]!.showCue(1, 6, 'Hello'))
+    await waitFor(() =>
+      expect(screen.getByTestId('subtitle-overlay')).toHaveTextContent('Hello'),
+    )
+
+    fireEvent.keyDown(window, { key: 'C' })
+    await waitFor(() => expect(instance.subtitleTrack).toBe(1))
+
+    await pick('Off')
+    await waitFor(() => expect(instance.subtitleTrack).toBe(-1))
+    expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
+  })
+
+  it('switches tracks from the menu and remembers the language for the next title by its base tag', async () => {
+    const series = makeSeries({ id: 's1', title: 'Andor' })
+    const episode = (id: string, episodeNumber: number) =>
+      create(EpisodeSchema, { id, seasonNumber: 1, episodeNumber, title: id })
+    const ep2 = episode('e2', 2)
+    renderPlayer(
+      (req) =>
+        playbackResponse({
+          sources: [hlsSource()],
+          series,
+          episode: req.target?.target.value === 'e2' ? ep2 : episode('e1', 1),
+          nextEpisode: req.target?.target.value === 'e2' ? undefined : ep2,
+        }),
+      '/watch/episode/e1',
+    )
+    const { instance } = await playlistLoads([
+      entry('English', 'en'),
+      entry('French (Canada)', 'fr-CA'),
+    ])
+    expect(instance.subtitleTrack).toBe(-1)
+
+    await pick('French (Canada)')
+    await waitFor(() => expect(instance.subtitleTrack).toBe(1))
+    expect(rememberedSubtitles()).toMatchObject({
+      enabled: true,
+      language: 'fr-CA',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next episode' }))
+    const next = await latestHls(2)
+    const tracks = [entry('English', 'en'), entry('French', 'fr')]
+    act(() => next.readPlaylist(tracks))
+    expect(next.loadStart?.option).toBe(tracks[1])
+  })
+
+  it('lists English first, pins the active track, and searches every track after Show more', async () => {
+    rememberSubtitles(true, 'fr')
+    renderLibraryTitle()
+    await playlistLoads([
+      entry('English', 'en'),
+      entry('French', 'fr'),
+      entry('German', 'de'),
+      entry('Spanish', 'es'),
+    ])
+
+    await openMenu()
+    expect(screen.getByRole('option', { name: 'English' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'French' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'German' })).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+
+    fireEvent.click(screen.getByRole('option', { name: 'Show more (2)' }))
+    const search = await screen.findByRole('combobox')
+    fireEvent.change(search, { target: { value: 'span' } })
+    await waitFor(() =>
+      expect(screen.queryByRole('option', { name: 'German' })).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('option', { name: 'Spanish' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+
+    await openMenu()
+    expect(screen.getByRole('option', { name: 'Spanish' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'French' })).toBeNull()
+  })
+
+  it('opens straight to the searchable list when no English tracks exist', async () => {
+    renderLibraryTitle()
+    await playlistLoads([entry('French', 'fr'), entry('German', 'de')])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    expect(await screen.findByRole('combobox')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'German' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Show more/ })).toBeNull()
+  })
+
+  it('moves captions as the controls hide and show', async () => {
+    rememberSubtitles(true, 'en')
+    renderLibraryTitle()
+    const { video, textTracks } = await playlistLoads([entry('English', 'en')])
+    setPlaying(video, true)
+    act(() => textTracks[0]!.showCue(1, 5, 'Hello'))
+
+    const overlay = await screen.findByTestId('subtitle-overlay')
+    expect(overlay).toHaveAttribute('data-controls-visible', 'true')
+    expect(overlay).toHaveClass('bottom-28')
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    fireEvent.pointerMove(screen.getByRole('main'))
+    act(() => vi.advanceTimersByTime(3_000))
+    expect(overlay).toHaveAttribute('data-controls-visible', 'false')
+    expect(overlay).toHaveClass('bottom-8')
+  })
+
+  it('turns on English subtitles when the original audio is not English', async () => {
+    renderLibraryTitle({ originalLanguage: 'ja' })
+    const { instance } = await playlistLoads([
+      entry('English', 'en'),
+      entry('Japanese', 'ja'),
+    ])
+    expect(instance.loadStart?.option?.name).toBe('English')
+  })
+
+  it('keeps subtitles off for other-language audio once the viewer turned them off', async () => {
+    const first = renderLibraryTitle({ originalLanguage: 'ja' })
+    const { instance } = await playlistLoads([entry('English', 'en')])
+    expect(instance.subtitleTrack).toBe(0)
+    fireEvent.keyDown(window, { key: 'c' })
+    expect(rememberedSubtitles()).toEqual({
+      enabled: false,
+      language: null,
+      foreignAudioEnabled: false,
+    })
+    first.unmount()
+
+    renderLibraryTitle({ originalLanguage: 'ko' })
+    const next = await playlistLoads([entry('English', 'en')], 2)
+    expect(next.instance.loadStart?.option).toBeNull()
+  })
+
+  it('leaves subtitles off for English audio', async () => {
+    renderLibraryTitle({ originalLanguage: 'en' })
+    const { instance } = await playlistLoads([entry('English', 'en')])
+    expect(instance.loadStart?.option).toBeNull()
+  })
+})
+
+describe('Player subtitles across stream refreshes', () => {
+  it('keeps the playing track by name when a refused stream refreshes, even if tracks moved', async () => {
+    renderLibraryTitle()
+    const first = await playlistLoads([
+      entry('English', 'en'),
+      entry('French', 'fr'),
+    ])
+    await pick('French')
+    await waitFor(() => expect(first.instance.subtitleTrack).toBe(1))
+
+    act(() =>
+      first.instance.emit('hlsError', {
+        fatal: true,
+        response: { code: 403 },
+      } satisfies ErrorData),
+    )
+    const next = await latestHls(2)
+    expect(first.instance.destroyed).toBe(true)
+    // A track added in the Portal comes first now; the viewer keeps French.
+    const tracks = [
+      entry('Danish', 'da'),
+      entry('English', 'en'),
+      entry('French', 'fr'),
+    ]
+    act(() => next.readPlaylist(tracks))
+    expect(next.loadStart?.option).toBe(tracks[2])
+  })
+
+  it('plays on without a track whose subtitle piece is missing', async () => {
+    rememberSubtitles(true, 'en')
+    const { getPlayback } = renderLibraryTitle()
+    const { video, instance } = await playlistLoads([entry('English', 'en')])
+    video.currentTime = 120
+    expect(instance.subtitleTrack).toBe(0)
+
+    act(() =>
+      instance.emit('hlsError', {
+        fatal: true,
+        response: { code: 404 },
+        frag: { type: 'subtitle' },
+      } satisfies ErrorData),
+    )
+    expect(instance.subtitleTrack).toBe(-1)
+    expect(instance.startPositions).toEqual([-1, 120])
+    expect(instance.destroyed).toBe(false)
+    expect(getPlayback).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/Something went wrong/)).toBeNull()
+  })
+
+  it('keeps Off when a refreshed stream has a track in the viewer language', async () => {
+    const { getPlayback } = renderLibraryTitle()
+    const first = await playlistLoads([entry('English', 'en')])
+    await pick('English')
+    await pick('Off')
+
+    act(() =>
+      first.instance.emit('hlsError', {
+        fatal: true,
+        response: { code: 401 },
+      } satisfies ErrorData),
+    )
+    const next = await latestHls(2)
+    act(() => next.readPlaylist([entry('English', 'en')]))
+    expect(getPlayback).toHaveBeenCalledTimes(2)
+    expect(next.loadStart).toMatchObject({ option: null, subtitleTrack: -1 })
+  })
+
+  it('refreshes the stream when an expired subtitle link is refused, and only then', async () => {
+    rememberSubtitles(true, 'en')
+    let calls = 0
+    const { getPlayback } = renderPlayer(() => {
+      calls += 1
+      // The first link has expired; the fresh one has not.
+      return playbackResponse({
+        sources: [
+          hlsSource(undefined, calls === 1 ? -1000 : 6 * 60 * 60 * 1000),
+        ],
+      })
+    })
+    const first = await playlistLoads([entry('English', 'en')])
+
+    // hls.js never gives up on subtitles, so other failures change nothing.
+    act(() =>
+      first.instance.emit('hlsError', {
+        fatal: false,
+        response: { code: 404 },
+        frag: { type: 'subtitle' },
+      } satisfies ErrorData),
+    )
+    act(() =>
+      first.instance.emit('hlsError', {
+        fatal: false,
+        response: { code: 403 },
+        frag: { type: 'main' },
+      } satisfies ErrorData),
+    )
+    expect(getPlayback).toHaveBeenCalledTimes(1)
+
+    // hls.js gives up on a refused subtitle piece at once.
+    act(() =>
+      first.instance.emit('hlsError', {
+        fatal: true,
+        response: { code: 403 },
+        frag: { type: 'subtitle' },
+      } satisfies ErrorData),
+    )
+    const next = await latestHls(2)
+    expect(getPlayback).toHaveBeenCalledTimes(2)
+    const tracks = [entry('English', 'en')]
+    act(() => next.readPlaylist(tracks))
+    expect(next.loadStart?.option).toBe(tracks[0])
+    const video = await findVideo()
+    installTextTracks(video, tracks)
     loadVideo(video)
 
-    await waitFor(() =>
-      expect(fetchSpy).toHaveBeenCalledWith(library.url, expect.anything()),
+    // A fresh link that is refused would be refused again, so the stream keeps playing.
+    act(() =>
+      next.emit('hlsError', {
+        fatal: false,
+        response: { code: 401 },
+        context: { type: 'subtitleTrack' },
+      } satisfies ErrorData),
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    expect(getPlayback).toHaveBeenCalledTimes(2)
+    expect(next.destroyed).toBe(false)
+    expect(screen.queryByText(/Something went wrong/)).toBeNull()
+  })
+})
+
+describe('Player subtitles on Play now', () => {
+  const HOUR_MS = 60 * 60 * 1000
+  const relay: PlayerSource = {
+    url: 'https://relay.example.test/v1/jobs/j1/index.m3u8?token=a',
+    format: 'hls',
+    expiresAt: new Date(Date.now() + 6 * HOUR_MS),
+  }
+  const library: PlayerSource = {
+    url: 'http://localhost:4000/cinema/hls/f1/master.m3u8?token=b',
+    format: 'hls',
+    expiresAt: new Date(Date.now() + 6 * HOUR_MS),
+  }
+
+  function renderRelayPlayer(
+    onRefreshPlayback: () => Promise<RefreshedPlayback>,
+  ) {
+    const rootRoute = createRootRoute({
+      component: () => (
+        <Player
+          initialSources={[relay]}
+          resumePositionMs={0n}
+          onReportProgress={() => {}}
+          onRefreshPlayback={onRefreshPlayback}
+          relay
+        />
+      ),
+    })
+    const router = createRouter({
+      routeTree: rootRoute,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    render(<RouterProvider router={router} />)
+  }
+
+  it('keeps the chosen track when it moves from the relay stream to the library stream', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    renderRelayPlayer(async () => ({
+      sources: [library],
+      subtitles: [makeSubtitleTrack({ label: 'Link English' })],
+      fileId: 'f1',
+    }))
+    const relayed = await playlistLoads([
+      entry('English', 'en'),
+      entry('Japanese', 'ja'),
+    ])
+    await pick('Japanese')
+    await waitFor(() => expect(relayed.instance.subtitleTrack).toBe(1))
+
+    act(() => relayed.instance.emit('hlsError', { fatal: true }))
+    const next = await latestHls(2)
+    expect(next.loadedUrl).toBe(library.url)
+    // The library names tracks by its own rule and adds a sidecar track the file lacked.
+    const tracks = [
+      entry('English SDH', 'en'),
+      entry('Japanese Forced', 'ja', { forced: true }),
+      entry('Japanese (Japan)', 'ja'),
+    ]
+    act(() => next.readPlaylist(tracks))
+    expect(next.loadStart?.option).toBe(tracks[2])
+
+    await openMenu()
     expect(
-      await screen.findByRole('option', { name: 'English (CC)' }),
+      screen.getByRole('option', { name: 'English SDH' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Japanese' })).toBeNull()
-    expect(instance.subtitleTrack).toBe(-1)
-  })
-
-  it('keeps the chosen language when a reload brings library tracks', async () => {
-    browserPlaysHls(false)
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response('WEBVTT\n', { status: 200 }))
-    const libraryEn = makeSubtitleTrack({ id: 'lib-en', language: 'en' })
-    const libraryJa = makeSubtitleTrack({ id: 'lib-ja', language: 'ja' })
-    renderRelayPlayer({
-      onRefreshPlayback: async () => ({
-        sources: [source],
-        subtitles: [libraryEn, libraryJa],
-      }),
-    })
-    const { video, instance } = await streamListsTracks()
-    loadVideo(video)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
-    fireEvent.click(
-      await screen.findByRole('option', { name: 'Show more (1)' }),
-    )
-    fireEvent.click(await screen.findByRole('option', { name: 'Japanese' }))
-    await waitFor(() => expect(instance.subtitleTrack).toBe(1))
-
-    // A fatal stream error makes the player fetch a fresh reply, now with library tracks.
-    act(() => instance.emit('hlsError', { fatal: true }))
-    await waitFor(() =>
-      expect(fetchSpy).toHaveBeenCalledWith(libraryJa.url, expect.anything()),
-    )
-    expect(fetchSpy).not.toHaveBeenCalledWith(libraryEn.url, expect.anything())
+    expect(screen.queryByRole('option', { name: 'Link English' })).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('reads cues from Safari native HLS text tracks', async () => {
-    browserPlaysHls(true)
-    preferLanguage('ja')
-    renderRelayPlayer()
+    fake.supported = false
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+      (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+    )
+    rememberSubtitles(true, 'ja')
+    renderRelayPlayer(async () => ({ sources: [relay] }))
     const video = await findVideo()
-    const english = new FakeTextTrack('English', 'en')
-    const japanese = new FakeTextTrack('Japanese', 'ja')
-    await waitFor(() => expect(video).toHaveAttribute('src', source.url))
-    installTextTracks(video, [english, japanese])
+    await waitFor(() => expect(video).toHaveAttribute('src', relay.url))
+    const [english, japanese] = installTextTracks(video, [
+      entry('English', 'en'),
+      entry('Japanese', 'ja'),
+    ])
     loadVideo(video)
 
-    await waitFor(() => expect(japanese.mode).toBe('hidden'))
-    expect(english.mode).toBe('disabled')
-    act(() => japanese.showCue(10, 12, 'konnichiwa'))
+    await waitFor(() => expect(japanese!.mode).toBe('hidden'))
+    expect(english!.mode).toBe('disabled')
+    act(() => japanese!.showCue(10, 12, 'konnichiwa'))
     expect(await screen.findByTestId('subtitle-overlay')).toHaveTextContent(
       'konnichiwa',
     )
-    expect(hls.instances).toHaveLength(0)
+    expect(fake.instances).toHaveLength(0)
   })
 })
 
-describe('Player with relay HLS subtitles on touch screens', () => {
-  beforeEach(() => {
-    vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query) =>
-        ({
-          matches: query === TOUCH_ONLY_QUERY,
-          media: query,
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-        }) as unknown as MediaQueryList,
-    )
-  })
+describe('Player subtitles on touch screens', () => {
+  beforeEach(() => setTouchScreen(true))
 
   it('shows the chosen track as browser captions and follows the browser menu', async () => {
-    browserPlaysHls(false)
-    preferLanguage('en')
-    renderRelayPlayer()
-    const { video, instance, japanese } = await streamListsTracks()
-    loadVideo(video)
+    rememberSubtitles(true, 'en')
+    renderLibraryTitle()
+    const { video, instance, textTracks } = await playlistLoads([
+      entry('English', 'en'),
+      entry('Japanese', 'ja'),
+    ])
 
-    await waitFor(() => expect(instance.subtitleTrack).toBe(0))
-    expect(instance.subtitleDisplay).toBe(true)
+    expect(instance.loadStart).toMatchObject({ subtitleDisplay: true })
+    expect(instance.subtitleTrack).toBe(0)
     expect(video.querySelectorAll('track')).toHaveLength(0)
     expect(screen.queryByTestId('subtitle-overlay')).toBeNull()
 
-    // The viewer picks Japanese in the browser's caption menu.
-    japanese.mode = 'showing'
+    textTracks[1]!.mode = 'showing'
     act(() => {
       video.textTracks.dispatchEvent(new Event('change'))
     })
     await waitFor(() => expect(instance.subtitleTrack).toBe(1))
-    expect(
-      JSON.parse(window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)!),
-    ).toMatchObject({ enabled: true, language: 'ja' })
+    expect(rememberedSubtitles()).toMatchObject({
+      enabled: true,
+      language: 'ja',
+    })
+
+    textTracks[1]!.mode = 'disabled'
+    act(() => {
+      video.textTracks.dispatchEvent(new Event('change'))
+    })
+    await waitFor(() => expect(instance.subtitleTrack).toBe(-1))
+    expect(rememberedSubtitles()).toMatchObject({
+      enabled: false,
+      language: 'ja',
+    })
+  })
+})
+
+describe('Player subtitles on AirPlay from Safari', () => {
+  let wireless = false
+
+  beforeEach(() => {
+    wireless = false
+    vi.stubGlobal('ManagedMediaSource', class {})
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+      (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+    )
+    Object.defineProperty(
+      HTMLMediaElement.prototype,
+      'webkitShowPlaybackTargetPicker',
+      { configurable: true, value: vi.fn() },
+    )
+    Object.defineProperty(
+      HTMLMediaElement.prototype,
+      'webkitCurrentPlaybackTargetIsWireless',
+      { configurable: true, get: () => wireless },
+    )
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(
+      HTMLMediaElement.prototype,
+      'webkitShowPlaybackTargetPicker',
+    )
+    Reflect.deleteProperty(
+      HTMLMediaElement.prototype,
+      'webkitCurrentPlaybackTargetIsWireless',
+    )
+  })
+
+  // Safari moves to the native copy of the playlist, whose tracks it lists on its own.
+  function startAirPlay(video: HTMLVideoElement, tracks: PlaylistTrack[]) {
+    wireless = true
+    act(() => {
+      video.dispatchEvent(
+        new Event('webkitcurrentplaybacktargetiswirelesschanged'),
+      )
+    })
+    return installTextTracks(video, tracks)
+  }
+
+  it('sends the chosen track, then Off, to the Apple TV', async () => {
+    rememberSubtitles(true, 'ja')
+    renderLibraryTitle()
+    const tracks = [entry('English', 'en'), entry('Japanese', 'ja')]
+    const { video } = await playlistLoads(tracks)
+
+    const [english, japanese] = startAirPlay(video, tracks)
+    await waitFor(() => expect(japanese!.mode).toBe('showing'))
+    expect(english!.mode).toBe('disabled')
+
+    await pick('Off')
+    await waitFor(() => expect(japanese!.mode).toBe('disabled'))
+    expect(english!.mode).toBe('disabled')
+  })
+
+  it('sends a forced-only title its forced track while subtitles are off', async () => {
+    vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('fr-FR')
+    renderLibraryTitle()
+    const tracks = [
+      entry('French Forced', 'fr', { forced: true, autoselect: true }),
+    ]
+    const { video } = await playlistLoads(tracks)
+
+    const [forced] = startAirPlay(video, tracks)
+    await waitFor(() => expect(forced!.mode).toBe('showing'))
   })
 })
