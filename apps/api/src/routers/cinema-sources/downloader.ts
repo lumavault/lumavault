@@ -47,13 +47,21 @@ import {
   updateLeasedDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
 import { createMediaFile } from '#/data/cinema/media-file/create-media-file.js'
-import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
+import {
+  getMediaFileById,
+  getOriginalMediaFileByTarget,
+} from '#/data/cinema/media-file/get-media-file.js'
 import type {
+  CopyKindValue,
   MediaFileQuality,
   MediaFileRow,
   QualityPresetValue,
 } from '#/data/cinema/media-file/types.js'
-import { linkMediaFileToTarget } from '#/data/cinema/media-file/update-media-file.js'
+import {
+  linkMediaFileToTarget,
+  lockMediaFileById,
+  setMediaFileCopyKinds,
+} from '#/data/cinema/media-file/update-media-file.js'
 import { createPendingReleases } from '#/data/cinema/pending-release/create-pending-release.js'
 import { movePlaybackEvents } from '#/data/cinema/playback-event/update-playback-event.js'
 import type { ReleaseHistoryTarget } from '#/data/cinema/release-history/types.js'
@@ -63,6 +71,7 @@ import {
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { moveManualSubtitleTracks } from '#/data/cinema/subtitle/update-subtitle.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
+import { getVideoVariantByObjectId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
@@ -84,6 +93,7 @@ import {
 import { unsupportedMediaFormatError } from '#/routers/cinema/convert.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import {
+  copyEstimateBytes,
   fetchCatalogTarget,
   planCopies,
   resolveTmdb,
@@ -114,6 +124,7 @@ import {
   FINISH_RETRY_CODES,
   MAX_DOWNLOAD_ATTEMPTS,
   MAX_DOWNLOAD_ERROR_LENGTH,
+  PENDING_COPIES_MS,
   RACE_CANDIDATE_COUNT,
   REDOWNLOAD_RUNTIME_TOLERANCE_MS,
   REPLACED_COPY_RELEASE_DELAY_MS,
@@ -123,6 +134,9 @@ import {
 } from './constants.js'
 import {
   conversionProgressFromWire,
+  copyFileGoneError,
+  copyKindFromWire,
+  copySkipFailedFromWire,
   downloadedAudioFromWire,
   downloaderStatusFromWire,
   downloadJobStatsFromWire,
@@ -130,6 +144,7 @@ import {
   downloadStepToWire,
   downloadTaskToWire,
   notRelayJobError,
+  plannedCopiesFromWire,
   plannedCopyToWire,
   probedVideoFromWire,
   raceCandidates,
@@ -208,6 +223,25 @@ async function getLeasedJob(
     throw staleLeaseError()
   }
   return job
+}
+
+/**
+ * The ID of the file a finished job stored, for the copy calls made under the lease it finished
+ * with, or null when it stored none or the file was removed or replaced since. Fails NotFound
+ * for no such job and with the stale lease error for a job not finished under that lease.
+ */
+async function getFinishedJobFileId(
+  ctx: ModuleContext,
+  lease: DownloadJobLease,
+): Promise<string | null> {
+  const job = await getDownloadJobById(ctx.db, lease.jobId)
+  if (!job) {
+    throw new ConnectError('no such download job', Code.NotFound)
+  }
+  if (job.status !== 'ready' || job.leaseToken !== lease.leaseToken) {
+    throw staleLeaseError()
+  }
+  return job.mediaFileId
 }
 
 /** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
@@ -479,6 +513,7 @@ async function finishJob(
   quality: MediaFileQuality,
   audio: DownloadedAudio,
   ruleVersion: number | null,
+  plannedCopies: CopyKindValue[],
 ): Promise<FinishOutcome> {
   const job = await getLeasedJob(ctx, lease)
   const { stored, container } = await inspectObject(ctx, objectId)
@@ -564,6 +599,12 @@ async function finishJob(
       addedAt: current?.addedAt,
       conversionRuleVersion: ruleVersion,
       ...(locked.kind === 'redownload' ? { backfillState: 'done' } : {}),
+      ...(plannedCopies.length > 0
+        ? {
+            pendingCopyKinds: plannedCopies,
+            pendingCopiesUntil: new Date(Date.now() + PENDING_COPIES_MS),
+          }
+        : {}),
     })
     if (audio.hlsVideoObjectId) {
       await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
@@ -888,16 +929,34 @@ export const module: ApiModule = {
         const lease = leaseFrom(req)
         const sizeBytes = parseInput(positiveSizeSchema, req.sizeBytes)
         const manifestHash = parseInput(manifestHashSchema, req.manifestHash)
-        const row = await updateLeasedDownloadJob(ctx.db, lease, {
-          leaseExpiresAt: leaseExpiry(),
-        })
-        if (!row) {
-          throw staleLeaseError()
+        let estimateBytes: bigint
+        if (req.copyKind) {
+          const kind = copyKindFromWire(req.copyKind)
+          const mediaFileId = await getFinishedJobFileId(ctx, lease)
+          const file = mediaFileId
+            ? (await getMediaFileById(ctx.db, mediaFileId))?.file
+            : null
+          if (!file) {
+            throw copyFileGoneError()
+          }
+          // Only a copy still counted as pending holds room already.
+          const pending =
+            file.pendingCopyKinds.includes(kind) &&
+            file.pendingCopiesUntil !== null &&
+            file.pendingCopiesUntil > new Date()
+          estimateBytes = pending
+            ? copyEstimateBytes(kind, file.durationMs)
+            : 0n
+        } else {
+          const row = await updateLeasedDownloadJob(ctx.db, lease, {
+            leaseExpiresAt: leaseExpiry(),
+          })
+          if (!row) {
+            throw staleLeaseError()
+          }
+          estimateBytes = getDownloadJobEstimateBytes(row)
         }
-        await checkDownloadUploadFits(ctx, {
-          sizeBytes,
-          estimateBytes: getDownloadJobEstimateBytes(row),
-        })
+        await checkDownloadUploadFits(ctx, { sizeBytes, estimateBytes })
         const { ticket } = signUploadTicket(ctx.config.ticketSecret, {
           namespace: APP_NAMESPACE.cinema,
           maxSizeBytes: sizeBytes,
@@ -937,7 +996,7 @@ export const module: ApiModule = {
               done.mediaFileId ??
               (await getFinishedMediaFileId(ctx.db, done.id))
             if (mediaFileId) {
-              return { mediaFileId }
+              return { mediaFileId, duplicate: done.mediaFileId === null }
             }
           }
 
@@ -945,6 +1004,7 @@ export const module: ApiModule = {
           const audio = downloadedAudioFromWire(req)
           // Zero means the downloader did not say, so the file counts as old.
           const ruleVersion = req.conversionRuleVersion || null
+          const plannedCopies = plannedCopiesFromWire(req.plannedCopies)
           const outcome = await finishJob(
             ctx,
             lease,
@@ -952,6 +1012,7 @@ export const module: ApiModule = {
             quality,
             audio,
             ruleVersion,
+            plannedCopies,
           )
           if (outcome.kind === 'file_gone') {
             // The job has ended, so the catch below removes the uploads.
@@ -960,7 +1021,10 @@ export const module: ApiModule = {
           if (outcome.duplicate) {
             await deleteUnclaimedObjects(ctx, uploaded)
           }
-          return { mediaFileId: outcome.mediaFileId }
+          return {
+            mediaFileId: outcome.mediaFileId,
+            duplicate: outcome.duplicate,
+          }
         } catch (raw) {
           const err = isPostgresNotReady(raw) ? serviceUnavailableError() : raw
           // The downloader retries passing errors with the same uploads and drops the job on any
@@ -1082,6 +1146,80 @@ export const module: ApiModule = {
       const video = probedVideoFromWire(req.video)
       await getLeasedJob(ctx, lease)
       return { copies: planCopies(video).map(plannedCopyToWire) }
+    })
+
+    router.rpc(CinemaSourcesService.method.addCopy, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const lease = leaseFrom(req)
+      const objectId = parseInput(objectIdSchema, req.objectId)
+      try {
+        const kind = copyKindFromWire(req.kind)
+        const mediaFileId = await getFinishedJobFileId(ctx, lease)
+        if (!mediaFileId) {
+          throw copyFileGoneError()
+        }
+        // A retry after a lost reply finds its variant already added.
+        const added = await getVideoVariantByObjectId(ctx.db, objectId)
+        if (added?.mediaFileId === mediaFileId) {
+          return {}
+        }
+        const stored = await inspectHlsCopy(ctx, objectId)
+        await ctx.db.transaction(async (tx) => {
+          // Locked, so the file cannot be removed or replaced before the variant is in.
+          const file = await lockMediaFileById(tx, mediaFileId)
+          if (!file) {
+            throw copyFileGoneError()
+          }
+          await claimServerObject(tx, {
+            app: 'cinema',
+            objectId,
+            bytes: stored.sizeBytes,
+          })
+          await createVideoVariant(tx, file.id, objectId)
+          await setMediaFileCopyKinds(tx, file.id, {
+            pendingCopyKinds: file.pendingCopyKinds.filter((k) => k !== kind),
+            failedCopyKinds: file.failedCopyKinds,
+          })
+        })
+        return {}
+      } catch (raw) {
+        const err = isPostgresNotReady(raw) ? serviceUnavailableError() : raw
+        // As with finish, only an error the downloader retries keeps the upload.
+        if (!FINISH_RETRY_CODES.has(ConnectError.from(err).code)) {
+          await deleteUnclaimedObject(ctx, objectId).catch(() => {})
+        }
+        throw err
+      }
+    })
+
+    router.rpc(CinemaSourcesService.method.skipCopy, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const lease = leaseFrom(req)
+      const kind = copyKindFromWire(req.kind)
+      const failed = copySkipFailedFromWire(req.reason)
+      const error = downloaderError(req.error, 'no error given')
+      const mediaFileId = await getFinishedJobFileId(ctx, lease)
+      if (!mediaFileId) {
+        return {}
+      }
+      await ctx.db.transaction(async (tx) => {
+        const file = await lockMediaFileById(tx, mediaFileId)
+        if (!file) {
+          return
+        }
+        await setMediaFileCopyKinds(tx, file.id, {
+          pendingCopyKinds: file.pendingCopyKinds.filter((k) => k !== kind),
+          failedCopyKinds:
+            failed && !file.failedCopyKinds.includes(kind)
+              ? [...file.failedCopyKinds, kind]
+              : file.failedCopyKinds,
+        })
+        log().warn(
+          { jobId: lease.jobId, mediaFileId: file.id, kind, failed, error },
+          'skipped a quality copy',
+        )
+      })
+      return {}
     })
 
     router.rpc(

@@ -158,7 +158,10 @@ service CinemaSourcesService {
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
-  // its HLS copies. Call it once per object. Stored objects record no uploader.
+  // its HLS copies. Call it once per object. Stored objects record no uploader. With copy_kind
+  // set it is for a quality copy of the file a finished job stored, under that job's lease
+  // token, and is refused with FailedPrecondition once that file was removed or replaced, and
+  // with ResourceExhausted when the copy does not fit, which skips it.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
   // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
@@ -166,6 +169,16 @@ service CinemaSourcesService {
   // video copy and one HLS audio copy per audio track. An upgrade job's file replaces the
   // stored copy.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
+
+  // Adds one uploaded quality copy as a video variant of the file a finished job stored, under
+  // that job's lease token. Fails with FailedPrecondition when the job stored no file or the
+  // file was removed or replaced since, and then deletes the upload.
+  rpc AddCopy(AddCopyRequest) returns (AddCopyResponse);
+
+  // Ends a planned copy of the file a finished job stored without adding it: one that failed
+  // for good is not wanted for that file again, one refused for space is only dropped. Does
+  // nothing once the file is gone.
+  rpc SkipCopy(SkipCopyRequest) returns (SkipCopyResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
   // when the job has used its attempts and is now unavailable.
@@ -1279,6 +1292,8 @@ message PrepareDownloadUploadRequest {
   // Lowercase hex SHA-256 of the one manifest the ticket may commit, computed the same way as
   // IamService PrepareUpload's manifest_hash. Required.
   string manifest_hash = 4;
+  // Set for a quality copy of the file the finished job stored.
+  CopyKind copy_kind = 5;
 }
 
 message PrepareDownloadUploadResponse {
@@ -1300,6 +1315,10 @@ message FinishDownloadJobRequest {
   // The conversion rule the downloader made the file with. The API downloads files made by an
   // older rule again.
   uint32 conversion_rule_version = 7;
+  // The quality copies the downloader will add later with AddCopy, from PlanCopies. Their
+  // estimated size counts toward the library until each is added or skipped, for 7 days at
+  // most.
+  repeated CopyKind planned_copies = 8;
 }
 
 // One audio stream of a downloaded file.
@@ -1321,6 +1340,9 @@ message DownloadedAudioTrack {
 
 message FinishDownloadJobResponse {
   string media_file_id = 1;
+  // True when the job's own file was not stored because the title already had one, which
+  // media_file_id then names. A duplicate gets no copies.
+  bool duplicate = 2;
 }
 
 message FailDownloadJobRequest {
@@ -1398,3 +1420,35 @@ message PlanCopiesResponse {
   // In the order to make them.
   repeated PlannedCopy copies = 1;
 }
+
+message AddCopyRequest {
+  // The finished job and the lease token it finished under.
+  string job_id = 1;
+  string lease_token = 2;
+  CopyKind kind = 3;
+  // Object ID of the copy's video-only fragmented MP4, from StorageService.CommitObject.
+  string object_id = 4;
+}
+
+message AddCopyResponse {}
+
+// Why a planned copy ends without being added.
+enum CopySkipReason {
+  COPY_SKIP_REASON_UNSPECIFIED = 0;
+  // Encoding kept failing; the copy is not wanted for this file again.
+  COPY_SKIP_REASON_FAILED = 1;
+  // The library had no room for it.
+  COPY_SKIP_REASON_NO_SPACE = 2;
+}
+
+message SkipCopyRequest {
+  // The finished job and the lease token it finished under.
+  string job_id = 1;
+  string lease_token = 2;
+  CopyKind kind = 3;
+  CopySkipReason reason = 4;
+  // The last error, for the log.
+  string error = 5;
+}
+
+message SkipCopyResponse {}

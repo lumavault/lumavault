@@ -79,6 +79,8 @@ export const RPC_PERMISSIONS: readonly (readonly [DescMethod, Permissions])[] =
     ],
     [CinemaSourcesService.method.failDownloadJob, { downloadJob: ['fail'] }],
     [CinemaSourcesService.method.planCopies, { downloadJob: ['report'] }],
+    [CinemaSourcesService.method.addCopy, { downloadJob: ['finish'] }],
+    [CinemaSourcesService.method.skipCopy, { downloadJob: ['fail'] }],
     [
       CinemaSourcesService.method.releaseDownloadJob,
       { downloadJob: ['release'] },

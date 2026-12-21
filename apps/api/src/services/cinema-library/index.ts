@@ -114,6 +114,8 @@ export async function upsertCatalogTarget(
 export { removeMediaFile } from './remove-media-file.js'
 export { getOriginalLanguage } from './original-language.js'
 export {
+  copyEstimateBytes,
+  getCopiesInFlightBytes,
   listMediaFilesWantingCopies,
   planCopies,
   type PlannedCopy,

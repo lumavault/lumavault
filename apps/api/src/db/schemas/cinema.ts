@@ -406,6 +406,16 @@ export const cinemaMediaFiles = cinemaSchema.table(
       .$type<CopyKind[]>()
       .notNull()
       .$defaultFn(() => []),
+    // Copies a finished download will still add, counted toward the library at their estimated
+    // size until each is added or skipped, or until pendingCopiesUntil passes.
+    pendingCopyKinds: text('pending_copy_kinds')
+      .array()
+      .$type<CopyKind[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    pendingCopiesUntil: timestamp('pending_copies_until', {
+      withTimezone: true,
+    }),
     // Failed match tries in a row for an unmatched file, and when the matcher may try it again.
     matchFailures: integer('match_failures').notNull().default(0),
     nextMatchAt: timestamp('next_match_at', { withTimezone: true }),
@@ -439,6 +449,12 @@ export const cinemaMediaFiles = cinemaSchema.table(
     check(
       'media_files_failed_copy_kinds_known',
       sql`${t.failedCopyKinds} <@ ${sql.raw(
+        `array[${COPY_KINDS.map((kind) => `'${kind}'`).join(', ')}]::text[]`,
+      )}`,
+    ),
+    check(
+      'media_files_pending_copy_kinds_known',
+      sql`${t.pendingCopyKinds} <@ ${sql.raw(
         `array[${COPY_KINDS.map((kind) => `'${kind}'`).join(', ')}]::text[]`,
       )}`,
     ),

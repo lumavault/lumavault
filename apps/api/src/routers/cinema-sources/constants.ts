@@ -42,6 +42,10 @@ export const REPLACED_COPY_RELEASE_DELAY_MS = (6 * 60 + 5) * 60 * 1000
 // so a different cut of the title is refused.
 export const REDOWNLOAD_RUNTIME_TOLERANCE_MS = 2 * 60 * 1000
 
+// A finished download's planned copies count toward the library for at most this long, so copies
+// the downloader lost stop holding room.
+export const PENDING_COPIES_MS = 7 * 24 * 60 * 60 * 1000
+
 // Why a re-download ends unavailable when its title no longer has a file to replace.
 export const STORED_FILE_GONE_ERROR = 'the stored file is gone'
 
