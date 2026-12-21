@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -75,6 +77,52 @@ func TestConvertGivesTheFaststartPassTheEndDeadline(t *testing.T) {
 	fakeTools(t, "", `printf 'out_time_us=10000000\nprogress=continue\n'; sleep 0.6`)
 	if _, err := convertFake(t, fastConverter()); err != nil {
 		t.Fatalf("err = %v, want a finished conversion", err)
+	}
+}
+
+// progressCalls records what a ProgressFunc hears.
+type progressCalls struct {
+	mu    sync.Mutex
+	calls [][2]time.Duration
+}
+
+func (p *progressCalls) hear(done, length time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, [2]time.Duration{done, length})
+}
+
+func convertWithProgress(t *testing.T) [][2]time.Duration {
+	t.Helper()
+	var p progressCalls
+	dir := t.TempDir()
+	ctx := WithProgress(context.Background(), p.hear)
+	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "hls"), ""); err != nil {
+		t.Fatalf("err = %v, want a finished conversion", err)
+	}
+	return p.calls
+}
+
+func TestConvertReportsTheMainConversionsProgress(t *testing.T) {
+	// Every ffmpeg run prints the same progress, but only the main conversion reports it. Each
+	// run lingers a moment, so its last line is heard before it exits.
+	fakeTools(t, "", `for i in 2 5 10; do printf 'out_time_us=%s000000\nprogress=continue\n' $i; done; sleep 0.1`)
+	want := [][2]time.Duration{
+		{2 * time.Second, 10 * time.Second},
+		{5 * time.Second, 10 * time.Second},
+		{10 * time.Second, 10 * time.Second},
+		{0, 0},
+	}
+	if got := convertWithProgress(t); !slices.Equal(got, want) {
+		t.Errorf("progress = %v, want %v", got, want)
+	}
+}
+
+func TestConvertReportsNoProgressForASourceOfUnknownLength(t *testing.T) {
+	fakeTools(t, `echo '{"format":{},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}'`,
+		`printf 'out_time_us=2000000\nprogress=continue\n'`)
+	if got := convertWithProgress(t); len(got) != 0 {
+		t.Errorf("progress = %v, want none", got)
 	}
 }
 

@@ -23,9 +23,11 @@ import {
   ViewerStep,
   CandidateDropReason as WireDropReason,
   type CandidateVerdictSchema,
+  type ConversionProgress,
+  type ConversionProgressSchema,
+  type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
-  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
@@ -58,8 +60,8 @@ import type {
 } from '#/data/cinema/download-job-event/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type {
-  DownloadJobRow,
   DownloadJobKindValue,
+  DownloadJobRow,
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
@@ -971,6 +973,19 @@ export interface DownloadJobStatsValue {
   swarm: TorrentSwarmValue | null
 }
 
+/** How far a job's main conversion is, as the downloader reports it. */
+export interface ConversionProgressValue {
+  /** Whole percent of the source converted, 0 to 100. */
+  percent: number
+  secondsLeft: number | null
+}
+
+/** What one progress report carries live; null parts were not reported. */
+export interface LiveJobReport {
+  stats: DownloadJobStatsValue | null
+  conversion: ConversionProgressValue | null
+}
+
 /** The downloader's own status, reported with every claim poll and progress report. */
 export interface DownloaderStatusValue {
   vpnCountry: string
@@ -994,9 +1009,8 @@ export interface SpeedHistoryValue {
   newestAt: Date | null
 }
 
-/** The latest stats and speed history kept for one running job. */
-export interface LiveJobStats {
-  stats: DownloadJobStatsValue
+/** The latest live report and speed history kept for one running job. */
+export interface LiveJobStats extends LiveJobReport {
   speedHistory: SpeedHistoryValue
 }
 
@@ -1053,6 +1067,27 @@ export function downloadJobStatsFromWire(
   })
 }
 
+const conversionProgressSchema = z.object({
+  percent: z
+    .number()
+    .int()
+    .max(100, { error: 'conversion.percent must not exceed 100' }),
+  secondsLeft: z.number().nullable(),
+})
+
+/** The conversion progress on a progress report, or null when the report carries none. */
+export function conversionProgressFromWire(
+  conversion: ConversionProgress | undefined,
+): ConversionProgressValue | null {
+  if (!conversion) {
+    return null
+  }
+  return parseInput(conversionProgressSchema, {
+    percent: conversion.percent,
+    secondsLeft: conversion.secondsLeft ?? null,
+  })
+}
+
 /** The downloader status on a claim poll or progress report, or null when it carries none. */
 export function downloaderStatusFromWire(
   status: DownloaderStatus | undefined,
@@ -1081,7 +1116,9 @@ export function speedHistoryToWire(
 ): MessageInitShape<typeof SpeedHistorySchema> {
   return {
     bytesPerSecond: history.bytesPerSecond.map((s) => BigInt(s)),
-    newestAt: history.newestAt ? timestampFromDate(history.newestAt) : undefined,
+    newestAt: history.newestAt
+      ? timestampFromDate(history.newestAt)
+      : undefined,
   }
 }
 
@@ -1094,6 +1131,16 @@ export function downloadJobStatsToWire(
     averageBytesPerSecond: BigInt(stats.averageBytesPerSecond),
     secondsLeft: stats.secondsLeft ?? undefined,
     swarm: stats.swarm ?? undefined,
+  }
+}
+
+/** A job's conversion progress as a ConversionProgress message, for Super-Admins only. */
+export function conversionProgressToWire(
+  conversion: ConversionProgressValue,
+): MessageInitShape<typeof ConversionProgressSchema> {
+  return {
+    percent: conversion.percent,
+    secondsLeft: conversion.secondsLeft ?? undefined,
   }
 }
 
@@ -1112,8 +1159,11 @@ export function downloadStatsToWire(
   return {
     jobs: jobs.map((job) => ({
       jobId: job.jobId,
-      stats: downloadJobStatsToWire(job.stats),
+      stats: job.stats ? downloadJobStatsToWire(job.stats) : undefined,
       speedHistory: speedHistoryToWire(job.speedHistory),
+      conversion: job.conversion
+        ? conversionProgressToWire(job.conversion)
+        : undefined,
     })),
     downloader: downloader ? downloaderStatusToWire(downloader) : undefined,
   }
@@ -1130,21 +1180,23 @@ export function titleDownloadStatsToWire(
   live: LiveJobStats | null,
   placeInLine: number | null,
 ): MessageInitShape<typeof TitleDownloadStatsSchema> {
-  const shown = job?.status === 'downloading' ? live : null
+  // Conversion progress never reaches viewers, who see the plain Finishing up step.
+  const stats = job?.status === 'downloading' ? live?.stats : null
   return {
     target: downloadTargetToWire(target),
     step: job ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
     percent: job ? viewerPercentFor(job) : undefined,
     placeInLine:
       job?.status === 'queued' ? (placeInLine ?? undefined) : undefined,
-    live: shown
-      ? {
-          bytesPerSecond: BigInt(shown.stats.bytesPerSecond),
-          secondsLeft: shown.stats.secondsLeft ?? undefined,
-          connectedSources: shown.stats.swarm?.activePeers ?? 1,
-          speedHistory: speedHistoryToWire(shown.speedHistory),
-        }
-      : undefined,
+    live:
+      live && stats
+        ? {
+            bytesPerSecond: BigInt(stats.bytesPerSecond),
+            secondsLeft: stats.secondsLeft ?? undefined,
+            connectedSources: stats.swarm?.activePeers ?? 1,
+            speedHistory: speedHistoryToWire(live.speedHistory),
+          }
+        : undefined,
   }
 }
 

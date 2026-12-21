@@ -8,6 +8,7 @@ import {
   RequestPriority,
   type DownloadJob,
   type DownloadJobEvent,
+  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { DEFAULT_WORKER_SLOTS } from '#/components/admin/cinema/sources/constants'
 
@@ -367,6 +368,14 @@ export function jobProgressPercent(job: DownloadJob): number | null {
   const capped =
     job.downloadedBytes > job.totalBytes ? job.totalBytes : job.downloadedBytes
   return Number((capped * 1000n) / job.totalBytes) / 10
+}
+
+/** A running job's bar: its conversion's percent while that reports, otherwise its download's. */
+export function runningJobPercent(
+  job: DownloadJob,
+  live: LiveDownloadJob | undefined,
+): number | null {
+  return live?.conversion ? live.conversion.percent : jobProgressPercent(job)
 }
 
 /** Builds a deduplicated SearchCatalog lookup key for a movie or episode job. */

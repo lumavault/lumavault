@@ -19,7 +19,7 @@ type reported struct {
 
 // keepLease checks the job every check interval and reports progress when its bytes, stall
 // flag, step, or the downloader's status changed, a file choice is waiting, or its fetch is
-// live, so live stats go out every check, and otherwise once per progress interval so the
+// live or its conversion reports, so live stats and conversion progress go out every check, and otherwise once per progress interval so the
 // lease is renewed while nothing moves. It stops the job when the API says it was cancelled
 // or the lease runs out before a renewal gets through.
 func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jobID string, l *lease, log *slog.Logger) {
@@ -40,13 +40,13 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 		if w.cfg.Relay != nil {
 			now.stalled = w.cfg.Relay.Stalled(jobID)
 		}
-		if now == last && s.choice == nil && s.stats == nil && time.Since(lastAt) < w.cfg.ProgressInterval {
+		if now == last && s.choice == nil && s.stats == nil && s.conversion == nil && time.Since(lastAt) < w.cfg.ProgressInterval {
 			continue
 		}
 		req := &cinemav1.ReportDownloadProgressRequest{
 			JobId: jobID, LeaseToken: s.token, DownloadedBytes: s.downloaded,
 			Stalled: now.stalled, Step: s.step, FileChoice: s.choice, Stats: s.stats,
-			Downloader: w.status(),
+			Downloader: w.status(), Conversion: s.conversion,
 		}
 		if s.total > 0 {
 			req.TotalBytes = &s.total

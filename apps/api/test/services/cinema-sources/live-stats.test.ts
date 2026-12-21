@@ -1,6 +1,6 @@
 import type {
   DownloaderStatusValue,
-  DownloadJobStatsValue,
+  LiveJobReport,
 } from '#/routers/cinema-sources/convert.js'
 import { createLiveStatsStore } from '#/services/cinema-sources/index.js'
 import { describe, expect, it } from 'vitest'
@@ -11,13 +11,20 @@ const LEASE = {
   leaseExpiresAt: new Date(60 * 60 * 1000),
 }
 
-function stats(bytesPerSecond: number): DownloadJobStatsValue {
+function stats(bytesPerSecond: number): LiveJobReport {
   return {
-    bytesPerSecond,
-    averageBytesPerSecond: bytesPerSecond,
-    secondsLeft: 60,
-    swarm: null,
+    stats: {
+      bytesPerSecond,
+      averageBytesPerSecond: bytesPerSecond,
+      secondsLeft: 60,
+      swarm: null,
+    },
+    conversion: null,
   }
+}
+
+function converting(percent: number): LiveJobReport {
+  return { stats: null, conversion: { percent, secondsLeft: 120 } }
 }
 
 const STATUS: DownloaderStatusValue = {
@@ -50,7 +57,7 @@ describe('live stats store', () => {
     expect(store.jobs()).toEqual([
       {
         jobId: JOB,
-        stats: stats(200),
+        ...stats(200),
         speedHistory: { bytesPerSecond: [], newestAt: null },
       },
     ])
@@ -95,7 +102,32 @@ describe('live stats store', () => {
     clock.now = 6_000
     store.recordJob(JOB, { ...LEASE, leaseToken: 'lease-2' }, stats(400))
     expect(store.jobs()[0]!.speedHistory.bytesPerSecond).toEqual([])
-    expect(store.jobs()[0]!.stats).toEqual(stats(400))
+    expect(store.jobs()[0]!.stats).toEqual(stats(400).stats)
+  })
+
+  it('keeps conversion progress without adding to the speed history', () => {
+    const { clock, store } = setup()
+    store.recordJob(JOB, LEASE, stats(100))
+    clock.now = 4_000
+    store.recordJob(JOB, LEASE, converting(10))
+    clock.now = 8_000
+    store.recordJob(JOB, LEASE, converting(20))
+    expect(store.jobs()).toEqual([
+      {
+        jobId: JOB,
+        ...converting(20),
+        speedHistory: { bytesPerSecond: [], newestAt: null },
+      },
+    ])
+  })
+
+  it('starts a job from conversion progress alone', () => {
+    const { clock, store } = setup()
+    store.recordJob(JOB, LEASE, converting(5))
+    clock.now = 5_000
+    store.recordJob(JOB, LEASE, stats(100))
+    expect(store.jobs()[0]!.speedHistory.bytesPerSecond).toEqual([0])
+    expect(store.jobs()[0]!.conversion).toBeNull()
   })
 
   it('expires a job 5 seconds after its last report', () => {

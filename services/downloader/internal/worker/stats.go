@@ -8,13 +8,15 @@ import (
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 )
 
-// sample is a job's byte count at one moment.
+// sample is a growing count at one moment: a job's bytes, or the microseconds of source its
+// conversion has written.
 type sample struct {
 	at    time.Time
 	bytes uint64
 }
 
-// meter measures one candidate's speed from its own byte count, sampled once per check.
+// meter measures a rate from a growing count, sampled once per check: one candidate's speed from
+// its own byte count, or a conversion's speed through the source.
 type meter struct {
 	// samples span the last speed window, oldest first.
 	samples []sample
@@ -91,9 +93,27 @@ func jobStats(m *meter, at time.Time, downloaded, total uint64) *cinemav1.Downlo
 		BytesPerSecond:        m.speed(),
 		AverageBytesPerSecond: m.average(at, downloaded),
 	}
-	if speed := m.etaSpeed(); total > 0 && speed >= 1 {
-		left := uint32(min(math.Round(float64(total-min(downloaded, total))/speed), math.MaxUint32))
-		s.SecondsLeft = &left
-	}
+	s.SecondsLeft = secondsLeft(m, downloaded, total)
 	return s
+}
+
+// conversionProgress is how far a conversion is through a source of known length, with time
+// left from the same smoothed speed as downloads, counted in source microseconds.
+func conversionProgress(m *meter, done, length time.Duration) *cinemav1.ConversionProgress {
+	d, total := uint64(min(done, length).Microseconds()), uint64(length.Microseconds())
+	return &cinemav1.ConversionProgress{
+		Percent:     uint32(d * 100 / total),
+		SecondsLeft: secondsLeft(m, d, total),
+	}
+}
+
+// secondsLeft is the time to go from done to total at the meter's smoothed speed, or nil when the
+// total is unknown or the speed is still zero.
+func secondsLeft(m *meter, done, total uint64) *uint32 {
+	speed := m.etaSpeed()
+	if total == 0 || speed < 1 {
+		return nil
+	}
+	left := uint32(min(math.Round(float64(total-min(done, total))/speed), math.MaxUint32))
+	return &left
 }
