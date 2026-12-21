@@ -194,7 +194,6 @@ function leaseFrom(req: {
   })
 }
 
-/** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
 // The job a lease names, read without a lock. Fails NotFound for no such job and with the stale
 // lease error once the job left downloading or another lease took it.
 async function getLeasedJob(
@@ -211,6 +210,7 @@ async function getLeasedJob(
   return job
 }
 
+/** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
 function downloaderError(raw: string, fallback: string): string {
   return raw.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) || fallback
 }

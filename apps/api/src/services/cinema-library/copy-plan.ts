@@ -107,7 +107,7 @@ export function planCopies(
 }
 
 /** The copies of a plan the file does not hold yet and that have not failed for it. */
-export function wantedCopies(
+function wantedCopies(
   plan: readonly PlannedCopy[],
   heldKinds: ReadonlySet<CopyKindValue>,
   failedKinds: readonly CopyKindValue[],
@@ -121,7 +121,7 @@ export function wantedCopies(
  * The copy kind a stored video variant fills, from its codec and size, or null when it is no
  * copy kind. Never asked of a file's original, which can look like a copy of itself.
  */
-export function copyKindOf(
+function copyKindOf(
   codec: VideoCodecValue | undefined,
   width: number,
   height: number,
@@ -144,20 +144,21 @@ export async function listMediaFilesWantingCopies(
   const files = await listCopyPlanMediaFiles(db)
   return files.flatMap((file) => {
     const original = storedVideo(file)
-    const copies = file.variants.slice(1).map(({ layout }) => layout)
-    if (
-      !original ||
-      copies.some((layout) => !layout?.width || !layout.height)
-    ) {
+    const sizes = file.variants
+      .slice(1)
+      .map(({ layout }) =>
+        layout?.width && layout.height
+          ? { codec: layout.codec, width: layout.width, height: layout.height }
+          : null,
+      )
+    if (!original || sizes.includes(null)) {
       return []
     }
     const held = new Set(
-      copies.flatMap((layout) => {
-        const kind = copyKindOf(
-          videoCodecName(layout!.codec),
-          layout!.width!,
-          layout!.height!,
-        )
+      sizes.flatMap((size) => {
+        const kind =
+          size &&
+          copyKindOf(videoCodecName(size.codec), size.width, size.height)
         return kind ? [kind] : []
       }),
     )
