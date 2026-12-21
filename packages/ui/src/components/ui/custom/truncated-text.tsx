@@ -49,6 +49,9 @@ function textStyleOf(node: HTMLElement | null): React.CSSProperties {
   }
 }
 
+// The popover keeps its own 10px padding, 6px more than the line's 4px.
+const POPOVER_INSET = 6
+
 interface TruncatedTextProps {
   children: React.ReactNode
   className?: string
@@ -59,7 +62,7 @@ interface TruncatedTextProps {
 /**
  * Text that ends in an ellipsis when it does not fit its line, or its lines when lines is set. Only
  * then it turns into a button: hovering shows a rounded box behind the text, and pressing it opens
- * a frosted popover laid over the text with all of it, so nothing around it moves. It renders a
+ * a popover laid over the text with all of it, so nothing around it moves. It renders a
  * button, so never place it inside a link or another button.
  */
 function TruncatedText({ children, className, lines }: TruncatedTextProps) {
@@ -107,11 +110,10 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
         ref={setRef}
         // The negative margin and matching padding draw the box around the text without moving it. The
         // max width keeps a block button from growing to its full text, as buttons do outside flex rows.
-        // While open it hides, so the frosted popover does not blur a second copy of the text.
         style={clampStyle}
         className={cn(
           lineClass,
-          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:opacity-0',
+          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted',
         )}
       >
         {children}
@@ -119,11 +121,13 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
       <PopoverContent
         side="bottom"
         align="start"
-        // Lays the popover over the line, with its text where the line's text was.
-        sideOffset={({ anchor }) => -anchor.height}
+        // Lays the popover over the line, with its text where the line's text was: the offsets make
+        // up the difference between the popover's padding and the line's.
+        sideOffset={({ anchor }) => -anchor.height - POPOVER_INSET}
+        alignOffset={-POPOVER_INSET}
         style={textStyle}
         className={cn(
-          'block w-max max-w-sm min-w-(--anchor-width) rounded-md bg-popover/70 p-1 shadow-lg ring-1 ring-foreground/10 backdrop-blur-xl break-words whitespace-normal transition-none data-closed:animate-none! data-open:animate-none!',
+          'block w-max max-w-sm min-w-[calc(var(--anchor-width)+0.75rem)] break-words whitespace-normal transition-none data-closed:animate-none! data-open:animate-none!',
         )}
       >
         {children}
