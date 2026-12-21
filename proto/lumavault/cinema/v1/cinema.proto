@@ -362,11 +362,24 @@ message Trailer {
   string name = 2;
 }
 
+// PersonCredit says what one person did on one title.
+message PersonCredit {
+  // True when the person is in the cast.
+  bool cast = 1;
+  // Character name for a cast credit, or empty when TMDB has none.
+  string character = 2;
+  // Crew roles the person holds on the title. Empty when they are cast only.
+  repeated CrewRole crew_roles = 3;
+}
+
 message CatalogItem {
   oneof item {
     Movie movie = 1;
     SeriesSummary series = 2;
   }
+  // What the person named by person_id did on this title. Set only by ListTitles when it
+  // filters by person.
+  PersonCredit person_credit = 3;
 }
 
 message ContinueWatchingEpisode {

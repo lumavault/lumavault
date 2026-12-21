@@ -2,7 +2,9 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
+  CatalogItemSchema,
   CatalogKind,
+  CrewRole,
   GenreSchema,
   GetMyListIdsResponseSchema,
   ListGenresResponseSchema,
@@ -64,7 +66,20 @@ function renderBrowse(initialPath = '/browse', genresFail = false) {
         requests.push(req)
         if (req.personId === PERSON_ID) {
           return create(ListTitlesResponseSchema, {
-            items: [movieItem(FIRST_PAGE[0]!)],
+            items: [
+              create(CatalogItemSchema, {
+                item: { case: 'movie', value: FIRST_PAGE[0]! },
+                personCredit: {
+                  cast: true,
+                  character: 'Louise Banks',
+                  crewRoles: [CrewRole.DIRECTOR],
+                },
+              }),
+              create(CatalogItemSchema, {
+                item: { case: 'series', value: BEAR },
+                personCredit: { cast: true },
+              }),
+            ],
             person: create(PersonSchema, { id: PERSON_ID, name: 'Amy Adams' }),
           })
         }
@@ -246,6 +261,22 @@ describe('Browse page (/browse)', () => {
     ).toBeInTheDocument()
     expect(history.location.search).toBe('?sort=title')
     expect(screen.queryByRole('button', { name: /Clear filter/ })).toBeNull()
+  })
+
+  it('shows what the person did under each title, only in the person view', async () => {
+    renderBrowse(`/browse?person=${PERSON_ID}&sort=title`)
+
+    expect(
+      await screen.findByText('as Louise Banks · Director'),
+    ).toBeInTheDocument()
+    // A cast credit with no character name.
+    expect(screen.getByText('Actor')).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Clear filter: Amy Adams' }),
+    )
+    await screen.findByRole('link', { name: 'Dune' })
+    expect(screen.queryByText(/Louise Banks/)).toBeNull()
   })
 
   it('drops a person the library does not know', async () => {

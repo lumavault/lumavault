@@ -9,6 +9,7 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CatalogKind,
   CinemaService,
+  CrewRole,
   TitleSort,
   type ListTitlesResponse,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -601,10 +602,11 @@ async function credit(
   personId: string,
   title: { movieId: string } | { seriesId: string },
   role: 'cast' | 'director' | 'creator',
+  character: string | null = null,
 ) {
   await ctx.db
     .insert(cinemaCredits)
-    .values({ personId, ...title, role, position: 0 })
+    .values({ personId, ...title, role, character, position: 0 })
 }
 
 // Alien and Dune are movies, Dark and Dark Matter series, each playable and added in that
@@ -631,7 +633,7 @@ async function seedCredits() {
 
   const photo = await claimObject()
   const weaver = await insertPerson('Sigourney Weaver', photo)
-  await credit(weaver, { movieId: alien.id }, 'cast')
+  await credit(weaver, { movieId: alien.id }, 'cast', 'Ripley')
   await credit(weaver, { movieId: alien.id }, 'director')
   await credit(weaver, { seriesId: dark.id }, 'cast')
   await credit(weaver, { movieId: evictedMovie.id }, 'cast')
@@ -664,6 +666,37 @@ describe('ListTitles person filter', () => {
         await client.listTitles({ personId: weaver, kind: CatalogKind.MOVIE }),
       ),
     ).toEqual(['Alien'])
+  })
+
+  it('says what the person did on each title, and nothing without the filter', async () => {
+    const { weaver, villeneuve } = await seedCredits()
+    const client = cinemaClient(alice.headers)
+
+    const res = await client.listTitles({ personId: weaver })
+    expect(
+      res.items.map(({ personCredit }) => ({
+        cast: personCredit?.cast,
+        character: personCredit?.character,
+        crewRoles: personCredit?.crewRoles,
+      })),
+    ).toEqual([
+      // Dark: cast with no character name.
+      { cast: true, character: '', crewRoles: [] },
+      // Alien: cast and director at once.
+      { cast: true, character: 'Ripley', crewRoles: [CrewRole.DIRECTOR] },
+    ])
+
+    const directed = await client.listTitles({ personId: villeneuve })
+    expect(directed.items[0]?.personCredit).toMatchObject({
+      cast: false,
+      character: '',
+      crewRoles: [CrewRole.DIRECTOR],
+    })
+
+    const all = await client.listTitles({})
+    expect(all.items.every((item) => item.personCredit === undefined)).toBe(
+      true,
+    )
   })
 
   it('pages through the filtered list and echoes the person on every page', async () => {
