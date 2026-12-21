@@ -51,7 +51,8 @@ export function EpisodeRequest({
     value: { tmdbSeriesId, seasonNumber, episodeNumber },
   }
   const liveStatus = statuses.statusOf(sourceTarget)
-  const requestId = useMyActiveRequestId(sourceTarget)
+  // Only an auto-queued episode offers Cancel here, so only it looks up the request.
+  const requestId = useMyActiveRequestId(sourceTarget, autoQueued)
   const [confirming, setConfirming] = React.useState(false)
   const action = pickActionState({
     state: titleState,
@@ -101,11 +102,13 @@ export function EpisodeRequest({
           )
         }
       />
-      <ConfirmCancel
-        requestId={requestId}
-        open={confirming}
-        onOpenChange={setConfirming}
-      />
+      {autoQueued && requestId ? (
+        <ConfirmCancel
+          requestId={requestId}
+          open={confirming}
+          onOpenChange={setConfirming}
+        />
+      ) : null}
     </>
   )
 }

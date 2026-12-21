@@ -152,22 +152,39 @@ function RequestButtons({
   // The first relay mode a title's job gets keeps it, so only that one is left to join.
   const joinMode = RELAY_MODES.find((mode) => mode === progress?.mode)
   const modes = joinMode === undefined ? RELAY_MODES : [joinMode]
-  const watchButtons = onWatch ? (
-    <>
-      {modes.map((mode, index) => (
-        <WatchButton
-          key={mode}
-          mode={mode}
-          onWatch={onWatch}
-          label={label}
-          // Waits for the status, so a title already on its way is never requested twice by mistake.
-          disabled={disabled || status === undefined}
-          primary={index === 0}
-          sizeClass={sizeClass}
-        />
-      ))}
-    </>
-  ) : null
+  const relayButtons = (onPick: ((mode: RelayMode) => void) | undefined) =>
+    onPick ? (
+      <>
+        {modes.map((mode, index) => (
+          <WatchButton
+            key={mode}
+            mode={mode}
+            onWatch={onPick}
+            label={label}
+            // Waits for the status, so a title already on its way is never requested twice by mistake.
+            disabled={disabled || status === undefined}
+            primary={index === 0}
+            sizeClass={sizeClass}
+          />
+        ))}
+      </>
+    ) : null
+  const whenReadyButton = (
+    onClick: (() => void) | undefined,
+    primary: boolean,
+  ) => (
+    <Button
+      variant={primary ? 'default' : 'secondary'}
+      disabled={disabled || status === undefined}
+      aria-label={label ? `Request ${label} when ready` : undefined}
+      onClick={onClick}
+      className={sizeClass}
+    >
+      <PlusIcon aria-hidden className="size-4" />
+      {requestText}
+    </Button>
+  )
+  const watchButtons = relayButtons(onWatch)
   const cancelButton = onCancel ? (
     <Button
       variant="secondary"
@@ -190,29 +207,8 @@ function RequestButtons({
             data-request-status="auto-queued"
             className="inline-flex flex-wrap items-center gap-3"
           >
-            {onJoin
-              ? modes.map((mode, index) => (
-                  <WatchButton
-                    key={mode}
-                    mode={mode}
-                    onWatch={onJoin}
-                    label={label}
-                    disabled={disabled}
-                    primary={index === 0}
-                    sizeClass={sizeClass}
-                  />
-                ))
-              : null}
-            <Button
-              variant={onJoin ? 'secondary' : 'default'}
-              disabled={disabled}
-              aria-label={label ? `Request ${label} when ready` : undefined}
-              onClick={onKeep}
-              className={sizeClass}
-            >
-              <PlusIcon aria-hidden className="size-4" />
-              {requestText}
-            </Button>
+            {relayButtons(onJoin)}
+            {whenReadyButton(onKeep, !onJoin)}
             <RequestProgress progress={progress} />
             {cancelButton}
           </span>
@@ -279,16 +275,7 @@ function RequestButtons({
           className="inline-flex flex-wrap items-center gap-3"
         >
           {watchButtons}
-          <Button
-            variant={watchButtons ? 'secondary' : 'default'}
-            disabled={disabled || status === undefined}
-            aria-label={label ? `Request ${label} when ready` : undefined}
-            onClick={onRequest}
-            className={sizeClass}
-          >
-            <PlusIcon aria-hidden className="size-4" />
-            {requestText}
-          </Button>
+          {whenReadyButton(onRequest, !watchButtons)}
         </span>
       )
   }
