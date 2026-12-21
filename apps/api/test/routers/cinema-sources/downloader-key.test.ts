@@ -12,8 +12,10 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  CopyKind,
   QualityPreset,
   VideoCodec,
+  VideoRange,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { generateApiKey } from '#/auth/api-keys.js'
@@ -209,6 +211,21 @@ describe('a downloader signed in with a Downloader key', () => {
       downloadedBytes: 500n,
       totalBytes: 1000n,
     })
+
+    const { copies } = await sources.planCopies({
+      ...lease,
+      video: {
+        width: 1920,
+        height: 1080,
+        codec: VideoCodec.H264,
+        range: VideoRange.SDR,
+        bitrate: 8_000_000n,
+      },
+    })
+    expect(copies.map((copy) => copy.kind)).toEqual([
+      CopyKind.H264_720P,
+      CopyKind.H264_480P,
+    ])
 
     const video = mp4Bytes()
     const preparedVideo = await sdk.prepareUpload(video)

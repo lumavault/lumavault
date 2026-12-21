@@ -85,6 +85,7 @@ import { unsupportedMediaFormatError } from '#/routers/cinema/convert.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import {
   fetchCatalogTarget,
+  planCopies,
   resolveTmdb,
   upsertCatalogTarget,
 } from '#/services/cinema-library/index.js'
@@ -129,6 +130,8 @@ import {
   downloadStepToWire,
   downloadTaskToWire,
   notRelayJobError,
+  plannedCopyToWire,
+  probedVideoFromWire,
   raceCandidates,
   serviceUnavailableError,
   staleLeaseError,
@@ -189,6 +192,22 @@ function leaseFrom(req: {
     jobId: req.jobId,
     leaseToken: req.leaseToken,
   })
+}
+
+// The job a lease names, read without a lock. Fails NotFound for no such job and with the stale
+// lease error once the job left downloading or another lease took it.
+async function getLeasedJob(
+  ctx: ModuleContext,
+  lease: DownloadJobLease,
+): Promise<DownloadJobRow> {
+  const job = await getDownloadJobById(ctx.db, lease.jobId)
+  if (!job) {
+    throw new ConnectError('no such download job', Code.NotFound)
+  }
+  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
+    throw staleLeaseError()
+  }
+  return job
 }
 
 /** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
@@ -461,13 +480,7 @@ async function finishJob(
   audio: DownloadedAudio,
   ruleVersion: number | null,
 ): Promise<FinishOutcome> {
-  const job = await getDownloadJobById(ctx.db, lease.jobId)
-  if (!job) {
-    throw new ConnectError('no such download job', Code.NotFound)
-  }
-  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
-    throw staleLeaseError()
-  }
+  const job = await getLeasedJob(ctx, lease)
   const { stored, container } = await inspectObject(ctx, objectId)
   const hlsCopies = await Promise.all(
     hlsCopyObjectIds(audio).map((id) => inspectHlsCopy(ctx, id)),
@@ -606,13 +619,7 @@ async function startServing(
   ctx: ModuleContext,
   lease: DownloadJobLease,
 ): Promise<void> {
-  const job = await getDownloadJobById(ctx.db, lease.jobId)
-  if (!job) {
-    throw new ConnectError('no such download job', Code.NotFound)
-  }
-  if (job.status !== 'downloading' || job.leaseToken !== lease.leaseToken) {
-    throw staleLeaseError()
-  }
+  const job = await getLeasedJob(ctx, lease)
   if (!isRelayMode(job.mode)) {
     throw notRelayJobError()
   }
@@ -1068,6 +1075,14 @@ export const module: ApiModule = {
         })
       },
     )
+
+    router.rpc(CinemaSourcesService.method.planCopies, async (req, call) => {
+      await requireSuperAdmin(call, ctx)
+      const lease = leaseFrom(req)
+      const video = probedVideoFromWire(req.video)
+      await getLeasedJob(ctx, lease)
+      return { copies: planCopies(video).map(plannedCopyToWire) }
+    })
 
     router.rpc(
       CinemaSourcesService.method.releaseDownloadJob,
