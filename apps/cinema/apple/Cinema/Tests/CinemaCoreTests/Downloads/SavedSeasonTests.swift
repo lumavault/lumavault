@@ -345,6 +345,37 @@ struct SavedSeasonTests {
         #expect(!FileManager.default.fileExists(atPath: h.store.folder.path))
     }
 
+    @Test func aSignOutBeforeAQueuedRefreshRunsSavesNothing() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let engine = h.engine!
+        let owner = DownloadOwner(engine: engine, homeDirectory: h.home)
+        let gate = StillGate()
+        let e1 = Self.episode("e1", number: 1, still: "https://gw.example.test/still/hold?ticket=t")
+        let starter = DownloadStarter(
+            client: FakeDetailsCinemaClient(downloadResponse: .success(Self.downloadResponse(e1))),
+            engine: engine,
+            store: h.store,
+            capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
+            loadArt: { url in
+                if url.contains("/still/hold") {
+                    await gate.wait()
+                }
+                return Self.stillBytes
+            }
+        )
+        #expect(await starter.start(.episode(id: "e1"), season: Self.season(1, [e1])) == nil)
+        await gate.waitUntilHeld()
+        // A series page load queues a refresh behind the save still waiting on a still.
+        starter.refreshSeasons([Self.season(1, [e1, Self.episode("e2", number: 2)])], seriesID: "s1")
+
+        await owner.signOut(isSignedIn: true)
+        await gate.release()
+        await starter.seasonSave?.value
+
+        #expect(!FileManager.default.fileExists(atPath: h.store.folder.path))
+    }
+
     @Test func aSignOutWhileStillsLoadSavesNothing() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
