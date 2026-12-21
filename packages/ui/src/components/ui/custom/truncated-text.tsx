@@ -2,7 +2,7 @@ import * as React from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '#components/ui/popover'
 import { cn } from '#lib/utils'
 
-// Sets whether the text overflows its line, measured after every render and whenever it resizes.
+// Sets whether the text overflows its box, across or down, measured after every render and whenever it resizes.
 // It reads the node from a plain ref, and element names the kind of element on screen, so the
 // observer is only replaced when the span and the button swap.
 function useCutOff(
@@ -13,7 +13,10 @@ function useCutOff(
   const check = React.useCallback(() => {
     const node = ref.current
     if (node) {
-      setCutOff(node.scrollWidth > node.clientWidth)
+      setCutOff(
+        node.scrollWidth > node.clientWidth ||
+          node.scrollHeight > node.clientHeight,
+      )
     }
   }, [ref, setCutOff])
   React.useLayoutEffect(check)
@@ -39,25 +42,31 @@ function textStyleOf(node: HTMLElement | null): React.CSSProperties {
     font: style.font,
     letterSpacing: style.letterSpacing,
     fontVariantNumeric: style.fontVariantNumeric,
+    textWrap: style.getPropertyValue(
+      'text-wrap',
+    ) as React.CSSProperties['textWrap'],
   }
 }
 
-// Clips the popover to the line's own box, so on open it grows out of the line.
+// Clips the popover to the line's own box, so on open it grows out of the line. Once open, the clip
+// reaches past the popover so its shadow shows.
 const GROW_FROM_LINE =
-  '[clip-path:inset(0_round_var(--radius-md))] transition-[clip-path] duration-200 ease-out data-starting-style:[clip-path:inset(0_calc(100%_-_var(--anchor-width))_calc(100%_-_var(--anchor-height))_0_round_var(--radius-md))] data-ending-style:[clip-path:inset(0_calc(100%_-_var(--anchor-width))_calc(100%_-_var(--anchor-height))_0_round_var(--radius-md))] motion-reduce:transition-none'
+  '[clip-path:inset(-2rem_round_var(--radius-md))] transition-[clip-path] duration-200 ease-out data-starting-style:[clip-path:inset(0_calc(100%_-_var(--anchor-width))_calc(100%_-_var(--anchor-height))_0_round_var(--radius-md))] data-ending-style:[clip-path:inset(0_calc(100%_-_var(--anchor-width))_calc(100%_-_var(--anchor-height))_0_round_var(--radius-md))] motion-reduce:transition-none'
 
 interface TruncatedTextProps {
-  children: string
+  children: React.ReactNode
   className?: string
+  // Clamps the text to this many lines instead of one.
+  lines?: number
 }
 
 /**
- * One line of text that ends in an ellipsis when it does not fit. Only then it turns into a
- * button: hovering shows a rounded box behind the text, and pressing it grows that box into a
- * popover over the line with the whole text, so nothing around it moves. It renders a button, so
+ * Text that ends in an ellipsis when it does not fit its line, or its lines when lines is set. Only
+ * then it turns into a button: hovering shows a rounded box behind the text, and pressing it grows
+ * that box into a frosted popover over the text with all of it, so nothing around it moves. It renders a button, so
  * never place it inside a link or another button.
  */
-function TruncatedText({ children, className }: TruncatedTextProps) {
+function TruncatedText({ children, className, lines }: TruncatedTextProps) {
   const ref = React.useRef<HTMLElement>(null)
   // A callback ref takes both the span and the button.
   const setRef = React.useCallback((node: HTMLElement | null) => {
@@ -69,10 +78,21 @@ function TruncatedText({ children, className }: TruncatedTextProps) {
   const element = cutOff || open ? 'button' : 'span'
   useCutOff(ref, element, setCutOff)
   const [textStyle, setTextStyle] = React.useState<React.CSSProperties>({})
-  const lineClass = cn('block min-w-0 truncate', className)
+  const lineClass = cn(
+    'block min-w-0',
+    lines ? 'overflow-hidden' : 'truncate',
+    className,
+  )
+  const clampStyle: React.CSSProperties | undefined = lines
+    ? {
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: lines,
+      }
+    : undefined
   if (element === 'span') {
     return (
-      <span ref={setRef} className={lineClass}>
+      <span ref={setRef} className={lineClass} style={clampStyle}>
         {children}
       </span>
     )
@@ -91,9 +111,11 @@ function TruncatedText({ children, className }: TruncatedTextProps) {
         ref={setRef}
         // The negative margin and matching padding draw the box around the text without moving it. The
         // max width keeps a block button from growing to its full text, as buttons do outside flex rows.
+        // While open it hides, so the frosted popover does not blur a second copy of the text.
+        style={clampStyle}
         className={cn(
           lineClass,
-          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted',
+          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none transition-opacity duration-200 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:opacity-0',
         )}
       >
         {children}
@@ -105,7 +127,7 @@ function TruncatedText({ children, className }: TruncatedTextProps) {
         sideOffset={({ anchor }) => -anchor.height}
         style={textStyle}
         className={cn(
-          'w-max max-w-sm min-w-(--anchor-width) gap-0 rounded-md bg-muted p-1 break-words whitespace-normal data-closed:animate-none! data-open:animate-none!',
+          'w-max max-w-sm min-w-(--anchor-width) gap-0 rounded-md bg-popover/70 p-1 shadow-lg ring-1 ring-foreground/10 backdrop-blur-xl break-words whitespace-normal data-closed:animate-none! data-open:animate-none!',
           GROW_FROM_LINE,
         )}
       >

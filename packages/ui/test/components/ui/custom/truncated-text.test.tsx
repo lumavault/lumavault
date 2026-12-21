@@ -46,4 +46,15 @@ describe('TruncatedText', () => {
 
     expect(screen.getByRole('dialog')).toHaveTextContent('Short')
   })
+
+  it('opens text clamped to several lines when it runs past them', async () => {
+    overflow(false)
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(60)
+    render(<TruncatedText lines={3}>{TEXT}</TruncatedText>)
+
+    fireEvent.click(screen.getByRole('button', { name: TEXT }))
+
+    expect(await screen.findByRole('dialog')).toHaveTextContent(TEXT)
+  })
 })
