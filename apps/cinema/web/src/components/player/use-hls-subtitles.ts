@@ -31,12 +31,16 @@ interface UseHlsSubtitlesOptions {
   onSelectTrack: (trackId: string | null) => void
 }
 
-// hls.js gives forced tracks their own kind on iPhone and iPad.
+// Safari gives forced tracks their own kind.
+function isForcedTextTrack(track: TextTrack): boolean {
+  return (track.kind as string) === 'forced'
+}
+
 function isSubtitleTextTrack(track: TextTrack): boolean {
   return (
     track.kind === 'subtitles' ||
     track.kind === 'captions' ||
-    (track.kind as string) === 'forced'
+    isForcedTextTrack(track)
   )
 }
 
@@ -62,8 +66,7 @@ function listHlsJsTracks(hls: Hls): SubtitleTrack[] {
 
 function listBrowserTracks(video: HTMLVideoElement): SubtitleTrack[] {
   return playlistTextTracks(video).map((track, index) =>
-    // The browser does not say which of its tracks are forced.
-    toTrack(index, track.label, track.language, false),
+    toTrack(index, track.label, track.language, isForcedTextTrack(track)),
   )
 }
 

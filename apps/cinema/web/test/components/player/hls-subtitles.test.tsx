@@ -197,9 +197,11 @@ function installTextTracks(
   video: HTMLVideoElement,
   tracks: readonly PlaylistTrack[],
 ): FakeTextTrack[] {
-  const textTracks = tracks.map(
-    (track) => new FakeTextTrack(track.name, track.lang),
-  )
+  const textTracks = tracks.map((track) => {
+    const textTrack = new FakeTextTrack(track.name, track.lang)
+    textTrack.kind = track.forced ? 'forced' : 'subtitles'
+    return textTrack
+  })
   const list = textTrackList(video) as EventTarget & Record<number, unknown>
   const previous = (list as unknown as { length: number }).length
   for (let index = 0; index < previous; index += 1) {
@@ -749,6 +751,23 @@ describe('Player subtitles on Play now', () => {
       'konnichiwa',
     )
     expect(fake.instances).toHaveLength(0)
+  })
+
+  it('shows the forced track Safari lists while subtitles are off', async () => {
+    fake.supported = false
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+      (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+    )
+    renderLibraryTitle()
+    const video = await findVideo()
+    const [english, forced] = installTextTracks(video, [
+      entry('English', 'en'),
+      entry('English Forced', 'en', { forced: true }),
+    ])
+    loadVideo(video)
+
+    await waitFor(() => expect(forced!.mode).toBe('hidden'))
+    expect(english!.mode).toBe('disabled')
   })
 })
 
