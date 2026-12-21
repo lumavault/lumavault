@@ -14,8 +14,8 @@ export type AuditAction = AuditEvent['action']
 
 /** Which audit rows a page holds. Unset fields match every row. */
 export interface AuditEventFilter {
-  /** Matches part of the actor email, ignoring case. */
-  actorEmail?: string
+  /** Matches part of the actor email or the household name, ignoring case. */
+  query?: string
   householdId?: string
   action?: AuditAction
   /** Rows created at or after this time. */
