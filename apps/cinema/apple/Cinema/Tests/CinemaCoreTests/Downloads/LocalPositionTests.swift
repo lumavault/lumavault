@@ -66,6 +66,10 @@ struct LocalPositionTests {
         positions.save(target: .movie(id: "gone"), positionMs: 5_000, durationMs: 100_000, listed: ["movie:gone"])
         positions.save(target: .movie(id: "m1"), positionMs: 7_000, durationMs: 100_000, listed: ["movie:m1"])
         #expect(Set(positions.load().keys) == ["movie:m1"])
+
+        // A list that could not be read prunes nothing.
+        positions.save(target: .movie(id: "new"), positionMs: 1_000, durationMs: 100_000, listed: nil)
+        #expect(Set(positions.load().keys) == ["movie:m1", "movie:new"])
     }
 
     @Test func onlyAFinishedDownloadWithItsAssetPlays() throws {

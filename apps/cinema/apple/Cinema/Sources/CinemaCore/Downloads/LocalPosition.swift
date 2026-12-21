@@ -34,11 +34,15 @@ public struct LocalPositionStore: Sendable {
         return saved.positionMs
     }
 
-    // Saves the position and drops those of downloads no longer listed. Writes only into an
-    // existing folder, which the index created with its file protection and backup rule.
-    public func save(target: PlaybackTarget, positionMs: UInt64, durationMs: UInt64, listed: Set<String>) {
+    // Saves the position and drops those of downloads no longer listed, unless the list could
+    // not be read. Writes only into an existing folder, which the index created with its file
+    // protection and backup rule.
+    public func save(target: PlaybackTarget, positionMs: UInt64, durationMs: UInt64, listed: Set<String>?) {
         guard FileManager.default.fileExists(atPath: folder.path) else { return }
-        var all = load().filter { listed.contains($0.key) }
+        var all = load()
+        if let listed {
+            all = all.filter { listed.contains($0.key) }
+        }
         all[target.id] = Saved(positionMs: positionMs, durationMs: durationMs)
         guard let data = try? JSONEncoder().encode(all) else { return }
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -63,12 +67,21 @@ public final class DownloadPlaybackSource: LocalPlaybackSource {
         self.positions = LocalPositionStore(store: store)
     }
 
-    // The engine's live list when it holds this person's downloads, else the saved index.
-    private var entries: [DownloadEntry] {
+    public var serverTimeout: Duration {
+        OfflineGate.viewerTimeout
+    }
+
+    // The engine's live list when it holds this person's downloads, else the saved index. Nil
+    // when the index can't be read.
+    private var readEntries: [DownloadEntry]? {
         if let engine, engine.store?.folder == store.folder {
-            return engine.entries
+            return engine.isIndexUnreadable ? nil : engine.entries
         }
-        return (try? store.load()) ?? []
+        return try? store.load()
+    }
+
+    private var entries: [DownloadEntry] {
+        readEntries ?? []
     }
 
     // Only a finished download whose asset is still on the device plays locally.
@@ -93,12 +106,15 @@ public final class DownloadPlaybackSource: LocalPlaybackSource {
         case .movie(let movie):
             title = movie.title
             subtitle = nil
-            titleKey = "movie:\(movie.id)"
+            titleKey = PlaybackLabel.movieKey(movie.id)
         case .episode(let series, let episode):
-            let code = CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber)
             title = series.title
-            subtitle = episode.title.isEmpty ? code : "\(code) • \(episode.title)"
-            titleKey = "series:\(series.id)"
+            subtitle = PlaybackLabel.episodeSubtitle(
+                season: episode.seasonNumber,
+                episode: episode.episodeNumber,
+                title: episode.title
+            )
+            titleKey = PlaybackLabel.seriesKey(series.id)
         }
         return LocalPlaybackItem(
             assetURL: assetURL,
@@ -155,7 +171,7 @@ public final class DownloadPlaybackSource: LocalPlaybackSource {
             target: target,
             positionMs: positionMs,
             durationMs: durationMs,
-            listed: Set(entries.map(\.id))
+            listed: readEntries.map { Set($0.map(\.id)) }
         )
     }
 }
