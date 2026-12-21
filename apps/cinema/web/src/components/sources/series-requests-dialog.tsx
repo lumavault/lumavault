@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
+import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import {
   seriesCountLabel,
   seriesStatusSummary,
@@ -111,10 +112,7 @@ function CompactEpisodeRow({
     request.step === ViewerStep.DOWNLOADING && request.percent !== undefined
 
   return (
-    <li
-      aria-label={label}
-      className="flex items-center gap-3 py-2.5 sm:gap-4"
-    >
+    <li aria-label={label} className="flex items-center gap-3 py-2.5 sm:gap-4">
       <TitleArt
         title={title}
         src={request.stillUrl}
@@ -127,6 +125,7 @@ function CompactEpisodeRow({
           <span className="text-muted-foreground">{episodeNumber}.</span>{' '}
           {title}
         </span>
+        {request.autoQueued ? <AutoQueuedNote /> : null}
         <StepText request={request} compact />
         {downloading ? (
           <Progress
