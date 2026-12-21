@@ -135,6 +135,23 @@ struct FileChangeCheckTests {
         #expect(h.retries.pendingCount == 0)
     }
 
+    @Test func aMasterTheServerNoLongerHasIsAMissingObject() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        let check = Self.check(h, files: FakePlaybackFiles(.success("")))
+        check.attach()
+        h.wifi.startError = NSError(domain: "CoreMediaErrorDomain", code: -12938)
+
+        // Loading the master fails at once, retries once at once, then asks the server.
+        try await h.engine.start(DownloadEngineHarness.movie())
+        await h.engine.settle()
+        await check.lastCheck?.value
+
+        #expect(h.engine.entry(id)?.stopReason == .missingObject)
+        #expect(h.retries.pendingCount == 0)
+    }
+
     @Test func aMissingObjectUnderTheSameFileShowsTheUpdateMessage() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
