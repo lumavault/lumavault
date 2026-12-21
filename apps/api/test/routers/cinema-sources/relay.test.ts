@@ -12,7 +12,6 @@ import {
   DownloadStep,
   QualityPreset,
   RelayPlaybackState,
-  RelayStreamFormat,
   RequestMode,
   RequestStatus,
   VideoCodec,
@@ -204,14 +203,10 @@ async function claimAndWin(): Promise<DownloadTask> {
   return task!
 }
 
-function startServing(
-  task: DownloadTask,
-  format = RelayStreamFormat.FILE,
-): Promise<unknown> {
+function startServing(task: DownloadTask): Promise<unknown> {
   return sourcesClient(admin.headers).startServingDownload({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
-    format,
   })
 }
 
@@ -381,11 +376,10 @@ describe('GetRelayPlayback', () => {
     const res = await relayPlayback(viewer)
     expect(res.state).toBe(RelayPlaybackState.READY)
     expect(res.mode).toBe(RequestMode.ASAP)
-    expect(res.stream?.format).toBe(RelayStreamFormat.FILE)
 
     const url = new URL(res.stream!.url)
     expect(url.origin).toBe(TEST_ENV.LUMAVAULT_RELAY_URL)
-    expect(url.pathname).toBe(`/v1/jobs/${jobId}/stream`)
+    expect(url.pathname).toBe(`/v1/jobs/${jobId}/index.m3u8`)
     const token = url.searchParams.get('token')!
     const claims = verifyRelayTicket(ctx.config.relaySecret, token)
     expect(claims).toMatchObject({ jobId, userId: viewer.id })
@@ -447,13 +441,12 @@ describe('GetRelayPlayback', () => {
     ).toBe(0)
   })
 
-  it('serves an HLS job from its playlist and names the library episode', async () => {
+  it('serves an episode job from its playlist and names the library episode', async () => {
     const jobId = await queueJob({ episode: [1, 2] })
     const task = await claimAndWin()
-    await startServing(task, RelayStreamFormat.HLS)
+    await startServing(task)
 
     const res = await relayPlayback(viewer, episodeTarget(1, 2))
-    expect(res.stream?.format).toBe(RelayStreamFormat.HLS)
     expect(new URL(res.stream!.url).pathname).toBe(
       `/v1/jobs/${jobId}/index.m3u8`,
     )
@@ -619,13 +612,10 @@ describe('GetRelayPlayback', () => {
 })
 
 describe('StartServingDownload', () => {
-  it('refuses a When ready job, an unspecified format, a stale lease, and viewers', async () => {
+  it('refuses a When ready job, a stale lease, and viewers', async () => {
     await queueJob({ mode: 'when_ready' })
     const { task } = await sourcesClient(admin.headers).claimDownloadJob({})
     expect(await codeOf(startServing(task!))).toBe(Code.FailedPrecondition)
-    expect(
-      await codeOf(startServing(task!, RelayStreamFormat.UNSPECIFIED)),
-    ).toBe(Code.InvalidArgument)
     expect(
       await codeOf(
         startServing({
@@ -639,7 +629,6 @@ describe('StartServingDownload', () => {
         sourcesClient(viewer.headers).startServingDownload({
           jobId: task!.jobId,
           leaseToken: task!.leaseToken,
-          format: RelayStreamFormat.FILE,
         }),
       ),
     ).toBe(Code.PermissionDenied)
@@ -650,10 +639,9 @@ describe('StartServingDownload', () => {
     const task = await claimAndWin()
     await startServing(task)
     const first = (await jobRow(jobId)).servingStartedAt
-    await startServing(task, RelayStreamFormat.HLS)
+    await startServing(task)
     const row = await jobRow(jobId)
     expect(row.servingStartedAt).toEqual(first)
-    expect(row.servingFormat).toBe('hls')
   })
 })
 

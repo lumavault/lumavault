@@ -10,7 +10,6 @@ import {
 import {
   CinemaSourcesService,
   RelayPlaybackState,
-  RelayStreamFormat,
   ViewerStep,
   type GetRelayPlaybackResponse,
   type SourceTarget,
@@ -44,7 +43,7 @@ function toPlayerSource(
   return {
     url: stream.url,
     expiresAt: stream.expiresAt ? timestampDate(stream.expiresAt) : undefined,
-    format: stream.format === RelayStreamFormat.HLS ? 'hls' : 'file',
+    format: 'hls',
   }
 }
 
@@ -160,7 +159,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
         if (!fresh) {
           throw new Error('relay link not ready')
         }
-        return { sources: [fresh], subtitles: response.subtitles }
+        return { sources: [fresh] }
       } catch (err) {
         if (
           !libraryTargetRef.current ||
@@ -197,7 +196,6 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     <Player
       relay={!library}
       initialSources={[source]}
-      initialSubtitles={playback.data.subtitles}
       originalLanguage={library?.originalLanguage}
       resumePositionMs={0n}
       nowPlaying={nowPlaying}

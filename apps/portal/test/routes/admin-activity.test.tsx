@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
 import {
   App,
   AuditAction,
@@ -13,6 +14,7 @@ import {
   WorkerRunStatus,
   WorkerRunTrigger,
   type ListAuditEventsRequest,
+  type ListWorkerRunsRequest,
 } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { MAX_STORAGE_CAP_BYTES } from '@lumavault/ui/lib/format-bytes'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -120,9 +122,47 @@ describe('Super-Admin activity route (/admin/activity)', () => {
         timestampFromDate(new Date('2026-12-01T00:00')),
       ),
     )
+
+    // Search goes to the server, which matches every page of the trail.
+    fireEvent.change(screen.getByLabelText('Search actor or household'), {
+      target: { value: 'smiths' },
+    })
+    await waitFor(() => expect(requests.at(-1)?.query).toBe('smiths'))
   })
 
-  it('lists a failed worker run on the worker runs tab', async () => {
+  it('keeps the search box after a failed search, so the search can be cleared', async () => {
+    renderPortal({
+      initialPath: '/admin/activity',
+      iamHandlers: {
+        getViewer: () => superAdminViewer(),
+        listHouseholds: () => create(ListHouseholdsResponseSchema, {}),
+        listAuditEvents: (req) => {
+          if (req.query === 'boom') {
+            throw new ConnectError('audit store down', Code.Unavailable)
+          }
+          return create(ListAuditEventsResponseSchema, {
+            events: [allowanceChange],
+          })
+        },
+      },
+    })
+
+    expect(
+      await screen.findAllByText('Household allowance changed'),
+    ).not.toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Search actor or household'), {
+      target: { value: 'boom' },
+    })
+    expect(await screen.findByText(/audit store down/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(
+      await screen.findAllByText('Household allowance changed'),
+    ).not.toHaveLength(0)
+  })
+
+  it('lists a failed worker run on the worker runs tab, and searches runs on the server', async () => {
+    const runRequests: ListWorkerRunsRequest[] = []
     renderPortal({
       initialPath: '/admin/activity',
       iamHandlers: {
@@ -133,8 +173,9 @@ describe('Super-Admin activity route (/admin/activity)', () => {
           create(ListWorkersResponseSchema, {
             workers: [{ id: 'nightly', name: 'Nightly cleanup' }],
           }),
-        listWorkerRuns: () =>
-          create(ListWorkerRunsResponseSchema, {
+        listWorkerRuns: (req) => {
+          runRequests.push(req)
+          return create(ListWorkerRunsResponseSchema, {
             runs: [
               {
                 id: 'run-1',
@@ -149,7 +190,8 @@ describe('Super-Admin activity route (/admin/activity)', () => {
                 },
               },
             ],
-          }),
+          })
+        },
       },
     })
 
@@ -159,5 +201,10 @@ describe('Super-Admin activity route (/admin/activity)', () => {
     expect(screen.getByText('Nightly cleanup')).toBeInTheDocument()
     expect(screen.getByText('Failed')).toBeInTheDocument()
     expect(screen.getByText('Schedule')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Search worker or result'), {
+      target: { value: 'quota' },
+    })
+    await waitFor(() => expect(runRequests.at(-1)?.query).toBe('quota'))
   })
 })

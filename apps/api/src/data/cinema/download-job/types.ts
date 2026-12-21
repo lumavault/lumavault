@@ -88,7 +88,6 @@ export type LeasedDownloadJobChanges = Partial<
     | 'raceWinner'
     | 'audioLanguage'
     | 'audioCheck'
-    | 'servingFormat'
     | 'servingStartedAt'
     | 'stalledAt'
     | 'downloaderStep'

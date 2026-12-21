@@ -253,6 +253,41 @@
       "when": 1797804759509,
       "tag": "0035_media_file_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797807389215,
+      "tag": "0036_drop_relay_stream_format",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797836853080,
+      "tag": "0037_media_file_failed_copy_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797838132384,
+      "tag": "0038_request_auto_queued",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797839977879,
+      "tag": "0039_media_file_pending_copies",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797840797348,
+      "tag": "0040_media_file_optional_mp4",
+      "breakpoints": true
     }
   ]
 }

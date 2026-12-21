@@ -23,7 +23,8 @@ export const RESOLUTION_HEIGHTS: Record<AddonResolution, number> = {
   '360p': 360,
 }
 
-// A job's live stats expire this long after its last report that carried stats.
+// A job's live stats expire this long after its last report that carried stats or conversion
+// progress.
 export const LIVE_JOB_EXPIRY_MS = 5_000
 
 // The downloader reports at least every 15 seconds even when every slot is busy converting.

@@ -202,6 +202,9 @@ function renderDownloads(
       listSources: () => create(ListSourcesResponseSchema, {}),
       listDownloadJobs: (req) => {
         calls.list.push(req)
+        if (req.query === 'boom') {
+          throw new ConnectError('history down', Code.Unavailable)
+        }
         if (req.statuses.length > 0) {
           return create(ListDownloadJobsResponseSchema, {
             jobs: jobs.filter(
@@ -554,6 +557,41 @@ describe('Cinema downloads card', () => {
     expect(screen.getByText('1 downloading · 1 waiting')).toBeInTheDocument()
   })
 
+  it('searches download history on the server, from the first page', async () => {
+    const calls = renderDownloads({
+      jobs: [DOWNLOADING, QUEUED],
+      secondPage: [READY],
+    })
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Heat (1995)')
+
+    fireEvent.change(screen.getByLabelText('Search download titles'), {
+      target: { value: 'arrival' },
+    })
+    await waitFor(() =>
+      expect(calls.list.at(-1)).toMatchObject({
+        query: 'arrival',
+        pageToken: '',
+      }),
+    )
+  })
+
+  it('keeps the History search box after a failed search, so it can be cleared', async () => {
+    renderDownloads()
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+
+    fireEvent.change(screen.getByLabelText('Search download titles'), {
+      target: { value: 'boom' },
+    })
+    expect(await screen.findByText(/history down/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(await screen.findByText('Arrival (2016)')).toBeInTheDocument()
+  })
+
   it('shows an empty state in History when there are no jobs', async () => {
     renderDownloads({ jobs: [] })
     await openHistoryTab()
@@ -696,6 +734,59 @@ describe('Live download stats', () => {
     expect(within(live).getByText('Under 1 min left')).toBeInTheDocument()
     await advance(5_000)
     expect(calls.stream.opens).toBe(1)
+  })
+
+  it('shows a converting job by its percent and time left, and by its step without them', async () => {
+    const converting = {
+      jobId: 'job-arrival',
+      conversion: { percent: 42, secondsLeft: 3_900 },
+    }
+    const calls = renderDownloads({
+      jobs: [
+        {
+          ...DOWNLOADING,
+          step: DownloadStep.CONVERTING,
+          downloadedBytes: 4n * GIB,
+        },
+      ],
+      stats: { jobs: [converting], downloader: DOWNLOADER },
+    })
+
+    const slot = await screen.findByRole('article', {
+      name: 'Slot 1: Arrival (2016)',
+    })
+    await waitFor(() =>
+      expect(within(slot).getByText('42%')).toBeInTheDocument(),
+    )
+    expect(within(slot).getAllByText('Converting')).toHaveLength(2)
+    expect(within(slot).getByText('1 h 15 min left')).toBeInTheDocument()
+    expect(within(slot).getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    )
+
+    fireEvent.click(
+      within(slot).getByRole('button', {
+        name: 'Slot details for Arrival (2016)',
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: /Arrival \(2016\)/,
+    })
+    expect(
+      within(dialog).getByText('Converting · 1 h 15 min left'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('42%')).toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+
+    // A conversion that reports no progress, such as one of unknown length, shows its step only.
+    calls.stream.message = { jobs: [], downloader: DOWNLOADER }
+    await advance(1_000)
+    await waitFor(() =>
+      expect(within(slot).queryByText('42%')).not.toBeInTheDocument(),
+    )
+    expect(within(slot).getAllByText('Converting')).toHaveLength(1)
+    expect(within(slot).queryByText(/left$/)).not.toBeInTheDocument()
   })
 
   it('shows the downloader as unknown when it has not reported', async () => {

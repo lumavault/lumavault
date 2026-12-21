@@ -11,9 +11,9 @@ import { eq, isNotNull, sql } from 'drizzle-orm'
 import { unionAll, type AnyPgColumn } from 'drizzle-orm/pg-core'
 
 /**
- * Every Storage Gateway object a media file owns, one row each: the stored MP4, every video
- * variant, every audio rendition and its AAC fallback, and every subtitle. Columns are
- * mediaFileId, objectId, and isVideo, true for the MP4 and the video variants. Join it to
+ * Every Storage Gateway object a media file owns, one row each: the stored MP4 when it has one,
+ * every video variant, every audio rendition and its AAC fallback, and every subtitle. Columns
+ * are mediaFileId, objectId, and isVideo, true for the MP4 and the video variants. Join it to
  * object claims to size a file, so sizes and eviction count the same objects. Column aliases
  * are unique because Drizzle writes them unqualified, so a name shared with a joined table
  * would be ambiguous.
@@ -31,7 +31,10 @@ export function mediaFileObjects(db: DbOrTx) {
     isVideo: sql<boolean>`${sql.raw(String(isVideo))}`.as('owned_is_video'),
   })
   return unionAll(
-    db.select(objects(f.id, f.objectId, true)).from(f),
+    db
+      .select(objects(f.id, f.objectId, true))
+      .from(f)
+      .where(isNotNull(f.objectId)),
     db
       .select(
         objects(

@@ -9,67 +9,106 @@ import type Hls from 'hls.js'
 import { HLS_SUBTITLE_TRACK_ID_PREFIX } from './constants'
 import { parseCuePayload, type SubtitleCue } from './webvtt'
 
-// One subtitle track named in an HLS playlist, as hls.js or the browser lists it.
-interface ListedTrack {
-  name: string
-  lang: string
-  forced: boolean
-}
-
 export interface HlsSubtitles {
-  // HLS tracks as player tracks. They have no url, since their cues load with the stream.
-  tracks: SubtitleTrack[]
   activeCues: SubtitleCue[]
+  // Chooses the subtitle track of a stream hls.js has read but not started loading.
+  chooseBeforeLoad: (hls: Hls) => void
+  // Called when hls.js is about to turn off a track that failed to load.
+  trackDropped: () => void
 }
 
 interface UseHlsSubtitlesOptions {
-  enabled: boolean
   video: HTMLVideoElement | null
   hls: Hls | null
   // True when the browser plays the HLS stream itself, as Safari on iPhone does.
   nativeHls: boolean
+  tracks: readonly SubtitleTrack[]
   activeTrackId: string | null
   // Touch screens show the chosen track as the browser's own captions.
   showNative: boolean
+  // The stream plays on an Apple TV, which draws the chosen native track itself.
+  airplaying: boolean
+  // Takes a stream's tracks and returns the one to show.
+  onTracks: (tracks: SubtitleTrack[]) => string | null
   onSelectTrack: (trackId: string | null) => void
 }
 
+// Safari gives forced tracks their own kind.
+function isForcedTextTrack(track: TextTrack): boolean {
+  return (track.kind as string) === 'forced'
+}
+
 function isSubtitleTextTrack(track: TextTrack): boolean {
-  return track.kind === 'subtitles' || track.kind === 'captions'
+  return (
+    track.kind === 'subtitles' ||
+    track.kind === 'captions' ||
+    isForcedTextTrack(track)
+  )
 }
 
-function listHlsJsTracks(hls: Hls): ListedTrack[] {
-  return hls.subtitleTracks.map((track) => ({
-    name: track.name,
-    lang: track.lang ?? '',
-    forced: track.forced,
-  }))
+function toTrack(
+  index: number,
+  name: string,
+  language: string,
+  forced: boolean,
+): SubtitleTrack {
+  return create(SubtitleTrackSchema, {
+    id: `${HLS_SUBTITLE_TRACK_ID_PREFIX}${index}`,
+    language,
+    label: name,
+    isForced: forced,
+  })
 }
 
-function listBrowserTracks(video: HTMLVideoElement): ListedTrack[] {
-  return Array.from(video.textTracks)
-    .filter(isSubtitleTextTrack)
-    .map((track) => ({
-      name: track.label,
-      lang: track.language,
-      // The browser does not say which of its tracks are forced.
-      forced: false,
-    }))
+function listHlsJsTracks(hls: Hls): SubtitleTrack[] {
+  return hls.allSubtitleTracks.map((track, index) =>
+    toTrack(index, track.name, track.lang ?? '', track.forced),
+  )
+}
+
+function listBrowserTracks(video: HTMLVideoElement): SubtitleTrack[] {
+  return playlistTextTracks(video).map((track, index) =>
+    toTrack(index, track.label, track.language, isForcedTextTrack(track)),
+  )
+}
+
+// Text tracks the browser made from the playlist, leaving out those hls.js adds as track
+// elements, which carry the same names.
+function playlistTextTracks(video: HTMLVideoElement): TextTrack[] {
+  const added = new Set(
+    Array.from(video.querySelectorAll('track'), (element) => element.track),
+  )
+  return Array.from(video.textTracks).filter(
+    (item) => isSubtitleTextTrack(item) && !added.has(item),
+  )
 }
 
 // hls.js and the browser both name each text track after its playlist entry.
 function findTextTrack(
-  video: HTMLVideoElement,
-  listed: ListedTrack,
+  textTracks: readonly TextTrack[],
+  track: SubtitleTrack,
 ): TextTrack | null {
   return (
-    Array.from(video.textTracks).find(
-      (track) =>
-        isSubtitleTextTrack(track) &&
-        track.label === listed.name &&
-        track.language === listed.lang,
+    textTracks.find(
+      (item) =>
+        isSubtitleTextTrack(item) &&
+        item.label === track.label &&
+        item.language === track.language,
     ) ?? null
   )
+}
+
+// Shows the chosen one of the browser's own text tracks, or none, and turns the rest off.
+function setTextTrackModes(
+  video: HTMLVideoElement,
+  track: SubtitleTrack | undefined,
+  mode: TextTrackMode,
+) {
+  const textTracks = playlistTextTracks(video)
+  const active = track ? findTextTrack(textTracks, track) : null
+  for (const item of textTracks) {
+    item.mode = item === active ? mode : 'disabled'
+  }
 }
 
 function trackIndex(trackId: string | null): number {
@@ -89,51 +128,67 @@ function toSubtitleCue(cue: TextTrackCue): SubtitleCue {
   }
 }
 
-// Lists the subtitle tracks of the relay's HLS stream, turns the chosen one on, and reads its
-// cues as they load, so subtitles show while the title still downloads.
+// Reads subtitle tracks from the HLS playlist, turns the chosen one on, and reads its cues
+// for the overlay. hls.js never draws them itself, except as touch-screen captions.
 export function useHlsSubtitles({
-  enabled,
   video,
   hls,
   nativeHls,
+  tracks,
   activeTrackId,
   showNative,
+  airplaying,
+  onTracks,
   onSelectTrack,
 }: UseHlsSubtitlesOptions): HlsSubtitles {
-  const [listed, setListed] = React.useState<ListedTrack[]>([])
   const [activeCues, setActiveCues] = React.useState<SubtitleCue[]>([])
-  const activeIndex = enabled ? trackIndex(activeTrackId) : -1
+  const activeTrack = tracks.find((track) => track.id === activeTrackId)
+  const activeIndex = trackIndex(activeTrack?.id ?? null)
   const activeIndexRef = React.useRef(activeIndex)
   activeIndexRef.current = activeIndex
+  const showNativeRef = React.useRef(showNative)
+  showNativeRef.current = showNative
+  const onTracksRef = React.useRef(onTracks)
+  onTracksRef.current = onTracks
   const onSelectRef = React.useRef(onSelectTrack)
   onSelectRef.current = onSelectTrack
+  // The browser reports a failed track turned off as a change, which is not the viewer's choice.
+  const droppedRef = React.useRef(false)
+  const trackDropped = React.useCallback(() => {
+    droppedRef.current = true
+  }, [])
 
+  const chooseBeforeLoad = React.useCallback((instance: Hls) => {
+    const index = trackIndex(onTracksRef.current(listHlsJsTracks(instance)))
+    instance.subtitleDisplay = showNativeRef.current
+    const chosen = instance.allSubtitleTracks[index]
+    if (chosen) {
+      // hls.js picks this track by its playlist entry once the first variant loads.
+      instance.setSubtitleOption(chosen)
+    } else {
+      // Also stops hls.js turning on a track the playlist marks default.
+      instance.subtitleTrack = -1
+    }
+  }, [])
+
+  // Safari playing the playlist itself lists its tracks as the browser's own text tracks.
   React.useEffect(() => {
-    if (!enabled || !video || (!hls && !nativeHls)) {
-      setListed([])
+    if (!video || !nativeHls) {
       return
     }
-    if (hls) {
-      const { Events } = hls.constructor as typeof Hls
-      const sync = () => setListed(listHlsJsTracks(hls))
-      sync()
-      hls.on(Events.SUBTITLE_TRACKS_UPDATED, sync)
-      return () => hls.off(Events.SUBTITLE_TRACKS_UPDATED, sync)
-    }
     const textTracks = video.textTracks
-    const sync = () => setListed(listBrowserTracks(video))
-    sync()
+    const sync = () => onTracksRef.current(listBrowserTracks(video))
     textTracks.addEventListener('addtrack', sync)
     textTracks.addEventListener('removetrack', sync)
     return () => {
       textTracks.removeEventListener('addtrack', sync)
       textTracks.removeEventListener('removetrack', sync)
     }
-  }, [enabled, video, hls, nativeHls])
+  }, [video, nativeHls])
 
-  // Turns the chosen track on and the rest off. hls.js loads only the chosen track's fragments.
+  // Turns the chosen track on and the rest off. hls.js loads only the chosen track's cues.
   React.useEffect(() => {
-    if (!enabled || !video) {
+    if (!video || airplaying) {
       return
     }
     if (hls) {
@@ -143,19 +198,34 @@ export function useHlsSubtitles({
       }
       return
     }
-    listed.forEach((track, index) => {
-      const textTrack = findTextTrack(video, track)
-      if (textTrack) {
-        textTrack.mode =
-          index !== activeIndex ? 'disabled' : showNative ? 'showing' : 'hidden'
-      }
-    })
-  }, [enabled, video, hls, listed, activeIndex, showNative])
+    if (!nativeHls) {
+      return
+    }
+    const apply = () =>
+      setTextTrackModes(video, activeTrack, showNative ? 'showing' : 'hidden')
+    apply()
+    const textTracks = video.textTracks
+    textTracks.addEventListener('addtrack', apply)
+    return () => textTracks.removeEventListener('addtrack', apply)
+  }, [video, hls, nativeHls, activeTrack, activeIndex, showNative, airplaying])
+
+  // On AirPlay Safari plays the playlist itself and hls.js lets go of the video, so the chosen
+  // track, or Off, goes to the Apple TV through the browser's own text tracks. They appear
+  // once the Apple TV has read the playlist.
+  React.useEffect(() => {
+    if (!video || !airplaying) {
+      return
+    }
+    const apply = () => setTextTrackModes(video, activeTrack, 'showing')
+    apply()
+    const textTracks = video.textTracks
+    textTracks.addEventListener('addtrack', apply)
+    return () => textTracks.removeEventListener('addtrack', apply)
+  }, [video, airplaying, activeTrack])
 
   // Reads the chosen track's current cues for the overlay, which touch screens do not use.
   React.useEffect(() => {
-    const track = listed[activeIndex]
-    if (!video || !track || showNative) {
+    if (!video || !activeTrack || showNative || airplaying) {
       setActiveCues([])
       return
     }
@@ -166,9 +236,9 @@ export function useHlsSubtitles({
           ? Array.from(current.activeCues, toSubtitleCue)
           : [],
       )
-    // hls.js may create the text track after the track is chosen.
+    // hls.js creates the text track once the track starts loading.
     const attach = () => {
-      const next = findTextTrack(video, track)
+      const next = findTextTrack(Array.from(video.textTracks), activeTrack)
       if (next === current) {
         return
       }
@@ -184,39 +254,33 @@ export function useHlsSubtitles({
       textTracks.removeEventListener('addtrack', attach)
       current?.removeEventListener('cuechange', update)
     }
-  }, [video, listed, activeIndex, showNative])
+  }, [video, activeTrack, showNative, airplaying])
 
   // Follows track changes made in the browser's own caption menu on touch screens.
   React.useEffect(() => {
-    if (!enabled || !video || !showNative || listed.length === 0) {
+    if (!video || !showNative || airplaying || tracks.length === 0) {
       return
     }
     const textTracks = video.textTracks
     const onChange = () => {
-      const showing = listed.findIndex(
-        (track) => findTextTrack(video, track)?.mode === 'showing',
+      const showing = tracks.find(
+        (track) =>
+          findTextTrack(Array.from(video.textTracks), track)?.mode ===
+          'showing',
       )
-      if (showing !== activeIndexRef.current) {
-        onSelectRef.current(
-          showing >= 0 ? `${HLS_SUBTITLE_TRACK_ID_PREFIX}${showing}` : null,
-        )
+      const dropped = droppedRef.current
+      droppedRef.current = false
+      if (dropped && !showing) {
+        return
+      }
+      const showingIndex = trackIndex(showing?.id ?? null)
+      if (showingIndex !== activeIndexRef.current) {
+        onSelectRef.current(showing?.id ?? null)
       }
     }
     textTracks.addEventListener('change', onChange)
     return () => textTracks.removeEventListener('change', onChange)
-  }, [enabled, video, showNative, listed])
+  }, [video, showNative, airplaying, tracks])
 
-  const tracks = React.useMemo(
-    () =>
-      listed.map((track, index) =>
-        create(SubtitleTrackSchema, {
-          id: `${HLS_SUBTITLE_TRACK_ID_PREFIX}${index}`,
-          language: track.lang,
-          label: track.name,
-          isForced: track.forced,
-        }),
-      ),
-    [listed],
-  )
-  return { tracks, activeCues }
+  return { activeCues, chooseBeforeLoad, trackDropped }
 }

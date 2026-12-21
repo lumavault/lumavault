@@ -216,6 +216,21 @@ public struct DownloadIndexStore: Sendable {
     }
 
     public func save(_ entries: [DownloadEntry]) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try write(encoder.encode(entries), to: indexURL)
+    }
+
+    // Saves a poster beside the index and returns its path for the entry. Each poster gets a
+    // fresh name, because starting a title over deletes the old entry's poster after the new
+    // one is written.
+    public func savePoster(_ data: Data) throws -> String {
+        let name = "poster-\(UUID().uuidString)"
+        try write(data, to: folder.appending(path: name, directoryHint: .notDirectory))
+        return name
+    }
+
+    func write(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(
             at: folder,
             withIntermediateDirectories: true,
@@ -225,13 +240,7 @@ public struct DownloadIndexStore: Sendable {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folderURL.setResourceValues(values)
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(entries).write(
-            to: indexURL,
-            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        )
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     // Removes the asset first, then the poster, then the entry, so a failed delete never

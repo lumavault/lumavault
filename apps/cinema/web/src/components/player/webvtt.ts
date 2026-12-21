@@ -126,6 +126,8 @@ export function parseCuePayload(payload: string): CueNode[] {
   return root
 }
 
+// MP4 file playback only, from here to the end of the file, with parseTimestamp above.
+// LUM-495 deletes it with file playback.
 // Parses WebVTT into timed cues with safe inline nodes (i, b, u, line breaks, and decoded text).
 export function parseWebVtt(input: string): SubtitleCue[] {
   const normalized = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')

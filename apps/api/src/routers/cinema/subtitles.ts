@@ -4,6 +4,7 @@ import {
   getMediaFileById,
   getMediaFileByObjectId,
 } from '#/data/cinema/media-file/get-media-file.js'
+import { createPendingReleases } from '#/data/cinema/pending-release/create-pending-release.js'
 import { createSubtitleTrack } from '#/data/cinema/subtitle/create-subtitle.js'
 import { deleteSubtitleTrack } from '#/data/cinema/subtitle/delete-subtitle.js'
 import {
@@ -24,7 +25,11 @@ import type { ApiModule } from '#/server/modules.js'
 import { finishUpload, releaseObject } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
-import { SUBTITLE_LABEL_MAX_LENGTH, SUBTITLE_MAX_BYTES } from './constants.js'
+import {
+  SUBTITLE_LABEL_MAX_LENGTH,
+  SUBTITLE_MAX_BYTES,
+  SUBTITLE_RELEASE_DELAY_MS,
+} from './constants.js'
 import { createMediaUrlSigner, subtitleTrackToWire } from './convert.js'
 import {
   isValidWebVtt,
@@ -250,9 +255,15 @@ export const module: ApiModule = {
         return {}
       }
 
-      // Release before deleting the row so a failed Gateway delete stays retryable.
-      await releaseObject(ctx, existing.objectId)
-      await deleteSubtitleTrack(ctx.db, subtitleTrackId)
+      // Open masters still link the object, so it is released only once their links expire.
+      await ctx.db.transaction(async (tx) => {
+        await deleteSubtitleTrack(tx, subtitleTrackId)
+        await createPendingReleases(
+          tx,
+          [existing.objectId],
+          new Date(Date.now() + SUBTITLE_RELEASE_DELAY_MS),
+        )
+      })
       return {}
     })
   },

@@ -36,10 +36,7 @@ func (a *fakeAPI) StartServingDownload(ctx context.Context, req *cinemav1.StartS
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if req.GetFormat() != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_UNSPECIFIED {
-		a.serving[req.GetJobId()]++
-		a.servingFormat[req.GetJobId()] = req.GetFormat()
-	}
+	a.serving[req.GetJobId()]++
 	return &cinemav1.StartServingDownloadResponse{}, nil
 }
 
@@ -400,13 +397,6 @@ func TestPlayNowMKVWithAC3ServesAsHLS(t *testing.T) {
 		defer api.mu.Unlock()
 		return api.serving["job-hls"] > 0
 	})
-	api.mu.Lock()
-	gotFormat := api.servingFormat["job-hls"]
-	api.mu.Unlock()
-	if gotFormat != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS {
-		t.Fatalf("StartServingDownload format = %v, want HLS", gotFormat)
-	}
-
 	tok := relayToken(t, "job-hls")
 	res, err := http.Get(player.URL + "/v1/jobs/job-hls/video.m3u8?token=" + tok)
 	if err != nil {
@@ -465,8 +455,8 @@ func TestPlayNowUnsupportedVideoFailsCandidate(t *testing.T) {
 	if api.finished["job-bad"] == "" {
 		t.Fatal("job did not finish with the second candidate")
 	}
-	if api.servingFormat["job-bad"] != cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS {
-		t.Errorf("second candidate format = %v, want HLS", api.servingFormat["job-bad"])
+	if api.serving["job-bad"] == 0 {
+		t.Error("second candidate never started serving")
 	}
 }
 

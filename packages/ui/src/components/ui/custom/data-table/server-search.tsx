@@ -20,6 +20,8 @@ export interface DataTableServerSearchProps {
   placeholder: string
   /** Registers / to focus this box, listed in the command palette under this id and label. */
   shortcut?: { id: string; label: string }
+  /** Lets a parent focus the box, such as the full-screen view's own / key. */
+  inputRef?: React.RefObject<HTMLInputElement | null>
 }
 
 export function DataTableServerSearch({
@@ -27,9 +29,11 @@ export function DataTableServerSearch({
   onQueryChange,
   placeholder,
   shortcut,
+  inputRef: parentInputRef,
 }: DataTableServerSearchProps) {
   const search = useDebouncedSearch(query, onQueryChange)
-  const inputRef = React.useRef<HTMLInputElement>(null)
+  const ownInputRef = React.useRef<HTMLInputElement>(null)
+  const inputRef = parentInputRef ?? ownInputRef
 
   useShortcutAction(
     shortcut && {

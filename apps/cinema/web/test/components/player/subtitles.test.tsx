@@ -23,6 +23,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
 
+// MP4 file playback only: LUM-495 deletes this file with file playback.
+
 const SAMPLE_EN_VTT = [
   'WEBVTT',
   '',
@@ -83,7 +85,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Player subtitles on desktop', () => {
+describe('MP4 file subtitles on desktop', () => {
   it('hides the subtitles button when a title has no tracks', async () => {
     renderPlayer(() =>
       playbackResponse({ movie: makeMovie({ id: 'm1', title: 'Dune' }) }),
@@ -743,7 +745,7 @@ describe('Player subtitles on desktop', () => {
   })
 })
 
-describe('Player subtitles on touch screens', () => {
+describe('MP4 file subtitles on touch screens', () => {
   beforeEach(() => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
       (query) =>

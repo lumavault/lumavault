@@ -1,6 +1,9 @@
+import * as React from 'react'
 import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useNavigate } from '@tanstack/react-router'
+import { ConfirmCancel } from '#/components/sources/confirm-cancel'
+import { useMyActiveRequestId } from '#/components/sources/relay-preparing'
 import { RequestControl } from '#/components/sources/request-control'
 import {
   episodeTarget,
@@ -14,7 +17,8 @@ import { NotAvailableLabel } from '#/components/title/not-available'
 // Play now, Wait for quality, and When ready buttons and status for one episode, with statuses
 // loaded once for the whole season. titleState, inLibrary and requestable pick its state by the
 // title page rules: Request again once evicted, a note when no source has it, and disabled buttons
-// when that could not be checked. Left out, the episode is offered as requestable.
+// when that could not be checked. Left out, the episode is offered as requestable. An auto-queued
+// episode on its way keeps its buttons, to make it the viewer's own, and offers Cancel.
 export function EpisodeRequest({
   tmdbSeriesId,
   seasonNumber,
@@ -25,6 +29,7 @@ export function EpisodeRequest({
   requestable = 'yes',
   size = 'sm',
   label = `episode ${episodeNumber}`,
+  autoQueued = false,
 }: {
   tmdbSeriesId: number
   seasonNumber: number
@@ -36,6 +41,7 @@ export function EpisodeRequest({
   size?: 'sm' | 'lg'
   // What the buttons act on for screen readers, such as S1 E2 where the season is not shown.
   label?: string
+  autoQueued?: boolean
 }) {
   const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
@@ -45,6 +51,9 @@ export function EpisodeRequest({
     value: { tmdbSeriesId, seasonNumber, episodeNumber },
   }
   const liveStatus = statuses.statusOf(sourceTarget)
+  // Only an auto-queued episode offers Cancel here, so only it looks up the request.
+  const requestId = useMyActiveRequestId(sourceTarget, autoQueued)
+  const [confirming, setConfirming] = React.useState(false)
   const action = pickActionState({
     state: titleState,
     inLibrary,
@@ -61,30 +70,45 @@ export function EpisodeRequest({
       : liveStatus
 
   return (
-    <RequestControl
-      size={size}
-      status={status}
-      progress={statuses.progressOf(sourceTarget)}
-      disabled={isPending || (action !== 'requested' && requestable !== 'yes')}
-      requestText={action === 'evicted' ? 'Request again' : undefined}
-      label={label}
-      onRequest={(audio) => request(target, audio)}
-      onWatch={(mode, audio) =>
-        watch(
-          target,
-          mode,
-          audio,
-          () =>
-            void navigate({
-              to: '/title/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
-              params: {
-                tmdbSeriesId: String(tmdbSeriesId),
-                seasonNumber: String(seasonNumber),
-                episodeNumber: String(episodeNumber),
-              },
-            }),
-        )
-      }
-    />
+    <>
+      <RequestControl
+        size={size}
+        status={status}
+        progress={statuses.progressOf(sourceTarget)}
+        disabled={
+          isPending || (action !== 'requested' && requestable !== 'yes')
+        }
+        requestText={action === 'evicted' ? 'Request again' : undefined}
+        label={label}
+        autoQueued={autoQueued}
+        onCancel={
+          autoQueued && requestId ? () => setConfirming(true) : undefined
+        }
+        onRequest={(audio) => request(target, audio)}
+        onWatch={(mode, audio) =>
+          watch(
+            target,
+            mode,
+            audio,
+            () =>
+              void navigate({
+                to: '/title/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
+                params: {
+                  tmdbSeriesId: String(tmdbSeriesId),
+                  seasonNumber: String(seasonNumber),
+                  episodeNumber: String(episodeNumber),
+                },
+              }),
+          )
+        }
+      />
+      {autoQueued && requestId ? (
+        <ConfirmCancel
+          requestId={requestId}
+          open={confirming}
+          onOpenChange={setConfirming}
+        />
+      ) : null}
+    </>
   )
 }

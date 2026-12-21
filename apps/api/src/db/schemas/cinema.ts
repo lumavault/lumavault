@@ -63,6 +63,18 @@ export const cinemaSubtitleSource = cinemaSchema.enum('subtitle_source', [
   'manual',
 ])
 
+// A quality copy a file can hold besides its original: an H.264 copy at one quality tier, or
+// the 4K HEVC 10-bit copy of a remux. An HEVC or AV1 original's own-size H.264 copy is the
+// H.264 kind of its own tier. Stored as checked text, since drizzle-kit keeps re-altering enum
+// arrays and array defaults.
+export const COPY_KINDS = [
+  'h264_1080p',
+  'h264_720p',
+  'h264_480p',
+  'hevc_4k',
+] as const
+export type CopyKind = (typeof COPY_KINDS)[number]
+
 // Where a file stands in the re-download backfill: its re-download is queued, it ended with no
 // replacement, or the file is itself a re-download. Null until the sweep first queues it.
 export const cinemaBackfillState = cinemaSchema.enum('backfill_state', [
@@ -363,8 +375,8 @@ export const cinemaMediaFiles = cinemaSchema.table(
   'media_files',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    // The whole MP4, null for a file stored only as HLS pieces.
     objectId: text('object_id')
-      .notNull()
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     filename: text('filename').notNull(),
@@ -387,6 +399,23 @@ export const cinemaMediaFiles = cinemaSchema.table(
     // reported. The backfill re-downloads files below the current one.
     conversionRuleVersion: integer('conversion_rule_version'),
     backfillState: cinemaBackfillState('backfill_state'),
+    // Copy kinds that failed for this file and are not wanted again. A copy rule change clears
+    // it in its own migration, so those copies are tried again.
+    failedCopyKinds: text('failed_copy_kinds')
+      .array()
+      .$type<CopyKind[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    // Copies a finished download will still add, counted toward the library at their estimated
+    // size until each is added or skipped, or until pendingCopiesUntil passes.
+    pendingCopyKinds: text('pending_copy_kinds')
+      .array()
+      .$type<CopyKind[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    pendingCopiesUntil: timestamp('pending_copies_until', {
+      withTimezone: true,
+    }),
     // Failed match tries in a row for an unmatched file, and when the matcher may try it again.
     matchFailures: integer('match_failures').notNull().default(0),
     nextMatchAt: timestamp('next_match_at', { withTimezone: true }),
@@ -416,6 +445,18 @@ export const cinemaMediaFiles = cinemaSchema.table(
     check(
       'media_files_duration_ms_positive',
       sql`${t.durationMs} is null or ${t.durationMs} > 0`,
+    ),
+    check(
+      'media_files_failed_copy_kinds_known',
+      sql`${t.failedCopyKinds} <@ ${sql.raw(
+        `array[${COPY_KINDS.map((kind) => `'${kind}'`).join(', ')}]::text[]`,
+      )}`,
+    ),
+    check(
+      'media_files_pending_copy_kinds_known',
+      sql`${t.pendingCopyKinds} <@ ${sql.raw(
+        `array[${COPY_KINDS.map((kind) => `'${kind}'`).join(', ')}]::text[]`,
+      )}`,
     ),
     check(
       'media_files_conversion_rule_version_positive',

@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-download-job-place.js'
+import {
+  getQueuedDownloadJobPlaces,
+  getQueuedDownloadJobsInOrder,
+} from '#/data/cinema/download-job/get-download-job-place.js'
 import type { NewDownloadJob } from '#/data/cinema/download-job/types.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import {
@@ -98,5 +101,33 @@ describe('getQueuedDownloadJobPlaces', () => {
     expect(await getQueuedDownloadJobPlaces(database.db, [running])).toEqual(
       new Map(),
     )
+  })
+})
+
+describe('getQueuedDownloadJobsInOrder', () => {
+  it('lists a season queued at once in season and episode order', async () => {
+    const createdAt = new Date(Date.now() - 60_000)
+    await database.db.insert(cinemaDownloadJobs).values(
+      [
+        [1, 2],
+        [2, 1],
+        [1, 1],
+      ].map(([seasonNumber, episodeNumber]) => ({
+        tmdbSeriesId: 7,
+        seasonNumber,
+        episodeNumber,
+        displayTitle: 'Series',
+        priority: 'high' as const,
+        mode: 'when_ready' as const,
+        createdAt,
+      })),
+    )
+
+    const rows = await getQueuedDownloadJobsInOrder(database.db, 10)
+    expect(rows.map((r) => `S${r.seasonNumber}E${r.episodeNumber}`)).toEqual([
+      'S1E1',
+      'S1E2',
+      'S2E1',
+    ])
   })
 })
