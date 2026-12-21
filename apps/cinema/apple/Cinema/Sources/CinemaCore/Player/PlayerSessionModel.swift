@@ -569,15 +569,14 @@ public final class CinemaPlayerSessionModel {
         if isOnline(), let localSource {
             // Progress queued for this title goes first, so the server's position includes it.
             // Both calls share the one timeout.
-            let clock = ContinuousClock()
-            let deadline = clock.now + localSource.serverTimeout
+            let deadline = ContinuousClock.now + localSource.serverTimeout
             let allSent = await localSource.sendQueuedProgress(
                 for: activeTarget,
                 client: client,
                 within: localSource.serverTimeout
             )
             guard target == activeTarget, streamGeneration == startGeneration else { return false }
-            response = await playback(for: activeTarget, within: max(deadline - clock.now, .zero))
+            response = await playback(for: activeTarget, within: max(deadline - ContinuousClock.now, .zero))
             guard target == activeTarget, streamGeneration == startGeneration else { return false }
             // While this title's report is still queued, the server's position is older than the
             // device's.

@@ -837,6 +837,7 @@ struct LocalPlaybackTests {
         local.allQueuedSent = false
         await model.load()
         #expect(local.sends.count == 2)
+        #expect(local.playbackCallsAtSend == [0, 1])
         #expect(client.playbackCallCount() == 2)
         #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 70_000)
     }
@@ -944,6 +945,8 @@ private final class FakeLocalSource: LocalPlaybackSource {
     private(set) var nextLookups = 0
     private(set) var queued: [RecordedProgress] = []
     private(set) var sends: [PlaybackTarget] = []
+    // How many GetPlayback calls had run when each send started.
+    private(set) var playbackCallsAtSend: [Int] = []
     // What sendQueuedProgress answers: false when a report is still queued.
     var allQueuedSent = true
 
@@ -975,6 +978,7 @@ private final class FakeLocalSource: LocalPlaybackSource {
         within timeout: Duration
     ) async -> Bool {
         sends.append(target)
+        playbackCallsAtSend.append((client as? FakePlayerCinemaClient)?.playbackCallCount() ?? -1)
         return allQueuedSent
     }
 }
