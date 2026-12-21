@@ -432,6 +432,7 @@ export function Player({
       }
     },
     (instance) => hlsSubtitles.chooseBeforeLoad(instance),
+    () => hlsSubtitles.trackDropped(),
   )
   const playWithHlsJs = source.format === 'hls' && !useNativeHls
   // Starting AirPlay makes Safari play the native alternative source, and hls.js detaches itself.

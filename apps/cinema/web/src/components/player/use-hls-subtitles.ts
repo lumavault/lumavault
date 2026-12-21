@@ -13,6 +13,8 @@ export interface HlsSubtitles {
   activeCues: SubtitleCue[]
   // Chooses the subtitle track of a stream hls.js has read but not started loading.
   chooseBeforeLoad: (hls: Hls) => void
+  // Called when hls.js is about to turn off a track that failed to load.
+  trackDropped: () => void
 }
 
 interface UseHlsSubtitlesOptions {
@@ -150,6 +152,11 @@ export function useHlsSubtitles({
   onTracksRef.current = onTracks
   const onSelectRef = React.useRef(onSelectTrack)
   onSelectRef.current = onSelectTrack
+  // The browser reports a failed track turned off as a change, which is not the viewer's choice.
+  const droppedRef = React.useRef(false)
+  const trackDropped = React.useCallback(() => {
+    droppedRef.current = true
+  }, [])
 
   const chooseBeforeLoad = React.useCallback((instance: Hls) => {
     const index = trackIndex(onTracksRef.current(listHlsJsTracks(instance)))
@@ -261,6 +268,11 @@ export function useHlsSubtitles({
           findTextTrack(Array.from(video.textTracks), track)?.mode ===
           'showing',
       )
+      const dropped = droppedRef.current
+      droppedRef.current = false
+      if (dropped && !showing) {
+        return
+      }
       const showingIndex = trackIndex(showing?.id ?? null)
       if (showingIndex !== activeIndexRef.current) {
         onSelectRef.current(showing?.id ?? null)
@@ -270,5 +282,5 @@ export function useHlsSubtitles({
     return () => textTracks.removeEventListener('change', onChange)
   }, [video, showNative, airplaying, tracks])
 
-  return { activeCues, chooseBeforeLoad }
+  return { activeCues, chooseBeforeLoad, trackDropped }
 }

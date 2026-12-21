@@ -774,6 +774,33 @@ describe('Player subtitles on Play now', () => {
 describe('Player subtitles on touch screens', () => {
   beforeEach(() => setTouchScreen(true))
 
+  it('keeps the remembered track when a failed piece turns it off', async () => {
+    rememberSubtitles(true, 'en')
+    renderLibraryTitle()
+    const { video, instance, textTracks } = await playlistLoads([
+      entry('English', 'en'),
+    ])
+    expect(instance.subtitleTrack).toBe(0)
+
+    act(() =>
+      instance.emit('hlsError', {
+        fatal: true,
+        response: { code: 404 },
+        frag: { type: 'subtitle' },
+      } satisfies ErrorData),
+    )
+    // hls.js turns the failed track off, and the browser reports the change.
+    textTracks[0]!.mode = 'disabled'
+    act(() => {
+      video.textTracks.dispatchEvent(new Event('change'))
+    })
+    expect(instance.subtitleTrack).toBe(-1)
+    expect(rememberedSubtitles()).toMatchObject({
+      enabled: true,
+      language: 'en',
+    })
+  })
+
   it('shows the chosen track as browser captions and follows the browser menu', async () => {
     rememberSubtitles(true, 'en')
     renderLibraryTitle()

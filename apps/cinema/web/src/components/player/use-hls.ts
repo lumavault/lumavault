@@ -74,12 +74,14 @@ export interface UseHlsResult {
 // "maybe" for application/vnd.apple.mpegurl without supporting fMP4 byte-range HLS natively.
 // Safari also gets the playlist as a native alternative source so AirPlay keeps working.
 // onManifest runs once the playlist is read and before anything loads, so a subtitle track
-// can be chosen before hls.js picks one.
+// can be chosen before hls.js picks one. onSubtitlesDropped runs when a failed subtitle track
+// is turned off.
 export function useHls(
   video: HTMLVideoElement | null,
   url: string | undefined,
   onFailure: (failure: HlsFailure) => void,
   onManifest: (hls: Hls) => void,
+  onSubtitlesDropped: () => void,
 ): UseHlsResult {
   const [instance, setInstance] = React.useState<Hls | null>(null)
   const [useNative, setUseNative] = React.useState(false)
@@ -87,6 +89,8 @@ export function useHls(
   onFailureRef.current = onFailure
   const onManifestRef = React.useRef(onManifest)
   onManifestRef.current = onManifest
+  const onSubtitlesDroppedRef = React.useRef(onSubtitlesDropped)
+  onSubtitlesDroppedRef.current = onSubtitlesDropped
 
   React.useEffect(() => {
     setUseNative(false)
@@ -128,6 +132,7 @@ export function useHls(
           if (isSubtitleError(data)) {
             // A subtitle piece that fails stops all loading, so the video plays on without it.
             if (data.fatal) {
+              onSubtitlesDroppedRef.current()
               hls.subtitleTrack = -1
               hls.startLoad(video.currentTime)
             }
