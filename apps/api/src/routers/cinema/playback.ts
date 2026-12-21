@@ -1,4 +1,7 @@
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CinemaService,
+  NoPlayableSourceReason,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
 import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
@@ -14,6 +17,7 @@ import {
   createArtUrlSigner,
   createMediaUrlSigner,
   hlsPlaybackSourceToWire,
+  missingHlsReason,
   noPlayableSourceError,
   playableRefFromWire,
   requireCinemaAccess,
@@ -45,17 +49,20 @@ export const module: ApiModule = {
         throw targetNotFoundError(target)
       }
       if (lookup.status === 'no_file') {
-        throw noPlayableSourceError(target)
+        throw noPlayableSourceError(target, NoPlayableSourceReason.NO_FILE)
       }
 
       const [audioTracks, videoVariant] = await Promise.all([
         listAudioTracksByMediaFileId(ctx.db, lookup.source.file.id),
         getFirstVideoVariant(ctx.db, lookup.source.file.id),
       ])
-      // A variant holds video only, so HLS also needs an audio track stored on its own.
-      const hasHlsAudio = audioTracks.some((track) => track.objectId !== null)
-      if (videoVariant === null || !hasHlsAudio) {
-        throw noPlayableSourceError(target, `${target.kind} has no HLS file`)
+      const missing = missingHlsReason(videoVariant !== null, audioTracks)
+      if (missing !== null) {
+        throw noPlayableSourceError(
+          target,
+          missing,
+          `${target.kind} has no HLS file`,
+        )
       }
 
       const subtitles = await listActiveSubtitleTracksByMediaFileId(

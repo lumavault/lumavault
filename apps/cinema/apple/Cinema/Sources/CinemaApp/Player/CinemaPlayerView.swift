@@ -317,6 +317,8 @@ public struct CinemaPlayerView: View {
 
     private func failureIcon(_ failure: PlayerFailureKind) -> String {
         switch failure {
+        case .noPlayableSource(.noAudio):
+            return "speaker.slash"
         case .noPlayableSource:
             return "film"
         case .unsupportedFormat:
@@ -328,6 +330,10 @@ public struct CinemaPlayerView: View {
 
     private func failureTitle(_ failure: PlayerFailureKind) -> String {
         switch failure {
+        case .noPlayableSource(.notConverted):
+            return "This title is still being prepared."
+        case .noPlayableSource(.noAudio):
+            return "This copy has no sound and can't be played."
         case .noPlayableSource:
             return "This title is not available to play yet."
         case .unsupportedFormat:

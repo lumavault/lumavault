@@ -171,6 +171,7 @@ struct PlayerSessionModelTests {
         let client = FakePlayerCinemaClient()
         var detail = Lumavault_Cinema_V1_NoPlayableSourceError()
         detail.target.movieID = "m-missing"
+        detail.reason = .noAudio
         client.enqueueError(
             ConnectError(
                 code: .failedPrecondition,
@@ -181,7 +182,7 @@ struct PlayerSessionModelTests {
 
         let model = CinemaPlayerSessionModel(target: .movie(id: "m-missing"), client: client)
         await model.load()
-        #expect(model.state == .failed(.noPlayableSource))
+        #expect(model.state == .failed(.noPlayableSource(.noAudio)))
 
         // Unsupported decode failures map to .unsupportedFormat without retrying.
         let decodeClient = FakePlayerCinemaClient()

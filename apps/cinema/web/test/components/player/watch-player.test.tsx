@@ -1,6 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
   type ReportProgressRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -228,32 +229,57 @@ describe('WatchPlayer', () => {
     expect(play).not.toHaveBeenCalled()
   })
 
-  it('explains when the server has no source', async () => {
-    renderPlayer(() => {
-      throw new ConnectError('no source', Code.FailedPrecondition, undefined, [
-        {
-          desc: NoPlayableSourceErrorSchema,
-          value: { target: { target: { case: 'movieId', value: 'm1' } } },
-        },
-      ])
-    })
+  it.each([
+    [
+      NoPlayableSourceReason.UNSPECIFIED,
+      "This title isn't available to play yet.",
+    ],
+    [NoPlayableSourceReason.NO_FILE, "This title isn't available to play yet."],
+    [
+      NoPlayableSourceReason.NOT_CONVERTED,
+      'This title is still being prepared.',
+    ],
+    [
+      NoPlayableSourceReason.NO_AUDIO,
+      "This copy has no sound and can't be played.",
+    ],
+  ])(
+    'explains why the server has no source (reason %s)',
+    async (reason, message) => {
+      renderPlayer(() => {
+        throw new ConnectError(
+          'no source',
+          Code.FailedPrecondition,
+          undefined,
+          [
+            {
+              desc: NoPlayableSourceErrorSchema,
+              value: {
+                target: { target: { case: 'movieId', value: 'm1' } },
+                reason,
+              },
+            },
+          ],
+        )
+      })
 
-    expect(
-      await screen.findByRole('heading', {
-        name: "This title isn't available to play yet.",
-      }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-  })
+      expect(
+        await screen.findByRole('heading', { name: message }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    },
+  )
 
   it.each([
-    ['rejects the stream', () => {}, (video: HTMLVideoElement) => failVideo(video, 4)],
+    [
+      'rejects the stream',
+      () => {},
+      (video: HTMLVideoElement) => failVideo(video, 4),
+    ],
     [
       'plays no HLS at all',
       () =>
-        vi
-          .spyOn(HTMLMediaElement.prototype, 'canPlayType')
-          .mockReturnValue(''),
+        vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue(''),
       () => {},
     ],
   ])('explains when the browser %s', async (_, setUp, fail) => {

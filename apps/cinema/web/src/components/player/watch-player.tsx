@@ -4,6 +4,7 @@ import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
   type GetPlaybackResponse,
   type PlayableRef,
   type PlaybackSource,
@@ -14,6 +15,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
+import { NO_PLAYABLE_SOURCE_MESSAGES } from './constants'
 import {
   Player,
   type PlayerSource,
@@ -25,12 +27,17 @@ import { PlayerMessage } from './player-message'
 
 export type WatchTarget = Exclude<PlayableRef['target'], { case: undefined }>
 
-function isNoPlayableSource(error: unknown): boolean {
-  return (
-    error instanceof ConnectError &&
-    error.code === Code.FailedPrecondition &&
-    error.findDetails(NoPlayableSourceErrorSchema).length > 0
-  )
+// Why the server has nothing to play, or undefined when the error is something else.
+function noPlayableSourceReason(
+  error: unknown,
+): NoPlayableSourceReason | undefined {
+  if (
+    !(error instanceof ConnectError) ||
+    error.code !== Code.FailedPrecondition
+  ) {
+    return undefined
+  }
+  return error.findDetails(NoPlayableSourceErrorSchema)[0]?.reason
 }
 
 // Movie title, or series title with the episode code and name.
@@ -78,8 +85,12 @@ function titleKeyOf(playback: GetPlaybackResponse): string {
   return playback.series ? `series:${playback.series.id}` : ''
 }
 
-function NoSourceMessage() {
-  return <PlayerMessage title="This title isn't available to play yet." />
+function NoSourceMessage({
+  reason = NoPlayableSourceReason.UNSPECIFIED,
+}: {
+  reason?: NoPlayableSourceReason
+}) {
+  return <PlayerMessage title={NO_PLAYABLE_SOURCE_MESSAGES[reason]} />
 }
 
 // Loads stream links for a movie or episode and plays them, saving progress as it goes.
@@ -106,8 +117,9 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     return <FullScreenSpinner className="bg-black" />
   }
   if (!playback.data) {
-    if (isNoPlayableSource(playback.error)) {
-      return <NoSourceMessage />
+    const reason = noPlayableSourceReason(playback.error)
+    if (reason !== undefined) {
+      return <NoSourceMessage reason={reason} />
     }
     return (
       <PlayerMessage

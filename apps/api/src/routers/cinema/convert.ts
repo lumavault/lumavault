@@ -13,6 +13,7 @@ import {
   MediaFileFilter,
   MediaFileKind,
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
   PlayableRefSchema,
   UnsupportedMediaFormatErrorSchema,
   type AudioTrackSchema,
@@ -317,9 +318,10 @@ export function targetNotFoundError(target: WatchProgressTarget): ConnectError {
   )
 }
 
-/** FailedPrecondition error carrying NoPlayableSourceError details when a title has no file. */
+/** FailedPrecondition error carrying NoPlayableSourceError details, with why nothing plays. */
 export function noPlayableSourceError(
   target: WatchProgressTarget,
+  reason: NoPlayableSourceReason,
   message = `${target.kind} has no playable source`,
 ): ConnectError {
   return new ConnectError(message, Code.FailedPrecondition, undefined, [
@@ -327,9 +329,28 @@ export function noPlayableSourceError(
       desc: NoPlayableSourceErrorSchema,
       value: create(NoPlayableSourceErrorSchema, {
         target: playableRefToWire(target),
+        reason,
       }),
     },
   ])
+}
+
+/** Why a stored file cannot play over HLS, or null when it can. */
+export function missingHlsReason(
+  hasVideoVariant: boolean,
+  audioTracks: readonly { objectId: string | null }[],
+): NoPlayableSourceReason | null {
+  // A variant holds video only, so HLS also needs an audio track stored on its own.
+  if (hasVideoVariant && audioTracks.length === 0) {
+    return NoPlayableSourceReason.NO_AUDIO
+  }
+  if (
+    !hasVideoVariant ||
+    !audioTracks.some((track) => track.objectId !== null)
+  ) {
+    return NoPlayableSourceReason.NOT_CONVERTED
+  }
+  return null
 }
 
 /** A subtitle track row and its signed stream URL as a CinemaService SubtitleTrack. */

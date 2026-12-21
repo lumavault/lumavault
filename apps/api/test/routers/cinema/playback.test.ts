@@ -10,6 +10,7 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { READ_TICKET_TTL_SECONDS, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
@@ -376,6 +377,7 @@ describe('target validation and missing files', () => {
       case: 'movieId',
       value: movie.id,
     })
+    expect(movieDetail?.reason).toBe(NoPlayableSourceReason.NO_FILE)
 
     const epErr = await catchConnectError(
       client.getPlayback({ target: episodeRef(episode.id) }),
@@ -736,23 +738,41 @@ describe('resume position and duration', () => {
   })
 
   it.each([
-    ['no audio stored on its own', { audio: false }],
-    ['no video variant', { videoVariant: false }],
+    [
+      'no audio stored on its own',
+      { audio: false },
+      true,
+      NoPlayableSourceReason.NOT_CONVERTED,
+    ],
+    [
+      'no video variant',
+      { videoVariant: false },
+      true,
+      NoPlayableSourceReason.NOT_CONVERTED,
+    ],
+    [
+      'no audio track at all',
+      { audio: false },
+      false,
+      NoPlayableSourceReason.NO_AUDIO,
+    ],
   ])(
     'fails with NoPlayableSourceError and logs nothing for a file with %s',
-    async (_name, options) => {
+    async (_name, options, unstoredAudio, reason) => {
       const movie = await insertMovie({ title: 'Missing HLS' })
       const file = await attachClaimedFile({ movieId: movie.id, ...options })
-      await database.db.insert(cinemaAudioTracks).values({
-        mediaFileId: file.id,
-        streamIndex: 0,
-        language: 'en',
-        label: 'English',
-        codec: 'aac',
-        channels: 2,
-        isDefault: true,
-        objectId: null,
-      })
+      if (unstoredAudio) {
+        await database.db.insert(cinemaAudioTracks).values({
+          mediaFileId: file.id,
+          streamIndex: 0,
+          language: 'en',
+          label: 'English',
+          codec: 'aac',
+          channels: 2,
+          isDefault: true,
+          objectId: null,
+        })
+      }
 
       const err = await catchConnectError(
         cinemaClient(alice.headers).getPlayback({
@@ -766,6 +786,7 @@ describe('resume position and duration', () => {
         case: 'movieId',
         value: movie.id,
       })
+      expect(detail?.reason).toBe(reason)
       const events = await database.db
         .select()
         .from(cinemaPlaybackEvents)

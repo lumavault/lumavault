@@ -1,4 +1,7 @@
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  CinemaService,
+  NoPlayableSourceReason,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { DOWNLOAD_PLAYLIST_TTL_SECONDS } from '#/auth/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
@@ -13,6 +16,7 @@ import {
   audioTrackToWire,
   createArtUrlSigner,
   hlsPlaybackSourceToWire,
+  missingHlsReason,
   noPlayableSourceError,
   playableRefFromWire,
   requireCinemaAccess,
@@ -63,7 +67,7 @@ export const module: ApiModule = {
         throw targetNotFoundError(target)
       }
       if (lookup.status === 'no_file') {
-        throw noPlayableSourceError(target)
+        throw noPlayableSourceError(target, NoPlayableSourceReason.NO_FILE)
       }
       const mediaFileId = lookup.source.file.id
 
@@ -71,21 +75,30 @@ export const module: ApiModule = {
         listAudioTracksByMediaFileId(ctx.db, mediaFileId),
         getFirstVideoVariant(ctx.db, mediaFileId),
       ])
-      // A variant holds video only, so HLS also needs audio stored on its own, and only those
-      // tracks reach the download.
+      const missing = missingHlsReason(videoVariant !== null, allAudioTracks)
+      if (videoVariant === null || missing !== null) {
+        throw noPlayableSourceError(
+          target,
+          missing ?? NoPlayableSourceReason.NOT_CONVERTED,
+          `${target.kind} has no HLS file`,
+        )
+      }
+      // Only audio stored on its own reaches the download.
       const audioTracks = allAudioTracks.filter(
         (track) => track.objectId !== null,
       )
-      if (videoVariant === null || audioTracks.length === 0) {
-        throw noPlayableSourceError(target, `${target.kind} has no HLS file`)
-      }
       if (!supportsHlsContainer(req.capabilities)) {
-        throw noPlayableSourceError(target, 'device does not play HLS')
+        throw noPlayableSourceError(
+          target,
+          NoPlayableSourceReason.UNSPECIFIED,
+          'device does not play HLS',
+        )
       }
       const layout = await loadLayout(videoVariant.objectId)
       if (!supportsVideoCodec(req.capabilities, layout?.codec)) {
         throw noPlayableSourceError(
           target,
+          NoPlayableSourceReason.UNSPECIFIED,
           `${target.kind} has no video this device plays`,
         )
       }

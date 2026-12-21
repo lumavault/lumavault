@@ -1074,8 +1074,21 @@ message CatalogError {
   CatalogErrorReason reason = 1;
 }
 
+// Why a target has nothing to play, so players can tell the viewer.
+enum NoPlayableSourceReason {
+  // No reason given, for example a device that cannot play the stored video.
+  NO_PLAYABLE_SOURCE_REASON_UNSPECIFIED = 0;
+  // The title has no file in the library.
+  NO_PLAYABLE_SOURCE_REASON_NO_FILE = 1;
+  // The file's HLS video or audio is not stored yet.
+  NO_PLAYABLE_SOURCE_REASON_NOT_CONVERTED = 2;
+  // The file has HLS video but no audio track at all.
+  NO_PLAYABLE_SOURCE_REASON_NO_AUDIO = 3;
+}
+
 // Attached to FAILED_PRECONDITION when GetPlayback or StartDownload finds no playable source
 // for a target.
 message NoPlayableSourceError {
   PlayableRef target = 1;
+  NoPlayableSourceReason reason = 2;
 }

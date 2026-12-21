@@ -1,3 +1,5 @@
+import { NoPlayableSourceReason } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+
 // How often a playing video saves its position.
 export const PROGRESS_REPORT_INTERVAL_MS = 10_000
 
@@ -85,3 +87,16 @@ export const QUALITY_NOTICE_MS = 5_000
 
 // Subtitle tracks from a relay HLS playlist get this id prefix and their playlist position.
 export const HLS_SUBTITLE_TRACK_ID_PREFIX = 'hls-'
+
+// What the player says when the server has nothing to play, by the reason it gives.
+export const NO_PLAYABLE_SOURCE_MESSAGES: Record<
+  NoPlayableSourceReason,
+  string
+> = {
+  [NoPlayableSourceReason.UNSPECIFIED]:
+    "This title isn't available to play yet.",
+  [NoPlayableSourceReason.NO_FILE]: "This title isn't available to play yet.",
+  [NoPlayableSourceReason.NOT_CONVERTED]: 'This title is still being prepared.',
+  [NoPlayableSourceReason.NO_AUDIO]:
+    "This copy has no sound and can't be played.",
+}
