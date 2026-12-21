@@ -76,12 +76,11 @@ function metadataForInsert(
     releaseType: input.releaseType ?? null,
     releaseGroup: input.releaseGroup ?? null,
     bingeGroup: input.bingeGroup ?? null,
-    servingFormat: input.servingFormat ?? null,
   }
 }
 
 // On conflict, only non-null incoming metadata overwrites existing values so later outcomes
-// that lack a field (such as servingFormat on a When ready job) keep earlier confirmed details.
+// that lack a field keep earlier confirmed details.
 function metadataForUpdate(
   input: ReleaseHistoryMetadata,
   sourceId: string | null,
@@ -100,9 +99,6 @@ function metadataForUpdate(
     ...(input.releaseType != null ? { releaseType: input.releaseType } : {}),
     ...(input.releaseGroup != null ? { releaseGroup: input.releaseGroup } : {}),
     ...(input.bingeGroup != null ? { bingeGroup: input.bingeGroup } : {}),
-    ...(input.servingFormat != null
-      ? { servingFormat: input.servingFormat }
-      : {}),
   }
 }
 

@@ -323,6 +323,8 @@ message HouseholdSummary {
 message ListHouseholdsRequest {
   int32 page_size = 1;
   string page_token = 2;
+  // Matches the household name or its Owner's name or email, case-insensitively. Empty lists every household.
+  string query = 3;
 }
 
 message ListHouseholdsResponse {
@@ -535,8 +537,8 @@ message AuditEvent {
 }
 
 message ListAuditEventsRequest {
-  // Matches the actor email, case-insensitively. Empty matches every actor.
-  string actor_email = 1;
+  // Matches the actor email or the household name, case-insensitively. Empty matches every row.
+  string query = 1;
   // Empty matches every household.
   string household_id = 2;
   // Unspecified matches every action.
@@ -575,6 +577,8 @@ message ListWorkerRunsRequest {
   google.protobuf.Timestamp until = 4;
   int32 page_size = 5;
   string page_token = 6;
+  // Matches the worker name or id, or the run's result text, case-insensitively. Empty matches every run.
+  string query = 7;
 }
 
 message ListWorkerRunsResponse {

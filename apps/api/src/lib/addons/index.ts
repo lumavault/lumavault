@@ -1,7 +1,12 @@
 export { createAddonClient } from './client.js'
 export { isNonPublicAddress } from './address.js'
 export { FALLBACK_LANGUAGE, STORED_CANDIDATE_COUNT } from './constants.js'
-export { isHigherPreset, matchPreset, rankCandidates } from './pick.js'
+export {
+  isHigherPreset,
+  isThin4k,
+  matchPreset,
+  rankCandidates,
+} from './pick.js'
 export { AddonError } from './types.js'
 export type {
   AddonAudioCodec,

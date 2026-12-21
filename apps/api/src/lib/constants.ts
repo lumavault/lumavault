@@ -5,6 +5,9 @@ export const MAX_PAGE_SIZE = 200
 // Leading bytes inspected to identify a stored media file's container format.
 export const MEDIA_CONTAINER_HEAD_BYTES = 512
 
+// Longest file name a caller may report, the limit of common file systems.
+export const MAX_FILENAME_LENGTH = 255
+
 // Retry and backoff defaults for outbound HTTP requests.
 export const DEFAULT_HTTP_MAX_RETRIES = 3
 export const DEFAULT_HTTP_INITIAL_BACKOFF_MS = 250

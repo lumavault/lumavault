@@ -2,17 +2,22 @@ import type {
   DownloadTarget,
   MissingAudioValue,
 } from '#/data/cinema/download-job/types.js'
+import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
 import type {
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  CopyKind,
 } from '#/db/schemas/cinema.js'
 
 /** A media file row in cinema.media_files. */
 export type MediaFileRow = typeof cinemaMediaFiles.$inferSelect
 
 export type MediaFileKindValue = MediaFileRow['kind']
+
+/** A quality copy kind, as failed_copy_kinds stores it. */
+export type CopyKindValue = CopyKind
 export type MediaContainerValue = MediaFileRow['container']
 
 /** Probed quality of a downloaded copy. Hand uploads have none. */
@@ -35,6 +40,8 @@ export type NewMediaFile = Pick<
   | 'addedAt'
   | 'conversionRuleVersion'
   | 'backfillState'
+  | 'pendingCopyKinds'
+  | 'pendingCopiesUntil'
 > & { quality?: MediaFileQuality }
 
 /** queued, failed, or done; null for a file the backfill has not queued. */
@@ -75,9 +82,11 @@ export type LinkMediaFileResult =
 export type MediaFileTarget =
   { kind: 'movie'; id: string } | { kind: 'episode'; id: string }
 
-/** An original media file whose object still has an active claim. */
+/** An original media file whose MP4 or a video variant still has an active claim. */
 export interface PlayableOriginalFile {
   file: MediaFileRow
+  /** True when the MP4 itself still has an active claim, so it can be streamed. */
+  hasMp4: boolean
 }
 
 /** Result of looking up a movie or episode and its active original media file. */
@@ -129,4 +138,30 @@ export interface RedownloadableMediaFile {
   audioLanguage: string | null
   /** What that job did with no release in its language. */
   whenAudioMissing: MissingAudioValue | null
+}
+
+/** A stored video variant's layout facts, null when its layout is not saved yet. */
+export interface CopyPlanVariant {
+  objectId: string
+  layout: Pick<
+    ObjectLayout,
+    'codec' | 'width' | 'height' | 'videoRange' | 'sizeBytes'
+  > | null
+}
+
+/** The copies a media file still waits for and its runtime, to estimate their size. */
+export type PendingCopies = Pick<
+  MediaFileRow,
+  'durationMs' | 'pendingCopyKinds'
+>
+
+/**
+ * A media file with what the copy rule reads: its video variants oldest first, so the original
+ * comes first, and the copy kinds that failed for it.
+ */
+export interface CopyPlanMediaFile {
+  id: string
+  durationMs: bigint | null
+  failedCopyKinds: CopyKindValue[]
+  variants: CopyPlanVariant[]
 }

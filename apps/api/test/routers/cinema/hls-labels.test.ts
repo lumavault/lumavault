@@ -2,6 +2,7 @@ import {
   canonicalHlsLanguage,
   formatHlsAudioTrackName,
   formatHlsAudioTrackNames,
+  formatHlsSubtitleTracks,
 } from '#/routers/cinema/hls-labels.js'
 import { describe, expect, it } from 'vitest'
 
@@ -65,5 +66,57 @@ describe('HLS audio track label normalization', () => {
         { language: 'fr', label: 'French', channels: 2, streamIndex: 2 },
       ]),
     ).toEqual(['English (5.1) (1)', 'English (5.1) (2)', 'French (Stereo)'])
+  })
+})
+
+describe('HLS subtitle track names', () => {
+  const track = (label: string, language: string | null, isForced = false) => ({
+    label,
+    language,
+    isForced,
+  })
+
+  it('names tracks by language, drops raw labels and guesses untagged languages', () => {
+    expect(
+      formatHlsSubtitleTracks([
+        track('SubRip', 'eng'),
+        track('Français', null),
+        track('Deutsch [Forced]', null),
+        track('Signs & Songs', 'en'),
+        track('Latino', 'spa'),
+        track('Track 3', null),
+      ]),
+    ).toEqual([
+      { name: 'English', language: 'en', sdh: false },
+      { name: 'French', language: 'fr', sdh: false },
+      { name: 'German (Forced)', language: 'de', sdh: false },
+      { name: 'English (Signs & Songs)', language: 'en', sdh: false },
+      { name: 'Spanish (Latin America)', language: 'es', sdh: false },
+      { name: 'Unknown', language: 'und', sdh: false },
+    ])
+  })
+
+  it('marks SDH and CC labels, but not labels that deny them', () => {
+    expect(
+      formatHlsSubtitleTracks([
+        track('English SDH', 'en'),
+        track('Closed Captions', 'en'),
+        track('English (non-SDH)', 'en'),
+      ]),
+    ).toEqual([
+      { name: 'English (CC) (1)', language: 'en', sdh: true },
+      { name: 'English (CC) (2)', language: 'en', sdh: true },
+      { name: 'English', language: 'en', sdh: false },
+    ])
+  })
+
+  it('adds Forced to forced tracks and keeps names unique', () => {
+    expect(
+      formatHlsSubtitleTracks([
+        track('English', 'en'),
+        track('English', 'en', true),
+        track('Full', 'en'),
+      ]).map((t) => t.name),
+    ).toEqual(['English (1)', 'English (Forced)', 'English (2)'])
   })
 })

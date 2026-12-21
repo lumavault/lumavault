@@ -121,6 +121,10 @@ sed -i "s/^LUMAVAULT_IMAGE_TAG=.*/LUMAVAULT_IMAGE_TAG=$target/" .env
 "${docker[@]}" compose pull --quiet || restore "Pulling the images failed."
 
 # Past this point there is no going back: a migration cannot be undone by starting old images.
+# The downloader stops first so it can hand its running jobs back while the API still answers.
+# Otherwise each job waits out its lease and counts as the downloader not responding.
+echo "upgrade: stopping the downloader so it hands its running jobs back to the API"
+"${docker[@]}" compose stop downloader
 echo "upgrade: stopping the API so nothing writes while the database is copied and upgraded"
 "${docker[@]}" compose stop api
 if ! "${docker[@]}" compose up -d; then

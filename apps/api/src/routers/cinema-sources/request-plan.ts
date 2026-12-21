@@ -23,11 +23,15 @@ import {
   resolveTmdb,
 } from '#/services/cinema-library/index.js'
 
+import { AUTO_QUEUE_EPISODES_AHEAD } from './constants.js'
 import {
   seasonRelayModeError,
   titleInLibraryError,
   type RequestTargetValue,
 } from './convert.js'
+
+/** A job to queue, and whether the viewer's request on it is auto-queued rather than their own. */
+export type PlannedJob = NewDownloadJob & { autoQueued: boolean }
 
 /** A stable key for one movie or episode, for set lookups. */
 export function targetKey(target: DownloadTarget): string {
@@ -91,7 +95,8 @@ function episodeJob(
   episode: TmdbEpisodeDetails,
   priority: NewDownloadJob['priority'],
   mode: RequestModeValue = 'when_ready',
-): NewDownloadJob {
+  autoQueued = false,
+): PlannedJob {
   return {
     target: {
       kind: 'episode',
@@ -109,6 +114,7 @@ function episodeJob(
     stillPath: episode.stillPath,
     priority,
     mode,
+    autoQueued,
   }
 }
 
@@ -136,6 +142,14 @@ async function getSeriesOrThrow(
   return series
 }
 
+// An episode found in its season's sorted episode list.
+interface EpisodeAt {
+  seasonNumber: number
+  episodes: TmdbEpisodeDetails[]
+  index: number
+  episode: TmdbEpisodeDetails
+}
+
 // The episode after the given one: the next in its season, else the first episode of the next
 // numbered season. Specials (season 0) never cross into another season.
 async function nextEpisode(
@@ -144,10 +158,10 @@ async function nextEpisode(
   seasonNumber: number,
   episodes: TmdbEpisodeDetails[],
   index: number,
-): Promise<{ seasonNumber: number; episode: TmdbEpisodeDetails } | null> {
+): Promise<EpisodeAt | null> {
   const sameSeason = episodes[index + 1]
   if (sameSeason) {
-    return { seasonNumber, episode: sameSeason }
+    return { seasonNumber, episodes, index: index + 1, episode: sameSeason }
   }
   if (seasonNumber === 0) {
     return null
@@ -161,36 +175,56 @@ async function nextEpisode(
   }
   const nextEpisodes = await getSeasonEpisodes(tmdb, series.tmdbId, nextSeason)
   const first = nextEpisodes?.[0]
-  return first ? { seasonNumber: nextSeason, episode: first } : null
-}
-
-// The episode after episodes[index] as a medium When ready job, or null when it has not aired.
-async function nextAiredEpisodeJob(
-  tmdb: TmdbClient,
-  series: TmdbSeriesDetails,
-  seasonNumber: number,
-  episodes: TmdbEpisodeDetails[],
-  index: number,
-  today: string,
-): Promise<NewDownloadJob | null> {
-  const next = await nextEpisode(tmdb, series, seasonNumber, episodes, index)
-  return next && hasAired(next.episode, today)
-    ? episodeJob(series, next.seasonNumber, next.episode, 'medium')
+  return first
+    ? {
+        seasonNumber: nextSeason,
+        episodes: nextEpisodes,
+        index: 0,
+        episode: first,
+      }
     : null
 }
 
+// Up to count aired episodes after the given one, crossing into later seasons, stopping at the
+// first one that has not aired.
+async function followingAiredEpisodes(
+  tmdb: TmdbClient,
+  series: TmdbSeriesDetails,
+  from: Omit<EpisodeAt, 'episode'>,
+  today: string,
+  count: number,
+): Promise<EpisodeAt[]> {
+  const found: EpisodeAt[] = []
+  let at = from
+  while (found.length < count) {
+    const next = await nextEpisode(
+      tmdb,
+      series,
+      at.seasonNumber,
+      at.episodes,
+      at.index,
+    )
+    if (!next || !hasAired(next.episode, today)) {
+      break
+    }
+    found.push(next)
+    at = next
+  }
+  return found
+}
+
 /**
- * The job that keeps a series going once a viewer plays an episode: the next aired episode,
- * medium and When ready, the same one a request for the played episode would queue. Null when
- * TMDB does not know the played episode, nothing after it has aired, or the next episode is
- * already in the library. Earlier missing episodes are left alone.
+ * The jobs that keep a series going once a viewer plays an episode: the next aired episodes,
+ * auto-queued and When ready. Episodes already in the library are left out, and the first one
+ * left is medium and the rest low. Empty when TMDB does not know the played episode or nothing
+ * after it has aired. Earlier missing episodes are left alone.
  */
-export async function planNextEpisode(
+export async function planNextEpisodes(
   ctx: ModuleContext,
   played: { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
   userId: string,
   now = new Date(),
-): Promise<NewDownloadJob | null> {
+): Promise<PlannedJob[]> {
   const tmdb = resolveTmdb(ctx)
   const [series, episodes] = await Promise.all([
     withCatalogErrors(() => tmdb.getSeries(played.tmdbSeriesId)),
@@ -199,27 +233,33 @@ export async function planNextEpisode(
   const index =
     episodes?.findIndex((e) => e.episodeNumber === played.episodeNumber) ?? -1
   if (!series || !episodes || index < 0) {
-    return null
+    return []
   }
-  const job = await nextAiredEpisodeJob(
+  const following = await followingAiredEpisodes(
     tmdb,
     series,
-    played.seasonNumber,
-    episodes,
-    index,
+    { seasonNumber: played.seasonNumber, episodes, index },
     now.toISOString().slice(0, 10),
+    AUTO_QUEUE_EPISODES_AHEAD,
   )
-  if (!job) {
-    return null
-  }
-  const library = await inLibraryKeys(ctx.db, [job.target], userId)
-  return library.has(targetKey(job.target)) ? null : job
+  const jobs = following.map((at) =>
+    episodeJob(series, at.seasonNumber, at.episode, 'low', 'when_ready', true),
+  )
+  const library = await inLibraryKeys(
+    ctx.db,
+    jobs.map((j) => j.target),
+    userId,
+  )
+  // The first one still missing is the next the viewer needs, so it goes medium.
+  return jobs
+    .filter((j) => !library.has(targetKey(j.target)))
+    .map((j, i) => (i === 0 ? { ...j, priority: 'medium' } : j))
 }
 
 /**
- * The jobs a request needs, in title order. A movie or episode is high; an episode also queues
- * the next aired episode at medium. A season queues its aired episodes low, with the first two
- * high and medium. Titles already in the library are left out, and a request for nothing but
+ * The jobs a request needs, in title order. A movie or episode is high; an episode also
+ * auto-queues the next aired episode at medium. A season queues its aired episodes low, with the
+ * first two high and medium. Titles already in the library are left out, and a request for nothing but
  * in-library titles fails with AlreadyExists. Play now and Wait for quality apply to the movie
  * or episode asked for only; a next episode queued alongside it stays When ready, and a season
  * fails with InvalidArgument.
@@ -230,7 +270,7 @@ export async function planRequest(
   userId: string,
   mode: RequestModeValue,
   now = new Date(),
-): Promise<NewDownloadJob[]> {
+): Promise<PlannedJob[]> {
   if (isRelayMode(mode) && target.kind === 'season') {
     throw seasonRelayModeError()
   }
@@ -255,6 +295,7 @@ export async function planRequest(
         posterPath: movie.posterPath,
         priority: 'high',
         mode,
+        autoQueued: false,
       },
     ]
   }
@@ -281,15 +322,26 @@ export async function planRequest(
       'high',
       mode,
     )
-    const following = await nextAiredEpisodeJob(
+    const [next] = await followingAiredEpisodes(
       tmdb,
       series,
-      target.seasonNumber,
-      episodes,
-      index,
+      { seasonNumber: target.seasonNumber, episodes, index },
       today,
+      1,
     )
-    const jobs = following ? [requested, following] : [requested]
+    const jobs = next
+      ? [
+          requested,
+          episodeJob(
+            series,
+            next.seasonNumber,
+            next.episode,
+            'medium',
+            'when_ready',
+            true,
+          ),
+        ]
+      : [requested]
     const library = await inLibraryKeys(
       ctx.db,
       jobs.map((j) => j.target),

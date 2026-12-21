@@ -12,7 +12,6 @@ import {
   ListDownloadJobsResponseSchema,
   ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
-  RelayStreamFormat,
   RequestMode,
   RequestPriority,
   SourceTransport,
@@ -121,7 +120,7 @@ const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
     8,
     { case: 'stepChanged', value: { step: DownloadStep.PREPARING_PLAYBACK } },
   ],
-  [10, { case: 'servingStarted', value: { format: RelayStreamFormat.HLS } }],
+  [10, { case: 'servingStarted', value: {} }],
   [13, { case: 'firstFrame', value: { firstFrameMs: 2500 } }, VIEWER],
   [
     15,
@@ -299,6 +298,9 @@ describe('Download job sheet', () => {
       within(timeline).getByText('Lease expired (1 of 3), back in the queue'),
     ).toBeInTheDocument()
     expect(
+      within(timeline).getByText('Relay started serving'),
+    ).toBeInTheDocument()
+    expect(
       within(timeline).getByText('Ada saw the first frame after 2.5 s'),
     ).toBeInTheDocument()
     expect(
@@ -421,7 +423,7 @@ describe('Download job sheet live stats', () => {
     const live = within(sheet).getByRole('region', { name: 'Live' })
     expect(await within(live).findByText('4 MB/s')).toBeInTheDocument()
     expect(timing(live, 'Average speed')).toBe('3 MB/s')
-    expect(timing(live, 'Time left')).toBe('1 h 5 min left')
+    expect(timing(live, 'Time left')).toBe('1 h 15 min left')
     expect(timing(live, 'Seeders')).toBe('9')
     expect(timing(live, 'Peers')).toBe('14 active of 60')
     expect(timing(live, 'Pieces')).toBe('120 of 800')

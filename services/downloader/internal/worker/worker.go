@@ -587,7 +587,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
 		convertCtx = convert.WithLowPriority(ctx)
 	}
-	hls, err := w.converter.Convert(convertCtx, src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
+	hls, err := w.converter.Convert(convert.WithProgress(convertCtx, lease.converted), src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
 	if err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
@@ -801,7 +801,7 @@ func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCau
 	for {
 		rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 		_, err := w.api.StartServingDownload(rpcCtx, &cinemav1.StartServingDownloadRequest{
-			JobId: jobID, LeaseToken: l.token(), Format: cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS,
+			JobId: jobID, LeaseToken: l.token(),
 		})
 		cancel()
 		if err == nil {

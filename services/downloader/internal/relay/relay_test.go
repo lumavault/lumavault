@@ -216,7 +216,6 @@ func TestRelayRefusesRequestsWithoutAValidToken(t *testing.T) {
 		"token for other job": stream + other,
 		"not a relay token":   stream + readTicket,
 		"garbage token":       stream + "v1.abc.def",
-		"direct file stream":  "/v1/jobs/" + testJob + "/stream?token=" + validToken(t, clock, testJob),
 		"init other job":      "/v1/jobs/" + testJob + "/init.mp4?token=" + other,
 		"seg other job":       "/v1/jobs/" + testJob + "/seg-0.m4s?token=" + other,
 		"unknown path":        "/v1/jobs/" + testJob + "/other?token=" + validToken(t, clock, testJob),

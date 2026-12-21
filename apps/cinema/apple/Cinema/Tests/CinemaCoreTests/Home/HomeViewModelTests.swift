@@ -310,6 +310,13 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
         Lumavault_Cinema_V1_GetPlaybackResponse()
     }
 
+    func startDownload(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse {
+        Lumavault_Cinema_V1_StartDownloadResponse()
+    }
+
     func getPlaybackFile(target: PlaybackTarget) async throws -> String {
         ""
     }
@@ -317,7 +324,8 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
     func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,
-        durationMs: UInt64
+        durationMs: UInt64,
+        watchedAt: Date?
     ) async throws -> Lumavault_Cinema_V1_ReportProgressResponse {
         Lumavault_Cinema_V1_ReportProgressResponse()
     }

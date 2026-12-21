@@ -221,7 +221,6 @@ export async function releaseLeasedDownloadJob(
       leaseExpiresAt: null,
       downloadedBytes: 0n,
       totalBytes: null,
-      servingFormat: null,
       servingStartedAt: null,
       stalledAt: null,
       downloaderStep: null,

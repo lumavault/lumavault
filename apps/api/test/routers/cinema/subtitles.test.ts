@@ -21,6 +21,7 @@ import {
   cinemaSeries,
   cinemaSubtitleTracks,
 } from '#/db/schemas/cinema.js'
+import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import {
   createStorageGateway,
@@ -29,7 +30,10 @@ import {
   type UploadObjectInput,
 } from '#/lib/storage-gateway.js'
 import type { TmdbClient } from '#/lib/tmdb/index.js'
-import { SUBTITLE_MAX_BYTES } from '#/routers/cinema/constants.js'
+import {
+  SUBTITLE_MAX_BYTES,
+  SUBTITLE_RELEASE_DELAY_MS,
+} from '#/routers/cinema/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
@@ -602,33 +606,31 @@ describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTrack', () => 
     expect(gateway.objects.has(missingFile.objectId)).toBe(false)
   })
 
-  it('deletes a subtitle track idempotently and keeps row on Gateway failure so retry succeeds', async () => {
+  it('deletes a subtitle track idempotently and holds its object for open players', async () => {
     const { file } = await addMp4()
     const sub = await uploadSubtitle({ mediaFileId: file.id })
     const added = await sub.call()
     const trackId = added.track!.id
     const admin = cinemaClient(app, superAdmin.headers)
 
-    const spy = vi
-      .spyOn(gateway, 'delete')
-      .mockRejectedValueOnce(new ConnectError('down', Code.Unavailable))
-    try {
-      expect(
-        await codeOf(admin.deleteSubtitleTrack({ subtitleTrackId: trackId })),
-      ).toBe(Code.Unavailable)
-      expect(await getSubtitleTrackById(database.db, trackId)).not.toBeNull()
-      // Released claim hides the track from ListSubtitleTracks even before retry finishes.
-      const listedMidRetry = await admin.listSubtitleTracks({
-        mediaFileId: file.id,
-      })
-      expect(listedMidRetry.tracks).toEqual([])
-    } finally {
-      spy.mockRestore()
-    }
-
+    const before = Date.now()
     await admin.deleteSubtitleTrack({ subtitleTrackId: trackId })
     expect(await getSubtitleTrackById(database.db, trackId)).toBeNull()
-    expect(gateway.objects.has(sub.objectId)).toBe(false)
+    expect(
+      (await admin.listSubtitleTracks({ mediaFileId: file.id })).tracks,
+    ).toEqual([])
+    // An open master still links the object, so it stays until the release sweep.
+    expect(gateway.objects.has(sub.objectId)).toBe(true)
+    const [pending] = await database.db
+      .select()
+      .from(cinemaPendingReleases)
+      .where(eq(cinemaPendingReleases.objectId, sub.objectId))
+    expect(pending!.releaseAt.getTime()).toBeGreaterThanOrEqual(
+      before + SUBTITLE_RELEASE_DELAY_MS,
+    )
+    expect(pending!.releaseAt.getTime()).toBeLessThanOrEqual(
+      Date.now() + SUBTITLE_RELEASE_DELAY_MS,
+    )
 
     // Deleting an already-deleted or unknown track succeeds.
     await expect(
