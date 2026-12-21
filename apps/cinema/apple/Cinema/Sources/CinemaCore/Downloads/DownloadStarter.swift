@@ -113,7 +113,7 @@ public final class DownloadStarter {
         do {
             try await engine.start(entry, ifOpenCount: openCount)
             if let season, response.hasSeries {
-                saveSeasons([season], seriesID: response.series.id)
+                saveSeasons([season], seriesID: response.series.id, openCount: openCount)
             }
             return nil
         } catch {
@@ -126,33 +126,37 @@ public final class DownloadStarter {
 
     // The series page loaded online: saves again each of its seasons that has a download.
     public func refreshSeasons(_ seasons: [Lumavault_Cinema_V1_Season], seriesID: String) {
-        saveSeasons(seasons, seriesID: seriesID, onlyWithDownloads: true)
+        saveSeasons(seasons, seriesID: seriesID, openCount: nil)
     }
 
     // Saves in the background, after the download is handed to the engine, so stills never
-    // delay or fail a start.
+    // delay or fail a start. A start passes the open count it started under, so a sign-out
+    // while an earlier save runs drops this one; a refresh reads it after opening the folder
+    // and keeps only seasons that have a download.
     private func saveSeasons(
         _ seasons: [Lumavault_Cinema_V1_Season],
         seriesID: String,
-        onlyWithDownloads: Bool = false
+        openCount: Int?
     ) {
         let previous = seasonSave
         seasonSave = Task { [weak self] in
             await previous?.value
-            await self?.performSeasonSave(seasons, seriesID: seriesID, onlyWithDownloads: onlyWithDownloads)
+            await self?.performSeasonSave(seasons, seriesID: seriesID, startedOpenCount: openCount)
         }
     }
 
     private func performSeasonSave(
         _ seasons: [Lumavault_Cinema_V1_Season],
         seriesID: String,
-        onlyWithDownloads: Bool
+        startedOpenCount: Int?
     ) async {
+        let onlyWithDownloads = startedOpenCount == nil
         if onlyWithDownloads {
             await activate()
         }
         guard isOpen, !engine.isIndexUnreadable else { return }
         let openCount = engine.openCount
+        if let startedOpenCount, startedOpenCount != openCount { return }
         let entries = engine.entries
         let seasons = !onlyWithDownloads ? seasons : seasons.filter { season in
             SavedSeasonStore.isUsed(

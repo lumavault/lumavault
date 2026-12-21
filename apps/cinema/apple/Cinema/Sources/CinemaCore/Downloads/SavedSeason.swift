@@ -189,14 +189,20 @@ public enum SavedSeasonRows {
             downloads.compactMap { entry in entry.downloadedEpisode.map { ($0.episode.id, entry) } },
             uniquingKeysWith: { first, _ in first }
         )
-        let devicePositions = positions.load()
+        let durations = positions.load().mapValues(\.durationMs)
+        // Follows the player's own resume rule, so unwatched and finished downloads show no bar.
+        func resumeFraction(_ entry: DownloadEntry) -> Double? {
+            let positionMs = positions.resumePosition(for: entry.target)
+            guard positionMs > 0, let durationMs = durations[entry.id], durationMs > 0 else { return nil }
+            return Double(positionMs) / Double(durationMs)
+        }
         func row(_ episode: DownloadedEpisode, still: URL?) -> SavedSeasonRow {
             let entry = byEpisodeID[episode.id]
             return SavedSeasonRow(
                 episode: episode,
                 stillURL: still,
                 entry: entry,
-                resumeFraction: entry.flatMap { resumeFraction(devicePositions[$0.id]) }
+                resumeFraction: entry.flatMap(resumeFraction)
             )
         }
 
@@ -223,15 +229,6 @@ public enum SavedSeasonRows {
                 )
             }
             .sorted { SeriesOrdering.seasonOrder($0.seasonNumber) < SeriesOrdering.seasonOrder($1.seasonNumber) }
-    }
-
-    // Matches LocalPositionStore.resumePosition: unwatched and finished downloads show no bar.
-    static func resumeFraction(_ saved: LocalPositionStore.Saved?) -> Double? {
-        guard let saved, saved.durationMs > 0, saved.positionMs > 0,
-              saved.positionMs * 100 < saved.durationMs * LocalPositionStore.finishedPercent else {
-            return nil
-        }
-        return Double(saved.positionMs) / Double(saved.durationMs)
     }
 }
 #endif

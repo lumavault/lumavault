@@ -100,7 +100,7 @@ private struct SavedEpisodeRow: View {
     }
 
     var body: some View {
-        Button(action: { if isPlayable { onPlay() } }) {
+        Button(action: onPlay) {
             HStack(alignment: .top, spacing: 12) {
                 still
                 VStack(alignment: .leading, spacing: 4) {
@@ -133,7 +133,8 @@ private struct SavedEpisodeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(liveEntry == nil ? 0.45 : 1)
+        .disabled(!isPlayable)
+        .opacity(liveEntry == nil ? CinemaTheme.unavailableArtOpacity : 1)
         .task(id: row.stillURL) {
             guard let url = row.stillURL else {
                 stillImage = nil

@@ -311,6 +311,40 @@ struct SavedSeasonTests {
         #expect(try h.saved().map(\.id) == ["episode:e1"])
     }
 
+    @Test func aSignOutWhileAnEarlierSaveRunsDropsTheNextStartsSave() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let engine = h.engine!
+        let owner = DownloadOwner(engine: engine, homeDirectory: h.home)
+        let gate = StillGate()
+        let e1 = Self.episode("e1", number: 1, still: "https://gw.example.test/still/hold?ticket=t")
+        let e2 = Self.episode("e2", number: 2, still: "")
+        let starter = DownloadStarter(
+            client: FakeDetailsCinemaClient(downloadResponse: .success(Self.downloadResponse(e1))),
+            engine: engine,
+            store: h.store,
+            capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
+            loadArt: { url in
+                if url.contains("/still/hold") {
+                    await gate.wait()
+                }
+                return Self.stillBytes
+            }
+        )
+        #expect(await starter.start(.episode(id: "e1"), season: Self.season(1, [e1])) == nil)
+        await gate.waitUntilHeld()
+        // Started again from the series page while the first save still waits on a still.
+        h.engine.stop("episode:e1", reason: .expired)
+        h.wifi.deliverCancellations()
+        #expect(await starter.start(.episode(id: "e1"), season: Self.season(1, [e1, e2])) == nil)
+
+        await owner.signOut(isSignedIn: true)
+        await gate.release()
+        await starter.seasonSave?.value
+
+        #expect(!FileManager.default.fileExists(atPath: h.store.folder.path))
+    }
+
     @Test func aSignOutWhileStillsLoadSavesNothing() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
@@ -334,6 +368,33 @@ struct SavedSeasonTests {
         await starter.seasonSave?.value
 
         #expect(!FileManager.default.fileExists(atPath: h.store.folder.path))
+    }
+}
+
+// Holds a still load until the test releases it.
+actor StillGate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var heldWaiters: [CheckedContinuation<Void, Never>] = []
+    private var isReleased = false
+
+    func wait() async {
+        guard !isReleased else { return }
+        await withCheckedContinuation { continuation in
+            waiting.append(continuation)
+            heldWaiters.forEach { $0.resume() }
+            heldWaiters = []
+        }
+    }
+
+    func waitUntilHeld() async {
+        guard waiting.isEmpty else { return }
+        await withCheckedContinuation { heldWaiters.append($0) }
+    }
+
+    func release() {
+        isReleased = true
+        waiting.forEach { $0.resume() }
+        waiting = []
     }
 }
 #endif
