@@ -506,6 +506,7 @@ private struct RecordedProgress: Equatable, Sendable {
     let target: PlaybackTarget
     let positionMs: UInt64
     let durationMs: UInt64
+    var watchedAt: Date?
 }
 
 private final class MutableClock: @unchecked Sendable {
@@ -527,6 +528,7 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     private let lock = NSLock()
     private var playbackQueue: [Result<Lumavault_Cinema_V1_GetPlaybackResponse, Error>] = []
     private var reports: [RecordedProgress] = []
+    private var reportErrors: [Error] = []
     private var fileIDs: [Result<String, Error>] = []
     // Runs while getPlayback is waiting, after it took its reply, to act out a race.
     var beforePlaybackReturns: (@MainActor () async -> Void)?
@@ -559,6 +561,10 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
 
     func progressReports() -> [RecordedProgress] {
         lock.withLock { reports }
+    }
+
+    func enqueueReportError(_ error: Error) {
+        lock.withLock { reportErrors.append(error) }
     }
 
     func getHome() async throws -> Lumavault_Cinema_V1_GetHomeResponse {
@@ -614,10 +620,20 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,
-        durationMs: UInt64
+        durationMs: UInt64,
+        watchedAt: Date?
     ) async throws -> Lumavault_Cinema_V1_ReportProgressResponse {
-        lock.withLock {
-            reports.append(RecordedProgress(target: target, positionMs: positionMs, durationMs: durationMs))
+        let error: Error? = lock.withLock {
+            reports.append(RecordedProgress(
+                target: target,
+                positionMs: positionMs,
+                durationMs: durationMs,
+                watchedAt: watchedAt
+            ))
+            return reportErrors.isEmpty ? nil : reportErrors.removeFirst()
+        }
+        if let error {
+            throw error
         }
         return Lumavault_Cinema_V1_ReportProgressResponse()
     }
@@ -729,6 +745,101 @@ struct LocalPlaybackTests {
         #expect(client.playbackCallCount() == 0)
         #expect(client.fileCheckCount() == 0)
         #expect(client.progressReports().isEmpty)
+        #expect(local.sends.isEmpty)
+        // Offline reports wait in the queue with when they were watched.
+        #expect(local.queued.first?.target == .episode(id: "ep-1"))
+        #expect(local.queued.last?.positionMs == 100_000)
+        #expect(local.queued.last?.watchedAt == clock.now)
+    }
+
+    @Test @MainActor func aReportFailingWhileStillOnlineIsQueued() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 60_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueueReportError(ConnectError(code: .unavailable, message: "server unreachable"))
+        client.enqueueReportError(ConnectError(code: .notFound, message: "episode not found"))
+        let local = FakeLocalSource()
+        local.items[.episode(id: "ep-1")] = Self.item()
+
+        let model = CinemaPlayerSessionModel(
+            target: .episode(id: "ep-1"),
+            client: client,
+            localSource: local,
+            clock: { clock.now }
+        )
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 100_000)
+        await model.handleTimeTick(positionMs: 20_000, durationMs: 100_000, isPlaying: true)
+        await model.handlePause()
+
+        // The live report carries no watched-at time; only the queued copy does.
+        #expect(client.progressReports().first?.watchedAt == nil)
+        #expect(local.queued == [RecordedProgress(
+            target: .episode(id: "ep-1"),
+            positionMs: 20_000,
+            durationMs: 100_000,
+            watchedAt: clock.now
+        )])
+
+        // A refusal that is not a network failure is not kept.
+        await model.handleTimeTick(positionMs: 21_000, durationMs: 100_000, isPlaying: false)
+        await model.handlePause()
+        #expect(client.progressReports().count == 2)
+        #expect(local.queued.count == 1)
+
+        // Connect reports a failed DNS lookup as unknown, with the URL error beside it.
+        client.enqueueReportError(ConnectError(
+            code: .unknown,
+            message: "A server with the specified hostname could not be found.",
+            exception: URLError(.dnsLookupFailed)
+        ))
+        await model.handleTimeTick(positionMs: 22_000, durationMs: 100_000, isPlaying: false)
+        await model.handlePause()
+        #expect(local.queued.last?.positionMs == 22_000)
+    }
+
+    @Test @MainActor func aStreamsFailedReportIsNotQueued() async {
+        let client = FakePlayerCinemaClient()
+        var source = Lumavault_Cinema_V1_PlaybackSource()
+        source.url = "https://api.example.test/hls/master.m3u8"
+        var response = Lumavault_Cinema_V1_GetPlaybackResponse()
+        response.sources = [source]
+        client.enqueuePlayback(response)
+        client.enqueueReportError(ConnectError(code: .unavailable, message: "server unreachable"))
+        let local = FakeLocalSource()
+
+        let model = CinemaPlayerSessionModel(target: .episode(id: "ep-1"), client: client, localSource: local)
+        await model.load()
+        #expect(model.currentStream?.isLocal == false)
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 100_000)
+        await model.handleTimeTick(positionMs: 20_000, durationMs: 100_000, isPlaying: true)
+        await model.handlePause()
+
+        #expect(client.progressReports().count == 1)
+        #expect(local.queued.isEmpty)
+        #expect(local.sends.isEmpty)
+    }
+
+    @Test @MainActor func queuedProgressGoesBeforeAnOnlineDownloadPlays() async {
+        let client = FakePlayerCinemaClient()
+        var response = Lumavault_Cinema_V1_GetPlaybackResponse()
+        response.resumePositionMs = 30_000
+        client.enqueuePlayback(response)
+        client.enqueuePlayback(response)
+        let local = FakeLocalSource()
+        local.items[.episode(id: "ep-1")] = Self.item(positionMs: 70_000)
+
+        let model = CinemaPlayerSessionModel(target: .episode(id: "ep-1"), client: client, localSource: local)
+        await model.load()
+        #expect(local.sends == [.episode(id: "ep-1")])
+        #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 30_000)
+
+        // While its report is still queued, the server's position is older than the device's.
+        local.allQueuedSent = false
+        await model.load()
+        #expect(local.sends.count == 2)
+        #expect(local.playbackCallsAtSend == [0, 1])
+        #expect(client.playbackCallCount() == 2)
+        #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 70_000)
     }
 
     @Test @MainActor func aFailingGetPlaybackFallsBackToTheDevicePosition() async {
@@ -832,6 +943,12 @@ private final class FakeLocalSource: LocalPlaybackSource {
     var next: [PlaybackTarget: Lumavault_Cinema_V1_Episode] = [:]
     private(set) var saved: [SavedPosition] = []
     private(set) var nextLookups = 0
+    private(set) var queued: [RecordedProgress] = []
+    private(set) var sends: [PlaybackTarget] = []
+    // How many GetPlayback calls had run when each send started.
+    private(set) var playbackCallsAtSend: [Int] = []
+    // What sendQueuedProgress answers: false when a report is still queued.
+    var allQueuedSent = true
 
     func item(for target: PlaybackTarget) -> LocalPlaybackItem? {
         items[target]
@@ -844,5 +961,24 @@ private final class FakeLocalSource: LocalPlaybackSource {
 
     func savePosition(target: PlaybackTarget, positionMs: UInt64, durationMs: UInt64) {
         saved.append(SavedPosition(target: target, positionMs: positionMs))
+    }
+
+    func queueProgress(target: PlaybackTarget, positionMs: UInt64, durationMs: UInt64, watchedAt: Date) {
+        queued.append(RecordedProgress(
+            target: target,
+            positionMs: positionMs,
+            durationMs: durationMs,
+            watchedAt: watchedAt
+        ))
+    }
+
+    func sendQueuedProgress(
+        for target: PlaybackTarget,
+        client: any CinemaLibraryClient,
+        within timeout: Duration
+    ) async -> Bool {
+        sends.append(target)
+        playbackCallsAtSend.append((client as? FakePlayerCinemaClient)?.playbackCallCount() ?? -1)
+        return allQueuedSent
     }
 }

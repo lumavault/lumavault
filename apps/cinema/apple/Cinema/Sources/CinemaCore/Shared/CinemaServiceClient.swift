@@ -1,6 +1,7 @@
 import Connect
 import Foundation
 import LumaVaultSDK
+import SwiftProtobuf
 
 // Focused viewer-only Cinema RPC surface. Library management RPCs are intentionally omitted
 // because the Apple app is strictly a library player.
@@ -26,10 +27,13 @@ public protocol CinemaLibraryClient: Sendable {
     ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse
     // The ID of the stored file the target plays now, empty when none is stored.
     func getPlaybackFile(target: PlaybackTarget) async throws -> String
+    // watchedAt is set only on a report sent late, after watching offline. The server then
+    // keeps it only if it is newer than the stored progress.
     func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,
-        durationMs: UInt64
+        durationMs: UInt64,
+        watchedAt: Date?
     ) async throws -> Lumavault_Cinema_V1_ReportProgressResponse
     func setWatched(
         target: PlaybackTarget,
@@ -106,12 +110,16 @@ public final class ConnectCinemaLibraryClient: CinemaLibraryClient, Sendable {
     public func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,
-        durationMs: UInt64
+        durationMs: UInt64,
+        watchedAt: Date?
     ) async throws -> Lumavault_Cinema_V1_ReportProgressResponse {
         var request = Lumavault_Cinema_V1_ReportProgressRequest()
         request.target = target.playableRef
         request.positionMs = positionMs
         request.durationMs = durationMs
+        if let watchedAt {
+            request.watchedAt = Google_Protobuf_Timestamp(date: watchedAt)
+        }
         return try await client.reportProgress(request: request, headers: [:]).result.get()
     }
 

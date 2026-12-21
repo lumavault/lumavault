@@ -183,7 +183,7 @@ struct DownloadStarterTests {
             store: h.store,
             capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
             loadPoster: { _ in
-                await owner.signOut(isSignedIn: true)
+                await owner.signOut(isSignedIn: true, client: nil)
                 return Self.posterBytes
             }
         )
