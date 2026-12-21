@@ -67,7 +67,7 @@ struct DownloadsView: View {
                 Task { await model?.delete(entry) }
             }
         } message: { entry in
-            Text("\(DownloadRowText.title(entry)) will be removed from this device.")
+            Text("\(DownloadRowText.deleteName(entry)) will be removed from this device.")
         }
         .alert(
             startMessage ?? "",
@@ -187,6 +187,12 @@ enum DownloadRowText {
         case .episode(let series, _):
             return series.title
         }
+    }
+
+    // Names the episode too, since grouped rows show only the episode's own title.
+    static func deleteName(_ entry: DownloadEntry) -> String {
+        guard let (series, episode) = entry.downloadedEpisode else { return title(entry) }
+        return "\(series.title) \(CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber))"
     }
 
     // Under a series header the episode names the row, and its code moves to the subtitle.

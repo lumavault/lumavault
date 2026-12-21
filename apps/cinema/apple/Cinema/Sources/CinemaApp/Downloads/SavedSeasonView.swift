@@ -10,9 +10,11 @@ struct SavedSeasonView: View {
     let model: DownloadsViewModel
     let router: CinemaRouter
     @State private var sections: [SavedSeasonSection] = []
+    // Kept from when the view opened, so deleting the last download leaves the title in place.
+    @State private var seriesTitle = ""
     @Environment(\.dismiss) private var dismiss
 
-    private var seriesTitle: String {
+    private var currentSeriesTitle: String {
         for group in model.groups {
             if case .series(let series, _) = group, series.id == seriesID {
                 return series.title
@@ -62,6 +64,9 @@ struct SavedSeasonView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: reloadKey) {
+            if seriesTitle.isEmpty {
+                seriesTitle = currentSeriesTitle
+            }
             sections = model.savedSeasonSections(seriesID: seriesID)
         }
     }
@@ -129,7 +134,6 @@ private struct SavedEpisodeRow: View {
         }
         .buttonStyle(.plain)
         .opacity(liveEntry == nil ? 0.45 : 1)
-        .accessibilityAddTraits(isPlayable ? .isButton : [])
         .task(id: row.stillURL) {
             guard let url = row.stillURL else {
                 stillImage = nil

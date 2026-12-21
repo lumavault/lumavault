@@ -202,7 +202,9 @@ public enum SavedSeasonRows {
 
         var rowsBySeason: [UInt32: [SavedSeasonRow]] = [:]
         var listed = Set<String>()
-        for season in saved {
+        // A save appends the seasons it replaced, so walking from the end lets the newest list win
+        // when two saved seasons list the same episode.
+        for season in saved.reversed() {
             for episode in season.episodes where listed.insert(episode.details.id).inserted {
                 rowsBySeason[season.seasonNumber, default: []]
                     .append(row(episode.details, still: savedStore.stillURL(for: episode)))

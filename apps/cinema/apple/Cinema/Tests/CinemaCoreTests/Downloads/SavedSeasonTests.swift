@@ -231,6 +231,52 @@ struct SavedSeasonTests {
         #expect(sections[0].rows.map(\.id) == ["e2"])
     }
 
+    @Test func theNewestSavedListWinsForAnEpisodeListedTwice() throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let store = SavedSeasonStore(store: h.store)
+        try store.save([SavedSeason(from: Self.season(1, [Self.episode("e1", number: 1)]), stillPaths: [:])], seriesID: "s1")
+        // e1 was renumbered into season 2.
+        try store.save([SavedSeason(from: Self.season(2, [Self.episode("e1", season: 2, number: 1)]), stillPaths: [:])], seriesID: "s1")
+
+        let sections = SavedSeasonRows.sections(
+            seriesID: "s1",
+            saved: store.load(seriesID: "s1"),
+            entries: [Self.episodeEntry("e1", season: 1, number: 1, state: .downloaded)],
+            savedStore: store,
+            positions: LocalPositionStore(store: h.store)
+        )
+        #expect(sections.map(\.seasonNumber) == [2])
+    }
+
+    @Test func theDownloadsTabGroupsEpisodesUnderTheirSeries() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var other = Self.episodeEntry("o1", season: 1, number: 1, state: .downloaded)
+        other.details.title = .episode(
+            series: DownloadedSeries(id: "s2", title: "Andor"),
+            episode: DownloadedEpisode(id: "o1", seasonNumber: 1, episodeNumber: 1, title: "", runtimeMinutes: 40, overview: "")
+        )
+        try h.store.save([
+            Self.episodeEntry("x1", season: 0, number: 1, state: .downloaded),
+            DownloadEngineHarness.movie("m1", state: .paused),
+            Self.episodeEntry("e3", season: 2, number: 1, state: .downloaded),
+            other,
+            Self.episodeEntry("e1", season: 1, number: 2, state: .downloaded),
+        ])
+        let model = DownloadsViewModel(engine: h.engine, store: h.store, freeSpace: { nil })
+        await model.loadIfNeeded()
+
+        // Groups keep the order of their first download; specials come last within a series.
+        #expect(model.groups.map(\.id) == ["series:s1", "movie:m1", "series:s2"])
+        guard case .series(let series, let episodes) = model.groups[0] else {
+            Issue.record("expected a series group")
+            return
+        }
+        #expect(series.title == "Severance")
+        #expect(episodes.map(\.id) == ["episode:e1", "episode:e3", "episode:x1"])
+    }
+
     @Test func theLaunchSweepRemovesUnusedSavedSeasonsAndStills() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
