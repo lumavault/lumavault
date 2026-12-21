@@ -67,6 +67,7 @@ export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
   'converting',
   'saving',
   'waiting_for_disk',
+  'copying',
 ])
 
 // Why a job is waiting instead of being worked on. Low storage means its file was refused for
@@ -101,6 +102,7 @@ export const cinemaDownloadJobEventKind = cinemaSchema.enum(
     'first_frame',
     'buffering',
     'storage_wait',
+    'copy_started',
   ],
 )
 

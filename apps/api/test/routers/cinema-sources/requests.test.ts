@@ -1332,6 +1332,7 @@ describe('WatchRequestStats', () => {
           },
         },
         conversion: null,
+        copy: null,
       },
     )
     liveDownloadStats.recordDownloader({

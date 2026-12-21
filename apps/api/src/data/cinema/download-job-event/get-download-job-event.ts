@@ -1,5 +1,9 @@
 import { fromJson, type JsonValue } from '@bufbuild/protobuf'
-import { FinishedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  type CopyKind,
+  CopyStartedEventSchema,
+  FinishedEventSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { DbOrTx } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
 import { cinemaDownloadJobEvents } from '#/db/schemas/cinema/requests.js'
@@ -43,6 +47,26 @@ export async function getFinishedMediaFileId(
     ignoreUnknownFields: true,
   })
   return finished.mediaFileId || null
+}
+
+/** The copy kind named by one job's latest copy started event, or null when it has none. */
+export async function getLatestCopyStartedKind(
+  db: DbOrTx,
+  jobId: string,
+): Promise<CopyKind | null> {
+  const t = cinemaDownloadJobEvents
+  const [row] = await db
+    .select({ details: t.details })
+    .from(t)
+    .where(and(eq(t.jobId, jobId), eq(t.kind, 'copy_started')))
+    .orderBy(desc(t.occurredAt), desc(t.id))
+    .limit(1)
+  if (!row) {
+    return null
+  }
+  return fromJson(CopyStartedEventSchema, row.details as JsonValue, {
+    ignoreUnknownFields: true,
+  }).kind
 }
 
 /** Counts one account's events of the given kinds on one job. */
