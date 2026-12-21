@@ -459,8 +459,9 @@ Read a service's logs, for example the API's. Docker keeps the last 100 MB per c
 docker compose logs --tail 200 api
 ```
 
-Restart everything, for example after changing `.env`. The script checks `.env` first, takes
-every container down, brings them back up, and waits until all are healthy:
+Restart everything, for example after changing `.env`. The script checks `.env` first, stops
+the downloader so it hands its running jobs back, takes every container down, brings them back
+up, and waits until all are healthy:
 
 ```bash
 ./restart.sh
@@ -493,16 +494,18 @@ The script does the risky checks while the old version is still serving:
   your `.env` does not.
 - It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
   fails, it puts the old files back and the stack keeps running, untouched.
-- Only then does it stop the API, so nothing writes to the database while it is copied and
-  upgraded, and start the stack again. It waits until every container is healthy.
+- Only then does it stop the downloader, so it hands its running jobs back while the API still
+  answers. Then it stops the API, so nothing writes to the database while it is copied and
+  upgraded, and starts the stack again. It waits until every container is healthy.
+- Downloads that were running start again from the beginning once the stack is back.
 
 It ends by saying whether newer commits on `main` are still waiting for their images. A commit
 gets its images a few minutes after it lands, once its tests pass, so run the script again later
 to pick those up.
 
 To upgrade by hand instead, set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit, download
-that commit's `compose.yaml` as in step 3, run `docker compose stop api`, then
-`docker compose up -d`.
+that commit's `compose.yaml` as in step 3, run `docker compose stop downloader`, then
+`docker compose stop api`, then `docker compose up -d`.
 
 When the new version changes the database, `migrate` first saves a copy of Postgres in the
 dumps folder, named by the time it was taken, such as `lumavault-2026-12-10T06-43-43Z.dump`.
