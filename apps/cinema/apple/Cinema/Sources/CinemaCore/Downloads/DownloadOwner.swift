@@ -40,6 +40,8 @@ public final class DownloadOwner {
         guard isSignedIn else { return }
         await enqueue {
             self.readyUserID = nil
+            // A first download still waiting on the server has no folder for the loop below.
+            self.engine.openCount += 1
             for userID in DownloadIndexStore.userIDs(homeDirectory: self.homeDirectory) {
                 await self.deleteDownloads(userID: userID)
             }

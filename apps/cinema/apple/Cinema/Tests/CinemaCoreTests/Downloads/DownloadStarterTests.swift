@@ -172,6 +172,28 @@ struct DownloadStarterTests {
         #expect(h.wifi.started.isEmpty)
     }
 
+    @Test func signingOutDuringAFirstDownloadDropsIt() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let engine = h.engine!
+        let owner = DownloadOwner(engine: engine, homeDirectory: h.home)
+        let starter = DownloadStarter(
+            client: FakeDetailsCinemaClient(downloadResponse: .success(Self.movieResponse())),
+            engine: engine,
+            store: h.store,
+            capabilities: { Lumavault_Cinema_V1_PlaybackCapabilities() },
+            loadPoster: { _ in
+                await owner.signOut(isSignedIn: true)
+                return Self.posterBytes
+            }
+        )
+
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        #expect(engine.entries.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: h.store.folder.path))
+        #expect(h.wifi.started.isEmpty)
+    }
+
     @Test func theEngineRefusesAStartBegunBeforeTheFolderWasReopened() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
