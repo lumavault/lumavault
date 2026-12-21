@@ -205,12 +205,16 @@ public final class DownloadEngine {
     // MARK: Controls
 
     // Adds a download and starts it at once. A download already listed for the target is
-    // deleted first, so the new one starts over.
-    public func start(_ entry: DownloadEntry) async throws {
+    // deleted first, so the new one starts over. With ifOpenCount, it starts only if no folder
+    // was opened since, so a start begun before a sign-out never brings the download back.
+    public func start(_ entry: DownloadEntry, ifOpenCount expected: Int? = nil) async throws {
         await launch()
         guard store != nil, !isIndexUnreadable else { throw DownloadEngineError.noDownloadsFolder }
         if let existing = self.entry(entry.id) {
             guard await delete(existing) else { throw DownloadEngineError.couldNotReplace }
+        }
+        if let expected, expected != openCount {
+            throw DownloadEngineError.folderReopened
         }
         var fresh = entry
         fresh.state = .waiting
@@ -452,5 +456,6 @@ public final class DownloadEngine {
 public enum DownloadEngineError: Error, Equatable {
     case noDownloadsFolder
     case couldNotReplace
+    case folderReopened
 }
 #endif

@@ -95,7 +95,7 @@ public final class DownloadStarter {
         let posterData = posterURL.isEmpty ? nil : await loadPoster(posterURL)
         // Another page may have started this title meanwhile.
         guard isCurrent, !isListed(target) else { return nil }
-        let posterPath = savePoster(posterData)
+        let posterPath = posterData.flatMap { try? store.savePoster($0) } ?? ""
         let entry = DownloadEntry(
             target: target,
             mediaFileID: response.mediaFileID,
@@ -106,13 +106,13 @@ public final class DownloadStarter {
             details: details
         )
         do {
-            try await engine.start(entry)
+            try await engine.start(entry, ifOpenCount: openCount)
             return nil
         } catch {
             if let posterURL = store.posterURL(for: entry) {
                 try? FileManager.default.removeItem(at: posterURL)
             }
-            return Self.failedMessage
+            return isCurrent ? Self.failedMessage : nil
         }
     }
 
@@ -137,27 +137,6 @@ public final class DownloadStarter {
     private func isListed(_ target: PlaybackTarget) -> Bool {
         guard let entry = entry(for: target) else { return false }
         return entry.state != .stopped
-    }
-
-    // A fresh name each time, because starting over deletes the old entry's poster after this
-    // one is written.
-    private func savePoster(_ data: Data?) -> String {
-        guard let data else { return "" }
-        let name = "poster-\(UUID().uuidString)"
-        do {
-            try FileManager.default.createDirectory(
-                at: store.folder,
-                withIntermediateDirectories: true,
-                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-            )
-            try data.write(
-                to: store.folder.appending(path: name, directoryHint: .notDirectory),
-                options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-            )
-            return name
-        } catch {
-            return ""
-        }
     }
 
     static func details(

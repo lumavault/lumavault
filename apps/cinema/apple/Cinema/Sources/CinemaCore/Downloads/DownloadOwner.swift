@@ -86,6 +86,10 @@ public final class DownloadOwner {
         guard let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory) else { return }
         await engine.launch()
         let isOpen = engine.store?.folder == store.folder
+        if isOpen {
+            // Marks a download start still waiting on the server as stale before any await.
+            engine.openCount += 1
+        }
         if isOpen, !engine.isIndexUnreadable {
             for entry in engine.entries {
                 await engine.delete(entry)

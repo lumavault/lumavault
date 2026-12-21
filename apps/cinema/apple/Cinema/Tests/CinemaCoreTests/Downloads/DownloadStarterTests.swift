@@ -172,6 +172,20 @@ struct DownloadStarterTests {
         #expect(h.wifi.started.isEmpty)
     }
 
+    @Test func theEngineRefusesAStartBegunBeforeTheFolderWasReopened() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        let before = h.engine.openCount
+        h.engine.open(h.store)
+
+        await #expect(throws: DownloadEngineError.folderReopened) {
+            try await h.engine.start(DownloadEngineHarness.movie("m1"), ifOpenCount: before)
+        }
+        #expect(h.engine.entries.isEmpty)
+        #expect(h.wifi.started.isEmpty)
+    }
+
     @Test func aTitleAlreadyDownloadingIsNotStartedAgain() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }

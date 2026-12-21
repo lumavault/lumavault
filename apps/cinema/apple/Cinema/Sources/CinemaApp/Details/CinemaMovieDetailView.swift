@@ -289,7 +289,12 @@ struct DetailDownloadButton: View {
 
     var body: some View {
         Group {
-            if let entry {
+            if isStarting {
+                ProgressView()
+                    .tint(CinemaTheme.accent)
+                    .frame(width: size, height: size)
+                    .accessibilityLabel("Starting download, \(name)")
+            } else if let entry {
                 Menu {
                     Text(status(entry))
                     switch entry.state {
@@ -311,11 +316,6 @@ struct DetailDownloadButton: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("\(status(entry)), \(name)")
-            } else if isStarting {
-                ProgressView()
-                    .tint(CinemaTheme.accent)
-                    .frame(width: size, height: size)
-                    .accessibilityLabel("Starting download, \(name)")
             } else {
                 Button(action: onStart) {
                     Image(systemName: "arrow.down.circle")
