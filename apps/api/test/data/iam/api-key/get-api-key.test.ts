@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { createApiKey } from '#/data/iam/api-key/create-api-key.js'
 import { getApiKeyByHash, getApiKeys } from '#/data/iam/api-key/get-api-key.js'
 import type { NewApiKey } from '#/data/iam/api-key/types.js'
@@ -5,12 +6,7 @@ import { iamApiKeys } from '#/db/schemas/iam.js'
 import { hashSecret } from '#/lib/secrets.js'
 import { newApiKeyRow } from '#test/support/api-keys.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
-import { randomBytes } from 'node:crypto'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
@@ -18,7 +14,6 @@ let ownerId: string
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ownerId = (await signUp(createTestContext(database), 'admin@example.com')).id
 })
 

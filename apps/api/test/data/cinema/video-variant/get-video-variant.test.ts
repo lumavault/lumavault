@@ -5,11 +5,7 @@ import {
 } from '#/data/cinema/video-variant/get-video-variant.js'
 import { cinemaMediaFiles, cinemaVideoVariants } from '#/db/schemas/cinema.js'
 import { claimObject } from '#test/support/cinema-objects.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -17,7 +13,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

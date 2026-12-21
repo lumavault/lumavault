@@ -10,11 +10,7 @@ import {
   signUp,
   TEST_APP_ORIGINS,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -72,7 +68,6 @@ async function sessionEmail(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database, { email })
   app = createApp(ctx, [viewerModule])
   await signUp(ctx, 'ada@example.com')
@@ -243,10 +238,11 @@ describe('set password', () => {
     })
     expect(magicReq.status).toBe(200)
     const link = new URL(email.sent[0]!.url)
-    const verify = await allowSignUp(async () =>
-      await app.request(link.pathname + link.search, {
-        headers: { origin: PORTAL },
-      }),
+    const verify = await allowSignUp(
+      async () =>
+        await app.request(link.pathname + link.search, {
+          headers: { origin: PORTAL },
+        }),
     )
     expect(verify.status).toBe(302)
     const cookie = cookieFrom(verify)

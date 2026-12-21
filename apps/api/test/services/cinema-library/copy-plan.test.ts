@@ -6,11 +6,7 @@ import {
   type ProbedVideo,
 } from '#/services/cinema-library/index.js'
 import { addMovie, claimObject } from '#test/support/cinema-objects.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -127,7 +123,6 @@ describe('listMediaFilesWantingCopies', () => {
 
   beforeAll(async () => {
     database = await createTestDatabase()
-    await pushAllSchemas(database)
   })
 
   afterAll(async () => {

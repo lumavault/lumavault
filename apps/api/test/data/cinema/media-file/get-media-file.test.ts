@@ -20,11 +20,7 @@ import {
   addMovie,
   OBJECTS_TOTAL_BYTES,
 } from '#test/support/cinema-objects.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
@@ -32,7 +28,6 @@ const userId = randomUUID()
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   await database.db
     .insert(user)
     .values({ id: userId, name: 'Viewer', email: `${userId}@example.com` })

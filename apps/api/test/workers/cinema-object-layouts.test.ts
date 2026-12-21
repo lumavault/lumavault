@@ -15,11 +15,7 @@ import {
   saveMissingObjectLayouts,
 } from '#/workers/cinema-object-layouts/index.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { aacFmp4, h264Fmp4, type SyntheticFmp4 } from '#test/support/fmp4.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -86,7 +82,6 @@ async function insertFile(options: { releasedVideo?: boolean } = {}) {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const gateway = {
     async stat(objectId: string) {
       const object = objects.get(objectId)

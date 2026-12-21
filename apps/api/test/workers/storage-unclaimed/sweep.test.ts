@@ -10,11 +10,7 @@ import {
   UNCLAIMED_GRACE_MS,
 } from '#/workers/storage-unclaimed/index.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
@@ -41,7 +37,6 @@ const NEW = UNCLAIMED_GRACE_MS - MINUTE_MS
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const gateway = {
     async listObjects(
       namespace: number,

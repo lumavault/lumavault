@@ -13,11 +13,7 @@ import {
 } from '#/services/workers/index.js'
 import { auditDuring } from '#test/support/audit.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { captureLogs, type LogCapture } from '#test/support/logs.js'
 import {
   afterAll,
@@ -36,7 +32,6 @@ let logs: LogCapture
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   adminId = randomUUID()
   await database.db

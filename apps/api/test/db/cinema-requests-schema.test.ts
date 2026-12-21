@@ -7,8 +7,8 @@ import {
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
 import {
+  createEmptyTestDatabase,
   createTestDatabase,
-  pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
 import { eq, sql } from 'drizzle-orm'
@@ -21,7 +21,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -160,7 +159,7 @@ describe('requests table', () => {
 
 describe('migrations', () => {
   it('creates both tables via pnpm db:migrate', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     try {
       await execFileAsync('pnpm', ['run', 'db:migrate'], {
         cwd: API_DIR,

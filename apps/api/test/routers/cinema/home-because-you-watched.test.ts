@@ -28,11 +28,7 @@ import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { cinemaSeed } from '#test/support/cinema.js'
 import { createTestContext, type TestUser } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -69,7 +65,6 @@ function cinemaClient(target: Hono = app): Client<typeof CinemaService> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   app = createApp(ctx, await loadModules())
   alice = await makeUserInHousehold('alice@example.com', 'Alice Home', [
