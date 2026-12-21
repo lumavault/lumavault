@@ -160,8 +160,9 @@ service CinemaSourcesService {
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
   // its HLS copies. Call it once per object. Stored objects record no uploader. With copy_kind
   // set it is for a quality copy of the file a finished job stored, under that job's lease
-  // token, and is refused with FailedPrecondition once that file was removed or replaced, and
-  // with ResourceExhausted when the copy does not fit, which skips it.
+  // token, and is refused with FailedPrecondition once that file was removed or replaced or no
+  // longer waits for that copy, and with ResourceExhausted when the copy does not fit, which
+  // skips it.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
   // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
@@ -171,8 +172,9 @@ service CinemaSourcesService {
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
 
   // Adds one uploaded quality copy as a video variant of the file a finished job stored, under
-  // that job's lease token. Fails with FailedPrecondition when the job stored no file or the
-  // file was removed or replaced since, and then deletes the upload.
+  // that job's lease token. Fails with FailedPrecondition when the job stored no file, the file
+  // was removed or replaced since, or it no longer waits for that copy because the copy was
+  // never planned, already added or skipped, and then deletes the upload.
   rpc AddCopy(AddCopyRequest) returns (AddCopyResponse);
 
   // Ends a planned copy of the file a finished job stored without adding it: one that failed

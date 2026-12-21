@@ -2302,6 +2302,7 @@ describe('copies of a finished new title', () => {
 
     const client = sourcesClient(admin.headers)
     const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+    const secondCopy = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
     const add = () =>
       client.addCopy({
         jobId: task.jobId,
@@ -2330,6 +2331,23 @@ describe('copies of a finished new title', () => {
     ])
     expect(await copiesInFlight()).toBe(before + ESTIMATE_480P)
 
+    // A second 720p copy, as a re-encode after a lost reply would make, is refused and deleted,
+    // and no more 720p tickets are handed out.
+    expect(
+      await codeOf(
+        client.addCopy({
+          jobId: task.jobId,
+          leaseToken: task.leaseToken,
+          kind: CopyKind.H264_720P,
+          objectId: secondCopy,
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(await ctx.gateway.stat(secondCopy)).toBeNull()
+    expect(
+      await codeOf(storeCopy(task, CopyKind.H264_720P, copyBytes(4))),
+    ).toBe(Code.FailedPrecondition)
+
     // The 480p copy failed for good: it is no longer pending and not wanted again.
     await client.skipCopy({
       jobId: task.jobId,
@@ -2343,6 +2361,9 @@ describe('copies of a finished new title', () => {
       failedCopyKinds: ['h264_480p'],
     })
     expect(await copiesInFlight()).toBe(before)
+    expect(
+      await codeOf(storeCopy(task, CopyKind.H264_480P, copyBytes(3))),
+    ).toBe(Code.FailedPrecondition)
   })
 
   it('says a duplicate finish was not stored, and takes no copies for it', async () => {
@@ -2443,19 +2464,9 @@ describe('copies of a finished new title', () => {
     })
     expect((await mediaFile(mediaFileId))?.pendingCopyKinds).toEqual([])
     expect(await copiesInFlight()).toBe(before)
-
-    const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
     expect(
-      await codeOf(
-        client.addCopy({
-          jobId: task.jobId,
-          leaseToken: task.leaseToken,
-          kind: CopyKind.H264_720P,
-          objectId: copy,
-        }),
-      ),
+      await codeOf(storeCopy(task, CopyKind.H264_720P, copyBytes(1))),
     ).toBe(Code.FailedPrecondition)
-    expect(await ctx.gateway.stat(copy)).toBeNull()
     const variants = await ctx.db
       .select()
       .from(cinemaVideoVariants)
@@ -2507,9 +2518,9 @@ describe('copies of a finished new title', () => {
       expect(
         await codeOf(prepare(CopyKind.H264_720P, ESTIMATE_720P + 1n)),
       ).toBe(Code.ResourceExhausted)
-      // A kind that was never planned holds no room.
+      // A kind that was never planned gets no ticket.
       expect(await codeOf(prepare(CopyKind.H264_1080P, 1n))).toBe(
-        Code.ResourceExhausted,
+        Code.FailedPrecondition,
       )
     } finally {
       await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: null })

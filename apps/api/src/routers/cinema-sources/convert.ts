@@ -795,13 +795,18 @@ export function staleLeaseError(): ConnectError {
   )
 }
 
-/**
- * The copy calls' error once the finished job's file was never stored, or was removed or
- * replaced, or when it has no HLS video for copies to sit beside.
- */
+/** The copy calls' error once the finished job's file was never stored, or was removed or replaced. */
 export function copyFileGoneError(): ConnectError {
   return new ConnectError(
-    "the job's file was not stored, is gone, or has no HLS video",
+    "the job's file was not stored or is gone",
+    Code.FailedPrecondition,
+  )
+}
+
+/** The copy calls' error for a kind the file does not wait for: never planned, added or skipped. */
+export function copyNotPendingError(): ConnectError {
+  return new ConnectError(
+    'the file does not wait for this copy',
     Code.FailedPrecondition,
   )
 }

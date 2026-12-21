@@ -71,10 +71,7 @@ import {
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { moveManualSubtitleTracks } from '#/data/cinema/subtitle/update-subtitle.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
-import {
-  getFirstVideoVariant,
-  getVideoVariantByObjectId,
-} from '#/data/cinema/video-variant/get-video-variant.js'
+import { getVideoVariantByObjectId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
@@ -139,6 +136,7 @@ import {
   conversionProgressFromWire,
   copyFileGoneError,
   copyKindFromWire,
+  copyNotPendingError,
   copySkipFailedFromWire,
   downloadedAudioFromWire,
   downloaderStatusFromWire,
@@ -943,12 +941,14 @@ export const module: ApiModule = {
           if (!file) {
             throw copyFileGoneError()
           }
-          // Only a copy still counted as pending holds room already.
-          const pending =
-            file.pendingCopyKinds.includes(kind) &&
+          if (!file.pendingCopyKinds.includes(kind)) {
+            throw copyNotPendingError()
+          }
+          // A copy past its deadline no longer holds room.
+          const holdsRoom =
             file.pendingCopiesUntil !== null &&
             file.pendingCopiesUntil > new Date()
-          estimateBytes = pending
+          estimateBytes = holdsRoom
             ? copyEstimateBytes(kind, file.durationMs)
             : 0n
         } else {
@@ -1162,6 +1162,11 @@ export const module: ApiModule = {
         if (!mediaFileId) {
           throw copyFileGoneError()
         }
+        // A retry after a lost reply finds its variant, however late it comes.
+        const before = await getVideoVariantByObjectId(ctx.db, objectId)
+        if (before?.mediaFileId === mediaFileId) {
+          return {}
+        }
         const stored = await inspectHlsCopy(ctx, objectId)
         await ctx.db.transaction(async (tx) => {
           // Locked, so the file cannot be removed or replaced before the variant is in, and a
@@ -1174,9 +1179,9 @@ export const module: ApiModule = {
           if (added?.mediaFileId === file.id) {
             return
           }
-          // A file with no HLS video of its own would play the copy as its original.
-          if (!(await getFirstVideoVariant(tx, file.id))) {
-            throw copyFileGoneError()
+          // Only a planned copy not yet added or skipped, so a file never holds two of a kind.
+          if (!file.pendingCopyKinds.includes(kind)) {
+            throw copyNotPendingError()
           }
           await claimServerObject(tx, {
             app: 'cinema',
