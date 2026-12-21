@@ -202,6 +202,9 @@ function renderDownloads(
       listSources: () => create(ListSourcesResponseSchema, {}),
       listDownloadJobs: (req) => {
         calls.list.push(req)
+        if (req.query === 'boom') {
+          throw new ConnectError('history down', Code.Unavailable)
+        }
         if (req.statuses.length > 0) {
           return create(ListDownloadJobsResponseSchema, {
             jobs: jobs.filter(
@@ -573,6 +576,20 @@ describe('Cinema downloads card', () => {
         pageToken: '',
       }),
     )
+  })
+
+  it('keeps the History search box after a failed search, so it can be cleared', async () => {
+    renderDownloads()
+    await openHistoryTab()
+    await screen.findByText('Arrival (2016)')
+
+    fireEvent.change(screen.getByLabelText('Search download titles'), {
+      target: { value: 'boom' },
+    })
+    expect(await screen.findByText(/history down/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(await screen.findByText('Arrival (2016)')).toBeInTheDocument()
   })
 
   it('shows an empty state in History when there are no jobs', async () => {

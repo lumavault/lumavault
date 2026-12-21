@@ -59,7 +59,10 @@ interface DownloadsCardProps {
   jobs: DownloadJob[]
   /** Every running job and the front of the queue, for the live view. */
   activeJobs: DownloadJob[]
+  /** The live view is still loading. */
   isPending: boolean
+  /** The history page is still loading. Shown inside the table, so its search box stays. */
+  historyIsPending: boolean
   /** The live view failed to load. */
   errorMessage: string | undefined
   /** The history page failed to load. Shown inside the table, so its search box stays. */
@@ -77,6 +80,7 @@ export function DownloadsCard({
   jobs,
   activeJobs,
   isPending,
+  historyIsPending,
   errorMessage,
   historyErrorMessage,
   query,
@@ -304,7 +308,12 @@ export function DownloadsCard({
                   options: DOWNLOAD_STATUS_OPTIONS,
                 }}
                 emptyState={
-                  historyErrorMessage ? (
+                  historyIsPending ? (
+                    <div className="flex flex-col gap-2">
+                      <Skeleton className="h-10 w-full" />
+                      <Skeleton className="h-10 w-full" />
+                    </div>
+                  ) : historyErrorMessage ? (
                     <StatusAlert
                       variant="destructive"
                       description={historyErrorMessage}
