@@ -1,6 +1,7 @@
 // A series' waiting episodes in the priority queue: one card, opening to a line per episode.
 import type { DownloadJob } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
   targetBadgeLabel,
@@ -59,9 +60,9 @@ export function QueuedSeriesCard({
             {group.title}
           </h4>
           {firstLabel && lastLabel ? (
-            <span className="truncate text-[11px] text-muted-foreground">
-              {firstLabel} to {lastLabel}
-            </span>
+            <TruncatedText className="text-[11px] text-muted-foreground">
+              {`${firstLabel} to ${lastLabel}`}
+            </TruncatedText>
           ) : null}
         </div>
 

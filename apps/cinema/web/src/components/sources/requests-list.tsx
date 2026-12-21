@@ -4,6 +4,7 @@ import {
   type MyRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
@@ -49,7 +50,7 @@ function MovieRequestRow({
           className={POSTER_CLASS}
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="truncate font-medium">{label}</span>
+          <TruncatedText className="font-medium">{label}</TruncatedText>
           <StepText request={request} />
           {downloading ? (
             <Progress

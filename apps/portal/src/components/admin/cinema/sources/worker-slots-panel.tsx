@@ -8,6 +8,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatSpeed, formatTimeLeft } from '@lumavault/ui/lib/format-speed'
@@ -292,14 +293,14 @@ function OccupiedSlotCard({
 
         <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
           <div className="flex flex-col gap-0.5">
-            <h4 className="truncate text-sm leading-tight font-semibold">
-              {job.displayTitle}
+            <h4 className="text-sm leading-tight font-semibold">
+              <TruncatedText>{job.displayTitle}</TruncatedText>
             </h4>
-            <span className="truncate text-xs text-muted-foreground">
+            <TruncatedText className="text-xs text-muted-foreground">
               {candidate
                 ? `${candidate.sourceName}${candidate.resolutionHeight ? ` · ${candidate.resolutionHeight}p` : ''}${candidate.seeders !== undefined ? ` · ${candidate.seeders} seeds` : ''}`
                 : 'Selecting source...'}
-            </span>
+            </TruncatedText>
           </div>
 
           <div className="flex flex-col gap-1">

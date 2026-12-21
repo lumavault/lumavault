@@ -3,6 +3,7 @@ import { Button } from '@lumavault/ui/components/ui/button'
 import { CursorPagination } from '@lumavault/ui/components/ui/custom/cursor-pagination'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Input } from '@lumavault/ui/components/ui/input'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
@@ -115,7 +116,9 @@ export function LibraryMoviesList({
                 />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="truncate font-medium">{title}</span>
+                    <TruncatedText className="font-medium">
+                      {title}
+                    </TruncatedText>
                     {year ? (
                       <span className="lv-num shrink-0 text-sm text-muted-foreground">
                         ({year})
@@ -131,7 +134,7 @@ export function LibraryMoviesList({
                     {movie ? (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="truncate">{file.filename}</span>
+                        <TruncatedText>{file.filename}</TruncatedText>
                       </>
                     ) : null}
                   </div>
