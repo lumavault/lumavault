@@ -118,7 +118,7 @@ extension DownloadEngine {
     }
 
     // The object failed with not-found twice in a row, with nothing else in between.
-    public func isMissingObject(_ id: String) -> Bool {
+    func isMissingObject(_ id: String) -> Bool {
         (notFoundCounts[id] ?? 0) >= 2
     }
 
