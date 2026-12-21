@@ -8,6 +8,8 @@ public struct CinemaPlayerView: View {
     public let client: any CinemaLibraryClient
     public let coordinator: CinemaPlayerCoordinator
     public let onDismiss: () -> Void
+    private let localSource: (any LocalPlaybackSource)?
+    private let isOnline: @MainActor () -> Bool
 
     @State private var sessionModel: CinemaPlayerSessionModel
     #if os(iOS)
@@ -21,11 +23,15 @@ public struct CinemaPlayerView: View {
         target: PlaybackTarget,
         client: any CinemaLibraryClient,
         coordinator: CinemaPlayerCoordinator,
+        localSource: (any LocalPlaybackSource)? = nil,
+        isOnline: @escaping @MainActor () -> Bool = { true },
         onDismiss: @escaping () -> Void
     ) {
         self.target = target
         self.client = client
         self.coordinator = coordinator
+        self.localSource = localSource
+        self.isOnline = isOnline
         self.onDismiss = onDismiss
 
         #if os(iOS)
@@ -36,7 +42,12 @@ public struct CinemaPlayerView: View {
         } else {
             let previous = coordinator.retainedPlaybackObject as? AVPlayerHostController
             coordinator.retainedPlaybackObject = nil
-            let model = CinemaPlayerSessionModel(target: target, client: client)
+            let model = CinemaPlayerSessionModel(
+                target: target,
+                client: client,
+                localSource: localSource,
+                isOnline: isOnline
+            )
             _sessionModel = State(initialValue: model)
             _host = State(initialValue: nil)
             if let previous {

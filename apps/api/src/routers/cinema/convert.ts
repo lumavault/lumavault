@@ -239,7 +239,7 @@ export function mediaFileToWire(
     details
   return {
     id: file.id,
-    objectId: file.objectId,
+    objectId: file.objectId ?? '',
     filename: file.filename,
     sizeBytes,
     kind: mediaFileKindToWire(file.kind),

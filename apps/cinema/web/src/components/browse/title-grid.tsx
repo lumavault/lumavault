@@ -2,6 +2,7 @@ import type * as React from 'react'
 import {
   CatalogKind,
   CinemaService,
+  type PersonCredit,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
@@ -17,6 +18,7 @@ import {
   BROWSE_PAGE_SIZE,
   BROWSE_SORTS,
   DEFAULT_BROWSE_SORT,
+  personRoleLabel,
   type BrowseSearch,
 } from '#/lib/browse'
 import { FilmIcon, SearchXIcon } from 'lucide-react'
@@ -158,6 +160,17 @@ export function useBrowseTitles(search: BrowseSearch, enabled: boolean) {
   )
 }
 
+// What the filtered person did on the title, under its card. The full text is in the tooltip
+// when the line is cut short.
+function RoleCaption({ credit }: { credit: PersonCredit | undefined }) {
+  const label = personRoleLabel(credit)
+  return label ? (
+    <p className="mt-2 truncate text-xs text-muted-foreground" title={label}>
+      {label}
+    </p>
+  ) : null
+}
+
 // Movies and series together, filtered and sorted by the Browse URL.
 export function BrowseGrid({
   search,
@@ -175,7 +188,7 @@ export function BrowseGrid({
       count={items.length}
       empty={<BrowseEmpty search={search} />}
     >
-      {items.map(({ item }) =>
+      {items.map(({ item, personCredit }) =>
         item.case === 'movie' ? (
           <li key={`movie-${item.value.id}`}>
             <MovieCard
@@ -188,6 +201,7 @@ export function BrowseGrid({
                 />
               }
             />
+            <RoleCaption credit={personCredit} />
           </li>
         ) : item.case === 'series' ? (
           <li key={`series-${item.value.id}`}>
@@ -204,6 +218,7 @@ export function BrowseGrid({
                 />
               }
             />
+            <RoleCaption credit={personCredit} />
           </li>
         ) : null,
       )}

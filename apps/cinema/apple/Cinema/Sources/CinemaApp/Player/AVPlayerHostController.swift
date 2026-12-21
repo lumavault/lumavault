@@ -175,8 +175,7 @@ final class AVPlayerHostController {
         if !stream.artworkURL.isEmpty {
             let generation = stream.generation
             artworkTask = Task { [weak self, weak item] in
-                guard let data = await SignedArtLoader.shared.loadData(for: stream.artworkURL),
-                      !Task.isCancelled else { return }
+                guard let data = await Self.loadArtwork(stream.artworkURL), !Task.isCancelled else { return }
                 let normalized = await Task.detached(priority: .utility) {
                     Self.normalizeArtwork(data)
                 }.value
@@ -415,6 +414,14 @@ final class AVPlayerHostController {
         }
 
         return items
+    }
+
+    // A download's poster is a file on the device; streamed art is a signed link.
+    private static func loadArtwork(_ urlString: String) async -> Data? {
+        if let url = URL(string: urlString), url.isFileURL {
+            return await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
+        }
+        return await SignedArtLoader.shared.loadData(for: urlString)
     }
 
     private nonisolated static func normalizeArtwork(_ data: Data) -> (data: Data, dataType: String)? {

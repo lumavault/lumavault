@@ -72,6 +72,26 @@ public struct CinemaRootView: View {
         #endif
     }
 
+    // The person whose finished downloads the player plays from the device, online or offline.
+    private var playerDownloads: (any LocalPlaybackSource)? {
+        #if os(iOS)
+        let userID: String?
+        switch session.state {
+        case .signedIn(_, let viewer) where isReady(for: viewer):
+            userID = viewer.user.id
+        case .connectionError:
+            userID = offlineUserID
+        default:
+            userID = nil
+        }
+        return userID.flatMap { DownloadIndexStore(userID: $0) }.map {
+            DownloadPlaybackSource(store: $0, engine: .shared)
+        }
+        #else
+        return nil
+        #endif
+    }
+
     private var playerClient: (any CinemaLibraryClient)? {
         guard let storedSession = session.currentSession else { return nil }
         return clientCache.client(for: storedSession, session: session)
@@ -130,6 +150,11 @@ public struct CinemaRootView: View {
         }
         .modifier(CinemaPlayerHost(
             client: playerClient,
+            localSource: playerDownloads,
+            isOnline: { [session] in
+                if case .signedIn = session.state { return true }
+                return false
+            },
             router: router,
             playerCoordinator: playerCoordinator
         ))
@@ -144,8 +169,11 @@ public struct CinemaRootView: View {
             playerCoordinator.attach(router: router)
             #if os(iOS)
             let owner = downloadOwner
+            let clients = clientCache
             session.beforeSignOut = { [weak session] in
-                await owner.signOut(isSignedIn: session?.currentSession != nil)
+                guard let session else { return }
+                let client = session.currentSession.flatMap { clients.client(for: $0, session: session) }
+                await owner.signOut(isSignedIn: session.currentSession != nil, client: client)
             }
             session.onSessionRejected = { Task { await owner.sessionRejected() } }
             #endif
@@ -159,8 +187,12 @@ public struct CinemaRootView: View {
         }
         .task(id: reachedServerKey) {
             #if os(iOS)
-            guard case .signedIn(_, let viewer) = session.state else { return }
-            await downloadOwner.reachedServer(userID: viewer.user.id, canWatch: CinemaAccess.canWatch(viewer))
+            guard case .signedIn(let storedSession, let viewer) = session.state else { return }
+            await downloadOwner.reachedServer(
+                userID: viewer.user.id,
+                canWatch: CinemaAccess.canWatch(viewer),
+                client: clientCache.client(for: storedSession, session: session)
+            )
             #endif
         }
         .task(id: fileChangeCheckKey) {
@@ -319,6 +351,8 @@ private struct CinemaMainShellView: View {
 // so playback survives the server going away and coming back.
 private struct CinemaPlayerHost: ViewModifier {
     let client: (any CinemaLibraryClient)?
+    let localSource: (any LocalPlaybackSource)?
+    let isOnline: @MainActor () -> Bool
     @Bindable var router: CinemaRouter
     @Bindable var playerCoordinator: CinemaPlayerCoordinator
 
@@ -352,6 +386,8 @@ private struct CinemaPlayerHost: ViewModifier {
                 target: target,
                 client: client,
                 coordinator: playerCoordinator,
+                localSource: localSource,
+                isOnline: isOnline,
                 onDismiss: { playerCoordinator.endPlayback() }
             )
         }

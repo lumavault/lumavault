@@ -111,8 +111,9 @@ public final class DownloadEngine {
 
     // MARK: Launch and the person's folder
 
-    // Opens the one person's folder on the device, if there is exactly one, sweeps unlisted
-    // assets, then reconnects to the background sessions. Runs once per process.
+    // Opens the one person's folder on the device, if there is exactly one, sweeps its unused
+    // saved seasons and unlisted assets, then reconnects to the background sessions. Runs once
+    // per process.
     public func launch() async {
         if launching == nil {
             launching = Task { await performLaunch() }
@@ -141,6 +142,11 @@ public final class DownloadEngine {
         let userIDs = DownloadIndexStore.userIDs(homeDirectory: homeDirectory)
         if userIDs.count == 1, let store = DownloadIndexStore(userID: userIDs[0], homeDirectory: homeDirectory) {
             open(store)
+        }
+        if let store, !isIndexUnreadable {
+            let saved = SavedSeasonStore(store: store)
+            let entries = entries
+            await Task.detached { saved.sweep(entries: entries) }.value
         }
         if let listed = DownloadIndexStore.listedAssetPaths(homeDirectory: homeDirectory, userIDs: userIDs) {
             let home = homeDirectory

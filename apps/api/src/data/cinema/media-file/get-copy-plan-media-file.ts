@@ -4,9 +4,21 @@ import {
   cinemaObjectLayouts,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
-import { asc, desc, eq, isNotNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNotNull, ne, or } from 'drizzle-orm'
 
-import type { CopyPlanMediaFile } from './types.js'
+import type { CopyPlanMediaFile, PendingCopies } from './types.js'
+
+/** Every media file that still waits for copies a finished download will add, as of now. */
+export async function listPendingCopies(
+  db: DbOrTx,
+  now: Date,
+): Promise<PendingCopies[]> {
+  const f = cinemaMediaFiles
+  return db
+    .select({ durationMs: f.durationMs, pendingCopyKinds: f.pendingCopyKinds })
+    .from(f)
+    .where(and(gt(f.pendingCopiesUntil, now), ne(f.pendingCopyKinds, [])))
+}
 
 /**
  * Every media file matched to a movie or episode that has a video variant, newest first, with

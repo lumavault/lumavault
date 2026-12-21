@@ -52,9 +52,10 @@ export const module: ApiModule = {
         throw noPlayableSourceError(target, NoPlayableSourceReason.NO_FILE)
       }
 
+      const { file } = lookup.source
       const [audioTracks, videoVariant] = await Promise.all([
-        listAudioTracksByMediaFileId(ctx.db, lookup.source.file.id),
-        getFirstVideoVariant(ctx.db, lookup.source.file.id),
+        listAudioTracksByMediaFileId(ctx.db, file.id),
+        getFirstVideoVariant(ctx.db, file.id),
       ])
       const missing = missingHlsReason(videoVariant !== null, audioTracks)
       if (missing !== null) {
@@ -67,12 +68,12 @@ export const module: ApiModule = {
 
       const subtitles = await listActiveSubtitleTracksByMediaFileId(
         ctx.db,
-        lookup.source.file.id,
+        file.id,
       )
       await logPlaybackEvent(ctx.db, {
         userId: viewer.userId,
         target,
-        mediaFileId: lookup.source.file.id,
+        mediaFileId: file.id,
         kind: 'playback',
       })
       // Queueing the next episodes waits on the catalog, so it runs after the reply and a
@@ -86,10 +87,9 @@ export const module: ApiModule = {
             ),
         )
       }
+
       return {
-        sources: [
-          hlsPlaybackSourceToWire(signHlsMasterUrl(lookup.source.file.id)),
-        ],
+        sources: [hlsPlaybackSourceToWire(signHlsMasterUrl(file.id))],
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),
         ),
@@ -97,7 +97,7 @@ export const module: ApiModule = {
         durationMs: progress?.durationMs ?? 0n,
         audioTracks: audioTracks.map(audioTrackToWire),
         originalLanguage: originalLanguage ?? '',
-        mediaFileId: lookup.source.file.id,
+        mediaFileId: file.id,
         ...playing,
       }
     })
