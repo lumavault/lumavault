@@ -46,10 +46,10 @@ struct DownloadOwnerTests {
         defer { h.cleanUp() }
         let assets = try await seedUserOne(h)
         let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
-        await owner.reachedServer(userID: "user-1", canWatch: true)
+        await owner.reachedServer(userID: "user-1", canWatch: true, client: nil)
         #expect(owner.isReady(for: "user-1"))
 
-        await owner.signOut(isSignedIn: true)
+        await owner.signOut(isSignedIn: true, client: nil)
         #expect(Set(h.wifi.cancelled) == [1, 2])
         expectGone(h, assets: assets)
         #expect(h.engine.entries.isEmpty)
@@ -63,7 +63,7 @@ struct DownloadOwnerTests {
         let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
         #expect(!owner.isReady(for: "user-2"))
 
-        await owner.reachedServer(userID: "user-2", canWatch: true)
+        await owner.reachedServer(userID: "user-2", canWatch: true, client: nil)
         #expect(Set(h.wifi.cancelled) == [1, 2])
         expectGone(h, assets: assets)
         #expect(owner.isReady(for: "user-2"))
@@ -75,7 +75,7 @@ struct DownloadOwnerTests {
         let assets = try await seedUserOne(h)
         let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
 
-        await owner.reachedServer(userID: "user-1", canWatch: false)
+        await owner.reachedServer(userID: "user-1", canWatch: false, client: nil)
         #expect(Set(h.wifi.cancelled) == [1, 2])
         expectGone(h, assets: assets)
         #expect(owner.isReady(for: "user-1"))
@@ -94,7 +94,7 @@ struct DownloadOwnerTests {
         #expect(h.engine.store == nil)
 
         let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
-        await owner.reachedServer(userID: "user-2", canWatch: true)
+        await owner.reachedServer(userID: "user-2", canWatch: true, client: nil)
         #expect(!exists(first))
         #expect(!exists(second))
         #expect(DownloadIndexStore.userIDs(homeDirectory: h.home).isEmpty)
@@ -110,7 +110,7 @@ struct DownloadOwnerTests {
         #expect(h.engine.isIndexUnreadable)
 
         let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
-        await owner.reachedServer(userID: "user-2", canWatch: true)
+        await owner.reachedServer(userID: "user-2", canWatch: true, client: nil)
         expectGone(h, assets: [asset])
         #expect(!h.engine.isIndexUnreadable)
         #expect(h.engine.entries.isEmpty)
@@ -139,7 +139,7 @@ struct DownloadOwnerTests {
         #expect(h.wifi.started.count == 2)
         let relaunched = DownloadOwner(engine: h.engine, homeDirectory: h.home)
 
-        await relaunched.reachedServer(userID: "user-1", canWatch: true)
+        await relaunched.reachedServer(userID: "user-1", canWatch: true, client: nil)
         #expect(h.wifi.started.count == 4)
         #expect(Set(h.wifi.started.suffix(2).map(\.entryID)) == [running, waiting])
         #expect(h.engine.entry(running)?.state == .waiting)
@@ -158,7 +158,7 @@ struct DownloadOwnerTests {
         await owner.sessionRejected()
         h.wifi.deliverCancellations()
 
-        await owner.reachedServer(userID: "user-2", canWatch: true)
+        await owner.reachedServer(userID: "user-2", canWatch: true, client: nil)
         expectGone(h, assets: assets)
         #expect(h.wifi.started.count == 2)
     }
@@ -172,13 +172,13 @@ struct DownloadOwnerTests {
         h.wifi.deliverCancellations()
 
         // Switch server on the sign-in screen: no one is signed in.
-        await owner.signOut(isSignedIn: false)
+        await owner.signOut(isSignedIn: false, client: nil)
         for asset in assets {
             #expect(exists(asset))
         }
         #expect(try h.saved().count == 4)
 
-        await owner.reachedServer(userID: "user-1", canWatch: true)
+        await owner.reachedServer(userID: "user-1", canWatch: true, client: nil)
         #expect(h.engine.entry(running)?.state == .waiting)
         #expect(h.engine.entry(waiting)?.state == .waiting)
         #expect(h.engine.entry(pausedByUser)?.state == .paused)
@@ -192,8 +192,8 @@ struct DownloadOwnerTests {
         await owner.sessionRejected()
         h.wifi.deliverCancellations()
 
-        await owner.signOut(isSignedIn: false)
-        await owner.reachedServer(userID: "other-server-user", canWatch: true)
+        await owner.signOut(isSignedIn: false, client: nil)
+        await owner.reachedServer(userID: "other-server-user", canWatch: true, client: nil)
         expectGone(h, assets: assets)
     }
 

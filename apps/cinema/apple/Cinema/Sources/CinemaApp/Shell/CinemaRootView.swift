@@ -169,8 +169,11 @@ public struct CinemaRootView: View {
             playerCoordinator.attach(router: router)
             #if os(iOS)
             let owner = downloadOwner
+            let clients = clientCache
             session.beforeSignOut = { [weak session] in
-                await owner.signOut(isSignedIn: session?.currentSession != nil)
+                guard let session else { return }
+                let client = session.currentSession.flatMap { clients.client(for: $0, session: session) }
+                await owner.signOut(isSignedIn: session.currentSession != nil, client: client)
             }
             session.onSessionRejected = { Task { await owner.sessionRejected() } }
             #endif
@@ -184,8 +187,12 @@ public struct CinemaRootView: View {
         }
         .task(id: reachedServerKey) {
             #if os(iOS)
-            guard case .signedIn(_, let viewer) = session.state else { return }
-            await downloadOwner.reachedServer(userID: viewer.user.id, canWatch: CinemaAccess.canWatch(viewer))
+            guard case .signedIn(let storedSession, let viewer) = session.state else { return }
+            await downloadOwner.reachedServer(
+                userID: viewer.user.id,
+                canWatch: CinemaAccess.canWatch(viewer),
+                client: clientCache.client(for: storedSession, session: session)
+            )
             #endif
         }
         .task(id: fileChangeCheckKey) {
