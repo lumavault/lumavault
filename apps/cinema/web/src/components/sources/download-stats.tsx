@@ -50,11 +50,13 @@ export function DownloadStats({
   placeInLine,
   live,
   className,
+  textClassName,
   buttonClassName,
 }: {
   placeInLine?: number
   live?: TitleLiveStats
   className?: string
+  textClassName?: string
   buttonClassName?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -73,7 +75,7 @@ export function DownloadStats({
       data-testid="download-stats"
       className={cn('inline-flex flex-wrap items-center gap-x-2', className)}
     >
-      <span>{parts.join(' · ')}</span>
+      <span className={textClassName}>{parts.join(' · ')}</span>
       {history && hasHistory ? (
         <>
           <Button

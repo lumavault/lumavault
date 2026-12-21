@@ -55,30 +55,40 @@ export function RequestProgress({
 }) {
   const step = progress?.step ?? ViewerStep.UNSPECIFIED
   const text = progressText(progress)
+  // A fixed width and one fixed-height slot per line keep the box the same size through every
+  // step and stats update, so the buttons and text around it never move.
   return (
     <span
       data-testid="request-progress"
       className={cn(
-        'inline-flex flex-col gap-1 text-sm font-medium text-muted-foreground',
+        'inline-flex w-92 max-w-full flex-col gap-1 text-sm font-medium text-muted-foreground',
         className,
       )}
     >
-      <span>{text}</span>
-      {progress?.audioLanguage ? (
-        <span data-testid="request-audio" className="text-xs font-normal">
-          {languageName(progress.audioLanguage)} audio
-        </span>
-      ) : null}
+      <span className="truncate" title={text}>
+        {text}
+      </span>
+      <span className="h-4 truncate text-xs font-normal">
+        {progress?.audioLanguage ? (
+          <span data-testid="request-audio">
+            {languageName(progress.audioLanguage)} audio
+          </span>
+        ) : null}
+      </span>
       <Progress
         value={overallProgress(step, progress?.percent)}
         aria-label="Downloading to library"
         className="w-28 sm:w-32"
       />
-      <DownloadStats
-        placeInLine={progress?.placeInLine}
-        live={progress?.live}
-        className="text-xs font-normal"
-      />
+      <span className="flex h-5 items-center">
+        <DownloadStats
+          placeInLine={progress?.placeInLine}
+          live={progress?.live}
+          className="min-w-0 flex-nowrap text-xs font-normal"
+          textClassName="truncate tabular-nums"
+          buttonClassName="shrink-0"
+        />
+      </span>
     </span>
   )
 }
