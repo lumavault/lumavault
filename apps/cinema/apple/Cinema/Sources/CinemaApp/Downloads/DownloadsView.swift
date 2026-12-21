@@ -7,11 +7,18 @@ struct DownloadsView: View {
     let router: CinemaRouter
     @State private var model: DownloadsViewModel?
     @State private var pendingDelete: DownloadEntry?
+    // Nil offline, where Download again can't reach the server.
+    @State private var starter: DownloadStarter?
+    @State private var startMessage: String?
 
-    init(userID: String, router: CinemaRouter) {
+    init(userID: String, client: (any CinemaLibraryClient)? = nil, router: CinemaRouter) {
         self.router = router
-        _model = State(initialValue: DownloadIndexStore(userID: userID).map {
+        let store = DownloadIndexStore(userID: userID)
+        _model = State(initialValue: store.map {
             DownloadsViewModel(engine: .shared, store: $0)
+        })
+        _starter = State(initialValue: store.flatMap { store in
+            client.map { DownloadStarter(client: $0, engine: .shared, store: store) }
         })
     }
 
@@ -74,8 +81,8 @@ struct DownloadsView: View {
 
     @ViewBuilder
     private func list(_ model: DownloadsViewModel) -> some View {
-        if let errorMessage = model.errorMessage {
-            Text(errorMessage)
+        if let message = startMessage ?? model.errorMessage {
+            Text(message)
                 .font(.footnote)
                 .foregroundStyle(CinemaTheme.mutedForeground)
                 .padding(.horizontal, 16)
@@ -95,7 +102,11 @@ struct DownloadsView: View {
                         entry: entry,
                         posterURL: model.store.posterURL(for: entry),
                         onPause: { model.pause(entry) },
-                        onResume: { Task { await model.resume(entry) } }
+                        onResume: { Task { await model.resume(entry) } },
+                        onDownloadAgain: starter.map { starter in
+                            { Task { startMessage = await starter.start(entry.target) } }
+                        },
+                        isStarting: starter?.isStarting(entry.target) ?? false
                     )
                         .listRowBackground(CinemaTheme.background)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -182,6 +193,8 @@ private struct DownloadRow: View {
     let posterURL: URL?
     let onPause: () -> Void
     let onResume: () -> Void
+    let onDownloadAgain: (() -> Void)?
+    let isStarting: Bool
     @State private var posterImage: UIImage?
 
     var body: some View {
@@ -240,6 +253,13 @@ private struct DownloadRow: View {
                 .font(.title2)
                 .buttonStyle(.borderless)
                 .foregroundStyle(CinemaTheme.accent)
+        } else if entry.state == .stopped, let onDownloadAgain {
+            Button("Download again", systemImage: "arrow.clockwise", action: onDownloadAgain)
+                .labelStyle(.iconOnly)
+                .font(.title2)
+                .buttonStyle(.borderless)
+                .foregroundStyle(CinemaTheme.accent)
+                .disabled(isStarting)
         }
     }
 

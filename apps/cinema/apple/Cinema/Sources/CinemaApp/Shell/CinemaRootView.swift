@@ -10,6 +10,7 @@ public struct CinemaRootView: View {
     #if os(iOS)
     @State private var offlineGate = OfflineGate()
     @State private var downloadOwner = DownloadOwner(engine: .shared)
+    @State private var fileChangeCheck: FileChangeCheck?
     #endif
     @Environment(\.scenePhase) private var scenePhase
 
@@ -50,6 +51,16 @@ public struct CinemaRootView: View {
     private var reachedServerKey: String? {
         guard case .signedIn(_, let viewer) = session.state else { return nil }
         return "\(viewer.user.id)-\(CinemaAccess.canWatch(viewer))"
+    }
+
+    // Changes when the app comes to the front and when the confirmed viewer or their
+    // downloads' readiness changes.
+    private var fileChangeCheckKey: String {
+        var ready = false
+        if case .signedIn(_, let viewer) = session.state {
+            ready = isReady(for: viewer)
+        }
+        return "\(scenePhase == .active)-\(reachedServerKey ?? "none")-\(ready)"
     }
 
     // False until no one else's downloads are on the device, so the app never opens over them.
@@ -152,11 +163,39 @@ public struct CinemaRootView: View {
             await downloadOwner.reachedServer(userID: viewer.user.id, canWatch: CinemaAccess.canWatch(viewer))
             #endif
         }
+        .task(id: fileChangeCheckKey) {
+            #if os(iOS)
+            await checkDownloadFiles()
+            #endif
+        }
         .task(id: healthMonitorKey) {
             guard scenePhase == .active, session.currentSession != nil else { return }
             await session.monitorServerHealth()
         }
     }
+
+    #if os(iOS)
+    // While the person is signed in, missing objects are confirmed as downloads report them,
+    // and each time the app comes to the front every running or paused download's file is
+    // compared with the server's.
+    private func checkDownloadFiles() async {
+        guard case .signedIn(_, let viewer) = session.state, CinemaAccess.canWatch(viewer),
+              downloadOwner.isReady(for: viewer.user.id), let client = playerClient,
+              let store = DownloadIndexStore(userID: viewer.user.id) else {
+            fileChangeCheck = nil
+            DownloadEngine.shared.onMissingObject = nil
+            return
+        }
+        let check = FileChangeCheck(engine: .shared, store: store) { target in
+            try await client.getPlaybackFile(target: target)
+        }
+        check.attach()
+        fileChangeCheck = check
+        if scenePhase == .active {
+            await check.checkAll()
+        }
+    }
+    #endif
 
     private var loadingView: some View {
         ZStack {
@@ -206,7 +245,7 @@ private struct CinemaMainShellView: View {
 
             #if os(iOS)
             NavigationStack {
-                DownloadsView(userID: viewer.user.id, router: router)
+                DownloadsView(userID: viewer.user.id, client: client, router: router)
             }
             .id(viewer.user.id)
             .tabItem {
