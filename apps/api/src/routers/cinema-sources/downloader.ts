@@ -71,7 +71,10 @@ import {
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { moveManualSubtitleTracks } from '#/data/cinema/subtitle/update-subtitle.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
-import { getVideoVariantByObjectId } from '#/data/cinema/video-variant/get-video-variant.js'
+import {
+  getFirstVideoVariant,
+  getVideoVariantByObjectId,
+} from '#/data/cinema/video-variant/get-video-variant.js'
 import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
@@ -599,7 +602,8 @@ async function finishJob(
       addedAt: current?.addedAt,
       conversionRuleVersion: ruleVersion,
       ...(locked.kind === 'redownload' ? { backfillState: 'done' } : {}),
-      ...(plannedCopies.length > 0
+      // Copies are variants beside the HLS video, so a file without one gets none.
+      ...(plannedCopies.length > 0 && audio.hlsVideoObjectId
         ? {
             pendingCopyKinds: plannedCopies,
             pendingCopiesUntil: new Date(Date.now() + PENDING_COPIES_MS),
@@ -1158,16 +1162,20 @@ export const module: ApiModule = {
         if (!mediaFileId) {
           throw copyFileGoneError()
         }
-        // A retry after a lost reply finds its variant already added.
-        const added = await getVideoVariantByObjectId(ctx.db, objectId)
-        if (added?.mediaFileId === mediaFileId) {
-          return {}
-        }
         const stored = await inspectHlsCopy(ctx, objectId)
         await ctx.db.transaction(async (tx) => {
-          // Locked, so the file cannot be removed or replaced before the variant is in.
+          // Locked, so the file cannot be removed or replaced before the variant is in, and a
+          // retry racing the first call waits here and then finds its variant.
           const file = await lockMediaFileById(tx, mediaFileId)
           if (!file) {
+            throw copyFileGoneError()
+          }
+          const added = await getVideoVariantByObjectId(tx, objectId)
+          if (added?.mediaFileId === file.id) {
+            return
+          }
+          // A file with no HLS video of its own would play the copy as its original.
+          if (!(await getFirstVideoVariant(tx, file.id))) {
             throw copyFileGoneError()
           }
           await claimServerObject(tx, {

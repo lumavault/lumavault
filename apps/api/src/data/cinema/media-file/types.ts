@@ -148,7 +148,10 @@ export interface CopyPlanVariant {
 }
 
 /** The copies a media file still waits for and its runtime, to estimate their size. */
-export type PendingCopies = Pick<MediaFileRow, 'durationMs' | 'pendingCopyKinds'>
+export type PendingCopies = Pick<
+  MediaFileRow,
+  'durationMs' | 'pendingCopyKinds'
+>
 
 /**
  * A media file with what the copy rule reads: its video variants oldest first, so the original

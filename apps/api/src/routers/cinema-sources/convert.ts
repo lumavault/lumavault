@@ -795,10 +795,13 @@ export function staleLeaseError(): ConnectError {
   )
 }
 
-/** The copy calls' error once the finished job's file was never stored, or was removed or replaced. */
+/**
+ * The copy calls' error once the finished job's file was never stored, or was removed or
+ * replaced, or when it has no HLS video for copies to sit beside.
+ */
 export function copyFileGoneError(): ConnectError {
   return new ConnectError(
-    "the job's file was not stored or is gone",
+    "the job's file was not stored, is gone, or has no HLS video",
     Code.FailedPrecondition,
   )
 }

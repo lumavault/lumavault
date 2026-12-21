@@ -2416,6 +2416,53 @@ describe('copies of a finished new title', () => {
     ).toBe('ok')
   })
 
+  it('stops counting pending copies once their deadline passes', async () => {
+    await queueJob({})
+    const before = await copiesInFlight()
+    const { mediaFileId } = await finishWithCopies()
+    expect(await copiesInFlight()).toBe(before + ESTIMATE_720P + ESTIMATE_480P)
+    await ctx.db
+      .update(cinemaMediaFiles)
+      .set({ pendingCopiesUntil: new Date(Date.now() - 1000) })
+      .where(eq(cinemaMediaFiles.id, mediaFileId))
+    expect(await copiesInFlight()).toBe(before)
+  })
+
+  it('takes no copies for a file with no HLS video, so a copy never plays as the original', async () => {
+    await queueJob({})
+    const before = await copiesInFlight()
+    const task = await claim()
+    const objectId = await store(task)
+    const client = sourcesClient(admin.headers)
+    const { mediaFileId } = await client.finishDownloadJob({
+      jobId: task.jobId,
+      leaseToken: task.leaseToken,
+      objectId,
+      quality: storedQuality(),
+      plannedCopies: [CopyKind.H264_720P],
+    })
+    expect((await mediaFile(mediaFileId))?.pendingCopyKinds).toEqual([])
+    expect(await copiesInFlight()).toBe(before)
+
+    const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+    expect(
+      await codeOf(
+        client.addCopy({
+          jobId: task.jobId,
+          leaseToken: task.leaseToken,
+          kind: CopyKind.H264_720P,
+          objectId: copy,
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
+    expect(await ctx.gateway.stat(copy)).toBeNull()
+    const variants = await ctx.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+    expect(variants).toEqual([])
+  })
+
   it('refuses the copy calls before the job finished', async () => {
     await queueJob({})
     const task = await claim()
