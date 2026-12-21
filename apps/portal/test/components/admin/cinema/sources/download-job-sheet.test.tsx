@@ -12,7 +12,6 @@ import {
   ListDownloadJobsResponseSchema,
   ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
-  RelayStreamFormat,
   RequestMode,
   RequestPriority,
   SourceTransport,
@@ -121,7 +120,7 @@ const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
     8,
     { case: 'stepChanged', value: { step: DownloadStep.PREPARING_PLAYBACK } },
   ],
-  [10, { case: 'servingStarted', value: { format: RelayStreamFormat.HLS } }],
+  [10, { case: 'servingStarted', value: {} }],
   [13, { case: 'firstFrame', value: { firstFrameMs: 2500 } }, VIEWER],
   [
     15,
@@ -297,6 +296,9 @@ describe('Download job sheet', () => {
     ).toBeInTheDocument()
     expect(
       within(timeline).getByText('Lease expired (1 of 3), back in the queue'),
+    ).toBeInTheDocument()
+    expect(
+      within(timeline).getByText('Relay started serving'),
     ).toBeInTheDocument()
     expect(
       within(timeline).getByText('Ada saw the first frame after 2.5 s'),

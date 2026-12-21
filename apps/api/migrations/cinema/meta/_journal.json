@@ -253,6 +253,13 @@
       "when": 1797804759509,
       "tag": "0035_media_file_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797807389215,
+      "tag": "0036_drop_relay_stream_format",
+      "breakpoints": true
     }
   ]
 }

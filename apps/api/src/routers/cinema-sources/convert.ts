@@ -15,7 +15,6 @@ import {
   EvictionFactorKind,
   MissingAudio,
   QualityPreset,
-  RelayStreamFormat,
   RequestMode,
   RequestPriority,
   RequestStatus,
@@ -74,10 +73,7 @@ import type { MediaFileQuality } from '#/data/cinema/media-file/types.js'
 import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
 import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
-import type {
-  cinemaRelayStreamFormat,
-  StoredCandidate,
-} from '#/db/schemas/cinema/requests.js'
+import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import type { EvictionFactorKindValue } from '#/db/schemas/cinema/storage.js'
 import {
   AddonError,
@@ -837,37 +833,6 @@ const EVICTION_FACTOR_TO_WIRE: Record<
   requests: EvictionFactorKind.REQUESTS,
   fair_share: EvictionFactorKind.FAIR_SHARE,
   my_list: EvictionFactorKind.MY_LIST,
-}
-
-/** file or hls: how the relay serves a Play now job. */
-export type RelayStreamFormatValue =
-  (typeof cinemaRelayStreamFormat.enumValues)[number]
-
-const RELAY_FORMAT_TO_WIRE: Record<RelayStreamFormatValue, RelayStreamFormat> =
-  {
-    file: RelayStreamFormat.FILE,
-    hls: RelayStreamFormat.HLS,
-  }
-
-/** The relay format a downloader reports; unspecified is rejected. */
-export function relayStreamFormatFromWire(
-  format: RelayStreamFormat,
-): RelayStreamFormatValue {
-  switch (format) {
-    case RelayStreamFormat.FILE:
-      return 'file'
-    case RelayStreamFormat.HLS:
-      return 'hls'
-    default:
-      throw new ConnectError('format must be file or hls', Code.InvalidArgument)
-  }
-}
-
-/** A stored relay format as a RelayStreamFormat enum value. */
-export function relayStreamFormatToWire(
-  format: RelayStreamFormatValue,
-): RelayStreamFormat {
-  return RELAY_FORMAT_TO_WIRE[format]
 }
 
 /** FailedPrecondition error for a relay call on a job that is not Play now or Wait for quality. */

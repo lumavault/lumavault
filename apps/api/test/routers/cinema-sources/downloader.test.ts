@@ -20,7 +20,6 @@ import {
   DownloadStep,
   FileChoiceReason,
   QualityPreset,
-  RelayStreamFormat,
   RequestMode,
   RequestPriority,
   StoredQualitySchema,
@@ -2238,14 +2237,8 @@ describe('the job event log', () => {
       step: DownloadStep.DOWNLOADING,
       fileChoice: fileChoice(2),
     })
-    await client.startServingDownload({
-      ...lease,
-      format: RelayStreamFormat.FILE,
-    })
-    await client.startServingDownload({
-      ...lease,
-      format: RelayStreamFormat.FILE,
-    })
+    await client.startServingDownload(lease)
+    await client.startServingDownload(lease)
     for (const stalled of [true, true, false]) {
       await client.reportDownloadProgress({
         ...lease,
@@ -2300,7 +2293,6 @@ describe('the job event log', () => {
       racers: racers.map((r) => ({ candidateIndex: r.candidateIndex })),
     })
     expect(events[6]!.details).toMatchObject({ choice: { candidateIndex: 2 } })
-    expect(events[7]!.details).toMatchObject({ format: RelayStreamFormat.FILE })
     expect(events[10]!.details).toMatchObject({
       candidateIndex: 0,
       step: DownloadStep.DOWNLOADING,
@@ -2427,11 +2419,8 @@ describe('release history recording', () => {
       step: DownloadStep.DOWNLOADING,
     })
 
-    // Second attempt serves over HLS, stalls twice, and finishes.
-    await client.startServingDownload({
-      ...lease,
-      format: RelayStreamFormat.HLS,
-    })
+    // Second attempt serves from the relay, stalls twice, and finishes.
+    await client.startServingDownload(lease)
     for (const stalled of [true, false, true, false]) {
       await client.reportDownloadProgress({
         ...lease,
@@ -2463,7 +2452,6 @@ describe('release history recording', () => {
       successCount: 1,
       failureCount: 0,
       stallCount: 2,
-      servingFormat: 'hls',
       matchedPreset: '1080p',
       videoCodec: 'h264',
       container: 'mp4',

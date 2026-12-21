@@ -66,12 +66,11 @@ type fakeAPI struct {
 	onWinner func(jobID string)
 	badAuth  int
 	done     chan string
-	// serving counts StartServingDownload calls per job, servingFormat holds its last format,
-	// and stalled holds each job's last reported stall flag.
-	serving       map[string]int
-	servingFormat map[string]cinemav1.RelayStreamFormat
-	stalled       map[string]bool
-	released      []string
+	// serving counts StartServingDownload calls per job, and stalled holds each job's last
+	// reported stall flag.
+	serving  map[string]int
+	stalled  map[string]bool
+	released []string
 	// events logs, per job in call order, each change of reported step as "step:NAME" and each
 	// race winner as "winner". racers holds the stats each winner report carried, choices the
 	// file choices progress reports carried, and failSteps the step each failure reported.
@@ -108,28 +107,27 @@ type fakeAPI struct {
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 	return &fakeAPI{
-		queue:         tasks,
-		nextTasks:     map[string][]*cinemav1.DownloadTask{},
-		cancelled:     map[string]bool{},
-		downloaded:    map[string]uint64{},
-		finished:      map[string]string{},
-		quality:       map[string]*cinemav1.StoredQuality{},
-		finishes:      map[string]*cinemav1.FinishDownloadJobRequest{},
-		failures:      map[string][]string{},
-		winners:       map[string][]uint32{},
-		done:          make(chan string, 16),
-		serving:       map[string]int{},
-		servingFormat: map[string]cinemav1.RelayStreamFormat{},
-		stalled:       map[string]bool{},
-		events:        map[string][]string{},
-		lastStep:      map[string]cinemav1.DownloadStep{},
-		racers:        map[string][]*cinemav1.RacerStats{},
-		choices:       map[string][]*cinemav1.TorrentFileChoice{},
-		failSteps:     map[string][]cinemav1.DownloadStep{},
-		stats:         map[string][]*cinemav1.DownloadJobStats{},
-		failKinds:     map[string][]cinemav1.DownloadFailureKind{},
-		waits:         map[string][]string{},
-		manifests:     map[string][]string{},
+		queue:      tasks,
+		nextTasks:  map[string][]*cinemav1.DownloadTask{},
+		cancelled:  map[string]bool{},
+		downloaded: map[string]uint64{},
+		finished:   map[string]string{},
+		quality:    map[string]*cinemav1.StoredQuality{},
+		finishes:   map[string]*cinemav1.FinishDownloadJobRequest{},
+		failures:   map[string][]string{},
+		winners:    map[string][]uint32{},
+		done:       make(chan string, 16),
+		serving:    map[string]int{},
+		stalled:    map[string]bool{},
+		events:     map[string][]string{},
+		lastStep:   map[string]cinemav1.DownloadStep{},
+		racers:     map[string][]*cinemav1.RacerStats{},
+		choices:    map[string][]*cinemav1.TorrentFileChoice{},
+		failSteps:  map[string][]cinemav1.DownloadStep{},
+		stats:      map[string][]*cinemav1.DownloadJobStats{},
+		failKinds:  map[string][]cinemav1.DownloadFailureKind{},
+		waits:      map[string][]string{},
+		manifests:  map[string][]string{},
 	}
 }
 

@@ -128,14 +128,11 @@ import {
   downloadTaskToWire,
   notRelayJobError,
   raceCandidates,
-  relayStreamFormatFromWire,
-  relayStreamFormatToWire,
   serviceUnavailableError,
   staleLeaseError,
   storedQualityFromWire,
   type DownloadedAudio,
   type DownloadJobStatsValue,
-  type RelayStreamFormatValue,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
 
@@ -426,7 +423,6 @@ async function recordFinishedRelease(
     releaseType: candidate.releaseType ?? null,
     releaseGroup: candidate.releaseGroup ?? null,
     bingeGroup: candidate.bingeGroup ?? null,
-    servingFormat: job.servingFormat,
   })
 }
 
@@ -595,7 +591,6 @@ async function finishJob(
 async function startServing(
   ctx: ModuleContext,
   lease: DownloadJobLease,
-  format: RelayStreamFormatValue,
 ): Promise<void> {
   const job = await getDownloadJobById(ctx.db, lease.jobId)
   if (!job) {
@@ -618,7 +613,6 @@ async function startServing(
     }
     await upsertCatalogTarget(tx, fetched)
     await updateLeasedDownloadJob(tx, lease, {
-      servingFormat: format,
       servingStartedAt: locked.servingStartedAt ?? new Date(),
       leaseExpiresAt: leaseExpiry(),
     })
@@ -627,7 +621,7 @@ async function startServing(
         {
           jobId: locked.id,
           kind: 'serving_started',
-          details: { format: relayStreamFormatToWire(format) },
+          details: {},
         },
       ])
     }
@@ -857,8 +851,7 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
-        const format = relayStreamFormatFromWire(req.format)
-        await startServing(ctx, lease, format)
+        await startServing(ctx, lease)
         return {}
       },
     )

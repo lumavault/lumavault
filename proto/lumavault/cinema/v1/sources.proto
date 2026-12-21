@@ -154,8 +154,7 @@ service CinemaSourcesService {
   // lease lost, so the downloader stops and deletes its temp files.
   rpc ReportDownloadProgress(ReportDownloadProgressRequest) returns (ReportDownloadProgressResponse);
 
-  // Marks a Play now or Wait for quality job as ready to serve from the relay, and says
-  // whether the relay serves it as a file or as HLS.
+  // Marks a Play now or Wait for quality job as ready to serve from the relay.
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
@@ -562,21 +561,13 @@ enum RelayPlaybackState {
   RELAY_PLAYBACK_STATE_READY = 3;
 }
 
-// How the relay serves a file.
-enum RelayStreamFormat {
-  RELAY_STREAM_FORMAT_UNSPECIFIED = 0;
-  // The file itself, with HTTP byte ranges.
-  RELAY_STREAM_FORMAT_FILE = 1;
-  // An HLS playlist of short segments, for files the browser cannot play as they are.
-  RELAY_STREAM_FORMAT_HLS = 2;
-}
-
-// A signed relay link for one viewer and one job.
+// A signed relay link to one job's HLS playlist, for one viewer.
 message RelayStream {
-  // Carries its token in the query string, so a video element can use it as is.
+  // Carries its token in the query string, so a player can use it as is.
   string url = 1;
   google.protobuf.Timestamp expires_at = 2;
-  RelayStreamFormat format = 3;
+  reserved 3;
+  reserved "format";
 }
 
 message GetRelayPlaybackRequest {
@@ -812,7 +803,8 @@ message AttemptFailedEvent {
 message ReleasedEvent {}
 
 message ServingStartedEvent {
-  RelayStreamFormat format = 1;
+  reserved 1;
+  reserved "format";
 }
 
 // The relay's player started waiting on data, or the torrent lost its peers.
@@ -1221,7 +1213,8 @@ message ReportDownloadProgressResponse {
 message StartServingDownloadRequest {
   string job_id = 1;
   string lease_token = 2;
-  RelayStreamFormat format = 3;
+  reserved 3;
+  reserved "format";
 }
 
 message StartServingDownloadResponse {}

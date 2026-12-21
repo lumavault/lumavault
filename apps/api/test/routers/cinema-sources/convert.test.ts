@@ -11,6 +11,7 @@ import {
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import {
   downloaderStatusFromWire,
+  downloadJobEventToWire,
   downloadJobStatsFromWire,
   downloadStatsToWire,
   downloadStepFromWire,
@@ -55,7 +56,6 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     downloaderStep: 'downloading',
     mode: 'when_ready',
     raceWinner: null,
-    servingFormat: null,
     servingStartedAt: null,
     stalledAt: null,
     waitReason: null,
@@ -303,5 +303,22 @@ describe('waiting for disk', () => {
     expect(viewerStepFor(jobRow({ downloaderStep: 'waiting_for_disk' }))).toBe(
       ViewerStep.WAITING_FOR_SPACE,
     )
+  })
+})
+
+describe('downloadJobEventToWire', () => {
+  it('opens a serving started event stored with the old relay format', () => {
+    const wire = downloadJobEventToWire({
+      event: {
+        id: 7,
+        jobId: 'job-1',
+        kind: 'serving_started',
+        details: { format: 'RELAY_STREAM_FORMAT_FILE' },
+        userId: null,
+        occurredAt: NEWEST_AT,
+      },
+      user: null,
+    })
+    expect(wire.details?.case).toBe('servingStarted')
   })
 })

@@ -801,7 +801,7 @@ func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCau
 	for {
 		rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 		_, err := w.api.StartServingDownload(rpcCtx, &cinemav1.StartServingDownloadRequest{
-			JobId: jobID, LeaseToken: l.token(), Format: cinemav1.RelayStreamFormat_RELAY_STREAM_FORMAT_HLS,
+			JobId: jobID, LeaseToken: l.token(),
 		})
 		cancel()
 		if err == nil {
