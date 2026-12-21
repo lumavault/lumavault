@@ -160,7 +160,8 @@ service CinemaSourcesService {
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
   // its HLS copies. Call it once per object. Stored objects record no uploader. With copy_kind
   // set it is for a quality copy. Under a downloading job's live lease the copy goes into
-  // FinishDownloadJob's copies and must fit whole, since no room is held for it. Under the
+  // FinishDownloadJob's copies: it must fit whole, and its size then holds room until the job
+  // finishes or ends. Under the
   // lease token a finished job ended with, it is for a copy AddCopy adds to the file the job
   // stored, and is refused with FailedPrecondition once that file was removed or replaced or no
   // longer waits for that copy, and with ResourceExhausted when the copy does not fit, which
@@ -888,6 +889,7 @@ message UnavailableEvent {
 }
 
 // The finished file was refused for space and the downloader waits to try the upload again.
+// Unset retry_at means a quality copy gave up waiting and is skipped.
 message StorageWaitEvent {
   string error = 1;
   google.protobuf.Timestamp retry_at = 2;

@@ -1,5 +1,5 @@
 {
-  "id": "38e2fba4-7dd4-48f5-ad81-53c189ec6173",
+  "id": "dc70cd33-9bbc-4fd2-b292-4dd5fe3728ab",
   "prevId": "60072ab2-e312-4795-99de-7bb4259d9abd",
   "version": "7",
   "dialect": "postgresql",
@@ -3434,6 +3434,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
+        },
+        "copy_ticket_bytes": {
+          "name": "copy_ticket_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
         },
         "error": {
           "name": "error",

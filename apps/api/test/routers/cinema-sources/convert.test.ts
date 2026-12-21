@@ -58,6 +58,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     nextRankAt: null,
     downloadedBytes: 250n,
     totalBytes: 1000n,
+    copyTicketBytes: 0n,
     error: null,
     downloaderStep: 'downloading',
     mode: 'when_ready',
@@ -425,6 +426,21 @@ describe('copying', () => {
     expect(downloadStepFromWire(DownloadStep.COPYING)).toBe('copying')
     expect(downloadStepToWire('copying')).toBe(DownloadStep.COPYING)
     expect(viewerStepFor(jobRow({ downloaderStep: 'copying' }))).toBe(
+      ViewerStep.FINISHING_UP,
+    )
+  })
+
+  it('stops showing Low storage once a copy gave up waiting', () => {
+    const waited = {
+      status: 'downloading' as const,
+      downloaderStep: 'copying' as const,
+      waitReason: 'low_storage' as const,
+      waitingSince: NEWEST_AT,
+    }
+    expect(viewerStepFor(jobRow({ ...waited, notBefore: NEWEST_AT }))).toBe(
+      ViewerStep.LOW_STORAGE,
+    )
+    expect(viewerStepFor(jobRow({ ...waited, notBefore: null }))).toBe(
       ViewerStep.FINISHING_UP,
     )
   })

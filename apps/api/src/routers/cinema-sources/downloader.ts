@@ -40,6 +40,7 @@ import type {
   DownloadStepValue,
 } from '#/data/cinema/download-job/types.js'
 import {
+  addLeasedDownloadJobCopyTicketBytes,
   claimQueuedDownloadJob,
   clearQueuedSiblingCandidates,
   endQueuedDownloadJobForStorage,
@@ -1019,7 +1020,7 @@ export const module: ApiModule = {
         })
         let estimateBytes: bigint
         if (row) {
-          // A copy sent with the finish holds no room, so it must fit whole.
+          // A copy sent with the finish has no estimate, so it must fit whole.
           estimateBytes = copyKind ? 0n : getDownloadJobEstimateBytes(row)
         } else if (copyKind) {
           estimateBytes = await pendingCopyEstimateBytes(ctx, lease, copyKind)
@@ -1027,6 +1028,14 @@ export const module: ApiModule = {
           throw staleLeaseError()
         }
         await checkDownloadUploadFits(ctx, { sizeBytes, estimateBytes })
+        // The upload then holds its room until finish claims it, so later tickets see it.
+        if (
+          row &&
+          copyKind &&
+          !(await addLeasedDownloadJobCopyTicketBytes(ctx.db, lease, sizeBytes))
+        ) {
+          throw staleLeaseError()
+        }
         const { ticket } = signUploadTicket(ctx.config.ticketSecret, {
           namespace: APP_NAMESPACE.cinema,
           maxSizeBytes: sizeBytes,
@@ -1080,6 +1089,17 @@ export const module: ApiModule = {
             // Copies are variants beside the HLS video, so one would play as the original.
             throw new ConnectError(
               'quality copies need the HLS video',
+              Code.InvalidArgument,
+            )
+          }
+          const copyIds = copies.made.map((copy) => copy.objectId)
+          const otherIds = new Set([objectId, ...hlsCopyObjectIds(audio)])
+          if (
+            new Set(copyIds).size !== copyIds.length ||
+            copyIds.some((id) => otherIds.has(id))
+          ) {
+            throw new ConnectError(
+              'each quality copy needs its own object',
               Code.InvalidArgument,
             )
           }
@@ -1187,10 +1207,18 @@ export const module: ApiModule = {
               notBefore: null,
               leaseExpiresAt: leaseExpiry(),
             })
-            log().warn(
-              { jobId: job.id, kind: copyKind, error },
-              'gave up a quality copy after waiting 24 hours for room',
-            )
+            await createDownloadJobEvents(tx, [
+              {
+                jobId: job.id,
+                kind: 'storage_wait',
+                details: {
+                  error: downloaderError(
+                    `gave up the ${copyKind} copy after 24 hours: ${error}`,
+                    error,
+                  ),
+                },
+              },
+            ])
             return { gaveUp: true }
           }
           if (storageWaitIsOver(job, waitingSince, now)) {

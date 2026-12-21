@@ -409,7 +409,8 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.WAITING_IN_LINE
         : ViewerStep.FINDING_A_COPY
     case 'downloading': {
-      if (job.waitReason === 'low_storage') {
+      // A copy that gave up waiting clears the retry time while the job goes on.
+      if (job.waitReason === 'low_storage' && job.notBefore !== null) {
         return ViewerStep.LOW_STORAGE
       }
       const step = job.downloaderStep

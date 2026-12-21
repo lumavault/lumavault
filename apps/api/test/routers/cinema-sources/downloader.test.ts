@@ -1746,27 +1746,53 @@ describe('swapping in an upgraded copy', () => {
         ),
       ).toBe(Code.InvalidArgument)
       expect(await ctx.gateway.stat(twice)).toBeNull()
+
+      // A copy that reuses the HLS video's object is refused too.
+      expect(
+        await codeOf(
+          client.finishDownloadJob({
+            ...lease,
+            objectId,
+            quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+            hlsVideoObjectId,
+            copies: [{ kind: CopyKind.H264_720P, objectId: hlsVideoObjectId }],
+          }),
+        ),
+      ).toBe(Code.InvalidArgument)
       expect((await jobRow(jobId)).status).toBe('downloading')
     })
 
-    it('holds no room for a copy sent with the finish, so it must fit whole', async () => {
-      const { task } = await startUpgrade()
-      const prepare = (copyKind?: CopyKind) =>
+    it('makes a copy sent with the finish fit whole, then holds its room until finish', async () => {
+      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const prepare = (sizeBytes: bigint, copyKind?: CopyKind) =>
         sourcesClient(admin.headers).prepareDownloadUpload({
-          jobId: task.jobId,
+          jobId,
           leaseToken: task.leaseToken,
-          sizeBytes: 1n,
+          sizeBytes,
           manifestHash: TEST_MANIFEST_HASH,
           copyKind,
         })
+      const inFlight = async () =>
+        (await getCinemaLibraryStorage(ctx)).downloadsInFlightBytes
+      const before = await inFlight()
       await createInstanceSettingsIfMissing(ctx.db)
+      const used = await getPoolUsedBytes(ctx, ctx.db)
       await ctx.db
         .update(iamInstanceSettings)
-        .set({ storageLimitBytes: await getPoolUsedBytes(ctx, ctx.db) })
+        .set({ storageLimitBytes: used })
       try {
         // The job's own estimate still holds room for its file, but none for a copy.
-        expect(await codeOf(prepare())).toBe('ok')
-        expect(await codeOf(prepare(CopyKind.H264_720P))).toBe(
+        expect(await codeOf(prepare(1n))).toBe('ok')
+        expect(await codeOf(prepare(1n, CopyKind.H264_720P))).toBe(
+          Code.ResourceExhausted,
+        )
+        await ctx.db
+          .update(iamInstanceSettings)
+          .set({ storageLimitBytes: used + 10n })
+        expect(await codeOf(prepare(10n, CopyKind.H264_720P))).toBe('ok')
+        expect(await inFlight()).toBe(before + 10n)
+        // The granted copy holds its room, so the next one no longer fits.
+        expect(await codeOf(prepare(1n, CopyKind.H264_480P))).toBe(
           Code.ResourceExhausted,
         )
       } finally {
@@ -1774,6 +1800,25 @@ describe('swapping in an upgraded copy', () => {
           .update(iamInstanceSettings)
           .set({ storageLimitBytes: null })
       }
+
+      // Once finished the job no longer counts as in flight.
+      const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+      await sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+        hlsVideoObjectId,
+        copies: [{ kind: CopyKind.H264_720P, objectId: copy }],
+      })
+      expect(await inFlight()).toBeLessThan(before)
+      // A new claim starts the job's copy tickets over.
+      await ctx.db
+        .update(cinemaDownloadJobs)
+        .set({ status: 'queued', mediaFileId: null })
+        .where(eq(cinemaDownloadJobs.id, jobId))
+      await claim()
+      expect((await jobRow(jobId)).copyTicketBytes).toBe(0n)
     })
   })
 })
@@ -1967,7 +2012,13 @@ describe('WaitForStorage', () => {
       waitReason: 'low_storage',
       notBefore: null,
     })
-    expect(await eventKinds(upgrade.jobId)).not.toContain('unavailable')
+    const events = await jobEvents(upgrade.jobId)
+    expect(events.map((e) => e.kind)).not.toContain('unavailable')
+    expect(events.at(-1)).toMatchObject({
+      kind: 'storage_wait',
+      details: { error: expect.stringContaining('gave up the h264_720p copy') },
+    })
+    expect(events.at(-1)?.details).not.toHaveProperty('retryAt', expect.anything())
 
     const redownload = await waitedLong('redownload')
     expect(redownload.res.gaveUp).toBe(false)
