@@ -1076,6 +1076,70 @@ describe('rankCandidates with a chosen audio language', () => {
     expect(labels(ranked)).toEqual(['japanese', 'no-hint', 'english'])
   })
 
+  it('ranks dual audio above chosen-language-only inside a tier when the choice is the original language', () => {
+    const list = [
+      candidate('dual-720p', { multiAudio: true, resolution: '720p' }),
+      candidate('japanese-1080p', { languages: ['ja'], seeders: 900 }),
+      candidate('dual-1080p', { multiAudio: true, seeders: 5 }),
+    ]
+    expect(labels(rankCandidates(list, japanese('ja')))).toEqual([
+      'dual-1080p',
+      'japanese-1080p',
+      'dual-720p',
+    ])
+  })
+
+  it('ranks a Hindi request on a Japanese title as before', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('dual-1080p', { multiAudio: true, seeders: 5 }),
+        candidate('hindi-1080p', { languages: ['hi'], seeders: 900 }),
+        candidate('japanese-1080p', { languages: ['ja'], seeders: 900 }),
+      ],
+      japanese('hi'),
+    )
+    // Multi and the named language tie, so seeders decide, and dual gets no boost.
+    expect(labels(ranked)).toEqual([
+      'hindi-1080p',
+      'dual-1080p',
+      'japanese-1080p',
+    ])
+  })
+
+  it('counts a release naming the chosen language and English as dual', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('no-hint', { seeders: 900 }),
+        candidate('japanese', { languages: ['ja'], seeders: 500 }),
+        candidate('japanese-english', { languages: ['ja', 'en'], seeders: 5 }),
+        candidate('english', { languages: ['en'], seeders: 900 }),
+      ],
+      japanese('ja'),
+    )
+    expect(labels(ranked)).toEqual([
+      'japanese-english',
+      'japanese',
+      'no-hint',
+      'english',
+    ])
+  })
+
+  it('prefers dual in Play now too, after resolution', () => {
+    const ranked = rankCandidates(
+      [
+        torrent('japanese-1080p', { languages: ['ja'], seeders: 900 }),
+        torrent('dual-1080p', { multiAudio: true, seeders: 5 }),
+        torrent('dual-720p', { multiAudio: true, resolution: '720p' }),
+      ],
+      japanese('ja', { preset: 'play_now' }),
+    )
+    expect(labels(ranked)).toEqual([
+      'dual-1080p',
+      'japanese-1080p',
+      'dual-720p',
+    ])
+  })
+
   it('puts the chosen language ahead of relay-servable releases in Wait for quality', () => {
     const ranked = rankCandidates(
       [

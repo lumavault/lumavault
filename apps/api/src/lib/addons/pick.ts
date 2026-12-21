@@ -37,7 +37,9 @@ const GIB = 1024 ** 3
  * stored file. Any other preset ranks its own matches first, then steps down the ladder,
  * then falls back to the simple rule of 1080p, then 720p, then anything else. Remuxes count
  * only for the 4K Remux preset. Inside a tier, releases that hint at the chosen audio
- * language come first, then releases in a healthier seeder bucket. The best
+ * language come first, then releases in a healthier seeder bucket. When the chosen language
+ * is the title's original and not English, dual audio releases come before ones that name
+ * only that language. The best
  * STORED_CANDIDATE_COUNT ranked are stored.
  */
 export function rankCandidates(
@@ -126,16 +128,45 @@ function acceptedLanguages(context: CandidateContext): Set<string> {
   return accepted
 }
 
+// Dual audio is preferred only when the viewer chose the title's original language, so a
+// Hindi request on a Japanese title does not fetch the Japanese and English pack first.
+function prefersDual(
+  context: CandidateContext,
+  chosen: string | null,
+): boolean {
+  return chosen !== null && chosen === context.originalLanguage?.toLowerCase()
+}
+
+// A release that names the chosen language and English counts as dual, like a Multi release.
+function isDual(candidate: AddonCandidate, chosen: string): boolean {
+  return (
+    candidate.multiAudio ||
+    (candidate.languages.includes(chosen) &&
+      candidate.languages.includes(FALLBACK_LANGUAGE))
+  )
+}
+
 // A release with no language hint sits between the chosen language and other languages.
+// When dual is preferred, dual releases rank 0 and chosen-language-only releases rank 1.
 function languageRank(
   candidate: AddonCandidate,
   chosen: string | null,
+  preferDual: boolean,
 ): number {
-  if (
-    chosen === null ||
-    candidate.multiAudio ||
-    candidate.languages.includes(chosen)
-  ) {
+  if (chosen === null) {
+    return 0
+  }
+  const dual = isDual(candidate, chosen)
+  if (preferDual) {
+    if (dual) {
+      return 0
+    }
+    if (candidate.languages.includes(chosen)) {
+      return 1
+    }
+    return candidate.languages.length === 0 ? 2 : 3
+  }
+  if (dual || candidate.languages.includes(chosen)) {
     return 0
   }
   return candidate.languages.length === 0 ? 1 : 2
@@ -147,12 +178,14 @@ function rankForPlayNow(
   context: CandidateContext,
 ): AddonCandidate[] {
   const chosen = chosenLanguage(context)
+  const preferDual = prefersDual(context, chosen)
   return [...watchable].sort(
     (a, b) =>
       Number(isBadHash(a, context)) - Number(isBadHash(b, context)) ||
       Number(!playsDirectly(a)) - Number(!playsDirectly(b)) ||
       resolutionRank(a) - resolutionRank(b) ||
-      languageRank(a, chosen) - languageRank(b, chosen) ||
+      languageRank(a, chosen, preferDual) -
+        languageRank(b, chosen, preferDual) ||
       byHealth(a, b) ||
       byHistoryAndPack(a, b, context) ||
       bySeeders(a, b),
@@ -167,6 +200,7 @@ function rankByLadder(
 ): AddonCandidate[] {
   const tiers = stepDownFrom(context.preset)
   const chosen = chosenLanguage(context)
+  const preferDual = prefersDual(context, chosen)
   const ranked = usable.flatMap((candidate) => {
     const tier = tiers.findIndex((rule) =>
       matchesRule(candidate, rule, context.runtimeMinutes),
@@ -181,7 +215,8 @@ function rankByLadder(
     .sort((a, b) => {
       const rule = tiers[a.tier]
       const byLanguage =
-        languageRank(a.candidate, chosen) - languageRank(b.candidate, chosen)
+        languageRank(a.candidate, chosen, preferDual) -
+        languageRank(b.candidate, chosen, preferDual)
       // Outside every tier, resolution is the quality, so language and health wait for it.
       return (
         Number(isBadHash(a.candidate, context)) -
