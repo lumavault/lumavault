@@ -75,10 +75,11 @@ function TruncatedText({ children, className }: TruncatedTextProps) {
     >
       <PopoverTrigger
         ref={setRef}
-        // The negative margin and matching padding draw the box around the text without moving it.
+        // The negative margin and matching padding draw the box around the text without moving it. The
+        // max width keeps a block button from growing to its full text, as buttons do outside flex rows.
         className={cn(
           lineClass,
-          '-m-1 cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted',
+          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted',
         )}
       >
         {children}
