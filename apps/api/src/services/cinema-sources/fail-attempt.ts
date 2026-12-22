@@ -133,6 +133,8 @@ async function startCandidate(
     error,
     downloadedBytes: 0n,
     totalBytes: null,
+    // The failed candidate's copy uploads are removed, so they stop holding room.
+    copyTicketBytes: 0n,
     // The next candidate's file is not on disk yet, so viewers see Preparing again.
     servingStartedAt: null,
     stalledAt: null,

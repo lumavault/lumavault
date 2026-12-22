@@ -1301,7 +1301,12 @@ describe('viewer steps on GetRequestStatuses', () => {
       percent: undefined,
     })
 
-    await setJob({ waitReason: 'low_storage', waitingSince: new Date() })
+    // The finished file waits for space and tries again later.
+    await setJob({
+      waitReason: 'low_storage',
+      waitingSince: new Date(),
+      notBefore: new Date(Date.now() + 60_000),
+    })
     expect(await movie(alice)).toEqual({
       step: ViewerStep.LOW_STORAGE,
       percent: undefined,
@@ -1391,6 +1396,7 @@ describe('WatchRequestStats', () => {
           },
         },
         conversion: null,
+        copy: null,
       },
     )
     liveDownloadStats.recordDownloader({
@@ -1667,6 +1673,7 @@ describe('ListMyRequests', () => {
       downloaderStep: 'saving',
       waitReason: 'low_storage',
       waitingSince: new Date(),
+      notBefore: new Date(Date.now() + 60_000),
     })
     const res = await sourcesClient(alice.headers).listMyRequests({})
     expect(res.requests[0]).toMatchObject({
