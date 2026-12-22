@@ -91,7 +91,7 @@ const NON_CC_RE = /\b(?:non|no)[\s-]*(?:sdh|cc|hi)\b/i
 const CC_RE = /\b(?:sdh|cc|hi|hoh|hearing[- ]impaired|closed\s+captions?)\b/i
 const FORCED_RE =
   /\b(?:forced(?:\s+only)?|foreign(?:\s+(?:only|parts|dialogue))?|non-english\s+parts)\b/i
-const COMMENTARY_RE = /\bcommentary\b/i
+export const COMMENTARY_RE = /\bcommentary\b/i
 const AUDIO_DESCRIPTION_RE =
   /\b(?:audio\s+description|descriptive(?:\s+audio)?|visually\s+impaired|ad)\b/i
 

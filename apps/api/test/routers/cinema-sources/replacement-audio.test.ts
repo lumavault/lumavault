@@ -5,7 +5,11 @@ import {
 import { describe, expect, it } from 'vitest'
 
 function tracks(...languages: (string | null)[]) {
-  return languages.map((language) => ({ language }))
+  return languages.map((language) => ({ language, label: '' }))
+}
+
+function commentary(language: string) {
+  return { language, label: "Director's Commentary" }
 }
 
 describe('wantedAudio', () => {
@@ -21,6 +25,12 @@ describe('wantedAudio', () => {
 })
 
 describe('audioRefusal', () => {
+  it('matches a language whose saved track tag differs from the TMDB code', () => {
+    const tagalog = wantedAudio(null, 'tl')
+    expect(audioRefusal(tagalog, tracks('fil'), tracks('fil'))).toBeNull()
+    expect(audioRefusal(tagalog, tracks('fil'), tracks('en'))).not.toBeNull()
+  })
+
   const japanese = wantedAudio(null, 'ja')
 
   it.each([
@@ -34,6 +44,12 @@ describe('audioRefusal', () => {
     ['an untagged track for a known main audio', tracks('ja'), tracks(null)],
     ['a mul track for a known main audio', tracks('ja'), tracks('mul')],
     ['no audio at all', tracks(null), tracks()],
+    ['only commentary', tracks('ja'), [commentary('ja')]],
+    [
+      'a second language kept only as commentary',
+      tracks('ja', 'en'),
+      [...tracks('ja'), commentary('en')],
+    ],
   ])('refuses %s', (_why, stored, next) => {
     expect(audioRefusal(japanese, stored, next)).not.toBeNull()
   })
@@ -51,6 +67,11 @@ describe('audioRefusal', () => {
       tracks(null),
     ],
     ['a lost language nobody asked for', tracks('ja', 'fr'), tracks('ja')],
+    [
+      'a lost commentary track',
+      [...tracks('ja'), commentary('en')],
+      tracks('ja'),
+    ],
     ['a silent film for a silent film', tracks(), tracks()],
   ])('accepts %s', (_why, stored, next) => {
     expect(audioRefusal(japanese, stored, next)).toBeNull()

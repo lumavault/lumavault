@@ -10,8 +10,6 @@ import { getDuePendingReleaseObjectIds } from '#/data/cinema/pending-release/get
 import { createQualitySettingsIfMissing } from '#/data/cinema/quality-settings/create-quality-settings.js'
 import { getQualitySettings } from '#/data/cinema/quality-settings/get-quality-settings.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
-import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
-import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
 import {
   isHigherPreset,
   isThin4k,
@@ -26,6 +24,7 @@ import { episodeDisplayTitle } from '#/services/cinema-library/index.js'
 import {
   candidateContextFor,
   fetchSourceStreams,
+  replacementAudioChoice,
   tmdbClientFor,
   toStoredCandidate,
 } from '#/services/cinema-sources/index.js'
@@ -169,11 +168,7 @@ async function upgradeFile(
       sourceOf.set(candidate, r.source)
     }
   }
-  const audio = await getTitleAudio(ctx.db, audioTitleOf(file.target))
-  const audioChoice = {
-    audioLanguage: audio?.language ?? null,
-    whenAudioMissing: 'stop' as const,
-  }
+  const audioChoice = await replacementAudioChoice(ctx.db, file.target)
   let better: AddonCandidate[] = []
   let originalLanguage: string | null = null
   if (sourceOf.size > 0) {

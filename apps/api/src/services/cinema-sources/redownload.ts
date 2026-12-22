@@ -67,6 +67,21 @@ export function meetsPreset(
 }
 
 /**
+ * The audio a job replacing a title's stored copy asks for: the title's main audio language,
+ * null for the original one, and never a fallback to another language.
+ */
+export async function replacementAudioChoice(
+  db: DbOrTx,
+  target: DownloadTarget,
+) {
+  const audio = await getTitleAudio(db, audioTitleOf(target))
+  return {
+    audioLanguage: audio?.language ?? null,
+    whenAudioMissing: 'stop' as const,
+  }
+}
+
+/**
  * Queues a lowest-priority re-download of a stored file, with the releases that reach its
  * preset (or the upgrade preset when it was never probed) or better. The job is always created once a
  * source answers: with no release at the target it ends Unavailable with the reason. It asks for
@@ -95,11 +110,7 @@ export async function queueRedownload(
       sourceOf.set(candidate, r.source)
     }
   }
-  const audio = await getTitleAudio(ctx.db, audioTitleOf(input.target))
-  const audioChoice = {
-    audioLanguage: audio?.language ?? null,
-    whenAudioMissing: 'stop' as const,
-  }
+  const audioChoice = await replacementAudioChoice(ctx.db, input.target)
   let kept: StoredCandidate[] = []
   let originalLanguage: string | null = null
   if (sourceOf.size > 0) {
