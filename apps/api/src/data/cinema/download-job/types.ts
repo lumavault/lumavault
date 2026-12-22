@@ -16,7 +16,7 @@ export type DownloadJobRow = typeof cinemaDownloadJobs.$inferSelect
 export type RequestPriorityValue =
   (typeof cinemaRequestPriority.enumValues)[number]
 
-/** when_ready, asap (Play now), or wait_for_quality. */
+/** when_ready (Download) or asap (Play now). */
 export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 /** What a job does when no release has its audio language. */

@@ -70,7 +70,7 @@ export function QueueTierList({
         </div>
         <span className="text-xs text-muted-foreground">
           Claimed top-to-bottom, oldest first within each tier. Tier S preempts
-          When ready slots.
+          Download slots.
         </span>
       </div>
 
@@ -169,9 +169,7 @@ function QueuedPosterCard({
   const { job, enrichment, artwork, queuePosition } = entry
   const targetLabel = targetBadgeLabel(job)
   const findingSources = job.candidates.length === 0
-  const isRelay =
-    enrichment.mode === RequestMode.ASAP ||
-    enrichment.mode === RequestMode.WAIT_FOR_QUALITY
+  const isRelay = enrichment.mode === RequestMode.ASAP
 
   return (
     <article

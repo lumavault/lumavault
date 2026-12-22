@@ -39,11 +39,10 @@ function candidate(
   }
 }
 
-// At 1080p the step-down to 720p and then the simple rule gives the old When ready order.
+// At 1080p the step-down to 720p and then the simple rule gives the old Download order.
 function at1080p(originalLanguage: string | null): CandidateContext {
   return {
     preset: '1080p',
-    relayFirst: false,
     originalLanguage,
     releaseYear: null,
     runtimeMinutes: null,
@@ -200,7 +199,6 @@ function torrent(
 function asap(overrides: Partial<CandidateContext> = {}): CandidateContext {
   return {
     preset: 'play_now',
-    relayFirst: false,
     originalLanguage: 'en',
     releaseYear: 2024,
     runtimeMinutes: 120,
@@ -360,7 +358,7 @@ describe('rankCandidates for Play now', () => {
     ])
   })
 
-  it('keeps the When ready language, 3D, and upscale rules', () => {
+  it('keeps the Download language, 3D, and upscale rules', () => {
     const ranked = rankCandidates(
       [
         torrent('french-dub', { languages: ['fr'] }),
@@ -381,7 +379,6 @@ function byPreset(
 ): CandidateContext {
   return {
     preset,
-    relayFirst: false,
     originalLanguage: 'en',
     releaseYear: 2024,
     runtimeMinutes: 120,
@@ -552,44 +549,6 @@ describe('rankCandidates by preset', () => {
       labels(rankCandidates(list, byPreset('1080p', { runtimeMinutes: null }))),
     ).toEqual(['huge', 'unknown-size'])
   })
-
-  it('puts relay-servable candidates first within a preset for Wait for quality', () => {
-    const list = [
-      candidate('https-web', { videoCodec: 'h264', seeders: 40, ...sized(8) }),
-      torrent('torrent-bluray', { releaseType: 'bluray', ...sized(8) }),
-      torrent('torrent-720p', { resolution: '720p', ...sized(3) }),
-    ]
-    expect(
-      labels(rankCandidates(list, byPreset('1080p', { relayFirst: true }))),
-    ).toEqual(['torrent-bluray', 'https-web', 'torrent-720p'])
-    expect(labels(rankCandidates(list, byPreset('1080p')))).toEqual([
-      'https-web',
-      'torrent-bluray',
-      'torrent-720p',
-    ])
-  })
-
-  it('ranks HEVC after relay-servable codecs for Wait for quality', () => {
-    const list = [
-      torrent('hevc-web', {
-        releaseType: 'web',
-        videoCodec: 'hevc',
-        ...sized(6),
-      }),
-      torrent('h264-bluray', {
-        releaseType: 'bluray',
-        videoCodec: 'h264',
-        ...sized(8),
-      }),
-    ]
-    expect(
-      labels(rankCandidates(list, byPreset('1080p', { relayFirst: true }))),
-    ).toEqual(['h264-bluray', 'hevc-web'])
-    expect(labels(rankCandidates(list, byPreset('1080p')))).toEqual([
-      'hevc-web',
-      'h264-bluray',
-    ])
-  })
 })
 
 describe('matchPreset', () => {
@@ -724,7 +683,7 @@ describe('rankCandidates verdicts', () => {
     ])
   })
 
-  it('falls back to the When ready preset when nothing is watchable, keeping each floor reason', () => {
+  it('falls back to the Download preset when nothing is watchable, keeping each floor reason', () => {
     const ranking = rankCandidates(
       [
         torrent('hevc-mp4', {
@@ -1074,17 +1033,6 @@ describe('rankCandidates with a chosen audio language', () => {
       japanese('ja'),
     )
     expect(labels(ranked)).toEqual(['japanese', 'no-hint', 'english'])
-  })
-
-  it('puts the chosen language ahead of relay-servable releases in Wait for quality', () => {
-    const ranked = rankCandidates(
-      [
-        torrent('english-torrent', { languages: ['en'] }),
-        candidate('japanese-url', { languages: ['ja'] }),
-      ],
-      japanese('ja', { relayFirst: true }),
-    )
-    expect(labels(ranked)).toEqual(['japanese-url', 'english-torrent'])
   })
 
   it('accepts the chosen language even when it is not the original one', () => {

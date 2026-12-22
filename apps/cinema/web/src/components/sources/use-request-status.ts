@@ -168,9 +168,6 @@ function useRefreshTitleReads(): () => Promise<unknown> {
   )
 }
 
-// The modes watched through the Play now watch page.
-export type RelayMode = RequestMode.ASAP | RequestMode.WAIT_FOR_QUALITY
-
 type RequestTargetInit = NonNullable<
   MessageInitShape<typeof RequestTargetSchema>['target']
 >
@@ -228,15 +225,14 @@ export function useRequestTitle() {
         { target: { target }, mode: RequestMode.WHEN_READY, ...audio },
         { onSuccess: onRequested },
       ),
-    // Asks for Play now or Wait for quality, then runs onRequested, such as opening the watch page.
+    // Asks for Play now, then runs onRequested, such as opening the watch page.
     watch: (
       target: RequestTargetInit,
-      mode: RelayMode,
       audio: AudioChoice,
       onRequested: () => void,
     ) =>
       mutation.mutate(
-        { target: { target }, mode, ...audio },
+        { target: { target }, mode: RequestMode.ASAP, ...audio },
         { onSuccess: onRequested },
       ),
     isPending: mutation.isPending,

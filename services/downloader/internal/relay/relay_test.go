@@ -248,7 +248,7 @@ func TestRetiredJobFileIsDeletedAfterSixHours(t *testing.T) {
 	film := makeTestVideo(t, "film.mp4", 2, "libx264", "yuv420p", "aac", nil)
 	m := newFakeMedia(t, film, int64(len(film)))
 	serve(r, m)
-	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+	if err := r.WaitServable(context.Background(), testJob, "", false); err != nil {
 		t.Fatal(err)
 	}
 	r.Retire(testJob)
@@ -418,7 +418,7 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	r, _ := newTestRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := r.WaitServable(ctx, testJob, "", false, false); err == nil {
+	if err := r.WaitServable(ctx, testJob, "", false); err == nil {
 		t.Fatal("servable with no file")
 	}
 	smallMP4 := makeTestVideo(t, "small.mp4", 2, "libx264", "yuv420p", "aac", nil)
@@ -427,16 +427,16 @@ func TestWaitServableWaitsForTheStart(t *testing.T) {
 	serve(r, big)
 	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := r.WaitServable(ctx, testJob, "", false, false); err == nil {
+	if err := r.WaitServable(ctx, testJob, "", false); err == nil {
 		t.Fatal("servable with only 1 MiB on disk")
 	}
 	big.fill()
-	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+	if err := r.WaitServable(context.Background(), testJob, "", false); err != nil {
 		t.Fatalf("WaitServable = %v", err)
 	}
 	small := newFakeMedia(t, smallMP4, int64(len(smallMP4)))
 	serve(r, small)
-	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+	if err := r.WaitServable(context.Background(), testJob, "", false); err != nil {
 		t.Fatalf("a file smaller than 2 MiB: %v", err)
 	}
 }

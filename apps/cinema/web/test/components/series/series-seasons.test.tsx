@@ -156,7 +156,7 @@ describe('Series seasons', () => {
       }),
     ).toHaveAttribute('href', '/watch/episode/e-1-1')
     const request = within(episodeList()).getByRole('button', {
-      name: 'Request episode 2 when ready',
+      name: 'Download episode 2',
     })
     await waitFor(() => expect(request).toBeEnabled())
     expect(
@@ -228,7 +228,7 @@ describe('Series seasons', () => {
     const request = await within(
       await screen.findByRole('list', { name: 'Episodes' }),
     ).findByRole('button', {
-      name: 'Request episode 2 when ready',
+      name: 'Download episode 2',
     })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
@@ -244,7 +244,7 @@ describe('Series seasons', () => {
     ).toBeInTheDocument()
   })
 
-  it('makes an auto-queued episode the viewer’s own on When ready', async () => {
+  it('makes an auto-queued episode the viewer’s own on Download', async () => {
     const requests: RequestTitleRequest[] = []
     const target = {
       case: 'episode' as const,
@@ -309,11 +309,11 @@ describe('Series seasons', () => {
       within(row).getByRole('button', { name: 'Play episode 2 now' }),
     ).toBeInTheDocument()
 
-    // When ready joins the job as it is, so it asks for no audio language.
+    // Download joins the job as it is, so it asks for no audio language.
     fireEvent.click(
       within(row).getByRole('button', { name: 'More for episode 2' }),
     )
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'When ready' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Download' }))
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]!.target?.target).toMatchObject(target)
     // The season reads again, so the label and the extra buttons go away.
@@ -415,14 +415,14 @@ describe('Series seasons', () => {
 
     const list = await screen.findByRole('list', { name: 'Episodes' })
     const again = await within(list).findByRole('button', {
-      name: 'Request episode 2 when ready',
+      name: 'Download episode 2',
     })
     await waitFor(() => expect(again).toBeEnabled())
     expect(again).toHaveTextContent('Request again')
     expect(await within(list).findByTestId('not-available')).toBeVisible()
     expect(
       within(list).queryByRole('button', {
-        name: 'Request episode 3 when ready',
+        name: 'Download episode 3',
       }),
     ).toBeNull()
   })
@@ -461,7 +461,7 @@ describe('Series seasons', () => {
     )
 
     const season = await screen.findByRole('button', {
-      name: 'Request Season 1 when ready',
+      name: 'Download Season 1',
     })
     await waitFor(() => expect(season).toBeEnabled())
     fireEvent.click(season)
@@ -486,7 +486,7 @@ describe('Series seasons', () => {
       await screen.findByRole('list', { name: 'Episodes' }),
     ).findByTestId('not-available')
     expect(
-      screen.getByRole('button', { name: 'Request Season 1 when ready' }),
+      screen.getByRole('button', { name: 'Download Season 1' }),
     ).toBeDisabled()
   })
 
@@ -533,7 +533,7 @@ describe('Series seasons', () => {
       '1. Good News About Hell',
       '2. Episode 1.2',
     ])
-    expect(screen.queryByRole('button', { name: /when ready/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Download / })).toBeNull()
     expect(screen.queryByRole('status')).toBeNull()
   })
 })
@@ -556,12 +556,12 @@ describe('Series header without a playable episode', () => {
     )
     expect(screen.getByText('S1 E1')).toBeVisible()
     const header = screen.getByRole('button', {
-      name: 'Request S1 E1 when ready',
+      name: 'Download S1 E1',
     })
     await waitFor(() => expect(header).toBeEnabled())
     expect(
       within(episodeList()).getByRole('button', {
-        name: 'Request episode 1 when ready',
+        name: 'Download episode 1',
       }),
     ).toBeEnabled()
   })

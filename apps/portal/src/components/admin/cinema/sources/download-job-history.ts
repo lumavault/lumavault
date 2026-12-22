@@ -113,7 +113,7 @@ export interface JobTimings {
   /** Request until a downloader first claimed the job. */
   queued: Span
   steps: { step: DownloadStep; span: Span }[]
-  /** Request until the relay served it, or until the library had it for When ready jobs. */
+  /** Request until the relay served it, or until the library had it for Download jobs. */
   toServe: Span
   servesFromLibrary: boolean
   viewers: ViewerTimings[]

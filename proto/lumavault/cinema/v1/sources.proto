@@ -59,9 +59,8 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Returns whether a Play now or Wait for quality title can be watched yet and, once it can,
-  // a signed relay link. Fails with NOT_FOUND when the viewer has no active Play now or Wait
-  // for quality job for the title.
+  // Returns whether a Play now title can be watched yet and, once it can, a signed relay link.
+  // Fails with NOT_FOUND when the viewer has no active Play now job for the title.
   rpc GetRelayPlayback(GetRelayPlaybackRequest) returns (GetRelayPlaybackResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -143,7 +142,7 @@ service CinemaSourcesService {
   // the job and its lease token; a stale token means the downloader must stop that job.
 
   // Claims the highest-priority queued job with a lease and returns the candidate to try, or
-  // for a Play now or Wait for quality job the candidates to race. Returns no task when the
+  // for a Play now job the candidates to race. Returns no task when the
   // queue is empty.
   rpc ClaimDownloadJob(ClaimDownloadJobRequest) returns (ClaimDownloadJobResponse);
 
@@ -154,7 +153,7 @@ service CinemaSourcesService {
   // lease lost, so the downloader stops and deletes its temp files.
   rpc ReportDownloadProgress(ReportDownloadProgressRequest) returns (ReportDownloadProgressResponse);
 
-  // Marks a Play now or Wait for quality job as ready to serve from the relay.
+  // Marks a Play now job as ready to serve from the relay.
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
@@ -193,7 +192,7 @@ service CinemaSourcesService {
   rpc WaitForStorage(WaitForStorageRequest) returns (WaitForStorageResponse);
 
   // Puts a leased job back in the queue without counting a failed attempt, used when the
-  // downloader preempts a When ready job to make room for a Play now job, and for each
+  // downloader preempts a Download job to make room for a Play now job, and for each
   // unfinished job when the downloader shuts down.
   rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
 
@@ -282,7 +281,7 @@ message RemoveSourceResponse {}
 
 message ListCandidatesRequest {
   SourceTarget target = 1;
-  // Ranking rules to judge the offers by. Unspecified is treated as When ready.
+  // Ranking rules to judge the offers by. Unspecified is treated as Download.
   RequestMode mode = 2;
 }
 
@@ -297,7 +296,7 @@ enum CandidateOutcome {
   CANDIDATE_OUTCOME_KEPT = 1;
   // Ranked, but past the candidates a job stores.
   CANDIDATE_OUTCOME_NOT_STORED = 2;
-  // Stored only because nothing passed the Play now rules and ranking fell back to When ready
+  // Stored only because nothing passed the Play now rules and ranking fell back to Download
   // rules.
   CANDIDATE_OUTCOME_KEPT_BY_FALLBACK = 3;
   // Removed by a rule, named by the verdict's drop reason.
@@ -371,17 +370,13 @@ enum RequestStatus {
   REQUEST_STATUS_UNAVAILABLE = 5;
 }
 
-// How soon a viewer wants a title. Unspecified is treated as When ready.
+// How soon a viewer wants a title. Unspecified is treated as Download.
 enum RequestMode {
   REQUEST_MODE_UNSPECIFIED = 0;
-  // Download, convert, and store before the viewer can watch.
+  // Download: download, convert, and store before the viewer can watch.
   REQUEST_MODE_WHEN_READY = 1;
   // Play now: watch from the relay while the title downloads. Movies and single episodes only.
   REQUEST_MODE_ASAP = 2;
-  // Watch from the relay once the download stays far enough ahead to play to the end without
-  // stalling, at a better quality than Play now. Movies and single episodes only. Claimed in
-  // the same tier as Play now.
-  REQUEST_MODE_WAIT_FOR_QUALITY = 3;
 }
 
 // What a job does when no release has the audio language the viewer asked for.
@@ -603,7 +598,7 @@ message GetRequestStatusesResponse {
   repeated TitleRequestStatus titles = 1;
 }
 
-// What a viewer sees about a Play now or Wait for quality title. Never names the source.
+// What a viewer sees about a Play now title. Never names the source.
 enum RelayPlaybackState {
   RELAY_PLAYBACK_STATE_UNSPECIFIED = 0;
   // Not ready to watch yet.
@@ -640,7 +635,7 @@ message GetRelayPlaybackResponse {
   // Subtitles attached to the library file, set only when the state is ready. Empty while the
   // title is still downloading, since tracks are attached once the download finishes.
   repeated SubtitleTrack subtitles = 6;
-  // Mode of the job being served: Play now or Wait for quality.
+  // Mode of the job being served.
   RequestMode mode = 7;
 }
 
@@ -799,7 +794,7 @@ message RankedEvent {
   // Mode whose rules ranked the offers.
   RequestMode mode = 1;
   repeated RankedCandidate candidates = 2;
-  // True when nothing passed the Play now rules and When ready rules were used instead.
+  // True when nothing passed the Play now rules and Download rules were used instead.
   bool fallback_used = 3;
   // Sources that failed or timed out during the lookup.
   repeated SourceLookupError source_errors = 4;
@@ -990,7 +985,6 @@ message ListEvictionsResponse {
 // The preset each mode downloads at. Upgrades replace stored copies below the upgrade preset.
 message QualityPresets {
   QualityPreset when_ready = 1;
-  QualityPreset wait_for_quality = 2;
   QualityPreset upgrade = 3;
 }
 
@@ -1033,7 +1027,7 @@ message DownloadTask {
   DownloadLocation location = 5;
   // Size the source reported, unset when it did not say.
   optional uint64 size_bytes = 6;
-  // Set for Play now and Wait for quality jobs: race these candidates, keep the fastest, and
+  // Set for Play now jobs: race these candidates, keep the fastest, and
   // report it with ReportRaceWinner. Location and size are unset when this is set.
   repeated RaceCandidate race = 7;
   // The job's mode. Play now jobs give up on a candidate sooner when it makes no progress.
@@ -1069,7 +1063,7 @@ message StoredQuality {
   QualityPreset matched_preset = 4;
 }
 
-// One candidate in a Play now or Wait for quality race.
+// One candidate in a Play now race.
 message RaceCandidate {
   // Position in the job's ranked candidates.
   uint32 candidate_index = 1;
@@ -1104,7 +1098,7 @@ message ReportRaceWinnerResponse {
 
 message ClaimDownloadJobRequest {
   // When true, only claims a Play now job, used when all slots are full and the downloader
-  // will preempt a running When ready job to make room.
+  // will preempt a running Download job to make room.
   bool asap_only = 1;
   DownloaderStatus downloader = 2;
 }
@@ -1125,7 +1119,7 @@ message ReportDownloadProgressRequest {
   DownloadStep step = 6;
   // Sent once, on the first report after a torrent's file is chosen.
   TorrentFileChoice file_choice = 7;
-  // Unset until a Play now or Wait for quality race has a winner.
+  // Unset until a Play now race has a winner.
   DownloadJobStats stats = 8;
   DownloaderStatus downloader = 9;
   // Set only while the job's main conversion runs on a source of known length.

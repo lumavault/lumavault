@@ -659,7 +659,7 @@ async function finishJob(
 }
 
 /**
- * Marks the leased Play now or Wait for quality job as served by the relay and adds its title to the library with
+ * Marks the leased Play now job as served by the relay and adds its title to the library with
  * no file, so the viewer's progress has a library title to go to. Finishing the job later only
  * adds the file. A repeat call keeps the original start time.
  */

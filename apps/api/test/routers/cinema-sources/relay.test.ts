@@ -142,7 +142,7 @@ function candidate(n: number): StoredCandidate {
 async function queueJob(
   options: {
     episode?: [number, number]
-    mode?: 'when_ready' | 'asap' | 'wait_for_quality'
+    mode?: 'when_ready' | 'asap'
   } = {},
 ): Promise<string> {
   const [row] = await ctx.db
@@ -396,26 +396,6 @@ describe('GetRelayPlayback', () => {
     )
   })
 
-  it('serves a Wait for quality job the same way', async () => {
-    const jobId = await queueJob({ mode: 'wait_for_quality' })
-    expect(await relayPlayback(viewer)).toMatchObject({
-      state: RelayPlaybackState.PREPARING,
-      mode: RequestMode.WAIT_FOR_QUALITY,
-    })
-    const task = await claimAndWin()
-    expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    await startServing(task)
-
-    const res = await relayPlayback(viewer)
-    expect(res.state).toBe(RelayPlaybackState.READY)
-    expect(res.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    const token = new URL(res.stream!.url).searchParams.get('token')!
-    expect(verifyRelayTicket(ctx.config.relaySecret, token)).toMatchObject({
-      jobId,
-      userId: viewer.id,
-    })
-  })
-
   it('adds the title to the library with no file when the job starts serving', async () => {
     await queueJob()
     const task = await claimAndWin()
@@ -607,7 +587,7 @@ describe('GetRelayPlayback', () => {
 })
 
 describe('StartServingDownload', () => {
-  it('refuses a When ready job, a stale lease, and viewers', async () => {
+  it('refuses a Download job, a stale lease, and viewers', async () => {
     await queueJob({ mode: 'when_ready' })
     const { task } = await sourcesClient(admin.headers).claimDownloadJob({})
     expect(await codeOf(startServing(task!))).toBe(Code.FailedPrecondition)

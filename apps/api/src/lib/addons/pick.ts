@@ -204,10 +204,6 @@ function rankByLadder(
           Number(isBadHash(b.candidate, context)) ||
         a.tier - b.tier ||
         (rule ? byLanguage || byHealth(a.candidate, b.candidate) : 0) ||
-        (context.relayFirst
-          ? Number(!relayServable(a.candidate)) -
-            Number(!relayServable(b.candidate))
-          : 0) ||
         (rule
           ? byHistoryAndPack(a.candidate, b.candidate, context) ||
             rule.releaseTypes.indexOf(a.candidate.releaseType) -
@@ -278,15 +274,6 @@ function matchesRule(
   return (
     perHour === null ||
     (perHour >= rule.minGibPerHour && perHour <= rule.maxGibPerHour)
-  )
-}
-
-// The relay streams torrents only, and only video it can serve without re-encoding.
-function relayServable(candidate: AddonCandidate): boolean {
-  return (
-    candidate.source.kind === 'torrent' &&
-    (candidate.videoCodec === null ||
-      !REENCODE_VIDEO_CODECS.has(candidate.videoCodec))
   )
 }
 

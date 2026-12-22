@@ -39,8 +39,7 @@ import {
 type RelayState = 'none' | 'preparing' | 'still_preparing' | 'ready'
 
 /**
- * What a viewer sees for a title's newest job. A Play now or Wait for quality job is preparing
- * until the relay
+ * What a viewer sees for a title's newest job. A Play now job is preparing until the relay
  * serves it, still preparing while the relay reports a stall, and stays watchable for as long
  * as the relay keeps the file after the download finishes.
  */

@@ -168,8 +168,6 @@ export interface ShowLayoutPreference {
 export interface CandidateContext {
   /** The preset to rank by. Picking steps down to lower presets when nothing matches. */
   preset: QualityPreset
-  /** Wait for quality: put candidates the relay can serve first within each preset. */
-  relayFirst: boolean
   /** The title's original language as an ISO 639-1 code, or null when unknown. */
   originalLanguage: string | null
   /**
@@ -228,7 +226,7 @@ export interface RankedCandidate {
 /** Every offered candidate, ranked ones first by rank, then dropped ones in offered order. */
 export interface CandidateRanking {
   candidates: RankedCandidate[]
-  /** A Play now job found nothing watchable and was ranked by When ready rules instead. */
+  /** A Play now job found nothing watchable and was ranked by Download rules instead. */
   usedFallback: boolean
 }
 

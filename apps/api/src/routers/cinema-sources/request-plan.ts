@@ -215,7 +215,7 @@ async function followingAiredEpisodes(
 
 /**
  * The jobs that keep a series going once a viewer plays an episode: the next aired episodes,
- * auto-queued and When ready. Episodes already in the library are left out, and the first one
+ * auto-queued as Download. Episodes already in the library are left out, and the first one
  * left is medium and the rest low. Empty when TMDB does not know the played episode or nothing
  * after it has aired. Earlier missing episodes are left alone.
  */
@@ -260,8 +260,8 @@ export async function planNextEpisodes(
  * The jobs a request needs, in title order. A movie or episode is high; an episode also
  * auto-queues the next aired episode at medium. A season queues its aired episodes low, with the
  * first two high and medium. Titles already in the library are left out, and a request for nothing but
- * in-library titles fails with AlreadyExists. Play now and Wait for quality apply to the movie
- * or episode asked for only; a next episode queued alongside it stays When ready, and a season
+ * in-library titles fails with AlreadyExists. Play now applies to the movie or episode asked
+ * for only; a next episode queued alongside it stays Download, and a season
  * fails with InvalidArgument.
  */
 export async function planRequest(

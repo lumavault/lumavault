@@ -30,11 +30,10 @@ export const cinemaRequestPriority = cinemaSchema.enum('request_priority', [
   'low',
 ])
 
-// asap is Play now. Play now and Wait for quality are claimed in one tier, ahead of When ready.
+// when_ready is Download and asap is Play now. Play now is claimed ahead of Download.
 export const cinemaRequestMode = cinemaSchema.enum('request_mode', [
   'when_ready',
   'asap',
-  'wait_for_quality',
 ])
 
 // What a job does when no release has its audio language.
@@ -264,7 +263,7 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .where(
         sql`${t.tmdbSeriesId} is not null and ${t.status} in ('queued', 'downloading')`,
       ),
-    // Kind first, then Play now and Wait for quality (false sorts before true), then priority,
+    // Kind first, then Play now (false sorts before true), then priority,
     // then age. Every key is written as SQL because drizzle-kit reads all keys of an expression
     // index as expressions, and plain columns here would show as a change on every push.
     index('download_jobs_claim_idx')

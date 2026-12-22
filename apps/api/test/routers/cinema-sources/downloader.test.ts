@@ -202,7 +202,7 @@ async function queueJob(options: {
   tmdbMovieId?: number
   episode?: [number, number]
   priority?: 'high' | 'medium' | 'low'
-  mode?: 'when_ready' | 'asap' | 'wait_for_quality'
+  mode?: 'when_ready' | 'asap'
   candidates?: StoredCandidate[] | null
   originalLanguage?: string | null
   audioLanguage?: string | null
@@ -1978,35 +1978,6 @@ describe('Play now races', () => {
     ])
   })
 
-  it('claims a Wait for quality job in the same tier as Play now, racing its candidates', async () => {
-    await queueJob({ priority: 'high' })
-    await queueJob({
-      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
-      priority: 'low',
-      mode: 'asap',
-    })
-    const qualityId = await queueJob({
-      tmdbMovieId: THIRD_MOVIE_TMDB_ID,
-      priority: 'medium',
-      mode: 'wait_for_quality',
-    })
-
-    const task = await claim()
-
-    expect(task.jobId).toBe(qualityId)
-    expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(task.race.map((r) => r.candidateIndex)).toEqual([0, 1, 2])
-
-    const res = await sourcesClient(admin.headers).failDownloadJob({
-      jobId: qualityId,
-      leaseToken: task.leaseToken,
-      error: 'no candidate moved any bytes',
-    })
-    expect(res.next?.race).toEqual([])
-    expect(res.next?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect((await jobRow(qualityId)).status).toBe('downloading')
-  })
-
   it('records the winner first, then moves on to the others in rank order', async () => {
     const jobId = await queueJob({ mode: 'asap' })
     const client = sourcesClient(admin.headers)
@@ -2091,7 +2062,7 @@ describe('Play now races', () => {
     expect((await jobRow(jobId)).status).toBe('unavailable')
   })
 
-  it('refuses a winner outside the race, or for a When ready job', async () => {
+  it('refuses a winner outside the race, or for a Download job', async () => {
     const client = sourcesClient(admin.headers)
     const asapId = await queueJob({
       mode: 'asap',
