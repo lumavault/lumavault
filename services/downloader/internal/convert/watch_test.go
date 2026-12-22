@@ -149,3 +149,27 @@ func TestEndDeadlineGrowsWithFileSize(t *testing.T) {
 		t.Errorf("end deadline of a missing file = %s, want 2m", got)
 	}
 }
+
+func TestConvertTellsItsStagesAroundTheMainEncode(t *testing.T) {
+	fakeTools(t, "", `printf 'out_time_us=10000000\nprogress=continue\n'; sleep 0.1`)
+	var mu sync.Mutex
+	var heard []string
+	note := func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		heard = append(heard, s)
+	}
+	ctx := WithProgress(context.Background(), func(done, _ time.Duration) {
+		if done == 0 {
+			note("encode ended")
+		}
+	})
+	ctx = WithStages(ctx, func(s Stage) { note(map[Stage]string{StageEncoding: "encoding", StageFinishing: "finishing"}[s]) })
+	dir := t.TempDir()
+	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "hls"), ""); err != nil {
+		t.Fatalf("err = %v, want a finished conversion", err)
+	}
+	if want := []string{"encoding", "encode ended", "finishing"}; !slices.Equal(heard, want) {
+		t.Errorf("heard %v, want %v", heard, want)
+	}
+}

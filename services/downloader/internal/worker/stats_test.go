@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -378,3 +379,61 @@ func TestHTTPSJobReportsSpeedAndTimeLeftWithoutSwarm(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestSavingProgressReportsEverySecondWithItsPhase(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &reportClient{start: time.Now()}
+		w := New(client, nil, nil, copyConverter{}, nil, &fakeTunnel{}, Config{ProgressInterval: 15 * time.Second}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		l := newLease(&cinemav1.DownloadTask{JobId: "job-1", LeaseToken: "lease", LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute))})
+		l.fetchEnded()
+		l.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		go w.keepLease(ctx, cancel, "job-1", l, w.log)
+
+		l.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_HASHING, 4000)
+		time.Sleep(500 * time.Millisecond)
+		for range 3 {
+			l.saved(1000)
+			time.Sleep(time.Second)
+		}
+		synctest.Wait()
+		got := client.take()
+		assertTimes(t, "hashing", got, 1*time.Second, 2*time.Second, 3*time.Second)
+		last := got[len(got)-1].req.GetSaving()
+		if last.GetPhase() != cinemav1.SavingPhase_SAVING_PHASE_HASHING || last.GetDoneBytes() != 3000 || last.GetTotalBytes() != 4000 || last.GetBytesPerSecond() == 0 || last.SecondsLeft == nil {
+			t.Errorf("last hashing progress = %v, want 3000 of 4000 with a speed and time left", last)
+		}
+
+		// A file sent again after a wait for storage starts over from where it began.
+		l.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_UPLOADING, 4000)
+		l.saved(2500)
+		l.rewindSaved(1000)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		up := client.take()
+		if p := up[len(up)-1].req.GetSaving(); p.GetPhase() != cinemav1.SavingPhase_SAVING_PHASE_UPLOADING || p.GetDoneBytes() != 1000 {
+			t.Errorf("upload progress = %v, want 1000 bytes uploading", p)
+		}
+	})
+}
+
+func TestPlanFilesHashesEveryFileBeforeUploading(t *testing.T) {
+	dir := t.TempDir()
+	var paths []string
+	for i, size := range []int{10, 20, 30} {
+		p := filepath.Join(dir, strconv.Itoa(i))
+		if err := os.WriteFile(p, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	l := newLease(&cinemav1.DownloadTask{JobId: "job-1"})
+	plans, err := planFiles(paths, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plans.total != 60 || len(plans.byPath) != 3 || l.savedBytes() != 60 {
+		t.Errorf("planned %d files of %d bytes with %d hashed, want 3 of 60 all hashed", len(plans.byPath), plans.total, l.savedBytes())
+	}
+}

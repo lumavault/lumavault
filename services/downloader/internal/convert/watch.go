@@ -62,6 +62,35 @@ func progressFrom(ctx context.Context) ProgressFunc {
 	return f
 }
 
+// Stage is a point a conversion reaches that the job shows as a step of its own.
+type Stage int
+
+const (
+	// StageEncoding starts once the conversion holds a slot.
+	StageEncoding Stage = iota + 1
+	// StageFinishing starts once the main encode ends, while the HLS pieces are written.
+	StageFinishing
+)
+
+// StageFunc hears each stage a conversion reaches.
+type StageFunc func(Stage)
+
+// stageKey carries the StageFunc of a context made by WithStages.
+type stageKey struct{}
+
+// WithStages returns a context whose conversion tells f each stage it reaches.
+func WithStages(ctx context.Context, f StageFunc) context.Context {
+	return context.WithValue(ctx, stageKey{}, f)
+}
+
+// EnterStage tells the StageFunc of ctx, if any, that the conversion reached stage. Converters
+// call it, test fakes included.
+func EnterStage(ctx context.Context, stage Stage) {
+	if f, _ := ctx.Value(stageKey{}).(StageFunc); f != nil {
+		f(stage)
+	}
+}
+
 // progress is the part of one ffmpeg -progress block that shows work moving.
 type progress struct {
 	outTime   time.Duration

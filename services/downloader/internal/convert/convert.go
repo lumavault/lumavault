@@ -87,6 +87,7 @@ func (c *Converter) Convert(ctx context.Context, src, dst, hlsDir, language stri
 		return HLS{}, err
 	}
 	defer c.release()
+	EnterStage(ctx, StageEncoding)
 
 	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
@@ -108,6 +109,7 @@ func (c *Converter) Convert(ctx context.Context, src, dst, hlsDir, language stri
 	if err != nil {
 		return HLS{}, err
 	}
+	EnterStage(ctx, StageFinishing)
 	video, _ := firstVideo(streams)
 	codec := constants.EncodedVideoCodec
 	if CanCopyVideo(video) {

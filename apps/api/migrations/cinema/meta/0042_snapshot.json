@@ -1,5 +1,5 @@
 {
-  "id": "4328e3b7-da30-498d-a8c2-85307fc4408e",
+  "id": "486d4d38-bb42-4fcc-a586-f10ab1828cfc",
   "prevId": "00cff05d-8be8-48d4-8127-27f6ff9806eb",
   "version": "7",
   "dialect": "postgresql",
@@ -4165,79 +4165,6 @@
       },
       "isRLSEnabled": false
     },
-    "cinema.title_audio": {
-      "name": "title_audio",
-      "schema": "cinema",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "kind": {
-          "name": "kind",
-          "type": "title_kind",
-          "typeSchema": "cinema",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "tmdb_id": {
-          "name": "tmdb_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "set_at": {
-          "name": "set_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "title_audio_kind_tmdb_id_unique": {
-          "name": "title_audio_kind_tmdb_id_unique",
-          "columns": [
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "tmdb_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "title_audio_tmdb_id_positive": {
-          "name": "title_audio_tmdb_id_positive",
-          "value": "\"cinema\".\"title_audio\".\"tmdb_id\" > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "cinema.title_availability": {
       "name": "title_availability",
       "schema": "cinema",
@@ -4479,7 +4406,9 @@
         "converting",
         "saving",
         "waiting_for_disk",
-        "copying"
+        "copying",
+        "waiting_for_conversion",
+        "finishing_conversion"
       ]
     },
     "cinema.download_wait_reason": {
