@@ -37,11 +37,7 @@ import {
 } from '#/server/modules.js'
 import { newApiKeyRow } from '#test/support/api-keys.js'
 import { createTestContext, signUp, TEST_ENV } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -90,7 +86,6 @@ beforeAll(async () => {
     createTestDatabase(),
     startTestGateway({ LUMAVAULT_LOG_LEVEL: 'debug' }),
   ])
-  await pushAllSchemas(database)
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
     async getMovie(id: number) {

@@ -18,11 +18,7 @@ import {
   storeServerObject,
 } from '#/services/quotas/index.js'
 import { createTestContext, TEST_ENV } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -112,7 +108,6 @@ describe('storeServerObject with fake Gateway', () => {
 
   beforeAll(async () => {
     database = await createTestDatabase()
-    await pushAllSchemas(database)
     gateway = new FakeGateway()
     ctx = createTestContext(database, { gateway })
   })
@@ -352,7 +347,6 @@ describe('storeServerObject against a running Gateway', () => {
       createTestDatabase(),
       startTestGateway(),
     ])
-    await pushAllSchemas(database)
     const gateway = createStorageGateway({
       baseUrl: gw.baseUrl,
       serviceKey: TEST_ENV.LUMAVAULT_SERVICE_KEY,

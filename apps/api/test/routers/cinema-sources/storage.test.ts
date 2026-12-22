@@ -45,11 +45,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { ROOMY_DISK } from '#test/support/gateway.js'
 import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
@@ -233,7 +229,6 @@ async function downloadingJob(options: {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   gateway = new FakeGateway()
   const modules = await loadModules()
   ctx = createTestContext(database, { gateway, apps: appDataHooks(modules) })

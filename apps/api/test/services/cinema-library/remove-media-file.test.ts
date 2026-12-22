@@ -12,11 +12,7 @@ import { removeMediaFile } from '#/services/cinema-library/index.js'
 import { auditDuring } from '#test/support/audit.js'
 import { addFileWithObjects, addMovie } from '#test/support/cinema-objects.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -109,7 +105,6 @@ async function cancelledEvents(jobId: string) {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const gateway = {
     delete: async (objectId: string) => {
       deleted.push(objectId)

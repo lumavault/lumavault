@@ -37,11 +37,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -225,7 +221,6 @@ beforeAll(async () => {
   }
 
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database, {
     tmdb,
     addons: createAddonClient({

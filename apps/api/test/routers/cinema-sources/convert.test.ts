@@ -2,6 +2,8 @@ import { create, toJson } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   ConversionProgressSchema,
+  CopyKind,
+  CopyProgressSchema,
   DownloaderStatusSchema,
   DownloadJobStatsSchema,
   DownloadStep,
@@ -12,6 +14,7 @@ import {
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import {
   conversionProgressFromWire,
+  copyProgressFromWire,
   downloaderStatusFromWire,
   downloadJobEventToWire,
   downloadJobStatsFromWire,
@@ -55,6 +58,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     nextRankAt: null,
     downloadedBytes: 250n,
     totalBytes: 1000n,
+    copyTicketBytes: 0n,
     error: null,
     downloaderStep: 'downloading',
     mode: 'when_ready',
@@ -93,6 +97,7 @@ function torrentLive(): LiveJobStats & { stats: DownloadJobStatsValue } {
       newestAt: NEWEST_AT,
     },
     conversion: null,
+    copy: null,
     saving: null,
   }
 }
@@ -102,6 +107,7 @@ function convertingLive(): LiveJobStats {
     stats: null,
     speedHistory: { bytesPerSecond: [], newestAt: null },
     conversion: { percent: 42, secondsLeft: 3_900 },
+    copy: null,
     saving: null,
   }
 }
@@ -198,6 +204,35 @@ describe('conversionProgressFromWire', () => {
   })
 })
 
+describe('copyProgressFromWire', () => {
+  it('reads the copy kind, percent and time left', () => {
+    expect(copyProgressFromWire(undefined)).toBeNull()
+    expect(
+      copyProgressFromWire(
+        create(CopyProgressSchema, { kind: CopyKind.H264_720P, percent: 30 }),
+      ),
+    ).toEqual({ kind: 'h264_720p', percent: 30, secondsLeft: null })
+  })
+
+  it('rejects an unset kind or a percent over 100', () => {
+    expect(
+      codeOf(() =>
+        copyProgressFromWire(create(CopyProgressSchema, { percent: 1 })),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      codeOf(() =>
+        copyProgressFromWire(
+          create(CopyProgressSchema, {
+            kind: CopyKind.H264_720P,
+            percent: 101,
+          }),
+        ),
+      ),
+    ).toBe(Code.InvalidArgument)
+  })
+})
+
 describe('downloaderStatusFromWire', () => {
   it('returns null when the request carries no status', () => {
     expect(downloaderStatusFromWire(undefined)).toBeNull()
@@ -239,6 +274,29 @@ describe('downloadStatsToWire', () => {
     expect(wire.jobs[0]?.stats).toBeUndefined()
     expect(wire.jobs[0]?.conversion?.percent).toBe(42)
     expect(wire.jobs[0]?.conversion?.secondsLeft).toBe(3_900)
+  })
+
+  it('carries a copying job with its copy progress', () => {
+    const wire = create(
+      WatchDownloadStatsResponseSchema,
+      downloadStatsToWire(
+        [
+          {
+            jobId: 'job-1',
+            ...convertingLive(),
+            conversion: null,
+            copy: { kind: 'h264_480p', percent: 5, secondsLeft: null },
+          },
+        ],
+        null,
+      ),
+    )
+    expect(wire.jobs[0]?.conversion).toBeUndefined()
+    expect(wire.jobs[0]?.copy).toMatchObject({
+      kind: CopyKind.H264_480P,
+      percent: 5,
+    })
+    expect(wire.jobs[0]?.copy?.secondsLeft).toBeUndefined()
   })
 
   it('leaves the downloader unset and history time unset when empty', () => {
@@ -382,6 +440,31 @@ describe('conversion steps', () => {
       )
     },
   )
+})
+
+describe('copying', () => {
+  it('round-trips the step and shows viewers Finishing up', () => {
+    expect(downloadStepFromWire(DownloadStep.COPYING)).toBe('copying')
+    expect(downloadStepToWire('copying')).toBe(DownloadStep.COPYING)
+    expect(viewerStepFor(jobRow({ downloaderStep: 'copying' }))).toBe(
+      ViewerStep.FINISHING_UP,
+    )
+  })
+
+  it('stops showing Low storage once a copy gave up waiting', () => {
+    const waited = {
+      status: 'downloading' as const,
+      downloaderStep: 'copying' as const,
+      waitReason: 'low_storage' as const,
+      waitingSince: NEWEST_AT,
+    }
+    expect(viewerStepFor(jobRow({ ...waited, notBefore: NEWEST_AT }))).toBe(
+      ViewerStep.LOW_STORAGE,
+    )
+    expect(viewerStepFor(jobRow({ ...waited, notBefore: null }))).toBe(
+      ViewerStep.FINISHING_UP,
+    )
+  })
 })
 
 describe('downloadJobEventToWire', () => {

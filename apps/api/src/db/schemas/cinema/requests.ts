@@ -67,6 +67,7 @@ export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
   'converting',
   'saving',
   'waiting_for_disk',
+  'copying',
   'waiting_for_conversion',
   'finishing_conversion',
 ])
@@ -103,6 +104,7 @@ export const cinemaDownloadJobEventKind = cinemaSchema.enum(
     'first_frame',
     'buffering',
     'storage_wait',
+    'copy_started',
   ],
 )
 
@@ -179,6 +181,11 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .notNull()
       .default(sql`'0'`),
     totalBytes: bigint('total_bytes', { mode: 'bigint' }),
+    // Sizes of the copy tickets granted under the current lease for copies sent with the
+    // finish, so their uploads hold room until finish claims them. Reset on every claim.
+    copyTicketBytes: bigint('copy_ticket_bytes', { mode: 'bigint' })
+      .notNull()
+      .default(sql`'0'`),
     error: text('error'),
     // Null when no downloader holds the job.
     downloaderStep: cinemaDownloadStep('downloader_step'),

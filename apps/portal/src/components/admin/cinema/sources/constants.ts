@@ -15,4 +15,5 @@ export const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
   DownloadStep.CONVERTING,
   DownloadStep.FINISHING_CONVERSION,
   DownloadStep.SAVING,
+  DownloadStep.COPYING,
 ])

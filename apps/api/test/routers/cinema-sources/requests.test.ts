@@ -68,11 +68,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { asc, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -452,7 +448,6 @@ beforeAll(async () => {
   }
 
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const modules = await loadModules()
   ctx = createTestContext(database, {
     tmdb,
@@ -1242,7 +1237,12 @@ describe('viewer steps on GetRequestStatuses', () => {
       percent: undefined,
     })
 
-    await setJob({ waitReason: 'low_storage', waitingSince: new Date() })
+    // The finished file waits for space and tries again later.
+    await setJob({
+      waitReason: 'low_storage',
+      waitingSince: new Date(),
+      notBefore: new Date(Date.now() + 60_000),
+    })
     expect(await movie(alice)).toEqual({
       step: ViewerStep.LOW_STORAGE,
       percent: undefined,
@@ -1332,6 +1332,7 @@ describe('WatchRequestStats', () => {
           },
         },
         conversion: null,
+        copy: null,
         saving: null,
       },
     )
@@ -1609,6 +1610,7 @@ describe('ListMyRequests', () => {
       downloaderStep: 'saving',
       waitReason: 'low_storage',
       waitingSince: new Date(),
+      notBefore: new Date(Date.now() + 60_000),
     })
     const res = await sourcesClient(alice.headers).listMyRequests({})
     expect(res.requests[0]).toMatchObject({

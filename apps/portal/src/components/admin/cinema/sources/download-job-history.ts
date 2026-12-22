@@ -149,6 +149,7 @@ export const TIMED_STEPS = [
   DownloadStep.CONVERTING,
   DownloadStep.FINISHING_CONVERSION,
   DownloadStep.SAVING,
+  DownloadStep.COPYING,
 ] as const
 
 // Steps in which the job waits rather than works, so they count as idle.

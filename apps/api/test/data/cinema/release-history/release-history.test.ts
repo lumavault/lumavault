@@ -8,11 +8,7 @@ import {
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -25,7 +21,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

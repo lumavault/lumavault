@@ -17,8 +17,8 @@ import {
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import {
+  createEmptyTestDatabase,
   createTestDatabase,
-  pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
 import { pushSchema } from 'drizzle-kit/api'
@@ -119,7 +119,6 @@ async function expectConstraint(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -852,7 +851,7 @@ describe('migrations', () => {
   })
 
   it('creates cinema tables next to iam via pnpm db:migrate', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     try {
       await execFileAsync('pnpm', ['run', 'db:migrate'], {
         cwd: API_DIR,

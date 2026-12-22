@@ -35,11 +35,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -92,7 +88,6 @@ async function queueJob(): Promise<string> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   modules = await loadModules()
   app = createApp(ctx, modules)
@@ -430,6 +425,7 @@ describe('WatchDownloadStats', () => {
     liveDownloadStats.recordJob(jobId, jobLease, {
       stats: stats(100),
       conversion: null,
+      copy: null,
       saving: null,
     })
     const abort = new AbortController()
@@ -446,6 +442,7 @@ describe('WatchDownloadStats', () => {
       liveDownloadStats.recordJob(jobId, jobLease, {
         stats: stats(250),
         conversion: null,
+        copy: null,
         saving: null,
       })
       const started = Date.now()

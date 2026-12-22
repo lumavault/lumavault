@@ -1,5 +1,5 @@
 {
-  "id": "4a122546-69ef-43c6-8188-7f5baae1b65f",
+  "id": "00cff05d-8be8-48d4-8127-27f6ff9806eb",
   "prevId": "712ee99c-b3cd-42ea-8e76-ebd09933f4c1",
   "version": "7",
   "dialect": "postgresql",
@@ -3435,6 +3435,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "copy_ticket_bytes": {
+          "name": "copy_ticket_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
         "error": {
           "name": "error",
           "type": "text",
@@ -4365,7 +4372,8 @@
         "cancelled",
         "first_frame",
         "buffering",
-        "storage_wait"
+        "storage_wait",
+        "copy_started"
       ]
     },
     "cinema.download_job_kind": {
@@ -4398,8 +4406,7 @@
         "converting",
         "saving",
         "waiting_for_disk",
-        "waiting_for_conversion",
-        "finishing_conversion"
+        "copying"
       ]
     },
     "cinema.download_wait_reason": {
