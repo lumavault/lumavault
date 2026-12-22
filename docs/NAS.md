@@ -544,6 +544,20 @@ passed for it. To take the newest commit on `main` that way, name `main`:
 ./upgrade.sh main
 ```
 
+It says what it is doing as it goes. It starts with the version the stack is on and whether your
+copy of the script matches that version's.
+
+A copy from before the script updated itself stays old. If `grep -c 'mv -f' upgrade.sh` prints 0,
+yours is one of those, so replace both scripts once, by hand:
+
+```bash
+curl -fsSLo upgrade.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/upgrade.sh
+```
+
+```bash
+curl -fsSLo restart.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/restart.sh
+```
+
 The script does the risky checks while the old version is still serving:
 
 - It downloads that commit's `compose.yaml` and lists any settings its `.env.example` has that
@@ -551,10 +565,14 @@ The script does the risky checks while the old version is still serving:
 - It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
   fails, it puts the old files back and the stack keeps running, untouched.
 - It replaces `upgrade.sh` and `restart.sh` with that commit's copies, so the next run uses them.
+  A change you made to either by hand is overwritten.
 - Only then does it stop the downloader, so it hands its running jobs back while the API still
   answers. Then it stops the API, so nothing writes to the database while it is copied and
   upgraded, and starts the stack again. It waits until every container is healthy.
 - Downloads that were running start again from the beginning once the stack is back.
+
+When the stack is already on that commit, it leaves the stack alone and only replaces the two
+scripts.
 
 It ends by listing the newer commits on `main` it skipped, and why: no images yet, or tests
 still running or failed. Run the script again later to pick those up. The script reads CI
