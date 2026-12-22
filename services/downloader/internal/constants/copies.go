@@ -22,6 +22,8 @@ const (
 	QuickSyncH264Encoder = "h264_qsv"
 	QuickSyncPreset      = "veryslow"
 	CopySoftwarePreset   = "medium"
+	// Ticks per second of the clock Quick Sync keeps frame times in.
+	QuickSyncTimescale = 90000
 	// A video this tall with no colour matrix tag is taken as BT.709, as players do. ffmpeg would
 	// take it as BT.601.
 	UntaggedBT709MinHeight = 720

@@ -86,6 +86,11 @@ func (c *Converter) StartCopies(ctx context.Context, video, dir string, copies [
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", video, err)
 	}
+	for i := 1; i < len(original.fragments); i++ {
+		if original.fragments[i].showStart() <= original.fragments[i-1].showStart() {
+			return nil, fmt.Errorf("read %s: %w: fragment %d starts no later than the one before", video, errBadFMP4, i)
+		}
+	}
 	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
 		return nil, err
 	}
@@ -259,11 +264,14 @@ func (j *Copies) join(i int, chunk string, end int) (copyOutput, error) {
 			return out, err
 		}
 	}
-	// ffmpeg may move a chunk's times as a whole to fit the encoder's reordering.
-	shift := want[0].showStart() - made.fragments[0].showStart()
+	// ffmpeg may move a chunk's times as a whole to fit the encoder's reordering, and Quick Sync
+	// rounds each one to its own clock when the original's is finer.
+	moved := want[0].showStart() - made.fragments[0].showStart()
+	rounding := j.original.timescale / constants.QuickSyncTimescale
 	for n, f := range made.fragments {
-		if f.showStart()+shift != want[n].showStart() {
-			return out, fmt.Errorf("%w: fragment %d starts at %d, want %d", ErrMisaligned, j.next+n, f.showStart()+shift, want[n].showStart())
+		shift := want[n].showStart() - f.showStart()
+		if off := shift - moved; off < -rounding || off > rounding {
+			return out, fmt.Errorf("%w: fragment %d is %d ticks off", ErrMisaligned, j.next+n, off)
 		}
 		f = retime(f, want[n], shift, j.showEnd(j.next+n))
 		if err := writeFragment(dst, src, f, uint32(j.next+n+1)); err != nil {
