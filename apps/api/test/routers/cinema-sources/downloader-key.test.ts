@@ -94,6 +94,7 @@ beforeAll(async () => {
         title: 'The Matrix',
         overview: '',
         releaseYear: 1999,
+        releaseDate: '1999-03-31',
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,

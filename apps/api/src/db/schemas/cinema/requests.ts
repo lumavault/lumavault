@@ -176,6 +176,9 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // candidate sweep may ask sources again. Both reset once candidates are stored.
     rankFailures: integer('rank_failures').notNull().default(0),
     nextRankAt: timestamp('next_rank_at', { withTimezone: true }),
+    // When sources may first be asked for the episode, worked out from its TMDB air date. Null
+    // for a movie or an episode with no air date. A job queued before it waits until then.
+    releaseAt: timestamp('release_at', { withTimezone: true }),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`'0'`),

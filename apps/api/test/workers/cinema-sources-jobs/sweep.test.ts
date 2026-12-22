@@ -1,5 +1,6 @@
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import { releaseTimeForAirDate } from '#/data/cinema/download-job/release.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
@@ -42,8 +43,10 @@ import {
   type ModuleContext,
 } from '#/server/modules.js'
 import {
+  chooseCandidatesForJob,
   chooseCandidatesForQueuedJobs,
   CINEMA_SOURCES_JOBS_WORKER_ID,
+  EPISODE_GONE_REASON,
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
 } from '#/workers/cinema-sources-jobs/index.js'
@@ -115,6 +118,8 @@ let onAsk: (() => Promise<void>) | null
 let seriesDown: boolean
 // How many times add-ons were asked, by kind of title.
 let asks: { movie: number; series: number }
+// The air date TMDB gives every episode of the series right now.
+let episodeAirDate: string | null
 
 const fakeAddons: AddonClient = {
   async getManifest() {
@@ -146,6 +151,7 @@ function movieDetails(): TmdbMovieDetails {
     title: 'The Matrix',
     overview: '',
     releaseYear: 1999,
+    releaseDate: '1999-03-31',
     runtimeMinutes: 136,
     posterPath: null,
     backdropPath: null,
@@ -217,6 +223,23 @@ beforeAll(async () => {
     async getSeries(id: number) {
       return id === SERIES_TMDB_ID ? seriesDetails() : null
     },
+    async getSeason(id: number, seasonNumber: number) {
+      return id === SERIES_TMDB_ID
+        ? {
+            tmdbSeriesId: id,
+            seasonNumber,
+            episodes: [1, 2].map((episodeNumber) => ({
+              tmdbId: episodeNumber,
+              episodeNumber,
+              title: `Episode ${episodeNumber}`,
+              overview: '',
+              airDate: episodeAirDate,
+              runtimeMinutes: 45,
+              stillPath: null,
+            })),
+          }
+        : null
+    },
     async getMovieOriginalLanguage() {
       return 'ja'
     },
@@ -237,6 +260,7 @@ beforeEach(async () => {
   onAsk = null
   seriesDown = false
   asks = { movie: 0, series: 0 }
+  episodeAirDate = null
   await database.db.delete(cinemaDownloadJobs)
   await database.db.delete(cinemaReleaseHistory)
   await database.db.delete(cinemaSources)
@@ -992,6 +1016,127 @@ describe('chooseCandidatesForQueuedJobs', () => {
       freshHash,
       badHash,
     ])
+  })
+})
+
+describe('an episode job queued before its release', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+
+  // An ISO date (YYYY-MM-DD) the given number of days from now.
+  function airDateIn(days: number): string {
+    return new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10)
+  }
+
+  // TMDB lists episodes 1 and 2 only.
+  async function queueUnaired(
+    airDate: string,
+    episodeNumber = 1,
+  ): Promise<DownloadJobRow> {
+    episodeAirDate = airDate
+    const row = await createDownloadJobIfNoneActive(database.db, {
+      target: {
+        kind: 'episode',
+        tmdbSeriesId: SERIES_TMDB_ID,
+        seasonNumber: 1,
+        episodeNumber,
+      },
+      displayTitle: 'Title',
+      priority: 'high',
+      mode: 'when_ready',
+      releaseAt: releaseTimeForAirDate(airDate),
+    })
+    return row!
+  }
+
+  beforeEach(() => {
+    streams.set(ALPHA_URL, [candidate('good')])
+  })
+
+  it('asks no source before its release time, then is ranked', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    const release = job.releaseAt!
+
+    for (const at of [new Date(), new Date(release.getTime() - 60_000)]) {
+      expect(
+        await chooseCandidatesForQueuedJobs(ctx, { now: () => at }),
+      ).toMatchObject({ ranked: 0, waiting: 0, unavailable: 0 })
+    }
+    expect(asks.series).toBe(0)
+
+    const due = new Date(release.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 1 })
+    expect((await readJob(job.id)).releaseAt).toEqual(release)
+  })
+
+  it('waits a week longer when TMDB moves the air date a week later', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    episodeAirDate = airDateIn(10)
+    const moved = releaseTimeForAirDate(episodeAirDate)!
+
+    const due = new Date(job.releaseAt!.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 0, waiting: 1 })
+    expect(asks.series).toBe(0)
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'queued',
+      candidates: null,
+      releaseAt: moved,
+      nextRankAt: moved,
+    })
+
+    const stillWaiting = new Date(moved.getTime() - 60_000)
+    await chooseCandidatesForQueuedJobs(ctx, { now: () => stillWaiting })
+    expect(asks.series).toBe(0)
+
+    const movedDue = new Date(moved.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => movedDue }),
+    ).toMatchObject({ ranked: 1 })
+  })
+
+  it('checks again a day later when TMDB drops the air date', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    episodeAirDate = null
+
+    const due = new Date(job.releaseAt!.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 0, waiting: 1, unavailable: 0 })
+    expect(asks.series).toBe(0)
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'queued',
+      releaseAt: job.releaseAt,
+      nextRankAt: new Date(due.getTime() + DAY_MS),
+      rankFailures: 0,
+    })
+
+    episodeAirDate = airDateIn(3)
+    const nextDay = new Date(due.getTime() + DAY_MS)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => nextDay }),
+    ).toMatchObject({ ranked: 1 })
+  })
+
+  it('ends Unavailable when TMDB no longer lists the episode', async () => {
+    const job = await queueUnaired(airDateIn(3), 5)
+    const due = new Date(job.releaseAt!.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ unavailable: 1 })
+    expect(asks.series).toBe(0)
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'unavailable',
+      error: EPISODE_GONE_REASON,
+    })
+  })
+
+  it('is left alone when ranked directly before its release', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    expect(await chooseCandidatesForJob(ctx, job)).toBe('unchanged')
+    expect(asks.series).toBe(0)
   })
 })
 
