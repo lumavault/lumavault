@@ -141,7 +141,8 @@ func TestSubtitlesWritesEmbeddedAndLooseTracks(t *testing.T) {
 func TestSubtitlesReportsTheProgressOfItsTextPass(t *testing.T) {
 	// The fake ffmpeg lingers after its progress line, so the line is heard before it exits.
 	probe := `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"subrip"}]}'`
-	fakeTools(t, probe, `printf 'out_time_us=5000000\nprogress=continue\n'; sleep 0.1`)
+	// A long cue ends late, so the cue after it reports an earlier time.
+	fakeTools(t, probe, `printf 'out_time_us=5000000\nprogress=continue\nout_time_us=2000000\nprogress=continue\n'; sleep 0.1`)
 	// Reports arrive one at a time, before Subtitles returns.
 	var got [][2]time.Duration
 	ctx := WithProgress(context.Background(), func(done, length time.Duration) { got = append(got, [2]time.Duration{done, length}) })
@@ -149,7 +150,8 @@ func TestSubtitlesReportsTheProgressOfItsTextPass(t *testing.T) {
 	if _, err := fastConverter().Subtitles(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "subtitles")); err != nil {
 		t.Fatal(err)
 	}
-	if want := [][2]time.Duration{{5 * time.Second, 10 * time.Second}, {0, 0}}; !slices.Equal(got, want) {
+	// The earlier time does not pull the progress back.
+	if want := [][2]time.Duration{{5 * time.Second, 10 * time.Second}, {5 * time.Second, 10 * time.Second}, {0, 0}}; !slices.Equal(got, want) {
 		t.Errorf("progress = %v, want %v", got, want)
 	}
 }

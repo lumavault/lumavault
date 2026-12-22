@@ -77,14 +77,18 @@ func newRunsProgress(ctx context.Context, length time.Duration, runs int) *runsP
 }
 
 // next returns the report for the watch of the step's next run, or nil when nothing is reported.
+// It never reports less than before: a subtitle run's time is the end of its last cue, which
+// falls back after a long cue.
 func (p *runsProgress) next() func(time.Duration) {
 	if p.report == nil {
 		return nil
 	}
 	before := time.Duration(p.started) * p.length
 	p.started++
+	var furthest time.Duration
 	return func(done time.Duration) {
-		p.report(before+min(done, p.length), time.Duration(p.runs)*p.length)
+		furthest = max(furthest, min(done, p.length))
+		p.report(before+furthest, time.Duration(p.runs)*p.length)
 	}
 }
 
