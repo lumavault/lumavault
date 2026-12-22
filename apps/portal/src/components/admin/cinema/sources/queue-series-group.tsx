@@ -3,6 +3,7 @@ import type { DownloadJob } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources
 import { Button } from '@lumavault/ui/components/ui/button'
 import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { cn } from '@lumavault/ui/lib/utils'
+import { WAITING_FOR_TORRENT_LABEL } from '#/components/admin/cinema/sources/download-job-labels'
 import {
   targetBadgeLabel,
   type QueuedJobEntry,
@@ -120,10 +121,17 @@ export function QueuedEpisodeList({
             >
               {entry.job.displayTitle}
             </span>
-            <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">
-              {entry.job.candidates.length === 0
-                ? 'Finding sources'
-                : `${entry.job.candidates.length} sources`}
+            <span
+              className={cn(
+                'shrink-0 text-[11px] text-muted-foreground',
+                !entry.job.waitingForTorrent && 'hidden sm:inline',
+              )}
+            >
+              {entry.job.waitingForTorrent
+                ? WAITING_FOR_TORRENT_LABEL
+                : entry.job.candidates.length === 0
+                  ? 'Finding sources'
+                  : `${entry.job.candidates.length} sources`}
             </span>
             <Button
               type="button"

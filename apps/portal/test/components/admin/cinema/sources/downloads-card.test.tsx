@@ -453,6 +453,29 @@ describe('Cinema downloads card', () => {
     ).toBeInTheDocument()
   })
 
+  it('marks an episode waiting for its torrent and shows the job behind it as next in line', async () => {
+    renderDownloads({
+      jobs: [
+        DOWNLOADING,
+        { ...QUEUED, waitingForTorrent: true },
+        { ...READY, status: DownloadJobStatus.QUEUED },
+      ],
+    })
+
+    const waiting = await screen.findByRole('article', {
+      name: 'Queue #1: Dune S01E02',
+    })
+    expect(within(waiting).getByText('Waiting for torrent')).toBeInTheDocument()
+    const nextUp = screen.getByText('Next in line').parentElement!
+    expect(within(nextUp).getByText('Heat (1995)')).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Queue details for Dune S01E02' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Dune S01E02' })
+    expect(within(dialog).getByText('Waiting for torrent')).toBeInTheDocument()
+  })
+
   it("gives only the first position when another title sits between a show's episodes", async () => {
     renderDownloads({
       jobs: [
