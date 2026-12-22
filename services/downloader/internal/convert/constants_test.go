@@ -50,7 +50,6 @@ func TestConversionConstantsMatchIngest(t *testing.T) {
 	sets := map[string][]string{
 		"BROWSER_VIDEO_CODECS":       constants.BrowserVideoCodecs,
 		"BROWSER_H264_PIXEL_FORMATS": constants.BrowserH264PixelFormats,
-		"BROWSER_AUDIO_CODECS":       constants.BrowserAudioCodecs,
 		"HLS_AUDIO_COPY_CODECS":      constants.HLSAudioCopyCodecs,
 		"TEXT_SUBTITLE_CODECS":       constants.TextSubtitleCodecs,
 		"SUBTITLE_EXTENSIONS":        constants.SubtitleExtensions,

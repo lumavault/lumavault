@@ -51,8 +51,7 @@ func fragments(t *testing.T, path string) int {
 
 func convertSample(t *testing.T, c *Converter, src, language string) HLS {
 	t.Helper()
-	dir := t.TempDir()
-	got, err := c.Convert(context.Background(), src, filepath.Join(dir, "movie.mp4"), filepath.Join(dir, "hls"), language)
+	got, err := c.Convert(context.Background(), src, filepath.Join(t.TempDir(), "hls"), language)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +91,7 @@ func TestConvertWritesHLSForASingleAudioFile(t *testing.T) {
 	}
 }
 
-func TestConvertTakesHLSAudioFromTheSourceInTheMP4Order(t *testing.T) {
+func TestConvertPutsTheChosenLanguageFirst(t *testing.T) {
 	RequireTools(t)
 	src := sampleSource(t, 1, []string{"-c:v", "libx264", "-pix_fmt", "yuv420p"}, "ac3", "hin", "tam")
 	got := convertSample(t, New(1), src, "ta")
@@ -163,7 +162,7 @@ func TestConversionsRunTheEncoderOnceAndNeverAtOnce(t *testing.T) {
 	for _, src := range []string{a, b} {
 		dir := t.TempDir()
 		wg.Go(func() {
-			if _, err := c.Convert(context.Background(), src, filepath.Join(dir, "movie.mp4"), filepath.Join(dir, "hls"), ""); err != nil {
+			if _, err := c.Convert(context.Background(), src, dir, ""); err != nil {
 				t.Error(err)
 			}
 		})
@@ -174,9 +173,9 @@ func TestConversionsRunTheEncoderOnceAndNeverAtOnce(t *testing.T) {
 		t.Error("two ffmpeg runs overlapped with one conversion slot")
 	}
 	all := runs()
-	// Each conversion writes its MP4, its video piece, and per AC-3 track a piece and its fallback.
-	if len(all) != 2*2+2*(1+2) {
-		t.Errorf("ffmpeg ran %d times, want 10: %v", len(all), all)
+	// Each conversion writes its video piece, and per AC-3 track a piece and its fallback.
+	if len(all) != 2+2*(1+2) {
+		t.Errorf("ffmpeg ran %d times, want 8: %v", len(all), all)
 	}
 	encodes := 0
 	for _, args := range all {
@@ -187,16 +186,22 @@ func TestConversionsRunTheEncoderOnceAndNeverAtOnce(t *testing.T) {
 	}
 }
 
-func TestVideoCopyArgsNeverReencode(t *testing.T) {
-	args := VideoCopyArgs("in.mp4", "out.mp4", "hevc")
-	if slices.Contains(args, "libx264") || !slices.Contains(args, "copy") || !slices.Contains(args, "-an") {
-		t.Errorf("args = %v, want a video-only copy", args)
-	}
-	if i := slices.Index(args, "-tag:v"); i < 0 || args[i+1] != "hvc1" {
-		t.Errorf("args = %v, want HEVC tagged hvc1", args)
-	}
-	if i := slices.Index(args, "-min_frag_duration"); i < 0 || args[i+1] != "2000000" {
-		t.Errorf("args = %v, want fragments of at least 2 seconds", args)
+func TestVideoPieceArgsCopyOrEncodeByTheRule(t *testing.T) {
+	const fragments = " -movflags +frag_keyframe+empty_moov+default_base_moof -min_frag_duration 2000000 -f mp4 out.mp4"
+	for _, tc := range []struct {
+		name  string
+		v     Stream
+		codec string
+	}{
+		{"HEVC is copied under hvc1", Stream{Index: 1, Codec: "hevc", PixelFormat: "yuv420p10le"}, "-c:v copy -tag:v hvc1"},
+		{"8-bit H.264 is copied", Stream{Index: 1, Codec: "h264", PixelFormat: "yuv420p"}, "-c:v copy"},
+		{"10-bit H.264 is encoded", Stream{Index: 1, Codec: "h264", PixelFormat: "yuv420p10le"},
+			"-c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -force_key_frames expr:gte(t,n_forced*2)"},
+	} {
+		want := "-nostdin -v error -y -i in.mkv -map 0:1 -an -sn -dn -map_chapters -1 " + tc.codec + fragments
+		if got := strings.Join(videoPieceArgs("in.mkv", tc.v, "out.mp4"), " "); got != want {
+			t.Errorf("%s: args =\n%s\nwant\n%s", tc.name, got, want)
+		}
 	}
 }
 
@@ -271,7 +276,7 @@ func sampleTracks(t *testing.T, tracks ...track) (string, []Stream) {
 	return dst, audioOrder(streams, "")
 }
 
-// piece is what the rule makes of one stream: its MP4 index, codec, channels, whether it has an
+// piece is what the rule makes of one stream: its index, codec, channels, whether it has an
 // AAC fallback, and whether it is the default.
 type piece struct {
 	index    int
@@ -284,7 +289,7 @@ type piece struct {
 func describePieces(pieces []audioPiece) []piece {
 	out := make([]piece, len(pieces))
 	for i, p := range pieces {
-		out[i] = piece{p.mp4Index, p.codec, p.channels, p.fallback, p.isDefault}
+		out[i] = piece{p.index, p.codec, p.channels, p.fallback, p.isDefault}
 	}
 	return out
 }

@@ -52,7 +52,7 @@ type gatedConverter struct {
 	jobID string
 }
 
-func (g gatedConverter) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
+func (g gatedConverter) Convert(ctx context.Context, src, dir, language string) (convert.HLS, error) {
 	g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_CONVERSION)
 	staged := convert.WithStages(ctx, func(s convert.Stage) {
 		convert.EnterStage(ctx, s)
@@ -62,7 +62,7 @@ func (g gatedConverter) Convert(ctx context.Context, src, dst, hlsDir, language 
 			g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_FINISHING_CONVERSION)
 		}
 	})
-	return g.copyConverter.Convert(staged, src, dst, hlsDir, language)
+	return g.copyConverter.Convert(staged, src, dir, language)
 }
 
 func (g gatedConverter) waitStep(step cinemav1.DownloadStep) {
@@ -199,7 +199,7 @@ func TestRaceReportsStatsForEveryRacer(t *testing.T) {
 // failingConverter fails every conversion.
 type failingConverter struct{ copyConverter }
 
-func (failingConverter) Convert(ctx context.Context, _, _, _, _ string) (convert.HLS, error) {
+func (failingConverter) Convert(ctx context.Context, _, _, _ string) (convert.HLS, error) {
 	convert.EnterStage(ctx, convert.StageEncoding)
 	return convert.HLS{}, errors.New("bad video")
 }
