@@ -159,8 +159,11 @@ service CinemaSourcesService {
 
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
   // its HLS copies. Call it once per object. Stored objects record no uploader. With copy_kind
-  // set it is for a quality copy of the file a finished job stored, under that job's lease
-  // token, and is refused with FailedPrecondition once that file was removed or replaced or no
+  // set it is for a quality copy. Under a downloading job's live lease the copy goes into
+  // FinishDownloadJob's copies: it must fit whole, and its size then holds room until the job
+  // finishes or ends. Under the
+  // lease token a finished job ended with, it is for a copy AddCopy adds to the file the job
+  // stored, and is refused with FailedPrecondition once that file was removed or replaced or no
   // longer waits for that copy, and with ResourceExhausted when the copy does not fit, which
   // skips it.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
@@ -168,7 +171,8 @@ service CinemaSourcesService {
   // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
   // the requested movie or episode, and marks the job ready. The file also carries its HLS
   // video copy and one HLS audio copy per audio track. An upgrade job's file replaces the
-  // stored copy.
+  // stored copy. Quality copies sent with the file join it in the same swap, so players move
+  // from the old file only once they exist.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
 
   // Adds one uploaded quality copy as a video variant of the file a finished job stored, under
@@ -189,7 +193,9 @@ service CinemaSourcesService {
   // Records that the job's finished file was refused for space, by PrepareDownloadUpload or
   // the Gateway, without counting a failed attempt. The downloader keeps the lease and the file
   // and tries the upload again at the returned time. Once the job has waited 24 hours it ends
-  // unavailable and the reply says to give up.
+  // unavailable and the reply says to give up. For a quality copy the job never ends: once it
+  // has waited 24 hours the reply says to give up that copy, which FinishDownloadJob then names
+  // as skipped for space, and the job goes on. A re-download never gives up.
   rpc WaitForStorage(WaitForStorageRequest) returns (WaitForStorageResponse);
 
   // Puts a leased job back in the queue without counting a failed attempt, used when the
@@ -751,6 +757,9 @@ enum DownloadStep {
   DOWNLOAD_STEP_SAVING = 5;
   // The scratch disk has no room for the file yet, so the job waits before it fetches.
   DOWNLOAD_STEP_WAITING_FOR_DISK = 6;
+  // An upgrade or re-download is making the converted file's quality copies, which finish
+  // brings in with the file, so players keep the old file until every copy exists.
+  DOWNLOAD_STEP_COPYING = 7;
 }
 
 message GetDownloadJobEventsRequest {
@@ -791,6 +800,7 @@ message DownloadJobEvent {
     FirstFrameEvent first_frame = 22;
     BufferingEvent buffering = 23;
     StorageWaitEvent storage_wait = 24;
+    CopyStartedEvent copy_started = 25;
   }
 }
 
@@ -879,9 +889,15 @@ message UnavailableEvent {
 }
 
 // The finished file was refused for space and the downloader waits to try the upload again.
+// Unset retry_at means a quality copy gave up waiting and is skipped.
 message StorageWaitEvent {
   string error = 1;
   google.protobuf.Timestamp retry_at = 2;
+}
+
+// At the Copying step, the downloader started making one quality copy.
+message CopyStartedEvent {
+  CopyKind kind = 1;
 }
 
 // The job was stopped. The event's user is who stopped it.
@@ -1130,6 +1146,9 @@ message ReportDownloadProgressRequest {
   DownloaderStatus downloader = 9;
   // Set only while the job's main conversion runs on a source of known length.
   ConversionProgress conversion = 10;
+  // Set only at the Copying step, for the copy being made. A new kind records a copy started
+  // event.
+  CopyProgress copy = 11;
 }
 
 // How far a job's main conversion is, the long encode at the Converting step. Never sent to
@@ -1139,6 +1158,15 @@ message ConversionProgress {
   uint32 percent = 1;
   // Unset until the encode speed is known.
   optional uint32 seconds_left = 2;
+}
+
+// How far the quality copy being made at the Copying step is. Never sent to viewers.
+message CopyProgress {
+  CopyKind kind = 1;
+  // Whole percent of the copy made, 0 to 100.
+  uint32 percent = 2;
+  // Unset until the encode speed is known.
+  optional uint32 seconds_left = 3;
 }
 
 // Live stats for one job, measured from the job's own bytes so jobs sharing a torrent do not
@@ -1215,6 +1243,8 @@ message LiveDownloadJob {
   SpeedHistory speed_history = 3;
   // Set only while the job's main conversion reports progress.
   ConversionProgress conversion = 4;
+  // Set only while the job reports a copy's progress at the Copying step.
+  CopyProgress copy = 5;
 }
 
 message WatchRequestStatsRequest {
@@ -1297,7 +1327,8 @@ message PrepareDownloadUploadRequest {
   // Lowercase hex SHA-256 of the one manifest the ticket may commit, computed the same way as
   // IamService PrepareUpload's manifest_hash. Required.
   string manifest_hash = 4;
-  // Set for a quality copy of the file the finished job stored.
+  // Set for a quality copy: one for FinishDownloadJob's copies under a downloading job's
+  // lease, or one for AddCopy under a finished job's.
   CopyKind copy_kind = 5;
 }
 
@@ -1328,6 +1359,27 @@ message FinishDownloadJobRequest {
   // The name the library shows for the file. When empty the MP4's stored filename is used, so
   // it is required when object_id is empty.
   string filename = 9;
+  // Quality copies made before finish, as an upgrade or re-download does, added as video
+  // variants in the same swap as the file. Needs hls_video_object_id. A kind appears at most
+  // once across copies, skipped_copies and planned_copies.
+  repeated FinishedCopy copies = 10;
+  // Planned copies that end without being made, as with SkipCopy. They never hold up the swap.
+  repeated SkippedCopy skipped_copies = 11;
+}
+
+// One quality copy uploaded with a finish.
+message FinishedCopy {
+  CopyKind kind = 1;
+  // Object ID of the copy's video-only fragmented MP4, from StorageService.CommitObject.
+  string object_id = 2;
+}
+
+// One planned copy a finish names as not made.
+message SkippedCopy {
+  CopyKind kind = 1;
+  CopySkipReason reason = 2;
+  // The last error, for the log.
+  string error = 3;
 }
 
 // One audio stream of a downloaded file.
@@ -1374,13 +1426,16 @@ message WaitForStorageRequest {
   string lease_token = 2;
   // The refusal the downloader got.
   string error = 3;
+  // Set when the refused upload is a quality copy for FinishDownloadJob.
+  CopyKind copy_kind = 4;
 }
 
 message WaitForStorageResponse {
   // When to try the upload again. Unset when gave_up is true.
   google.protobuf.Timestamp retry_at = 1;
-  // True when the job waited too long and is now unavailable; the downloader stops and deletes
-  // the file.
+  // True when the job waited too long. For the file the job is now unavailable and the
+  // downloader stops and deletes the file. For a quality copy the downloader drops that copy,
+  // names it skipped for space, and goes on.
   bool gave_up = 2;
 }
 

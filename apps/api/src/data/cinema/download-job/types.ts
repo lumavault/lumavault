@@ -82,6 +82,7 @@ export type LeasedDownloadJobChanges = Partial<
     | 'error'
     | 'downloadedBytes'
     | 'totalBytes'
+    | 'copyTicketBytes'
     | 'leaseExpiresAt'
     | 'mediaFileId'
     | 'candidates'

@@ -9,6 +9,7 @@ import {
   CinemaSourcesService,
   DownloadFailureKind,
   type ConversionProgress,
+  type CopyProgress,
   type DownloaderStatus,
   type DownloadJobStats,
   type TorrentFileChoiceSchema,
@@ -20,6 +21,7 @@ import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create
 import {
   getDownloadJobEvents,
   getFinishedMediaFileId,
+  getLatestCopyStartedKind,
 } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import type {
   DownloadJobEventItem,
@@ -38,6 +40,7 @@ import type {
   DownloadStepValue,
 } from '#/data/cinema/download-job/types.js'
 import {
+  addLeasedDownloadJobCopyTicketBytes,
   claimQueuedDownloadJob,
   clearQueuedSiblingCandidates,
   endQueuedDownloadJobForStorage,
@@ -136,7 +139,9 @@ import {
   conversionProgressFromWire,
   copyFileGoneError,
   copyKindFromWire,
+  copyKindToWire,
   copyNotPendingError,
+  copyProgressFromWire,
   copySkipFailedFromWire,
   downloadedAudioFromWire,
   downloaderStatusFromWire,
@@ -144,9 +149,9 @@ import {
   downloadStepFromWire,
   downloadStepToWire,
   downloadTaskToWire,
+  finishCopiesFromWire,
   finishedUploadFromWire,
   notRelayJobError,
-  plannedCopiesFromWire,
   plannedCopyToWire,
   probedVideoFromWire,
   raceCandidates,
@@ -154,6 +159,7 @@ import {
   staleLeaseError,
   storedQualityFromWire,
   type DownloadedAudio,
+  type FinishCopies,
   type FinishedUpload,
   type LiveJobReport,
 } from './convert.js'
@@ -170,8 +176,8 @@ const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
 })
 const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
-// Bad stats or conversion progress are dropped, never refused, so a bug in them cannot cost a
-// job its lease.
+// Bad stats, conversion or copy progress are dropped, never refused, so a bug in them cannot
+// cost a job its lease.
 function dropBad<T>(jobId: string, what: string, parse: () => T): T | null {
   try {
     return parse()
@@ -185,6 +191,7 @@ function liveReportFrom(req: {
   jobId: string
   stats?: DownloadJobStats
   conversion?: ConversionProgress
+  copy?: CopyProgress
 }): LiveJobReport | null {
   const stats = dropBad(req.jobId, 'download stats', () =>
     downloadJobStatsFromWire(req.stats),
@@ -192,7 +199,10 @@ function liveReportFrom(req: {
   const conversion = dropBad(req.jobId, 'conversion progress', () =>
     conversionProgressFromWire(req.conversion),
   )
-  return stats || conversion ? { stats, conversion } : null
+  const copy = dropBad(req.jobId, 'copy progress', () =>
+    copyProgressFromWire(req.copy),
+  )
+  return stats || conversion || copy ? { stats, conversion, copy } : null
 }
 
 function recordDownloaderStatus(status: DownloaderStatus | undefined): void {
@@ -247,6 +257,31 @@ async function getFinishedJobFileId(
   return job.mediaFileId
 }
 
+/**
+ * The room a copy AddCopy will add still holds, under the lease a finished job ended with.
+ * Fails once the file is gone or no longer waits for that copy.
+ */
+async function pendingCopyEstimateBytes(
+  ctx: ModuleContext,
+  lease: DownloadJobLease,
+  kind: CopyKindValue,
+): Promise<bigint> {
+  const mediaFileId = await getFinishedJobFileId(ctx, lease)
+  const file = mediaFileId
+    ? (await getMediaFileById(ctx.db, mediaFileId))?.file
+    : null
+  if (!file) {
+    throw copyFileGoneError()
+  }
+  if (!file.pendingCopyKinds.includes(kind)) {
+    throw copyNotPendingError()
+  }
+  // A copy past its deadline no longer holds room.
+  const holdsRoom =
+    file.pendingCopiesUntil !== null && file.pendingCopiesUntil > new Date()
+  return holdsRoom ? copyEstimateBytes(kind, file.durationMs) : 0n
+}
+
 /** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
 function downloaderError(raw: string, fallback: string): string {
   return raw.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) || fallback
@@ -278,11 +313,15 @@ function fileChoiceWithIndex(
   return raced ? choice : { ...choice, candidateIndex: job.attempts }
 }
 
-/** Events for a progress report: a new step, a stall starting or ending, and a file choice. */
+/**
+ * Events for a progress report: a new step, a copy started, a stall starting or ending, and a
+ * file choice.
+ */
 function progressEvents(
   job: DownloadJobRow,
   report: {
     step: DownloadStepValue | null
+    copyStarted: CopyKindValue | null
     stalled: boolean
     fileChoice?: MessageInitShape<typeof TorrentFileChoiceSchema>
   },
@@ -294,6 +333,13 @@ function progressEvents(
       jobId,
       kind: 'step_changed',
       details: { step: downloadStepToWire(report.step) },
+    })
+  }
+  if (report.copyStarted !== null) {
+    events.push({
+      jobId,
+      kind: 'copy_started',
+      details: { kind: copyKindToWire(report.copyStarted) },
     })
   }
   if (report.stalled && job.stalledAt === null) {
@@ -516,7 +562,7 @@ async function finishJob(
   quality: MediaFileQuality,
   audio: DownloadedAudio,
   ruleVersion: number | null,
-  plannedCopies: CopyKindValue[],
+  copies: FinishCopies,
 ): Promise<FinishOutcome> {
   const job = await getLeasedJob(ctx, lease)
   const mp4 = upload.objectId ? await inspectObject(ctx, upload.objectId) : null
@@ -525,6 +571,9 @@ async function finishJob(
   const filename = upload.filename ?? mp4?.stored.filename ?? ''
   const hlsCopies = await Promise.all(
     hlsCopyObjectIds(audio).map((id) => inspectHlsCopy(ctx, id)),
+  )
+  const qualityCopies = await Promise.all(
+    copies.made.map((copy) => inspectHlsCopy(ctx, copy.objectId)),
   )
   const fetched = await fetchCatalogTarget(
     resolveTmdb(ctx),
@@ -589,7 +638,11 @@ async function finishJob(
       }
     }
 
-    for (const claimed of [...(mp4 ? [mp4.stored] : []), ...hlsCopies]) {
+    for (const claimed of [
+      ...(mp4 ? [mp4.stored] : []),
+      ...hlsCopies,
+      ...qualityCopies,
+    ]) {
       await claimServerObject(tx, {
         app: 'cinema',
         objectId: claimed.id,
@@ -606,15 +659,40 @@ async function finishJob(
       conversionRuleVersion: ruleVersion,
       ...(locked.kind === 'redownload' ? { backfillState: 'done' } : {}),
       // Copies are variants beside the HLS video, so a file without one gets none.
-      ...(plannedCopies.length > 0 && audio.hlsVideoObjectId
+      ...(copies.planned.length > 0 && audio.hlsVideoObjectId
         ? {
-            pendingCopyKinds: plannedCopies,
+            pendingCopyKinds: copies.planned,
             pendingCopiesUntil: new Date(Date.now() + PENDING_COPIES_MS),
           }
         : {}),
     })
     if (audio.hlsVideoObjectId) {
       await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
+    }
+    // In the same transaction as the swap, so players move only once every copy is in.
+    for (const copy of copies.made) {
+      await createVideoVariant(tx, file.id, copy.objectId)
+    }
+    const failedCopyKinds = copies.skipped
+      .filter((copy) => copy.failed)
+      .map((copy) => copy.kind)
+    if (failedCopyKinds.length > 0) {
+      await setMediaFileCopyKinds(tx, file.id, {
+        pendingCopyKinds: file.pendingCopyKinds,
+        failedCopyKinds,
+      })
+    }
+    for (const copy of copies.skipped) {
+      log().warn(
+        {
+          jobId: lease.jobId,
+          mediaFileId: file.id,
+          kind: copy.kind,
+          failed: copy.failed,
+          error: downloaderError(copy.error, 'no error given'),
+        },
+        'skipped a quality copy',
+      )
     }
     await createAudioTracks(tx, file.id, audio.tracks)
     if (current) {
@@ -874,15 +952,24 @@ export const module: ApiModule = {
                 'total_bytes is out of range',
               )
         const step = downloadStepFromWire(req.step)
+        const copy = live?.copy ?? null
         const row = await ctx.db.transaction(async (tx) => {
           const job = await getLeasedDownloadJobForUpdate(tx, lease)
           if (!job) {
             return null
           }
+          // A copy started once its kind differs from the last one this Copying step logged.
+          const lastCopy =
+            copy && job.downloaderStep === 'copying'
+              ? await getLatestCopyStartedKind(tx, job.id)
+              : null
+          const copyStarted =
+            copy && copyKindToWire(copy.kind) !== lastCopy ? copy.kind : null
           await createDownloadJobEvents(
             tx,
             progressEvents(job, {
               step,
+              copyStarted,
               stalled: req.stalled,
               fileChoice: req.fileChoice,
             }),
@@ -908,8 +995,8 @@ export const module: ApiModule = {
             live,
           )
         } else {
-          // The fetch or the main conversion just ended, so the Portal stops showing it now
-          // rather than when the entry expires.
+          // The fetch, the main conversion or a copy just ended, so the Portal stops showing it
+          // now rather than when the entry expires.
           liveDownloadStats.clearJob(row.id, lease.leaseToken)
         }
         return {
@@ -936,36 +1023,28 @@ export const module: ApiModule = {
         const lease = leaseFrom(req)
         const sizeBytes = parseInput(positiveSizeSchema, req.sizeBytes)
         const manifestHash = parseInput(manifestHashSchema, req.manifestHash)
+        const copyKind = req.copyKind ? copyKindFromWire(req.copyKind) : null
+        const row = await updateLeasedDownloadJob(ctx.db, lease, {
+          leaseExpiresAt: leaseExpiry(),
+        })
         let estimateBytes: bigint
-        if (req.copyKind) {
-          const kind = copyKindFromWire(req.copyKind)
-          const mediaFileId = await getFinishedJobFileId(ctx, lease)
-          const file = mediaFileId
-            ? (await getMediaFileById(ctx.db, mediaFileId))?.file
-            : null
-          if (!file) {
-            throw copyFileGoneError()
-          }
-          if (!file.pendingCopyKinds.includes(kind)) {
-            throw copyNotPendingError()
-          }
-          // A copy past its deadline no longer holds room.
-          const holdsRoom =
-            file.pendingCopiesUntil !== null &&
-            file.pendingCopiesUntil > new Date()
-          estimateBytes = holdsRoom
-            ? copyEstimateBytes(kind, file.durationMs)
-            : 0n
+        if (row) {
+          // A copy sent with the finish has no estimate, so it must fit whole.
+          estimateBytes = copyKind ? 0n : getDownloadJobEstimateBytes(row)
+        } else if (copyKind) {
+          estimateBytes = await pendingCopyEstimateBytes(ctx, lease, copyKind)
         } else {
-          const row = await updateLeasedDownloadJob(ctx.db, lease, {
-            leaseExpiresAt: leaseExpiry(),
-          })
-          if (!row) {
-            throw staleLeaseError()
-          }
-          estimateBytes = getDownloadJobEstimateBytes(row)
+          throw staleLeaseError()
         }
         await checkDownloadUploadFits(ctx, { sizeBytes, estimateBytes })
+        // The upload then holds its room until finish claims it, so later tickets see it.
+        if (
+          row &&
+          copyKind &&
+          !(await addLeasedDownloadJobCopyTicketBytes(ctx.db, lease, sizeBytes))
+        ) {
+          throw staleLeaseError()
+        }
         const { ticket } = signUploadTicket(ctx.config.ticketSecret, {
           namespace: APP_NAMESPACE.cinema,
           maxSizeBytes: sizeBytes,
@@ -991,6 +1070,7 @@ export const module: ApiModule = {
             track.objectId,
             track.aacFallbackObjectId,
           ]),
+          ...req.copies.map((copy) => copy.objectId),
         ]
           .map((id) => id.trim())
           .filter((id) => objectIdSchema.safeParse(id).success)
@@ -1016,7 +1096,25 @@ export const module: ApiModule = {
           const upload = finishedUploadFromWire(objectId, req.filename, audio)
           // Zero means the downloader did not say, so the file counts as old.
           const ruleVersion = req.conversionRuleVersion || null
-          const plannedCopies = plannedCopiesFromWire(req.plannedCopies)
+          const copies = finishCopiesFromWire(req)
+          if (copies.made.length > 0 && !audio.hlsVideoObjectId) {
+            // Copies are variants beside the HLS video, so one would play as the original.
+            throw new ConnectError(
+              'quality copies need the HLS video',
+              Code.InvalidArgument,
+            )
+          }
+          const copyIds = copies.made.map((copy) => copy.objectId)
+          const otherIds = new Set([objectId, ...hlsCopyObjectIds(audio)])
+          if (
+            new Set(copyIds).size !== copyIds.length ||
+            copyIds.some((id) => otherIds.has(id))
+          ) {
+            throw new ConnectError(
+              'each quality copy needs its own object',
+              Code.InvalidArgument,
+            )
+          }
           const outcome = await finishJob(
             ctx,
             lease,
@@ -1024,7 +1122,7 @@ export const module: ApiModule = {
             quality,
             audio,
             ruleVersion,
-            plannedCopies,
+            copies,
           )
           if (outcome.kind === 'file_gone') {
             // The job has ended, so the catch below removes the uploads.
@@ -1106,6 +1204,7 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
         const error = downloaderError(req.error, 'storage is full')
+        const copyKind = req.copyKind ? copyKindFromWire(req.copyKind) : null
         const now = new Date()
         return ctx.db.transaction(async (tx) => {
           const job = await getLeasedDownloadJobForUpdate(tx, lease)
@@ -1113,6 +1212,27 @@ export const module: ApiModule = {
             throw staleLeaseError()
           }
           const waitingSince = job.waitingSince ?? now
+          if (copyKind && storageWaitIsOver(job, waitingSince, now)) {
+            // Only the copy gives up and the job goes on. The wait stays on record, so a later
+            // copy that does not fit gives up at once, but no longer holds back upgrades.
+            await updateLeasedDownloadJob(tx, lease, {
+              notBefore: null,
+              leaseExpiresAt: leaseExpiry(),
+            })
+            await createDownloadJobEvents(tx, [
+              {
+                jobId: job.id,
+                kind: 'storage_wait',
+                details: {
+                  error: downloaderError(
+                    `gave up the ${copyKind} copy after 24 hours: ${error}`,
+                    error,
+                  ),
+                },
+              },
+            ])
+            return { gaveUp: true }
+          }
           if (storageWaitIsOver(job, waitingSince, now)) {
             // Not the copy's fault, so its attempts and release history stay as they are.
             const gaveUp = downloaderError(
