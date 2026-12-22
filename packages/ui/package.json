@@ -14,7 +14,8 @@
     "./auth": "./src/auth/index.ts",
     "./form": "./src/form/index.ts",
     "./shortcuts": "./src/shortcuts/index.ts",
-    "./data-table": "./src/components/ui/custom/data-table/index.ts"
+    "./data-table": "./src/components/ui/custom/data-table/index.ts",
+    "./vite": "./vite/live-nas.ts"
   },
   "imports": {
     "#components/*": "./src/components/*.tsx",
@@ -31,6 +32,7 @@
     "#shortcuts": "./src/shortcuts/index.ts",
     "#shortcuts/*": "./src/shortcuts/*.ts",
     "#data-table": "./src/components/ui/custom/data-table/index.ts",
+    "#vite": "./vite/live-nas.ts",
     "#test/*": "./test/*"
   },
   "scripts": {
@@ -80,6 +82,7 @@
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^6.0.3",
+    "vite": "^7.0.0",
     "vitest": "^5.1.0"
   }
 }
