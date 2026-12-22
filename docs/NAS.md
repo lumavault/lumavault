@@ -502,6 +502,7 @@ The script does the risky checks while the old version is still serving:
   your `.env` does not.
 - It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
   fails, it puts the old files back and the stack keeps running, untouched.
+- It replaces `upgrade.sh` and `restart.sh` with that commit's copies, so the next run uses them.
 - Only then does it stop the downloader, so it hands its running jobs back while the API still
   answers. Then it stops the API, so nothing writes to the database while it is copied and
   upgraded, and starts the stack again. It waits until every container is healthy.
