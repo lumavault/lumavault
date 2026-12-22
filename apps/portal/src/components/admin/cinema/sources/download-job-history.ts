@@ -195,24 +195,48 @@ export function jobMode(events: DownloadJobEvent[]): RequestMode {
 
 const NEVER: Span = { ms: null, open: false }
 
-/** Splits the log into offers: each runs from a claim, or a next attempt, until it ends. */
+// Events after which no downloader holds the job until the next claim.
+const LEASE_ENDERS = new Set<EventCase>([
+  'requeued',
+  'released',
+  'finished',
+  'unavailable',
+  'cancelled',
+])
+
+/**
+ * Splits the log into offers: each runs from a claim, or from a next attempt the downloader
+ * moved to under the same lease, until it ends.
+ */
 function offerRuns(events: DownloadJobEvent[]) {
   const runs: {
     events: DownloadJobEvent[]
     outcome: OfferTimings['outcome']
   }[] = []
   let open: DownloadJobEvent[] | null = null
+  let leased = false
+  let lastEnder: EventCase | null = null
   for (const e of events) {
     const c = e.details.case
-    if (!open && (c === 'claimed' || c === 'attemptStarted')) {
+    if (c === 'claimed') leased = true
+    if (!open && (c === 'claimed' || (c === 'attemptStarted' && leased))) {
       open = []
       runs.push({ events: open, outcome: 'running' })
     }
-    if (!open) continue
+    if (c && LEASE_ENDERS.has(c)) leased = false
+    if (!open) {
+      // The lease sweep fails an offer after putting it back in the queue.
+      const last = runs.at(-1)
+      if (c === 'attemptFailed' && lastEnder === 'requeued' && last) {
+        last.outcome = 'failed'
+      }
+      continue
+    }
     open.push(e)
     const outcome = c ? OFFER_ENDERS.get(c) : undefined
     if (outcome) {
       runs[runs.length - 1]!.outcome = outcome
+      lastEnder = c ?? null
       open = null
     }
   }
@@ -271,6 +295,8 @@ function offerSteps(
       stallSince = null
     }
   }
+  // A wait still before its retry time is what the job is doing now, not its step.
+  const storageOpen = running && storage !== null && storage.until > end
   endStorage(end)
   if (step) add(step.step, end - step.since)
   if (stallSince !== null) stalledMs += end - stallSince
@@ -281,7 +307,11 @@ function offerSteps(
     totals.set(DownloadStep.SAVING, Math.max(0, saving - waited))
   }
 
-  const current = running && step ? step.step : null
+  const current: OfferStepTime['step'] | null = storageOpen
+    ? 'storageWait'
+    : running && step
+      ? step.step
+      : null
   const rows: OfferStepTime[] = []
   for (const s of [...TIMED_STEPS, 'storageWait' as const]) {
     const ms = totals.get(s)

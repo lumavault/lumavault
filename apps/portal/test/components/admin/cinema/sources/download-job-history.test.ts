@@ -132,4 +132,45 @@ describe('jobTimings', () => {
     expect(t.idle.ms).toBe(17_000)
     expect(t.toServe.ms).toBe(30_000)
   })
+
+  it('marks a wait for storage still before its retry time as in progress', () => {
+    const job = create(DownloadJobSchema, {
+      status: DownloadJobStatus.DOWNLOADING,
+    })
+    const t = jobTimings(job, SAVING_JOB, s(83))
+    const steps = t.offers[0]!.steps
+    expect(steps.at(-2)).toEqual({
+      step: DownloadStep.SAVING,
+      span: { ms: 5_000, open: false },
+    })
+    expect(steps.at(-1)).toEqual({
+      step: 'storageWait',
+      span: { ms: 3_000, open: true },
+    })
+    expect(t.idle.open).toBe(true)
+  })
+
+  it('counts the queue after the lease sweep fails an offer as waiting in line', () => {
+    const events = [
+      ...SAVING_JOB.slice(0, 5),
+      ...log([
+        [8, { case: 'requeued', value: { leaseExpirations: 3 } }],
+        [8, { case: 'attemptFailed', value: { candidateIndex: 0 } }],
+        [8, { case: 'attemptStarted', value: { candidateIndex: 1 } }],
+        [50, { case: 'claimed', value: {} }],
+        [50, step(DownloadStep.CONNECTING)],
+      ]),
+    ]
+    const job = create(DownloadJobSchema, {
+      status: DownloadJobStatus.DOWNLOADING,
+    })
+    const t = jobTimings(job, events, s(60))
+
+    expect(t.offers.map((o) => [o.outcome, o.span.ms])).toEqual([
+      ['failed', 3_000],
+      ['running', 10_000],
+    ])
+    // Before the first claim, then from the sweep at 8 s to the claim at 50 s.
+    expect(t.waitingInLine).toEqual({ ms: 47_000, open: false })
+  })
 })
