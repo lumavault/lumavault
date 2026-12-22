@@ -469,7 +469,7 @@ describe('Not available titles in Continue Watching', () => {
     ).toBeNull()
 
     const request = await screen.findByRole('button', {
-      name: 'Download episode 2',
+      name: 'Request episode 2',
     })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
