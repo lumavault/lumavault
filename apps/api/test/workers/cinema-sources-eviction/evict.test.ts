@@ -35,11 +35,7 @@ import {
 } from '#/workers/cinema-sources-eviction/index.js'
 import { auditDuring } from '#test/support/audit.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -153,7 +149,6 @@ async function addPilot(daysAgo: number): Promise<string> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const gateway = {
     async delete(objectId: string) {
       deletedObjects.push(objectId)

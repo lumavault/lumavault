@@ -14,6 +14,7 @@ import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import {
   Dialog,
   DialogContent,
@@ -351,9 +352,9 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
                           }
                         />
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="truncate font-medium">
+                          <TruncatedText className="font-medium">
                             {trackTitle(track)}
-                          </span>
+                          </TruncatedText>
                           {track.language ? (
                             <Badge variant="outline">{track.language}</Badge>
                           ) : null}

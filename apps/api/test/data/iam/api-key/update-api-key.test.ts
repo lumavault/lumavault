@@ -4,11 +4,7 @@ import { touchApiKeyLastUsed } from '#/data/iam/api-key/update-api-key.js'
 import { iamApiKeys } from '#/db/schemas/iam.js'
 import { newApiKeyRow } from '#test/support/api-keys.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -17,7 +13,6 @@ let ownerId: string
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ownerId = (await signUp(createTestContext(database), 'admin@example.com')).id
 })
 
@@ -41,11 +36,26 @@ describe('touchApiKeyLastUsed', () => {
     const later = new Date('2026-12-01T00:02:00Z')
     const minute = 60_000
 
-    await touchApiKeyLastUsed(database.db, key.id, first, new Date(first.getTime() - minute))
-    await touchApiKeyLastUsed(database.db, key.id, soon, new Date(soon.getTime() - minute))
+    await touchApiKeyLastUsed(
+      database.db,
+      key.id,
+      first,
+      new Date(first.getTime() - minute),
+    )
+    await touchApiKeyLastUsed(
+      database.db,
+      key.id,
+      soon,
+      new Date(soon.getTime() - minute),
+    )
     expect(await lastUsed(key.id)).toEqual(first)
 
-    await touchApiKeyLastUsed(database.db, key.id, later, new Date(later.getTime() - minute))
+    await touchApiKeyLastUsed(
+      database.db,
+      key.id,
+      later,
+      new Date(later.getTime() - minute),
+    )
     expect(await lastUsed(key.id)).toEqual(later)
   })
 })

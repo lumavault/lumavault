@@ -15,6 +15,7 @@ import {
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Input } from '@lumavault/ui/components/ui/input'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
@@ -310,9 +311,9 @@ function SeriesEpisodesPanel({
                             </Badge>
                           ) : null}
                           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="truncate text-sm font-medium">
+                            <TruncatedText className="text-sm font-medium">
                               {ep?.episodeTitle || file.filename}
-                            </span>
+                            </TruncatedText>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                               <span className="lv-num">
                                 {formatBytes(file.sizeBytes)}
@@ -322,7 +323,7 @@ function SeriesEpisodesPanel({
                                 {formatDate(file.addedAt)}
                               </span>
                               <span aria-hidden="true">·</span>
-                              <span className="truncate">{file.filename}</span>
+                              <TruncatedText>{file.filename}</TruncatedText>
                             </div>
                           </div>
                           <BackfillBadge state={file.backfillState} />

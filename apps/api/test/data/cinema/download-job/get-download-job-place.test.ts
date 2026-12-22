@@ -5,11 +5,7 @@ import {
 } from '#/data/cinema/download-job/get-download-job-place.js'
 import type { NewDownloadJob } from '#/data/cinema/download-job/types.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -53,7 +49,6 @@ async function queue(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

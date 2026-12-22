@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Upgrades the LumaVault stack on the NAS. Run it in the stack folder, beside compose.yaml and
 # .env:
-#   ./upgrade.sh          upgrades to the newest commit on main whose images are published
-#   ./upgrade.sh <sha>    upgrades to that commit, given as a full or short hash
-# It ends by saying whether newer commits on main are still waiting for their images.
+#   ./upgrade.sh          upgrades to the newest commit on main whose images are published and
+#                         whose CI run on main passed
+#   ./upgrade.sh <sha>    upgrades to that commit as soon as its images are published, without
+#                         waiting for CI, given as a full or short hash or as main for the tip
+# It ends by saying whether newer commits on main are still waiting for their images or tests.
 #
 # Everything that can fail cheaply happens before the API stops: the images are checked and
 # pulled, and the new compose.yaml is validated against .env. If any of that fails, the old
@@ -27,6 +29,7 @@ fail() {
 
 [ -f compose.yaml ] && [ -f .env ] || fail "run this in the stack folder, beside compose.yaml and .env"
 [ "$#" -le 1 ] || fail "usage: $0 [commit hash]"
+command -v jq >/dev/null || fail "jq is missing; it reads the CI results from GitHub"
 
 # The NAS user may not be in the docker group.
 if docker info >/dev/null 2>&1; then
@@ -50,24 +53,42 @@ images_published() {
   done
 }
 
-# Walks back from the tip of main to the newest commit with images. The commits it passes on
-# the way were pushed but are still being tested or built, so they are reported as pending.
+# Prints how the CI run on main went for the commit: passed, running, failed, cancelled, or
+# untested when the commit has no CI run on main, such as a pull request commit. Images are
+# published as soon as a commit lands, before CI finishes, so they alone do not mean it passed.
+ci_result() {
+  local run
+  run=$(curl -fsS "https://api.github.com/repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&per_page=1") ||
+    fail "could not read the CI results from GitHub"
+  jq -r '.workflow_runs[0] // empty | if .status != "completed" then "running"
+    elif .conclusion == "success" then "passed" elif .conclusion == "failure" then "failed"
+    else .conclusion end' <<<"$run" | grep . || echo untested
+}
+
+# Walks back from the tip of main to the newest commit with images that passed CI. The commits it
+# passes on the way are reported with why they were skipped.
 pending=()
 latest=
 for ((back = 0; back < LATEST_SEARCH_DEPTH; back++)); do
   sha=$(resolve_commit "main~$back") || fail "could not read main from GitHub"
-  if images_published "$sha"; then
+  if ! images_published "$sha"; then
+    pending+=("${sha:0:7} (no images yet)")
+    continue
+  fi
+  result=$(ci_result "$sha")
+  if [ "$result" = passed ]; then
     latest=$sha
     break
   fi
-  pending+=("${sha:0:7}")
+  pending+=("${sha:0:7} (tests $result)")
 done
-[ -n "$latest" ] || fail "none of the newest $LATEST_SEARCH_DEPTH commits on main has published images"
+[ -n "$latest" ] || fail "none of the newest $LATEST_SEARCH_DEPTH commits on main has published images and passed CI"
 
 report_pending() {
   if [ "${#pending[@]}" -gt 0 ]; then
-    echo "upgrade: ${#pending[@]} newer commit(s) on main have no images yet: ${pending[*]}"
-    echo "upgrade: run this again once they are published"
+    echo "upgrade: ${#pending[@]} newer commit(s) on main are not ready:"
+    printf '  %s\n' "${pending[@]}"
+    echo "upgrade: run this again once they are, or pass a commit hash to take one now"
   else
     echo "upgrade: nothing newer is pending on main"
   fi
@@ -79,6 +100,8 @@ current=$(sed -n 's/^LUMAVAULT_IMAGE_TAG=//p' .env)
 if [ "$#" -eq 1 ]; then
   target=$(resolve_commit "$1") || fail "GitHub does not know commit $1"
   images_published "$target" || fail "commit ${target:0:7} has no published images"
+  result=$(ci_result "$target")
+  [ "$result" = passed ] || echo "upgrade: warning: CI on main has not passed for ${target:0:7} (tests $result)"
 else
   target=$latest
 fi
@@ -149,5 +172,5 @@ echo "upgrade: now running ${target:0:7}"
 if [ "$target" = "$latest" ]; then
   report_pending
 else
-  echo "upgrade: the newest commit with images is ${latest:0:7}"
+  echo "upgrade: the newest commit with images that passed CI is ${latest:0:7}"
 fi

@@ -95,11 +95,7 @@ import {
   TEST_ENV,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
@@ -363,7 +359,6 @@ beforeAll(async () => {
     createTestDatabase(),
     startTestGateway(),
   ])
-  await pushAllSchemas(database)
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
     async getMovie(id: number) {

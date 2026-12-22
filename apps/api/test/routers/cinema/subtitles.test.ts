@@ -44,11 +44,7 @@ import {
   TEST_ENV,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import {
   ROOMY_DISK,
   startTestGateway,
@@ -310,7 +306,6 @@ async function uploadSubtitle(options: {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   gateway = new FakeGateway()
   ctx = createTestContext(database, { gateway, tmdb: fakeTmdb })
   app = createApp(ctx, await loadModules())
