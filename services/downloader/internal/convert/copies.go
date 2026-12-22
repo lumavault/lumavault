@@ -1,0 +1,288 @@
+package convert
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/gpu"
+)
+
+// ErrMisaligned marks a copy whose fragments do not start on the original's, so players could not
+// switch between the two.
+var ErrMisaligned = errors.New("copy does not line up with its original")
+
+// ToneMap is how a copy maps the original's dynamic range.
+type ToneMap int
+
+const (
+	ToneMapNone ToneMap = iota
+	ToneMapPQ
+	ToneMapHLG
+)
+
+// Copy is one H.264 copy to make, as the API plans it. Rates are in bits per second.
+type Copy struct {
+	Width, Height int
+	// AverageBitrate is the rate to aim at, and MaxBitrate the most any 2 seconds may use.
+	AverageBitrate, MaxBitrate int64
+	ToneMap                    ToneMap
+}
+
+// WithGPU lets c encode copies with the GPU features that work, and returns c. When a GPU encode
+// fails, c tries those features again and logs to log what broke.
+func (c *Converter) WithGPU(works gpu.Support, log *slog.Logger) *Converter {
+	c.gpu, c.log = works, log
+	return c
+}
+
+// Copies makes every H.264 copy of one converted video, a chunk at a time. It is not safe for
+// concurrent use.
+type Copies struct {
+	// Paths are the copies' files, in the order the copies were given. They are whole once Done.
+	Paths []string
+
+	c        *Converter
+	video    string
+	original fragmented
+	// matrix is the original's colour matrix when its tag is missing and ffmpeg would guess wrong.
+	matrix string
+	copies []Copy
+	gpu    gpu.Support
+	out    []copyOutput
+	// next is the original's fragment the next chunk starts at.
+	next int
+}
+
+// copyOutput is how far one copy's file has got.
+type copyOutput struct {
+	init []byte
+	size int64
+	// room is how many bits the encoder may still spend at once where the file ends.
+	room float64
+}
+
+// StartCopies reads the layout of video, a converted file's video piece, and prepares its copies
+// in dir. copies holds at least one, the largest first, and all share one tone-map, since they
+// share one original. It encodes nothing yet.
+func (c *Converter) StartCopies(ctx context.Context, video, dir string, copies []Copy) (*Copies, error) {
+	f, err := os.Open(video)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	original, err := readFragments(f, info.Size())
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", video, err)
+	}
+	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
+		return nil, err
+	}
+	j := &Copies{c: c, video: video, original: original, copies: copies, gpu: c.gpuSupport()}
+	for _, k := range copies {
+		j.Paths = append(j.Paths, filepath.Join(dir, fmt.Sprintf("copy.%dx%d%s", k.Width, k.Height, constants.ConvertedExt)))
+	}
+	if j.matrix, err = j.missingMatrix(ctx); err != nil {
+		return nil, err
+	}
+	j.restart()
+	return j, nil
+}
+
+// restart forgets every chunk made so far.
+func (j *Copies) restart() {
+	j.next = 0
+	j.out = make([]copyOutput, len(j.copies))
+}
+
+// Done reports whether every chunk is made.
+func (j *Copies) Done() bool {
+	return j.next == len(j.original.fragments)
+}
+
+// EncodeNext waits for the heavy lane's slot, encodes the next chunk of every copy in one ffmpeg
+// run and adds it to their files. After an error the same chunk can be tried again. When the GPU
+// turns out to have stopped working, the copies start over on the CPU, since one file cannot mix
+// two encoders.
+func (j *Copies) EncodeNext(ctx context.Context) error {
+	if j.Done() {
+		return nil
+	}
+	if err := j.c.heavy.acquire(ctx); err != nil {
+		return err
+	}
+	defer j.c.heavy.release()
+	end := j.chunkEnd()
+	err := j.encodeChunk(ctx, end)
+	if err == nil {
+		j.next = end
+		return nil
+	}
+	if ctx.Err() == nil && j.usesGPU() {
+		if works := j.c.recheckGPU(ctx); (j.gpu.QuickSyncH264 && !works.QuickSyncH264) || (j.toneMapsOnGPU() && !works.Libplacebo) {
+			j.gpu = works
+			j.restart()
+			return nil
+		}
+	}
+	return err
+}
+
+func (j *Copies) toneMapsOnGPU() bool {
+	return j.gpu.Libplacebo && j.copies[0].ToneMap != ToneMapNone
+}
+
+func (j *Copies) usesGPU() bool {
+	return j.gpu.QuickSyncH264 || j.toneMapsOnGPU()
+}
+
+func (c *Converter) gpuSupport() gpu.Support {
+	c.gpuMu.Lock()
+	defer c.gpuMu.Unlock()
+	return c.gpu
+}
+
+// recheckGPU tries the GPU again and drops the features that stopped working until a restart.
+func (c *Converter) recheckGPU(ctx context.Context) gpu.Support {
+	works := gpu.Probe(ctx, c.log)
+	c.gpuMu.Lock()
+	defer c.gpuMu.Unlock()
+	if ctx.Err() != nil {
+		return c.gpu
+	}
+	c.gpu.QuickSyncH264 = c.gpu.QuickSyncH264 && works.QuickSyncH264
+	c.gpu.QuickSyncHEVC = c.gpu.QuickSyncHEVC && works.QuickSyncHEVC
+	c.gpu.Libplacebo = c.gpu.Libplacebo && works.Libplacebo
+	return c.gpu
+}
+
+// chunkEnd is the fragment after the next chunk: the first one that starts a full chunk length
+// after it, or the end of the film.
+func (j *Copies) chunkEnd() int {
+	all := j.original.fragments
+	length := int64(j.c.limits.copyChunk.Seconds() * float64(j.original.timescale))
+	for i := j.next + 1; i < len(all); i++ {
+		if all[i].showStart()-all[j.next].showStart() >= length {
+			return i
+		}
+	}
+	return len(all)
+}
+
+// showEnd is when fragment i of the original stops being shown.
+func (j *Copies) showEnd(i int) int64 {
+	if i+1 < len(j.original.fragments) {
+		return j.original.fragments[i+1].showStart()
+	}
+	f := j.original.fragments[i]
+	return f.showStart() + f.duration()
+}
+
+// encodeChunk encodes the original's fragments from next up to end and adds them to every copy.
+func (j *Copies) encodeChunk(ctx context.Context, end int) error {
+	chunks := make([]string, len(j.copies))
+	for i, path := range j.Paths {
+		chunks[i] = strings.TrimSuffix(path, constants.ConvertedExt) + ".chunk" + constants.ConvertedExt
+		defer os.Remove(chunks[i])
+	}
+	length := j.showEnd(end-1) - j.original.fragments[j.next].showStart()
+	w := watch{
+		duration:   time.Duration(float64(length) / float64(j.original.timescale) * float64(time.Second)),
+		sizeOf:     chunks[0],
+		background: true,
+	}
+	if err := runFFmpeg(ctx, j.c.limits, w, j.args(end, chunks)); err != nil {
+		return fmt.Errorf("encode copies: %w", err)
+	}
+	// Every copy is checked and written before any counts as done, so a retry redoes them all.
+	done := make([]copyOutput, len(j.copies))
+	for i := range j.copies {
+		var err error
+		if done[i], err = j.join(i, chunks[i], end); err != nil {
+			return fmt.Errorf("join %s: %w", filepath.Base(j.Paths[i]), err)
+		}
+	}
+	j.out = done
+	return nil
+}
+
+// join adds the chunk file to copy i, on the times of the original's fragments from next to end.
+func (j *Copies) join(i int, chunk string, end int) (copyOutput, error) {
+	out := j.out[i]
+	src, err := os.Open(chunk)
+	if err != nil {
+		return out, err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return out, err
+	}
+	made, err := readFragments(src, info.Size())
+	if err != nil {
+		return out, err
+	}
+	want := j.original.fragments[j.next:end]
+	if len(made.fragments) != len(want) || made.timescale != j.original.timescale {
+		return out, fmt.Errorf("%w: %d fragments, want %d", ErrMisaligned, len(made.fragments), len(want))
+	}
+	if out.init != nil && !bytes.Equal(out.init, made.init) {
+		return out, fmt.Errorf("%w: the encoder's header changed between chunks", ErrMisaligned)
+	}
+
+	dst, err := os.OpenFile(j.Paths[i], os.O_CREATE|os.O_WRONLY, constants.CopyFilePerm)
+	if err != nil {
+		return out, err
+	}
+	defer dst.Close()
+	// Drops what a failed try of this chunk may have left.
+	if err := dst.Truncate(out.size); err != nil {
+		return out, err
+	}
+	if _, err := dst.Seek(out.size, 0); err != nil {
+		return out, err
+	}
+	if out.init == nil {
+		out.init = made.init
+		if _, err := dst.Write(made.init); err != nil {
+			return out, err
+		}
+	}
+	// ffmpeg may move a chunk's times as a whole to fit the encoder's reordering.
+	shift := want[0].showStart() - made.fragments[0].showStart()
+	for n, f := range made.fragments {
+		if f.showStart()+shift != want[n].showStart() {
+			return out, fmt.Errorf("%w: fragment %d starts at %d, want %d", ErrMisaligned, j.next+n, f.showStart()+shift, want[n].showStart())
+		}
+		f = retime(f, want[n], shift, j.showEnd(j.next+n))
+		if err := writeFragment(dst, src, f, uint32(j.next+n+1)); err != nil {
+			return out, err
+		}
+		out.spend(f, j.copies[i], j.original.timescale)
+	}
+	if out.size, err = dst.Seek(0, 1); err != nil {
+		return out, err
+	}
+	return out, dst.Close()
+}
+
+// spend follows the encoder's buffer through the frames of f, so the next chunk starts with only
+// the room this one left and the cap holds across the join.
+func (o *copyOutput) spend(f fragment, k Copy, timescale int64) {
+	rate, buffer := encoderRates(k)
+	for _, s := range f.samples {
+		left := max(0, o.room-float64(s.size)*8)
+		o.room = min(float64(buffer), left+float64(rate)*float64(s.duration)/float64(timescale))
+	}
+}

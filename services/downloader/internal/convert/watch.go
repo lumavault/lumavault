@@ -18,13 +18,15 @@ import (
 // points at the machine, such as a hung disk, rather than at the file.
 var ErrStalled = errors.New("stopped making progress")
 
-// limits are the stall rules for one run. Tests shorten them.
+// limits are the stall rules for one run, and the length of film one chunk of a copy covers. Tests
+// shorten them.
 type limits struct {
 	stall     time.Duration
 	endBase   time.Duration
 	endPerGiB time.Duration
 	probe     time.Duration
 	ocr       time.Duration
+	copyChunk time.Duration
 }
 
 var defaultLimits = limits{
@@ -33,15 +35,17 @@ var defaultLimits = limits{
 	endPerGiB: constants.FFmpegEndPerGiB,
 	probe:     constants.FFprobeTimeout,
 	ocr:       constants.OCRTrackTimeout,
+	copyChunk: constants.CopyChunkLength,
 }
 
 // watch says how to judge one ffmpeg run's progress. duration is the source's length, or zero
 // when unknown; sizeOf is the file whose size sets the end deadline. report, when set, hears how
-// far into the source each change in progress is.
+// far into the source each change in progress is. A background run gives way to everything else.
 type watch struct {
-	duration time.Duration
-	sizeOf   string
-	report   func(done time.Duration)
+	duration   time.Duration
+	sizeOf     string
+	report     func(done time.Duration)
+	background bool
 }
 
 // ProgressFunc hears how far the main conversion is into the source, and the source's length.
@@ -113,7 +117,11 @@ func runFFmpeg(ctx context.Context, lim limits, w watch, args []string) error {
 	}()
 
 	args = append([]string{"-progress", "pipe:1", "-nostats"}, args...)
-	err := run(ctx, constants.FFmpegBinary, args, pw)
+	bin := constants.FFmpegBinary
+	if w.background {
+		bin, args = background(args)
+	}
+	err := run(ctx, bin, args, pw)
 	pw.Close()
 	cancel(nil)
 	<-watched
