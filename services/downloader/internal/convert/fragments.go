@@ -258,8 +258,8 @@ func retime(f, like fragment, shift, next int64) fragment {
 	order := slices.Sorted(slices.Values(shown))
 	decode := make([]int64, len(shown)+1)
 	length := like.duration()
-	// A film can end on one frame that lasts no time.
-	shownFor := max(1, next-like.showStart())
+	// A film can end on frames held for longer than its last fragment lasts, or for no time.
+	shownFor := max(next-like.showStart(), order[len(order)-1]-order[0]+1)
 	for i, at := range order {
 		decode[i] = like.decodeStart + (at-order[0])*length/shownFor
 	}

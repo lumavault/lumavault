@@ -108,7 +108,7 @@ func checkLinesUp(t *testing.T, original, copied string) {
 		t.Errorf("frames are not shown at the original's times")
 	}
 	// A full decode finds a broken join or a wrong frame offset.
-	out, err := exec.Command("ffmpeg", "-v", "warning", "-i", copied, "-f", "null", "-").CombinedOutput()
+	out, err := exec.Command("ffmpeg", "-v", "warning", "-i", copied, "-fps_mode", "passthrough", "-enc_time_base", "demux", "-f", "null", "-").CombinedOutput()
 	if err != nil || len(out) > 0 {
 		t.Errorf("decode: %v: %s", err, out)
 	}
@@ -149,6 +149,10 @@ func TestCopiesLineUpWithTheOriginal(t *testing.T) {
 			"-x265-params", "log-level=error:open-gop=1:keyint=60:min-keyint=60:bframes=4:b-adapt=0:scenecut=0"},
 		// No reordering, so the original's first frame has no room before it.
 		"av1": {"-c:v", "libsvtav1", "-preset", "12", "-g", "60", "-pix_fmt", "yuv420p"},
+		// The last frame is held for longer than the last fragment lasts.
+		"held last frame": {"-vf", "select='lt(t,11.5)+gte(t,15.9)'", "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", "3", "-g", "48", "-sc_threshold", "0", "-pix_fmt", "yuv420p"},
+		// ffmpeg guesses another frame rate for the later chunks.
+		"changing frame rate": {"-vf", "fps=60,select='gte(t,8)+not(mod(n,3))'", "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-g", "40", "-pix_fmt", "yuv420p"},
 		// Its keyframe interval passes the usual keyint of 600 frames.
 		"sixty frames per second": {"-r", "60", "-c:v", "libx264", "-preset", "ultrafast", "-g", "700", "-keyint_min", "700", "-sc_threshold", "0", "-pix_fmt", "yuv420p"},
 	} {
@@ -251,10 +255,6 @@ func TestInterlacedOriginalsKeepTheirFrameTimes(t *testing.T) {
 }
 
 func TestUntaggedHDCopiesKeepTheirColours(t *testing.T) {
-	// Players take an untagged HD picture as BT.709, so the copy must hold the same numbers.
-	video := clip(t, "color=c=0x2060c0:s=1280x720:r=24:d=3,scale=out_color_matrix=bt709,format=yuv420p,setparams=colorspace=unknown",
-		"-c:v", "libx264", "-preset", "ultrafast")
-	j := makeCopies(t, time.Minute, video, copy360)
 	pixel := func(path string) []byte {
 		out, err := exec.Command("ffmpeg", "-v", "error", "-i", path, "-frames:v", "1", "-vf", "crop=2:2", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-").Output()
 		if err != nil {
@@ -262,10 +262,16 @@ func TestUntaggedHDCopiesKeepTheirColours(t *testing.T) {
 		}
 		return out
 	}
-	want, got := pixel(video), pixel(j.Paths[0])
-	for i := range want {
-		if d := int(want[i]) - int(got[i]); d < -2 || d > 2 {
-			t.Fatalf("pixel = %v, want %v", got, want)
+	// The second is a wide film with its black bars cropped off.
+	for size, k := range map[string]Copy{"1280x720": copy360, "1280x536": {Width: 640, Height: 268, AverageBitrate: 700_000, MaxBitrate: 1_000_000}} {
+		// An untagged HD picture is BT.709, so the copy must hold the same numbers.
+		video := clip(t, "color=c=0x2060c0:s="+size+":r=24:d=3,scale=out_color_matrix=bt709,format=yuv420p,setparams=colorspace=unknown",
+			"-c:v", "libx264", "-preset", "ultrafast")
+		want, got := pixel(video), pixel(makeCopies(t, time.Minute, video, k).Paths[0])
+		for i := range want {
+			if d := int(want[i]) - int(got[i]); d < -2 || d > 2 {
+				t.Fatalf("%s: pixel = %v, want %v", size, got, want)
+			}
 		}
 	}
 }

@@ -24,13 +24,14 @@ func (j *Copies) input(end int) string {
 // tagged or ffmpeg's own guess is right.
 func (j *Copies) missingMatrix(ctx context.Context) (string, error) {
 	var out strings.Builder
-	args := []string{"-v", "error", "-print_format", "json", "-select_streams", "v:0", "-show_entries", "stream=color_space,height", j.input(1)}
+	args := []string{"-v", "error", "-print_format", "json", "-select_streams", "v:0", "-show_entries", "stream=color_space,width,height", j.input(1)}
 	if err := runProbe(ctx, j.c.limits, args, &out); err != nil {
 		return "", err
 	}
 	var parsed struct {
 		Streams []struct {
 			ColorSpace string `json:"color_space"`
+			Width      int    `json:"width"`
 			Height     int    `json:"height"`
 		} `json:"streams"`
 	}
@@ -41,7 +42,7 @@ func (j *Copies) missingMatrix(ctx context.Context) (string, error) {
 		return "", ErrNoVideo
 	}
 	s := parsed.Streams[0]
-	if (s.ColorSpace == "" || s.ColorSpace == "unknown") && s.Height >= constants.UntaggedBT709MinHeight {
+	if (s.ColorSpace == "" || s.ColorSpace == "unknown") && (s.Width >= constants.UntaggedBT709MinWidth || s.Height >= constants.UntaggedBT709MinHeight) {
 		return "bt709", nil
 	}
 	return "", nil
@@ -75,7 +76,11 @@ func (j *Copies) args(end int, chunks []string) []string {
 		} else {
 			args = append(args, "-c:v", "libx264", "-preset", constants.CopySoftwarePreset, "-forced-idr", "1", "-sc_threshold", "0")
 		}
+		// ffmpeg guesses the frame rate from each chunk alone, and the encoders put it and the level
+		// it needs in the file's header, which has to be the same for every chunk.
+		level := j.level(k)
 		args = append(args,
+			"-level", strconv.Itoa(level), "-bsf:v", fmt.Sprintf("h264_metadata=level=%d:tick_rate=%d:fixed_frame_rate_flag=0", level, 2*j.original.timescale),
 			"-bf", constants.CopyBFrames, "-profile:v", "high", "-flags", "+cgop", "-g", strconv.Itoa(keyint),
 			"-b:v", strconv.FormatInt(k.AverageBitrate, 10), "-maxrate", strconv.FormatInt(rate, 10), "-bufsize", strconv.FormatInt(buffer, 10),
 		)
@@ -149,6 +154,25 @@ func (j *Copies) filters(end int) string {
 func background(args []string) (string, []string) {
 	script := "echo " + constants.CopyOOMScoreAdj + " 2>/dev/null >/proc/self/oom_score_adj; exec nice -n " + constants.CopyNiceness + ` "$0" "$@"`
 	return "sh", append([]string{"-c", script, constants.FFmpegBinary}, args...)
+}
+
+// level is the lowest H.264 level that fits copy k at the original's fastest fragment.
+func (j *Copies) level(k Copy) int {
+	blocks := int64((k.Width+15)/16) * int64((k.Height+15)/16)
+	all := j.original.fragments
+	var perSecond float64
+	for i, f := range all {
+		// The last one can be a single frame, which says nothing about the rate.
+		if d := f.duration(); d > 0 && (i < len(all)-1 || i == 0) {
+			perSecond = max(perSecond, float64(int64(len(f.samples))*blocks*j.original.timescale)/float64(d))
+		}
+	}
+	for _, l := range constants.H264Levels {
+		if blocks <= l.FrameBlocks && perSecond <= float64(l.BlocksPerSecond) {
+			return l.IDC
+		}
+	}
+	return constants.H264Levels[len(constants.H264Levels)-1].IDC
 }
 
 // encoderRates are the peak rate and buffer that keep copy k under its cap over any 2 seconds.
