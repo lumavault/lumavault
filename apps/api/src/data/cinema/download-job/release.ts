@@ -1,8 +1,6 @@
 // When an episode counts as released, so a job queued before then waits for it.
-import { RELEASE_LEAD_DAYS } from './constants.js'
+import { DAY_MS, RELEASE_LEAD_DAYS } from './constants.js'
 import type { DownloadJobRow } from './types.js'
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * The release time for a TMDB air date (YYYY-MM-DD): 00:00 UTC, a set number of days before
@@ -21,6 +19,14 @@ export function releaseTimeForAirDate(airDate: string | null): Date | null {
 export function isReleased(airDate: string | null, now: Date): boolean {
   const releaseAt = releaseTimeForAirDate(airDate)
   return releaseAt !== null && releaseAt <= now
+}
+
+/** True when a movie with this TMDB release date is out: its date is today or earlier, in UTC. */
+export function isMovieReleased(
+  releaseDate: string | null,
+  now: Date,
+): boolean {
+  return releaseDate !== null && releaseDate <= now.toISOString().slice(0, 10)
 }
 
 /** True when the job's release time is still ahead, so no source may be asked for it yet. */

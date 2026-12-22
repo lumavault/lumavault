@@ -3,6 +3,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import {
+  isMovieReleased,
   isReleased,
   isWaitingForRelease,
   releaseTimeForAirDate,
@@ -294,7 +295,7 @@ export async function planRequest(
       throw titleInLibraryError()
     }
     // A movie cannot wait for its release yet, so one not out, or with no date, is refused.
-    if (!isReleased(movie.releaseDate, now)) {
+    if (!isMovieReleased(movie.releaseDate, now)) {
       throw movieNotReleasedError()
     }
     return [

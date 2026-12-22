@@ -677,6 +677,19 @@ describe('RequestTitle', () => {
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
   })
 
+  it('refuses a movie dated tomorrow and plans one dated today', async () => {
+    const target = {
+      kind: 'movie' as const,
+      tmdbMovieId: UPCOMING_MOVIE_TMDB_ID,
+    }
+    const plan = (now: Date) =>
+      codeOf(planRequest(ctx, target, alice.id, 'when_ready', now))
+    expect(await plan(new Date('2998-12-31T23:59:59Z'))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect(await plan(new Date('2999-01-01T00:00:00Z'))).toBe('ok')
+  })
+
   it('refuses an episode with no air date and queues nothing', async () => {
     expect(await codeOf(request(alice, episodeTarget(2, 4)))).toBe(
       Code.FailedPrecondition,
