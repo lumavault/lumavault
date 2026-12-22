@@ -311,6 +311,8 @@ func TestSeasonPackJobsReportOnlyTheirOwnBytesAndPieces(t *testing.T) {
 		{Path: "Show.S01E02.mkv", Data: make([]byte, 16*pieceLen)},
 	}, seedtest.Options{Name: "Show S01", PieceLength: pieceLen, UploadBytesPerSecond: 512 << 10})
 	api := newFakeAPI(torrentJob("job-1", seed, 0), torrentJob("job-2", seed, 1))
+	// Reports go out on a timer, so a job this small could finish before its final total is sent.
+	gateSaving(t, api)
 	h := start(t, api, torrentFetcher(t), 6)
 	h.waitDone(t, 2)
 	h.shutdown()
