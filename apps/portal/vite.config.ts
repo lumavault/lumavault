@@ -1,3 +1,4 @@
+import { liveNas } from '@lumavault/ui/vite'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
@@ -8,6 +9,7 @@ export default defineConfig({
     tanstackRouter({ target: 'react', autoCodeSplitting: true }),
     react(),
     tailwindcss(),
+    liveNas('portal'),
   ],
   server: {
     port: 3000,

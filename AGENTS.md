@@ -149,6 +149,7 @@ Better:
 - `make test` — Run Go unit/integration tests (`go test -race ./...`) and SDK/app tests.
 - `make build` — Compile `core/cmd/lumavault` and workspace packages.
 - `make dev` — Run the Gateway, API, and Portal with development settings, against Postgres and Mailpit from `docker compose up -d`. Ctrl-C stops it.
+- `pnpm --filter @lumavault/portal dev:nas` (or `@lumavault/cinema`) — Run one web app on the Mac against the live NAS API, for trying UI changes on real data. See [Try local UI changes against the NAS](docs/NAS.md#try-local-ui-changes-against-the-nas).
 - `DB_SCHEMA=<schema> pnpm --filter @lumavault/api db:generate` — Generate a SQL migration for one Postgres schema (`auth`, `iam`, `photos`, `cinema`, `arcade`) into `apps/api/migrations/<schema>/`. After changing Better Auth plugins, run `pnpm --filter @lumavault/api auth:generate` first.
 - `pnpm --filter @lumavault/api db:migrate` — Apply pending migrations for all schemas in order (`auth`, `iam`, then apps). The API does not migrate on startup: its `dev` script runs this first, CI runs it before the API, and the NAS stack's `migrate` service dumps Postgres before running it.
 - `pnpm --filter @lumavault/api db:baseline` — One-time helper to stamp baseline migrations onto an existing `db:push` database without touching data.

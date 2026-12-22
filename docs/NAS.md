@@ -473,6 +473,34 @@ Stop everything. Stopped containers stay stopped across reboots until the next `
 docker compose stop
 ```
 
+## Try local UI changes against the NAS
+
+Run the Portal or Cinema web app from your Mac against the NAS's real data. Vite on your Mac
+forwards `/api` to the NAS API and makes the calls look like they came from the real web app,
+so no NAS setting has to change. Run these from the repo on your Mac, not on the NAS. In a
+fresh checkout, run `make sdk/web/dist/index.js` once first to build the generated code.
+
+```bash
+pnpm --filter @lumavault/portal dev:nas
+```
+
+```bash
+pnpm --filter @lumavault/cinema dev:nas
+```
+
+Then open http://localhost:3000 (Portal) or http://localhost:3002 (Cinema) and sign in on the
+Portal. Cinema shares the sign-in.
+
+- The NAS domain comes from `LUMAVAULT_DOMAIN` in the shell, or else from the main checkout's
+  `.env`. Never commit it.
+- This is live data. Everything you click really happens on the NAS. A red LIVE NAS badge at
+  the top of every page reminds you.
+- Sign in with your password. Passkeys and email links are tied to the real domain, so they
+  do not work here.
+- Use Chrome. The NAS's session cookie is marked secure, which Chrome accepts on `localhost`
+  but Safari may not.
+- The Mac must reach `api.<domain>`, and `storage.<domain>` for uploads and playback.
+
 ## Upgrade
 
 Sign in to the NAS over SSH and run the upgrade script in the stack folder:
