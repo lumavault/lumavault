@@ -164,10 +164,13 @@ function hasBothLanguages(
   const { languages } = candidate
   const namesMain = languages.includes(wanted.main)
   // One named language may be just the dub, but two without the main audio are the whole list.
+  // Hindi may come from India's flag, which add-ons also put on Telugu or Tamil releases.
+  const mayHaveMain =
+    namesMain ||
+    languages.length < 2 ||
+    (INDIAN_LANGUAGES.has(wanted.main) && languages.includes('hi'))
   const multiHasMain =
-    candidate.multiAudio &&
-    wanted.trustMultiAudio &&
-    (namesMain || languages.length < 2)
+    candidate.multiAudio && wanted.trustMultiAudio && mayHaveMain
   return multiHasMain || (namesMain && languages.includes(wanted.second))
 }
 

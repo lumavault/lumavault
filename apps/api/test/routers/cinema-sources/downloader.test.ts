@@ -1826,9 +1826,7 @@ describe('swapping in an upgraded copy', () => {
     }
 
     it('serves the old file through the Copying step, then swaps once with every copy', async () => {
-      const old = await storedCopy({
-        addedAt: new Date('2026-01-01T00:00:00Z'),
-      })
+      const old = await storedCopy({ addedAt: new Date('2026-01-01T00:00:00Z') })
       const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
       const client = sourcesClient(admin.headers)
       const lease = { jobId, leaseToken: task.leaseToken }
@@ -2088,7 +2086,9 @@ describe('swapping in an upgraded copy', () => {
       const before = await inFlight()
       await createInstanceSettingsIfMissing(ctx.db)
       const used = await getPoolUsedBytes(ctx, ctx.db)
-      await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: used })
+      await ctx.db
+        .update(iamInstanceSettings)
+        .set({ storageLimitBytes: used })
       try {
         // The job's own estimate still holds room for its file, but none for a copy.
         expect(await codeOf(prepare(1n))).toBe('ok')
@@ -2327,10 +2327,7 @@ describe('WaitForStorage', () => {
       kind: 'storage_wait',
       details: { error: expect.stringContaining('gave up the h264_720p copy') },
     })
-    expect(events.at(-1)?.details).not.toHaveProperty(
-      'retryAt',
-      expect.anything(),
-    )
+    expect(events.at(-1)?.details).not.toHaveProperty('retryAt', expect.anything())
 
     const redownload = await waitedLong('redownload')
     expect(redownload.res.gaveUp).toBe(false)

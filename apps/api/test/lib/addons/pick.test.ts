@@ -1330,6 +1330,30 @@ describe('rankCandidates with both wanted languages', () => {
     ])
   })
 
+  it('takes the flag of India on a Multi release of a Telugu title as maybe Telugu', () => {
+    const [flagged] = normalizeStreams(
+      {
+        streams: [
+          {
+            name: 'Torrentio',
+            title: 'RRR 2022 1080p WEB-DL Multi Audio\n👤 60\n🇬🇧 / 🇮🇳',
+            infoHash: GOOD_HASH,
+            fileIdx: 0,
+          },
+        ],
+      },
+      'RRR',
+      null,
+    )
+    expect(flagged).toMatchObject({ multiAudio: true, languages: ['en', 'hi'] })
+    const telugu = candidate('telugu', { languages: ['te'], seeders: 60 })
+    const ranked = rankCandidates(
+      [telugu, flagged!],
+      show('te', { originalLanguage: 'te' }),
+    )
+    expect(labels(ranked)).toEqual([flagged!.label, 'telugu'])
+  })
+
   it('still puts a known-bad hash last', () => {
     const ranked = rankCandidates(
       [

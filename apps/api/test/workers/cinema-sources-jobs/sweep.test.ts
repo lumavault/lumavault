@@ -117,8 +117,9 @@ let onAsk: (() => Promise<void>) | null
 let seriesDown: boolean
 // How many times add-ons were asked, by kind of title.
 let asks: { movie: number; series: number }
-// The original language TMDB gives for every movie.
+// The original language TMDB gives for every movie and every series.
 let movieLanguage: string
+let seriesLanguage: string
 
 const fakeAddons: AddonClient = {
   async getManifest() {
@@ -225,7 +226,7 @@ beforeAll(async () => {
       return movieLanguage
     },
     async getSeriesOriginalLanguage() {
-      return 'en'
+      return seriesLanguage
     },
   }
   database = await createTestDatabase()
@@ -242,6 +243,7 @@ beforeEach(async () => {
   seriesDown = false
   asks = { movie: 0, series: 0 }
   movieLanguage = 'ja'
+  seriesLanguage = 'en'
   await database.db.delete(cinemaDownloadJobs)
   await database.db.delete(cinemaReleaseHistory)
   await database.db.delete(cinemaSources)
@@ -373,6 +375,32 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const row = await readJob(job.id)
     expect(row.candidates!.map((c) => c.streamTitle)).toEqual(['english'])
     expect(row.originalLanguage).toBe('en')
+  })
+
+  it('puts both languages ahead of 4K for an episode but not for a movie', async () => {
+    seriesLanguage = 'ja'
+    streams.set(ALPHA_URL, [
+      torrent('4k-japanese', 60, { languages: ['ja'], resolution: '2160p' }),
+      torrent('1080p-dual', 10, { multiAudio: true }),
+    ])
+    await updateQualitySettings(ctx.db, {
+      whenReadyPreset: '4k',
+      upgradePreset: '4k',
+    })
+    const episode = await queue({
+      kind: 'episode',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+    const movie = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    const titles = async (id: string) =>
+      (await readJob(id)).candidates!.map((c) => c.streamTitle)
+    expect(await titles(episode.id)).toEqual(['1080p-dual', '4k-japanese'])
+    expect(await titles(movie.id)).toEqual(['4k-japanese', '1080p-dual'])
   })
 
   it('downloads RRR in Telugu when no release has the Hindi it is set to', async () => {

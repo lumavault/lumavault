@@ -44,9 +44,9 @@ export type FailAttemptOutcome =
  * Fails a job's current candidate: records the failed release, drops it from queued sibling
  * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
  * every attempt. A race that failed before any winner instead falls back to its candidates one
- * at a time. A job whose last candidates lacked its audio language may go back to the queue
- * instead, to have every release ranked again for its fallback language. FailDownloadJob and
- * the lease sweep both use it. Lock the job first.
+ * at a time. A job that missingAudioPlan gives a fallback language goes back to the queue
+ * instead, to have every release ranked again for it. FailDownloadJob and the lease sweep both
+ * use it. Lock the job first.
  */
 export async function failDownloadAttempt(
   tx: DbOrTx,
@@ -73,8 +73,8 @@ export async function failDownloadAttempt(
 }
 
 // Moves the job to the candidate at attempts. Past the attempt limit or the candidate list, it
-// follows the job's missing audio choice when candidates lacked its language, and otherwise
-// ends it Unavailable.
+// queues it again when missingAudioPlan gives a fallback language, and otherwise ends it
+// Unavailable.
 async function moveToCandidate(
   tx: DbOrTx,
   job: DownloadJobRow,
