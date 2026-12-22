@@ -48,8 +48,8 @@ type Stream struct {
 }
 
 // Converter runs ffmpeg with a cap on conversions at once. Conversions that copy the video wait
-// in the light lane and those that encode it in the heavy lane, so a copy never waits behind an
-// encode, which can take hours. Every job, whatever its source, shares one Converter.
+// in the light lane and those that encode it in the heavy lane, so a copy never waits for the slot
+// of an encode, which can take hours. Every job, whatever its source, shares one Converter.
 type Converter struct {
 	limits limits
 	light  lane
