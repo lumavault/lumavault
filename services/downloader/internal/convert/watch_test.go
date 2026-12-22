@@ -12,12 +12,12 @@ import (
 )
 
 // fakeTools puts fake ffprobe and ffmpeg scripts first on PATH. ffprobe reports one video
-// stream ten seconds long.
+// and one audio stream ten seconds long.
 func fakeTools(t *testing.T, ffprobe, ffmpeg string) {
 	t.Helper()
 	dir := t.TempDir()
 	if ffprobe == "" {
-		ffprobe = `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}'`
+		ffprobe = `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"index":1,"codec_type":"audio","codec_name":"aac"}]}'`
 	}
 	for name, body := range map[string]string{"ffprobe": ffprobe, "ffmpeg": ffmpeg} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
@@ -119,7 +119,7 @@ func TestConvertReportsTheMainConversionsProgress(t *testing.T) {
 }
 
 func TestConvertReportsNoProgressForASourceOfUnknownLength(t *testing.T) {
-	fakeTools(t, `echo '{"format":{},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}'`,
+	fakeTools(t, `echo '{"format":{},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"index":1,"codec_type":"audio","codec_name":"aac"}]}'`,
 		`printf 'out_time_us=2000000\nprogress=continue\n'`)
 	if got := convertWithProgress(t); len(got) != 0 {
 		t.Errorf("progress = %v, want none", got)

@@ -3,6 +3,7 @@ package convert
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -82,6 +83,18 @@ func TestConvertNeedsVideo(t *testing.T) {
 	}
 	if _, err := New(1).Convert(context.Background(), src, filepath.Join(t.TempDir(), "hls"), ""); !errors.Is(err, ErrNoVideo) {
 		t.Errorf("err = %v, want ErrNoVideo", err)
+	}
+}
+
+func TestConvertRefusesASilentFileBeforeRunningFFmpeg(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	fakeTools(t, `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}'`,
+		"touch '"+marker+"'")
+	if _, err := convertFake(t, fastConverter()); !errors.Is(err, ErrNoAudio) {
+		t.Errorf("err = %v, want ErrNoAudio", err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat marker = %v, want ffmpeg never run", err)
 	}
 }
 

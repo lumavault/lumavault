@@ -25,6 +25,10 @@ import (
 // ErrNoVideo marks a file with no video stream to convert.
 var ErrNoVideo = errors.New("file has no video stream")
 
+// ErrNoAudio marks a file with no audio track. The API refuses such a file, so it fails before
+// any ffmpeg run.
+var ErrNoAudio = errors.New("file has no audio track")
+
 // Stream is one probed stream, with the fields the conversion rule needs.
 type Stream struct {
 	Index           int
@@ -96,6 +100,10 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 	if !ok {
 		return HLS{}, ErrNoVideo
 	}
+	audio := audioOrder(streams, language)
+	if len(audio) == 0 {
+		return HLS{}, ErrNoAudio
+	}
 	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
 		return HLS{}, err
 	}
@@ -112,7 +120,7 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 	if err != nil {
 		return HLS{}, fmt.Errorf("hls video: %w", err)
 	}
-	out.Tracks, err = c.audioTracks(ctx, src, dir, audioOrder(streams, language), duration)
+	out.Tracks, err = c.audioTracks(ctx, src, dir, audio, duration)
 	if err != nil {
 		return HLS{}, err
 	}

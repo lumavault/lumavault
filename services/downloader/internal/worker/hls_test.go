@@ -3,9 +3,11 @@ package worker
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 )
 
@@ -88,21 +90,24 @@ func TestSingleAudioDownloadStoresHLS(t *testing.T) {
 	h.assertTempEmpty(t)
 }
 
-func TestSilentDownloadStoresHLSVideoWithNoTracks(t *testing.T) {
-	path, data := localFile(t, 1024)
+func TestSilentDownloadBlamesTheRelease(t *testing.T) {
+	path, _ := localFile(t, 1024)
 	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
-	h := start(t, api, localFetcher{path}, 1, options{converter: hlsConverter{}})
+	h := start(t, api, localFetcher{path}, 1, options{converter: hlsConverter{err: convert.ErrNoAudio}})
 	h.waitDone(t, 1)
 	h.shutdown()
 	api.mu.Lock()
 	defer api.mu.Unlock()
 
-	finish := api.finishes["job-1"]
-	if _, got, ok := h.gateway.Object(finish.GetHlsVideoObjectId()); !ok || string(got) != string(data) {
-		t.Error("the HLS video piece was not stored")
+	want := []cinemav1.DownloadFailureKind{cinemav1.DownloadFailureKind_DOWNLOAD_FAILURE_KIND_RELEASE}
+	if got := api.failKinds["job-1"]; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
 	}
-	if n := len(finish.GetAudioTracks()); n != 0 {
-		t.Errorf("finished with %d audio tracks, want none", n)
+	if fails := api.failures["job-1"]; len(fails) != 1 || !strings.Contains(fails[0], "no audio track") {
+		t.Errorf("failures = %q, want one naming the missing audio", fails)
+	}
+	if puts := h.gateway.Puts(); puts != 0 {
+		t.Errorf("uploaded %d chunks, want none", puts)
 	}
 	h.assertTempEmpty(t)
 }
