@@ -98,7 +98,7 @@ interface PreparingScreenProps {
   live?: TitleLiveStats
 }
 
-// Shown while a Play now or Wait for quality title is on its way, with overall progress and steps.
+// Shown while a Play now title is on its way, with overall progress and steps.
 export function PreparingScreen({
   step,
   percent,

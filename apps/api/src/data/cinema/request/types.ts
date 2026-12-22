@@ -18,7 +18,7 @@ export interface MyRequestItem {
   finished: boolean
 }
 
-/** The requests left on a job: the highest priority, null when none is left, and whether any is Play now or Wait for quality. */
+/** The requests left on a job: the highest priority, null when none is left, and whether any is Play now. */
 export interface RemainingRequests {
   priority: RequestPriorityValue | null
   hasRelayMode: boolean

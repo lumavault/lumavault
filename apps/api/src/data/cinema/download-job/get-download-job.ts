@@ -49,8 +49,7 @@ export function isActiveJob(): SQL {
 }
 
 /**
- * Orders Play now and Wait for quality jobs before When ready ones (false sorts first), in one
- * tier, matching the claim index.
+ * Orders Play now jobs before Download ones (false sorts first), matching the claim index.
  */
 export function whenReadyLast(): SQL {
   return sql`(${cinemaDownloadJobs.mode} = 'when_ready')`
@@ -67,7 +66,7 @@ export function episodeOrder(): SQL[] {
 
 /**
  * The order queued jobs are claimed in: requests, then upgrades, then re-downloads, then Play
- * now and Wait for quality in one tier, then the highest priority, then the oldest, then season
+ * now before Download, then the highest priority, then the oldest, then season
  * and episode. The claim, the place in line and the Portal queue all sort by it, so they never
  * disagree.
  */

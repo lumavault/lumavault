@@ -47,9 +47,8 @@ export async function raiseDownloadJobPriority(
 }
 
 /**
- * Makes an active When ready job a Play now or Wait for quality job, returning it, or null when
- * it already runs in a relay mode or is no longer active. The first relay mode a job gets is
- * kept: later viewers join it rather than switch it. A queued job has downloaded nothing yet,
+ * Makes an active Download job a Play now job, returning it, or null when it already runs as
+ * Play now or is no longer active. A queued job has downloaded nothing yet,
  * so its candidates are cleared to be chosen again under the new mode's rules, and any wait
  * for space ends so the next claim checks it at once. A downloading job keeps its candidate,
  * recorded as the race winner so a later failure moves on to the next candidate rather than
@@ -91,7 +90,7 @@ export async function raiseDownloadJobToRelayMode(
 
 /**
  * Locks the next queued job that has candidates, in claim order: requests, then upgrades, then
- * re-downloads, then Play now and Wait for quality jobs in one tier, then the highest priority,
+ * re-downloads, then Play now jobs before Download ones, then the highest priority,
  * then the oldest. Upgrades are skipped while storage is low, meaning some active job waits for
  * space with its retry time still ahead. Re-downloads still run then, waiting for eviction to
  * free room, but are skipped once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for space is skipped until
@@ -206,7 +205,7 @@ export async function endQueuedDownloadJobForStorage(
 
 /**
  * Puts a leased downloading job back in the queue, keeping its candidates and attempts, so a
- * preempted When ready job can be claimed again once a slot opens. Any storage wait ends, since
+ * preempted Download job can be claimed again once a slot opens. Any storage wait ends, since
  * the downloader drops its file. Returns null when the lease is no longer active.
  */
 export async function releaseLeasedDownloadJob(
@@ -311,9 +310,9 @@ export async function updateDownloadJob(
 }
 
 /**
- * Sets a queued job's priority from the requests left on it, and turns a Play now or Wait for
- * quality job back into When ready when no such request is left. Its candidates are cleared
- * then, so they are chosen again under the When ready rules. A job no longer queued is left alone.
+ * Sets a queued job's priority from the requests left on it, and turns a Play now job back
+ * into Download when no Play now request is left. Its candidates are cleared then, so they
+ * are chosen again under the Download rules. A job no longer queued is left alone.
  */
 export async function lowerQueuedDownloadJob(
   db: DbOrTx,
@@ -351,7 +350,7 @@ export interface ClearQueuedSiblingCandidatesInput {
  * Clears ranked candidates on queued sibling episode jobs whose remaining untried candidates
  * reference any of the failed info hashes, so the next candidate sweep re-ranks them against the
  * updated release history. A re-download instead drops just those candidates and keeps the rest,
- * since the candidate sweep would rank it at the When ready preset rather than its file's. Jobs
+ * since the candidate sweep would rank it at the Download preset rather than its file's. Jobs
  * already downloading or finished are left untouched. Returns the IDs of the jobs changed.
  */
 export async function clearQueuedSiblingCandidates(

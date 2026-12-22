@@ -335,7 +335,7 @@ describe('Cinema downloads card', () => {
       ).toHaveAttribute('src', 'https://img.example/arrival-poster.jpg'),
     )
 
-    // Tier S has the Play now job at #1, Tier B has the Medium When ready job at #2.
+    // Tier S has the Play now job at #1, Tier B has the Medium Download job at #2.
     await waitFor(() => {
       const tierS = screen.getByLabelText('Tier S: Instant')
       expect(within(tierS).getByText('Andor S01E01')).toBeInTheDocument()

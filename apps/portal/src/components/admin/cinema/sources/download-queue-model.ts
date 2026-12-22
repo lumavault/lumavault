@@ -29,9 +29,9 @@ export const QUEUE_TIERS: readonly QueueTierMeta[] = [
     key: 'instant',
     rank: 'S',
     label: 'Instant',
-    subtitle: 'Play now & Wait for quality',
+    subtitle: 'Play now',
     description:
-      'Claimed first and can preempt When ready slots when all slots are busy.',
+      'Claimed first and can preempt Download slots when all slots are busy.',
     railClass:
       'bg-rose-500/15 text-rose-700 border-rose-500/30 dark:bg-rose-500/20 dark:text-rose-300',
     badgeClass:
@@ -186,10 +186,7 @@ export function summarizeJobEvents(
         if (event.userName) {
           requesters.add(event.userName)
         }
-        if (
-          d.value.mode === RequestMode.ASAP ||
-          d.value.mode === RequestMode.WAIT_FOR_QUALITY
-        ) {
+        if (d.value.mode === RequestMode.ASAP) {
           mode = d.value.mode
         } else if (mode === RequestMode.UNSPECIFIED) {
           mode = d.value.mode
@@ -236,7 +233,7 @@ export function summarizeJobEvents(
 }
 
 export function isRelayMode(mode: RequestMode): boolean {
-  return mode === RequestMode.ASAP || mode === RequestMode.WAIT_FOR_QUALITY
+  return mode === RequestMode.ASAP
 }
 
 /** True for upgrades and re-downloads, the jobs no viewer asked for. */

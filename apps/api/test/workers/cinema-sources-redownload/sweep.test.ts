@@ -306,7 +306,7 @@ describe('redownloadOldFiles', () => {
 
   it('aims an upgraded file at the preset it was upgraded to, not the one first asked for', async () => {
     const file = await addMovieFile({ preset: '4k' })
-    // A When ready request at 1080p made the title; a later upgrade stored the 4K copy.
+    // A Download request at 1080p made the title; a later upgrade stored the 4K copy.
     await ctx.db
       .update(cinemaDownloadJobs)
       .set({ kind: 'upgrade', priority: 'low' })

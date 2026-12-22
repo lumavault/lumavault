@@ -134,7 +134,7 @@ export interface JobTimings {
   /** Time no offer was running: before the first claim and back in the queue. */
   waitingInLine: Span
   offers: OfferTimings[]
-  /** Request until the relay served it, or until the library had it for When ready jobs. */
+  /** Request until the relay served it, or until the library had it for Download jobs. */
   toServe: Span
   servesFromLibrary: boolean
   viewers: ViewerTimings[]

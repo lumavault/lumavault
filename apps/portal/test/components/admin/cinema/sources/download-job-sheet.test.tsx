@@ -342,14 +342,14 @@ describe('Download job sheet', () => {
     expect(within(section).getByText('Arrival TS')).toBeInTheDocument()
 
     fireEvent.click(within(section).getByLabelText('Ranking mode'))
-    const whenReady = await screen.findByRole('option', { name: 'When ready' })
+    const whenReady = await screen.findByRole('option', { name: 'Download' })
     fireEvent.pointerDown(whenReady)
     fireEvent.mouseDown(whenReady)
     fireEvent.pointerUp(whenReady)
     fireEvent.click(whenReady)
     await waitFor(() =>
       expect(within(section).getByLabelText('Ranking mode')).toHaveTextContent(
-        'When ready',
+        'Download',
       ),
     )
     fireEvent.click(

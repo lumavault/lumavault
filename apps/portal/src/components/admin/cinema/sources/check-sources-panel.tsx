@@ -19,11 +19,10 @@ import { CandidateVerdictsTable } from '#/components/admin/cinema/sources/candid
 import { MODE_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
 import { rpcErrorMessage } from '#/lib/format'
 
-const MODE_ITEMS = [
-  RequestMode.WHEN_READY,
-  RequestMode.ASAP,
-  RequestMode.WAIT_FOR_QUALITY,
-].map((mode) => ({ value: mode, label: MODE_LABELS[mode] }))
+const MODE_ITEMS = [RequestMode.WHEN_READY, RequestMode.ASAP].map((mode) => ({
+  value: mode,
+  label: MODE_LABELS[mode],
+}))
 
 interface CheckSourcesPanelProps {
   target: SourceTarget | undefined

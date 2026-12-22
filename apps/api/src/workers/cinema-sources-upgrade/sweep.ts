@@ -173,10 +173,7 @@ async function upgradeFile(
       ctx.db,
       tmdbClientFor(ctx),
       file.target,
-      {
-        preset: upgradePreset,
-        relayFirst: false,
-      },
+      { preset: upgradePreset },
       {
         audioLanguage: file.audioLanguage,
         whenAudioMissing: file.whenAudioMissing ?? 'fall_back_to_english',

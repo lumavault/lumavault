@@ -16,7 +16,7 @@ import { joinOrQueueJob } from './join-job.js'
 import { planNextEpisodes } from './request-plan.js'
 
 /**
- * Auto-queues the aired episodes after a library episode a viewer just started, When ready, the
+ * Auto-queues the aired episodes after a library episode a viewer just started, as Download, the
  * next one medium and the rest low, or raises their active jobs to that. New jobs take the audio
  * choice of the viewer's newest job on the series. Returns the jobs queued or joined, in episode
  * order. An episode is skipped when it is in the library or the viewer is already on its job at

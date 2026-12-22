@@ -59,7 +59,6 @@ async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
 
 const DEFAULTS = {
   whenReady: QualityPreset.QUALITY_PRESET_4K,
-  waitForQuality: QualityPreset.QUALITY_PRESET_1080P,
   upgrade: QualityPreset.QUALITY_PRESET_4K,
 }
 
@@ -107,7 +106,6 @@ describe('quality presets', () => {
     expect((await client.getQualityPresets({})).presets).toMatchObject(next)
     expect(await getQualitySettings(ctx.db)).toMatchObject({
       whenReadyPreset: '1080p',
-      waitForQualityPreset: '1080p',
       upgradePreset: '4k_remux',
     })
   })
@@ -120,7 +118,7 @@ describe('quality presets', () => {
         client.setQualityPresets({
           presets: {
             ...DEFAULTS,
-            waitForQuality: QualityPreset.QUALITY_PRESET_PLAY_NOW,
+            whenReady: QualityPreset.QUALITY_PRESET_PLAY_NOW,
           },
         }),
       ),

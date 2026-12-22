@@ -93,20 +93,20 @@ func TestWaitServableChecksAudio(t *testing.T) {
 	data := makeTestVideo(t, "eng.mkv", 1, "libx264", "yuv420p", "aac", audioArgs("eng"))
 	r, _ := newTestRelay(t)
 	serve(r, newFakeMedia(t, data, int64(len(data))))
-	if err := r.WaitServable(context.Background(), testJob, "ja", true, false); !errors.Is(err, ErrWrongAudio) {
+	if err := r.WaitServable(context.Background(), testJob, "ja", true); !errors.Is(err, ErrWrongAudio) {
 		t.Fatalf("with the check on, WaitServable = %v, want ErrWrongAudio", err)
 	}
-	if err := r.WaitServable(context.Background(), testJob, "ja", false, false); err != nil {
+	if err := r.WaitServable(context.Background(), testJob, "ja", false); err != nil {
 		t.Fatalf("with the check off, WaitServable = %v, want it served", err)
 	}
 }
 
 func TestWrongAudioBeatsUnservableVideo(t *testing.T) {
-	// MPEG-4 Part 2 video needs re-encoding, which Wait for quality would otherwise store.
+	// MPEG-4 Part 2 video needs re-encoding; the wrong audio is still what is reported.
 	data := makeTestVideo(t, "eng.mkv", 1, "mpeg4", "yuv420p", "aac", audioArgs("eng"))
 	r, _ := newTestRelay(t)
 	serve(r, newFakeMedia(t, data, int64(len(data))))
-	if err := r.WaitServable(context.Background(), testJob, "ja", true, true); !errors.Is(err, ErrWrongAudio) {
+	if err := r.WaitServable(context.Background(), testJob, "ja", true); !errors.Is(err, ErrWrongAudio) {
 		t.Fatalf("WaitServable = %v, want ErrWrongAudio", err)
 	}
 }

@@ -188,7 +188,7 @@ func TestMKVWithAC3ServesIndexedHLSAndFarAheadSegments(t *testing.T) {
 	m.readyUntil = int64(len(mkv))
 	m.mu.Unlock()
 
-	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+	if err := r.WaitServable(context.Background(), testJob, "", false); err != nil {
 		t.Fatalf("WaitServable failed: %v", err)
 	}
 
@@ -274,7 +274,7 @@ func TestMP4WithAC3MoovAtEndServesHLS(t *testing.T) {
 	}
 	r, clock := newTestRelay(t)
 	serve(r, newDemandMedia("movie.mp4", mp4, int64(len(mp4))))
-	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+	if err := r.WaitServable(context.Background(), testJob, "", false); err != nil {
 		t.Fatalf("WaitServable = %v", err)
 	}
 	tok := validToken(t, clock, testJob)
@@ -300,7 +300,7 @@ func TestUnindexedMKVServesGrowingEventPlaylist(t *testing.T) {
 	r, clock := newTestRelay(t)
 	m := newDemandMedia("nocues.mkv", mkv, int64(len(mkv)))
 	serve(r, m)
-	if err := r.WaitServable(context.Background(), testJob, "", false, false); err != nil {
+	if err := r.WaitServable(context.Background(), testJob, "", false); err != nil {
 		t.Fatalf("WaitServable = %v", err)
 	}
 	tok := validToken(t, clock, testJob)
@@ -346,7 +346,7 @@ func TestUnsupportedVideoFailsWaitServable(t *testing.T) {
 	bad := makeTestVideo(t, "xvid.mkv", 2, "mpeg4", "yuv420p", "aac", nil)
 	r, _ := newTestRelay(t)
 	serve(r, newDemandMedia("xvid.mkv", bad, int64(len(bad))))
-	err := r.WaitServable(context.Background(), testJob, "", false, false)
+	err := r.WaitServable(context.Background(), testJob, "", false)
 	if !errors.Is(err, ErrUnsupportedVideo) {
 		t.Fatalf("err = %v, want ErrUnsupportedVideo", err)
 	}
