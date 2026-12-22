@@ -71,7 +71,7 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&cfg.gatewayURL, "gateway-url", stringFromEnv(envGatewayURL, defaultGatewayURL), "Storage Gateway base URL (env "+envGatewayURL+")")
 	fs.StringVar(&cfg.dir, "dir", stringFromEnv(envDir, defaultDir), "folder for per-job temp files (env "+envDir+")")
 	fs.IntVar(&cfg.jobs, "jobs", jobs, "jobs to run at once (env "+envJobs+")")
-	fs.IntVar(&cfg.conversions, "conversions", conversions, "conversions to run at once (env "+envConversions+")")
+	fs.IntVar(&cfg.conversions, "conversions", conversions, "conversions that copy the video, or read picture subtitles, to run at once, beside one that encodes video (env "+envConversions+")")
 	fs.StringVar(&diskFloor, "disk-floor", stringFromEnv(envDiskFloor, defaultDiskFloor), "scratch disk space always left free, such as 50GiB, in B, MiB, GiB, TiB, or plain bytes; raise it to cover the Gateway's reserve when scratch shares the Gateway's disk (env "+envDiskFloor+")")
 	fs.StringVar(&allowList, "allow-list", stringFromEnv(envAllowList, ""), "comma-separated hosts, IPs, or CIDR ranges links may reach even when private (env "+envAllowList+")")
 	fs.StringVar(&cfg.vpnControlURL, "vpn-control-url", stringFromEnv(envVPNControl, defaultVPNControlURL), "gluetun control server URL (env "+envVPNControl+")")
