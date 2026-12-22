@@ -25,9 +25,9 @@ import {
   getMyRequests,
   getRemainingRequests,
 } from '#/data/cinema/request/get-request.js'
+import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
 import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
-import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import type { Db, DbOrTx } from '#/db/index.js'
 import { log } from '#/lib/logger.js'
 import {
@@ -65,20 +65,12 @@ import {
   titleDownloadStatsToWire,
   titleRequestStatusToWire,
   unreleasedPlayNowError,
-  type RequestTargetValue,
 } from './convert.js'
 import { joinOrQueueJob, lockActiveJob } from './join-job.js'
 import { inLibraryKeys, planRequest, targetKey } from './request-plan.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 const requestIdSchema = requiredUuidSchema('request_id')
-
-// The movie or whole show whose audio language a request uses.
-function audioTitleOf(target: RequestTargetValue): AudioTitle {
-  return target.kind === 'movie'
-    ? { kind: 'movie', tmdbId: target.tmdbMovieId }
-    : { kind: 'series', tmdbId: target.tmdbSeriesId }
-}
 
 // Withdraws or dismisses one of the viewer's own requests, holding the job's lock throughout.
 // A job left with no request is cancelled unless the relay is serving it; a queued
