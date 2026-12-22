@@ -351,7 +351,9 @@ export const module: ApiModule = {
         const since = new Date(Date.now() - MY_FINISHED_REQUESTS_MS)
         const items = await getMyRequests(ctx.db, viewer.userId, since)
         const imageUrl = createCatalogImageUrlSigner(ctx)
-        return { requests: items.map((item) => myRequestToWire(item, imageUrl)) }
+        return {
+          requests: items.map((item) => myRequestToWire(item, imageUrl)),
+        }
       },
     )
 

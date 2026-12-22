@@ -22,6 +22,7 @@ import { setSharedLibraryCapBytes } from '#/data/iam/shared-library-cap/update-s
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
+  cinemaMovies,
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
@@ -360,6 +361,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
+  await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
   await ctx.db.delete(iamSharedLibraryCaps)
   await setSourceEnabled(ctx.db, sourceId, true)
@@ -758,6 +760,26 @@ describe('queueing a title saved to My List', () => {
     expect(await jobs()).toHaveLength(0)
     const ids = await cinemaClient(alice).getMyListIds({})
     expect(ids.movieTmdbIds).toEqual([TMDB_DOWN_MOVIE_TMDB_ID])
+  })
+
+  it('queues nothing for a movie in the library', async () => {
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
+      .returning()
+    const objectId = `obj-${randomUUID()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId, app: 'cinema', bytes: 1024n })
+    await ctx.db.insert(cinemaMediaFiles).values({
+      objectId,
+      filename: 'movie.mp4',
+      container: 'mp4',
+      movieId: movie!.id,
+    })
+
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
   })
 
   it('queues nothing for a show with any playable episode', async () => {

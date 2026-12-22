@@ -14,12 +14,9 @@ import { getLastWatchedEpisode } from '#/data/cinema/watch-progress/get-last-wat
 import type { ModuleContext } from '#/server/modules.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 
+import { planNextEpisodes, planSavedTitle } from './auto-queue-plan.js'
 import { joinOrQueueJob } from './join-job.js'
-import {
-  planNextEpisodes,
-  planSavedTitle,
-  type PlannedJob,
-} from './request-plan.js'
+import type { PlannedJob } from './request-plan.js'
 
 // True when auto-queue may add work: a source is enabled and the library is under its cap.
 async function canAutoQueue(ctx: ModuleContext): Promise<boolean> {
