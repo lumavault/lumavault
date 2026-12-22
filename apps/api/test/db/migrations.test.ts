@@ -642,7 +642,7 @@ describe('Wait for quality removal migration', () => {
   it('turns Wait for quality requests, jobs and events into Download', async () => {
     const legacy = await createEmptyTestDatabase()
     try {
-      await migrateBefore(legacy, 'cinema', '0041_drop_wait_for_quality')
+      await migrateBefore(legacy, 'cinema', '0042_drop_wait_for_quality')
       await legacy.db.insert(authSchemaTables.user).values({
         id: 'u1',
         name: 'Ada',

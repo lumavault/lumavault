@@ -158,6 +158,7 @@ export async function claimQueuedDownloadJob(
       status: 'downloading',
       leaseToken: randomUUID(),
       leaseExpiresAt,
+      copyTicketBytes: 0n,
       waitReason: null,
       waitingSince: null,
       notBefore: null,
@@ -262,6 +263,32 @@ export async function updateLeasedDownloadJob(
     .returning()
     .catch(noRowsOnBadUuid)
   return row ?? null
+}
+
+/**
+ * Adds a granted copy ticket's size to the leased downloading job, so the copy holds room until
+ * finish claims it. A ticket asked for twice counts twice, which only holds more room. Returns
+ * false when the lease is no longer active.
+ */
+export async function addLeasedDownloadJobCopyTicketBytes(
+  db: DbOrTx,
+  lease: DownloadJobLease,
+  bytes: bigint,
+): Promise<boolean> {
+  const t = cinemaDownloadJobs
+  const rows = await db
+    .update(t)
+    .set({ copyTicketBytes: sql`${t.copyTicketBytes} + ${bytes}` })
+    .where(
+      and(
+        eq(t.id, uuid(lease.jobId)),
+        eq(t.leaseToken, uuid(lease.leaseToken)),
+        eq(t.status, 'downloading'),
+      ),
+    )
+    .returning({ id: t.id })
+    .catch(noRowsOnBadUuid)
+  return rows.length > 0
 }
 
 /**

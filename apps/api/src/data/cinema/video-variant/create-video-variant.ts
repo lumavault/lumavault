@@ -1,9 +1,14 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaVideoVariants } from '#/db/schemas/cinema.js'
+import { sql } from 'drizzle-orm'
 
 import type { VideoVariantRow } from './types.js'
 
-/** Records a stored video fMP4 as a variant of a media file. Fails with a unique violation if the object is already a variant. */
+/**
+ * Records a stored video fMP4 as a variant of a media file. HLS plays the oldest variant, so add
+ * the original before its copies. Fails with a unique violation if the object is already a
+ * variant.
+ */
 export async function createVideoVariant(
   db: DbOrTx,
   mediaFileId: string,
@@ -11,7 +16,8 @@ export async function createVideoVariant(
 ): Promise<VideoVariantRow> {
   const [row] = await db
     .insert(cinemaVideoVariants)
-    .values({ mediaFileId, objectId })
+    // The column default is the transaction's start, which variants added together would share.
+    .values({ mediaFileId, objectId, createdAt: sql`clock_timestamp()` })
     .returning()
   return row!
 }

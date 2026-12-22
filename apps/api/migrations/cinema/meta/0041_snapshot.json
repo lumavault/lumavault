@@ -1,5 +1,5 @@
 {
-  "id": "56e1e87c-d4d6-4c52-b863-9d78f7f4b81b",
+  "id": "00cff05d-8be8-48d4-8127-27f6ff9806eb",
   "prevId": "712ee99c-b3cd-42ea-8e76-ebd09933f4c1",
   "version": "7",
   "dialect": "postgresql",
@@ -2819,6 +2819,14 @@
           "notNull": true,
           "default": "'4k'"
         },
+        "wait_for_quality_preset": {
+          "name": "wait_for_quality_preset",
+          "type": "quality_preset",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'1080p'"
+        },
         "upgrade_preset": {
           "name": "upgrade_preset",
           "type": "quality_preset",
@@ -2847,7 +2855,7 @@
         },
         "quality_settings_no_play_now": {
           "name": "quality_settings_no_play_now",
-          "value": "'play_now' not in (\"cinema\".\"quality_settings\".\"when_ready_preset\", \"cinema\".\"quality_settings\".\"upgrade_preset\")"
+          "value": "'play_now' not in (\"cinema\".\"quality_settings\".\"when_ready_preset\", \"cinema\".\"quality_settings\".\"wait_for_quality_preset\", \"cinema\".\"quality_settings\".\"upgrade_preset\")"
         }
       },
       "isRLSEnabled": false
@@ -3426,6 +3434,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
+        },
+        "copy_ticket_bytes": {
+          "name": "copy_ticket_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
         },
         "error": {
           "name": "error",
@@ -4357,7 +4372,8 @@
         "cancelled",
         "first_frame",
         "buffering",
-        "storage_wait"
+        "storage_wait",
+        "copy_started"
       ]
     },
     "cinema.download_job_kind": {
@@ -4389,7 +4405,8 @@
         "preparing_playback",
         "converting",
         "saving",
-        "waiting_for_disk"
+        "waiting_for_disk",
+        "copying"
       ]
     },
     "cinema.download_wait_reason": {
@@ -4412,7 +4429,8 @@
       "schema": "cinema",
       "values": [
         "when_ready",
-        "asap"
+        "asap",
+        "wait_for_quality"
       ]
     },
     "cinema.request_priority": {

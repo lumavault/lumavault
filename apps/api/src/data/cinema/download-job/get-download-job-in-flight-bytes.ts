@@ -11,7 +11,7 @@ type EstimateFields = Pick<
 
 /**
  * Expected size of every downloading job that has no stored file yet, each counted as
- * getDownloadJobEstimateBytes reports it.
+ * getDownloadJobEstimateBytes reports it plus the copy tickets it was granted.
  */
 export async function getDownloadJobInFlightBytes(db: DbOrTx): Promise<bigint> {
   const t = cinemaDownloadJobs
@@ -21,12 +21,13 @@ export async function getDownloadJobInFlightBytes(db: DbOrTx): Promise<bigint> {
       candidates: t.candidates,
       attempts: t.attempts,
       raceWinner: t.raceWinner,
+      copyTicketBytes: t.copyTicketBytes,
     })
     .from(t)
     .where(and(eq(t.status, 'downloading'), isNull(t.mediaFileId)))
   let total = 0n
   for (const row of rows) {
-    total += getDownloadJobEstimateBytes(row)
+    total += getDownloadJobEstimateBytes(row) + row.copyTicketBytes
   }
   return total
 }

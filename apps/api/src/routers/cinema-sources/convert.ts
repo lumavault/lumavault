@@ -29,6 +29,8 @@ import {
   type CandidateVerdictSchema,
   type ConversionProgress,
   type ConversionProgressSchema,
+  type CopyProgress,
+  type CopyProgressSchema,
   type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
@@ -381,6 +383,7 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   converting: ViewerStep.FINISHING_UP,
   saving: ViewerStep.FINISHING_UP,
   waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
+  copying: ViewerStep.FINISHING_UP,
 }
 
 /**
@@ -400,7 +403,8 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.WAITING_IN_LINE
         : ViewerStep.FINDING_A_COPY
     case 'downloading': {
-      if (job.waitReason === 'low_storage') {
+      // A copy that gave up waiting clears the retry time while the job goes on.
+      if (job.waitReason === 'low_storage' && job.notBefore !== null) {
         return ViewerStep.LOW_STORAGE
       }
       const step = job.downloaderStep
@@ -545,6 +549,7 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   converting: DownloadStep.CONVERTING,
   saving: DownloadStep.SAVING,
   waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
+  copying: DownloadStep.COPYING,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -653,6 +658,7 @@ const EVENT_CASES: Record<DownloadJobEventKindValue, EventCase> = {
   first_frame: 'firstFrame',
   buffering: 'buffering',
   storage_wait: 'storageWait',
+  copy_started: 'copyStarted',
 }
 
 /** A stored event as a DownloadJobEvent message, for Super-Admins only. */
@@ -1028,6 +1034,11 @@ const COPY_KIND_FROM_WIRE = Object.fromEntries(
   Object.entries(COPY_KIND_TO_WIRE).map(([kind, wire]) => [wire, kind]),
 ) as Partial<Record<CopyKind, CopyKindValue>>
 
+/** A copy kind as a CopyKind enum value. */
+export function copyKindToWire(kind: CopyKindValue): CopyKind {
+  return COPY_KIND_TO_WIRE[kind]
+}
+
 /** A copy kind from the downloader, refused when unset or unknown. */
 export function copyKindFromWire(kind: CopyKind): CopyKindValue {
   const value = COPY_KIND_FROM_WIRE[kind]
@@ -1047,6 +1058,48 @@ export function copySkipFailedFromWire(reason: CopySkipReason): boolean {
   if (reason === CopySkipReason.FAILED) return true
   if (reason === CopySkipReason.NO_SPACE) return false
   throw new ConnectError('skip reason is required', Code.InvalidArgument)
+}
+
+/** The quality copies a finish names: made now, skipped, and planned for AddCopy later. */
+export interface FinishCopies {
+  made: { kind: CopyKindValue; objectId: string }[]
+  /** Error is the downloader's raw message. */
+  skipped: { kind: CopyKindValue; failed: boolean; error: string }[]
+  planned: CopyKindValue[]
+}
+
+const copyObjectIdSchema = requiredObjectIdSchema('copies.object_id')
+
+/** A finish's copies, refused when a kind appears twice across made, skipped and planned. */
+export function finishCopiesFromWire(req: {
+  copies: { kind: CopyKind; objectId: string }[]
+  skippedCopies: { kind: CopyKind; reason: CopySkipReason; error: string }[]
+  plannedCopies: CopyKind[]
+}): FinishCopies {
+  const copies: FinishCopies = {
+    made: req.copies.map((copy) => ({
+      kind: copyKindFromWire(copy.kind),
+      objectId: parseInput(copyObjectIdSchema, copy.objectId),
+    })),
+    skipped: req.skippedCopies.map((copy) => ({
+      kind: copyKindFromWire(copy.kind),
+      failed: copySkipFailedFromWire(copy.reason),
+      error: copy.error,
+    })),
+    planned: plannedCopiesFromWire(req.plannedCopies),
+  }
+  const kinds = [
+    ...copies.made.map((c) => c.kind),
+    ...copies.skipped.map((c) => c.kind),
+    ...copies.planned,
+  ]
+  if (new Set(kinds).size !== kinds.length) {
+    throw new ConnectError(
+      'a copy kind appears more than once in the finish',
+      Code.InvalidArgument,
+    )
+  }
+  return copies
 }
 
 /** One planned copy as a PlannedCopy message. */
@@ -1091,10 +1144,19 @@ export interface ConversionProgressValue {
   secondsLeft: number | null
 }
 
+/** How far the quality copy being made at the Copying step is. */
+export interface CopyProgressValue {
+  kind: CopyKindValue
+  /** Whole percent of the copy made, 0 to 100. */
+  percent: number
+  secondsLeft: number | null
+}
+
 /** What one progress report carries live; null parts were not reported. */
 export interface LiveJobReport {
   stats: DownloadJobStatsValue | null
   conversion: ConversionProgressValue | null
+  copy: CopyProgressValue | null
 }
 
 /** The downloader's own status, reported with every claim poll and progress report. */
@@ -1199,6 +1261,30 @@ export function conversionProgressFromWire(
   })
 }
 
+const copyProgressSchema = z.object({
+  percent: z
+    .number()
+    .int()
+    .max(100, { error: 'copy.percent must not exceed 100' }),
+  secondsLeft: z.number().nullable(),
+})
+
+/** The copy progress on a progress report, or null when the report carries none. */
+export function copyProgressFromWire(
+  copy: CopyProgress | undefined,
+): CopyProgressValue | null {
+  if (!copy) {
+    return null
+  }
+  return {
+    kind: copyKindFromWire(copy.kind),
+    ...parseInput(copyProgressSchema, {
+      percent: copy.percent,
+      secondsLeft: copy.secondsLeft ?? null,
+    }),
+  }
+}
+
 /** The downloader status on a claim poll or progress report, or null when it carries none. */
 export function downloaderStatusFromWire(
   status: DownloaderStatus | undefined,
@@ -1255,6 +1341,17 @@ export function conversionProgressToWire(
   }
 }
 
+/** A job's copy progress as a CopyProgress message, for Super-Admins only. */
+export function copyProgressToWire(
+  copy: CopyProgressValue,
+): MessageInitShape<typeof CopyProgressSchema> {
+  return {
+    kind: COPY_KIND_TO_WIRE[copy.kind],
+    percent: copy.percent,
+    secondsLeft: copy.secondsLeft ?? undefined,
+  }
+}
+
 /** The downloader's status as a DownloaderStatus message, for Super-Admins only. */
 export function downloaderStatusToWire(
   status: DownloaderStatusValue,
@@ -1275,6 +1372,7 @@ export function downloadStatsToWire(
       conversion: job.conversion
         ? conversionProgressToWire(job.conversion)
         : undefined,
+      copy: job.copy ? copyProgressToWire(job.copy) : undefined,
     })),
     downloader: downloader ? downloaderStatusToWire(downloader) : undefined,
   }
