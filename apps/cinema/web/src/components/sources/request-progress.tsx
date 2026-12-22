@@ -29,9 +29,8 @@ export interface JobProgress {
 
 export const MODE_TEXT: Record<RequestMode, string> = {
   [RequestMode.UNSPECIFIED]: '',
-  [RequestMode.WHEN_READY]: 'When ready',
+  [RequestMode.WHEN_READY]: 'Request',
   [RequestMode.ASAP]: 'Play now',
-  [RequestMode.WAIT_FOR_QUALITY]: 'Wait for quality',
 }
 
 // Reads like "Downloading to library" or "Downloading to library · Connecting", without numbers.

@@ -19,8 +19,7 @@ type lease struct {
 	total      uint64
 	// choice is the torrent file choice waiting to go out on the next progress report.
 	choice *cinemav1.TorrentFileChoice
-	// relayed is set for Play now and Wait for quality jobs the relay serves, which prepare
-	// playback before serving.
+	// relayed is set for Play now jobs the relay serves, which prepare playback before serving.
 	// serving is set once the current candidate's file is served.
 	relayed bool
 	serving bool
@@ -31,6 +30,15 @@ type lease struct {
 	swarm func() *cinemav1.TorrentSwarm
 	// conversion is set while the main conversion reports progress on a source of known length.
 	conversion *conversion
+	// saving is set at the Saving step once the files to save are known.
+	saving *saving
+}
+
+// saving is how far the Saving step's current pass is through the job's files, and its meter.
+type saving struct {
+	phase       cinemav1.SavingPhase
+	done, total uint64
+	meter       meter
 }
 
 // conversion is how far the main conversion is into the source, and its speed meter.
@@ -61,6 +69,7 @@ func (l *lease) reset(task *cinemav1.DownloadTask) {
 	l.meter = meter{}
 	l.swarm = nil
 	l.conversion = nil
+	l.saving = nil
 }
 
 // startLive starts stats for a race winner, which fetched before the lease saw it.
@@ -174,6 +183,43 @@ func (l *lease) converted(done, length time.Duration) {
 	l.conversion.done, l.conversion.length = done, length
 }
 
+// savingPhase starts a pass of the Saving step over files of total bytes, from zero.
+func (l *lease) savingPhase(phase cinemav1.SavingPhase, total uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.saving = &saving{phase: phase, total: total}
+}
+
+// saved adds bytes hashed or stored to the current saving pass. It is the progress function of
+// upload.PlanFile and upload.WithProgress.
+func (l *lease) saved(bytes int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.saving != nil && bytes > 0 {
+		l.saving.done += uint64(bytes)
+	}
+}
+
+// savedBytes is how far the current saving pass is, 0 before one starts.
+func (l *lease) savedBytes() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.saving == nil {
+		return 0
+	}
+	return l.saving.done
+}
+
+// rewindSaved sets the current saving pass back to done, so a file sent again after a wait for
+// storage is not counted twice.
+func (l *lease) rewindSaved(done uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.saving != nil {
+		l.saving.done = done
+	}
+}
+
 // FileChosen queues the torrent file choice for the next progress report.
 func (l *lease) FileChosen(choice *cinemav1.TorrentFileChoice) {
 	l.mu.Lock()
@@ -210,16 +256,22 @@ type leaseState struct {
 	stats *cinemav1.DownloadJobStats
 	// conversion is nil unless the main conversion reports progress.
 	conversion *cinemav1.ConversionProgress
+	// saving is nil unless the job saves its files.
+	saving *cinemav1.SavingProgress
 }
 
-// state reads the lease at a moment and, while the fetch is live or the conversion reports,
-// samples its speed then. Call it once per check, since each call adds a sample.
+// state reads the lease at a moment and, while the fetch is live, the conversion reports, or
+// the job saves, samples its speed then. Call it once per check, since each call adds a sample.
 func (l *lease) state(at time.Time) leaseState {
 	l.mu.Lock()
 	s := leaseState{token: l.tok, step: l.step, downloaded: l.downloaded, total: l.total, choice: l.choice}
 	if c := l.conversion; c != nil {
 		c.meter.add(at, uint64(c.done.Microseconds()))
 		s.conversion = conversionProgress(&c.meter, c.done, c.length)
+	}
+	if sv := l.saving; sv != nil {
+		sv.meter.add(at, sv.done)
+		s.saving = savingProgress(&sv.meter, sv.phase, sv.done, sv.total)
 	}
 	if !l.live {
 		l.mu.Unlock()

@@ -3,7 +3,6 @@ package convert
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,7 +13,7 @@ import (
 
 // AudioTrack is one audio track of a converted file and its HLS audio piece.
 type AudioTrack struct {
-	// StreamIndex is the track's stream index in the MP4.
+	// StreamIndex is the track's number among the file's streams, where the video is 0.
 	StreamIndex int
 	// Language is a canonical BCP-47 tag the API accepts, or empty when unknown.
 	Language string
@@ -40,8 +39,9 @@ type HLS struct {
 // audioPiece is how one audio stream of the source becomes an HLS audio piece.
 type audioPiece struct {
 	stream Stream
-	// mp4Index is the stream's index in the MP4, which holds its video first.
-	mp4Index int
+	// index is the piece's place among the file's streams, where the video is 0. A dropped
+	// stream leaves a gap.
+	index int
 	// codec is the piece's codec, and encoder the ffmpeg encoder that writes it, or empty when
 	// the stream is copied.
 	codec     string
@@ -52,7 +52,7 @@ type audioPiece struct {
 	isDefault bool
 }
 
-// audioPieces applies the surround rule to audio, the source's audio streams in the MP4's
+// audioPieces applies the surround rule to audio, the source's audio streams in audioOrder's
 // order. AAC is copied. E-AC-3 and AC-3 are copied with an AAC fallback. TrueHD is dropped when
 // its language has a copied surround companion, and otherwise becomes E-AC-3 with an AAC
 // fallback, as DTS does. Anything else becomes AAC. The default piece is the first stream's, or
@@ -61,7 +61,7 @@ func audioPieces(audio []Stream) []audioPiece {
 	var pieces []audioPiece
 	defaultIndex := 0
 	for i, a := range audio {
-		p := audioPiece{stream: a, mp4Index: i + 1, codec: a.Codec, channels: sourceChannels(a)}
+		p := audioPiece{stream: a, index: i + 1, codec: a.Codec, channels: sourceChannels(a)}
 		switch {
 		case slices.Contains(constants.HLSAudioCopyCodecs, a.Codec):
 		case slices.Contains(constants.HLSSurroundCopyCodecs, a.Codec):
@@ -82,7 +82,7 @@ func audioPieces(audio []Stream) []audioPiece {
 		pieces = append(pieces, p)
 	}
 	for i := range pieces {
-		pieces[i].isDefault = pieces[i].mp4Index == defaultIndex+1
+		pieces[i].isDefault = pieces[i].index == defaultIndex+1
 	}
 	return pieces
 }
@@ -108,52 +108,60 @@ func sameAudioLanguage(a, b string) bool {
 	return SameLanguage(a, b) || (CleanLanguage(a) == "" && CleanLanguage(b) == "")
 }
 
-// hls writes the HLS pieces of src, already converted to mp4 with video in codec, into dir: a
-// video-only copy of the MP4's video, and for each stream of audio, which is in the MP4's track
-// order, the piece and AAC fallback the surround rule gives it. The caller holds a conversion
-// slot.
-func (c *Converter) hls(ctx context.Context, src, mp4, dir, codec string, audio []Stream, duration time.Duration) (HLS, error) {
-	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
-		return HLS{}, err
-	}
-	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt)}
-	if err := runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: out.VideoPath}, VideoCopyArgs(mp4, out.VideoPath, codec)); err != nil {
-		return HLS{}, fmt.Errorf("hls video: %w", err)
-	}
+// audioTracks writes the HLS audio pieces of src into dir: for each stream of audio, the piece
+// and AAC fallback the surround rule gives it. The caller holds a conversion slot.
+func (c *Converter) audioTracks(ctx context.Context, src, dir string, audio []Stream, duration time.Duration) ([]AudioTrack, error) {
+	var tracks []AudioTrack
 	for _, p := range audioPieces(audio) {
-		name := "audio." + strconv.Itoa(p.mp4Index)
+		name := "audio." + strconv.Itoa(p.index)
 		track := AudioTrack{
-			StreamIndex: p.mp4Index, Language: CleanLanguage(p.stream.Language), Label: p.stream.Title,
+			StreamIndex: p.index, Language: CleanLanguage(p.stream.Language), Label: p.stream.Title,
 			Codec: p.codec, Channels: p.channels, Default: p.isDefault, Path: filepath.Join(dir, name+constants.ConvertedExt),
 		}
 		w := watch{duration: duration, sizeOf: track.Path}
 		if err := runFFmpeg(ctx, c.limits, w, audioPieceArgs(src, p, track.Path)); err != nil {
-			return HLS{}, fmt.Errorf("hls audio stream %d: %w", p.stream.Index, err)
+			return nil, fmt.Errorf("hls audio stream %d: %w", p.stream.Index, err)
 		}
 		if p.fallback {
 			track.FallbackPath = filepath.Join(dir, name+".aac"+constants.ConvertedExt)
 			w := watch{duration: duration, sizeOf: track.FallbackPath}
 			if err := runFFmpeg(ctx, c.limits, w, aacFallbackArgs(src, p.stream, track.FallbackPath)); err != nil {
-				return HLS{}, fmt.Errorf("hls audio fallback stream %d: %w", p.stream.Index, err)
+				return nil, fmt.Errorf("hls audio fallback stream %d: %w", p.stream.Index, err)
 			}
 		}
-		out.Tracks = append(out.Tracks, track)
+		tracks = append(tracks, track)
 	}
-	return out, nil
+	return tracks, nil
 }
 
-// VideoCopyArgs returns ffmpeg arguments that copy the video of the converted MP4 src, whose
-// codec is codec, to a video-only fragmented MP4 split at keyframes into fragments of at least
-// 2 seconds, with no audio, subtitles, data, or chapters. It never re-encodes, since the MP4
-// already holds video browsers play. It ports videoRenditionArgs in
-// apps/cinema/ingest/src/ffmpeg.ts.
-func VideoCopyArgs(src, dst, codec string) []string {
-	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_chapters", "-1", "-c:v", "copy"}
-	// Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
-	if codec == "hevc" {
-		args = append(args, "-tag:v", "hvc1")
+// videoPieceArgs returns ffmpeg arguments that write the HLS video piece of src, whose video
+// stream is v, to dst: a copy when browsers play it, and otherwise one H.264 encode.
+func videoPieceArgs(src string, v Stream, dst string) []string {
+	switch {
+	case !CanCopyVideo(v):
+		return videoArgs(src, v, dst, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF,
+			"-pix_fmt", "yuv420p", "-force_key_frames", constants.H264KeyframeExpr)
+	case v.Codec == "hevc":
+		// Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
+		return videoArgs(src, v, dst, "-c:v", "copy", "-tag:v", "hvc1")
+	default:
+		return videoArgs(src, v, dst, "-c:v", "copy")
 	}
-	return append(args, "-movflags", constants.FragmentedMP4Movflags, "-min_frag_duration", constants.VideoMinFragDurationUS, "-f", "mp4", dst)
+}
+
+// videoArgs returns ffmpeg arguments that write the video stream v of src, with the codec
+// arguments given, to a video-only fragmented MP4 split at keyframes into fragments of at least
+// 2 seconds. It ports videoRenditionArgs in apps/cinema/ingest/src/ffmpeg.ts.
+func videoArgs(src string, v Stream, dst string, codec ...string) []string {
+	args := []string{
+		"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(v.Index),
+		"-an", "-sn", "-dn", "-map_chapters", "-1",
+	}
+	args = append(args, codec...)
+	return append(args,
+		"-movflags", constants.FragmentedMP4Movflags, "-min_frag_duration", constants.VideoMinFragDurationUS,
+		"-f", "mp4", dst,
+	)
 }
 
 // audioPieceArgs returns ffmpeg arguments that write the HLS audio piece p of src to dst.

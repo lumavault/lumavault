@@ -1,16 +1,6 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
 
 import type {
   DownloadJobKindValue,
@@ -49,8 +39,7 @@ export function isActiveJob(): SQL {
 }
 
 /**
- * Orders Play now and Wait for quality jobs before When ready ones (false sorts first), in one
- * tier, matching the claim index.
+ * Orders Play now jobs before Download ones (false sorts first), matching the claim index.
  */
 export function whenReadyLast(): SQL {
   return sql`(${cinemaDownloadJobs.mode} = 'when_ready')`
@@ -67,7 +56,7 @@ export function episodeOrder(): SQL[] {
 
 /**
  * The order queued jobs are claimed in: requests, then upgrades, then re-downloads, then Play
- * now and Wait for quality in one tier, then the highest priority, then the oldest, then season
+ * now before Download, then the highest priority, then the oldest, then season
  * and episode. The claim, the place in line and the Portal queue all sort by it, so they never
  * disagree.
  */
@@ -123,15 +112,14 @@ export async function getLatestDownloadJobs(
     )
 }
 
-/** How many jobs of one kind are queued or downloading. */
-export async function countActiveDownloadJobs(
+/** The show of each queued or downloading job of one kind, null for a movie's job. */
+export async function getActiveDownloadJobShows(
   db: DbOrTx,
   kind: DownloadJobKindValue,
-): Promise<number> {
+): Promise<{ tmdbSeriesId: number | null }[]> {
   const t = cinemaDownloadJobs
-  const [row] = await db
-    .select({ active: count() })
+  return db
+    .select({ tmdbSeriesId: t.tmdbSeriesId })
     .from(t)
     .where(and(eq(t.kind, kind), isActiveJob()))
-  return row?.active ?? 0
 }

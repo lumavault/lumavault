@@ -16,7 +16,7 @@ export type DownloadJobRow = typeof cinemaDownloadJobs.$inferSelect
 export type RequestPriorityValue =
   (typeof cinemaRequestPriority.enumValues)[number]
 
-/** when_ready, asap (Play now), or wait_for_quality. */
+/** when_ready (Download) or asap (Play now). */
 export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 /** What a job does when no release has its audio language. */
@@ -62,6 +62,8 @@ export interface NewDownloadJob {
   originalLanguage?: string | null
   /** Omitted to fall back to English. */
   whenAudioMissing?: MissingAudioValue
+  /** When sources may first be asked, from the episode's air date; omitted for a movie or no date. */
+  releaseAt?: Date | null
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
   candidates?: StoredCandidate[]
 }
@@ -82,6 +84,7 @@ export type LeasedDownloadJobChanges = Partial<
     | 'error'
     | 'downloadedBytes'
     | 'totalBytes'
+    | 'copyTicketBytes'
     | 'leaseExpiresAt'
     | 'mediaFileId'
     | 'candidates'

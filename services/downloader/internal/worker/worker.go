@@ -45,14 +45,15 @@ type Uploader interface {
 	Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error)
 }
 
-// Converter writes a source file to dst as the standard MP4 with the audio track in language
-// first, and its HLS pieces to hlsDir, holding one conversion slot for all of it. Subtitles writes
-// the source's text subtitles, with loose subtitle files under its folder, to WebVTT in dir, and
-// returns the tracks it wrote even when some failed. Quality probes the converted file. Queue
-// reads how many conversions run and wait.
+// Converter writes a source file's HLS pieces to dir, with the audio track in language first,
+// holding one conversion slot for all of it. It calls convert.EnterStage once it holds the slot
+// and once the video piece is written. Subtitles writes the source's text subtitles, with loose
+// subtitle files under its folder, to WebVTT in dir, and returns the tracks it wrote even when
+// some failed. Quality probes the converted pieces. Queue reads how many conversions run and
+// wait.
 type Converter interface {
-	Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error)
-	Quality(ctx context.Context, path string) (convert.Quality, error)
+	Convert(ctx context.Context, src, dir, language string) (convert.HLS, error)
+	Quality(ctx context.Context, file convert.HLS) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
 	Queue() convert.Queue
 }
@@ -69,9 +70,8 @@ type Tunnel interface {
 	Exit() vpn.Exit
 }
 
-// Relay serves Play now and Wait for quality files to the player. The torrent fetcher offers it
-// each such file;
-// the worker picks the one to serve, reports when it can be served and whether the player is
+// Relay serves Play now files to the player. The torrent fetcher offers it each such file; the
+// worker picks the one to serve, reports when it can be served and whether the player is
 // stalled, and ends each job's use of the relay.
 type Relay interface {
 	// Promote picks the fetch, by its folder, whose offered file the job serves.
@@ -81,10 +81,8 @@ type Relay interface {
 	CandidateReady(jobID, key string) bool
 	// WaitServable returns once the job serves a file whose start is on disk and has been
 	// probed and readied as HLS. The audio track in language plays when the file has one.
-	// With checkAudio it fails with relay.ErrWrongAudio when no track is in language. With
-	// stayAhead it also waits until the download stays far enough ahead to play to the end
-	// without stalling.
-	WaitServable(ctx context.Context, jobID, language string, checkAudio, stayAhead bool) error
+	// With checkAudio it fails with relay.ErrWrongAudio when no track is in language.
+	WaitServable(ctx context.Context, jobID, language string, checkAudio bool) error
 	Stalled(jobID string) bool
 	// Drop deletes the job's file at once, after a failed candidate.
 	Drop(jobID string)
@@ -117,7 +115,7 @@ type Config struct {
 	RetryBackoffMax time.Duration
 	// FinishRetryDelays are the waits between finish tries, defaulting to the constants when nil.
 	FinishRetryDelays []time.Duration
-	// Relay serves Play now and Wait for quality jobs, nil when the worker serves none.
+	// Relay serves Play now jobs, nil when the worker serves none.
 	Relay Relay
 }
 
@@ -440,7 +438,7 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 			return
 		}
 		if next == nil {
-			log.Info("job has no candidates left")
+			log.Info("job has no candidate to try now")
 			return
 		}
 		task = next
@@ -490,7 +488,7 @@ func waitReady(ctx context.Context, ready <-chan struct{}) error {
 	}
 }
 
-// fetch gets one candidate's source into srcDir. A Play now or Wait for quality candidate fails
+// fetch gets one candidate's source into srcDir. A Play now candidate fails
 // once it fetches no new bytes for the Play now stall timeout, so the next one is tried while
 // the viewer waits. Time spent waiting for temp disk space does not count, since a full disk is
 // not the source's fault.
@@ -575,23 +573,30 @@ type stored struct {
 	subtitles   []convert.Subtitle
 }
 
-// store converts a fetched source to the standard file and its HLS pieces and probes its
-// quality. A re-download converts at low priority, behind every other job. An upgrade that would not beat the stored copy fails here, before anything is
-// uploaded. Otherwise it writes the subtitles to WebVTT, deletes the source, uploads the file and
-// its pieces, and finishes the job with its quality and audio tracks.
+// store converts a fetched source to its HLS pieces and probes their quality. A re-download
+// converts at low priority, behind every other job. An upgrade that would not beat the stored
+// copy fails here, before anything is uploaded. Otherwise it writes the subtitles to WebVTT,
+// deletes the source, uploads the pieces, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
-	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_CONVERSION)
 	space.WritingCopy(dir)
-	path := filepath.Join(dir, convertedName(src))
 	convertCtx := ctx
 	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
 		convertCtx = convert.WithLowPriority(ctx)
 	}
-	hls, err := w.converter.Convert(convert.WithProgress(convertCtx, lease.converted), src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
+	staged := convert.WithStages(convert.WithProgress(convertCtx, lease.converted), func(s convert.Stage) {
+		switch s {
+		case convert.StageEncoding:
+			lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+		case convert.StageFinishing:
+			lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_FINISHING_CONVERSION)
+		}
+	})
+	hls, err := w.converter.Convert(staged, src, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
 	if err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
-	probed, err := w.converter.Quality(ctx, path)
+	probed, err := w.converter.Quality(ctx, hls)
 	if err != nil {
 		return nil, fmt.Errorf("probe: %w", err)
 	}
@@ -611,11 +616,18 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	space.ReleaseSource()
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
-	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality, ConversionRuleVersion: constants.ConversionRuleVersion}
-	if finish.ObjectId, err = w.upload(ctx, task.GetJobId(), path, lease, log); err != nil {
-		return nil, err
+	plans, err := planFiles(savedFiles(hls), lease)
+	if err != nil {
+		return nil, retryable(err)
 	}
-	if finish.HlsVideoObjectId, err = w.upload(ctx, task.GetJobId(), hls.VideoPath, lease, log); err != nil {
+	lease.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_UPLOADING, plans.total)
+	put := func(p string) (string, error) {
+		return w.upload(ctx, task.GetJobId(), p, plans.byPath[p], lease, log)
+	}
+	finish := &cinemav1.FinishDownloadJobRequest{
+		JobId: task.GetJobId(), Filename: convertedName(src), Quality: quality, ConversionRuleVersion: constants.ConversionRuleVersion,
+	}
+	if finish.HlsVideoObjectId, err = put(hls.VideoPath); err != nil {
 		return nil, err
 	}
 	for _, t := range hls.Tracks {
@@ -623,11 +635,11 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 			StreamIndex: uint32(t.StreamIndex), Language: t.Language, Label: t.Label,
 			Codec: t.Codec, Channels: uint32(t.Channels), IsDefault: t.Default,
 		}
-		if track.ObjectId, err = w.upload(ctx, task.GetJobId(), t.Path, lease, log); err != nil {
+		if track.ObjectId, err = put(t.Path); err != nil {
 			return nil, err
 		}
 		if t.FallbackPath != "" {
-			if track.AacFallbackObjectId, err = w.upload(ctx, task.GetJobId(), t.FallbackPath, lease, log); err != nil {
+			if track.AacFallbackObjectId, err = put(t.FallbackPath); err != nil {
 				return nil, err
 			}
 		}
@@ -644,17 +656,55 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
 }
 
-// upload gets an upload ticket for one of the job's files and stores it. When the ticket or
-// the upload is refused for space, it keeps the file and the lease, tells the API, and tries
-// again at the time the API gives, without failing the attempt. It returns errStorageWaitOver
-// once the API gives up.
-func (w *Worker) upload(ctx context.Context, jobID, path string, lease *lease, log *slog.Logger) (string, error) {
-	// Hash once before asking for a ticket, since the ticket is bound to this manifest.
-	plan, err := upload.PlanFile(path)
-	if err != nil {
-		return "", retryable(err)
+// savedFiles lists every file a job stores, in the order they are uploaded.
+func savedFiles(hls convert.HLS) []string {
+	files := []string{hls.VideoPath}
+	for _, t := range hls.Tracks {
+		files = append(files, t.Path)
+		if t.FallbackPath != "" {
+			files = append(files, t.FallbackPath)
+		}
 	}
+	return files
+}
+
+// plannedFiles are the job's files hashed for upload, and their total size.
+type plannedFiles struct {
+	byPath map[string]upload.Plan
+	total  uint64
+}
+
+// planFiles hashes every file before any upload, since each ticket is bound to its file's
+// manifest, and reports the bytes hashed as the Saving step's hashing pass.
+func planFiles(paths []string, lease *lease) (plannedFiles, error) {
+	out := plannedFiles{byPath: make(map[string]upload.Plan, len(paths))}
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return plannedFiles{}, err
+		}
+		out.total += uint64(info.Size())
+	}
+	lease.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_HASHING, out.total)
+	for _, p := range paths {
+		plan, err := upload.PlanFile(p, lease.saved)
+		if err != nil {
+			return plannedFiles{}, err
+		}
+		out.byPath[p] = plan
+	}
+	return out, nil
+}
+
+// upload gets an upload ticket for one of the job's planned files and stores it. When the
+// ticket or the upload is refused for space, it keeps the file and the lease, tells the API, and
+// tries again at the time the API gives, without failing the attempt. It returns
+// errStorageWaitOver once the API gives up.
+func (w *Worker) upload(ctx context.Context, jobID, path string, plan upload.Plan, lease *lease, log *slog.Logger) (string, error) {
+	start := lease.savedBytes()
+	ctx = upload.WithProgress(ctx, lease.saved)
 	for {
+		lease.rewindSaved(start)
 		objectID, err := w.uploadOnce(ctx, jobID, path, plan, lease)
 		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
 			return objectID, retryable(err)
@@ -751,7 +801,7 @@ func (w *Worker) release(ctx context.Context, timeout time.Duration, jobID, toke
 	log.Info("job released")
 }
 
-// promote tells the relay to serve the file a Play now or Wait for quality fetch into dir
+// promote tells the relay to serve the file a Play now fetch into dir
 // offers: the plain candidate's, or a race winner's.
 func (w *Worker) promote(task *cinemav1.DownloadTask, dir string) {
 	if w.cfg.Relay != nil && relay.Serves(task.GetMode()) {
@@ -759,41 +809,31 @@ func (w *Worker) promote(task *cinemav1.DownloadTask, dir string) {
 	}
 }
 
-// announceServing tells the API, in the background, once the relay can serve a Play now or
-// Wait for quality candidate's file, so it hands out links. A Wait for quality file is servable
-// only once its download stays ahead of playback. If the probe rejects a Play now file (for
-// example video that needs re-encoding), it cancels the attempt via failAttempt so the next
-// candidate is tried; a rejected Wait for quality file is never served and the job stores it
-// as usual, unless it lacks the chosen audio, which fails the attempt in both modes. The
-// returned channel closes once probing and the first announcement attempt finish; call stop
+// announceServing tells the API, in the background, once the relay can serve a Play now
+// candidate's file, so it hands out links. If the probe rejects the file (for example video
+// that needs re-encoding or lacks the chosen audio), it cancels the attempt via failAttempt so
+// the next candidate is tried. The returned channel closes once probing and the first announcement attempt finish; call stop
 // when the candidate ends.
 func (w *Worker) announceServing(ctx context.Context, failAttempt context.CancelCauseFunc, task *cinemav1.DownloadTask, l *lease) (ready <-chan struct{}, stop func()) {
 	if w.cfg.Relay == nil || !relay.Serves(task.GetMode()) {
 		return nil, func() {}
 	}
-	forQuality := task.GetMode() == cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY
 	ch := make(chan struct{})
 	ctx, stop = context.WithCancel(ctx)
-	go w.startServing(ctx, failAttempt, task, forQuality, l, ch)
+	go w.startServing(ctx, failAttempt, task, l, ch)
 	return ch, stop
 }
 
 // startServing waits for the relay to probe the file, then calls StartServingDownload,
-// retrying on the progress timer until the call gets through or ctx ends. A Wait for quality
-// job waits for the download to stay ahead, and leaves a file the relay cannot serve to be
-// stored instead of failing the attempt, unless the file lacks the chosen audio.
-func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, task *cinemav1.DownloadTask, forQuality bool, l *lease, ready chan<- struct{}) {
+// retrying on the progress timer until the call gets through or ctx ends.
+func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCauseFunc, task *cinemav1.DownloadTask, l *lease, ready chan<- struct{}) {
 	var once sync.Once
 	markReady := func() { once.Do(func() { close(ready) }) }
 	defer markReady()
 
 	jobID := task.GetJobId()
-	if err := w.cfg.Relay.WaitServable(ctx, jobID, task.GetAudioLanguage(), task.GetCheckAudio(), forQuality); err != nil {
-		switch {
-		case ctx.Err() != nil:
-		case forQuality && !errors.Is(err, relay.ErrWrongAudio):
-			w.log.Info("not serving the file until it is stored", "job", jobID, "err", err)
-		default:
+	if err := w.cfg.Relay.WaitServable(ctx, jobID, task.GetAudioLanguage(), task.GetCheckAudio()); err != nil {
+		if ctx.Err() == nil {
 			failAttempt(err)
 		}
 		return
@@ -820,10 +860,15 @@ func (w *Worker) startServing(ctx context.Context, failAttempt context.CancelCau
 	}
 }
 
-// convertedName is the source's name with the standard file's extension.
+// convertedName is the name the library shows for a converted source: the source's own with an
+// MP4 extension. A torrent can name its file anything, and the API refuses a finish whose name
+// holds a path separator or is too long, so both are fixed here.
 func convertedName(src string) string {
 	base := filepath.Base(src)
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	stem := strings.ReplaceAll(strings.TrimSuffix(base, filepath.Ext(base)), `\`, "_")
+	stem = stem[:min(len(stem), constants.MaxFilenameLength-len(constants.ConvertedExt))]
+	// Also drops a character the cut split in two.
+	stem = strings.TrimSpace(strings.ToValidUTF8(stem, ""))
 	if stem == "" {
 		stem = constants.DefaultSourceName
 	}

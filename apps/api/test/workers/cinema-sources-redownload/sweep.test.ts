@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import {
+  cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
+  cinemaSeries,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { cinemaQualitySettings } from '#/db/schemas/cinema/quality.js'
@@ -21,11 +23,13 @@ import { CONVERSION_RULE_VERSION } from '#/services/cinema-sources/index.js'
 import {
   CINEMA_SOURCES_REDOWNLOAD_WORKER_ID,
   REDOWNLOAD_ACTIVE_CAP,
+  REDOWNLOAD_BATCH_SIZE,
+  REDOWNLOAD_SHOW_CAP,
   redownloadOldFiles,
 } from '#/workers/cinema-sources-redownload/index.js'
 import { createTestContext } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -156,6 +160,62 @@ async function addMovieFile(options: FileOptions = {}) {
   return { tmdbId, fileId: file!.id }
 }
 
+/** Stores a show with one old 1080p download per episode. Returns its TMDB ID. */
+async function addShow(episodes: number): Promise<number> {
+  const tmdbId = nextTmdbId++
+  const [series] = await ctx.db
+    .insert(cinemaSeries)
+    .values({ tmdbId, title: `Show ${tmdbId}` })
+    .returning()
+  for (let episodeNumber = 1; episodeNumber <= episodes; episodeNumber++) {
+    const [episode] = await ctx.db
+      .insert(cinemaEpisodes)
+      .values({
+        seriesId: series!.id,
+        tmdbId: nextTmdbId++,
+        seasonNumber: 1,
+        episodeNumber,
+        title: `Episode ${episodeNumber}`,
+      })
+      .returning()
+    const [file] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({
+        objectId: await storeObject(),
+        filename: 'video.mp4',
+        container: 'mp4',
+        episodeId: episode!.id,
+        height: 1080,
+        videoCodec: 'h264',
+        durationMs: DURATION_MS,
+        matchedPreset: '1080p',
+      })
+      .returning()
+    await ctx.db.insert(cinemaDownloadJobs).values({
+      tmdbSeriesId: tmdbId,
+      seasonNumber: 1,
+      episodeNumber,
+      displayTitle: `Show ${tmdbId}`,
+      priority: 'medium',
+      status: 'ready',
+      mediaFileId: file!.id,
+    })
+  }
+  return tmdbId
+}
+
+/** The episodes of a show whose re-download is queued, in order. */
+async function queuedEpisodes(tmdbSeriesId: number) {
+  const rows = await ctx.db
+    .select()
+    .from(cinemaDownloadJobs)
+    .where(eq(cinemaDownloadJobs.tmdbSeriesId, tmdbSeriesId))
+  return rows
+    .filter((r) => r.kind === 'redownload' && r.status === 'queued')
+    .map((r) => r.episodeNumber!)
+    .sort((a, b) => a - b)
+}
+
 async function redownloadsFor(tmdbId: number) {
   return ctx.db
     .select()
@@ -185,6 +245,7 @@ beforeAll(async () => {
         title: `Movie ${id}`,
         overview: '',
         releaseYear: 2020,
+        releaseDate: '2020-03-31',
         runtimeMinutes: 120,
         posterPath: null,
         backdropPath: null,
@@ -192,6 +253,24 @@ beforeAll(async () => {
       }
     },
     async getMovieOriginalLanguage() {
+      return 'en'
+    },
+    async getSeriesImdbId(id: number) {
+      return `tt${String(id).padStart(7, '0')}`
+    },
+    async getSeries(id: number) {
+      return {
+        tmdbId: id,
+        title: `Show ${id}`,
+        overview: '',
+        firstAirYear: 2020,
+        posterPath: null,
+        backdropPath: null,
+        originalLanguage: null,
+        seasons: [],
+      }
+    },
+    async getSeriesOriginalLanguage() {
       return 'en'
     },
   }
@@ -213,6 +292,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaVideoVariants)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaMovies)
+  await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(iamObjectClaims)
   await ctx.db.delete(cinemaQualitySettings)
   await ctx.db.delete(cinemaSources)
@@ -306,7 +386,7 @@ describe('redownloadOldFiles', () => {
 
   it('aims an upgraded file at the preset it was upgraded to, not the one first asked for', async () => {
     const file = await addMovieFile({ preset: '4k' })
-    // A When ready request at 1080p made the title; a later upgrade stored the 4K copy.
+    // A Download request at 1080p made the title; a later upgrade stored the 4K copy.
     await ctx.db
       .update(cinemaDownloadJobs)
       .set({ kind: 'upgrade', priority: 'low' })
@@ -372,6 +452,53 @@ describe('redownloadOldFiles', () => {
       .set({ status: 'ready' })
       .where(eq(cinemaDownloadJobs.id, first!.id))
     expect((await redownloadOldFiles(ctx)).queued).toBe(1)
+  })
+
+  it(`queues at most ${REDOWNLOAD_SHOW_CAP} episodes of a show, then the titles behind it`, async () => {
+    // More old episodes than one pass looks at, all older than the movies.
+    const show = await addShow(REDOWNLOAD_BATCH_SIZE + 1)
+    const movies = []
+    for (let i = 0; i < REDOWNLOAD_ACTIVE_CAP - REDOWNLOAD_SHOW_CAP; i++) {
+      movies.push(await addMovieFile())
+    }
+
+    expect((await redownloadOldFiles(ctx)).queued).toBe(REDOWNLOAD_ACTIVE_CAP)
+    expect(await queuedEpisodes(show)).toEqual([1, 2])
+    for (const movie of movies) {
+      expect(await redownloadsFor(movie.tmdbId)).toHaveLength(1)
+    }
+
+    // A finished movie frees a place the full show cannot take.
+    const [done] = await redownloadsFor(movies[0]!.tmdbId)
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'ready' })
+      .where(eq(cinemaDownloadJobs.id, done!.id))
+    expect((await redownloadOldFiles(ctx)).queued).toBe(0)
+
+    // A finished episode lets the show's next one in.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'ready' })
+      .where(
+        and(
+          eq(cinemaDownloadJobs.kind, 'redownload'),
+          eq(cinemaDownloadJobs.tmdbSeriesId, show),
+          eq(cinemaDownloadJobs.episodeNumber, 1),
+        ),
+      )
+    expect((await redownloadOldFiles(ctx)).queued).toBe(1)
+    expect(await queuedEpisodes(show)).toEqual([2, 3])
+  })
+
+  it('looks past a long show no source answers for', async () => {
+    const show = await addShow(REDOWNLOAD_BATCH_SIZE + 1)
+    failing.add(`tt${String(show).padStart(7, '0')}`)
+    const movie = await addMovieFile()
+
+    expect((await redownloadOldFiles(ctx)).queued).toBe(1)
+    expect(await queuedEpisodes(show)).toEqual([])
+    expect(await redownloadsFor(movie.tmdbId)).toHaveLength(1)
   })
 
   it('looks past old files no source answers for', async () => {

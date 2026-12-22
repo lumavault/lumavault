@@ -1,5 +1,7 @@
+import { DownloadFailureKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import { releaseTimeForAirDate } from '#/data/cinema/download-job/release.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
@@ -41,9 +43,12 @@ import {
   workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { failDownloadAttempt } from '#/services/cinema-sources/index.js'
 import {
+  chooseCandidatesForJob,
   chooseCandidatesForQueuedJobs,
   CINEMA_SOURCES_JOBS_WORKER_ID,
+  EPISODE_GONE_REASON,
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
 } from '#/workers/cinema-sources-jobs/index.js'
@@ -115,6 +120,11 @@ let onAsk: (() => Promise<void>) | null
 let seriesDown: boolean
 // How many times add-ons were asked, by kind of title.
 let asks: { movie: number; series: number }
+// The air date TMDB gives every episode of the series right now.
+let episodeAirDate: string | null
+// The original language TMDB gives for every movie and every series.
+let movieLanguage: string
+let seriesLanguage: string
 
 const fakeAddons: AddonClient = {
   async getManifest() {
@@ -146,6 +156,7 @@ function movieDetails(): TmdbMovieDetails {
     title: 'The Matrix',
     overview: '',
     releaseYear: 1999,
+    releaseDate: '1999-03-31',
     runtimeMinutes: 136,
     posterPath: null,
     backdropPath: null,
@@ -217,11 +228,28 @@ beforeAll(async () => {
     async getSeries(id: number) {
       return id === SERIES_TMDB_ID ? seriesDetails() : null
     },
+    async getSeason(id: number, seasonNumber: number) {
+      return id === SERIES_TMDB_ID
+        ? {
+            tmdbSeriesId: id,
+            seasonNumber,
+            episodes: [1, 2].map((episodeNumber) => ({
+              tmdbId: episodeNumber,
+              episodeNumber,
+              title: `Episode ${episodeNumber}`,
+              overview: '',
+              airDate: episodeAirDate,
+              runtimeMinutes: 45,
+              stillPath: null,
+            })),
+          }
+        : null
+    },
     async getMovieOriginalLanguage() {
-      return 'ja'
+      return movieLanguage
     },
     async getSeriesOriginalLanguage() {
-      return 'en'
+      return seriesLanguage
     },
   }
   database = await createTestDatabase()
@@ -237,6 +265,9 @@ beforeEach(async () => {
   onAsk = null
   seriesDown = false
   asks = { movie: 0, series: 0 }
+  episodeAirDate = null
+  movieLanguage = 'ja'
+  seriesLanguage = 'en'
   await database.db.delete(cinemaDownloadJobs)
   await database.db.delete(cinemaReleaseHistory)
   await database.db.delete(cinemaSources)
@@ -370,7 +401,77 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(row.originalLanguage).toBe('en')
   })
 
-  it('ranks a Play now job with the watchable floor, ahead of When ready jobs', async () => {
+  it('puts both languages ahead of 4K for an episode but not for a movie', async () => {
+    seriesLanguage = 'ja'
+    streams.set(ALPHA_URL, [
+      torrent('4k-japanese', 60, { languages: ['ja'], resolution: '2160p' }),
+      torrent('1080p-dual', 10, { multiAudio: true }),
+    ])
+    await updateQualitySettings(ctx.db, {
+      whenReadyPreset: '4k',
+      upgradePreset: '4k',
+    })
+    const episode = await queue({
+      kind: 'episode',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+    const movie = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    const titles = async (id: string) =>
+      (await readJob(id)).candidates!.map((c) => c.streamTitle)
+    expect(await titles(episode.id)).toEqual(['1080p-dual', '4k-japanese'])
+    expect(await titles(movie.id)).toEqual(['4k-japanese', '1080p-dual'])
+  })
+
+  it('downloads RRR in Telugu when no release has the Hindi it is set to', async () => {
+    movieLanguage = 'te'
+    streams.set(ALPHA_URL, [
+      torrent('english-a', 900, { languages: ['en'] }),
+      torrent('english-b', 800, { languages: ['en'] }),
+      torrent('english-c', 700, { languages: ['en'] }),
+      torrent('telugu', 60, { languages: ['te'] }),
+    ])
+    const job = await createDownloadJobIfNoneActive(database.db, {
+      target: { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
+      displayTitle: 'RRR',
+      priority: 'high',
+      mode: 'when_ready',
+      audioLanguage: 'hi',
+    })
+    await chooseCandidatesForQueuedJobs(ctx)
+    expect(
+      (await readJob(job!.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['english-a', 'english-b', 'english-c'])
+
+    let row = await claimNext(new Date(Date.now() + 60_000))
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const outcome = await database.db.transaction((tx) =>
+        failDownloadAttempt(tx, row!, {
+          details: {
+            error: 'no Hindi audio track',
+            kind: DownloadFailureKind.WRONG_AUDIO,
+          },
+          recordRelease: false,
+        }),
+      )
+      row = outcome.kind === 'next' ? outcome.row : null
+    }
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    const claimed = await claimNext(new Date(Date.now() + 60_000))
+    expect(claimed).toMatchObject({
+      id: job!.id,
+      audioLanguage: 'te',
+      audioCheck: true,
+    })
+    expect(claimed!.candidates![0]!.streamTitle).toBe('telugu')
+  })
+
+  it('ranks a Play now job with the watchable floor, ahead of Download jobs', async () => {
     streams.set(ALPHA_URL, [
       candidate('https-link'),
       torrent('mkv-many', 80),
@@ -398,7 +499,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     ).toEqual(['mp4-few', 'mkv-many'])
   })
 
-  it('ranks a When ready job by the preset the Super-Admin saved', async () => {
+  it('ranks a Download job by the preset the Super-Admin saved', async () => {
     streams.set(ALPHA_URL, [
       torrent('torrent-1080p', 50),
       torrent('torrent-720p', 10, { resolution: '720p' }),
@@ -412,7 +513,6 @@ describe('chooseCandidatesForQueuedJobs', () => {
 
     await updateQualitySettings(ctx.db, {
       whenReadyPreset: '720p',
-      waitForQualityPreset: '1080p',
       upgradePreset: '4k',
     })
     const after = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
@@ -423,29 +523,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     ).toEqual(['torrent-720p', 'torrent-1080p'])
   })
 
-  it('ranks a Wait for quality job by its preset, relay-servable first, ahead of When ready jobs', async () => {
-    streams.set(ALPHA_URL, [
-      candidate('https-1080p'),
-      torrent('torrent-720p', 99, { resolution: '720p' }),
-      torrent('torrent-1080p', 5),
-      torrent('torrent-1080p-cam', 99, { releaseType: 'cam' }),
-    ])
-    const whenReady = await queue({ kind: 'movie', tmdbMovieId: 604 })
-    const quality = await queue(
-      { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
-      'wait_for_quality',
-    )
-
-    const summary = await chooseCandidatesForQueuedJobs(ctx, { batchSize: 1 })
-
-    expect(summary.ranked).toBe(1)
-    expect((await readJob(whenReady.id)).candidates).toBeNull()
-    expect(
-      (await readJob(quality.id)).candidates!.map((c) => c.streamTitle),
-    ).toEqual(['torrent-1080p', 'https-1080p', 'torrent-720p'])
-  })
-
-  it('gives a Play now job the When ready pick when nothing is watchable', async () => {
+  it('gives a Play now job the Download pick when nothing is watchable', async () => {
     streams.set(ALPHA_URL, [candidate('https-link')])
     const job = await queue(
       { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
@@ -1015,6 +1093,127 @@ describe('chooseCandidatesForQueuedJobs', () => {
       freshHash,
       badHash,
     ])
+  })
+})
+
+describe('an episode job queued before its release', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+
+  // An ISO date (YYYY-MM-DD) the given number of days from now.
+  function airDateIn(days: number): string {
+    return new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10)
+  }
+
+  // TMDB lists episodes 1 and 2 only.
+  async function queueUnaired(
+    airDate: string,
+    episodeNumber = 1,
+  ): Promise<DownloadJobRow> {
+    episodeAirDate = airDate
+    const row = await createDownloadJobIfNoneActive(database.db, {
+      target: {
+        kind: 'episode',
+        tmdbSeriesId: SERIES_TMDB_ID,
+        seasonNumber: 1,
+        episodeNumber,
+      },
+      displayTitle: 'Title',
+      priority: 'high',
+      mode: 'when_ready',
+      releaseAt: releaseTimeForAirDate(airDate),
+    })
+    return row!
+  }
+
+  beforeEach(() => {
+    streams.set(ALPHA_URL, [candidate('good')])
+  })
+
+  it('asks no source before its release time, then is ranked', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    const release = job.releaseAt!
+
+    for (const at of [new Date(), new Date(release.getTime() - 60_000)]) {
+      expect(
+        await chooseCandidatesForQueuedJobs(ctx, { now: () => at }),
+      ).toMatchObject({ ranked: 0, waiting: 0, unavailable: 0 })
+    }
+    expect(asks.series).toBe(0)
+
+    const due = new Date(release.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 1 })
+    expect((await readJob(job.id)).releaseAt).toEqual(release)
+  })
+
+  it('waits a week longer when TMDB moves the air date a week later', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    episodeAirDate = airDateIn(10)
+    const moved = releaseTimeForAirDate(episodeAirDate)!
+
+    const due = new Date(job.releaseAt!.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 0, waiting: 1 })
+    expect(asks.series).toBe(0)
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'queued',
+      candidates: null,
+      releaseAt: moved,
+      nextRankAt: moved,
+    })
+
+    const stillWaiting = new Date(moved.getTime() - 60_000)
+    await chooseCandidatesForQueuedJobs(ctx, { now: () => stillWaiting })
+    expect(asks.series).toBe(0)
+
+    const movedDue = new Date(moved.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => movedDue }),
+    ).toMatchObject({ ranked: 1 })
+  })
+
+  it('checks again a day later when TMDB drops the air date', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    episodeAirDate = null
+
+    const due = new Date(job.releaseAt!.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ ranked: 0, waiting: 1, unavailable: 0 })
+    expect(asks.series).toBe(0)
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'queued',
+      releaseAt: job.releaseAt,
+      nextRankAt: new Date(due.getTime() + DAY_MS),
+      rankFailures: 0,
+    })
+
+    episodeAirDate = airDateIn(3)
+    const nextDay = new Date(due.getTime() + DAY_MS)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => nextDay }),
+    ).toMatchObject({ ranked: 1 })
+  })
+
+  it('ends Unavailable when TMDB no longer lists the episode', async () => {
+    const job = await queueUnaired(airDateIn(3), 5)
+    const due = new Date(job.releaseAt!.getTime() + 60_000)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => due }),
+    ).toMatchObject({ unavailable: 1 })
+    expect(asks.series).toBe(0)
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'unavailable',
+      error: EPISODE_GONE_REASON,
+    })
+  })
+
+  it('is left alone when ranked directly before its release', async () => {
+    const job = await queueUnaired(airDateIn(3))
+    expect(await chooseCandidatesForJob(ctx, job)).toBe('unchanged')
+    expect(asks.series).toBe(0)
   })
 })
 

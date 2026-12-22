@@ -425,6 +425,8 @@ describe('WatchDownloadStats', () => {
     liveDownloadStats.recordJob(jobId, jobLease, {
       stats: stats(100),
       conversion: null,
+      copy: null,
+      saving: null,
     })
     const abort = new AbortController()
     const stream = sourcesClient(admin.headers)
@@ -440,6 +442,8 @@ describe('WatchDownloadStats', () => {
       liveDownloadStats.recordJob(jobId, jobLease, {
         stats: stats(250),
         conversion: null,
+        copy: null,
+        saving: null,
       })
       const started = Date.now()
       for (;;) {

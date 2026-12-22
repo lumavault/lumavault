@@ -93,7 +93,7 @@ describe('Requesting a movie from its title page', () => {
   it('requests a movie in Hindi that stops when no copy has Hindi audio', async () => {
     const { requests } = renderMovie()
 
-    fireEvent.click(await findEnabled('When ready'))
+    fireEvent.click(await findEnabled('Request'))
     await confirmAudio({ language: 'Hindi', whenMissing: 'Stop' })
 
     await waitFor(() => expect(requests).toHaveLength(1))
@@ -122,7 +122,7 @@ describe('Requesting a movie from its title page', () => {
   it('sends nothing when the viewer cancels the language choice', async () => {
     const { requests } = renderMovie()
 
-    fireEvent.click(await findEnabled('When ready'))
+    fireEvent.click(await findEnabled('Request'))
     const dialog = await screen.findByRole('dialog', {
       name: 'Request in which language?',
     })
@@ -130,7 +130,7 @@ describe('Requesting a movie from its title page', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(requests).toHaveLength(0)
-    expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled()
   })
 
   it('shows the language of a download the viewer joined, not the one they picked', async () => {
@@ -138,7 +138,7 @@ describe('Requesting a movie from its title page', () => {
     // Another household already asked for the movie in Japanese.
     audio.set(KEY, 'ja')
 
-    fireEvent.click(await findEnabled('When ready'))
+    fireEvent.click(await findEnabled('Request'))
     await confirmAudio({ language: 'Hindi' })
 
     await waitFor(() => expect(requests).toHaveLength(1))
@@ -147,21 +147,21 @@ describe('Requesting a movie from its title page', () => {
     )
   })
 
-  it('says Cinema is full when a request is refused, and When ready still works later', async () => {
+  it('says Cinema is full when a request is refused, and Request still works later', async () => {
     const { cinema, requests } = renderMovie()
     cinema.full = true
 
-    fireEvent.click(await findEnabled('When ready'))
+    fireEvent.click(await findEnabled('Request'))
     await confirmAudio()
 
     expect(
       await screen.findByText('Cinema is full right now. Try again later.'),
     ).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
-    expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled()
 
     cinema.full = false
-    fireEvent.click(screen.getByRole('button', { name: 'When ready' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Request' }))
     await confirmAudio()
     expect(
       await screen.findByText('Downloading to library'),
@@ -185,7 +185,7 @@ describe('Requesting a movie from its title page', () => {
 
   it('opens the library page when the movie reached the library meanwhile', async () => {
     const { library, router } = renderMovie()
-    const request = await findEnabled('When ready')
+    const request = await findEnabled('Request')
     library.movieId = 'm-2'
 
     fireEvent.click(request)

@@ -110,48 +110,49 @@ function TruncatedText({ children, className, lines }: TruncatedTextProps) {
       {children}
     </span>
   )
+  // The caller's classes stay on this outer span, so the text is equally wide in both forms. If the
+  // button could be wider, text might fit only as a button and swap back and forth forever.
   const lineClass = cn('block min-w-0', className)
   if (element === 'span') {
     return <span className={lineClass}>{text}</span>
   }
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setTextStyle({
-            ...textStyleOf(ref.current),
-            ...roomRightOf(ref.current),
-          })
-        }
-        setOpen(next)
-      }}
-    >
-      <PopoverTrigger
-        // The negative margin and matching padding draw the box around the text without moving it. The
-        // max width keeps a block button from growing to its full text, as buttons do outside flex rows.
-        className={cn(
-          lineClass,
-          '-m-1 max-w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted',
-        )}
+    <span className={lineClass}>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) {
+            setTextStyle({
+              ...textStyleOf(ref.current),
+              ...roomRightOf(ref.current),
+            })
+          }
+          setOpen(next)
+        }}
       >
-        {text}
-      </PopoverTrigger>
-      <PopoverContent
-        side="bottom"
-        align="start"
-        // Lays the popover over the line, with its text where the line's text was: the offsets make
-        // up the difference between the popover's padding and the line's.
-        sideOffset={({ anchor }) => -anchor.height - POPOVER_INSET}
-        alignOffset={-POPOVER_INSET}
-        style={textStyle}
-        className={cn(
-          'block w-max max-w-sm min-w-[calc(var(--anchor-width)+0.75rem)] break-words whitespace-normal transition-none data-closed:animate-none! data-open:animate-none!',
-        )}
-      >
-        {children}
-      </PopoverContent>
-    </Popover>
+        <PopoverTrigger
+          // The negative margin and matching padding draw the box around the text without moving it. The
+          // max width keeps a block button from growing to its full text, as buttons do outside flex rows.
+          className="-m-1 block max-w-[calc(100%+0.5rem)] min-w-0 cursor-pointer rounded-md p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted"
+        >
+          {text}
+        </PopoverTrigger>
+        <PopoverContent
+          side="bottom"
+          align="start"
+          // Lays the popover over the line, with its text where the line's text was: the offsets make
+          // up the difference between the popover's padding and the line's.
+          sideOffset={({ anchor }) => -anchor.height - POPOVER_INSET}
+          alignOffset={-POPOVER_INSET}
+          style={textStyle}
+          className={cn(
+            'block w-max max-w-sm min-w-[calc(var(--anchor-width)+0.75rem)] break-words whitespace-normal transition-none data-closed:animate-none! data-open:animate-none!',
+          )}
+        >
+          {children}
+        </PopoverContent>
+      </Popover>
+    </span>
   )
 }
 

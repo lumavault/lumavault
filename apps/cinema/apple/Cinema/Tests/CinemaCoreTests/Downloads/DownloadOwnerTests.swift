@@ -116,6 +116,19 @@ struct DownloadOwnerTests {
         #expect(h.engine.entries.isEmpty)
     }
 
+    @Test func signOutDeletesAVideoWhoseLocationIsUnknown() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let asset = try h.makeAsset("a.movpkg")
+        try h.store.save([DownloadEngineHarness.movie("m1", state: .downloaded)])
+        await h.engine.launch()
+        #expect(exists(asset))
+
+        let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
+        await owner.signOut(isSignedIn: true, client: nil)
+        expectGone(h, assets: [asset])
+    }
+
     // MARK: A rejected session
 
     @Test func aRejectedSessionPausesAndTheSamePersonResumesAfterARelaunch() async throws {

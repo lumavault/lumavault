@@ -24,6 +24,7 @@ import {
   QualityPreset,
   RequestMode,
   RequestPriority,
+  SavingPhase,
   StoredQualitySchema,
   ToneMap,
   VideoCodec,
@@ -43,6 +44,7 @@ import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
 import { getRecentlyAddedMovies } from '#/data/cinema/movie/get-home-movies.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
+import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
 import { user } from '#/db/schemas/auth.js'
@@ -202,7 +204,7 @@ async function queueJob(options: {
   tmdbMovieId?: number
   episode?: [number, number]
   priority?: 'high' | 'medium' | 'low'
-  mode?: 'when_ready' | 'asap' | 'wait_for_quality'
+  mode?: 'when_ready' | 'asap'
   candidates?: StoredCandidate[] | null
   originalLanguage?: string | null
   audioLanguage?: string | null
@@ -320,6 +322,39 @@ async function store(task: DownloadTask, bytes = mp4Bytes()): Promise<string> {
   return uploaded.id
 }
 
+// A distinct MP4 for a quality copy.
+function copyBytes(n: number): Uint8Array {
+  const bytes = mp4Bytes()
+  bytes[bytes.length - 1] = 100 + n
+  return bytes
+}
+
+// Uploads a quality copy with a copy ticket under the job's lease, as the copy queue does.
+async function storeCopy(
+  task: DownloadTask,
+  kind: CopyKind,
+  bytes: Uint8Array,
+): Promise<string> {
+  const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
+  const prepared = await sdk.prepareUpload(bytes)
+  const { uploadTicket } = await sourcesClient(
+    admin.headers,
+  ).prepareDownloadUpload({
+    jobId: task.jobId,
+    leaseToken: task.leaseToken,
+    sizeBytes: BigInt(bytes.byteLength),
+    manifestHash: prepared.manifestHash,
+    copyKind: kind,
+  })
+  const uploaded = await sdk.upload(prepared, {
+    namespace: Namespace.CINEMA,
+    filename: 'copy.mp4',
+    mimeType: 'video/mp4',
+    ticket: uploadTicket,
+  })
+  return uploaded.id
+}
+
 beforeAll(async () => {
   ;[database, gw] = await Promise.all([
     createTestDatabase(),
@@ -336,6 +371,7 @@ beforeAll(async () => {
         title: id === MOVIE_TMDB_ID ? 'The Matrix' : 'Other Movie',
         overview: '',
         releaseYear: 1999,
+        releaseDate: '1999-03-31',
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,
@@ -1111,30 +1147,29 @@ describe('a fake downloader working a job', () => {
     })
   })
 
-  it('hands out the English fallback once every candidate lacked the audio', async () => {
+  it('ends the lease with no next task once every candidate lacked the audio', async () => {
     const jobId = await queueJob({ originalLanguage: 'ja' })
-    let task = await claim()
-    let next: DownloadTask | undefined
+    let task: DownloadTask | undefined = await claim()
     for (let attempt = 0; attempt < 3; attempt++) {
       const res = await sourcesClient(admin.headers).failDownloadJob({
         jobId,
-        leaseToken: task.leaseToken,
+        leaseToken: task!.leaseToken,
         error: 'no Japanese audio track',
         step: DownloadStep.DOWNLOADING,
         kind: DownloadFailureKind.WRONG_AUDIO,
       })
-      next = res.next
-      task = res.next!
+      task = res.next
     }
 
-    expect(next).toMatchObject({
+    expect(task).toBeUndefined()
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'queued',
+      leaseToken: null,
+      candidates: null,
       audioLanguage: 'en',
-      checkAudio: false,
-      location: {
-        location: { case: 'httpsUrl', value: candidate(0).httpsUrl },
-      },
     })
   })
+
   it('never deletes an object that is already claimed when finishing fails', async () => {
     const firstJob = await queueJob({})
     const first = await claim()
@@ -1773,6 +1808,339 @@ describe('swapping in an upgraded copy', () => {
     expect(await ctx.gateway.stat(objectId)).toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
+
+  describe('finishing with quality copies', () => {
+    // Claims an upgrade and uploads its file and HLS video under the live lease.
+    async function startUpgrade() {
+      const jobId = await queueJob({ kind: 'upgrade' })
+      const task = await claim()
+      const objectId = await store(task)
+      const hlsVideoObjectId = await store(task, copyBytes(0))
+      return { jobId, task, objectId, hlsVideoObjectId }
+    }
+
+    async function playedFileId(movieId: string): Promise<string> {
+      const playback = await cinemaClient(admin.headers).getPlayback({
+        target: { target: { case: 'movieId', value: movieId } },
+      })
+      return playback.mediaFileId
+    }
+
+    it('serves the old file through the Copying step, then swaps once with every copy', async () => {
+      const old = await storedCopy({
+        addedAt: new Date('2026-01-01T00:00:00Z'),
+      })
+      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const client = sourcesClient(admin.headers)
+      const lease = { jobId, leaseToken: task.leaseToken }
+      const report = (kind: CopyKind, percent: number) =>
+        client.reportDownloadProgress({
+          ...lease,
+          downloadedBytes: 1000n,
+          step: DownloadStep.COPYING,
+          copy: { kind, percent, secondsLeft: 60 },
+        })
+
+      await report(CopyKind.H264_1080P, 10)
+      expect(
+        liveDownloadStats.jobs().find((j) => j.jobId === jobId)?.copy,
+      ).toEqual({ kind: 'h264_1080p', percent: 10, secondsLeft: 60 })
+      await report(CopyKind.H264_1080P, 90)
+      const copy1080 = await storeCopy(task, CopyKind.H264_1080P, copyBytes(1))
+      await report(CopyKind.H264_720P, 0)
+      const copy720 = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
+      await report(CopyKind.H264_480P, 0)
+      const audioObjectId = await store(task, copyBytes(3))
+
+      // Every copy is made and uploaded, and players still get the old file.
+      expect(await playedFileId(old.movie.id)).toBe(old.file.id)
+      expect(await jobRow(jobId)).toMatchObject({
+        status: 'downloading',
+        downloaderStep: 'copying',
+      })
+
+      const finish = () =>
+        client.finishDownloadJob({
+          ...lease,
+          objectId,
+          quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+          hlsVideoObjectId,
+          audioTracks: [
+            {
+              streamIndex: 1,
+              codec: 'aac',
+              channels: 2,
+              isDefault: true,
+              objectId: audioObjectId,
+            },
+          ],
+          copies: [
+            { kind: CopyKind.H264_1080P, objectId: copy1080 },
+            { kind: CopyKind.H264_720P, objectId: copy720 },
+          ],
+          skippedCopies: [
+            {
+              kind: CopyKind.H264_480P,
+              reason: CopySkipReason.FAILED,
+              error: 'ffmpeg exited 1',
+            },
+          ],
+        })
+      const { mediaFileId, duplicate } = await finish()
+      expect(duplicate).toBe(false)
+      // A retry after a lost reply gets the same answer and swaps nothing again.
+      expect((await finish()).mediaFileId).toBe(mediaFileId)
+
+      expect(await playedFileId(old.movie.id)).toBe(mediaFileId)
+      const variants = await ctx.db
+        .select()
+        .from(cinemaVideoVariants)
+        .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+      expect(variants.map((v) => v.objectId).sort()).toEqual(
+        [hlsVideoObjectId, copy1080, copy720].sort(),
+      )
+      const [file] = await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.id, mediaFileId))
+      expect(file).toMatchObject({
+        movieId: old.movie.id,
+        pendingCopyKinds: [],
+        failedCopyKinds: ['h264_480p'],
+      })
+      const claims = new Set(
+        (await ctx.db.select().from(iamObjectClaims)).map((c) => c.objectId),
+      )
+      expect(claims.has(copy1080) && claims.has(copy720)).toBe(true)
+
+      // The old file is gone and every one of its objects is released once.
+      const oldRows = await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.id, old.file.id))
+      expect(oldRows).toHaveLength(0)
+      const pending = await ctx.db.select().from(cinemaPendingReleases)
+      expect(pending.map((row) => row.objectId).sort()).toEqual(
+        Object.values(old.objects).sort(),
+      )
+
+      const events = await jobEvents(jobId)
+      expect(
+        events
+          .filter((e) => e.kind === 'copy_started')
+          .map((e) => (e.details as { kind: CopyKind }).kind),
+      ).toEqual([CopyKind.H264_1080P, CopyKind.H264_720P, CopyKind.H264_480P])
+      expect(
+        events.filter(
+          (e) =>
+            e.kind === 'step_changed' &&
+            (e.details as { step: DownloadStep }).step === DownloadStep.COPYING,
+        ),
+      ).toHaveLength(1)
+      expect(events.filter((e) => e.kind === 'finished')).toHaveLength(1)
+    })
+
+    it('swaps once to a file with no MP4 and its copies, and plays its HLS video', async () => {
+      const old = await storedCopy({ addedAt: new Date() })
+      const jobId = await queueJob({ kind: 'upgrade' })
+      const task = await claim()
+      const hlsVideoObjectId = await store(task, copyBytes(0))
+      const audioObjectId = await store(task, copyBytes(3))
+      const copy1080 = await storeCopy(task, CopyKind.H264_1080P, copyBytes(1))
+      const copy720 = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
+      expect(await playedFileId(old.movie.id)).toBe(old.file.id)
+
+      const { mediaFileId, duplicate } = await sourcesClient(
+        admin.headers,
+      ).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        filename: 'new.mp4',
+        quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+        hlsVideoObjectId,
+        audioTracks: [
+          {
+            streamIndex: 1,
+            codec: 'aac',
+            channels: 2,
+            isDefault: true,
+            objectId: audioObjectId,
+          },
+        ],
+        copies: [
+          { kind: CopyKind.H264_1080P, objectId: copy1080 },
+          { kind: CopyKind.H264_720P, objectId: copy720 },
+        ],
+      })
+      expect(duplicate).toBe(false)
+
+      const [file] = await ctx.db
+        .select()
+        .from(cinemaMediaFiles)
+        .where(eq(cinemaMediaFiles.movieId, old.movie.id))
+      expect(file).toMatchObject({ id: mediaFileId, objectId: null })
+      const variants = await ctx.db
+        .select()
+        .from(cinemaVideoVariants)
+        .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+      expect(variants.map((v) => v.objectId).sort()).toEqual(
+        [hlsVideoObjectId, copy1080, copy720].sort(),
+      )
+      // HLS plays the first variant, which must be the original and not a copy.
+      expect((await getFirstVideoVariant(ctx.db, mediaFileId))?.objectId).toBe(
+        hlsVideoObjectId,
+      )
+      const playback = await cinemaClient(admin.headers).getPlayback({
+        target: { target: { case: 'movieId', value: old.movie.id } },
+        capabilities: { containers: ['mp4', 'hls'] },
+      })
+      expect(playback.mediaFileId).toBe(mediaFileId)
+      expect(playback.sources.map((source) => source.mimeType)).toEqual([
+        'application/vnd.apple.mpegurl',
+      ])
+      const pending = await ctx.db.select().from(cinemaPendingReleases)
+      expect(pending.map((row) => row.objectId).sort()).toEqual(
+        Object.values(old.objects).sort(),
+      )
+    })
+
+    it('removes the copies with the file when the upgrade is not a better copy', async () => {
+      const old = await storedCopy({ addedAt: new Date() })
+      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+      const res = await sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: storedQuality(),
+        hlsVideoObjectId,
+        copies: [{ kind: CopyKind.H264_720P, objectId: copy }],
+      })
+      expect(res).toMatchObject({ mediaFileId: old.file.id, duplicate: true })
+      expect(await ctx.gateway.stat(copy)).toBeNull()
+      expect(await playedFileId(old.movie.id)).toBe(old.file.id)
+    })
+
+    it('refuses copies without the HLS video or a kind named twice, and removes the uploads', async () => {
+      await storedCopy({ addedAt: new Date() })
+      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const client = sourcesClient(admin.headers)
+      const lease = { jobId, leaseToken: task.leaseToken }
+      const noHls = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+      expect(
+        await codeOf(
+          client.finishDownloadJob({
+            ...lease,
+            objectId,
+            quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+            copies: [{ kind: CopyKind.H264_720P, objectId: noHls }],
+          }),
+        ),
+      ).toBe(Code.InvalidArgument)
+      expect(await ctx.gateway.stat(noHls)).toBeNull()
+
+      const twice = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
+      expect(
+        await codeOf(
+          client.finishDownloadJob({
+            ...lease,
+            objectId,
+            quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+            hlsVideoObjectId,
+            copies: [{ kind: CopyKind.H264_720P, objectId: twice }],
+            skippedCopies: [
+              { kind: CopyKind.H264_720P, reason: CopySkipReason.NO_SPACE },
+            ],
+          }),
+        ),
+      ).toBe(Code.InvalidArgument)
+      expect(await ctx.gateway.stat(twice)).toBeNull()
+
+      // A copy that reuses the HLS video's object is refused too.
+      expect(
+        await codeOf(
+          client.finishDownloadJob({
+            ...lease,
+            objectId,
+            quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+            hlsVideoObjectId,
+            copies: [{ kind: CopyKind.H264_720P, objectId: hlsVideoObjectId }],
+          }),
+        ),
+      ).toBe(Code.InvalidArgument)
+      expect((await jobRow(jobId)).status).toBe('downloading')
+    })
+
+    it('stops holding a failed candidate copy room once the job moves on', async () => {
+      const { jobId, task } = await startUpgrade()
+      await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+      expect((await jobRow(jobId)).copyTicketBytes).toBeGreaterThan(0n)
+      const res = await sourcesClient(admin.headers).failDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        error: 'probed below its target',
+      })
+      expect(res.next).toBeDefined()
+      expect((await jobRow(jobId)).copyTicketBytes).toBe(0n)
+    })
+
+    it('makes a copy sent with the finish fit whole, then holds its room until finish', async () => {
+      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const prepare = (sizeBytes: bigint, copyKind?: CopyKind) =>
+        sourcesClient(admin.headers).prepareDownloadUpload({
+          jobId,
+          leaseToken: task.leaseToken,
+          sizeBytes,
+          manifestHash: TEST_MANIFEST_HASH,
+          copyKind,
+        })
+      const inFlight = async () =>
+        (await getCinemaLibraryStorage(ctx)).downloadsInFlightBytes
+      const before = await inFlight()
+      await createInstanceSettingsIfMissing(ctx.db)
+      const used = await getPoolUsedBytes(ctx, ctx.db)
+      await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: used })
+      try {
+        // The job's own estimate still holds room for its file, but none for a copy.
+        expect(await codeOf(prepare(1n))).toBe('ok')
+        expect(await codeOf(prepare(1n, CopyKind.H264_720P))).toBe(
+          Code.ResourceExhausted,
+        )
+        await ctx.db
+          .update(iamInstanceSettings)
+          .set({ storageLimitBytes: used + 10n })
+        expect(await codeOf(prepare(10n, CopyKind.H264_720P))).toBe('ok')
+        expect(await inFlight()).toBe(before + 10n)
+        // The granted copy holds its room, so the next one no longer fits.
+        expect(await codeOf(prepare(1n, CopyKind.H264_480P))).toBe(
+          Code.ResourceExhausted,
+        )
+      } finally {
+        await ctx.db
+          .update(iamInstanceSettings)
+          .set({ storageLimitBytes: null })
+      }
+
+      // Once finished the job no longer counts as in flight.
+      const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+      await sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
+        hlsVideoObjectId,
+        copies: [{ kind: CopyKind.H264_720P, objectId: copy }],
+      })
+      expect(await inFlight()).toBeLessThan(before)
+      // A new claim starts the job's copy tickets over.
+      await ctx.db
+        .update(cinemaDownloadJobs)
+        .set({ status: 'queued', mediaFileId: null })
+        .where(eq(cinemaDownloadJobs.id, jobId))
+      await claim()
+      expect((await jobRow(jobId)).copyTicketBytes).toBe(0n)
+    })
+  })
 })
 
 describe('FailDownloadJob', () => {
@@ -1934,6 +2302,52 @@ describe('WaitForStorage', () => {
     ).toBe(Code.FailedPrecondition)
   })
 
+  it('gives up a copy after 24 hours and lets the job go on, but never for a re-download', async () => {
+    const waitedLong = async (kind: 'upgrade' | 'redownload') => {
+      await ctx.db.delete(cinemaDownloadJobs)
+      const jobId = await queueJob({ kind })
+      const task = await claim()
+      await ctx.db
+        .update(cinemaDownloadJobs)
+        .set({
+          waitReason: 'low_storage',
+          waitingSince: new Date(Date.now() - STORAGE_WAIT_LIMIT_MS - HOUR),
+          notBefore: new Date(Date.now() + HOUR),
+        })
+        .where(eq(cinemaDownloadJobs.id, jobId))
+      const res = await sourcesClient(admin.headers).waitForStorage({
+        jobId,
+        leaseToken: task.leaseToken,
+        error: 'cinema library is full',
+        copyKind: CopyKind.H264_720P,
+      })
+      return { jobId, res }
+    }
+
+    const upgrade = await waitedLong('upgrade')
+    expect(upgrade.res.gaveUp).toBe(true)
+    // The job keeps working on its other copies and no longer holds back upgrades.
+    expect(await jobRow(upgrade.jobId)).toMatchObject({
+      status: 'downloading',
+      waitReason: 'low_storage',
+      notBefore: null,
+    })
+    const events = await jobEvents(upgrade.jobId)
+    expect(events.map((e) => e.kind)).not.toContain('unavailable')
+    expect(events.at(-1)).toMatchObject({
+      kind: 'storage_wait',
+      details: { error: expect.stringContaining('gave up the h264_720p copy') },
+    })
+    expect(events.at(-1)?.details).not.toHaveProperty(
+      'retryAt',
+      expect.anything(),
+    )
+
+    const redownload = await waitedLong('redownload')
+    expect(redownload.res.gaveUp).toBe(false)
+    expect((await jobRow(redownload.jobId)).status).toBe('downloading')
+  })
+
   it('ends the wait when the lease expires and the job is queued again', async () => {
     const jobId = await queueJob({})
     const task = await claim()
@@ -1976,35 +2390,6 @@ describe('Play now races', () => {
       [1, 'https://cdn.example.com/1.mp4'],
       [2, 'https://cdn.example.com/2.mp4'],
     ])
-  })
-
-  it('claims a Wait for quality job in the same tier as Play now, racing its candidates', async () => {
-    await queueJob({ priority: 'high' })
-    await queueJob({
-      tmdbMovieId: OTHER_MOVIE_TMDB_ID,
-      priority: 'low',
-      mode: 'asap',
-    })
-    const qualityId = await queueJob({
-      tmdbMovieId: THIRD_MOVIE_TMDB_ID,
-      priority: 'medium',
-      mode: 'wait_for_quality',
-    })
-
-    const task = await claim()
-
-    expect(task.jobId).toBe(qualityId)
-    expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(task.race.map((r) => r.candidateIndex)).toEqual([0, 1, 2])
-
-    const res = await sourcesClient(admin.headers).failDownloadJob({
-      jobId: qualityId,
-      leaseToken: task.leaseToken,
-      error: 'no candidate moved any bytes',
-    })
-    expect(res.next?.race).toEqual([])
-    expect(res.next?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect((await jobRow(qualityId)).status).toBe('downloading')
   })
 
   it('records the winner first, then moves on to the others in rank order', async () => {
@@ -2091,7 +2476,7 @@ describe('Play now races', () => {
     expect((await jobRow(jobId)).status).toBe('unavailable')
   })
 
-  it('refuses a winner outside the race, or for a When ready job', async () => {
+  it('refuses a winner outside the race, or for a Download job', async () => {
     const client = sourcesClient(admin.headers)
     const asapId = await queueJob({
       mode: 'asap',
@@ -2370,6 +2755,80 @@ describe('live stats', () => {
     expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(false)
   })
 
+  it('keeps saving progress, and drops a bad one', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1000n,
+      step: DownloadStep.SAVING,
+      saving: {
+        phase: SavingPhase.UPLOADING,
+        doneBytes: 400n,
+        totalBytes: 1000n,
+        bytesPerSecond: 50n,
+        secondsLeft: 12,
+      },
+    })
+    expect(
+      liveDownloadStats.jobs().find((j) => j.jobId === jobId),
+    ).toMatchObject({
+      saving: {
+        phase: 'uploading',
+        doneBytes: 400n,
+        totalBytes: 1000n,
+        bytesPerSecond: 50,
+        secondsLeft: 12,
+      },
+    })
+
+    // More done than the total, or no phase, is dropped.
+    for (const saving of [
+      { phase: SavingPhase.HASHING, doneBytes: 2000n, totalBytes: 1000n },
+      { doneBytes: 1n, totalBytes: 1000n },
+    ]) {
+      await sourcesClient(admin.headers).reportDownloadProgress({
+        jobId,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 1000n,
+        saving,
+      })
+      expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(
+        false,
+      )
+    }
+  })
+
+  it('records the new conversion steps as events', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    for (const step of [
+      DownloadStep.WAITING_FOR_CONVERSION,
+      DownloadStep.CONVERTING,
+      DownloadStep.FINISHING_CONVERSION,
+    ]) {
+      await sourcesClient(admin.headers).reportDownloadProgress({
+        jobId,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 1000n,
+        step,
+      })
+    }
+    expect((await jobRow(jobId)).downloaderStep).toBe('finishing_conversion')
+    const { events } = await sourcesClient(admin.headers).getDownloadJobEvents({
+      jobId,
+    })
+    const steps = events.flatMap((e) =>
+      e.details.case === 'stepChanged' ? [e.details.value.step] : [],
+    )
+    expect(steps).toEqual([
+      DownloadStep.WAITING_FOR_CONVERSION,
+      DownloadStep.CONVERTING,
+      DownloadStep.FINISHING_CONVERSION,
+    ])
+  })
+
   it('keeps no stats for a report on a lost lease', async () => {
     const jobId = await queueJob({})
     await claim()
@@ -2455,38 +2914,6 @@ describe('copies of a finished new title', () => {
   // The 720p and 480p copies of the 136-minute test movie at their average rates.
   const ESTIMATE_720P = (8_160_000n * 3_000_000n) / 8000n
   const ESTIMATE_480P = (8_160_000n * 1_500_000n) / 8000n
-
-  function copyBytes(n: number): Uint8Array {
-    const bytes = mp4Bytes()
-    bytes[bytes.length - 1] = 100 + n
-    return bytes
-  }
-
-  // Uploads a copy with a copy ticket under the finished job's lease, as the copy queue does.
-  async function storeCopy(
-    task: DownloadTask,
-    kind: CopyKind,
-    bytes: Uint8Array,
-  ): Promise<string> {
-    const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-    const prepared = await sdk.prepareUpload(bytes)
-    const { uploadTicket } = await sourcesClient(
-      admin.headers,
-    ).prepareDownloadUpload({
-      jobId: task.jobId,
-      leaseToken: task.leaseToken,
-      sizeBytes: BigInt(bytes.byteLength),
-      manifestHash: prepared.manifestHash,
-      copyKind: kind,
-    })
-    const uploaded = await sdk.upload(prepared, {
-      namespace: Namespace.CINEMA,
-      filename: 'copy.mp4',
-      mimeType: 'video/mp4',
-      ticket: uploadTicket,
-    })
-    return uploaded.id
-  }
 
   // Finishes a claimed job with an HLS video and the 720p and 480p copies planned.
   async function finishWithCopies() {
@@ -2705,22 +3132,26 @@ describe('copies of a finished new title', () => {
     expect(variants).toEqual([])
   })
 
-  it('refuses the copy calls before the job finished', async () => {
+  it('refuses AddCopy and SkipCopy before the job finished', async () => {
     await queueJob({})
     const task = await claim()
-    const copy = await store(task, copyBytes(1))
+    // Before finish a copy ticket is for a copy sent with the finish.
+    const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
+    const client = sourcesClient(admin.headers)
+    const lease = { jobId: task.jobId, leaseToken: task.leaseToken }
     expect(
       await codeOf(
-        sourcesClient(admin.headers).addCopy({
-          jobId: task.jobId,
-          leaseToken: task.leaseToken,
-          kind: CopyKind.H264_720P,
-          objectId: copy,
-        }),
+        client.addCopy({ ...lease, kind: CopyKind.H264_720P, objectId: copy }),
       ),
     ).toBe(Code.FailedPrecondition)
     expect(
-      await codeOf(storeCopy(task, CopyKind.H264_720P, copyBytes(2))),
+      await codeOf(
+        client.skipCopy({
+          ...lease,
+          kind: CopyKind.H264_720P,
+          reason: CopySkipReason.FAILED,
+        }),
+      ),
     ).toBe(Code.FailedPrecondition)
   })
 
@@ -3372,12 +3803,13 @@ describe('queued sibling episode re-ranking on pack failure', () => {
     })
 
     const client = sourcesClient(admin.headers)
-    // Claim ep1 and ep7 so ep7 is actively downloading when ep1 fails.
-    const firstTask = await claim()
-    const secondTask = await claim()
-    const ep1Task = firstTask.jobId === ep1Id ? firstTask : secondTask
+    const ep1Task = await claim()
     expect(ep1Task.jobId).toBe(ep1Id)
-    expect((await jobRow(ep7DownloadingId)).status).toBe('downloading')
+    // One pack runs one Download job at a time, so ep7 is set downloading by hand.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'downloading' })
+      .where(eq(cinemaDownloadJobs.id, ep7DownloadingId))
 
     await client.failDownloadJob({
       jobId: ep1Id,
@@ -3585,6 +4017,246 @@ describe('queued sibling episode re-ranking on pack failure', () => {
 
     expect((await jobRow(s1Ep2Id)).candidates).toBeNull()
     expect((await jobRow(s2Ep1Id)).candidates).toBeNull()
+  })
+})
+
+describe('one download per torrent', () => {
+  function torrent(hexChar: string): StoredCandidate {
+    return {
+      sourceId: '00000000-0000-4000-8000-000000000001',
+      sourceName: 'Test Source',
+      streamTitle: `Torrent ${hexChar}`,
+      transport: 'bittorrent',
+      infoHash: hexChar.repeat(40),
+      sizeBytes: 2_000_000,
+      packScope: 'season',
+    }
+  }
+  const PACK = torrent('a')
+  const OTHER = torrent('b')
+
+  function queueEpisode(
+    episode: number,
+    candidates: StoredCandidate[],
+    options: { mode?: 'when_ready' | 'asap'; priority?: 'high' | 'low' } = {},
+  ): Promise<string> {
+    return queueJob({ episode: [1, episode], candidates, ...options })
+  }
+
+  // The job the next claim hands out, or null when none can start.
+  async function claimedJobId(): Promise<string | null> {
+    const res = await sourcesClient(admin.headers).claimDownloadJob({})
+    return res.task?.jobId ?? null
+  }
+
+  async function reportStep(task: DownloadTask, step: DownloadStep) {
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId: task.jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1n,
+      step,
+    })
+  }
+
+  it('claims one episode of a pack, then jobs on other torrents, and the next episode once the download ends', async () => {
+    const first = await queueEpisode(1, [PACK])
+    // Info hashes match in any letter case.
+    const second = await queueEpisode(2, [
+      { ...PACK, infoHash: PACK.infoHash!.toUpperCase() },
+    ])
+    const third = await queueEpisode(3, [PACK])
+    const separate = await queueEpisode(4, [OTHER], { priority: 'low' })
+    const https = await queueJob({ priority: 'low' })
+
+    const task = await claim()
+    expect(task.jobId).toBe(first)
+    expect(await claimedJobId()).toBe(separate)
+    expect(await claimedJobId()).toBe(https)
+    expect(await claimedJobId()).toBeNull()
+
+    await reportStep(task, DownloadStep.DOWNLOADING)
+    expect(await claimedJobId()).toBeNull()
+
+    await reportStep(task, DownloadStep.WAITING_FOR_CONVERSION)
+    expect(await claimedJobId()).toBe(second)
+    expect(await claimedJobId()).toBeNull()
+    expect((await jobRow(third)).status).toBe('queued')
+  })
+
+  it('hands one pack to one of several claims arriving together', async () => {
+    const pack = [
+      await queueEpisode(1, [PACK]),
+      await queueEpisode(2, [PACK]),
+      await queueEpisode(3, [PACK]),
+    ]
+    const separate = await queueEpisode(4, [OTHER])
+
+    const claimed = await Promise.all(
+      Array.from({ length: 4 }, () => claimedJobId()),
+    )
+
+    expect(claimed.filter((id) => id !== null).sort()).toEqual(
+      [pack[0]!, separate].sort(),
+    )
+  })
+
+  it('frees the pack when its job is cancelled, handed back, or loses its lease', async () => {
+    const client = sourcesClient(admin.headers)
+    const first = await queueEpisode(1, [PACK])
+    const second = await queueEpisode(2, [PACK])
+
+    const cancelled = await claim()
+    expect(cancelled.jobId).toBe(first)
+    await client.cancelDownloadJob({ jobId: first })
+    const released = await claim()
+    expect(released.jobId).toBe(second)
+
+    await client.releaseDownloadJob({
+      jobId: second,
+      leaseToken: released.leaseToken,
+    })
+    expect(await claimedJobId()).toBe(second)
+
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ leaseExpiresAt: new Date(0) })
+      .where(eq(cinemaDownloadJobs.id, second))
+    const third = await queueEpisode(3, [PACK])
+    await requeueExpiredDownloadJobs(ctx.db, new Date())
+    expect(await claimedJobId()).toBe(second)
+    expect((await jobRow(third)).status).toBe('queued')
+  })
+
+  it('frees the pack when its job fails on it', async () => {
+    const first = await queueEpisode(1, [PACK, OTHER])
+    const second = await queueEpisode(2, [PACK])
+    const task = await claim()
+
+    const failed = await sourcesClient(admin.headers).failDownloadJob({
+      jobId: first,
+      leaseToken: task.leaseToken,
+      error: 'wrong audio',
+      kind: DownloadFailureKind.WRONG_AUDIO,
+    })
+
+    expect(failed.next?.location?.location.value).toMatchObject({
+      infoHash: OTHER.infoHash,
+    })
+    expect(await claimedJobId()).toBe(second)
+  })
+
+  it('starts Play now beside a running download, and Download jobs wait for every torrent it races', async () => {
+    const running = await queueEpisode(1, [PACK])
+    expect(await claimedJobId()).toBe(running)
+    const playNow = await queueEpisode(2, [torrent('c'), PACK, OTHER], {
+      mode: 'asap',
+    })
+    const waiting = await queueEpisode(3, [OTHER])
+
+    const race = await claim()
+    expect(race.jobId).toBe(playNow)
+    expect(race.race).toHaveLength(3)
+    expect(await claimedJobId()).toBeNull()
+
+    await sourcesClient(admin.headers).reportRaceWinner({
+      jobId: playNow,
+      leaseToken: race.leaseToken,
+      candidateIndex: 0,
+    })
+    expect(await claimedJobId()).toBe(waiting)
+  })
+
+  it('puts a Download job back in the queue when it falls back to a busy torrent', async () => {
+    const running = await queueEpisode(1, [OTHER])
+    const runningTask = await claim()
+    expect(runningTask.jobId).toBe(running)
+    const fallingBack = await queueEpisode(2, [PACK, OTHER])
+    const task = await claim()
+    expect(task.jobId).toBe(fallingBack)
+
+    const failed = await sourcesClient(admin.headers).failDownloadJob({
+      jobId: fallingBack,
+      leaseToken: task.leaseToken,
+      error: 'stalled',
+      step: DownloadStep.DOWNLOADING,
+    })
+
+    expect(failed.next).toBeUndefined()
+    expect(await jobRow(fallingBack)).toMatchObject({
+      status: 'queued',
+      attempts: 1,
+      leaseToken: null,
+    })
+    expect(await eventKinds(fallingBack)).toEqual([
+      'claimed',
+      'attempt_started',
+      'attempt_failed',
+    ])
+    expect(await claimedJobId()).toBeNull()
+
+    await reportStep(runningTask, DownloadStep.WAITING_FOR_CONVERSION)
+    const again = await claim()
+    expect(again.jobId).toBe(fallingBack)
+    expect(again.location?.location.value).toMatchObject({
+      infoHash: OTHER.infoHash,
+    })
+  })
+
+  it('starts one of two jobs that fall back to the same torrent together', async () => {
+    const tasks = []
+    for (const [episode, own] of [torrent('c'), torrent('d')].entries()) {
+      await queueEpisode(episode + 1, [own, OTHER])
+      tasks.push(await claim())
+    }
+
+    const results = await Promise.all(
+      tasks.map((task) =>
+        sourcesClient(admin.headers).failDownloadJob({
+          jobId: task.jobId,
+          leaseToken: task.leaseToken,
+          error: 'wrong audio',
+          kind: DownloadFailureKind.WRONG_AUDIO,
+        }),
+      ),
+    )
+
+    expect(results.filter((res) => res.next !== undefined)).toHaveLength(1)
+    const statuses = await Promise.all(
+      tasks.map(async (task) => (await jobRow(task.jobId)).status),
+    )
+    expect(statuses.sort()).toEqual(['downloading', 'queued'])
+  })
+
+  it('lets a Play now job fall back to a busy torrent', async () => {
+    const running = await queueEpisode(1, [OTHER])
+    expect(await claimedJobId()).toBe(running)
+    const playNow = await queueEpisode(2, [PACK, OTHER], { mode: 'asap' })
+    const task = await claim()
+    const lease = { jobId: playNow, leaseToken: task.leaseToken }
+    const client = sourcesClient(admin.headers)
+    await client.reportRaceWinner({ ...lease, candidateIndex: 0 })
+
+    const failed = await client.failDownloadJob({ ...lease, error: 'stalled' })
+
+    expect(failed.next?.location?.location.value).toMatchObject({
+      infoHash: OTHER.infoHash,
+    })
+  })
+
+  it('marks the queued jobs waiting for a torrent, which keep their place', async () => {
+    const running = await queueEpisode(1, [PACK])
+    const waiting = await queueEpisode(2, [PACK])
+    const separate = await queueEpisode(3, [OTHER])
+    expect(await claimedJobId()).toBe(running)
+
+    const { jobs } = await sourcesClient(admin.headers).listQueuedDownloadJobs(
+      {},
+    )
+
+    expect(jobs.map((job) => [job.id, job.waitingForTorrent])).toEqual([
+      [waiting, true],
+      [separate, false],
+    ])
   })
 })
 

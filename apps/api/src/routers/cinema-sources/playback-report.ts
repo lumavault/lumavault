@@ -34,7 +34,7 @@ export const module: ApiModule = {
         const target = sourceTargetFromWire(req.target)
         const [latest] = await getLatestDownloadJobs(ctx.db, [target])
         // A report sent on leaving may arrive after the relay dropped the file, so any Play now
-        // or Wait for quality job that ever served counts.
+        // job that ever served counts.
         if (!latest || !isRelayMode(latest.mode) || !latest.servingStartedAt) {
           throw noRelayPlaybackError()
         }

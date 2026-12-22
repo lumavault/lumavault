@@ -142,29 +142,6 @@ describe('raiseDownloadJobToRelayMode', () => {
     ).toBeNull()
   })
 
-  it('keeps the first relay mode a job gets', async () => {
-    const quality = await queue('low')
-    expect(
-      await raiseDownloadJobToRelayMode(
-        database.db,
-        quality.id,
-        'wait_for_quality',
-      ),
-    ).toMatchObject({ mode: 'wait_for_quality', candidates: null })
-    expect(
-      await raiseDownloadJobToRelayMode(database.db, quality.id, 'asap'),
-    ).toBeNull()
-
-    const asap = await queue('low', { mode: 'asap' })
-    expect(
-      await raiseDownloadJobToRelayMode(
-        database.db,
-        asap.id,
-        'wait_for_quality',
-      ),
-    ).toBeNull()
-  })
-
   it('keeps a downloading job on its candidate, recorded as the winner', async () => {
     await queue('high')
     const claimed = (await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))!
@@ -176,10 +153,10 @@ describe('raiseDownloadJobToRelayMode', () => {
     const raised = await raiseDownloadJobToRelayMode(
       database.db,
       claimed.id,
-      'wait_for_quality',
+      'asap',
     )
     expect(raised).toMatchObject({
-      mode: 'wait_for_quality',
+      mode: 'asap',
       status: 'downloading',
       candidates: CANDIDATES,
       raceWinner: 1,
@@ -195,14 +172,14 @@ describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
     expect(first?.id).toBe(asap.id)
   })
 
-  it('claims Wait for quality in the same tier as Play now, ahead of an older When ready job', async () => {
+  it('claims Play now jobs by priority, all ahead of an older Download job', async () => {
     await queue('high')
-    const asap = await queue('medium', { mode: 'asap' })
-    const quality = await queue('high', { mode: 'wait_for_quality' })
+    const medium = await queue('medium', { mode: 'asap' })
+    const high = await queue('high', { mode: 'asap' })
     const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
     const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
-    expect(first?.id).toBe(quality.id)
-    expect(second?.id).toBe(asap.id)
+    expect(first?.id).toBe(high.id)
+    expect(second?.id).toBe(medium.id)
   })
 
   it('hands out the highest priority first, then the oldest, skipping jobs without candidates', async () => {
@@ -344,14 +321,12 @@ describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
       }),
     ).toBeNull()
     const asap = await queue('low', { mode: 'asap' })
-    const quality = await queue('low', { mode: 'wait_for_quality' })
+    const other = await queue('low', { mode: 'asap' })
     const claimed = await Promise.all([
       claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, { relayOnly: true }),
       claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, { relayOnly: true }),
     ])
-    expect(claimed.map((c) => c?.id).sort()).toEqual(
-      [asap.id, quality.id].sort(),
-    )
+    expect(claimed.map((c) => c?.id).sort()).toEqual([asap.id, other.id].sort())
   })
 })
 

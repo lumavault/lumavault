@@ -18,6 +18,7 @@ import {
   lte,
   ne,
   not,
+  notInArray,
   or,
   sql,
 } from 'drizzle-orm'
@@ -47,9 +48,8 @@ export async function raiseDownloadJobPriority(
 }
 
 /**
- * Makes an active When ready job a Play now or Wait for quality job, returning it, or null when
- * it already runs in a relay mode or is no longer active. The first relay mode a job gets is
- * kept: later viewers join it rather than switch it. A queued job has downloaded nothing yet,
+ * Makes an active Download job a Play now job, returning it, or null when it already runs as
+ * Play now or is no longer active. A queued job has downloaded nothing yet,
  * so its candidates are cleared to be chosen again under the new mode's rules, and any wait
  * for space ends so the next claim checks it at once. A downloading job keeps its candidate,
  * recorded as the race winner so a later failure moves on to the next candidate rather than
@@ -91,16 +91,18 @@ export async function raiseDownloadJobToRelayMode(
 
 /**
  * Locks the next queued job that has candidates, in claim order: requests, then upgrades, then
- * re-downloads, then Play now and Wait for quality jobs in one tier, then the highest priority,
+ * re-downloads, then Play now jobs before Download ones, then the highest priority,
  * then the oldest. Upgrades are skipped while storage is low, meaning some active job waits for
  * space with its retry time still ahead. Re-downloads still run then, waiting for eviction to
- * free room, but are skipped once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for space is skipped until
- * its not-before time, then keeps its place. Concurrent claims skip each other's rows, so two
- * downloaders never get the same job. Call inside a transaction.
+ * free room, but are skipped once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for
+ * space is skipped until its not-before time, and a Download job while its next candidate is one
+ * of busyTorrents (lowercase info hashes); both keep their place. Call inside a transaction that
+ * took lockTorrentChoice before reading busyTorrents, so claims run one at a time. A row locked
+ * by anything else is skipped.
  */
 export async function lockNextQueuedDownloadJob(
   tx: DbOrTx,
-  options: { now: Date; relayOnly?: boolean },
+  options: { now: Date; relayOnly?: boolean; busyTorrents?: string[] },
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   const other = alias(cinemaDownloadJobs, 'other')
@@ -116,13 +118,15 @@ export async function lockNextQueuedDownloadJob(
         ),
       ),
   )
-  // Not locked: the one downloader claims a job at a time, so two claims never race the count.
+  // Claims run one at a time under lockTorrentChoice, so two never race the count.
   const redownloadsAtCap = sql`(${tx
     .select({ running: count() })
     .from(other)
     .where(
       and(eq(other.status, 'downloading'), eq(other.kind, 'redownload')),
     )}) >= ${REDOWNLOAD_RUNNING_CAP}`
+  // Null for an HTTPS candidate, which shares nothing.
+  const nextTorrent = sql`lower(${t.candidates} -> ${t.attempts} ->> 'infoHash')`
   const [next] = await tx
     .select()
     .from(t)
@@ -134,6 +138,11 @@ export async function lockNextQueuedDownloadJob(
         or(ne(t.kind, 'upgrade'), not(storageIsLow)),
         or(ne(t.kind, 'redownload'), not(redownloadsAtCap)),
         options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
+        or(
+          ne(t.mode, 'when_ready'),
+          isNull(nextTorrent),
+          notInArray(nextTorrent, options.busyTorrents ?? []),
+        ),
       ),
     )
     .orderBy(...queueOrder())
@@ -159,6 +168,7 @@ export async function claimQueuedDownloadJob(
       status: 'downloading',
       leaseToken: randomUUID(),
       leaseExpiresAt,
+      copyTicketBytes: 0n,
       waitReason: null,
       waitingSince: null,
       notBefore: null,
@@ -204,9 +214,10 @@ export async function endQueuedDownloadJobForStorage(
 }
 
 /**
- * Puts a leased downloading job back in the queue, keeping its candidates and attempts, so a
- * preempted When ready job can be claimed again once a slot opens. Any storage wait ends, since
- * the downloader drops its file. Returns null when the lease is no longer active.
+ * Puts a leased downloading job back in the queue, keeping its candidates and attempts. A
+ * preempted Download job can then be claimed again once a slot opens, and one whose next torrent
+ * is busy once that torrent is free. Any storage wait ends, since the downloader drops its file.
+ * Returns null when the lease is no longer active.
  */
 export async function releaseLeasedDownloadJob(
   db: DbOrTx,
@@ -266,6 +277,32 @@ export async function updateLeasedDownloadJob(
 }
 
 /**
+ * Adds a granted copy ticket's size to the leased downloading job, so the copy holds room until
+ * finish claims it. A ticket asked for twice counts twice, which only holds more room. Returns
+ * false when the lease is no longer active.
+ */
+export async function addLeasedDownloadJobCopyTicketBytes(
+  db: DbOrTx,
+  lease: DownloadJobLease,
+  bytes: bigint,
+): Promise<boolean> {
+  const t = cinemaDownloadJobs
+  const rows = await db
+    .update(t)
+    .set({ copyTicketBytes: sql`${t.copyTicketBytes} + ${bytes}` })
+    .where(
+      and(
+        eq(t.id, uuid(lease.jobId)),
+        eq(t.leaseToken, uuid(lease.leaseToken)),
+        eq(t.status, 'downloading'),
+      ),
+    )
+    .returning({ id: t.id })
+    .catch(noRowsOnBadUuid)
+  return rows.length > 0
+}
+
+/**
  * Applies changes to a job by ID. Lock the row first, as FailDownloadJob and the lease sweep do,
  * so no claim or lease holder changes it in between. Returns null when the job is missing.
  */
@@ -284,9 +321,9 @@ export async function updateDownloadJob(
 }
 
 /**
- * Sets a queued job's priority from the requests left on it, and turns a Play now or Wait for
- * quality job back into When ready when no such request is left. Its candidates are cleared
- * then, so they are chosen again under the When ready rules. A job no longer queued is left alone.
+ * Sets a queued job's priority from the requests left on it, and turns a Play now job back
+ * into Download when no Play now request is left. Its candidates are cleared then, so they
+ * are chosen again under the Download rules. A job no longer queued is left alone.
  */
 export async function lowerQueuedDownloadJob(
   db: DbOrTx,
@@ -324,7 +361,7 @@ export interface ClearQueuedSiblingCandidatesInput {
  * Clears ranked candidates on queued sibling episode jobs whose remaining untried candidates
  * reference any of the failed info hashes, so the next candidate sweep re-ranks them against the
  * updated release history. A re-download instead drops just those candidates and keeps the rest,
- * since the candidate sweep would rank it at the When ready preset rather than its file's. Jobs
+ * since the candidate sweep would rank it at the Download preset rather than its file's. Jobs
  * already downloading or finished are left untouched. Returns the IDs of the jobs changed.
  */
 export async function clearQueuedSiblingCandidates(

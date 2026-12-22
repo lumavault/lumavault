@@ -117,7 +117,7 @@ describe('Title page actions', () => {
       checkRequestable: checkHandler(true),
     })
 
-    const request = await screen.findByRole('button', { name: 'When ready' })
+    const request = await screen.findByRole('button', { name: 'Request' })
     await waitFor(() => expect(request).toBeEnabled())
     expect(screen.getByRole('button', { name: 'Play now' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'My List' })).toBeInTheDocument()
@@ -162,7 +162,7 @@ describe('Title page actions', () => {
     await waitFor(() => expect(cancels).toHaveLength(1))
     expect(cancels[0]!.requestId).toBe('r1')
     expect(
-      await screen.findByRole('button', { name: 'When ready' }),
+      await screen.findByRole('button', { name: 'Request' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'My List' })).toBeInTheDocument()
   })
@@ -179,7 +179,7 @@ describe('Title page actions', () => {
     )
 
     expect(
-      await screen.findByRole('button', { name: 'When ready' }),
+      await screen.findByRole('button', { name: 'Request' }),
     ).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Play now' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'My List' })).toBeInTheDocument()
@@ -188,7 +188,7 @@ describe('Title page actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled(),
     )
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
@@ -205,14 +205,14 @@ describe('Title page actions', () => {
     })
 
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'When ready' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Request' })).toBeDisabled()
     expect(screen.queryByTestId('not-available')).toBeNull()
 
     fail = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'When ready' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled(),
     )
   })
 
@@ -234,7 +234,7 @@ describe('Title page actions', () => {
     )
 
     await findHeading()
-    const request = await screen.findByRole('button', { name: 'When ready' })
+    const request = await screen.findByRole('button', { name: 'Request' })
     await waitFor(() => expect(request).toBeEnabled())
     fireEvent.click(request)
     await confirmAudio()
@@ -242,7 +242,7 @@ describe('Title page actions', () => {
     expect(
       await screen.findByRole('button', { name: 'Play' }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'When ready' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Request' })).toBeNull()
 
     status = RequestStatus.READY
     await act(() => vi.advanceTimersByTimeAsync(REQUEST_STATUS_REFRESH_MS))
@@ -273,7 +273,7 @@ describe('Title page actions', () => {
       expect(
         screen.getByRole('button', { name: 'My List' }),
       ).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'When ready' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Request' })).toBeNull()
     },
   )
 })

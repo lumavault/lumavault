@@ -335,7 +335,7 @@ describe('Cinema downloads card', () => {
       ).toHaveAttribute('src', 'https://img.example/arrival-poster.jpg'),
     )
 
-    // Tier S has the Play now job at #1, Tier B has the Medium When ready job at #2.
+    // Tier S has the Play now job at #1, Tier B has the Medium Download job at #2.
     await waitFor(() => {
       const tierS = screen.getByLabelText('Tier S: Instant')
       expect(within(tierS).getByText('Andor S01E01')).toBeInTheDocument()
@@ -451,6 +451,29 @@ describe('Cinema downloads card', () => {
     expect(
       await screen.findByRole('alertdialog', { name: 'Cancel Dune S01E30?' }),
     ).toBeInTheDocument()
+  })
+
+  it('marks an episode waiting for its torrent and shows the job behind it as next in line', async () => {
+    renderDownloads({
+      jobs: [
+        DOWNLOADING,
+        { ...QUEUED, waitingForTorrent: true },
+        { ...READY, status: DownloadJobStatus.QUEUED },
+      ],
+    })
+
+    const waiting = await screen.findByRole('article', {
+      name: 'Queue #1: Dune S01E02',
+    })
+    expect(within(waiting).getByText('Waiting for torrent')).toBeInTheDocument()
+    const nextUp = screen.getByText('Next in line').parentElement!
+    expect(within(nextUp).getByText('Heat (1995)')).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Queue details for Dune S01E02' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Dune S01E02' })
+    expect(within(dialog).getByText('Waiting for torrent')).toBeInTheDocument()
   })
 
   it("gives only the first position when another title sits between a show's episodes", async () => {
@@ -776,16 +799,18 @@ describe('Live download stats', () => {
     expect(
       within(dialog).getByText('Converting · 1 h 15 min left'),
     ).toBeInTheDocument()
-    expect(within(dialog).getByText('42%')).toBeInTheDocument()
+    expect(within(dialog).getByText('42.0%')).toBeInTheDocument()
     fireEvent.keyDown(dialog, { key: 'Escape' })
 
-    // A conversion that reports no progress, such as one of unknown length, shows its step only.
+    // A conversion that reports no progress, such as one of unknown length, shows its step
+    // and no percent rather than the finished download's.
     calls.stream.message = { jobs: [], downloader: DOWNLOADER }
     await advance(1_000)
     await waitFor(() =>
       expect(within(slot).queryByText('42%')).not.toBeInTheDocument(),
     )
-    expect(within(slot).getAllByText('Converting')).toHaveLength(1)
+    expect(within(slot).getAllByText('Converting')).toHaveLength(2)
+    expect(within(slot).getByText('—')).toBeInTheDocument()
     expect(within(slot).queryByText(/left$/)).not.toBeInTheDocument()
   })
 

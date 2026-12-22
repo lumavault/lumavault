@@ -12,12 +12,12 @@ import (
 )
 
 // fakeTools puts fake ffprobe and ffmpeg scripts first on PATH. ffprobe reports one video
-// stream ten seconds long.
+// and one audio stream ten seconds long.
 func fakeTools(t *testing.T, ffprobe, ffmpeg string) {
 	t.Helper()
 	dir := t.TempDir()
 	if ffprobe == "" {
-		ffprobe = `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}'`
+		ffprobe = `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"index":1,"codec_type":"audio","codec_name":"aac"}]}'`
 	}
 	for name, body := range map[string]string{"ffprobe": ffprobe, "ffmpeg": ffmpeg} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
@@ -37,7 +37,7 @@ func convertFake(t *testing.T, c *Converter) (time.Duration, error) {
 	t.Helper()
 	dir := t.TempDir()
 	start := time.Now()
-	_, err := c.Convert(context.Background(), filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "hls"), "")
+	_, err := c.Convert(context.Background(), filepath.Join(dir, "in.mkv"), filepath.Join(dir, "hls"), "")
 	return time.Since(start), err
 }
 
@@ -71,9 +71,9 @@ func TestConvertLetsSlowProgressFinish(t *testing.T) {
 	}
 }
 
-func TestConvertGivesTheFaststartPassTheEndDeadline(t *testing.T) {
+func TestConvertGivesAQuietEndTheEndDeadline(t *testing.T) {
 	// At the end of the ten second source ffmpeg goes quiet for longer than the stall timeout
-	// but within the end deadline, as it does while it moves the index to the front.
+	// but within the end deadline.
 	fakeTools(t, "", `printf 'out_time_us=10000000\nprogress=continue\n'; sleep 0.6`)
 	if _, err := convertFake(t, fastConverter()); err != nil {
 		t.Fatalf("err = %v, want a finished conversion", err)
@@ -97,14 +97,14 @@ func convertWithProgress(t *testing.T) [][2]time.Duration {
 	var p progressCalls
 	dir := t.TempDir()
 	ctx := WithProgress(context.Background(), p.hear)
-	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mp4"), filepath.Join(dir, "hls"), ""); err != nil {
+	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "hls"), ""); err != nil {
 		t.Fatalf("err = %v, want a finished conversion", err)
 	}
 	return p.calls
 }
 
 func TestConvertReportsTheMainConversionsProgress(t *testing.T) {
-	// Every ffmpeg run prints the same progress, but only the main conversion reports it. Each
+	// Every ffmpeg run prints the same progress, but only the video piece reports it. Each
 	// run lingers well inside the end deadline, so its last line is heard before it exits.
 	fakeTools(t, "", `for i in 2 5 10; do printf 'out_time_us=%s000000\nprogress=continue\n' $i; done; sleep 0.3`)
 	want := [][2]time.Duration{
@@ -119,7 +119,7 @@ func TestConvertReportsTheMainConversionsProgress(t *testing.T) {
 }
 
 func TestConvertReportsNoProgressForASourceOfUnknownLength(t *testing.T) {
-	fakeTools(t, `echo '{"format":{},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}'`,
+	fakeTools(t, `echo '{"format":{},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"index":1,"codec_type":"audio","codec_name":"aac"}]}'`,
 		`printf 'out_time_us=2000000\nprogress=continue\n'`)
 	if got := convertWithProgress(t); len(got) != 0 {
 		t.Errorf("progress = %v, want none", got)
@@ -130,6 +130,23 @@ func TestProbeStopsAHungFFprobe(t *testing.T) {
 	fakeTools(t, "exec sleep 30", "true")
 	if _, err := convertFake(t, fastConverter()); !errors.Is(err, ErrStalled) {
 		t.Fatalf("err = %v, want ErrStalled", err)
+	}
+}
+
+func TestQualityGivesTheProbeMoreThanTheFlatCap(t *testing.T) {
+	video := filepath.Join(t.TempDir(), "video.mp4")
+	if err := os.WriteFile(video, []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const found = `echo '{"format":{"duration":"10.0"},"streams":[{"codec_type":"video","codec_name":"h264","width":64,"height":48}]}'`
+	// Longer than the flat probe cap of 300 ms, but within the end deadline of 1 s.
+	fakeTools(t, "sleep 0.5; "+found, "true")
+	if _, err := fastConverter().Quality(context.Background(), HLS{VideoPath: video}); err != nil {
+		t.Errorf("slow probe: err = %v, want it to finish", err)
+	}
+	fakeTools(t, "exec sleep 30", "true")
+	if _, err := fastConverter().Quality(context.Background(), HLS{VideoPath: video}); !errors.Is(err, ErrStalled) {
+		t.Errorf("hung probe: err = %v, want ErrStalled", err)
 	}
 }
 
@@ -147,5 +164,29 @@ func TestEndDeadlineGrowsWithFileSize(t *testing.T) {
 	}
 	if got := (watch{sizeOf: filepath.Join(t.TempDir(), "missing")}).endDeadline(lim); got != 2*time.Minute {
 		t.Errorf("end deadline of a missing file = %s, want 2m", got)
+	}
+}
+
+func TestConvertTellsItsStagesAroundTheMainEncode(t *testing.T) {
+	fakeTools(t, "", `printf 'out_time_us=10000000\nprogress=continue\n'; sleep 0.1`)
+	var mu sync.Mutex
+	var heard []string
+	note := func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		heard = append(heard, s)
+	}
+	ctx := WithProgress(context.Background(), func(done, _ time.Duration) {
+		if done == 0 {
+			note("encode ended")
+		}
+	})
+	ctx = WithStages(ctx, func(s Stage) { note(map[Stage]string{StageEncoding: "encoding", StageFinishing: "finishing"}[s]) })
+	dir := t.TempDir()
+	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "hls"), ""); err != nil {
+		t.Fatalf("err = %v, want a finished conversion", err)
+	}
+	if want := []string{"encoding", "encode ended", "finishing"}; !slices.Equal(heard, want) {
+		t.Errorf("heard %v, want %v", heard, want)
 	}
 }

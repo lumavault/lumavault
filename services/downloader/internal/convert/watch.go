@@ -62,6 +62,35 @@ func progressFrom(ctx context.Context) ProgressFunc {
 	return f
 }
 
+// Stage is a point a conversion reaches that the job shows as a step of its own.
+type Stage int
+
+const (
+	// StageEncoding starts once the conversion holds a slot.
+	StageEncoding Stage = iota + 1
+	// StageFinishing starts once the video piece is written, while the audio pieces are.
+	StageFinishing
+)
+
+// StageFunc hears each stage a conversion reaches.
+type StageFunc func(Stage)
+
+// stageKey carries the StageFunc of a context made by WithStages.
+type stageKey struct{}
+
+// WithStages returns a context whose conversion tells f each stage it reaches.
+func WithStages(ctx context.Context, f StageFunc) context.Context {
+	return context.WithValue(ctx, stageKey{}, f)
+}
+
+// EnterStage tells the StageFunc of ctx, if any, that the conversion reached stage. Converters
+// call it, test fakes included.
+func EnterStage(ctx context.Context, stage Stage) {
+	if f, _ := ctx.Value(stageKey{}).(StageFunc); f != nil {
+		f(stage)
+	}
+}
+
 // progress is the part of one ffmpeg -progress block that shows work moving.
 type progress struct {
 	outTime   time.Duration
@@ -124,7 +153,7 @@ func readProgress(ctx context.Context, r io.Reader, moved chan<- progress) {
 
 // enforce cancels ctx with ErrStalled when no progress arrives in time. Before the end of the
 // source the stall timeout applies; at the end, or when the duration is unknown, ffmpeg may be
-// rewriting the file in silence, so the deadline grows with the file's size.
+// finishing the file in silence, so the deadline grows with the file's size.
 func (w watch) enforce(ctx context.Context, cancel context.CancelCauseFunc, lim limits, moved <-chan progress) {
 	wait := lim.stall
 	if w.duration <= 0 {
@@ -160,7 +189,7 @@ func (w watch) endDeadline(lim limits) time.Duration {
 	return lim.endBase + time.Duration(float64(lim.endPerGiB)*float64(size)/(1<<30))
 }
 
-// runProbe runs ffprobe with a flat cap, since it prints no progress.
+// runProbe runs ffprobe with the cap lim.probe, since it prints no progress.
 func runProbe(ctx context.Context, lim limits, args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, lim.probe, fmt.Errorf("ffprobe %w for %s", ErrStalled, lim.probe))
 	defer cancel()

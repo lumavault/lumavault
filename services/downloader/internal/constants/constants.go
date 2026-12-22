@@ -42,9 +42,9 @@ const APIKeyHeader = "x-api-key"
 // apps/api/src/services/cinema-sources/constants.ts, whenever the rule changes what is stored.
 const ConversionRuleVersion = 1
 
-// Temp disk. A job reserves this many times its source size, since the source, its MP4, its HLS
-// pieces, and room for one extra copy sit on disk together until conversion ends.
-const ConversionSpaceFactor = 4
+// Temp disk. A job reserves this many times its source size, since the source, its HLS pieces,
+// and room for one extra copy sit on disk together until conversion ends.
+const ConversionSpaceFactor = 3
 
 // How often a job waiting for scratch space checks the disk again, so space freed outside
 // the downloader wakes it.
@@ -63,6 +63,8 @@ const (
 	// Used when a link's path gives no usable file name.
 	DefaultSourceName = "video"
 	ConvertedExt      = ".mp4"
+	// Longest file name the API takes, MAX_FILENAME_LENGTH in apps/api/src/lib/constants.ts.
+	MaxFilenameLength = 255
 )
 
 // HTTPS fetching.
@@ -116,7 +118,6 @@ var (
 	BrowserVideoCodecs = []string{"h264", "hevc", "av1"}
 	// 10-bit H.264 decodes in almost no browser, so only these pixel formats are copied as-is.
 	BrowserH264PixelFormats = []string{"yuv420p", "yuvj420p"}
-	BrowserAudioCodecs      = []string{"aac", "mp3"}
 	// Audio codecs copied as-is into an HLS audio piece with no fallback. MP3 and anything the
 	// surround rule below does not keep become AAC.
 	HLSAudioCopyCodecs = []string{"aac"}
@@ -197,8 +198,7 @@ const (
 
 // Settings for streams that must be re-encoded.
 const (
-	// Codec names ffprobe gives the encoders' output.
-	EncodedVideoCodec = "h264"
+	// Codec name ffprobe gives the AAC encoder's output.
 	EncodedAudioCodec = "aac"
 	H264Preset        = "veryfast"
 	H264CRF           = "20"
@@ -209,6 +209,8 @@ const (
 	AACMaxChannels     = 6
 	// Channels assumed when ffprobe does not report them.
 	DefaultAudioChannels = 2
+	// Conversions that encode video at once. One already takes most of the NAS's CPU and memory.
+	HeavyConversions = 1
 	// Keep this much of ffmpeg's error output to explain a failed conversion.
 	FFmpegStderrTailBytes = 2000
 	FFmpegBinary          = "ffmpeg"
@@ -270,7 +272,7 @@ const (
 	RelayTokenParam = "token"
 )
 
-// Play now and Wait for quality relay.
+// Play now relay.
 const (
 	// The relay keeps a job's file this long after the job finishes or is cancelled, the life
 	// of a relay link, then deletes it.
@@ -287,11 +289,6 @@ const (
 	PlayNowRestPollInterval = 100 * time.Millisecond
 	// How often the relay checks whether a job's start is on disk.
 	RelayPollInterval = 200 * time.Millisecond
-	// A Wait for quality job measures its download rate over this window before it serves.
-	RelayRateWindow = 30 * time.Second
-	// A Wait for quality job serves once the time left to download, times this margin, is
-	// under the file's duration, so playback should never catch up with the download.
-	RelayStayAheadMargin = 1.25
 	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.
 	RelayReadHeaderTimeout = 10 * time.Second
 	// Paths under /v1/jobs/<job id>/.

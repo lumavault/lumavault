@@ -30,11 +30,10 @@ export const cinemaRequestPriority = cinemaSchema.enum('request_priority', [
   'low',
 ])
 
-// asap is Play now. Play now and Wait for quality are claimed in one tier, ahead of When ready.
+// when_ready is Download and asap is Play now. Play now is claimed ahead of Download.
 export const cinemaRequestMode = cinemaSchema.enum('request_mode', [
   'when_ready',
   'asap',
-  'wait_for_quality',
 ])
 
 // What a job does when no release has its audio language.
@@ -67,6 +66,9 @@ export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
   'converting',
   'saving',
   'waiting_for_disk',
+  'copying',
+  'waiting_for_conversion',
+  'finishing_conversion',
 ])
 
 // Why a job is waiting instead of being worked on. Low storage means its file was refused for
@@ -101,6 +103,7 @@ export const cinemaDownloadJobEventKind = cinemaSchema.enum(
     'first_frame',
     'buffering',
     'storage_wait',
+    'copy_started',
   ],
 )
 
@@ -153,16 +156,17 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // The downloader plays the matching audio track first.
     originalLanguage: text('original_language'),
     // The audio language (ISO 639-1) the job downloads in, null to use the original language.
-    // Viewers who join later share it. It becomes English when the job falls back.
+    // Viewers who join later share it. It changes when the job falls back to the original
+    // language or English.
     audioLanguage: text('audio_language'),
-    // The audio language the first viewer asked for, null for the original language. Unlike
-    // audio language it never changes, so a series keeps asking for it after a fallback.
+    // The title's main audio language when the job was queued, null for the original language.
+    // Unlike audio language it never changes, so an upgrade still asks for it after a fallback.
     requestedAudioLanguage: text('requested_audio_language'),
     whenAudioMissing: cinemaMissingAudio('when_audio_missing')
       .notNull()
       .default('fall_back_to_english'),
     // Whether the downloader drops releases without the audio language. Turned off when the job
-    // falls back to English.
+    // falls back to the last language it can try.
     audioCheck: boolean('audio_check').notNull().default(true),
     // Failed candidates so far; the next one to try is at this index.
     attempts: integer('attempts').notNull().default(0),
@@ -173,10 +177,18 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // candidate sweep may ask sources again. Both reset once candidates are stored.
     rankFailures: integer('rank_failures').notNull().default(0),
     nextRankAt: timestamp('next_rank_at', { withTimezone: true }),
+    // When sources may first be asked for the episode, worked out from its TMDB air date. Null
+    // for a movie or an episode with no air date. A job queued before it waits until then.
+    releaseAt: timestamp('release_at', { withTimezone: true }),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`'0'`),
     totalBytes: bigint('total_bytes', { mode: 'bigint' }),
+    // Sizes of the copy tickets granted under the current lease for copies sent with the
+    // finish, so their uploads hold room until finish claims them. Reset on every claim.
+    copyTicketBytes: bigint('copy_ticket_bytes', { mode: 'bigint' })
+      .notNull()
+      .default(sql`'0'`),
     error: text('error'),
     // Null when no downloader holds the job.
     downloaderStep: cinemaDownloadStep('downloader_step'),
@@ -264,7 +276,7 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .where(
         sql`${t.tmdbSeriesId} is not null and ${t.status} in ('queued', 'downloading')`,
       ),
-    // Kind first, then Play now and Wait for quality (false sorts before true), then priority,
+    // Kind first, then Play now (false sorts before true), then priority,
     // then age. Every key is written as SQL because drizzle-kit reads all keys of an expression
     // index as expressions, and plain columns here would show as a change on every push.
     index('download_jobs_claim_idx')

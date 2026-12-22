@@ -7,6 +7,7 @@ import {
   FileChoiceReason,
   RequestMode,
   RequestPriority,
+  SavingPhase,
   type CandidateVerdict,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { OfferRef } from '#/components/admin/cinema/sources/download-job-history'
@@ -19,13 +20,21 @@ export const STEP_LABELS: Record<DownloadStep, string> = {
   [DownloadStep.CONVERTING]: 'Converting',
   [DownloadStep.SAVING]: 'Saving',
   [DownloadStep.WAITING_FOR_DISK]: 'Waiting for disk space',
+  [DownloadStep.COPYING]: 'Making quality copies',
+  [DownloadStep.WAITING_FOR_CONVERSION]: 'Waiting for a conversion slot',
+  [DownloadStep.FINISHING_CONVERSION]: 'Finishing conversion',
+}
+
+export const SAVING_PHASE_LABELS: Record<SavingPhase, string> = {
+  [SavingPhase.UNSPECIFIED]: 'Saving',
+  [SavingPhase.HASHING]: 'Hashing',
+  [SavingPhase.UPLOADING]: 'Uploading',
 }
 
 export const MODE_LABELS: Record<RequestMode, string> = {
-  [RequestMode.UNSPECIFIED]: 'When ready',
-  [RequestMode.WHEN_READY]: 'When ready',
+  [RequestMode.UNSPECIFIED]: 'Download',
+  [RequestMode.WHEN_READY]: 'Download',
   [RequestMode.ASAP]: 'Play now',
-  [RequestMode.WAIT_FOR_QUALITY]: 'Wait for quality',
 }
 
 /** Names the jobs no viewer asked for; empty for requests. */
@@ -88,3 +97,6 @@ export function offerLabel(ref: OfferRef | undefined): string {
     ? name
     : `${name} (slot ${ref.slot + 1} after the race)`
 }
+
+/** Marks a queued job whose torrent another job is downloading, so jobs behind it go first. */
+export const WAITING_FOR_TORRENT_LABEL = 'Waiting for torrent'

@@ -194,6 +194,19 @@ export const SEEDER_HEALTH_BUCKETS: readonly number[] = [50, 5, 1]
 // Language every title is accepted in besides its original language.
 export const FALLBACK_LANGUAGE = 'en'
 
+// Original languages of Indian films and shows. A Multi release of one usually carries several
+// of these, such as Hindi, Tamil, and Telugu.
+export const INDIAN_LANGUAGES: ReadonlySet<string> = new Set([
+  'hi',
+  'ta',
+  'te',
+  'ml',
+  'kn',
+  'bn',
+  'mr',
+  'pa',
+])
+
 // Ranked candidates stored per job, matching the 3 attempts a job gets.
 export const STORED_CANDIDATE_COUNT = 3
 
@@ -220,6 +233,10 @@ export const ASAP_OLD_FILM_RESOLUTIONS: ReadonlySet<AddonResolution> = new Set([
   '576p',
 ])
 
+// Where Play now puts a show's release with both wanted languages ahead of everything else.
+export const BOTH_LANGUAGES_FIRST_RESOLUTIONS: ReadonlySet<AddonResolution> =
+  new Set(['4320p', '2160p', '1440p', '1080p'])
+
 // Disc releases, the only ones ASAP trusts when the name gives no resolution. Remuxes are
 // left out since only the 4K Remux preset picks them.
 export const DISC_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
@@ -228,7 +245,7 @@ export const DISC_RELEASE_TYPES: ReadonlySet<AddonReleaseType> = new Set([
 ])
 
 // The relay serves only video every supported browser plays, and cannot re-encode at play
-// speed, so ASAP never picks these and Wait for quality ranks them after relay-servable ones.
+// speed, so Play now never picks these.
 // HEVC is here because Firefox cannot play it and Chrome only with hardware support.
 export const REENCODE_VIDEO_CODECS: ReadonlySet<AddonVideoCodec> = new Set([
   'hevc',

@@ -229,6 +229,26 @@ it exits, and Docker starts it again on the VPN's new network. Docker cannot sta
 VPN is stopped, so after you stop the VPN yourself, bring both back with `docker compose up -d`.
 `docker compose ps` shows the downloader as unhealthy while the tunnel is down.
 
+### Use the Intel GPU
+
+When the downloader starts, it checks what it can do on the NAS's Intel GPU: encode H.264 and
+10-bit HEVC, and turn HDR into standard range. Its user must belong to the group that owns the
+GPU, whose number differs between machines. Read it on the NAS:
+
+```bash
+stat -c %g /dev/dri/renderD128
+```
+
+Set `LUMAVAULT_GPU_GROUP` in `.env` to that number, run `docker compose up -d`, then check what
+works:
+
+```bash
+docker compose logs downloader | grep gpu
+```
+
+The `gpu checked` line lists each GPU feature as `true` or `false`, and a line before it says why
+one failed. The downloader runs without a working GPU too.
+
 ### Scratch space
 
 The downloader checks the real free space on its disk before each job, and keeps
@@ -473,6 +493,34 @@ Stop everything. Stopped containers stay stopped across reboots until the next `
 docker compose stop
 ```
 
+## Try local UI changes against the NAS
+
+Run the Portal or Cinema web app from your Mac against the NAS's real data. Vite on your Mac
+forwards `/api` to the NAS API and makes the calls look like they came from the real web app,
+so no NAS setting has to change. Run these from the repo on your Mac, not on the NAS. In a
+fresh checkout, run `make sdk/web/dist/index.js` once first to build the generated code.
+
+```bash
+pnpm --filter @lumavault/portal dev:nas
+```
+
+```bash
+pnpm --filter @lumavault/cinema dev:nas
+```
+
+Then open http://localhost:3000 (Portal) or http://localhost:3002 (Cinema) and sign in on the
+Portal. Cinema shares the sign-in.
+
+- The NAS domain comes from `LUMAVAULT_DOMAIN` in the shell, or else from the main checkout's
+  `.env`. Never commit it.
+- This is live data. Everything you click really happens on the NAS. A red LIVE NAS badge at
+  the top of every page reminds you.
+- Sign in with your password. Passkeys and email links are tied to the real domain, so they
+  do not work here.
+- Use Chrome. The NAS's session cookie is marked secure, which Chrome accepts on `localhost`
+  but Safari may not.
+- The Mac must reach `api.<domain>`, and `storage.<domain>` for uploads and playback.
+
 ## Upgrade
 
 Sign in to the NAS over SSH and run the upgrade script in the stack folder:
@@ -496,16 +544,35 @@ passed for it. To take the newest commit on `main` that way, name `main`:
 ./upgrade.sh main
 ```
 
+It says what it is doing as it goes. It starts with the version the stack is on and whether your
+copy of the script matches that version's.
+
+A copy from before the script updated itself stays old. If `grep -c 'mv -f' upgrade.sh` prints 0,
+yours is one of those, so replace both scripts once, by hand:
+
+```bash
+curl -fsSLo upgrade.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/upgrade.sh
+```
+
+```bash
+curl -fsSLo restart.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/restart.sh
+```
+
 The script does the risky checks while the old version is still serving:
 
 - It downloads that commit's `compose.yaml` and lists any settings its `.env.example` has that
   your `.env` does not.
 - It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
   fails, it puts the old files back and the stack keeps running, untouched.
+- It replaces `upgrade.sh` and `restart.sh` with that commit's copies, so the next run uses them.
+  A change you made to either by hand is overwritten.
 - Only then does it stop the downloader, so it hands its running jobs back while the API still
   answers. Then it stops the API, so nothing writes to the database while it is copied and
   upgraded, and starts the stack again. It waits until every container is healthy.
 - Downloads that were running start again from the beginning once the stack is back.
+
+When the stack is already on that commit, it leaves the stack alone and only replaces the two
+scripts.
 
 It ends by listing the newer commits on `main` it skipped, and why: no images yet, or tests
 still running or failed. Run the script again later to pick those up. The script reads CI

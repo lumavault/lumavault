@@ -20,6 +20,7 @@ import {
   RequestMode,
   RequestPriority,
   RequestStatus,
+  SavingPhase,
   SourceTransport,
   ToneMap,
   VideoCodec,
@@ -29,6 +30,8 @@ import {
   type CandidateVerdictSchema,
   type ConversionProgress,
   type ConversionProgressSchema,
+  type CopyProgress,
+  type CopyProgressSchema,
   type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
@@ -48,6 +51,8 @@ import {
   type QualityPresetsSchema,
   type RankedCandidateSchema,
   type RequestTarget,
+  type SavingProgress,
+  type SavingProgressSchema,
   type SourceCandidateSchema,
   type SourceSchema,
   type SourceTarget,
@@ -301,16 +306,9 @@ export function requestTargetFromWire(
   }
 }
 
-/** The stored mode for a wire RequestMode; unspecified means When ready. */
+/** The stored mode for a wire RequestMode; unspecified means Download. */
 export function requestModeFromWire(mode: RequestMode): RequestModeValue {
-  switch (mode) {
-    case RequestMode.ASAP:
-      return 'asap'
-    case RequestMode.WAIT_FOR_QUALITY:
-      return 'wait_for_quality'
-    default:
-      return 'when_ready'
-  }
+  return mode === RequestMode.ASAP ? 'asap' : 'when_ready'
 }
 
 /** The audio choice on a request; an empty language leaves the title's original language. */
@@ -330,11 +328,32 @@ function missingAudioFromWire(value: MissingAudio): MissingAudioValue {
   return value === MissingAudio.STOP ? 'stop' : 'fall_back_to_english'
 }
 
-/** InvalidArgument error for a Play now or Wait for quality request for a whole season. */
+/** InvalidArgument error for a Play now request for a whole season. */
 export function seasonRelayModeError(): ConnectError {
   return new ConnectError(
-    'play now and wait for quality are for a movie or a single episode, not a season',
+    'play now is for a movie or a single episode, not a season',
     Code.InvalidArgument,
+  )
+}
+
+export function unreleasedPlayNowError(): ConnectError {
+  return new ConnectError(
+    'play now is not available before an episode airs',
+    Code.FailedPrecondition,
+  )
+}
+
+export function episodeNoAirDateError(): ConnectError {
+  return new ConnectError(
+    'the episode has no air date yet',
+    Code.FailedPrecondition,
+  )
+}
+
+export function movieNotReleasedError(): ConnectError {
+  return new ConnectError(
+    'the movie has not been released yet',
+    Code.FailedPrecondition,
   )
 }
 
@@ -388,6 +407,9 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   converting: ViewerStep.FINISHING_UP,
   saving: ViewerStep.FINISHING_UP,
   waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
+  copying: ViewerStep.FINISHING_UP,
+  waiting_for_conversion: ViewerStep.FINISHING_UP,
+  finishing_conversion: ViewerStep.FINISHING_UP,
 }
 
 /**
@@ -407,7 +429,8 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.WAITING_IN_LINE
         : ViewerStep.FINDING_A_COPY
     case 'downloading': {
-      if (job.waitReason === 'low_storage') {
+      // A copy that gave up waiting clears the retry time while the job goes on.
+      if (job.waitReason === 'low_storage' && job.notBefore !== null) {
         return ViewerStep.LOW_STORAGE
       }
       const step = job.downloaderStep
@@ -543,7 +566,6 @@ const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
 const MODE_TO_WIRE: Record<RequestModeValue, RequestMode> = {
   when_ready: RequestMode.WHEN_READY,
   asap: RequestMode.ASAP,
-  wait_for_quality: RequestMode.WAIT_FOR_QUALITY,
 }
 
 const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
@@ -553,6 +575,9 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   converting: DownloadStep.CONVERTING,
   saving: DownloadStep.SAVING,
   waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
+  copying: DownloadStep.COPYING,
+  waiting_for_conversion: DownloadStep.WAITING_FOR_CONVERSION,
+  finishing_conversion: DownloadStep.FINISHING_CONVERSION,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -661,6 +686,7 @@ const EVENT_CASES: Record<DownloadJobEventKindValue, EventCase> = {
   first_frame: 'firstFrame',
   buffering: 'buffering',
   storage_wait: 'storageWait',
+  copy_started: 'copyStarted',
 }
 
 /** A stored event as a DownloadJobEvent message, for Super-Admins only. */
@@ -756,7 +782,7 @@ export function downloadTaskToWire(
   }
 }
 
-/** The untried candidates a Play now or Wait for quality job races, by their index in the job's ranked list. */
+/** The untried candidates a Play now job races, by their index in the job's ranked list. */
 export function raceCandidates(
   row: DownloadJobRow,
   count: number,
@@ -766,7 +792,7 @@ export function raceCandidates(
     .slice(row.attempts, row.attempts + count)
 }
 
-/** A leased Play now or Wait for quality job as a DownloadTask that races the given candidates. */
+/** A leased Play now job as a DownloadTask that races the given candidates. */
 export function raceTaskToWire(
   row: DownloadJobRow,
   race: { index: number; candidate: StoredCandidate }[],
@@ -868,20 +894,14 @@ const EVICTION_FACTOR_TO_WIRE: Record<
   my_list: EvictionFactorKind.MY_LIST,
 }
 
-/** FailedPrecondition error for a relay call on a job that is not Play now or Wait for quality. */
+/** FailedPrecondition error for a relay call on a job that is not Play now. */
 export function notRelayJobError(): ConnectError {
-  return new ConnectError(
-    'job is not a Play now or Wait for quality job',
-    Code.FailedPrecondition,
-  )
+  return new ConnectError('job is not a Play now job', Code.FailedPrecondition)
 }
 
 /** NotFound error when a title has no relay job a viewer can watch. */
 export function noRelayPlaybackError(): ConnectError {
-  return new ConnectError(
-    'no Play now or Wait for quality job for this title',
-    Code.NotFound,
-  )
+  return new ConnectError('no Play now job for this title', Code.NotFound)
 }
 
 export function playbackReportLimitError(): ConnectError {
@@ -917,7 +937,6 @@ export function qualityPresetsToWire(
 ): MessageInitShape<typeof QualityPresetsSchema> {
   return {
     whenReady: QUALITY_PRESET_TO_WIRE[presets.whenReadyPreset],
-    waitForQuality: QUALITY_PRESET_TO_WIRE[presets.waitForQualityPreset],
     upgrade: QUALITY_PRESET_TO_WIRE[presets.upgradePreset],
   }
 }
@@ -931,7 +950,6 @@ function modePresetSchema(field: string) {
 
 const qualityPresetsSchema = z.object({
   whenReadyPreset: modePresetSchema('when_ready'),
-  waitForQualityPreset: modePresetSchema('wait_for_quality'),
   upgradePreset: modePresetSchema('upgrade'),
 })
 
@@ -944,7 +962,6 @@ export function qualityPresetsFromWire(
   }
   return parseInput(qualityPresetsSchema, {
     whenReadyPreset: QUALITY_PRESET_FROM_WIRE[presets.whenReady],
-    waitForQualityPreset: QUALITY_PRESET_FROM_WIRE[presets.waitForQuality],
     upgradePreset: QUALITY_PRESET_FROM_WIRE[presets.upgrade],
   })
 }
@@ -1045,6 +1062,11 @@ const COPY_KIND_FROM_WIRE = Object.fromEntries(
   Object.entries(COPY_KIND_TO_WIRE).map(([kind, wire]) => [wire, kind]),
 ) as Partial<Record<CopyKind, CopyKindValue>>
 
+/** A copy kind as a CopyKind enum value. */
+export function copyKindToWire(kind: CopyKindValue): CopyKind {
+  return COPY_KIND_TO_WIRE[kind]
+}
+
 /** A copy kind from the downloader, refused when unset or unknown. */
 export function copyKindFromWire(kind: CopyKind): CopyKindValue {
   const value = COPY_KIND_FROM_WIRE[kind]
@@ -1064,6 +1086,48 @@ export function copySkipFailedFromWire(reason: CopySkipReason): boolean {
   if (reason === CopySkipReason.FAILED) return true
   if (reason === CopySkipReason.NO_SPACE) return false
   throw new ConnectError('skip reason is required', Code.InvalidArgument)
+}
+
+/** The quality copies a finish names: made now, skipped, and planned for AddCopy later. */
+export interface FinishCopies {
+  made: { kind: CopyKindValue; objectId: string }[]
+  /** Error is the downloader's raw message. */
+  skipped: { kind: CopyKindValue; failed: boolean; error: string }[]
+  planned: CopyKindValue[]
+}
+
+const copyObjectIdSchema = requiredObjectIdSchema('copies.object_id')
+
+/** A finish's copies, refused when a kind appears twice across made, skipped and planned. */
+export function finishCopiesFromWire(req: {
+  copies: { kind: CopyKind; objectId: string }[]
+  skippedCopies: { kind: CopyKind; reason: CopySkipReason; error: string }[]
+  plannedCopies: CopyKind[]
+}): FinishCopies {
+  const copies: FinishCopies = {
+    made: req.copies.map((copy) => ({
+      kind: copyKindFromWire(copy.kind),
+      objectId: parseInput(copyObjectIdSchema, copy.objectId),
+    })),
+    skipped: req.skippedCopies.map((copy) => ({
+      kind: copyKindFromWire(copy.kind),
+      failed: copySkipFailedFromWire(copy.reason),
+      error: copy.error,
+    })),
+    planned: plannedCopiesFromWire(req.plannedCopies),
+  }
+  const kinds = [
+    ...copies.made.map((c) => c.kind),
+    ...copies.skipped.map((c) => c.kind),
+    ...copies.planned,
+  ]
+  if (new Set(kinds).size !== kinds.length) {
+    throw new ConnectError(
+      'a copy kind appears more than once in the finish',
+      Code.InvalidArgument,
+    )
+  }
+  return copies
 }
 
 /** One planned copy as a PlannedCopy message. */
@@ -1108,10 +1172,29 @@ export interface ConversionProgressValue {
   secondsLeft: number | null
 }
 
+/** How far a job's Saving step is through all its files, as the downloader reports it. */
+export interface SavingProgressValue {
+  phase: 'hashing' | 'uploading'
+  doneBytes: bigint
+  totalBytes: bigint
+  bytesPerSecond: number
+  secondsLeft: number | null
+}
+
+/** How far the quality copy being made at the Copying step is. */
+export interface CopyProgressValue {
+  kind: CopyKindValue
+  /** Whole percent of the copy made, 0 to 100. */
+  percent: number
+  secondsLeft: number | null
+}
+
 /** What one progress report carries live; null parts were not reported. */
 export interface LiveJobReport {
   stats: DownloadJobStatsValue | null
   conversion: ConversionProgressValue | null
+  copy: CopyProgressValue | null
+  saving: SavingProgressValue | null
 }
 
 /** The downloader's own status, reported with every claim poll and progress report. */
@@ -1216,6 +1299,71 @@ export function conversionProgressFromWire(
   })
 }
 
+const SAVING_PHASE_FROM_WIRE = new Map<
+  SavingPhase,
+  SavingProgressValue['phase']
+>([
+  [SavingPhase.HASHING, 'hashing'],
+  [SavingPhase.UPLOADING, 'uploading'],
+])
+
+const SAVING_PHASE_TO_WIRE: Record<SavingProgressValue['phase'], SavingPhase> =
+  { hashing: SavingPhase.HASHING, uploading: SavingPhase.UPLOADING }
+
+const savingProgressSchema = z
+  .object({
+    phase: z.enum(['hashing', 'uploading'], {
+      error: 'saving.phase must be hashing or uploading',
+    }),
+    doneBytes: nonNegativeBigintSchema,
+    totalBytes: nonNegativeBigintSchema,
+    bytesPerSecond: speedSchema('saving.bytes_per_second'),
+    secondsLeft: z.number().nullable(),
+  })
+  .refine((s) => s.doneBytes <= s.totalBytes, {
+    error: 'saving.done_bytes must not exceed total_bytes',
+  })
+
+/** The saving progress on a progress report, or null when the report carries none. */
+export function savingProgressFromWire(
+  saving: SavingProgress | undefined,
+): SavingProgressValue | null {
+  if (!saving) {
+    return null
+  }
+  return parseInput(savingProgressSchema, {
+    phase: SAVING_PHASE_FROM_WIRE.get(saving.phase),
+    doneBytes: saving.doneBytes,
+    totalBytes: saving.totalBytes,
+    bytesPerSecond: saving.bytesPerSecond,
+    secondsLeft: saving.secondsLeft ?? null,
+  })
+}
+
+const copyProgressSchema = z.object({
+  percent: z
+    .number()
+    .int()
+    .max(100, { error: 'copy.percent must not exceed 100' }),
+  secondsLeft: z.number().nullable(),
+})
+
+/** The copy progress on a progress report, or null when the report carries none. */
+export function copyProgressFromWire(
+  copy: CopyProgress | undefined,
+): CopyProgressValue | null {
+  if (!copy) {
+    return null
+  }
+  return {
+    kind: copyKindFromWire(copy.kind),
+    ...parseInput(copyProgressSchema, {
+      percent: copy.percent,
+      secondsLeft: copy.secondsLeft ?? null,
+    }),
+  }
+}
+
 /** The downloader status on a claim poll or progress report, or null when it carries none. */
 export function downloaderStatusFromWire(
   status: DownloaderStatus | undefined,
@@ -1272,6 +1420,30 @@ export function conversionProgressToWire(
   }
 }
 
+/** A job's saving progress as a SavingProgress message, for Super-Admins only. */
+export function savingProgressToWire(
+  saving: SavingProgressValue,
+): MessageInitShape<typeof SavingProgressSchema> {
+  return {
+    phase: SAVING_PHASE_TO_WIRE[saving.phase],
+    doneBytes: saving.doneBytes,
+    totalBytes: saving.totalBytes,
+    bytesPerSecond: BigInt(saving.bytesPerSecond),
+    secondsLeft: saving.secondsLeft ?? undefined,
+  }
+}
+
+/** A job's copy progress as a CopyProgress message, for Super-Admins only. */
+export function copyProgressToWire(
+  copy: CopyProgressValue,
+): MessageInitShape<typeof CopyProgressSchema> {
+  return {
+    kind: COPY_KIND_TO_WIRE[copy.kind],
+    percent: copy.percent,
+    secondsLeft: copy.secondsLeft ?? undefined,
+  }
+}
+
 /** The downloader's status as a DownloaderStatus message, for Super-Admins only. */
 export function downloaderStatusToWire(
   status: DownloaderStatusValue,
@@ -1292,6 +1464,8 @@ export function downloadStatsToWire(
       conversion: job.conversion
         ? conversionProgressToWire(job.conversion)
         : undefined,
+      copy: job.copy ? copyProgressToWire(job.copy) : undefined,
+      saving: job.saving ? savingProgressToWire(job.saving) : undefined,
     })),
     downloader: downloader ? downloaderStatusToWire(downloader) : undefined,
   }

@@ -206,5 +206,30 @@ struct DownloadIndexTests {
         let plainAsset = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/APP/Library/X/a.movpkg")
         #expect(privateHome.relativeAssetPath(for: plainAsset) == "Library/X/a.movpkg")
     }
+
+    // iOS 27 puts /.nofollow in front of the location. The name on disk holds a literal %20.
+    @Test(arguments: ["", "/private", "/.nofollow", "/.nofollow/private"], ["", "/private"])
+    func relativeAssetPathAcceptsEverySpellingOfTheHomeFolder(assetPrefix: String, homePrefix: String) throws {
+        let home = "/var/mobile/Containers/Data/Application/APP"
+        let store = try #require(DownloadIndexStore(userID: "u", homeDirectory: URL(fileURLWithPath: homePrefix + home)))
+        let saved = "Library/com.apple.UserManagedAssets.X/My%20Film_ABC.movpkg"
+        #expect(store.relativeAssetPath(for: URL(fileURLWithPath: "\(assetPrefix)\(home)/\(saved)")) == saved)
+
+        for outside in ["/var/mobile/Containers/Data/Application/OTHER/a.movpkg", "\(home)2/a.movpkg", "\(home)/../OTHER/a.movpkg"] {
+            #expect(store.relativeAssetPath(for: URL(fileURLWithPath: assetPrefix + outside)) == nil)
+        }
+    }
+
+    @Test func relativeAssetPathResolvesSymlinksBehindTheNofollowPrefix() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let saved = "Library/com.apple.UserManagedAssets.X/a.movpkg"
+        try FileManager.default.createDirectory(at: home.appending(path: saved), withIntermediateDirectories: true)
+        let store = try #require(DownloadIndexStore(userID: "u", homeDirectory: home))
+        // The temporary folder sits behind the /var symlink, which the session's spelling skips.
+        let asset = URL(fileURLWithPath: "/.nofollow/private\(home.path)/\(saved)")
+        #expect(FileManager.default.fileExists(atPath: asset.path))
+        #expect(store.relativeAssetPath(for: asset) == saved)
+    }
 }
 #endif

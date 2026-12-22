@@ -145,11 +145,6 @@ func asap(task *cinemav1.DownloadTask) *cinemav1.DownloadTask {
 	return task
 }
 
-func waitForQuality(task *cinemav1.DownloadTask) *cinemav1.DownloadTask {
-	task.Mode = cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY
-	return task
-}
-
 // relayToken signs a relay token the way apps/api does.
 func relayToken(t *testing.T, jobID string) string {
 	t.Helper()
@@ -233,7 +228,7 @@ type fakeRelay struct {
 	servable chan struct{}
 }
 
-func (f *fakeRelay) WaitServable(ctx context.Context, jobID, _ string, _, _ bool) error {
+func (f *fakeRelay) WaitServable(ctx context.Context, jobID, _ string, _ bool) error {
 	f.record("wait " + jobID)
 	if f.servable != nil {
 		select {
@@ -457,68 +452,5 @@ func TestPlayNowUnsupportedVideoFailsCandidate(t *testing.T) {
 	}
 	if api.serving["job-bad"] == 0 {
 		t.Error("second candidate never started serving")
-	}
-}
-
-func TestWaitForQualityServesFromTheRelay(t *testing.T) {
-	data := makeMedia(t, "movie.mp4", 2, "libx264", "aac")
-	seed := seedtest.Start(t, []seedtest.File{{Path: "movie.mp4", Data: data}},
-		seedtest.Options{PieceLength: 32 << 10})
-	rl, err := relay.New([]byte(relaySecret), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rl.Close)
-	rl.PollInterval = 10 * time.Millisecond
-	player := httptest.NewServer(rl)
-	t.Cleanup(player.Close)
-	fetcher := torrentFetcher(t)
-	fetcher.Relay = rl
-
-	api := newFakeAPI(waitForQuality(torrentJob("job-wfq", seed, 0)))
-	h := start(t, api, fetcher, 1, options{relay: rl})
-	h.waitDone(t, 1)
-	h.shutdown()
-
-	api.mu.Lock()
-	served, finished := api.serving["job-wfq"], api.finished["job-wfq"]
-	api.mu.Unlock()
-	if served == 0 || finished == "" {
-		t.Fatalf("StartServingDownload calls %d, finished %q; want served and stored", served, finished)
-	}
-	for _, name := range []string{"index.m3u8", "init.mp4", "seg-0.m4s"} {
-		if code, body := getRelay(t, player.URL, "job-wfq", name); code != http.StatusOK || len(body) == 0 {
-			t.Fatalf("%s: status %d, %d bytes", name, code, len(body))
-		}
-	}
-}
-
-func TestWaitForQualityUnsupportedVideoStoresWithoutServing(t *testing.T) {
-	bad := makeMedia(t, "xvid.mkv", 2, "mpeg4", "aac")
-	seed := seedtest.Start(t, []seedtest.File{{Path: "xvid.mkv", Data: bad}},
-		seedtest.Options{PieceLength: 32 << 10})
-	rl, err := relay.New([]byte(relaySecret), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rl.Close)
-	rl.PollInterval = 10 * time.Millisecond
-	fetcher := torrentFetcher(t)
-	fetcher.Relay = rl
-
-	api := newFakeAPI(waitForQuality(torrentJob("job-xvid", seed, 0)))
-	h := start(t, api, fetcher, 1, options{relay: rl})
-	h.waitDone(t, 1)
-	h.shutdown()
-
-	api.mu.Lock()
-	failures, served, finished := api.failures["job-xvid"], api.serving["job-xvid"], api.finished["job-xvid"]
-	api.mu.Unlock()
-	if len(failures) != 0 || served != 0 || finished == "" {
-		t.Fatalf("failures %v, StartServingDownload calls %d, finished %q; want stored without serving", failures, served, finished)
-	}
-	kept := filepath.Join(fetcher.Client.Dir(), constants.TorrentsDirName, seed.InfoHash)
-	if _, err := os.Stat(kept); !os.IsNotExist(err) {
-		t.Errorf("the unserved file is kept after the job ended: %v", err)
 	}
 }

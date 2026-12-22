@@ -24,18 +24,14 @@ import type { TmdbClient } from '#/lib/tmdb/index.js'
 
 import { presetForMode } from './quality-settings.js'
 
-type RankingRules = Pick<CandidateContext, 'preset' | 'relayFirst'>
+type RankingRules = Pick<CandidateContext, 'preset'>
 
 /** The ranking rules a job in the given mode is ranked by under the current settings. */
 export function rankingRulesFor(
   mode: RequestModeValue,
   settings: QualitySettingsRow,
 ): RankingRules {
-  return {
-    preset: presetForMode(mode, settings),
-    // Wait for quality watches from the relay, so it prefers candidates the relay can serve.
-    relayFirst: mode === 'wait_for_quality',
-  }
+  return { preset: presetForMode(mode, settings) }
 }
 
 type AudioChoice = Pick<DownloadJobRow, 'audioLanguage' | 'whenAudioMissing'>
@@ -86,6 +82,7 @@ export async function candidateContextFor(
     badInfoHashes,
     preferredLayout,
     preferSeasonPacks: target.kind === 'episode',
+    bothLanguagesFirst: target.kind === 'episode',
   }
 }
 

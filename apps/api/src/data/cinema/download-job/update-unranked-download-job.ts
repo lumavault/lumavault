@@ -61,3 +61,20 @@ export async function deferDownloadJobRanking(
     .returning()
   return row ?? null
 }
+
+/**
+ * Saves an episode's release time read again from TMDB, and ranks the job no sooner than that.
+ * Null if the job moved on.
+ */
+export async function setDownloadJobRelease(
+  db: DbOrTx,
+  jobId: string,
+  releaseAt: Date,
+): Promise<DownloadJobRow | null> {
+  const [row] = await db
+    .update(cinemaDownloadJobs)
+    .set({ releaseAt, nextRankAt: releaseAt })
+    .where(isUnranked(jobId))
+    .returning()
+  return row ?? null
+}

@@ -8,7 +8,6 @@ import {
   RequestPriority,
   type DownloadJob,
   type DownloadJobEvent,
-  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { DEFAULT_WORKER_SLOTS } from '#/components/admin/cinema/sources/constants'
 
@@ -30,9 +29,9 @@ export const QUEUE_TIERS: readonly QueueTierMeta[] = [
     key: 'instant',
     rank: 'S',
     label: 'Instant',
-    subtitle: 'Play now & Wait for quality',
+    subtitle: 'Play now',
     description:
-      'Claimed first and can preempt When ready slots when all slots are busy.',
+      'Claimed first and can preempt Download slots when all slots are busy.',
     railClass:
       'bg-rose-500/15 text-rose-700 border-rose-500/30 dark:bg-rose-500/20 dark:text-rose-300',
     badgeClass:
@@ -187,10 +186,7 @@ export function summarizeJobEvents(
         if (event.userName) {
           requesters.add(event.userName)
         }
-        if (
-          d.value.mode === RequestMode.ASAP ||
-          d.value.mode === RequestMode.WAIT_FOR_QUALITY
-        ) {
+        if (d.value.mode === RequestMode.ASAP) {
           mode = d.value.mode
         } else if (mode === RequestMode.UNSPECIFIED) {
           mode = d.value.mode
@@ -237,7 +233,7 @@ export function summarizeJobEvents(
 }
 
 export function isRelayMode(mode: RequestMode): boolean {
-  return mode === RequestMode.ASAP || mode === RequestMode.WAIT_FOR_QUALITY
+  return mode === RequestMode.ASAP
 }
 
 /** True for upgrades and re-downloads, the jobs no viewer asked for. */
@@ -358,24 +354,6 @@ export function groupQueuedByTitle(
     }
   }
   return [...groups.values()]
-}
-
-/** Whole or one-decimal percent downloaded, or null when total size is not yet known. */
-export function jobProgressPercent(job: DownloadJob): number | null {
-  if (job.totalBytes === undefined || job.totalBytes === 0n) {
-    return null
-  }
-  const capped =
-    job.downloadedBytes > job.totalBytes ? job.totalBytes : job.downloadedBytes
-  return Number((capped * 1000n) / job.totalBytes) / 10
-}
-
-/** A running job's bar: its conversion's percent while that reports, otherwise its download's. */
-export function runningJobPercent(
-  job: DownloadJob,
-  live: LiveDownloadJob | undefined,
-): number | null {
-  return live?.conversion ? live.conversion.percent : jobProgressPercent(job)
 }
 
 /** Builds a deduplicated SearchCatalog lookup key for a movie or episode job. */

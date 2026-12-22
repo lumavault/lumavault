@@ -349,7 +349,8 @@ services:
       LUMAVAULT_RELAY_PORT: '8081'
       # Scratch space always left free. Jobs wait when a download would eat into it.
       LUMAVAULT_DOWNLOADER_DISK_FLOOR: ${LUMAVAULT_DOWNLOADER_DISK_FLOOR:-50GiB}
-      # Job and conversion limits; the defaults match the downloader's own.
+      # Limits on jobs and on light conversions, which copy the video or read picture subtitles.
+      # Encodes always run one at a time. The defaults match the downloader's own.
       LUMAVAULT_DOWNLOADER_JOBS: ${LUMAVAULT_DOWNLOADER_JOBS:-6}
       LUMAVAULT_DOWNLOADER_CONVERSIONS: ${LUMAVAULT_DOWNLOADER_CONVERSIONS:-1}
     # The NAS has 7.5 GiB of RAM shared with Postgres, the API and the Gateway. A low CPU weight
@@ -361,6 +362,15 @@ services:
     volumes:
       # Partial downloads and conversions. Best on a disk of its own (docs/NAS.md).
       - ${LUMAVAULT_DOWNLOADER_DIR:?set LUMAVAULT_DOWNLOADER_DIR in .env to the downloader's scratch folder}:/data
+      # The Intel GPU. A folder with a cgroup rule instead of a devices entry, because Docker
+      # refuses to start a container whose device is missing, and the downloader works without one.
+      - /dev/dri:/dev/dri
+    device_cgroup_rules:
+      # 226 is the kernel's number for graphics devices.
+      - 'c 226:* rw'
+    # Lets the image's non-root user open the GPU. Unset, it adds a group that opens nothing.
+    group_add:
+      - '${LUMAVAULT_GPU_GROUP:-10001}'
     # The image's own healthcheck runs the VPN check the downloader gates claims on. When the VPN
     # container restarts, the downloader exits within about 30 seconds and this restart policy
     # brings it back on the VPN's new network.

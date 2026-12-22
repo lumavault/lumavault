@@ -2,6 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AttemptFailedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import type { NewDownloadJobEvent } from '#/data/cinema/download-job-event/types.js'
+import { lockTorrentChoice } from '#/data/cinema/download-job/get-fetching-download-jobs.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobRow,
@@ -9,6 +10,7 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import {
   clearQueuedSiblingCandidates,
+  releaseLeasedDownloadJob,
   updateDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
 import type { ReleaseHistoryTarget } from '#/data/cinema/release-history/types.js'
@@ -16,9 +18,10 @@ import { recordReleaseFailure } from '#/data/cinema/release-history/upsert-relea
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { INFO_HASH_RE } from '#/lib/addons/constants.js'
-import { FALLBACK_LANGUAGE, type AddonPackScope } from '#/lib/addons/index.js'
+import type { AddonPackScope } from '#/lib/addons/index.js'
 import { MAX_DOWNLOAD_ATTEMPTS } from '#/routers/cinema-sources/constants.js'
 
+import { getBusyTorrents, waitsForTorrent } from './busy-torrents.js'
 import { missingAudioPlan } from './missing-audio.js'
 
 type AttemptFailedDetails = MessageInitShape<typeof AttemptFailedEventSchema>
@@ -36,14 +39,17 @@ export interface FailAttemptInput {
 
 export type FailAttemptOutcome =
   | { kind: 'next'; row: DownloadJobRow; candidate: StoredCandidate }
+  | { kind: 'requeued' }
   | { kind: 'unavailable' }
 
 /**
  * Fails a job's current candidate: records the failed release, drops it from queued sibling
  * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
  * every attempt. A race that failed before any winner instead falls back to its candidates one
- * at a time. A job whose last candidates lacked its audio language follows its missing audio
- * choice instead of ending. FailDownloadJob and the lease sweep both use it. Lock the job first.
+ * at a time. A job that missingAudioPlan gives a fallback language goes back to the queue
+ * instead, to have every release ranked again for it. So does a running job whose next candidate
+ * is a torrent another job is downloading, to wait for it. FailDownloadJob and the lease sweep
+ * both use it. Lock the job first.
  */
 export async function failDownloadAttempt(
   tx: DbOrTx,
@@ -70,8 +76,8 @@ export async function failDownloadAttempt(
 }
 
 // Moves the job to the candidate at attempts. Past the attempt limit or the candidate list, it
-// follows the job's missing audio choice when candidates lacked its language, and otherwise
-// ends it Unavailable.
+// queues it again when missingAudioPlan gives a fallback language, and otherwise ends it
+// Unavailable.
 async function moveToCandidate(
   tx: DbOrTx,
   job: DownloadJobRow,
@@ -85,25 +91,25 @@ async function moveToCandidate(
   }
   const plan = await missingAudioPlan(tx, job, input.details.kind)
   if (plan?.kind === 'fall_back') {
-    // A new round in English with the audio check off. A relay job takes them one at a time,
-    // since the downloader gets just the next task.
-    return startCandidate(
-      tx,
-      job,
-      {
-        ...input,
-        advance: {
-          ...input.advance,
-          candidates: plan.candidates,
-          audioLanguage: FALLBACK_LANGUAGE,
-          audioCheck: false,
-          raceWinner: isRelayMode(job.mode) ? 0 : null,
-        },
-      },
-      failed,
-      0,
-      plan.candidates[0]!,
-    )
+    // The lease sweep has already put its jobs back in the queue, so they hold no lease.
+    if (job.leaseToken !== null) {
+      await releaseLeasedDownloadJob(tx, {
+        jobId: job.id,
+        leaseToken: job.leaseToken,
+      })
+    }
+    // Without candidates, the candidate worker asks every source again.
+    await updateDownloadJob(tx, job.id, {
+      candidates: null,
+      attempts: 0,
+      leaseExpirations: 0,
+      error: null,
+      raceWinner: null,
+      audioLanguage: plan.audioLanguage,
+      audioCheck: plan.audioCheck,
+    })
+    await createDownloadJobEvents(tx, [failed])
+    return { kind: 'requeued' }
   }
   const error = plan?.error ?? input.details.error
   await updateDownloadJob(tx, job.id, {
@@ -133,12 +139,26 @@ async function startCandidate(
     error,
     downloadedBytes: 0n,
     totalBytes: null,
+    // The failed candidate's copy uploads are removed, so they stop holding room.
+    copyTicketBytes: 0n,
     // The next candidate's file is not on disk yet, so viewers see Preparing again.
     servingStartedAt: null,
     stalledAt: null,
     downloaderStep: null,
     ...input.advance,
   })
+  // A queued job is checked when it is claimed instead.
+  if (row!.status === 'downloading') {
+    await lockTorrentChoice(tx)
+    if (waitsForTorrent(row!, await getBusyTorrents(tx, job.id))) {
+      await releaseLeasedDownloadJob(tx, {
+        jobId: job.id,
+        leaseToken: row!.leaseToken!,
+      })
+      await createDownloadJobEvents(tx, [failed])
+      return { kind: 'requeued' }
+    }
+  }
   await createDownloadJobEvents(tx, [
     failed,
     {
