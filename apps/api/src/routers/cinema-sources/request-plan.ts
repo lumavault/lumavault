@@ -15,6 +15,7 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import { getPlayableEpisodesBySeriesId } from '#/data/cinema/episode/get-episode.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import type { MyListTitle } from '#/data/cinema/my-list/types.js'
 import { getPlayableSeriesIdsByTmdbIds } from '#/data/cinema/series/get-series.js'
 import type { DbOrTx } from '#/db/index.js'
 import type {
@@ -29,7 +30,10 @@ import {
   resolveTmdb,
 } from '#/services/cinema-library/index.js'
 
-import { AUTO_QUEUE_EPISODES_AHEAD } from './constants.js'
+import {
+  AUTO_QUEUE_EPISODES_AHEAD,
+  MY_LIST_EPISODES_QUEUED,
+} from './constants.js'
 import {
   episodeNoAirDateError,
   movieNotReleasedError,
@@ -388,4 +392,142 @@ export async function planRequest(
     ...job,
     priority: i === 0 ? 'high' : i === 1 ? 'medium' : 'low',
   }))
+}
+
+/** A series episode by its season and episode numbers. */
+export interface EpisodeNumbers {
+  seasonNumber: number
+  episodeNumber: number
+}
+
+// The first aired episodes of a series, starting from its first numbered season and crossing
+// into later ones. Empty for a series with only specials.
+async function firstAiredEpisodes(
+  tmdb: TmdbClient,
+  series: TmdbSeriesDetails,
+  now: Date,
+  count: number,
+): Promise<EpisodeAt[]> {
+  const first = series.seasons
+    .map((s) => s.seasonNumber)
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b)[0]
+  if (first === undefined) {
+    return []
+  }
+  const episodes = (await getSeasonEpisodes(tmdb, series.tmdbId, first)) ?? []
+  // Starting before the first episode makes it the first one followed.
+  return followingAiredEpisodes(
+    tmdb,
+    series,
+    { seasonNumber: first, episodes, index: -1 },
+    now,
+    count,
+  )
+}
+
+// Up to count aired episodes after the given one, or none when TMDB does not list it.
+async function airedEpisodesAfter(
+  tmdb: TmdbClient,
+  series: TmdbSeriesDetails,
+  after: EpisodeNumbers,
+  now: Date,
+  count: number,
+): Promise<EpisodeAt[]> {
+  const episodes = await getSeasonEpisodes(
+    tmdb,
+    series.tmdbId,
+    after.seasonNumber,
+  )
+  const index =
+    episodes?.findIndex((e) => e.episodeNumber === after.episodeNumber) ?? -1
+  if (!episodes || index < 0) {
+    return []
+  }
+  return followingAiredEpisodes(
+    tmdb,
+    series,
+    { seasonNumber: after.seasonNumber, episodes, index },
+    now,
+    count,
+  )
+}
+
+/**
+ * The jobs a My List save queues for a title outside the library, all low, Download and
+ * auto-queued. A movie queues itself once it is out. A series queues its first aired episodes,
+ * plus those after lastWatched when given, in episode order without repeats. Empty when the
+ * title has any playable file, TMDB does not know it, or nothing is out.
+ */
+export async function planSavedTitle(
+  ctx: ModuleContext,
+  title: MyListTitle,
+  lastWatched: EpisodeNumbers | null,
+  now = new Date(),
+): Promise<PlannedJob[]> {
+  const tmdb = resolveTmdb(ctx)
+  if (title.kind === 'movie') {
+    const [playable, movie] = await Promise.all([
+      getPlayableMovieIdsByTmdbIds(ctx.db, [title.tmdbId]),
+      withCatalogErrors(() => tmdb.getMovie(title.tmdbId)),
+    ])
+    if (
+      playable.size > 0 ||
+      !movie ||
+      !isMovieReleased(movie.releaseDate, now)
+    ) {
+      return []
+    }
+    return [
+      {
+        target: { kind: 'movie', tmdbMovieId: title.tmdbId },
+        displayTitle: movie.title,
+        posterPath: movie.posterPath,
+        priority: 'low',
+        mode: 'when_ready',
+        autoQueued: true,
+      },
+    ]
+  }
+
+  const [playable, series] = await Promise.all([
+    getPlayableSeriesIdsByTmdbIds(ctx.db, [title.tmdbId]),
+    withCatalogErrors(() => tmdb.getSeries(title.tmdbId)),
+  ])
+  if (playable.size > 0 || !series) {
+    return []
+  }
+  const [first, resumed] = await Promise.all([
+    firstAiredEpisodes(tmdb, series, now, MY_LIST_EPISODES_QUEUED),
+    lastWatched
+      ? airedEpisodesAfter(
+          tmdb,
+          series,
+          lastWatched,
+          now,
+          MY_LIST_EPISODES_QUEUED,
+        )
+      : [],
+  ])
+  const episodes = new Map<string, EpisodeAt>()
+  for (const at of [...first, ...resumed]) {
+    episodes.set(`${at.seasonNumber}:${at.episode.episodeNumber}`, at)
+  }
+  // Title order, so concurrent saves lock job rows in the same order.
+  return [...episodes.values()]
+    .sort(
+      (a, b) =>
+        a.seasonNumber - b.seasonNumber ||
+        a.episode.episodeNumber - b.episode.episodeNumber,
+    )
+    .map((at) =>
+      episodeJob(
+        series,
+        at.seasonNumber,
+        at.episode,
+        'low',
+        'when_ready',
+        true,
+      ),
+    )
 }
