@@ -15,7 +15,7 @@ import type { Requestable } from '#/components/sources/use-requestable'
 import { pickActionState } from '#/components/title/action-state'
 import { NotAvailableLabel } from '#/components/title/not-available'
 
-// Play now and Download buttons and status for one episode, with statuses
+// Play now and Request buttons and status for one episode, with statuses
 // loaded once for the whole season. titleState, inLibrary and requestable pick its state by the
 // title page rules: Request again once evicted, a note when no source has it, and disabled buttons
 // when that could not be checked. Left out, the episode is offered as requestable. An auto-queued

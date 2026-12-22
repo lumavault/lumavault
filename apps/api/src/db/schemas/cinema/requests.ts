@@ -156,7 +156,8 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // The downloader plays the matching audio track first.
     originalLanguage: text('original_language'),
     // The audio language (ISO 639-1) the job downloads in, null to use the original language.
-    // Viewers who join later share it. It becomes English when the job falls back.
+    // Viewers who join later share it. It changes when the job falls back to the original
+    // language or English.
     audioLanguage: text('audio_language'),
     // The title's main audio language when the job was queued, null for the original language.
     // Unlike audio language it never changes, even when the job falls back.
@@ -165,7 +166,7 @@ export const cinemaDownloadJobs = cinemaSchema.table(
       .notNull()
       .default('fall_back_to_english'),
     // Whether the downloader drops releases without the audio language. Turned off when the job
-    // falls back to English.
+    // falls back to the last language it can try.
     audioCheck: boolean('audio_check').notNull().default(true),
     // Failed candidates so far; the next one to try is at this index.
     attempts: integer('attempts').notNull().default(0),

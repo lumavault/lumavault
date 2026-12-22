@@ -209,6 +209,8 @@ const (
 	AACMaxChannels     = 6
 	// Channels assumed when ffprobe does not report them.
 	DefaultAudioChannels = 2
+	// Conversions that encode video at once. One already takes most of the NAS's CPU and memory.
+	HeavyConversions = 1
 	// Keep this much of ffmpeg's error output to explain a failed conversion.
 	FFmpegStderrTailBytes = 2000
 	FFmpegBinary          = "ffmpeg"

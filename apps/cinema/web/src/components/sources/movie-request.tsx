@@ -49,7 +49,7 @@ function RequestStatus({
 }
 
 // A movie's request actions, picked by state: progress and Cancel while the viewer's request is on
-// its way, Play now and Download (Request again once evicted) while it can be
+// its way, Play now and Request (Request again once evicted) while it can be
 // requested, a note when no source has it, and disabled buttons with Retry when that could not be
 // checked. titleState is the title call's state, shown until the live status and check answer.
 // Ready reloads the searches and library pages, so the movie opens as a library title.

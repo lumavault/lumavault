@@ -30,6 +30,7 @@ import {
   MODE_LABELS,
   PRIORITY_LABELS,
   STEP_LABELS,
+  WAITING_FOR_TORRENT_LABEL,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import { JobStatusBadge } from '#/components/admin/cinema/sources/download-jobs-columns'
 import {
@@ -136,6 +137,11 @@ export function WorkerSlotDialog({
                     {inspected?.queuePosition !== undefined ? (
                       <Badge variant="secondary" className="font-mono text-xs">
                         Queue #{inspected.queuePosition}
+                      </Badge>
+                    ) : null}
+                    {job.waitingForTorrent ? (
+                      <Badge variant="outline" className="text-xs">
+                        {WAITING_FOR_TORRENT_LABEL}
                       </Badge>
                     ) : null}
                     <Badge

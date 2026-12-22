@@ -41,13 +41,14 @@ func ocrStreams(streams []Stream) []Stream {
 }
 
 // readPictures reads each picture stream of src into its subtitle's path as WebVTT, reporting
-// which worked. OCR keeps every core busy, so it waits for a conversion slot like a re-encode.
+// which worked. OCR keeps every core busy, so it waits for a conversion slot. It takes a light
+// one, so a title whose video was copied never waits behind an encode for its subtitles.
 func (c *Converter) readPictures(ctx context.Context, src string, streams []Stream, subs []Subtitle) ([]bool, error) {
 	done := make([]bool, len(streams))
-	if err := c.acquire(ctx); err != nil {
+	if err := c.light.acquire(ctx); err != nil {
 		return done, fmt.Errorf("subtitle ocr: %w", err)
 	}
-	defer c.release()
+	defer c.light.release()
 	var errs []error
 	for i, s := range streams {
 		if err := c.readPicture(ctx, src, s, subs[i]); err != nil {

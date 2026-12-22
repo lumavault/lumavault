@@ -97,3 +97,6 @@ export function offerLabel(ref: OfferRef | undefined): string {
     ? name
     : `${name} (slot ${ref.slot + 1} after the race)`
 }
+
+/** Marks a queued job whose torrent another job is downloading, so jobs behind it go first. */
+export const WAITING_FOR_TORRENT_LABEL = 'Waiting for torrent'

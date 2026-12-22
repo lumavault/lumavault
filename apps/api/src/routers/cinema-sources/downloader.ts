@@ -35,6 +35,7 @@ import {
 } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getDownloadJobEstimateBytes } from '#/data/cinema/download-job/get-download-job-in-flight-bytes.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import { lockTorrentChoice } from '#/data/cinema/download-job/get-fetching-download-jobs.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobLease,
@@ -108,6 +109,7 @@ import {
 } from '#/services/cinema-library/index.js'
 import {
   failDownloadAttempt,
+  getBusyTorrents,
   isTorrentCandidate,
   liveDownloadStats,
   loadQualitySettings,
@@ -901,9 +903,11 @@ export const module: ApiModule = {
         // Each pass takes a job off the claimable queue, so this always ends.
         for (;;) {
           const claimed = await ctx.db.transaction(async (tx) => {
+            await lockTorrentChoice(tx)
             const next = await lockNextQueuedDownloadJob(tx, {
               now,
               relayOnly: req.asapOnly,
+              busyTorrents: await getBusyTorrents(tx),
             })
             if (!next) {
               return null

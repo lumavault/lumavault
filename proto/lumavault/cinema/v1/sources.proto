@@ -142,8 +142,9 @@ service CinemaSourcesService {
   // the job and its lease token; a stale token means the downloader must stop that job.
 
   // Claims the highest-priority queued job with a lease and returns the candidate to try, or
-  // for a Play now job the candidates to race. Returns no task when the
-  // queue is empty.
+  // for a Play now job the candidates to race. A Download job waits while another job is
+  // downloading from the same torrent, and jobs behind it go first. Returns no task when no
+  // queued job can start.
   rpc ClaimDownloadJob(ClaimDownloadJobRequest) returns (ClaimDownloadJobResponse);
 
   // Reports which raced candidate was fastest. The others do not count as failed attempts.
@@ -186,7 +187,9 @@ service CinemaSourcesService {
   rpc SkipCopy(SkipCopyRequest) returns (SkipCopyResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
-  // when the job has used its attempts and is now unavailable.
+  // when the job has used its attempts and is now unavailable, or went back to the queue: after a
+  // retryable failure, because another job is downloading from its next candidate's torrent, or
+  // to be ranked again in another audio language.
   rpc FailDownloadJob(FailDownloadJobRequest) returns (FailDownloadJobResponse);
 
   // Records that the job's finished file was refused for space, by PrepareDownloadUpload or
@@ -391,7 +394,7 @@ enum RequestMode {
 enum MissingAudio {
   // Treated as FALL_BACK_TO_ENGLISH.
   MISSING_AUDIO_UNSPECIFIED = 0;
-  // Download the best English release instead.
+  // Download the best release in the original language instead, or else in English.
   MISSING_AUDIO_FALL_BACK_TO_ENGLISH = 1;
   // End the job as unavailable.
   MISSING_AUDIO_STOP = 2;
@@ -684,6 +687,9 @@ message DownloadJob {
   // Last step the downloader reported, unset when no downloader holds the job.
   DownloadStep step = 14;
   DownloadJobKind kind = 15;
+  // True while a queued job waits for another job to finish downloading from the same torrent.
+  // Set only by ListQueuedDownloadJobs.
+  bool waiting_for_torrent = 16;
 }
 
 message ListDownloadJobsRequest {
@@ -1446,7 +1452,7 @@ message FailDownloadJobRequest {
 }
 
 message FailDownloadJobResponse {
-  // Next candidate under the same lease, unset when the job is now unavailable.
+  // Next candidate under the same lease, unset when the job is now unavailable or queued again.
   DownloadTask next = 1;
 }
 

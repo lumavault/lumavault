@@ -82,6 +82,7 @@ export async function candidateContextFor(
     badInfoHashes,
     preferredLayout,
     preferSeasonPacks: target.kind === 'episode',
+    bothLanguagesFirst: target.kind === 'episode',
   }
 }
 

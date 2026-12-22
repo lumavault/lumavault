@@ -1,3 +1,4 @@
+export { getBusyTorrents, waitsForTorrent } from './busy-torrents.js'
 export { candidateContextFor, rankingRulesFor } from './candidate-context.js'
 export {
   CONVERSION_RULE_VERSION,

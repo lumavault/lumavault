@@ -1,3 +1,4 @@
+import { DownloadFailureKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
 import type {
@@ -41,6 +42,7 @@ import {
   workerDefinitions,
   type ModuleContext,
 } from '#/server/modules.js'
+import { failDownloadAttempt } from '#/services/cinema-sources/index.js'
 import {
   chooseCandidatesForQueuedJobs,
   CINEMA_SOURCES_JOBS_WORKER_ID,
@@ -115,6 +117,9 @@ let onAsk: (() => Promise<void>) | null
 let seriesDown: boolean
 // How many times add-ons were asked, by kind of title.
 let asks: { movie: number; series: number }
+// The original language TMDB gives for every movie and every series.
+let movieLanguage: string
+let seriesLanguage: string
 
 const fakeAddons: AddonClient = {
   async getManifest() {
@@ -218,10 +223,10 @@ beforeAll(async () => {
       return id === SERIES_TMDB_ID ? seriesDetails() : null
     },
     async getMovieOriginalLanguage() {
-      return 'ja'
+      return movieLanguage
     },
     async getSeriesOriginalLanguage() {
-      return 'en'
+      return seriesLanguage
     },
   }
   database = await createTestDatabase()
@@ -237,6 +242,8 @@ beforeEach(async () => {
   onAsk = null
   seriesDown = false
   asks = { movie: 0, series: 0 }
+  movieLanguage = 'ja'
+  seriesLanguage = 'en'
   await database.db.delete(cinemaDownloadJobs)
   await database.db.delete(cinemaReleaseHistory)
   await database.db.delete(cinemaSources)
@@ -368,6 +375,76 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const row = await readJob(job.id)
     expect(row.candidates!.map((c) => c.streamTitle)).toEqual(['english'])
     expect(row.originalLanguage).toBe('en')
+  })
+
+  it('puts both languages ahead of 4K for an episode but not for a movie', async () => {
+    seriesLanguage = 'ja'
+    streams.set(ALPHA_URL, [
+      torrent('4k-japanese', 60, { languages: ['ja'], resolution: '2160p' }),
+      torrent('1080p-dual', 10, { multiAudio: true }),
+    ])
+    await updateQualitySettings(ctx.db, {
+      whenReadyPreset: '4k',
+      upgradePreset: '4k',
+    })
+    const episode = await queue({
+      kind: 'episode',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+    const movie = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    const titles = async (id: string) =>
+      (await readJob(id)).candidates!.map((c) => c.streamTitle)
+    expect(await titles(episode.id)).toEqual(['1080p-dual', '4k-japanese'])
+    expect(await titles(movie.id)).toEqual(['4k-japanese', '1080p-dual'])
+  })
+
+  it('downloads RRR in Telugu when no release has the Hindi it is set to', async () => {
+    movieLanguage = 'te'
+    streams.set(ALPHA_URL, [
+      torrent('english-a', 900, { languages: ['en'] }),
+      torrent('english-b', 800, { languages: ['en'] }),
+      torrent('english-c', 700, { languages: ['en'] }),
+      torrent('telugu', 60, { languages: ['te'] }),
+    ])
+    const job = await createDownloadJobIfNoneActive(database.db, {
+      target: { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID },
+      displayTitle: 'RRR',
+      priority: 'high',
+      mode: 'when_ready',
+      audioLanguage: 'hi',
+    })
+    await chooseCandidatesForQueuedJobs(ctx)
+    expect(
+      (await readJob(job!.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['english-a', 'english-b', 'english-c'])
+
+    let row = await claimNext(new Date(Date.now() + 60_000))
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const outcome = await database.db.transaction((tx) =>
+        failDownloadAttempt(tx, row!, {
+          details: {
+            error: 'no Hindi audio track',
+            kind: DownloadFailureKind.WRONG_AUDIO,
+          },
+          recordRelease: false,
+        }),
+      )
+      row = outcome.kind === 'next' ? outcome.row : null
+    }
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    const claimed = await claimNext(new Date(Date.now() + 60_000))
+    expect(claimed).toMatchObject({
+      id: job!.id,
+      audioLanguage: 'te',
+      audioCheck: true,
+    })
+    expect(claimed!.candidates![0]!.streamTitle).toBe('telugu')
   })
 
   it('ranks a Play now job with the watchable floor, ahead of Download jobs', async () => {

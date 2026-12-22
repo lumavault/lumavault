@@ -11,9 +11,11 @@ import { paged, pageSize } from '#/lib/paging.js'
 import { parseInput, requiredUuidSchema, uuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 import {
+  getBusyTorrents,
   liveDownloadStats,
   startLiveStreams,
   stopLiveStreams,
+  waitsForTorrent,
   watchLive,
 } from '#/services/cinema-sources/index.js'
 
@@ -72,8 +74,12 @@ export const module: ApiModule = {
         const size = pageSize(req.pageSize)
         // One extra row tells whether more jobs wait behind the page.
         const rows = await getQueuedDownloadJobsInOrder(ctx.db, size + 1)
+        const busyTorrents = await getBusyTorrents(ctx.db)
         return {
-          jobs: rows.slice(0, size).map(downloadJobToWire),
+          jobs: rows.slice(0, size).map((row) => ({
+            ...downloadJobToWire(row),
+            waitingForTorrent: waitsForTorrent(row, busyTorrents),
+          })),
           more: rows.length > size,
         }
       },

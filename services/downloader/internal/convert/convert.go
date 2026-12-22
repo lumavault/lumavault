@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -48,29 +47,19 @@ type Stream struct {
 	Comment bool
 }
 
-// Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
-// step. Every job, whatever its source, shares one Converter.
+// Converter runs ffmpeg with a cap on conversions at once. Conversions that copy the video wait
+// in the light lane and those that encode it in the heavy lane, so a copy never waits for the slot
+// of an encode, which can take hours. Every job, whatever its source, shares one Converter.
 type Converter struct {
-	size   int
 	limits limits
-
-	mu      sync.Mutex
-	running int
-	// waiters holds the conversions waiting for a slot, longest waiting first.
-	waiters []*slotWaiter
+	light  lane
+	heavy  lane
 }
 
-// Queue is how many conversions run and wait for a slot, and how long the one waiting longest
-// has waited.
-type Queue struct {
-	Running    int
-	Waiting    int
-	OldestWait time.Duration
-}
-
-// New returns a Converter that runs at most n conversions at once.
-func New(n int) *Converter {
-	return &Converter{size: n, limits: defaultLimits}
+// New returns a Converter that runs at most light conversions that copy the video at once,
+// beside at most one that encodes it.
+func New(light int) *Converter {
+	return &Converter{limits: defaultLimits, light: lane{size: light}, heavy: lane{size: constants.HeavyConversions}}
 }
 
 // CheckTools reports an error when ffmpeg or ffprobe is not on PATH.
@@ -83,16 +72,10 @@ func CheckTools() error {
 	return nil
 }
 
-// Convert waits for a free slot and, holding it, writes the HLS pieces of src to dir: its video,
-// encoded only when browsers cannot play it, and its audio tracks, the one in language, an ISO
-// 639-1 code or empty, first.
+// Convert probes src, waits for a free slot in the lane its video needs and, holding it, writes
+// the HLS pieces of src to dir: its video, encoded only when browsers cannot play it, and its
+// audio tracks, the one in language, an ISO 639-1 code or empty, first.
 func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS, error) {
-	if err := c.acquire(ctx); err != nil {
-		return HLS{}, err
-	}
-	defer c.release()
-	EnterStage(ctx, StageEncoding)
-
 	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
 		return HLS{}, err
@@ -105,6 +88,12 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 	if len(audio) == 0 {
 		return HLS{}, ErrNoAudio
 	}
+	l := c.laneFor(video)
+	if err := l.acquire(ctx); err != nil {
+		return HLS{}, err
+	}
+	defer l.release()
+	EnterStage(ctx, StageEncoding)
 	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
 		return HLS{}, err
 	}

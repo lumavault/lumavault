@@ -1158,30 +1158,29 @@ describe('a fake downloader working a job', () => {
     })
   })
 
-  it('hands out the English fallback once every candidate lacked the audio', async () => {
+  it('ends the lease with no next task once every candidate lacked the audio', async () => {
     const jobId = await queueJob({ originalLanguage: 'ja' })
-    let task = await claim()
-    let next: DownloadTask | undefined
+    let task: DownloadTask | undefined = await claim()
     for (let attempt = 0; attempt < 3; attempt++) {
       const res = await sourcesClient(admin.headers).failDownloadJob({
         jobId,
-        leaseToken: task.leaseToken,
+        leaseToken: task!.leaseToken,
         error: 'no Japanese audio track',
         step: DownloadStep.DOWNLOADING,
         kind: DownloadFailureKind.WRONG_AUDIO,
       })
-      next = res.next
-      task = res.next!
+      task = res.next
     }
 
-    expect(next).toMatchObject({
+    expect(task).toBeUndefined()
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'queued',
+      leaseToken: null,
+      candidates: null,
       audioLanguage: 'en',
-      checkAudio: false,
-      location: {
-        location: { case: 'httpsUrl', value: candidate(0).httpsUrl },
-      },
     })
   })
+
   it('never deletes an object that is already claimed when finishing fails', async () => {
     const firstJob = await queueJob({})
     const first = await claim()
@@ -1960,7 +1959,9 @@ describe('swapping in an upgraded copy', () => {
     }
 
     it('serves the old file through the Copying step, then swaps once with every copy', async () => {
-      const old = await storedCopy({ addedAt: new Date('2026-01-01T00:00:00Z') })
+      const old = await storedCopy({
+        addedAt: new Date('2026-01-01T00:00:00Z'),
+      })
       const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
       const client = sourcesClient(admin.headers)
       const lease = { jobId, leaseToken: task.leaseToken }
@@ -2222,9 +2223,7 @@ describe('swapping in an upgraded copy', () => {
       const before = await inFlight()
       await createInstanceSettingsIfMissing(ctx.db)
       const used = await getPoolUsedBytes(ctx, ctx.db)
-      await ctx.db
-        .update(iamInstanceSettings)
-        .set({ storageLimitBytes: used })
+      await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: used })
       try {
         // The job's own estimate still holds room for its file, but none for a copy.
         expect(await codeOf(prepare(1n))).toBe('ok')
@@ -2463,7 +2462,10 @@ describe('WaitForStorage', () => {
       kind: 'storage_wait',
       details: { error: expect.stringContaining('gave up the h264_720p copy') },
     })
-    expect(events.at(-1)?.details).not.toHaveProperty('retryAt', expect.anything())
+    expect(events.at(-1)?.details).not.toHaveProperty(
+      'retryAt',
+      expect.anything(),
+    )
 
     const redownload = await waitedLong('redownload')
     expect(redownload.res.gaveUp).toBe(false)
@@ -3925,12 +3927,13 @@ describe('queued sibling episode re-ranking on pack failure', () => {
     })
 
     const client = sourcesClient(admin.headers)
-    // Claim ep1 and ep7 so ep7 is actively downloading when ep1 fails.
-    const firstTask = await claim()
-    const secondTask = await claim()
-    const ep1Task = firstTask.jobId === ep1Id ? firstTask : secondTask
+    const ep1Task = await claim()
     expect(ep1Task.jobId).toBe(ep1Id)
-    expect((await jobRow(ep7DownloadingId)).status).toBe('downloading')
+    // One pack runs one Download job at a time, so ep7 is set downloading by hand.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'downloading' })
+      .where(eq(cinemaDownloadJobs.id, ep7DownloadingId))
 
     await client.failDownloadJob({
       jobId: ep1Id,
@@ -4138,6 +4141,246 @@ describe('queued sibling episode re-ranking on pack failure', () => {
 
     expect((await jobRow(s1Ep2Id)).candidates).toBeNull()
     expect((await jobRow(s2Ep1Id)).candidates).toBeNull()
+  })
+})
+
+describe('one download per torrent', () => {
+  function torrent(hexChar: string): StoredCandidate {
+    return {
+      sourceId: '00000000-0000-4000-8000-000000000001',
+      sourceName: 'Test Source',
+      streamTitle: `Torrent ${hexChar}`,
+      transport: 'bittorrent',
+      infoHash: hexChar.repeat(40),
+      sizeBytes: 2_000_000,
+      packScope: 'season',
+    }
+  }
+  const PACK = torrent('a')
+  const OTHER = torrent('b')
+
+  function queueEpisode(
+    episode: number,
+    candidates: StoredCandidate[],
+    options: { mode?: 'when_ready' | 'asap'; priority?: 'high' | 'low' } = {},
+  ): Promise<string> {
+    return queueJob({ episode: [1, episode], candidates, ...options })
+  }
+
+  // The job the next claim hands out, or null when none can start.
+  async function claimedJobId(): Promise<string | null> {
+    const res = await sourcesClient(admin.headers).claimDownloadJob({})
+    return res.task?.jobId ?? null
+  }
+
+  async function reportStep(task: DownloadTask, step: DownloadStep) {
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId: task.jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1n,
+      step,
+    })
+  }
+
+  it('claims one episode of a pack, then jobs on other torrents, and the next episode once the download ends', async () => {
+    const first = await queueEpisode(1, [PACK])
+    // Info hashes match in any letter case.
+    const second = await queueEpisode(2, [
+      { ...PACK, infoHash: PACK.infoHash!.toUpperCase() },
+    ])
+    const third = await queueEpisode(3, [PACK])
+    const separate = await queueEpisode(4, [OTHER], { priority: 'low' })
+    const https = await queueJob({ priority: 'low' })
+
+    const task = await claim()
+    expect(task.jobId).toBe(first)
+    expect(await claimedJobId()).toBe(separate)
+    expect(await claimedJobId()).toBe(https)
+    expect(await claimedJobId()).toBeNull()
+
+    await reportStep(task, DownloadStep.DOWNLOADING)
+    expect(await claimedJobId()).toBeNull()
+
+    await reportStep(task, DownloadStep.WAITING_FOR_CONVERSION)
+    expect(await claimedJobId()).toBe(second)
+    expect(await claimedJobId()).toBeNull()
+    expect((await jobRow(third)).status).toBe('queued')
+  })
+
+  it('hands one pack to one of several claims arriving together', async () => {
+    const pack = [
+      await queueEpisode(1, [PACK]),
+      await queueEpisode(2, [PACK]),
+      await queueEpisode(3, [PACK]),
+    ]
+    const separate = await queueEpisode(4, [OTHER])
+
+    const claimed = await Promise.all(
+      Array.from({ length: 4 }, () => claimedJobId()),
+    )
+
+    expect(claimed.filter((id) => id !== null).sort()).toEqual(
+      [pack[0]!, separate].sort(),
+    )
+  })
+
+  it('frees the pack when its job is cancelled, handed back, or loses its lease', async () => {
+    const client = sourcesClient(admin.headers)
+    const first = await queueEpisode(1, [PACK])
+    const second = await queueEpisode(2, [PACK])
+
+    const cancelled = await claim()
+    expect(cancelled.jobId).toBe(first)
+    await client.cancelDownloadJob({ jobId: first })
+    const released = await claim()
+    expect(released.jobId).toBe(second)
+
+    await client.releaseDownloadJob({
+      jobId: second,
+      leaseToken: released.leaseToken,
+    })
+    expect(await claimedJobId()).toBe(second)
+
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ leaseExpiresAt: new Date(0) })
+      .where(eq(cinemaDownloadJobs.id, second))
+    const third = await queueEpisode(3, [PACK])
+    await requeueExpiredDownloadJobs(ctx.db, new Date())
+    expect(await claimedJobId()).toBe(second)
+    expect((await jobRow(third)).status).toBe('queued')
+  })
+
+  it('frees the pack when its job fails on it', async () => {
+    const first = await queueEpisode(1, [PACK, OTHER])
+    const second = await queueEpisode(2, [PACK])
+    const task = await claim()
+
+    const failed = await sourcesClient(admin.headers).failDownloadJob({
+      jobId: first,
+      leaseToken: task.leaseToken,
+      error: 'wrong audio',
+      kind: DownloadFailureKind.WRONG_AUDIO,
+    })
+
+    expect(failed.next?.location?.location.value).toMatchObject({
+      infoHash: OTHER.infoHash,
+    })
+    expect(await claimedJobId()).toBe(second)
+  })
+
+  it('starts Play now beside a running download, and Download jobs wait for every torrent it races', async () => {
+    const running = await queueEpisode(1, [PACK])
+    expect(await claimedJobId()).toBe(running)
+    const playNow = await queueEpisode(2, [torrent('c'), PACK, OTHER], {
+      mode: 'asap',
+    })
+    const waiting = await queueEpisode(3, [OTHER])
+
+    const race = await claim()
+    expect(race.jobId).toBe(playNow)
+    expect(race.race).toHaveLength(3)
+    expect(await claimedJobId()).toBeNull()
+
+    await sourcesClient(admin.headers).reportRaceWinner({
+      jobId: playNow,
+      leaseToken: race.leaseToken,
+      candidateIndex: 0,
+    })
+    expect(await claimedJobId()).toBe(waiting)
+  })
+
+  it('puts a Download job back in the queue when it falls back to a busy torrent', async () => {
+    const running = await queueEpisode(1, [OTHER])
+    const runningTask = await claim()
+    expect(runningTask.jobId).toBe(running)
+    const fallingBack = await queueEpisode(2, [PACK, OTHER])
+    const task = await claim()
+    expect(task.jobId).toBe(fallingBack)
+
+    const failed = await sourcesClient(admin.headers).failDownloadJob({
+      jobId: fallingBack,
+      leaseToken: task.leaseToken,
+      error: 'stalled',
+      step: DownloadStep.DOWNLOADING,
+    })
+
+    expect(failed.next).toBeUndefined()
+    expect(await jobRow(fallingBack)).toMatchObject({
+      status: 'queued',
+      attempts: 1,
+      leaseToken: null,
+    })
+    expect(await eventKinds(fallingBack)).toEqual([
+      'claimed',
+      'attempt_started',
+      'attempt_failed',
+    ])
+    expect(await claimedJobId()).toBeNull()
+
+    await reportStep(runningTask, DownloadStep.WAITING_FOR_CONVERSION)
+    const again = await claim()
+    expect(again.jobId).toBe(fallingBack)
+    expect(again.location?.location.value).toMatchObject({
+      infoHash: OTHER.infoHash,
+    })
+  })
+
+  it('starts one of two jobs that fall back to the same torrent together', async () => {
+    const tasks = []
+    for (const [episode, own] of [torrent('c'), torrent('d')].entries()) {
+      await queueEpisode(episode + 1, [own, OTHER])
+      tasks.push(await claim())
+    }
+
+    const results = await Promise.all(
+      tasks.map((task) =>
+        sourcesClient(admin.headers).failDownloadJob({
+          jobId: task.jobId,
+          leaseToken: task.leaseToken,
+          error: 'wrong audio',
+          kind: DownloadFailureKind.WRONG_AUDIO,
+        }),
+      ),
+    )
+
+    expect(results.filter((res) => res.next !== undefined)).toHaveLength(1)
+    const statuses = await Promise.all(
+      tasks.map(async (task) => (await jobRow(task.jobId)).status),
+    )
+    expect(statuses.sort()).toEqual(['downloading', 'queued'])
+  })
+
+  it('lets a Play now job fall back to a busy torrent', async () => {
+    const running = await queueEpisode(1, [OTHER])
+    expect(await claimedJobId()).toBe(running)
+    const playNow = await queueEpisode(2, [PACK, OTHER], { mode: 'asap' })
+    const task = await claim()
+    const lease = { jobId: playNow, leaseToken: task.leaseToken }
+    const client = sourcesClient(admin.headers)
+    await client.reportRaceWinner({ ...lease, candidateIndex: 0 })
+
+    const failed = await client.failDownloadJob({ ...lease, error: 'stalled' })
+
+    expect(failed.next?.location?.location.value).toMatchObject({
+      infoHash: OTHER.infoHash,
+    })
+  })
+
+  it('marks the queued jobs waiting for a torrent, which keep their place', async () => {
+    const running = await queueEpisode(1, [PACK])
+    const waiting = await queueEpisode(2, [PACK])
+    const separate = await queueEpisode(3, [OTHER])
+    expect(await claimedJobId()).toBe(running)
+
+    const { jobs } = await sourcesClient(admin.headers).listQueuedDownloadJobs(
+      {},
+    )
+
+    expect(jobs.map((job) => [job.id, job.waitingForTorrent])).toEqual([
+      [waiting, true],
+      [separate, false],
+    ])
   })
 })
 

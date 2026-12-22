@@ -12,6 +12,7 @@ export {
   REDOWNLOAD_ACTIVE_CAP,
   REDOWNLOAD_BATCH_SIZE,
   REDOWNLOAD_INTERVAL_MS,
+  REDOWNLOAD_SHOW_CAP,
 } from './constants.js'
 export {
   redownloadOldFiles,
@@ -148,8 +149,8 @@ export const module: ApiModule = {
       id: CINEMA_SOURCES_REDOWNLOAD_WORKER_ID,
       name: 'Cinema re-downloads',
       description:
-        'Downloads every title stored by an older conversion rule again, at its stored quality or better, keeping up to 4 queued or running. A title with no release at that quality is marked failed and keeps playing its current file.',
-      schedule: 'Every 10 minutes',
+        'Downloads every title stored by an older conversion rule again, at its stored quality or better, keeping up to 6 queued or running and at most 2 from one show. A title with no release at that quality is marked failed and keeps playing its current file.',
+      schedule: 'Every 5 minutes',
       async run(ctx) {
         const summary = worker
           ? await worker.runOnce()

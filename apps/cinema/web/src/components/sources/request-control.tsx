@@ -41,7 +41,7 @@ interface RequestControlProps {
   label?: string
   disabled?: boolean
   size?: keyof typeof SIZE_CLASS
-  // Text of the Download button, such as Request again for a title whose file was removed.
+  // Text of the Request button, such as Request again for a title whose file was removed.
   requestText?: string
   // Withdraws the viewer's own request while it is on its way. Left out when there is none.
   onCancel?: () => void
@@ -84,7 +84,7 @@ function isOnItsWay(status: RequestStatus | undefined) {
   )
 }
 
-// Play now and Download buttons, which ask for the audio language and then turn into the
+// Play now and Request buttons, which ask for the audio language and then turn into the
 // request's status.
 export function RequestControl(props: RequestControlProps) {
   const { onRequest, onWatch, label, menuItems } = props
@@ -128,7 +128,7 @@ function RequestButtons({
   onJoin,
   disabled = false,
   size = 'lg',
-  requestText = 'Download',
+  requestText = 'Request',
   onCancel,
   autoQueued = false,
   menuItems,
@@ -138,7 +138,7 @@ function RequestButtons({
   onWatch?: () => void
   // Opens a job already on its way, which keeps its own audio language.
   onJoin?: () => void
-  // Makes an auto-queued request the viewer's own Download one, keeping the job's language.
+  // Makes an auto-queued request the viewer's own, keeping the job's language.
   onKeep?: () => void
 }) {
   const sizeClass = SIZE_CLASS[size]
@@ -266,7 +266,7 @@ function RequestButtons({
           <Button
             variant={watchButtons ? 'secondary' : 'default'}
             disabled={disabled || status === undefined}
-            aria-label={label ? `Download ${label}` : undefined}
+            aria-label={label ? `Request ${label}` : undefined}
             onClick={onRequest}
             className={sizeClass}
           >
