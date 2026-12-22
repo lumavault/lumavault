@@ -71,11 +71,14 @@ vi.mock('#/routers/cinema-sources/auto-queue.js', { spy: true })
 const SERIES_TMDB_ID = 1396
 const AIRED = '2008-01-20'
 const UNAIRED = '2999-01-01'
+const UNAIRED_RELEASE = new Date('2998-12-31T00:00:00Z')
 
-// Season 1 has five aired episodes; season 2 has two aired and one unaired.
-const SEASONS: Record<number, string[]> = {
+// Season 1 has five aired episodes; season 2 has two aired and two unaired; season 3 has one
+// with no date.
+const SEASONS: Record<number, (string | null)[]> = {
   1: [AIRED, AIRED, AIRED, AIRED, AIRED],
-  2: [AIRED, AIRED, UNAIRED],
+  2: [AIRED, AIRED, UNAIRED, UNAIRED],
+  3: [null],
 }
 
 let database: TestDatabase
@@ -406,20 +409,47 @@ describe('queueing the next episodes on playback', () => {
     ])
   })
 
-  it('crosses into the next season and stops at the first unaired episode', async () => {
+  it('crosses into the next season and counts the unaired episode toward the three', async () => {
     const episodeId = await addEpisodeToLibrary(1, 5)
-    await play(alice, episodeId)
-    const queued = await waitForJobCount(2)
+    const rows = await queueNextEpisodes(ctx, alice.id, episodeId)
     expect(
-      queued.map((j) => [j.seasonNumber, j.episodeNumber, j.priority]).sort(),
+      rows.map((j) => [j.seasonNumber, j.episodeNumber, j.priority]),
     ).toEqual([
       [2, 1, 'medium'],
       [2, 2, 'low'],
+      [2, 3, 'low'],
     ])
+    expect(rows[2]).toMatchObject({
+      status: 'queued',
+      mode: 'when_ready',
+      releaseAt: UNAIRED_RELEASE,
+    })
   })
 
-  it('queues nothing after the last aired episode', async () => {
+  it('queues only the next unaired episode after the last aired one', async () => {
     const episodeId = await addEpisodeToLibrary(2, 2)
+    await play(alice, episodeId)
+
+    expect(await waitForJob(2, 3)).toMatchObject({
+      priority: 'medium',
+      status: 'queued',
+      releaseAt: UNAIRED_RELEASE,
+      nextRankAt: UNAIRED_RELEASE,
+    })
+    await queueNextEpisodes(ctx, alice.id, episodeId)
+    expect(await jobs()).toHaveLength(1)
+    expect(await myAutoQueued(alice)).toEqual({ S2E3: true })
+  })
+
+  it('queues nothing when the next episode has no air date', async () => {
+    const episodeId = await addEpisodeToLibrary(2, 4)
+    await play(alice, episodeId)
+    expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
+    expect(await jobs()).toHaveLength(0)
+  })
+
+  it('queues nothing when TMDB lists no next episode', async () => {
+    const episodeId = await addEpisodeToLibrary(3, 1)
     await play(alice, episodeId)
     expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)
@@ -438,8 +468,10 @@ describe('queueing the next episodes on playback', () => {
   })
 
   it('queues nothing when the next episodes are all in the library', async () => {
-    const episodeId = await addEpisodeToLibrary(2, 1)
-    await addEpisodeToLibrary(2, 2)
+    const episodeId = await addEpisodeToLibrary(1, 1)
+    await addEpisodeToLibrary(1, 2)
+    await addEpisodeToLibrary(1, 3)
+    await addEpisodeToLibrary(1, 4)
     await play(alice, episodeId)
     expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)

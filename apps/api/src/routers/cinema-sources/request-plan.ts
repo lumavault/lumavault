@@ -190,14 +190,15 @@ async function nextEpisode(
     : null
 }
 
-// Up to count released episodes after the given one, crossing into later seasons, stopping at
-// the first one that is not out yet.
-async function followingAiredEpisodes(
+// Up to count episodes after the given one, crossing into later seasons. It stops at the first
+// one that is not out yet, keeping that one only when asked to and it has an air date.
+async function followingEpisodes(
   tmdb: TmdbClient,
   series: TmdbSeriesDetails,
   from: Omit<EpisodeAt, 'episode'>,
   now: Date,
   count: number,
+  { includeUnaired = false } = {},
 ): Promise<EpisodeAt[]> {
   const found: EpisodeAt[] = []
   let at = from
@@ -209,7 +210,13 @@ async function followingAiredEpisodes(
       at.episodes,
       at.index,
     )
-    if (!next || !isReleased(next.episode.airDate, now)) {
+    if (!next) {
+      break
+    }
+    if (!isReleased(next.episode.airDate, now)) {
+      if (includeUnaired && next.episode.airDate !== null) {
+        found.push(next)
+      }
       break
     }
     found.push(next)
@@ -220,9 +227,11 @@ async function followingAiredEpisodes(
 
 /**
  * The jobs that keep a series going once a viewer plays an episode: the next aired episodes,
- * auto-queued as Download. Episodes already in the library are left out, and the first one
- * left is medium and the rest low. Empty when TMDB does not know the played episode or nothing
- * after it has aired. Earlier missing episodes are left alone.
+ * auto-queued as Download. When the aired ones run out, the next unaired episode with an air
+ * date is queued too, to wait for its release. Episodes already in the library are left out,
+ * and the first one left is medium and the rest low. Empty when TMDB does not know the played
+ * episode, or none after it has aired or has an air date. Earlier missing episodes are left
+ * alone.
  */
 export async function planNextEpisodes(
   ctx: ModuleContext,
@@ -240,12 +249,13 @@ export async function planNextEpisodes(
   if (!series || !episodes || index < 0) {
     return []
   }
-  const following = await followingAiredEpisodes(
+  const following = await followingEpisodes(
     tmdb,
     series,
     { seasonNumber: played.seasonNumber, episodes, index },
     now,
     AUTO_QUEUE_EPISODES_AHEAD,
+    { includeUnaired: true },
   )
   const jobs = following.map((at) =>
     episodeJob(series, at.seasonNumber, at.episode, 'low', 'when_ready', true),
@@ -332,7 +342,7 @@ export async function planRequest(
       'high',
       mode,
     )
-    const [next] = await followingAiredEpisodes(
+    const [next] = await followingEpisodes(
       tmdb,
       series,
       { seasonNumber: target.seasonNumber, episodes, index },

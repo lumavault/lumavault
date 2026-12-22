@@ -1,5 +1,5 @@
-// Keeps a series going while someone watches it: playing an episode auto-queues the next aired
-// ones for that viewer, so they count as the viewer's requests and fair share.
+// Keeps a series going while someone watches it: playing an episode auto-queues the next ones
+// for that viewer, so they count as the viewer's requests and fair share.
 import { getActiveDownloadJob } from '#/data/cinema/download-job/get-download-job.js'
 import { isPriorityAtLeast } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
@@ -14,11 +14,12 @@ import { joinOrQueueJob } from './join-job.js'
 import { planNextEpisodes } from './request-plan.js'
 
 /**
- * Auto-queues the aired episodes after a library episode a viewer just started, as Download, the
- * next one medium and the rest low, or raises their active jobs to that. New jobs use the
- * series' main audio language. Returns the jobs queued or joined, in episode order. An episode is
- * skipped when it is in the library or the viewer is already on its job at that priority or
- * higher. Nothing is queued with no enabled source or a full library.
+ * Auto-queues the episodes after a library episode a viewer just started, as Download, the next
+ * one medium and the rest low, or raises their active jobs to that. These are the aired ones,
+ * then the next unaired one, which waits for its release. New jobs use the series' main audio
+ * language. Returns the jobs queued or joined, in episode order. An episode is skipped when it
+ * is in the library or the viewer is already on its job at that priority or higher. Nothing is
+ * queued with no enabled source or a full library.
  */
 export async function queueNextEpisodes(
   ctx: ModuleContext,
