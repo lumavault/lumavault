@@ -23,6 +23,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
+	"github.com/lumavault/lumavault/services/downloader/internal/gpu"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 	"github.com/lumavault/lumavault/services/downloader/internal/subtitles"
@@ -59,6 +60,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	gpuSupport := gpu.Probe(ctx, log)
+	log.Info("gpu checked", "quick_sync_h264", gpuSupport.QuickSyncH264, "quick_sync_hevc", gpuSupport.QuickSyncHEVC, "libplacebo", gpuSupport.Libplacebo)
 	// The VPN is required: without a tunnel the downloader exits before claiming anything.
 	tunnel := vpn.New(&http.Client{}, cfg.vpnControlURL, cfg.homeIP)
 	if err := tunnel.WaitUp(ctx, constants.VPNStartupWait, constants.VPNStartupRetry); err != nil {

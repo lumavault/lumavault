@@ -14,7 +14,7 @@ RUN test -d gen || { echo "services/downloader/gen is missing: run make proto fi
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/downloader ./cmd/downloader
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./cmd/healthcheck
 
-FROM rust:1-bookworm AS ocr
+FROM rust:1-trixie AS ocr
 ARG SUBTILE_OCR_VERSION=0.2.6
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends libtesseract-dev libleptonica-dev clang \
@@ -44,9 +44,18 @@ RUN case "$TARGETARCH" in \
 	&& mkdir /out \
 	&& tar -xJf /tmp/ffmpeg.tar.xz -C /out --strip-components=2 "$name/bin/ffmpeg" "$name/bin/ffprobe"
 
-FROM debian:bookworm-slim
-RUN apt-get update \
-	&& apt-get install -y --no-install-recommends ca-certificates mkvtoolnix libtesseract5 tesseract-ocr-eng \
+# Must match the ocr stage's Debian release, whose Tesseract subtile-ocr links. The pinned ffmpeg
+# needs libva 2.21 or newer to use an Intel GPU, which rules out bookworm. Intel's video driver is
+# in non-free, and its packages exist only for amd64; without them the copies use the CPU.
+FROM debian:trixie-slim
+ARG TARGETARCH
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+	&& case "$TARGETARCH" in \
+		amd64) gpu="intel-media-va-driver-non-free libmfx-gen1.2 libvpl2 mesa-vulkan-drivers" ;; \
+		*) gpu= ;; \
+	esac \
+	&& apt-get update \
+	&& apt-get install -y --no-install-recommends ca-certificates mkvtoolnix libtesseract5 tesseract-ocr-eng $gpu \
 	&& rm -rf /var/lib/apt/lists/*
 RUN useradd --system --create-home --uid 10001 downloader \
 	&& mkdir /data && chown downloader /data
@@ -58,6 +67,11 @@ ENV LUMAVAULT_DOWNLOADER_DIR=/data
 # subtile-ocr already runs one Tesseract per core, so Tesseract's own OpenMP threads would only
 # oversubscribe the CPU.
 ENV OMP_THREAD_LIMIT=1
+# Where the pinned ffmpeg finds Intel's video driver, and the only Vulkan driver it may use. Mesa
+# also ships one that runs on the CPU, which would make a missing GPU look like a working one.
+ENV LIBVA_DRIVER_NAME=iHD \
+	LIBVA_DRIVERS_PATH=/usr/lib/x86_64-linux-gnu/dri \
+	VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json
 VOLUME /data
 # Unhealthy while the tunnel is down or traffic would leave from the home IP. The start period
 # covers the downloader's own two-minute wait for the tunnel.
