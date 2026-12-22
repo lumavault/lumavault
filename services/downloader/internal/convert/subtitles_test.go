@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,16 +111,9 @@ func TestSubtitlesWritesEmbeddedAndLooseTracks(t *testing.T) {
 	}
 	write("source/sidecars/0/Movie.de.forced.srt", srt)
 
-	// Reports arrive one at a time, before Subtitles returns.
-	var reports []time.Duration
-	ctx := WithProgress(context.Background(), func(_, length time.Duration) { reports = append(reports, length) })
-	subs, err := New(1).Subtitles(ctx, src, filepath.Join(dir, "subtitles"))
+	subs, err := New(1).Subtitles(context.Background(), src, filepath.Join(dir, "subtitles"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	// The pass over the embedded tracks reports against the source's length, then ends.
-	if n := len(reports); n < 2 || reports[0] != time.Second || reports[n-1] != 0 {
-		t.Errorf("progress lengths = %v, want the 1s source and then the end", reports)
 	}
 	want := []Subtitle{
 		{Language: "en", Default: true},
@@ -141,6 +135,22 @@ func TestSubtitlesWritesEmbeddedAndLooseTracks(t *testing.T) {
 		if sub != want[i] {
 			t.Errorf("track %d = %+v, want %+v", i, sub, want[i])
 		}
+	}
+}
+
+func TestSubtitlesReportsTheProgressOfItsTextPass(t *testing.T) {
+	// The fake ffmpeg lingers after its progress line, so the line is heard before it exits.
+	probe := `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"subrip"}]}'`
+	fakeTools(t, probe, `printf 'out_time_us=5000000\nprogress=continue\n'; sleep 0.1`)
+	// Reports arrive one at a time, before Subtitles returns.
+	var got [][2]time.Duration
+	ctx := WithProgress(context.Background(), func(done, length time.Duration) { got = append(got, [2]time.Duration{done, length}) })
+	dir := t.TempDir()
+	if _, err := fastConverter().Subtitles(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "subtitles")); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][2]time.Duration{{5 * time.Second, 10 * time.Second}, {0, 0}}; !slices.Equal(got, want) {
+		t.Errorf("progress = %v, want %v", got, want)
 	}
 }
 
