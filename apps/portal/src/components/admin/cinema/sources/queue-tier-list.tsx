@@ -10,6 +10,7 @@ import { cn } from '@lumavault/ui/lib/utils'
 import {
   AUTOMATIC_JOB_LABELS,
   MODE_LABELS,
+  WAITING_FOR_TORRENT_LABEL,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import {
   groupQueuedByTitle,
@@ -70,7 +71,7 @@ export function QueueTierList({
         </div>
         <span className="text-xs text-muted-foreground">
           Claimed top-to-bottom, oldest first within each tier. Tier S preempts
-          Download slots.
+          Download slots. Other jobs download one at a time per torrent.
         </span>
       </div>
 
@@ -214,13 +215,15 @@ function QueuedPosterCard({
           </h4>
           <span className="inline-flex items-center gap-1 truncate text-[11px] text-muted-foreground">
             <ClockIcon className="size-2.5 shrink-0" />
-            {isAutomaticJob(job)
-              ? AUTOMATIC_JOB_LABELS[job.kind]
-              : enrichment.mode !== RequestMode.UNSPECIFIED
-                ? MODE_LABELS[enrichment.mode]
-                : findingSources
-                  ? 'Finding sources'
-                  : `${job.candidates.length} sources`}
+            {job.waitingForTorrent
+              ? WAITING_FOR_TORRENT_LABEL
+              : isAutomaticJob(job)
+                ? AUTOMATIC_JOB_LABELS[job.kind]
+                : enrichment.mode !== RequestMode.UNSPECIFIED
+                  ? MODE_LABELS[enrichment.mode]
+                  : findingSources
+                    ? 'Finding sources'
+                    : `${job.candidates.length} sources`}
           </span>
         </div>
 

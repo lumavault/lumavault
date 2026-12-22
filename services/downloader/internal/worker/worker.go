@@ -438,7 +438,7 @@ func (w *Worker) runJob(ctx context.Context, wg *sync.WaitGroup, task *cinemav1.
 			return
 		}
 		if next == nil {
-			log.Info("job has no candidates left")
+			log.Info("job has no candidate to try now")
 			return
 		}
 		task = next
