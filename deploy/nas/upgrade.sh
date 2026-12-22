@@ -6,6 +6,8 @@
 #   ./upgrade.sh <sha>    upgrades to that commit as soon as its images are published, without
 #                         waiting for CI, given as a full or short hash or as main for the tip
 # It ends by saying whether newer commits on main are still waiting for their images or tests.
+# Once it commits to the new version, it also replaces itself and restart.sh with that commit's
+# copies, so the next run uses them.
 #
 # Everything that can fail cheaply happens before the API stops: the images are checked and
 # pulled, and the new compose.yaml is validated against .env. If any of that fails, the old
@@ -118,6 +120,9 @@ trap 'rm -rf "$staging"' EXIT
 raw="https://raw.githubusercontent.com/$REPO/$target/deploy/nas"
 curl -fsSLo "$staging/compose.yaml" "$raw/compose.yaml" || fail "could not download compose.yaml"
 curl -fsSLo "$staging/.env.example" "$raw/.env.example" || fail "could not download .env.example"
+for script in upgrade.sh restart.sh; do
+  curl -fsSLo "$staging/$script" "$raw/$script" || fail "could not download $script"
+done
 
 # Settings the new version knows that .env has never heard of, set or commented out.
 missing=$(comm -23 \
@@ -142,6 +147,14 @@ sed -i "s/^LUMAVAULT_IMAGE_TAG=.*/LUMAVAULT_IMAGE_TAG=$target/" .env
 # Catches a new required setting that .env lacks while the old API is still serving.
 "${docker[@]}" compose config --quiet || restore "The new compose.yaml does not accept this .env."
 "${docker[@]}" compose pull --quiet || restore "Pulling the images failed."
+
+# Bash reads a script as it runs, so each one is swapped in by a rename. This run keeps reading
+# the old file, and the next run gets the new one.
+for script in upgrade.sh restart.sh; do
+  cp "$staging/$script" ".$script.new"
+  chmod +x ".$script.new"
+  mv -f ".$script.new" "$script"
+done
 
 # Past this point there is no going back: a migration cannot be undone by starting old images.
 # The downloader stops first so it can hand its running jobs back while the API still answers.
