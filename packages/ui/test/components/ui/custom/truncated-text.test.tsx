@@ -57,4 +57,22 @@ describe('TruncatedText', () => {
 
     expect(await screen.findByRole('dialog')).toHaveTextContent(TEXT)
   })
+
+  it('keeps its width limit as a button, so text near the limit does not swap forever', () => {
+    overflow(false)
+    // The text runs past its lines only inside the width limit, and would fit without it.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(60)
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.closest('.max-w-prose') ? 80 : 60
+      },
+    )
+    render(
+      <TruncatedText lines={3} className="max-w-prose">
+        {TEXT}
+      </TruncatedText>,
+    )
+
+    expect(screen.getByRole('button', { name: TEXT })).toBeInTheDocument()
+  })
 })
