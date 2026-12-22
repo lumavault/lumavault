@@ -2,7 +2,7 @@ import type { DownloadStepValue } from './types.js'
 
 // Re-downloads claimed at once, below the downloader's 6 slots so requests and upgrades always
 // find room. The copy sweep's jobs will count against it too.
-export const REDOWNLOAD_RUNNING_CAP = 2
+export const REDOWNLOAD_RUNNING_CAP = 3
 
 // Steps after the file is fetched, when the downloader has let go of the job's torrent.
 export const FETCH_DONE_STEPS: DownloadStepValue[] = [

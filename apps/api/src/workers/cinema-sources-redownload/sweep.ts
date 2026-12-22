@@ -1,4 +1,4 @@
-import { countActiveDownloadJobs } from '#/data/cinema/download-job/get-download-job.js'
+import { getActiveDownloadJobShows } from '#/data/cinema/download-job/get-download-job.js'
 import { getRedownloadableMediaFiles } from '#/data/cinema/media-file/get-redownloadable-media-file.js'
 import type { RedownloadableMediaFile } from '#/data/cinema/media-file/types.js'
 import {
@@ -12,7 +12,12 @@ import {
   type RedownloadOutcome,
 } from '#/services/cinema-sources/index.js'
 
-import { REDOWNLOAD_ACTIVE_CAP, REDOWNLOAD_BATCH_SIZE } from './constants.js'
+import {
+  REDOWNLOAD_ACTIVE_CAP,
+  REDOWNLOAD_BATCH_SIZE,
+  REDOWNLOAD_SHOW_BATCH_SIZE,
+  REDOWNLOAD_SHOW_CAP,
+} from './constants.js'
 
 export interface RedownloadSweepSummary {
   /** Queued files whose re-download ended without replacing them. */
@@ -38,8 +43,8 @@ export interface RedownloadSweepOptions {
 /**
  * Runs one pass of the backfill: marks queued files whose re-download ended without replacing
  * them as failed, then queues re-downloads of files made by an older conversion rule until
- * REDOWNLOAD_ACTIVE_CAP are queued or running. It never pauses for storage: the claim lets
- * re-downloads wait for eviction to free room.
+ * REDOWNLOAD_ACTIVE_CAP are queued or running, at most REDOWNLOAD_SHOW_CAP of them from one show.
+ * It never pauses for storage: the claim lets re-downloads wait for eviction to free room.
  */
 export async function redownloadOldFiles(
   ctx: ModuleContext,
@@ -52,19 +57,35 @@ export async function redownloadOldFiles(
     waiting: 0,
     errors: 0,
   }
-  const room =
-    (options.activeCap ?? REDOWNLOAD_ACTIVE_CAP) -
-    (await countActiveDownloadJobs(ctx.db, 'redownload'))
+  const active = await getActiveDownloadJobShows(ctx.db, 'redownload')
+  const room = (options.activeCap ?? REDOWNLOAD_ACTIVE_CAP) - active.length
   if (room <= 0) {
     return summary
+  }
+  const perShow = new Map<number, number>()
+  const addToShow = (tmdbSeriesId: number) =>
+    perShow.set(tmdbSeriesId, (perShow.get(tmdbSeriesId) ?? 0) + 1)
+  const showIsFull = (tmdbSeriesId: number) =>
+    (perShow.get(tmdbSeriesId) ?? 0) >= REDOWNLOAD_SHOW_CAP
+  for (const { tmdbSeriesId } of active) {
+    if (tmdbSeriesId !== null) {
+      addToShow(tmdbSeriesId)
+    }
   }
   const files = await getRedownloadableMediaFiles(ctx.db, {
     ruleVersion: options.ruleVersion ?? CONVERSION_RULE_VERSION,
     limit: options.batchSize ?? REDOWNLOAD_BATCH_SIZE,
+    limitPerShow: REDOWNLOAD_SHOW_BATCH_SIZE,
+    skipShows: [...perShow.keys()].filter(showIsFull),
   })
   for (const file of files) {
     if (options.shouldStop?.() || summary.queued >= room) {
       break
+    }
+    const show =
+      file.target.kind === 'episode' ? file.target.tmdbSeriesId : null
+    if (show !== null && showIsFull(show)) {
+      continue
     }
     try {
       const outcome = await queueFile(ctx, file)
@@ -74,6 +95,9 @@ export async function redownloadOldFiles(
         summary.unavailable += 1
       } else {
         summary.queued += 1
+        if (show !== null) {
+          addToShow(show)
+        }
       }
     } catch (err) {
       options.onError?.(err)

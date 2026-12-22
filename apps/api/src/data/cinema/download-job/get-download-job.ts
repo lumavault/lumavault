@@ -1,16 +1,6 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
 
 import type {
   DownloadJobKindValue,
@@ -122,15 +112,14 @@ export async function getLatestDownloadJobs(
     )
 }
 
-/** How many jobs of one kind are queued or downloading. */
-export async function countActiveDownloadJobs(
+/** The show of each queued or downloading job of one kind, null for a movie's job. */
+export async function getActiveDownloadJobShows(
   db: DbOrTx,
   kind: DownloadJobKindValue,
-): Promise<number> {
+): Promise<{ tmdbSeriesId: number | null }[]> {
   const t = cinemaDownloadJobs
-  const [row] = await db
-    .select({ active: count() })
+  return db
+    .select({ tmdbSeriesId: t.tmdbSeriesId })
     .from(t)
     .where(and(eq(t.kind, kind), isActiveJob()))
-  return row?.active ?? 0
 }
