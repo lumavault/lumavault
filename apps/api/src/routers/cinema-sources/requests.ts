@@ -21,6 +21,9 @@ import {
   getMyRequests,
   getRemainingRequests,
 } from '#/data/cinema/request/get-request.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
+import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
+import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import type { Db, DbOrTx } from '#/db/index.js'
 import { log } from '#/lib/logger.js'
 import {
@@ -57,12 +60,20 @@ import {
   statusTargetsFromWire,
   titleDownloadStatsToWire,
   titleRequestStatusToWire,
+  type RequestTargetValue,
 } from './convert.js'
 import { joinOrQueueJob, lockActiveJob } from './join-job.js'
 import { inLibraryKeys, planRequest, targetKey } from './request-plan.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 const requestIdSchema = requiredUuidSchema('request_id')
+
+// The movie or whole show whose audio language a request uses.
+function audioTitleOf(target: RequestTargetValue): AudioTitle {
+  return target.kind === 'movie'
+    ? { kind: 'movie', tmdbId: target.tmdbMovieId }
+    : { kind: 'series', tmdbId: target.tmdbSeriesId }
+}
 
 // Withdraws or dismisses one of the viewer's own requests, holding the job's lock throughout.
 // A job left with no request is cancelled unless the relay is serving it; a queued
@@ -229,12 +240,11 @@ export const module: ApiModule = {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = requestTargetFromWire(req.target)
       const mode = requestModeFromWire(req.mode)
-      const audio = audioChoiceFromWire(req.audioLanguage, req.whenAudioMissing)
-      // The choice covers every title the request queues, including a next episode. A title
-      // that already has an active job keeps that job's choice.
-      const jobs = (await planRequest(ctx, target, viewer.userId, mode)).map(
-        (job) => ({ ...job, ...audio }),
+      const { audioLanguage, whenAudioMissing } = audioChoiceFromWire(
+        req.audioLanguage,
+        req.whenAudioMissing,
       )
+      const jobs = await planRequest(ctx, target, viewer.userId, mode)
       // Soft cap: a full library refuses the whole request, including any auto-queued next
       // episode. Jobs already queued still run, and the eviction worker frees space.
       const storage = await getCinemaLibraryStorage(ctx)
@@ -242,11 +252,24 @@ export const module: ApiModule = {
         throw libraryFullError()
       }
 
+      const title = audioTitleOf(target)
       // Jobs are taken in title order, so concurrent requests lock rows in the same order.
       const rows = await ctx.db.transaction(async (tx) => {
+        if (audioLanguage) {
+          await createTitleAudioIfNone(tx, title, audioLanguage)
+        }
+        // The title's language covers every job the request queues, including a next episode. An
+        // active job keeps the language it started with.
+        const audio = await getTitleAudio(tx, title)
         const joined: DownloadJobRow[] = []
         for (const job of jobs) {
-          joined.push(await joinOrQueueJob(tx, viewer.userId, job))
+          joined.push(
+            await joinOrQueueJob(tx, viewer.userId, {
+              ...job,
+              audioLanguage: audio?.language ?? null,
+              whenAudioMissing,
+            }),
+          )
         }
         return joined
       })

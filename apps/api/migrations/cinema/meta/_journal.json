@@ -288,6 +288,13 @@
       "when": 1797840797348,
       "tag": "0040_media_file_optional_mp4",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797904211942,
+      "tag": "0041_title_audio",
+      "breakpoints": true
     }
   ]
 }

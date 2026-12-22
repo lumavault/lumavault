@@ -30,6 +30,7 @@ import {
   cinemaDownloadJobs,
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
+import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import {
   createTmdbClient,
@@ -308,6 +309,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaTitleAudio)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
@@ -346,7 +348,7 @@ describe('queueing the next episodes on playback', () => {
     expect(mine.every((r) => r.mode === RequestMode.WHEN_READY)).toBe(true)
   })
 
-  it("keeps the audio choice of the viewer's newest job on the series", async () => {
+  it("uses the show's main audio language, whoever chose it", async () => {
     await sourcesClient(alice).requestTitle({
       target: episodeTarget(1, 1),
       audioLanguage: 'hi',
@@ -355,20 +357,17 @@ describe('queueing the next episodes on playback', () => {
     const episodeId = await addEpisodeToLibrary(1, 4)
 
     await play(bob, episodeId)
-    const bobs = await waitForJob(1, 5)
-    expect(bobs).toMatchObject({
-      audioLanguage: null,
-      whenAudioMissing: 'fall_back_to_english',
-    })
-    await ctx.db
-      .delete(cinemaDownloadJobs)
-      .where(eq(cinemaDownloadJobs.id, bobs.id))
-
-    await play(alice, episodeId)
+    // Only the language belongs to the show. Alice's choice to stop stays with her request.
     expect(await waitForJob(1, 5)).toMatchObject({
       audioLanguage: 'hi',
-      whenAudioMissing: 'stop',
+      whenAudioMissing: 'fall_back_to_english',
     })
+  })
+
+  it('uses the original language when the show has no main audio language', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 4)
+    await play(alice, episodeId)
+    expect(await waitForJob(1, 5)).toMatchObject({ audioLanguage: null })
   })
 
   it('keeps asking for the chosen audio after a job fell back to English', async () => {
