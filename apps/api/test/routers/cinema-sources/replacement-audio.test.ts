@@ -25,10 +25,13 @@ describe('wantedAudio', () => {
 })
 
 describe('audioRefusal', () => {
-  it('matches a language whose saved track tag differs from the TMDB code', () => {
-    const tagalog = wantedAudio(null, 'tl')
-    expect(audioRefusal(tagalog, tracks('fil'), tracks('fil'))).toBeNull()
-    expect(audioRefusal(tagalog, tracks('fil'), tracks('en'))).not.toBeNull()
+  it.each([
+    ['tl', 'fil'],
+    ['sh', 'sr-Latn'],
+  ])('matches %s, whose tracks are saved as %s', (code, tag) => {
+    const wanted = wantedAudio(null, code)
+    expect(audioRefusal(wanted, tracks(tag), tracks(tag))).toBeNull()
+    expect(audioRefusal(wanted, tracks(tag), tracks('en'))).not.toBeNull()
   })
 
   const japanese = wantedAudio(null, 'ja')
@@ -41,6 +44,12 @@ describe('audioRefusal', () => {
       tracks('ja', 'en'),
       tracks('ja', null),
     ],
+    [
+      'a lost second language when an untagged track may be the main audio',
+      tracks(null, 'en'),
+      tracks('ja'),
+    ],
+    ['an untagged track for an English copy', tracks('en'), tracks(null)],
     ['an untagged track for a known main audio', tracks('ja'), tracks(null)],
     ['a mul track for a known main audio', tracks('ja'), tracks('mul')],
     ['no audio at all', tracks(null), tracks()],
@@ -61,6 +70,7 @@ describe('audioRefusal', () => {
       tracks('en-US', 'ja-JP'),
     ],
     ['the main audio the stored copy lacks', tracks('fr'), tracks('ja')],
+    ['the main audio for an English copy', tracks('en'), tracks('ja')],
     [
       'an untagged track when the stored main audio is not known',
       tracks(null),

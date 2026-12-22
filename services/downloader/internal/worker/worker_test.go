@@ -87,6 +87,8 @@ type fakeAPI struct {
 	failKinds map[string][]cinemav1.DownloadFailureKind
 	// refuseFinish is how many FinishDownloadJob calls to fail as unavailable.
 	refuseFinish int
+	// duplicate answers every FinishDownloadJob as a file the title did not take.
+	duplicate bool
 	// claims counts ClaimDownloadJob calls that handed out a task.
 	claims int
 	// claimStatus is the downloader status the last claim carried, and statuses those each
@@ -281,7 +283,7 @@ func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDow
 	a.finishes[req.GetJobId()] = req
 	a.mu.Unlock()
 	a.done <- req.GetJobId()
-	return &cinemav1.FinishDownloadJobResponse{MediaFileId: "file-" + req.GetJobId()}, nil
+	return &cinemav1.FinishDownloadJobResponse{MediaFileId: "file-" + req.GetJobId(), Duplicate: a.duplicate}, nil
 }
 
 func (a *fakeAPI) FailDownloadJob(ctx context.Context, req *cinemav1.FailDownloadJobRequest) (*cinemav1.FailDownloadJobResponse, error) {
@@ -722,6 +724,24 @@ func TestFinishedJobAttachesItsSubtitles(t *testing.T) {
 		if got[i] != tracks[i] {
 			t.Errorf("track %d = %+v, want %+v", i, got[i], tracks[i])
 		}
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestDuplicateFinishAttachesNoSubtitles(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	api.duplicate = true
+	attacher := newFakeAttacher(nil)
+	h := start(t, api, localFetcher{path}, 1, options{
+		converter: subtitleConverter{tracks: []convert.Subtitle{{Language: "en"}}},
+		subtitles: attacher,
+	})
+	h.waitDone(t, 1)
+	h.shutdown()
+
+	if got := len(attacher.attached); got != 0 {
+		t.Errorf("attached subtitles to %d media files, want none", got)
 	}
 	h.assertTempEmpty(t)
 }

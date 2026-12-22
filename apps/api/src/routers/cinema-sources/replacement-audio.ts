@@ -17,15 +17,14 @@ type ReplacementTrack = Pick<
 
 /**
  * A title's wanted languages: its saved main audio, or the original language when none is saved,
- * plus English. When the main audio is English, the second is the original language. Codes take
- * the form track tags are saved in, where Tagalog is fil and not tl.
+ * plus English. When the main audio is English, the second is the original language.
  */
 export function wantedAudio(
   savedLanguage: string | null,
   originalLanguage: string | null,
 ): WantedAudio {
-  const original = originalLanguage && normalizeLanguageCode(originalLanguage)
-  const main = savedLanguage ? normalizeLanguageCode(savedLanguage) : original
+  const original = trackCode(originalLanguage)
+  const main = trackCode(savedLanguage) ?? original
   return {
     main,
     second: main === FALLBACK_LANGUAGE ? original : FALLBACK_LANGUAGE,
@@ -34,9 +33,10 @@ export function wantedAudio(
 
 /**
  * Why a new file's audio may not replace the stored copy's, or null when it may. A wanted
- * language the stored copy is tagged with must be tagged in the new file too. Otherwise an
- * untagged track may be the main audio, as the downloader's own check allows. Commentary tracks
- * count on neither side, since nobody watches the title in them.
+ * language the stored copy is tagged with must be tagged in the new file too, but a copy known to
+ * lack the main audio may lose its second language for it. Otherwise an untagged track may be the
+ * main audio, as the downloader's own check allows. Commentary tracks count on neither side,
+ * since nobody watches the title in them.
  */
 export function audioRefusal(
   wanted: WantedAudio,
@@ -48,7 +48,13 @@ export function audioRefusal(
   if (has.size === 0) {
     return had.size === 0 ? null : 'the new file has no audio'
   }
-  for (const language of [wanted.main, wanted.second]) {
+  const gainsMain =
+    wanted.main !== null &&
+    has.has(wanted.main) &&
+    !had.has(wanted.main) &&
+    !had.has(null)
+  const kept = gainsMain ? [] : [wanted.main, wanted.second]
+  for (const language of kept) {
     if (language && had.has(language) && !has.has(language)) {
       return `the new file loses the stored copy's ${language} audio`
     }
@@ -57,6 +63,13 @@ export function audioRefusal(
     return `the new file has no ${wanted.main} audio`
   }
   return null
+}
+
+// A language code in the form a track's tag is compared in: Tagalog is fil and not tl, and
+// Serbo-Croatian is sr and not sh.
+function trackCode(code: string | null): string | null {
+  const normalized = code && normalizeLanguageCode(code)
+  return normalized?.split('-')[0] ?? null
 }
 
 function spokenLanguages(
