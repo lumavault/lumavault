@@ -18,6 +18,7 @@ import {
   lte,
   ne,
   not,
+  notInArray,
   or,
   sql,
 } from 'drizzle-orm'
@@ -93,13 +94,15 @@ export async function raiseDownloadJobToRelayMode(
  * re-downloads, then Play now jobs before Download ones, then the highest priority,
  * then the oldest. Upgrades are skipped while storage is low, meaning some active job waits for
  * space with its retry time still ahead. Re-downloads still run then, waiting for eviction to
- * free room, but are skipped once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for space is skipped until
- * its not-before time, then keeps its place. Concurrent claims skip each other's rows, so two
- * downloaders never get the same job. Call inside a transaction.
+ * free room, but are skipped once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for
+ * space is skipped until its not-before time, and a Download job while its next candidate is one
+ * of busyTorrents (lowercase info hashes); both keep their place. Call inside a transaction that
+ * took lockTorrentChoice before reading busyTorrents, so claims run one at a time. A row locked
+ * by anything else is skipped.
  */
 export async function lockNextQueuedDownloadJob(
   tx: DbOrTx,
-  options: { now: Date; relayOnly?: boolean },
+  options: { now: Date; relayOnly?: boolean; busyTorrents?: string[] },
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   const other = alias(cinemaDownloadJobs, 'other')
@@ -115,13 +118,15 @@ export async function lockNextQueuedDownloadJob(
         ),
       ),
   )
-  // Not locked: the one downloader claims a job at a time, so two claims never race the count.
+  // Claims run one at a time under lockTorrentChoice, so two never race the count.
   const redownloadsAtCap = sql`(${tx
     .select({ running: count() })
     .from(other)
     .where(
       and(eq(other.status, 'downloading'), eq(other.kind, 'redownload')),
     )}) >= ${REDOWNLOAD_RUNNING_CAP}`
+  // Null for an HTTPS candidate, which shares nothing.
+  const nextTorrent = sql`lower(${t.candidates} -> ${t.attempts} ->> 'infoHash')`
   const [next] = await tx
     .select()
     .from(t)
@@ -133,6 +138,11 @@ export async function lockNextQueuedDownloadJob(
         or(ne(t.kind, 'upgrade'), not(storageIsLow)),
         or(ne(t.kind, 'redownload'), not(redownloadsAtCap)),
         options.relayOnly ? ne(t.mode, 'when_ready') : undefined,
+        or(
+          ne(t.mode, 'when_ready'),
+          isNull(nextTorrent),
+          notInArray(nextTorrent, options.busyTorrents ?? []),
+        ),
       ),
     )
     .orderBy(...queueOrder())
@@ -204,9 +214,10 @@ export async function endQueuedDownloadJobForStorage(
 }
 
 /**
- * Puts a leased downloading job back in the queue, keeping its candidates and attempts, so a
- * preempted Download job can be claimed again once a slot opens. Any storage wait ends, since
- * the downloader drops its file. Returns null when the lease is no longer active.
+ * Puts a leased downloading job back in the queue, keeping its candidates and attempts. A
+ * preempted Download job can then be claimed again once a slot opens, and one whose next torrent
+ * is busy once that torrent is free. Any storage wait ends, since the downloader drops its file.
+ * Returns null when the lease is no longer active.
  */
 export async function releaseLeasedDownloadJob(
   db: DbOrTx,

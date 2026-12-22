@@ -29,7 +29,7 @@ export interface JobProgress {
 
 export const MODE_TEXT: Record<RequestMode, string> = {
   [RequestMode.UNSPECIFIED]: '',
-  [RequestMode.WHEN_READY]: 'Download',
+  [RequestMode.WHEN_READY]: 'Request',
   [RequestMode.ASAP]: 'Play now',
 }
 
