@@ -56,6 +56,7 @@ import {
   type TmdbEpisodeDetails,
   type TmdbSeasonDetails,
 } from '#/lib/tmdb/index.js'
+import { planRequest } from '#/routers/cinema-sources/request-plan.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import {
@@ -83,14 +84,17 @@ import {
 } from 'vitest'
 
 const MOVIE_TMDB_ID = 603
+// Movies TMDB knows that are not out yet: one with a future date, one with no date.
+const UPCOMING_MOVIE_TMDB_ID = 604
+const UNDATED_MOVIE_TMDB_ID = 605
 const SERIES_TMDB_ID = 1396
 const AIRED = '2008-01-20'
 const UNAIRED = '2999-01-01'
 
-// Season 1 has three aired episodes; season 2 has two aired and one unaired.
-const SEASONS: Record<number, string[]> = {
+// Season 1 has three aired episodes; season 2 has two aired, one unaired, and one with no date.
+const SEASONS: Record<number, (string | null)[]> = {
   1: [AIRED, AIRED, AIRED],
-  2: [AIRED, AIRED, UNAIRED],
+  2: [AIRED, AIRED, UNAIRED, null],
 }
 
 let database: TestDatabase
@@ -395,12 +399,18 @@ beforeAll(async () => {
       return 'en'
     },
     async getMovie(id: number) {
-      return id === MOVIE_TMDB_ID
+      const releaseDate = {
+        [MOVIE_TMDB_ID]: '1999-03-31',
+        [UPCOMING_MOVIE_TMDB_ID]: UNAIRED,
+        [UNDATED_MOVIE_TMDB_ID]: null,
+      }[id]
+      return releaseDate !== undefined
         ? {
             tmdbId: id,
             title: 'The Matrix',
             overview: '',
             releaseYear: 1999,
+            releaseDate,
             runtimeMinutes: 136,
             posterPath: '/matrix-poster.jpg',
             backdropPath: null,
@@ -618,6 +628,73 @@ describe('RequestTitle', () => {
   it('still queues an unaired episode asked for directly', async () => {
     await request(alice, episodeTarget(2, 3))
     expect(await episodeJobPriorities()).toEqual({ S2E3: 'high' })
+  })
+
+  it('makes an unaired episode wait until the day before its air date', async () => {
+    await request(alice, episodeTarget(2, 3))
+    const [row] = await ctx.db.select().from(cinemaDownloadJobs)
+    const release = new Date('2998-12-31T00:00:00Z')
+    expect(row).toMatchObject({
+      status: 'queued',
+      mode: 'when_ready',
+      releaseAt: release,
+      nextRankAt: release,
+    })
+  })
+
+  it('saves the release time of an aired episode too', async () => {
+    await request(alice, episodeTarget(1, 1))
+    const rows = await ctx.db.select().from(cinemaDownloadJobs)
+    expect(rows.map((r) => r.releaseAt)).toEqual([
+      new Date('2008-01-19T00:00:00Z'),
+      new Date('2008-01-19T00:00:00Z'),
+    ])
+  })
+
+  it('counts an episode as aired from the day before its air date', async () => {
+    const target = {
+      kind: 'season' as const,
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 2,
+    }
+    const release = new Date('2998-12-31T00:00:00Z')
+    const plannedAt = async (now: Date) =>
+      (await planRequest(ctx, target, alice.id, 'when_ready', now)).map(
+        (j) => j.target.kind === 'episode' && j.target.episodeNumber,
+      )
+    expect(await plannedAt(new Date(release.getTime() - 1))).toEqual([1, 2])
+    expect(await plannedAt(release)).toEqual([1, 2, 3])
+  })
+
+  it('refuses a movie that is not out yet, or has no release date', async () => {
+    for (const id of [UPCOMING_MOVIE_TMDB_ID, UNDATED_MOVIE_TMDB_ID]) {
+      const target = { target: { case: 'tmdbMovieId', value: id } }
+      expect(await codeOf(request(alice, target))).toBe(Code.FailedPrecondition)
+      expect(await codeOf(requestNow(alice, target))).toBe(
+        Code.FailedPrecondition,
+      )
+    }
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('refuses a movie dated tomorrow and plans one dated today', async () => {
+    const target = {
+      kind: 'movie' as const,
+      tmdbMovieId: UPCOMING_MOVIE_TMDB_ID,
+    }
+    const plan = (now: Date) =>
+      codeOf(planRequest(ctx, target, alice.id, 'when_ready', now))
+    expect(await plan(new Date('2998-12-31T23:59:59Z'))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect(await plan(new Date('2999-01-01T00:00:00Z'))).toBe('ok')
+  })
+
+  it('refuses an episode with no air date and queues nothing', async () => {
+    expect(await codeOf(request(alice, episodeTarget(2, 4)))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
   })
 
   it('queues a season low, with the first episode high and the second medium', async () => {
@@ -1014,6 +1091,32 @@ describe('RequestTitle with Play now', () => {
       Code.InvalidArgument,
     )
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('rejects an unaired episode and queues nothing', async () => {
+    expect(await codeOf(requestNow(alice, episodeTarget(2, 3)))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('never raises a job still waiting for its release', async () => {
+    await request(alice, episodeTarget(1, 1))
+    // TMDB moved the air date earlier after the job was queued to wait.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ releaseAt: new Date('2998-12-31T00:00:00Z') })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+
+    expect(await codeOf(requestNow(bob, episodeTarget(1, 1)))).toBe(
+      Code.FailedPrecondition,
+    )
+    const [row] = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+    expect(row).toMatchObject({ mode: 'when_ready', candidates: null })
+    expect(await requesters()).toEqual({ S1E1: 'alice', S1E2: 'alice' })
   })
 
   it('queues the next episode as Download', async () => {
@@ -1831,7 +1934,7 @@ describe('ListCatalogSeasons', () => {
     })
     expect(res.seasons.map((s) => s.summary?.seasonNumber)).toEqual([1, 2])
     expect(res.seasons[1]!.episodes.map((e) => e.episodeNumber)).toEqual([
-      1, 2, 3,
+      1, 2, 3, 4,
     ])
     expect(res.seasons[1]!.episodes[2]!.airDate).toBe(UNAIRED)
   })

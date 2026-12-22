@@ -336,6 +336,27 @@ export function seasonRelayModeError(): ConnectError {
   )
 }
 
+export function unreleasedPlayNowError(): ConnectError {
+  return new ConnectError(
+    'play now is not available before an episode airs',
+    Code.FailedPrecondition,
+  )
+}
+
+export function episodeNoAirDateError(): ConnectError {
+  return new ConnectError(
+    'the episode has no air date yet',
+    Code.FailedPrecondition,
+  )
+}
+
+export function movieNotReleasedError(): ConnectError {
+  return new ConnectError(
+    'the movie has not been released yet',
+    Code.FailedPrecondition,
+  )
+}
+
 /** A movie or episode as a SourceTarget message. */
 export function downloadTargetToWire(
   target: DownloadTarget,

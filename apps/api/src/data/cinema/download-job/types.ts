@@ -62,6 +62,8 @@ export interface NewDownloadJob {
   originalLanguage?: string | null
   /** Omitted to fall back to English. */
   whenAudioMissing?: MissingAudioValue
+  /** When sources may first be asked, from the episode's air date; omitted for a movie or no date. */
+  releaseAt?: Date | null
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
   candidates?: StoredCandidate[]
 }

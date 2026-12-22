@@ -191,6 +191,7 @@ beforeAll(async () => {
         title: `Movie ${id}`,
         overview: '',
         releaseYear: 2020,
+        releaseDate: '2020-03-31',
         runtimeMinutes: 120,
         posterPath: null,
         backdropPath: null,
