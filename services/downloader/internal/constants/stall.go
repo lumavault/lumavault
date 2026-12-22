@@ -2,7 +2,7 @@ package constants
 
 import "time"
 
-// Stalled ffmpeg and ffprobe runs, so one hung conversion cannot hold the conversion slot.
+// Stalled ffmpeg and ffprobe runs, so one hung conversion cannot hold its conversion slot.
 const (
 	// ffmpeg is stopped when its progress output stops moving for this long.
 	FFmpegStallTimeout = 2 * time.Minute

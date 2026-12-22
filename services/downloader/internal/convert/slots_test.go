@@ -3,6 +3,8 @@ package convert
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -19,38 +21,101 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// lanes names both lanes of c, for tests of rules that hold in each.
+func lanes(c *Converter) map[string]*lane {
+	return map[string]*lane{"light": &c.light, "heavy": &c.heavy}
+}
+
 func TestReleaseGivesTheSlotToOtherJobsBeforeLowPriority(t *testing.T) {
 	c := New(1)
-	if err := c.acquire(context.Background()); err != nil {
+	for name, l := range lanes(c) {
+		t.Run(name, func(t *testing.T) {
+			if err := l.acquire(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			order := make(chan string, 2)
+			take := func(name string, ctx context.Context) {
+				if err := l.acquire(ctx); err != nil {
+					t.Error(err)
+					return
+				}
+				order <- name
+				l.release()
+			}
+			// The low priority conversion waits longest, yet the other one goes first.
+			go take("redownload", WithLowPriority(context.Background()))
+			waitFor(t, "the re-download to wait", func() bool { return c.Queue().Waiting == 1 })
+			go take("request", context.Background())
+			waitFor(t, "the request to wait", func() bool { return c.Queue().Waiting == 2 })
+
+			l.release()
+			if first, second := <-order, <-order; first != "request" || second != "redownload" {
+				t.Errorf("slot order = %s, %s; want request, redownload", first, second)
+			}
+			// Each goroutine reports its turn just before it releases, so the last release may
+			// still be under way.
+			waitFor(t, "every slot to be released", func() bool { return c.Queue() == Queue{} })
+		})
+	}
+}
+
+func TestACopyConvertsWhileAnEncodeRunsAndASecondEncodeWaits(t *testing.T) {
+	stop := filepath.Join(t.TempDir(), "stop")
+	// Files named encode hold video that must be encoded, and encoding runs until stop exists.
+	fakeTools(t, `pix=yuv420p; case "$*" in *encode*) pix=yuv420p10le;; esac
+echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"'$pix'"},{"index":1,"codec_type":"audio","codec_name":"aac"}]}'`,
+		`case "$*" in *libx264*) while [ ! -e '`+stop+`' ]; do sleep 0.02; done;; esac`)
+	// The setting raises only the light lane, so a second encode still waits.
+	c := New(2)
+	convert := func(name string) error {
+		_, err := c.Convert(context.Background(), name, filepath.Join(t.TempDir(), "hls"), "")
+		return err
+	}
+	encodes := make(chan error, 2)
+	for range 2 {
+		go func() { encodes <- convert("encode.mkv") }()
+	}
+	waitFor(t, "one encode to run and one to wait", func() bool {
+		q := c.Queue()
+		return q.Running == 1 && q.Waiting == 1
+	})
+	if err := convert("copy.mkv"); err != nil {
 		t.Fatal(err)
 	}
-	order := make(chan string, 2)
-	take := func(name string, ctx context.Context) {
-		if err := c.acquire(ctx); err != nil {
+	if q := c.Queue(); q.Running != 1 || q.Waiting != 1 {
+		t.Errorf("Queue() after the copy = %+v, want one encode still running and one waiting", q)
+	}
+	if err := os.WriteFile(stop, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-encodes; err != nil {
 			t.Error(err)
-			return
 		}
-		order <- name
-		c.release()
 	}
-	// The low priority conversion waits longest, yet the other one goes first.
-	go take("redownload", WithLowPriority(context.Background()))
-	waitFor(t, "the re-download to wait", func() bool { return c.Queue().Waiting == 1 })
-	go take("request", context.Background())
-	waitFor(t, "the request to wait", func() bool { return c.Queue().Waiting == 2 })
+}
 
-	c.release()
-	if first, second := <-order, <-order; first != "request" || second != "redownload" {
-		t.Errorf("slot order = %s, %s; want request, redownload", first, second)
+func TestOCRTakesALightSlot(t *testing.T) {
+	c := New(1)
+	if err := c.heavy.acquire(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if q := c.Queue(); q.Running != 0 || q.Waiting != 0 {
-		t.Errorf("Queue() = %+v, want everything released", q)
+	if _, err := c.readPictures(context.Background(), "in.mkv", nil, nil); err != nil {
+		t.Fatalf("readPictures() beside an encode = %v, want it to run", err)
+	}
+	if err := c.light.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := c.readPictures(ctx, "in.mkv", nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("readPictures() beside a copy = %v, want it to wait", err)
 	}
 }
 
 func TestLowPriorityTakesAFreeSlotAtOnce(t *testing.T) {
 	c := New(1)
-	if err := c.acquire(WithLowPriority(context.Background())); err != nil {
+	if err := c.light.acquire(WithLowPriority(context.Background())); err != nil {
 		t.Fatal(err)
 	}
 	if q := c.Queue(); q.Running != 1 {
@@ -60,18 +125,18 @@ func TestLowPriorityTakesAFreeSlotAtOnce(t *testing.T) {
 
 func TestCancelledWaiterLeavesTheQueue(t *testing.T) {
 	c := New(1)
-	if err := c.acquire(context.Background()); err != nil {
+	if err := c.light.acquire(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { done <- c.acquire(WithLowPriority(ctx)) }()
+	go func() { done <- c.light.acquire(WithLowPriority(ctx)) }()
 	waitFor(t, "the waiter", func() bool { return c.Queue().Waiting == 1 })
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("acquire() = %v, want context.Canceled", err)
 	}
-	c.release()
+	c.light.release()
 	if q := c.Queue(); q.Running != 0 || q.Waiting != 0 {
 		t.Errorf("Queue() = %+v, want nothing running or waiting", q)
 	}

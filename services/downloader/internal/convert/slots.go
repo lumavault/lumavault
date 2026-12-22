@@ -3,14 +3,15 @@ package convert
 import (
 	"context"
 	"slices"
+	"sync"
 	"time"
 )
 
-// lowPriorityKey marks a context whose conversions wait behind every other conversion.
+// lowPriorityKey marks a context whose conversions wait behind every other one in their lane.
 type lowPriorityKey struct{}
 
 // WithLowPriority returns a context whose conversions take a free slot only when no other
-// conversion is waiting for one, so re-downloads never hold up jobs viewers wait on.
+// conversion is waiting in the same lane, so re-downloads never hold up jobs viewers wait on.
 func WithLowPriority(ctx context.Context) context.Context {
 	return context.WithValue(ctx, lowPriorityKey{}, true)
 }
@@ -29,61 +30,96 @@ type slotWaiter struct {
 	ready chan struct{}
 }
 
-// Queue reads the conversion queue now.
+// lane is a set of conversion slots with its own queue.
+type lane struct {
+	size int
+
+	mu      sync.Mutex
+	running int
+	// waiters holds the conversions waiting for a slot, longest waiting first.
+	waiters []*slotWaiter
+}
+
+// laneFor picks the lane for a conversion of the video stream v.
+func (c *Converter) laneFor(v Stream) *lane {
+	if CanCopyVideo(v) {
+		return &c.light
+	}
+	return &c.heavy
+}
+
+// Queue is how many conversions run and wait for a slot across both lanes, and how long the one
+// waiting longest has waited.
+type Queue struct {
+	Running    int
+	Waiting    int
+	OldestWait time.Duration
+}
+
+// Queue reads the conversion queue of both lanes now.
 func (c *Converter) Queue() Queue {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	q := Queue{Running: c.running, Waiting: len(c.waiters)}
-	for _, w := range c.waiters {
+	light, heavy := c.light.queue(), c.heavy.queue()
+	return Queue{
+		Running:    light.Running + heavy.Running,
+		Waiting:    light.Waiting + heavy.Waiting,
+		OldestWait: max(light.OldestWait, heavy.OldestWait),
+	}
+}
+
+func (l *lane) queue() Queue {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	q := Queue{Running: l.running, Waiting: len(l.waiters)}
+	for _, w := range l.waiters {
 		q.OldestWait = max(q.OldestWait, time.Since(w.since))
 	}
 	return q
 }
 
 // acquire takes a conversion slot, counting the conversion as waiting while none is free.
-func (c *Converter) acquire(ctx context.Context) error {
-	c.mu.Lock()
-	if c.running < c.size {
-		c.running++
-		c.mu.Unlock()
+func (l *lane) acquire(ctx context.Context) error {
+	l.mu.Lock()
+	if l.running < l.size {
+		l.running++
+		l.mu.Unlock()
 		return nil
 	}
 	w := &slotWaiter{since: time.Now(), low: IsLowPriority(ctx), ready: make(chan struct{})}
-	c.waiters = append(c.waiters, w)
-	c.mu.Unlock()
+	l.waiters = append(l.waiters, w)
+	l.mu.Unlock()
 
 	select {
 	case <-w.ready:
 		return nil
 	case <-ctx.Done():
 	}
-	c.mu.Lock()
-	i := slices.Index(c.waiters, w)
+	l.mu.Lock()
+	i := slices.Index(l.waiters, w)
 	if i >= 0 {
-		c.waiters = slices.Delete(c.waiters, i, i+1)
+		l.waiters = slices.Delete(l.waiters, i, i+1)
 	}
-	c.mu.Unlock()
+	l.mu.Unlock()
 	if i < 0 {
 		// release handed this waiter a slot as the context ended, so pass it on.
-		c.release()
+		l.release()
 	}
 	return context.Cause(ctx)
 }
 
 // release frees a slot, handing it to the longest waiting conversion that is not low priority,
 // else to the longest waiting low priority one.
-func (c *Converter) release() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.waiters) == 0 {
-		c.running--
+func (l *lane) release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.waiters) == 0 {
+		l.running--
 		return
 	}
-	i := slices.IndexFunc(c.waiters, func(w *slotWaiter) bool { return !w.low })
+	i := slices.IndexFunc(l.waiters, func(w *slotWaiter) bool { return !w.low })
 	if i < 0 {
 		i = 0
 	}
-	next := c.waiters[i]
-	c.waiters = slices.Delete(c.waiters, i, i+1)
+	next := l.waiters[i]
+	l.waiters = slices.Delete(l.waiters, i, i+1)
 	close(next.ready)
 }

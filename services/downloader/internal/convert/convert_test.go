@@ -14,9 +14,12 @@ import (
 )
 
 func TestQueueCountsWaitingConversions(t *testing.T) {
+	fakeTools(t, "", "true")
 	c := New(1)
-	if err := c.acquire(context.Background()); err != nil {
-		t.Fatal(err)
+	for _, l := range lanes(c) {
+		if err := l.acquire(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
@@ -33,8 +36,8 @@ func TestQueueCountsWaitingConversions(t *testing.T) {
 	}
 	time.Sleep(20 * time.Millisecond)
 	q := c.Queue()
-	if q.Running != 1 || q.Waiting != 1 || q.OldestWait < 20*time.Millisecond {
-		t.Errorf("Queue() = %+v, want 1 running, 1 waiting for at least 20ms", q)
+	if q.Running != 2 || q.Waiting != 1 || q.OldestWait < 20*time.Millisecond {
+		t.Errorf("Queue() = %+v, want 2 running, 1 waiting for at least 20ms", q)
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
