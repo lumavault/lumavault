@@ -4,6 +4,7 @@ import {
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { cinemaMediaFiles, cinemaMovies } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
@@ -100,7 +101,7 @@ interface FileOptions {
   downloaded?: boolean
   addedDaysAgo?: number
   checkedAt?: Date | null
-  /** The language the job that made the file asked for. */
+  /** The title's saved main audio language. */
   audioLanguage?: string
 }
 
@@ -142,14 +143,16 @@ async function addMovieFile(options: FileOptions = {}) {
       priority: 'medium',
       status: 'ready',
       mediaFileId: file!.id,
-      ...(options.audioLanguage
-        ? {
-            audioLanguage: options.audioLanguage,
-            requestedAudioLanguage: options.audioLanguage,
-            whenAudioMissing: 'stop' as const,
-          }
-        : {}),
+      // The job's own language is not what an upgrade asks for.
+      requestedAudioLanguage: 'fr',
     })
+  }
+  if (options.audioLanguage) {
+    await createTitleAudioIfNone(
+      ctx.db,
+      { kind: 'movie', tmdbId },
+      options.audioLanguage,
+    )
   }
   return { tmdbId, fileId: file!.id }
 }
@@ -264,7 +267,7 @@ describe('upgradeLowCopies', () => {
     expect(await activeJobsFor(tmdbId)).toHaveLength(1)
   })
 
-  it('asks for the language the file was requested in, with the audio check on', async () => {
+  it("asks for the title's saved language and never falls back", async () => {
     offered = [candidate('movie-4k-hindi', { languages: ['hi'] })]
     const { tmdbId } = await addMovieFile({ audioLanguage: 'hi' })
 
@@ -291,6 +294,7 @@ describe('upgradeLowCopies', () => {
     expect(job).toMatchObject({
       audioLanguage: null,
       requestedAudioLanguage: null,
+      whenAudioMissing: 'stop',
       originalLanguage: 'en',
       audioCheck: true,
     })

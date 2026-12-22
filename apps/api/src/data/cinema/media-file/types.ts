@@ -1,7 +1,4 @@
-import type {
-  DownloadTarget,
-  MissingAudioValue,
-} from '#/data/cinema/download-job/types.js'
+import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
 import type {
   cinemaEpisodes,
@@ -114,10 +111,6 @@ export interface UpgradableMediaFile {
   title: string
   /** The episode name for an episode, null for a movie. */
   episodeTitle: string | null
-  /** The audio language the job that made the file asked for, null for the original language. */
-  audioLanguage: string | null
-  /** What that job did with no release in its language. */
-  whenAudioMissing: MissingAudioValue | null
 }
 
 /** A matched downloaded file made by an older conversion rule, with what its re-download needs. */
@@ -132,10 +125,6 @@ export interface RedownloadableMediaFile {
   title: string
   /** The episode name for an episode, null for a movie. */
   episodeTitle: string | null
-  /** The audio language the job that made the file asked for, null for the original language. */
-  audioLanguage: string | null
-  /** What that job did with no release in its language. */
-  whenAudioMissing: MissingAudioValue | null
 }
 
 /** A stored video variant's layout facts, null when its layout is not saved yet. */
