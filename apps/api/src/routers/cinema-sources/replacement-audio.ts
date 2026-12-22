@@ -4,6 +4,8 @@ import { FALLBACK_LANGUAGE } from '#/lib/addons/index.js'
 import { normalizeLanguageCode } from '#/lib/validation.js'
 import { COMMENTARY_RE } from '#/routers/cinema/hls-labels.js'
 
+import { UNKNOWN_LANGUAGE } from './constants.js'
+
 /** The languages a title's copy should have, as ISO 639-1 codes, null when unknown. */
 export interface WantedAudio {
   main: string | null
@@ -63,6 +65,22 @@ export function audioRefusal(
     return `the new file has no ${wanted.main} audio`
   }
   return null
+}
+
+/**
+ * The languages a stored copy's tracks are in, each once. A language among the known codes is
+ * written as that code, since a track's tag can differ from the code a request uses, and a track
+ * that could be in any language is und.
+ */
+export function storedLanguages(
+  stored: readonly ReplacementTrack[],
+  known: readonly (string | null)[],
+): string[] {
+  return [...spokenLanguages(stored)].map((language) =>
+    language === null
+      ? UNKNOWN_LANGUAGE
+      : (known.find((code) => trackCode(code) === language) ?? language),
+  )
 }
 
 // A language code in the form a track's tag is compared in: Tagalog is fil and not tl, and

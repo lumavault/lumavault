@@ -53,6 +53,7 @@ import {
   type RequestTarget,
   type SavingProgress,
   type SavingProgressSchema,
+  type SetTitleAudioRequest,
   type SourceCandidateSchema,
   type SourceSchema,
   type SourceTarget,
@@ -89,6 +90,7 @@ import type {
 import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
 import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
+import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import type { EvictionFactorKindValue } from '#/db/schemas/cinema/storage.js'
 import {
@@ -109,6 +111,7 @@ import {
   parseInput,
   positiveIntSchema,
   requiredObjectIdSchema,
+  tmdbTitleRefSchema,
 } from '#/lib/validation.js'
 import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
@@ -323,6 +326,23 @@ export function audioChoiceFromWire(
   }
 }
 
+const titleAudioTitleSchema = tmdbTitleRefSchema('title')
+const requiredAudioLanguageSchema = audioLanguageSchema.min(
+  1,
+  'audio_language is required',
+)
+
+/** Validates the title and main audio language of a SetTitleAudio request. */
+export function titleAudioFromWire(req: SetTitleAudioRequest): {
+  title: AudioTitle
+  language: string
+} {
+  return {
+    title: parseInput(titleAudioTitleSchema, req.title),
+    language: parseInput(requiredAudioLanguageSchema, req.audioLanguage),
+  }
+}
+
 /** The stored choice for a wire MissingAudio; unspecified means fall back to English. */
 function missingAudioFromWire(value: MissingAudio): MissingAudioValue {
   return value === MissingAudio.STOP ? 'stop' : 'fall_back_to_english'
@@ -465,6 +485,13 @@ export function viewerPercentFor(job: DownloadJobRow): number | undefined {
   return Math.min(100, Math.max(0, percent))
 }
 
+/** A title's original and saved main audio languages, and those of its stored copy. */
+export interface TitleAudioInfo {
+  original: string | null
+  main: string | null
+  stored: string[]
+}
+
 /**
  * A title's status as a viewer sees it, from whether it is playable and the newest job the
  * viewer asked for. The step is left unset when the title counts as not requested.
@@ -473,6 +500,7 @@ export function titleRequestStatusToWire(
   target: DownloadTarget,
   inLibrary: boolean,
   job: DownloadJobRow | undefined,
+  audio: TitleAudioInfo | undefined,
 ): MessageInitShape<typeof TitleRequestStatusSchema> {
   const status = requestStatusToWire(inLibrary, job?.status)
   const requested = job && status !== RequestStatus.NOT_REQUESTED
@@ -483,6 +511,9 @@ export function titleRequestStatusToWire(
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
     audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
+    originalLanguage: audio?.original ?? '',
+    mainAudioLanguage: audio?.main ?? '',
+    storedAudioLanguages: audio?.stored ?? [],
   }
 }
 

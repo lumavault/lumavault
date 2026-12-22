@@ -70,3 +70,6 @@ export const REQUEST_STATS_REFRESH_MS = 4_000
 // Titles one GetRequestStatuses call or WatchRequestStats stream may ask about. Well above the
 // longest season, since daily shows and long anime run past 100 episodes in one season.
 export const MAX_STATUS_TARGETS = 1000
+
+// ISO 639 code for a language nobody knows, listed for a stored track that does not say its own.
+export const UNKNOWN_LANGUAGE = 'und'

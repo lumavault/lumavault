@@ -3,6 +3,7 @@ import { getMovieLanguageById } from '#/data/cinema/movie/get-movie.js'
 import { updateMovieOriginalLanguage } from '#/data/cinema/movie/update-movie.js'
 import { getSeriesLanguageById } from '#/data/cinema/series/get-series.js'
 import { updateSeriesOriginalLanguage } from '#/data/cinema/series/update-series.js'
+import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import { log } from '#/lib/logger.js'
 import { TmdbError } from '#/lib/tmdb/index.js'
@@ -27,9 +28,10 @@ export async function getOriginalLanguage(
     if (movie.originalLanguage) {
       return movie.originalLanguage
     }
-    const fetched = await lookUp(() =>
-      resolveTmdb(ctx).getMovieOriginalLanguage(movie.tmdbId),
-    )
+    const fetched = await lookUpOriginalLanguage(ctx, {
+      kind: 'movie',
+      tmdbId: movie.tmdbId,
+    })
     if (fetched) {
       await updateMovieOriginalLanguage(ctx.db, target.id, fetched)
     }
@@ -44,20 +46,29 @@ export async function getOriginalLanguage(
   if (series.originalLanguage) {
     return series.originalLanguage
   }
-  const fetched = await lookUp(() =>
-    resolveTmdb(ctx).getSeriesOriginalLanguage(series.tmdbId),
-  )
+  const fetched = await lookUpOriginalLanguage(ctx, {
+    kind: 'series',
+    tmdbId: series.tmdbId,
+  })
   if (fetched) {
     await updateSeriesOriginalLanguage(ctx.db, seriesId, fetched)
   }
   return fetched
 }
 
-async function lookUp(
-  fetch: () => Promise<string | null>,
+/**
+ * The original language TMDB gives a movie or series, in the library or not, or null when TMDB
+ * does not know it or fails. The shared TMDB client remembers answers for a day.
+ */
+export async function lookUpOriginalLanguage(
+  ctx: Pick<ModuleContext, 'tmdb' | 'config'>,
+  title: AudioTitle,
 ): Promise<string | null> {
+  const tmdb = resolveTmdb(ctx)
   try {
-    return await fetch()
+    return title.kind === 'movie'
+      ? await tmdb.getMovieOriginalLanguage(title.tmdbId)
+      : await tmdb.getSeriesOriginalLanguage(title.tmdbId)
   } catch (err) {
     // Without a TMDB key there is nothing to look up, and every play would log it.
     if (err instanceof TmdbError && err.reason === 'not_configured') {

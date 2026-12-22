@@ -1025,7 +1025,8 @@ describe('RequestTitle with an audio language', () => {
       target: seasonTarget(1) as RequestTarget,
       audioLanguage: 'hi',
     })
-    await request(bob, episodeTarget(2, 1))
+    const { titles } = await request(bob, episodeTarget(2, 1))
+    expect(titles.map((t) => t.mainAudioLanguage)).toEqual(['hi', 'hi'])
     expect(await episodeJobLanguages()).toMatchObject({
       S1E1: 'hi',
       S2E1: 'hi',
