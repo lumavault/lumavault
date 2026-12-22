@@ -638,6 +638,111 @@ describe('video variants migration', () => {
   }, 30_000)
 })
 
+describe('Wait for quality removal migration', () => {
+  it('turns Wait for quality requests, jobs and events into Download', async () => {
+    const legacy = await createEmptyTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', '0041_drop_wait_for_quality')
+      await legacy.db.insert(authSchemaTables.user).values({
+        id: 'u1',
+        name: 'Ada',
+        email: 'ada@example.com',
+      })
+      // Raw SQL because wait_for_quality is no longer a mode the schema knows.
+      await legacy.db.execute(sql`
+        insert into cinema.download_jobs
+          (id, tmdb_movie_id, display_title, priority, status, mode, candidates, attempts,
+           race_winner, lease_token, lease_expires_at, serving_started_at)
+        values
+          ('00000000-0000-4000-8000-000000000001', 1, 'Queued', 'high', 'queued',
+           'wait_for_quality', '[{"x":1}]', 1, 0, null, null, null),
+          ('00000000-0000-4000-8000-000000000002', 2, 'Downloading', 'high', 'downloading',
+           'wait_for_quality', '[{"x":1}]', 1, 1, gen_random_uuid(), now(), now()),
+          ('00000000-0000-4000-8000-000000000003', 3, 'Ready', 'high', 'ready',
+           'wait_for_quality', '[{"x":1}]', 0, 0, null, null, now()),
+          ('00000000-0000-4000-8000-000000000004', 4, 'Play now', 'high', 'queued',
+           'asap', '[{"x":1}]', 0, null, null, null, null)
+      `)
+      await legacy.db.execute(sql`
+        insert into cinema.requests (user_id, job_id, priority, mode)
+        values ('u1', '00000000-0000-4000-8000-000000000001', 'high', 'wait_for_quality')
+      `)
+      await legacy.db.execute(sql`
+        insert into cinema.download_job_events (job_id, kind, details)
+        values ('00000000-0000-4000-8000-000000000001', 'requested',
+          '{"mode":"REQUEST_MODE_WAIT_FOR_QUALITY","priority":"REQUEST_PRIORITY_HIGH"}')
+      `)
+
+      await migrateAll(legacy.pool)
+
+      const jobs = await legacy.db.execute(sql`
+        select display_title, mode, status, candidates, attempts, race_winner,
+          lease_token is null as unleased, serving_started_at is null as unserved
+        from cinema.download_jobs order by tmdb_movie_id
+      `)
+      expect(jobs.rows).toEqual([
+        {
+          display_title: 'Queued',
+          mode: 'when_ready',
+          status: 'queued',
+          candidates: null,
+          attempts: 0,
+          race_winner: null,
+          unleased: true,
+          unserved: true,
+        },
+        {
+          display_title: 'Downloading',
+          mode: 'when_ready',
+          status: 'queued',
+          candidates: [{ x: 1 }],
+          attempts: 1,
+          race_winner: null,
+          unleased: true,
+          unserved: true,
+        },
+        {
+          display_title: 'Ready',
+          mode: 'when_ready',
+          status: 'ready',
+          candidates: [{ x: 1 }],
+          attempts: 0,
+          race_winner: 0,
+          unleased: true,
+          unserved: false,
+        },
+        {
+          display_title: 'Play now',
+          mode: 'asap',
+          status: 'queued',
+          candidates: [{ x: 1 }],
+          attempts: 0,
+          race_winner: null,
+          unleased: true,
+          unserved: true,
+        },
+      ])
+      const requests = await legacy.db.execute(
+        sql`select mode from cinema.requests`,
+      )
+      expect(requests.rows).toEqual([{ mode: 'when_ready' }])
+      const events = await legacy.db.execute(
+        sql`select details from cinema.download_job_events`,
+      )
+      expect(events.rows).toEqual([
+        {
+          details: {
+            mode: 'REQUEST_MODE_WHEN_READY',
+            priority: 'REQUEST_PRIORITY_HIGH',
+          },
+        },
+      ])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})
+
 describe('baselineExistingDatabase', () => {
   it('transitions a db:push database to migrations without losing data', async () => {
     const legacy = await createEmptyTestDatabase()

@@ -377,6 +377,8 @@ enum RequestMode {
   REQUEST_MODE_WHEN_READY = 1;
   // Play now: watch from the relay while the title downloads. Movies and single episodes only.
   REQUEST_MODE_ASAP = 2;
+  reserved 3;
+  reserved "REQUEST_MODE_WAIT_FOR_QUALITY";
 }
 
 // What a job does when no release has the audio language the viewer asked for.
@@ -985,6 +987,8 @@ message ListEvictionsResponse {
 // The preset each mode downloads at. Upgrades replace stored copies below the upgrade preset.
 message QualityPresets {
   QualityPreset when_ready = 1;
+  reserved 2;
+  reserved "wait_for_quality";
   QualityPreset upgrade = 3;
 }
 
