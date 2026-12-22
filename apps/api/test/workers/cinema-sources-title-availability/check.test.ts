@@ -32,11 +32,7 @@ import {
   formatTitleAvailabilitySummary,
 } from '#/workers/cinema-sources-title-availability/index.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2030-06-01T12:00:00Z')
@@ -143,7 +139,6 @@ const run = (batchSize = 10) =>
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
     async getMovieImdbId(id: number) {

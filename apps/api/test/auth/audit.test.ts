@@ -8,11 +8,7 @@ import {
   TEST_WEB_ORIGIN,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -42,7 +38,6 @@ function post(path: string, body: unknown) {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database, { email })
   app = createApp(ctx, [])
   ada = await signUp(ctx, 'ada@example.com')

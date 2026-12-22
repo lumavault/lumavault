@@ -28,11 +28,7 @@ import {
   rankEvictionCandidates,
 } from '#/workers/cinema-sources-eviction/index.js'
 import { myListTitleOf } from '#test/support/cinema.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -241,7 +237,6 @@ async function addEpisode(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   viewerId = randomUUID()
   otherViewerId = randomUUID()
   adminId = randomUUID()

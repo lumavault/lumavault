@@ -13,18 +13,13 @@ import {
 import { cinemaSimilarTitles } from '#/db/schemas/cinema/discovery.js'
 import { cinemaTitleAvailability } from '#/db/schemas/cinema/title-availability.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

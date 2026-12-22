@@ -1,11 +1,7 @@
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { getFinishedMediaFileId } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
@@ -23,7 +19,6 @@ async function queueJob(): Promise<string> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

@@ -48,11 +48,7 @@ import {
   NO_LOOKUP_REASON,
 } from '#/workers/cinema-sources-jobs/index.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -229,7 +225,6 @@ beforeAll(async () => {
     },
   }
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database, { tmdb, addons: fakeAddons })
 })
 

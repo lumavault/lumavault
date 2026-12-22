@@ -27,11 +27,7 @@ import {
   signObjectReadTicket,
 } from '#/services/quotas/index.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { ROOMY_DISK } from '#test/support/gateway.js'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -153,7 +149,6 @@ const reserve = (sizeBytes: bigint, app: 'photos' | 'cinema' = 'photos') =>
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   gateway = new FakeGateway()
   ctx = createTestContext(database, { gateway })
   userId = randomUUID()

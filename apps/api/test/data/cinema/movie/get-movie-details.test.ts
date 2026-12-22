@@ -1,10 +1,6 @@
 import { getMoviesDueForDetails } from '#/data/cinema/movie/get-movie-details.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-12-01T00:00:00Z')
@@ -14,7 +10,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

@@ -41,11 +41,7 @@ import {
   TEST_WEB_ORIGIN,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
@@ -100,7 +96,6 @@ async function makeHousehold(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   email = recordingEmail()
   ctx = createTestContext(database, { email })
   app = createApp(ctx, await loadModules())
