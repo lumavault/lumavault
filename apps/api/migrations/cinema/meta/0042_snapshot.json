@@ -1,5 +1,5 @@
 {
-  "id": "b10fd738-6ed3-491f-a2b8-8088200aeb0a",
+  "id": "486d4d38-bb42-4fcc-a586-f10ab1828cfc",
   "prevId": "00cff05d-8be8-48d4-8127-27f6ff9806eb",
   "version": "7",
   "dialect": "postgresql",
@@ -2819,6 +2819,14 @@
           "notNull": true,
           "default": "'4k'"
         },
+        "wait_for_quality_preset": {
+          "name": "wait_for_quality_preset",
+          "type": "quality_preset",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'1080p'"
+        },
         "upgrade_preset": {
           "name": "upgrade_preset",
           "type": "quality_preset",
@@ -2847,7 +2855,7 @@
         },
         "quality_settings_no_play_now": {
           "name": "quality_settings_no_play_now",
-          "value": "'play_now' not in (\"cinema\".\"quality_settings\".\"when_ready_preset\", \"cinema\".\"quality_settings\".\"upgrade_preset\")"
+          "value": "'play_now' not in (\"cinema\".\"quality_settings\".\"when_ready_preset\", \"cinema\".\"quality_settings\".\"wait_for_quality_preset\", \"cinema\".\"quality_settings\".\"upgrade_preset\")"
         }
       },
       "isRLSEnabled": false
@@ -4398,7 +4406,9 @@
         "converting",
         "saving",
         "waiting_for_disk",
-        "copying"
+        "copying",
+        "waiting_for_conversion",
+        "finishing_conversion"
       ]
     },
     "cinema.download_wait_reason": {
@@ -4421,7 +4431,8 @@
       "schema": "cinema",
       "values": [
         "when_ready",
-        "asap"
+        "asap",
+        "wait_for_quality"
       ]
     },
     "cinema.request_priority": {

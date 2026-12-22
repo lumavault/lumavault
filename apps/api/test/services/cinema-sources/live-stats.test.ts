@@ -21,11 +21,17 @@ function stats(bytesPerSecond: number): LiveJobReport {
     },
     conversion: null,
     copy: null,
+    saving: null,
   }
 }
 
 function converting(percent: number): LiveJobReport {
-  return { stats: null, conversion: { percent, secondsLeft: 120 }, copy: null }
+  return {
+    stats: null,
+    conversion: { percent, secondsLeft: 120 },
+    copy: null,
+    saving: null,
+  }
 }
 
 const STATUS: DownloaderStatusValue = {

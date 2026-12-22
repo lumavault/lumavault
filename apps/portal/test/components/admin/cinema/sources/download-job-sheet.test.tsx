@@ -224,6 +224,10 @@ async function openJob() {
   return screen.findByRole('dialog', { name: 'Arrival (2016)' })
 }
 
+function offerTimings(sheet: HTMLElement, title: string) {
+  return within(sheet).getByLabelText(title, { selector: 'dl' })
+}
+
 function timing(sheet: HTMLElement, label: string) {
   const term = within(sheet).getByText(label, { selector: 'dt' })
   return term.nextElementSibling?.textContent
@@ -239,14 +243,21 @@ describe('Download job sheet', () => {
     await within(sheet).findByRole('list', { name: 'Timeline' })
     expect(calls.events[0]?.jobId).toBe('job-arrival')
 
-    // Timings come from the log: each step summed across attempts.
-    expect(timing(sheet, 'Waiting in line')).toBe('2.0 s')
-    expect(timing(sheet, 'Connecting')).toBe('4.0 s')
-    expect(timing(sheet, 'Downloading')).toBe('20 s')
-    expect(timing(sheet, 'Preparing playback')).toBe('12 s')
-    expect(timing(sheet, 'Converting')).toBe('—')
-    expect(timing(sheet, 'Saving')).toBe('5.0 s')
+    // Timings come from the log: the total, then each offer's wall time and its steps.
+    expect(timing(sheet, 'Total since request')).toBe('45 s')
+    expect(timing(sheet, 'Idle')).toBe('3.0 s')
+    expect(timing(sheet, 'Waiting in line')).toBe('3.0 s')
     expect(timing(sheet, 'Time to serve')).toBe('10 s')
+    const first = offerTimings(sheet, 'Offer #3, failed')
+    expect(timing(first, 'Offer #3, failed')).toBe('18 s')
+    expect(timing(first, 'Connecting')).toBe('4.0 s')
+    expect(timing(first, 'Downloading')).toBe('2.0 s')
+    expect(timing(first, 'Preparing playback')).toBe('12 s')
+    const second = offerTimings(sheet, 'Offer #1')
+    expect(timing(second, 'Offer #1')).toBe('24 s')
+    expect(timing(second, 'Downloading')).toBe('18 s')
+    expect(timing(second, 'Saving')).toBe('5.0 s')
+    expect(within(second).queryByText('Converting')).not.toBeInTheDocument()
     const viewers = within(sheet).getByRole('table', { name: 'Viewer timings' })
     const ada = within(viewers).getByRole('row', { name: /Ada/ })
     expect(within(ada).getByText('2.5 s')).toBeInTheDocument()

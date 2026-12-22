@@ -107,6 +107,15 @@ func conversionProgress(m *meter, done, length time.Duration) *cinemav1.Conversi
 	}
 }
 
+// savingProgress is how far a saving pass is through the job's files, with time left from the
+// same smoothed speed as downloads.
+func savingProgress(m *meter, phase cinemav1.SavingPhase, done, total uint64) *cinemav1.SavingProgress {
+	return &cinemav1.SavingProgress{
+		Phase: phase, DoneBytes: min(done, total), TotalBytes: total,
+		BytesPerSecond: m.speed(), SecondsLeft: secondsLeft(m, done, total),
+	}
+}
+
 // secondsLeft is the time to go from done to total at the meter's smoothed speed, or nil when the
 // total is unknown or the speed is still zero.
 func secondsLeft(m *meter, done, total uint64) *uint32 {

@@ -24,6 +24,7 @@ import {
   QualityPreset,
   RequestMode,
   RequestPriority,
+  SavingPhase,
   StoredQualitySchema,
   ToneMap,
   VideoCodec,
@@ -2739,6 +2740,80 @@ describe('live stats', () => {
       downloadedBytes: 1000n,
     })
     expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(false)
+  })
+
+  it('keeps saving progress, and drops a bad one', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    await sourcesClient(admin.headers).reportDownloadProgress({
+      jobId,
+      leaseToken: task.leaseToken,
+      downloadedBytes: 1000n,
+      step: DownloadStep.SAVING,
+      saving: {
+        phase: SavingPhase.UPLOADING,
+        doneBytes: 400n,
+        totalBytes: 1000n,
+        bytesPerSecond: 50n,
+        secondsLeft: 12,
+      },
+    })
+    expect(
+      liveDownloadStats.jobs().find((j) => j.jobId === jobId),
+    ).toMatchObject({
+      saving: {
+        phase: 'uploading',
+        doneBytes: 400n,
+        totalBytes: 1000n,
+        bytesPerSecond: 50,
+        secondsLeft: 12,
+      },
+    })
+
+    // More done than the total, or no phase, is dropped.
+    for (const saving of [
+      { phase: SavingPhase.HASHING, doneBytes: 2000n, totalBytes: 1000n },
+      { doneBytes: 1n, totalBytes: 1000n },
+    ]) {
+      await sourcesClient(admin.headers).reportDownloadProgress({
+        jobId,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 1000n,
+        saving,
+      })
+      expect(liveDownloadStats.jobs().some((j) => j.jobId === jobId)).toBe(
+        false,
+      )
+    }
+  })
+
+  it('records the new conversion steps as events', async () => {
+    const jobId = await queueJob({})
+    const task = await claim()
+    for (const step of [
+      DownloadStep.WAITING_FOR_CONVERSION,
+      DownloadStep.CONVERTING,
+      DownloadStep.FINISHING_CONVERSION,
+    ]) {
+      await sourcesClient(admin.headers).reportDownloadProgress({
+        jobId,
+        leaseToken: task.leaseToken,
+        downloadedBytes: 1000n,
+        step,
+      })
+    }
+    expect((await jobRow(jobId)).downloaderStep).toBe('finishing_conversion')
+    const { events } = await sourcesClient(admin.headers).getDownloadJobEvents({
+      jobId,
+    })
+    const steps = events.flatMap((e) =>
+      e.details.case === 'stepChanged' ? [e.details.value.step] : [],
+    )
+    expect(steps).toEqual([
+      DownloadStep.WAITING_FOR_CONVERSION,
+      DownloadStep.CONVERTING,
+      DownloadStep.FINISHING_CONVERSION,
+    ])
   })
 
   it('keeps no stats for a report on a lost lease', async () => {
