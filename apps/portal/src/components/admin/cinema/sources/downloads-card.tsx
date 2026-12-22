@@ -155,9 +155,11 @@ export function DownloadsCard({
     [activeMedia.queued],
   )
   const nextQueued = React.useMemo(() => {
-    for (const group of tiers) {
-      if (group.items.length > 0) {
-        return group.items[0]!
+    // A job waiting for its torrent keeps its place, but the jobs behind it start first.
+    for (const { items } of tiers) {
+      const next = items.find(({ job }) => !job.waitingForTorrent)
+      if (next) {
+        return next
       }
     }
     return null

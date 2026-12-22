@@ -2,6 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AttemptFailedEventSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import type { NewDownloadJobEvent } from '#/data/cinema/download-job-event/types.js'
+import { lockTorrentChoice } from '#/data/cinema/download-job/get-fetching-download-jobs.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import type {
   DownloadJobRow,
@@ -20,6 +21,7 @@ import { INFO_HASH_RE } from '#/lib/addons/constants.js'
 import type { AddonPackScope } from '#/lib/addons/index.js'
 import { MAX_DOWNLOAD_ATTEMPTS } from '#/routers/cinema-sources/constants.js'
 
+import { getBusyTorrents, waitsForTorrent } from './busy-torrents.js'
 import { missingAudioPlan } from './missing-audio.js'
 
 type AttemptFailedDetails = MessageInitShape<typeof AttemptFailedEventSchema>
@@ -45,8 +47,9 @@ export type FailAttemptOutcome =
  * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
  * every attempt. A race that failed before any winner instead falls back to its candidates one
  * at a time. A job that missingAudioPlan gives a fallback language goes back to the queue
- * instead, to have every release ranked again for it. FailDownloadJob and the lease sweep both
- * use it. Lock the job first.
+ * instead, to have every release ranked again for it. So does a running job whose next candidate
+ * is a torrent another job is downloading, to wait for it. FailDownloadJob and the lease sweep
+ * both use it. Lock the job first.
  */
 export async function failDownloadAttempt(
   tx: DbOrTx,
@@ -144,6 +147,18 @@ async function startCandidate(
     downloaderStep: null,
     ...input.advance,
   })
+  // A queued job is checked when it is claimed instead.
+  if (row!.status === 'downloading') {
+    await lockTorrentChoice(tx)
+    if (waitsForTorrent(row!, await getBusyTorrents(tx, job.id))) {
+      await releaseLeasedDownloadJob(tx, {
+        jobId: job.id,
+        leaseToken: row!.leaseToken!,
+      })
+      await createDownloadJobEvents(tx, [failed])
+      return { kind: 'requeued' }
+    }
+  }
   await createDownloadJobEvents(tx, [
     failed,
     {
