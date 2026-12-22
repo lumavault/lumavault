@@ -133,6 +133,23 @@ func TestProbeStopsAHungFFprobe(t *testing.T) {
 	}
 }
 
+func TestQualityGivesTheProbeMoreThanTheFlatCap(t *testing.T) {
+	video := filepath.Join(t.TempDir(), "video.mp4")
+	if err := os.WriteFile(video, []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const found = `echo '{"format":{"duration":"10.0"},"streams":[{"codec_type":"video","codec_name":"h264","width":64,"height":48}]}'`
+	// Longer than the flat probe cap of 300 ms, but within the end deadline of 1 s.
+	fakeTools(t, "sleep 0.5; "+found, "true")
+	if _, err := fastConverter().Quality(context.Background(), HLS{VideoPath: video}); err != nil {
+		t.Errorf("slow probe: err = %v, want it to finish", err)
+	}
+	fakeTools(t, "exec sleep 30", "true")
+	if _, err := fastConverter().Quality(context.Background(), HLS{VideoPath: video}); !errors.Is(err, ErrStalled) {
+		t.Errorf("hung probe: err = %v, want ErrStalled", err)
+	}
+}
+
 func TestEndDeadlineGrowsWithFileSize(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "out.mp4")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {

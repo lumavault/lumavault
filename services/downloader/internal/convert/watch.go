@@ -189,7 +189,7 @@ func (w watch) endDeadline(lim limits) time.Duration {
 	return lim.endBase + time.Duration(float64(lim.endPerGiB)*float64(size)/(1<<30))
 }
 
-// runProbe runs ffprobe with a flat cap, since it prints no progress.
+// runProbe runs ffprobe with the cap lim.probe, since it prints no progress.
 func runProbe(ctx context.Context, lim limits, args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, lim.probe, fmt.Errorf("ffprobe %w for %s", ErrStalled, lim.probe))
 	defer cancel()

@@ -966,7 +966,7 @@ func TestRunDeletesLeftoversFromACrash(t *testing.T) {
 }
 
 // TestHTTPSJobEndsWithHLSPieces runs a job end to end: a local HTTPS server serves an MKV that
-// browsers cannot play, and the Gateway ends up with an H.264 and AAC MP4.
+// browsers cannot play, and the Gateway ends up with an H.264 video piece and an AC-3 audio piece.
 func TestHTTPSJobEndsWithHLSPieces(t *testing.T) {
 	if err := convert.CheckTools(); err != nil {
 		t.Skipf("skipping: %v (install ffmpeg to run the end-to-end conversion test)", err)

@@ -43,7 +43,11 @@ func (c *Converter) Quality(ctx context.Context, file HLS) (Quality, error) {
 	}
 	var out strings.Builder
 	args := []string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams", file.VideoPath}
-	if err := runProbe(ctx, c.limits, args, &out); err != nil {
+	// ffprobe reads every fragment to find the length, a disk seek each, so a long movie needs
+	// more than the flat cap.
+	lim := c.limits
+	lim.probe = watch{sizeOf: file.VideoPath}.endDeadline(lim)
+	if err := runProbe(ctx, lim, args, &out); err != nil {
 		return Quality{}, err
 	}
 	q, err := parseQuality([]byte(out.String()))

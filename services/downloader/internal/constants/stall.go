@@ -12,7 +12,8 @@ const (
 	FFmpegEndPerGiB = time.Minute
 	// ffmpeg counts as at the end once its output time is within this fraction of the source.
 	FFmpegEndFraction = 0.99
-	// ffprobe prints no progress, so each run gets a flat cap.
+	// ffprobe prints no progress, so each run gets a flat cap. The probe of a converted video
+	// piece gets the end-of-source time above instead.
 	FFprobeTimeout = 30 * time.Second
 )
 
