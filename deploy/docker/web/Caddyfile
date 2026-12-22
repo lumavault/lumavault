@@ -31,14 +31,21 @@
 
 (spa) {
 	encode zstd gzip
+	root * {args[0]}
+	# Without this, browsers guess how long to keep index.html and can open the previous build
+	# after an upgrade.
+	header Cache-Control "no-cache"
 	handle /config.js {
 		import runtime_config
 	}
+	handle /assets/* {
+		# Vite fingerprints everything under assets/, so a file here can be cached forever. One
+		# from an older build is a 404, never index.html.
+		@built file
+		header @built Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
 	handle {
-		root * {args[0]}
-		# Vite fingerprints everything under assets/, so it can be cached forever.
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
 		try_files {path} /index.html
 		file_server
 	}
