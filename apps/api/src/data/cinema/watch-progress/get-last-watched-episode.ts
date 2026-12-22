@@ -1,14 +1,15 @@
+import { big } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaEpisodes,
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, gt, or } from 'drizzle-orm'
 
 /**
- * The episode of a series, by TMDB ID, that the viewer watched most recently, files or not. Null
- * when they have no progress on it.
+ * The episode of a series, by TMDB ID, that the viewer watched most recently, files or not. An
+ * episode marked unwatched does not count. Null when they have watched none.
  */
 export async function getLastWatchedEpisode(
   db: DbOrTx,
@@ -30,6 +31,10 @@ export async function getLastWatchedEpisode(
       and(
         eq(cinemaWatchProgress.userId, userId),
         eq(cinemaSeries.tmdbId, tmdbSeriesId),
+        or(
+          eq(cinemaWatchProgress.finished, true),
+          gt(cinemaWatchProgress.positionMs, big(0n)),
+        ),
       ),
     )
     .orderBy(desc(cinemaWatchProgress.updatedAt))

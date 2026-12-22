@@ -35,6 +35,7 @@ import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import {
   createTmdbClient,
+  TmdbError,
   type TmdbEpisodeDetails,
   type TmdbSeasonDetails,
 } from '#/lib/tmdb/index.js'
@@ -88,6 +89,8 @@ const SERIES_SEASONS: Record<number, Record<number, string[]>> = {
 }
 const MOVIE_TMDB_ID = 603
 const UNRELEASED_MOVIE_TMDB_ID = 604
+// TMDB fails every lookup of this movie.
+const TMDB_DOWN_MOVIE_TMDB_ID = 605
 const MOVIE_RELEASE_DATES: Record<number, string> = {
   [MOVIE_TMDB_ID]: '1999-03-31',
   [UNRELEASED_MOVIE_TMDB_ID]: UNAIRED,
@@ -306,6 +309,9 @@ beforeAll(async () => {
         : null
     },
     async getMovie(id: number) {
+      if (id === TMDB_DOWN_MOVIE_TMDB_ID) {
+        throw new TmdbError('unavailable', 'TMDB is down')
+      }
       const releaseDate = MOVIE_RELEASE_DATES[id]
       return releaseDate
         ? {
@@ -644,6 +650,7 @@ describe('queueing a title saved to My List', () => {
     seasonNumber: number,
     episodeNumber: number,
     updatedAt: Date,
+    finished = true,
   ) {
     const episodeId = await addEpisodeToLibrary(seasonNumber, episodeNumber)
     await ctx.db
@@ -652,7 +659,7 @@ describe('queueing a title saved to My List', () => {
     await ctx.db.insert(cinemaWatchProgress).values({
       userId: account.id,
       episodeId,
-      finished: true,
+      finished,
       updatedAt,
     })
   }
@@ -728,6 +735,29 @@ describe('queueing a title saved to My List', () => {
       'S2E1',
       'S2E2',
     ])
+  })
+
+  it('ignores an episode the viewer marked unwatched', async () => {
+    await addWatchedEpisode(alice, 1, 4, new Date('2026-01-01'))
+    // Marking watched then unwatched leaves an unfinished row at position zero.
+    await addWatchedEpisode(alice, 1, 1, new Date('2026-02-01'), false)
+
+    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
+    expect(await queuedEpisodes()).toEqual([
+      'S1E1',
+      'S1E2',
+      'S1E3',
+      'S1E5',
+      'S2E1',
+      'S2E2',
+    ])
+  })
+
+  it('keeps the save when queueing fails', async () => {
+    await save(alice, CatalogKind.MOVIE, TMDB_DOWN_MOVIE_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+    const ids = await cinemaClient(alice).getMyListIds({})
+    expect(ids.movieTmdbIds).toEqual([TMDB_DOWN_MOVIE_TMDB_ID])
   })
 
   it('queues nothing for a show with any playable episode', async () => {

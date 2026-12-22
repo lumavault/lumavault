@@ -222,6 +222,39 @@ async function followingAiredEpisodes(
   return found
 }
 
+/** A series episode by its season and episode numbers. */
+export interface EpisodeNumbers {
+  seasonNumber: number
+  episodeNumber: number
+}
+
+// Up to count aired episodes after the given one, or none when TMDB does not list it.
+async function airedEpisodesAfter(
+  tmdb: TmdbClient,
+  series: TmdbSeriesDetails,
+  after: EpisodeNumbers,
+  now: Date,
+  count: number,
+): Promise<EpisodeAt[]> {
+  const episodes = await getSeasonEpisodes(
+    tmdb,
+    series.tmdbId,
+    after.seasonNumber,
+  )
+  const index =
+    episodes?.findIndex((e) => e.episodeNumber === after.episodeNumber) ?? -1
+  if (!episodes || index < 0) {
+    return []
+  }
+  return followingAiredEpisodes(
+    tmdb,
+    series,
+    { seasonNumber: after.seasonNumber, episodes, index },
+    now,
+    count,
+  )
+}
+
 /**
  * The jobs that keep a series going once a viewer plays an episode: the next aired episodes,
  * auto-queued as Download. Episodes already in the library are left out, and the first one
@@ -230,24 +263,21 @@ async function followingAiredEpisodes(
  */
 export async function planNextEpisodes(
   ctx: ModuleContext,
-  played: { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
+  played: EpisodeNumbers & { tmdbSeriesId: number },
   userId: string,
   now = new Date(),
 ): Promise<PlannedJob[]> {
   const tmdb = resolveTmdb(ctx)
-  const [series, episodes] = await Promise.all([
-    withCatalogErrors(() => tmdb.getSeries(played.tmdbSeriesId)),
-    getSeasonEpisodes(tmdb, played.tmdbSeriesId, played.seasonNumber),
-  ])
-  const index =
-    episodes?.findIndex((e) => e.episodeNumber === played.episodeNumber) ?? -1
-  if (!series || !episodes || index < 0) {
+  const series = await withCatalogErrors(() =>
+    tmdb.getSeries(played.tmdbSeriesId),
+  )
+  if (!series) {
     return []
   }
-  const following = await followingAiredEpisodes(
+  const following = await airedEpisodesAfter(
     tmdb,
     series,
-    { seasonNumber: played.seasonNumber, episodes, index },
+    played,
     now,
     AUTO_QUEUE_EPISODES_AHEAD,
   )
@@ -394,12 +424,6 @@ export async function planRequest(
   }))
 }
 
-/** A series episode by its season and episode numbers. */
-export interface EpisodeNumbers {
-  seasonNumber: number
-  episodeNumber: number
-}
-
 // The first aired episodes of a series, starting from its first numbered season and crossing
 // into later ones. Empty for a series with only specials.
 async function firstAiredEpisodes(
@@ -426,33 +450,6 @@ async function firstAiredEpisodes(
   )
 }
 
-// Up to count aired episodes after the given one, or none when TMDB does not list it.
-async function airedEpisodesAfter(
-  tmdb: TmdbClient,
-  series: TmdbSeriesDetails,
-  after: EpisodeNumbers,
-  now: Date,
-  count: number,
-): Promise<EpisodeAt[]> {
-  const episodes = await getSeasonEpisodes(
-    tmdb,
-    series.tmdbId,
-    after.seasonNumber,
-  )
-  const index =
-    episodes?.findIndex((e) => e.episodeNumber === after.episodeNumber) ?? -1
-  if (!episodes || index < 0) {
-    return []
-  }
-  return followingAiredEpisodes(
-    tmdb,
-    series,
-    { seasonNumber: after.seasonNumber, episodes, index },
-    now,
-    count,
-  )
-}
-
 /**
  * The jobs a My List save queues for a title outside the library, all low, Download and
  * auto-queued. A movie queues itself once it is out. A series queues its first aired episodes,
@@ -467,15 +464,13 @@ export async function planSavedTitle(
 ): Promise<PlannedJob[]> {
   const tmdb = resolveTmdb(ctx)
   if (title.kind === 'movie') {
-    const [playable, movie] = await Promise.all([
-      getPlayableMovieIdsByTmdbIds(ctx.db, [title.tmdbId]),
-      withCatalogErrors(() => tmdb.getMovie(title.tmdbId)),
-    ])
-    if (
-      playable.size > 0 ||
-      !movie ||
-      !isMovieReleased(movie.releaseDate, now)
-    ) {
+    // A stored title needs nothing, so its save never waits on TMDB.
+    const playable = await getPlayableMovieIdsByTmdbIds(ctx.db, [title.tmdbId])
+    if (playable.size > 0) {
+      return []
+    }
+    const movie = await withCatalogErrors(() => tmdb.getMovie(title.tmdbId))
+    if (!movie || !isMovieReleased(movie.releaseDate, now)) {
       return []
     }
     return [
@@ -490,11 +485,12 @@ export async function planSavedTitle(
     ]
   }
 
-  const [playable, series] = await Promise.all([
-    getPlayableSeriesIdsByTmdbIds(ctx.db, [title.tmdbId]),
-    withCatalogErrors(() => tmdb.getSeries(title.tmdbId)),
-  ])
-  if (playable.size > 0 || !series) {
+  const playable = await getPlayableSeriesIdsByTmdbIds(ctx.db, [title.tmdbId])
+  if (playable.size > 0) {
+    return []
+  }
+  const series = await withCatalogErrors(() => tmdb.getSeries(title.tmdbId))
+  if (!series) {
     return []
   }
   const [first, resumed] = await Promise.all([
