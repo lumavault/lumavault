@@ -309,6 +309,13 @@
       "when": 1797921281918,
       "tag": "0043_drop_wait_for_quality",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797921822657,
+      "tag": "0044_title_audio",
+      "breakpoints": true
     }
   ]
 }

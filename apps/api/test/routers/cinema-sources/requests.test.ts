@@ -48,6 +48,7 @@ import {
   cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
+import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
 import {
@@ -473,6 +474,7 @@ afterAll(async () => {
 beforeEach(async () => {
   offered = null
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaTitleAudio)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
@@ -910,6 +912,68 @@ describe('RequestTitle with an audio language', () => {
         whenAudioMissing: 'stop',
       })
     }
+  })
+
+  // The language each episode's job downloads in, as "S<season>E<episode>".
+  async function episodeJobLanguages() {
+    const rows = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(isNotNull(cinemaDownloadJobs.tmdbSeriesId))
+    return Object.fromEntries(
+      rows.map((r) => [
+        `S${r.seasonNumber}E${r.episodeNumber}`,
+        r.audioLanguage,
+      ]),
+    )
+  }
+
+  it("uses the first viewer's language for another viewer's later episode", async () => {
+    await requestInLanguage(alice, episodeTarget(1, 1), 'hi')
+    // Drop the episode queued alongside, so the next request has to queue it itself.
+    await ctx.db
+      .delete(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.episodeNumber, 2))
+
+    await request(bob, episodeTarget(1, 2))
+    expect(await episodeJobLanguages()).toEqual({
+      S1E1: 'hi',
+      S1E2: 'hi',
+      S1E3: 'hi',
+    })
+  })
+
+  it('saves the language of a season request for the whole show', async () => {
+    await sourcesClient(alice.headers).requestTitle({
+      target: seasonTarget(1) as RequestTarget,
+      audioLanguage: 'hi',
+    })
+    await request(bob, episodeTarget(2, 1))
+    expect(await episodeJobLanguages()).toMatchObject({
+      S1E1: 'hi',
+      S2E1: 'hi',
+      S2E2: 'hi',
+    })
+  })
+
+  it('does not replace the saved language when a later request names another', async () => {
+    await requestInLanguage(alice, movieTarget, 'hi')
+    await ctx.db.delete(cinemaDownloadJobs)
+
+    await requestInLanguage(bob, movieTarget, 'ja')
+    expect(await movieJob()).toMatchObject({ audioLanguage: 'hi' })
+    expect(await ctx.db.select().from(cinemaTitleAudio)).toMatchObject([
+      { kind: 'movie', tmdbId: MOVIE_TMDB_ID, language: 'hi' },
+    ])
+  })
+
+  it('saves nothing for a request without a language, so a later one can', async () => {
+    await requestNow(alice, movieTarget)
+    expect(await ctx.db.select().from(cinemaTitleAudio)).toEqual([])
+    await ctx.db.delete(cinemaDownloadJobs)
+
+    await requestInLanguage(bob, movieTarget, 'ja')
+    expect(await movieJob()).toMatchObject({ audioLanguage: 'ja' })
   })
 
   it('rejects a language that is not a lowercase ISO 639-1 code', async () => {

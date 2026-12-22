@@ -158,8 +158,8 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // The audio language (ISO 639-1) the job downloads in, null to use the original language.
     // Viewers who join later share it. It becomes English when the job falls back.
     audioLanguage: text('audio_language'),
-    // The audio language the first viewer asked for, null for the original language. Unlike
-    // audio language it never changes, so a series keeps asking for it after a fallback.
+    // The title's main audio language when the job was queued, null for the original language.
+    // Unlike audio language it never changes, so an upgrade still asks for it after a fallback.
     requestedAudioLanguage: text('requested_audio_language'),
     whenAudioMissing: cinemaMissingAudio('when_audio_missing')
       .notNull()

@@ -170,25 +170,6 @@ export async function getMyAutoQueuedEpisodes(
   )
 }
 
-/** The newest job of any episode of a series that the viewer has a request on, or null. */
-export async function getMyLatestSeriesJob(
-  db: DbOrTx,
-  userId: string,
-  tmdbSeriesId: number,
-): Promise<DownloadJobRow | null> {
-  const t = cinemaDownloadJobs
-  const [row] = await db
-    .select({ job: t })
-    .from(cinemaRequests)
-    .innerJoin(t, eq(t.id, cinemaRequests.jobId))
-    .where(
-      and(eq(cinemaRequests.userId, userId), eq(t.tmdbSeriesId, tmdbSeriesId)),
-    )
-    .orderBy(desc(t.createdAt), desc(t.id))
-    .limit(1)
-  return row?.job ?? null
-}
-
 /** The requests still on a job. */
 export async function getRemainingRequests(
   db: DbOrTx,
