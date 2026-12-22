@@ -11,6 +11,9 @@ export const ACTIVE_JOBS_PAGE_SIZE = 200
 
 // Steps after the fetch ends, when the downloader stops sending live stats.
 export const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
+  DownloadStep.WAITING_FOR_CONVERSION,
   DownloadStep.CONVERTING,
+  DownloadStep.FINISHING_CONVERSION,
   DownloadStep.SAVING,
+  DownloadStep.COPYING,
 ])

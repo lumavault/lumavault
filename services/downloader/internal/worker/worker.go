@@ -46,7 +46,8 @@ type Uploader interface {
 }
 
 // Converter writes a source file to dst as the standard MP4 with the audio track in language
-// first, and its HLS pieces to hlsDir, holding one conversion slot for all of it. Subtitles writes
+// first, and its HLS pieces to hlsDir, holding one conversion slot for all of it. It calls
+// convert.EnterStage once it holds the slot and once the main encode ends. Subtitles writes
 // the source's text subtitles, with loose subtitle files under its folder, to WebVTT in dir, and
 // returns the tracks it wrote even when some failed. Quality probes the converted file. Queue
 // reads how many conversions run and wait.
@@ -580,14 +581,22 @@ type stored struct {
 // uploaded. Otherwise it writes the subtitles to WebVTT, deletes the source, uploads the file and
 // its pieces, and finishes the job with its quality and audio tracks.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
-	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_CONVERSION)
 	space.WritingCopy(dir)
 	path := filepath.Join(dir, convertedName(src))
 	convertCtx := ctx
 	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
 		convertCtx = convert.WithLowPriority(ctx)
 	}
-	hls, err := w.converter.Convert(convert.WithProgress(convertCtx, lease.converted), src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
+	staged := convert.WithStages(convert.WithProgress(convertCtx, lease.converted), func(s convert.Stage) {
+		switch s {
+		case convert.StageEncoding:
+			lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+		case convert.StageFinishing:
+			lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_FINISHING_CONVERSION)
+		}
+	})
+	hls, err := w.converter.Convert(staged, src, path, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
 	if err != nil {
 		return nil, fmt.Errorf("convert: %w", err)
 	}
@@ -611,11 +620,19 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	space.ReleaseSource()
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
+	plans, err := planFiles(savedFiles(path, hls), lease)
+	if err != nil {
+		return nil, retryable(err)
+	}
+	lease.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_UPLOADING, plans.total)
+	put := func(p string) (string, error) {
+		return w.upload(ctx, task.GetJobId(), p, plans.byPath[p], lease, log)
+	}
 	finish := &cinemav1.FinishDownloadJobRequest{JobId: task.GetJobId(), Quality: quality, ConversionRuleVersion: constants.ConversionRuleVersion}
-	if finish.ObjectId, err = w.upload(ctx, task.GetJobId(), path, lease, log); err != nil {
+	if finish.ObjectId, err = put(path); err != nil {
 		return nil, err
 	}
-	if finish.HlsVideoObjectId, err = w.upload(ctx, task.GetJobId(), hls.VideoPath, lease, log); err != nil {
+	if finish.HlsVideoObjectId, err = put(hls.VideoPath); err != nil {
 		return nil, err
 	}
 	for _, t := range hls.Tracks {
@@ -623,11 +640,11 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 			StreamIndex: uint32(t.StreamIndex), Language: t.Language, Label: t.Label,
 			Codec: t.Codec, Channels: uint32(t.Channels), IsDefault: t.Default,
 		}
-		if track.ObjectId, err = w.upload(ctx, task.GetJobId(), t.Path, lease, log); err != nil {
+		if track.ObjectId, err = put(t.Path); err != nil {
 			return nil, err
 		}
 		if t.FallbackPath != "" {
-			if track.AacFallbackObjectId, err = w.upload(ctx, task.GetJobId(), t.FallbackPath, lease, log); err != nil {
+			if track.AacFallbackObjectId, err = put(t.FallbackPath); err != nil {
 				return nil, err
 			}
 		}
@@ -644,17 +661,55 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
 }
 
-// upload gets an upload ticket for one of the job's files and stores it. When the ticket or
-// the upload is refused for space, it keeps the file and the lease, tells the API, and tries
-// again at the time the API gives, without failing the attempt. It returns errStorageWaitOver
-// once the API gives up.
-func (w *Worker) upload(ctx context.Context, jobID, path string, lease *lease, log *slog.Logger) (string, error) {
-	// Hash once before asking for a ticket, since the ticket is bound to this manifest.
-	plan, err := upload.PlanFile(path)
-	if err != nil {
-		return "", retryable(err)
+// savedFiles lists every file a job stores, in the order they are uploaded.
+func savedFiles(path string, hls convert.HLS) []string {
+	files := []string{path, hls.VideoPath}
+	for _, t := range hls.Tracks {
+		files = append(files, t.Path)
+		if t.FallbackPath != "" {
+			files = append(files, t.FallbackPath)
+		}
 	}
+	return files
+}
+
+// plannedFiles are the job's files hashed for upload, and their total size.
+type plannedFiles struct {
+	byPath map[string]upload.Plan
+	total  uint64
+}
+
+// planFiles hashes every file before any upload, since each ticket is bound to its file's
+// manifest, and reports the bytes hashed as the Saving step's hashing pass.
+func planFiles(paths []string, lease *lease) (plannedFiles, error) {
+	out := plannedFiles{byPath: make(map[string]upload.Plan, len(paths))}
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return plannedFiles{}, err
+		}
+		out.total += uint64(info.Size())
+	}
+	lease.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_HASHING, out.total)
+	for _, p := range paths {
+		plan, err := upload.PlanFile(p, lease.saved)
+		if err != nil {
+			return plannedFiles{}, err
+		}
+		out.byPath[p] = plan
+	}
+	return out, nil
+}
+
+// upload gets an upload ticket for one of the job's planned files and stores it. When the
+// ticket or the upload is refused for space, it keeps the file and the lease, tells the API, and
+// tries again at the time the API gives, without failing the attempt. It returns
+// errStorageWaitOver once the API gives up.
+func (w *Worker) upload(ctx context.Context, jobID, path string, plan upload.Plan, lease *lease, log *slog.Logger) (string, error) {
+	start := lease.savedBytes()
+	ctx = upload.WithProgress(ctx, lease.saved)
 	for {
+		lease.rewindSaved(start)
 		objectID, err := w.uploadOnce(ctx, jobID, path, plan, lease)
 		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
 			return objectID, retryable(err)
