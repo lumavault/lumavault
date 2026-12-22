@@ -311,10 +311,9 @@ describe('Series seasons', () => {
 
     // When ready joins the job as it is, so it asks for no audio language.
     fireEvent.click(
-      within(row).getByRole('button', {
-        name: 'Request episode 2 when ready',
-      }),
+      within(row).getByRole('button', { name: 'More for episode 2' }),
     )
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'When ready' }))
     await waitFor(() => expect(requests).toHaveLength(1))
     expect(requests[0]!.target?.target).toMatchObject(target)
     // The season reads again, so the label and the extra buttons go away.
@@ -324,11 +323,13 @@ describe('Series seasons', () => {
       ).not.toBeInTheDocument(),
     )
     expect(
-      within(episodeList()).queryByRole('button', { name: 'Cancel episode 2' }),
+      within(episodeList()).queryByRole('button', {
+        name: 'More for episode 2',
+      }),
     ).not.toBeInTheDocument()
   })
 
-  it('cancels an auto-queued episode after the viewer confirms', async () => {
+  it('cancels an auto-queued episode from its one menu after the viewer confirms', async () => {
     const cancels: string[] = []
     const target = {
       case: 'episode' as const,
@@ -342,7 +343,6 @@ describe('Series seasons', () => {
           1: [
             pilot,
             makeEpisode(1, 2, {
-              id: '',
               available: false,
               state: TitleState.REQUESTED,
               autoQueued: true,
@@ -377,11 +377,16 @@ describe('Series seasons', () => {
       },
     )
 
+    // The removed file's Mark watched shares the one menu with Cancel.
     fireEvent.click(
       await within(
         await screen.findByRole('list', { name: 'Episodes' }),
-      ).findByRole('button', { name: 'Cancel episode 2' }),
+      ).findByRole('button', { name: 'More for episode 2' }),
     )
+    expect(
+      await screen.findByRole('menuitem', { name: 'Mark watched' }),
+    ).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancel' }))
     fireEvent.click(
       await screen.findByRole('button', { name: 'Cancel request' }),
     )

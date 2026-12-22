@@ -22,27 +22,56 @@ export interface TestDatabase extends Database {
 }
 
 /**
- * Creates an empty database on the TEST_DATABASE_URL server. Each test file gets its own,
- * so parallel runs and parallel worktrees never share data. The name starts with the run id
- * so the global teardown drops only this run's databases.
+ * Creates a database holding every schema and table under src/db/schemas, copied from the
+ * run's template. Each test file gets its own, so parallel runs and parallel worktrees never
+ * share data.
  */
-export async function createTestDatabase(): Promise<TestDatabase> {
+export function createTestDatabase(): Promise<TestDatabase> {
+  return createRunDatabase(templateName(inject('testRunId')))
+}
+
+/** Creates a database with no tables, for tests that run migrations themselves. */
+export function createEmptyTestDatabase(): Promise<TestDatabase> {
+  return createRunDatabase()
+}
+
+/**
+ * Creates the run's template database and pushes every schema into it, once, so test files
+ * copy it instead of each pushing the schema again. A push takes seconds on a busy CI runner.
+ */
+export async function createSchemaTemplate(runId: string): Promise<void> {
+  const serverUrl = testServerUrl()
+  const name = templateName(runId)
+  await withServer(serverUrl, (c) => c.query(`create database "${name}"`))
+  const database = createDatabase(databaseUrl(serverUrl, name))
+  try {
+    await pushAllSchemas(database)
+  } finally {
+    // Postgres refuses to copy a template that still has open connections.
+    await database.close()
+  }
+}
+
+// The name starts with the run id so the global teardown drops only this run's databases.
+async function createRunDatabase(template?: string): Promise<TestDatabase> {
   const serverUrl = testServerUrl()
   const name =
     runPrefix(inject('testRunId')) +
     randomUUID().replaceAll('-', '').slice(0, 20)
-  await withServer(serverUrl, (c) => c.query(`create database "${name}"`))
+  const from = template ? ` template "${template}"` : ''
+  await withServer(serverUrl, (c) =>
+    c.query(`create database "${name}"${from}`),
+  )
 
-  const url = new URL(serverUrl)
-  url.pathname = `/${name}`
-  const database = createDatabase(url.toString())
+  const url = databaseUrl(serverUrl, name)
+  const database = createDatabase(url)
   // pool.end resolves before sockets close, so a forced drop can still kill a closing client.
   database.pool.on('connect', (client) =>
     client.on('error', ignoreAdminShutdown),
   )
   return {
     ...database,
-    url: url.toString(),
+    url,
     drop: () => database.close(),
   }
 }
@@ -79,6 +108,16 @@ function runPrefix(runId: string): string {
   return `${TEST_DATABASE_PREFIX}${runId}_`
 }
 
+function templateName(runId: string): string {
+  return `${runPrefix(runId)}template`
+}
+
+function databaseUrl(serverUrl: string, name: string): string {
+  const url = new URL(serverUrl)
+  url.pathname = `/${name}`
+  return url.toString()
+}
+
 function ignoreAdminShutdown(err: Error & { code?: string }): void {
   if (err.code !== ADMIN_SHUTDOWN) throw err
 }
@@ -96,8 +135,8 @@ async function withServer<T>(
   }
 }
 
-/** Creates every schema and table declared under src/db/schemas in a test database. */
-export async function pushAllSchemas(database: Database): Promise<void> {
+// Creates every schema and table declared under src/db/schemas in a database.
+async function pushAllSchemas(database: Database): Promise<void> {
   // pushSchema skips migration SQL, so create the extensions the migrations create.
   await database.pool.query('create extension if not exists pg_trgm')
   const push = await pushSchema(await loadSchemaModules(), database.db, [

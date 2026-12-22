@@ -34,11 +34,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { captureLogs } from '#test/support/logs.js'
 import { eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -223,7 +219,6 @@ async function attachClaimedFile(options: {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   app = createApp(ctx, await loadModules())
 

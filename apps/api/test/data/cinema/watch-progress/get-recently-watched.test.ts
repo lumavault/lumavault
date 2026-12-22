@@ -8,11 +8,7 @@ import {
 import type { ModuleContext } from '#/server/modules.js'
 import { cinemaSeed } from '#test/support/cinema.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const WATCHED_MS = 600_000n
@@ -24,7 +20,6 @@ const seed = cinemaSeed(() => ctx)
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
 })
 

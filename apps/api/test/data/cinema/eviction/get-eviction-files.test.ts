@@ -15,11 +15,7 @@ import {
   OBJECTS_TOTAL_BYTES,
   releaseObject,
 } from '#test/support/cinema-objects.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -27,7 +23,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

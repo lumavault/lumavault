@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
 import {
+  createEmptyTestDatabase,
   createTestDatabase,
-  pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
 import { sql } from 'drizzle-orm'
@@ -17,7 +17,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -59,7 +58,7 @@ describe('sources table', () => {
 
 describe('migrations', () => {
   it('creates the sources table via pnpm db:migrate', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     try {
       await execFileAsync('pnpm', ['run', 'db:migrate'], {
         cwd: API_DIR,

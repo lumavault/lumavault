@@ -6,6 +6,7 @@ import {
 } from '@lumavault/ui/components/ui/avatar'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import {
   Select,
   SelectContent,
@@ -65,16 +66,18 @@ export function createHouseholdMembersColumns({
             </Avatar>
             <div className="flex min-w-0 flex-col">
               <span className="flex items-center gap-1.5">
-                <span className="truncate font-medium">{user.name}</span>
+                <TruncatedText className="font-medium">
+                  {user.name}
+                </TruncatedText>
                 {user.id === viewerUserId ? (
                   <Badge variant="outline" className="h-4 px-1.5">
                     You
                   </Badge>
                 ) : null}
               </span>
-              <span className="truncate text-xs text-muted-foreground">
+              <TruncatedText className="text-xs text-muted-foreground">
                 {user.email}
-              </span>
+              </TruncatedText>
             </div>
           </div>
         )

@@ -44,11 +44,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import {
   aacFmp4,
   box,
@@ -326,7 +322,6 @@ const noGateway = new Proxy(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   gw = await startTestGateway()
   ctx = createTestContext(database, {
     env: { LUMAVAULT_GATEWAY_URL: gw.baseUrl },

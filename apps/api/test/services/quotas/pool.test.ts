@@ -10,11 +10,7 @@ import {
   getInstanceLimitCeilingBytes,
   getPoolUsedBytes,
 } from '#/services/quotas/index.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
@@ -70,7 +66,6 @@ async function addReservation(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   userId = randomUUID()
   await database.db
     .insert(user)

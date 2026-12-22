@@ -49,11 +49,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -278,7 +274,6 @@ beforeAll(async () => {
   }
 
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const modules = await loadModules()
   ctx = createTestContext(database, { tmdb, apps: appDataHooks(modules) })
   app = createApp(ctx, modules)

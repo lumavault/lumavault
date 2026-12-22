@@ -7,6 +7,7 @@ import {
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { Card, CardContent } from '@lumavault/ui/components/ui/card'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { roleLabel } from '@lumavault/ui/household'
 import { copyText } from '@lumavault/ui/lib/clipboard'
 import { initialsFor } from '#/lib/format'
@@ -44,12 +45,12 @@ export function ProfileCard({
           </AvatarFallback>
         </Avatar>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h2 className="truncate text-base font-semibold">
-            {name || 'Your profile'}
+          <h2 className="text-base font-semibold">
+            <TruncatedText>{name || 'Your profile'}</TruncatedText>
           </h2>
           {email ? (
             <div className="flex min-w-0 items-center gap-1 text-muted-foreground">
-              <span className="truncate">{email}</span>
+              <TruncatedText>{email}</TruncatedText>
               <Button
                 type="button"
                 variant="ghost"

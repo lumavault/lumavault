@@ -7,11 +7,7 @@ import {
 } from '#/data/iam/household/update-household.js'
 import { organization } from '#/db/schemas/auth.js'
 import { iamHouseholds } from '#/db/schemas/iam.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { captureLogs, type LogCapture } from '#test/support/logs.js'
 import { eq } from 'drizzle-orm'
 import {
@@ -29,7 +25,6 @@ let logs: LogCapture
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

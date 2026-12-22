@@ -125,7 +125,7 @@ function CompactEpisodeRow({
           <span className="text-muted-foreground">{episodeNumber}.</span>{' '}
           {title}
         </span>
-        {request.autoQueued ? <AutoQueuedNote /> : null}
+        {request.autoQueued ? <AutoQueuedNote compact /> : null}
         <StepText request={request} compact />
         {downloading ? (
           <Progress

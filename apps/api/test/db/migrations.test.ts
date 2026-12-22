@@ -12,7 +12,7 @@ import * as authSchemaTables from '#/db/schemas/auth.js'
 import * as cinemaSchemaTables from '#/db/schemas/cinema.js'
 import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import * as iamSchemaTables from '#/db/schemas/iam.js'
-import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
+import { createEmptyTestDatabase, type TestDatabase } from '#test/support/db.js'
 import {
   generateDrizzleJson,
   generateMigration,
@@ -163,7 +163,7 @@ async function writeSchemaMigrations(
 
 describe('per-schema migrations', () => {
   it('reaches the full schema on a fresh database and is a no-op on rerun', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     try {
       const migrated = await migrateAll(fresh.pool)
       expect(migrated).toEqual([...MIGRATED_SCHEMAS])
@@ -250,7 +250,7 @@ describe('per-schema migrations', () => {
   })
 
   it('serializes concurrent API processes migrating a fresh database together', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     try {
       const env = { ...process.env, DATABASE_URL: fresh.url }
       await Promise.all(
@@ -268,7 +268,7 @@ describe('per-schema migrations', () => {
   }, 60_000)
 
   it('skips rebased migrations with identical SQL even when the journal timestamp moves forward', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
     const baselineSql =
       'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);'
@@ -309,7 +309,7 @@ describe('per-schema migrations', () => {
   }, 30_000)
 
   it('applies unrecorded migrations even when a later timestamp was already applied from another branch', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
     const baselineSql =
       'CREATE TABLE "photos"."items" ("id" integer PRIMARY KEY);'
@@ -344,7 +344,7 @@ describe('per-schema migrations', () => {
   }, 30_000)
 
   it('runs beforeApply once before the first pending migration, and not when none is pending', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
     const tablesSeen: string[][] = []
     const beforeApply = async () => {
@@ -379,7 +379,7 @@ describe('per-schema migrations', () => {
   }, 30_000)
 
   it('applies nothing when beforeApply fails', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
     try {
       await writeSchemaMigrations(migrationsDir, 'photos', [
@@ -403,7 +403,7 @@ describe('per-schema migrations', () => {
   }, 30_000)
 
   it('rolls back the entire pending batch when a later migration fails', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
     try {
       await writeSchemaMigrations(migrationsDir, 'photos', [
@@ -455,7 +455,7 @@ async function migrateBefore(
 
 describe('instance storage limit migration', () => {
   it('moves the Cinema cap to shared library caps and raises caps below what they hold', async () => {
-    const legacy = await createTestDatabase()
+    const legacy = await createEmptyTestDatabase()
     try {
       await migrateBefore(legacy, 'iam', '0003_instance_storage_limit')
       await legacy.db.insert(authSchemaTables.user).values({
@@ -520,7 +520,7 @@ describe('instance storage limit migration', () => {
   }, 30_000)
 
   it('leaves Cinema with no cap when it had none', async () => {
-    const legacy = await createTestDatabase()
+    const legacy = await createEmptyTestDatabase()
     try {
       await migrateBefore(legacy, 'iam', '0003_instance_storage_limit')
       await legacy.db.execute(
@@ -538,7 +538,7 @@ describe('instance storage limit migration', () => {
 
 describe('My List TMDB ID migration', () => {
   it('keeps every save with its kind, TMDB ID and added time', async () => {
-    const legacy = await createTestDatabase()
+    const legacy = await createEmptyTestDatabase()
     try {
       await migrateBefore(legacy, 'cinema', '0027_my_list_tmdb_id')
       await legacy.db.insert(authSchemaTables.user).values({
@@ -594,7 +594,7 @@ describe('My List TMDB ID migration', () => {
 
 describe('video variants migration', () => {
   it('moves each HLS video object into a variant row of its media file', async () => {
-    const legacy = await createTestDatabase()
+    const legacy = await createEmptyTestDatabase()
     try {
       await migrateBefore(legacy, 'cinema', '0028_video_variants')
       await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
@@ -640,7 +640,7 @@ describe('video variants migration', () => {
 
 describe('baselineExistingDatabase', () => {
   it('transitions a db:push database to migrations without losing data', async () => {
-    const legacy = await createTestDatabase()
+    const legacy = await createEmptyTestDatabase()
     try {
       await applyBaselines(legacy)
 
@@ -697,7 +697,7 @@ describe('baselineExistingDatabase', () => {
   }, 60_000)
 
   it('stamps existing schemas and lets migrateAll create schemas that have no tables yet', async () => {
-    const partial = await createTestDatabase()
+    const partial = await createEmptyTestDatabase()
     try {
       await applyBaselines(partial, ['auth', 'iam'])
       // Mirror deploy/postgres/init.sql creating an empty cinema schema ahead of time.
@@ -719,7 +719,7 @@ describe('baselineExistingDatabase', () => {
   }, 30_000)
 
   it('refuses to stamp when an existing schema is missing columns from the baseline', async () => {
-    const drifted = await createTestDatabase()
+    const drifted = await createEmptyTestDatabase()
     try {
       await applyBaselines(drifted)
       await drifted.db.execute(

@@ -3,6 +3,7 @@ import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useNavigate } from '@tanstack/react-router'
 import { ConfirmCancel } from '#/components/sources/confirm-cancel'
+import { MoreMenu } from '#/components/sources/more-menu'
 import { useMyActiveRequestId } from '#/components/sources/relay-preparing'
 import { RequestControl } from '#/components/sources/request-control'
 import {
@@ -18,7 +19,7 @@ import { NotAvailableLabel } from '#/components/title/not-available'
 // loaded once for the whole season. titleState, inLibrary and requestable pick its state by the
 // title page rules: Request again once evicted, a note when no source has it, and disabled buttons
 // when that could not be checked. Left out, the episode is offered as requestable. An auto-queued
-// episode on its way keeps its buttons, to make it the viewer's own, and offers Cancel.
+// episode on its way can still be made the viewer's own, and offers Cancel.
 export function EpisodeRequest({
   tmdbSeriesId,
   seasonNumber,
@@ -30,6 +31,7 @@ export function EpisodeRequest({
   size = 'sm',
   label = `episode ${episodeNumber}`,
   autoQueued = false,
+  menuItems,
 }: {
   tmdbSeriesId: number
   seasonNumber: number
@@ -42,6 +44,8 @@ export function EpisodeRequest({
   // What the buttons act on for screen readers, such as S1 E2 where the season is not shown.
   label?: string
   autoQueued?: boolean
+  // Items for the episode's menu, such as Mark watched. Left out when there are none.
+  menuItems?: React.ReactNode
 }) {
   const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
@@ -61,7 +65,12 @@ export function EpisodeRequest({
     requestable,
   })
   if (action === 'notAvailable') {
-    return <NotAvailableLabel />
+    return (
+      <>
+        <NotAvailableLabel />
+        {menuItems ? <MoreMenu label={label}>{menuItems}</MoreMenu> : null}
+      </>
+    )
   }
   // The title call's Requested shows until the live status loads, as on movie pages.
   const status =
@@ -81,6 +90,7 @@ export function EpisodeRequest({
         requestText={action === 'evicted' ? 'Request again' : undefined}
         label={label}
         autoQueued={autoQueued}
+        menuItems={menuItems}
         onCancel={
           autoQueued && requestId ? () => setConfirming(true) : undefined
         }

@@ -44,18 +44,14 @@ import { createTmdbClient } from '#/lib/tmdb/index.js'
 import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { claimObject } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
   TEST_ENV,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
-import { claimObject } from '#test/support/cinema-objects.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -301,7 +297,6 @@ beforeAll(async () => {
     createTestDatabase(),
     startTestGateway(),
   ])
-  await pushAllSchemas(database)
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
     async getMovie(id: number) {

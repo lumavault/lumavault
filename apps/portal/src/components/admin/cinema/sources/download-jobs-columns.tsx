@@ -6,6 +6,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import {
   DataTableColumnHeader,
@@ -120,9 +121,9 @@ function ChosenSource({ job }: { job: DownloadJob }) {
   return (
     <div className="flex max-w-64 flex-col">
       <span>{candidate.sourceName}</span>
-      <span className="truncate text-xs text-muted-foreground">
+      <TruncatedText className="text-xs text-muted-foreground">
         {candidate.streamTitle}
-      </span>
+      </TruncatedText>
     </div>
   )
 }
