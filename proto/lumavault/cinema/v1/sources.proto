@@ -186,7 +186,8 @@ service CinemaSourcesService {
   rpc SkipCopy(SkipCopyRequest) returns (SkipCopyResponse);
 
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
-  // when the job has used its attempts and is now unavailable.
+  // when the job has used its attempts. The job is then unavailable, or back in the queue to be
+  // ranked again in another audio language.
   rpc FailDownloadJob(FailDownloadJobRequest) returns (FailDownloadJobResponse);
 
   // Records that the job's finished file was refused for space, by PrepareDownloadUpload or
@@ -391,7 +392,7 @@ enum RequestMode {
 enum MissingAudio {
   // Treated as FALL_BACK_TO_ENGLISH.
   MISSING_AUDIO_UNSPECIFIED = 0;
-  // Download the best English release instead.
+  // Download the best release in the original language instead, or else in English.
   MISSING_AUDIO_FALL_BACK_TO_ENGLISH = 1;
   // End the job as unavailable.
   MISSING_AUDIO_STOP = 2;
@@ -1446,7 +1447,7 @@ message FailDownloadJobRequest {
 }
 
 message FailDownloadJobResponse {
-  // Next candidate under the same lease, unset when the job is now unavailable.
+  // Next candidate under the same lease, unset when the lease has ended.
   DownloadTask next = 1;
 }
 

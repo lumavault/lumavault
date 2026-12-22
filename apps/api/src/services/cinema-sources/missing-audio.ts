@@ -20,7 +20,8 @@ export type MissingAudioPlan =
 /**
  * The plan for a job that just used its last candidate, or null when no tried candidate was
  * dropped for missing audio. A first download falls back to the original language, then to
- * English. Stop, an upgrade or re-download, or a job with no other language to try ends with a
+ * English, which it also reaches when the original language's releases fail for other reasons.
+ * Stop, an upgrade or re-download, or a job with no other language to try ends with a
  * reason that names the missing one. currentKind is the failure being recorded now, not yet in
  * the log.
  */
@@ -33,7 +34,10 @@ export async function missingAudioPlan(
   if (!job.audioCheck || !language) {
     return null
   }
-  if (!(await anyLackedAudio(db, job, currentKind))) {
+  const fellBack =
+    job.audioLanguage !== null &&
+    job.audioLanguage !== job.requestedAudioLanguage
+  if (!fellBack && !(await anyLackedAudio(db, job, currentKind))) {
     return null
   }
   const current = language.toLowerCase()
@@ -84,7 +88,7 @@ async function anyLackedAudio(
     }
   }
   lastKind.set(job.attempts, currentKind)
-  // An earlier round in another language may have left failures at later indexes.
+  // A job ranked again starts over at index 0, leaving older failures at later indexes.
   return [...lastKind].some(
     ([index, kind]) =>
       index <= job.attempts && kind === DownloadFailureKind.WRONG_AUDIO,

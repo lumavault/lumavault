@@ -1286,6 +1286,50 @@ describe('rankCandidates with both wanted languages', () => {
     ).toEqual(['japanese-direct', 'dual-1080p', 'dual-720p'])
   })
 
+  it('gives no boost to a dual torrent with 0 seeders, but keeps it for direct links', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('dual-dead', { multiAudio: true, seeders: 0 }),
+        candidate('both-dead', { languages: ['ja', 'en'], seeders: 0 }),
+        candidate('720p-japanese', { languages: ['ja'], resolution: '720p' }),
+        candidate('1080p-japanese', { languages: ['ja'], seeders: 900 }),
+        candidate('dual-link', { multiAudio: true, seeders: null }),
+        candidate('dual-weak', { multiAudio: true, seeders: 1 }),
+      ],
+      show('ja'),
+    )
+    expect(labels(ranked)).toEqual([
+      'dual-weak',
+      'dual-link',
+      '1080p-japanese',
+      'both-dead',
+      'dual-dead',
+      '720p-japanese',
+    ])
+  })
+
+  it('trusts the names when a dual lists two languages without the main audio', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('dual-hindi-english', {
+          multiAudio: true,
+          languages: ['hi', 'en'],
+          seeders: 900,
+        }),
+        candidate('no-hint', { seeders: 900 }),
+        candidate('japanese', { languages: ['ja'], seeders: 5 }),
+        candidate('multi-french', { multiAudio: true, languages: ['fr'] }),
+      ],
+      show('ja'),
+    )
+    expect(labels(ranked)).toEqual([
+      'multi-french',
+      'japanese',
+      'dual-hindi-english',
+      'no-hint',
+    ])
+  })
+
   it('still puts a known-bad hash last', () => {
     const ranked = rankCandidates(
       [

@@ -157,14 +157,18 @@ function hasBothLanguages(
   candidate: AddonCandidate,
   wanted: WantedLanguages | null,
 ): boolean {
-  if (!wanted?.second) {
+  // Nobody seeds a torrent with 0 seeders, so its languages must not win it a try.
+  if (!wanted?.second || candidate.seeders === 0) {
     return false
   }
-  return (
-    (candidate.multiAudio && wanted.trustMultiAudio) ||
-    (candidate.languages.includes(wanted.main) &&
-      candidate.languages.includes(wanted.second))
-  )
+  const { languages } = candidate
+  const namesMain = languages.includes(wanted.main)
+  // One named language may be just the dub, but two without the main audio are the whole list.
+  const multiHasMain =
+    candidate.multiAudio &&
+    wanted.trustMultiAudio &&
+    (namesMain || languages.length < 2)
+  return multiHasMain || (namesMain && languages.includes(wanted.second))
 }
 
 // Both languages, then the main audio alone, then Dual or Multi Audio that may lack it, then

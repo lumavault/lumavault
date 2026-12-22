@@ -270,13 +270,17 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
     })
   })
 
-  it('ignores missing audio from an earlier round', async () => {
+  it('goes on to English when the original language releases fail for another reason', async () => {
     const job = await episodeJob(1, englishPacks, { audioLanguage: 'hi' })
     await failInTurn(job, [WRONG_AUDIO, WRONG_AUDIO, WRONG_AUDIO])
 
     const second = await restart(job.id, [torrent('4')])
 
-    expect(await failInTurn(second, [RELEASE])).toEqual({ kind: 'unavailable' })
+    expect(await failInTurn(second, [RELEASE])).toEqual({ kind: 'requeued' })
+    expect(await jobRow(job.id)).toMatchObject({
+      audioLanguage: 'en',
+      audioCheck: false,
+    })
   })
 
   it('ends with the downloader error when the last language fails too', async () => {
