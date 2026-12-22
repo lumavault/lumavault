@@ -361,6 +361,15 @@ services:
     volumes:
       # Partial downloads and conversions. Best on a disk of its own (docs/NAS.md).
       - ${LUMAVAULT_DOWNLOADER_DIR:?set LUMAVAULT_DOWNLOADER_DIR in .env to the downloader's scratch folder}:/data
+      # The Intel GPU. A folder with a cgroup rule instead of a devices entry, because Docker
+      # refuses to start a container whose device is missing, and the downloader works without one.
+      - /dev/dri:/dev/dri
+    device_cgroup_rules:
+      # 226 is the kernel's number for graphics devices.
+      - 'c 226:* rw'
+    # Lets the image's non-root user open the GPU. Unset, it adds a group that opens nothing.
+    group_add:
+      - '${LUMAVAULT_GPU_GROUP:-10001}'
     # The image's own healthcheck runs the VPN check the downloader gates claims on. When the VPN
     # container restarts, the downloader exits within about 30 seconds and this restart policy
     # brings it back on the VPN's new network.

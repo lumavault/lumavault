@@ -229,6 +229,26 @@ it exits, and Docker starts it again on the VPN's new network. Docker cannot sta
 VPN is stopped, so after you stop the VPN yourself, bring both back with `docker compose up -d`.
 `docker compose ps` shows the downloader as unhealthy while the tunnel is down.
 
+### Use the Intel GPU
+
+When the downloader starts, it checks what it can do on the NAS's Intel GPU: encode H.264 and
+10-bit HEVC, and turn HDR into standard range. Its user must belong to the group that owns the
+GPU, whose number differs between machines. Read it on the NAS:
+
+```bash
+stat -c %g /dev/dri/renderD128
+```
+
+Set `LUMAVAULT_GPU_GROUP` in `.env` to that number, run `docker compose up -d`, then check what
+works:
+
+```bash
+docker compose logs downloader | grep gpu
+```
+
+The `gpu checked` line lists each GPU feature as `true` or `false`, and a line before it says why
+one failed. The downloader runs without a working GPU too.
+
 ### Scratch space
 
 The downloader checks the real free space on its disk before each job, and keeps
