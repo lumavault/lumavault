@@ -1007,7 +1007,7 @@ export const module: ApiModule = {
             live,
           )
         } else {
-          // The fetch, the main conversion, a copy or saving just ended, so the Portal stops showing
+          // The fetch, a conversion step, a copy or saving just ended, so the Portal stops showing
           // it now rather than when the entry expires.
           liveDownloadStats.clearJob(row.id, lease.leaseToken)
         }

@@ -44,22 +44,55 @@ type watch struct {
 	report   func(done time.Duration)
 }
 
-// ProgressFunc hears how far the main conversion is into the source, and the source's length.
-// It hears two zeros once that run ends.
+// ProgressFunc hears how far the conversion's current step is through its work, and the work's
+// length, both counted in source time. It hears two zeros once the step's measured work ends.
 type ProgressFunc func(done, length time.Duration)
 
 // progressKey carries the ProgressFunc of a context made by WithProgress.
 type progressKey struct{}
 
-// WithProgress returns a context whose main conversion reports its progress to f. A source of
-// unknown length reports nothing.
+// WithProgress returns a context whose conversion reports the progress of writing the video, the
+// audio tracks and the text subtitles to f. A source of unknown length reports nothing.
 func WithProgress(ctx context.Context, f ProgressFunc) context.Context {
 	return context.WithValue(ctx, progressKey{}, f)
 }
 
-func progressFrom(ctx context.Context) ProgressFunc {
-	f, _ := ctx.Value(progressKey{}).(ProgressFunc)
-	return f
+// runsProgress reports a step made of several ffmpeg runs over the same source as one piece of
+// work, in which each run counts the source's length once.
+type runsProgress struct {
+	report  ProgressFunc
+	length  time.Duration
+	runs    int
+	started int
+}
+
+// newRunsProgress starts a step of runs ffmpeg runs over a source of length. It reports nothing
+// when ctx has no ProgressFunc or the length is unknown.
+func newRunsProgress(ctx context.Context, length time.Duration, runs int) *runsProgress {
+	p := &runsProgress{length: length, runs: runs}
+	if length > 0 {
+		p.report, _ = ctx.Value(progressKey{}).(ProgressFunc)
+	}
+	return p
+}
+
+// next returns the report for the watch of the step's next run, or nil when nothing is reported.
+func (p *runsProgress) next() func(time.Duration) {
+	if p.report == nil {
+		return nil
+	}
+	before := time.Duration(p.started) * p.length
+	p.started++
+	return func(done time.Duration) {
+		p.report(before+min(done, p.length), time.Duration(p.runs)*p.length)
+	}
+}
+
+// end tells the ProgressFunc that the step's measured work is over.
+func (p *runsProgress) end() {
+	if p.report != nil {
+		p.report(0, 0)
+	}
 }
 
 // Stage is a point a conversion reaches that the job shows as a step of its own.
@@ -68,8 +101,8 @@ type Stage int
 const (
 	// StageEncoding starts once the conversion holds a slot.
 	StageEncoding Stage = iota + 1
-	// StageFinishing starts once the video piece is written, while the audio pieces are.
-	StageFinishing
+	// StageAudio starts once the video piece is written, while the audio pieces are.
+	StageAudio
 )
 
 // StageFunc hears each stage a conversion reaches.

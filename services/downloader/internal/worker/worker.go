@@ -577,6 +577,7 @@ type stored struct {
 // converts at low priority, behind every other job. An upgrade that would not beat the stored
 // copy fails here, before anything is uploaded. Otherwise it writes the subtitles to WebVTT,
 // deletes the source, uploads the pieces, and finishes the job with its quality and audio tracks.
+// The video, the audio tracks and the subtitles are each a step that reports its own progress.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_CONVERSION)
 	space.WritingCopy(dir)
@@ -584,12 +585,13 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
 		convertCtx = convert.WithLowPriority(ctx)
 	}
-	staged := convert.WithStages(convert.WithProgress(convertCtx, lease.converted), func(s convert.Stage) {
+	convertCtx = convert.WithProgress(convertCtx, lease.converted)
+	staged := convert.WithStages(convertCtx, func(s convert.Stage) {
 		switch s {
 		case convert.StageEncoding:
 			lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
-		case convert.StageFinishing:
-			lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_FINISHING_CONVERSION)
+		case convert.StageAudio:
+			lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING_AUDIO)
 		}
 	})
 	hls, err := w.converter.Convert(staged, src, filepath.Join(dir, constants.HLSDirName), task.GetAudioLanguage())
@@ -606,6 +608,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 			return nil, err
 		}
 	}
+	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_EXTRACTING_SUBTITLES)
 	subs, err := w.converter.Subtitles(convertCtx, src, filepath.Join(dir, constants.SubtitlesDirName))
 	if err != nil {
 		log.Warn("some subtitles could not be extracted", "kept", len(subs), "err", err)

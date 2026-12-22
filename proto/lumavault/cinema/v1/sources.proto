@@ -755,7 +755,8 @@ enum DownloadStep {
   // Play now only: the start of the file is on disk and the relay is checking it before
   // StartServingDownload.
   DOWNLOAD_STEP_PREPARING_PLAYBACK = 3;
-  // The main encode, from the moment the job holds a conversion slot.
+  // Writing the video piece, a copy or an encode, from the moment the job holds a conversion
+  // slot.
   DOWNLOAD_STEP_CONVERTING = 4;
   // Hashing and uploading the converted file and its pieces, and adding them to the library.
   DOWNLOAD_STEP_SAVING = 5;
@@ -766,9 +767,12 @@ enum DownloadStep {
   DOWNLOAD_STEP_COPYING = 7;
   // The file is fetched and the job waits for a free conversion slot.
   DOWNLOAD_STEP_WAITING_FOR_CONVERSION = 8;
-  // The main encode is done: writing the HLS pieces and audio fallbacks, probing the quality,
-  // and extracting subtitles.
-  DOWNLOAD_STEP_FINISHING_CONVERSION = 9;
+  // The video piece is written: writing each audio track's HLS piece and AAC fallback, then
+  // probing the quality.
+  DOWNLOAD_STEP_CONVERTING_AUDIO = 9;
+  // Writing the text subtitles to WebVTT, then reading English picture subtitles with OCR when
+  // no full English text track exists.
+  DOWNLOAD_STEP_EXTRACTING_SUBTITLES = 10;
 }
 
 message GetDownloadJobEventsRequest {
@@ -1154,7 +1158,8 @@ message ReportDownloadProgressRequest {
   // Unset until a Play now race has a winner.
   DownloadJobStats stats = 8;
   DownloaderStatus downloader = 9;
-  // Set only while the job's main conversion runs on a source of known length.
+  // Set only while a conversion step measures its work: writing the video, the audio tracks or
+  // the text subtitles of a source of known length.
   ConversionProgress conversion = 10;
   // Set only at the Copying step, for the copy being made. A new kind records a copy started
   // event.
@@ -1163,12 +1168,13 @@ message ReportDownloadProgressRequest {
   SavingProgress saving = 12;
 }
 
-// How far a job's main conversion is, the long encode at the Converting step. Never sent to
-// viewers.
+// How far the job's current conversion step is: Converting, Converting audio or Extracting
+// subtitles. Each step starts again from 0. Never sent to viewers.
 message ConversionProgress {
-  // Whole percent of the source's length converted, 0 to 100.
+  // Whole percent of the step's work done, 0 to 100. Converting audio counts every track and
+  // fallback together.
   uint32 percent = 1;
-  // Unset until the encode speed is known.
+  // Unset until the step's speed is known.
   optional uint32 seconds_left = 2;
 }
 
@@ -1274,7 +1280,7 @@ message LiveDownloadJob {
   // Unset while the job's fetch is not live, such as while it converts.
   DownloadJobStats stats = 2;
   SpeedHistory speed_history = 3;
-  // Set only while the job's main conversion reports progress.
+  // Set only while the job's current conversion step reports progress.
   ConversionProgress conversion = 4;
   // Set only while the job reports a copy's progress at the Copying step.
   CopyProgress copy = 5;

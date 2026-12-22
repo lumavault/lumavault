@@ -98,19 +98,14 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 		return HLS{}, err
 	}
 	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt)}
-	w := watch{duration: duration, sizeOf: out.VideoPath}
-	report := progressFrom(ctx)
-	if report != nil && duration > 0 {
-		w.report = func(done time.Duration) { report(done, duration) }
-	}
+	progress := newRunsProgress(ctx, duration, 1)
+	w := watch{duration: duration, sizeOf: out.VideoPath, report: progress.next()}
 	err = runFFmpeg(ctx, c.limits, w, videoPieceArgs(src, video, out.VideoPath))
-	if w.report != nil {
-		report(0, 0)
-	}
+	progress.end()
 	if err != nil {
 		return HLS{}, fmt.Errorf("hls video: %w", err)
 	}
-	EnterStage(ctx, StageFinishing)
+	EnterStage(ctx, StageAudio)
 	out.Tracks, err = c.audioTracks(ctx, src, dir, audio, duration)
 	if err != nil {
 		return HLS{}, err

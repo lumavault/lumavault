@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCleanLanguage(t *testing.T) {
@@ -109,9 +110,16 @@ func TestSubtitlesWritesEmbeddedAndLooseTracks(t *testing.T) {
 	}
 	write("source/sidecars/0/Movie.de.forced.srt", srt)
 
-	subs, err := New(1).Subtitles(context.Background(), src, filepath.Join(dir, "subtitles"))
+	// Reports arrive one at a time, before Subtitles returns.
+	var reports []time.Duration
+	ctx := WithProgress(context.Background(), func(_, length time.Duration) { reports = append(reports, length) })
+	subs, err := New(1).Subtitles(ctx, src, filepath.Join(dir, "subtitles"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The pass over the embedded tracks reports against the source's length, then ends.
+	if n := len(reports); n < 2 || reports[0] != time.Second || reports[n-1] != 0 {
+		t.Errorf("progress lengths = %v, want the 1s source and then the end", reports)
 	}
 	want := []Subtitle{
 		{Language: "en", Default: true},
