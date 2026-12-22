@@ -1144,30 +1144,29 @@ describe('a fake downloader working a job', () => {
     })
   })
 
-  it('hands out the English fallback once every candidate lacked the audio', async () => {
+  it('ends the lease with no next task once every candidate lacked the audio', async () => {
     const jobId = await queueJob({ originalLanguage: 'ja' })
-    let task = await claim()
-    let next: DownloadTask | undefined
+    let task: DownloadTask | undefined = await claim()
     for (let attempt = 0; attempt < 3; attempt++) {
       const res = await sourcesClient(admin.headers).failDownloadJob({
         jobId,
-        leaseToken: task.leaseToken,
+        leaseToken: task!.leaseToken,
         error: 'no Japanese audio track',
         step: DownloadStep.DOWNLOADING,
         kind: DownloadFailureKind.WRONG_AUDIO,
       })
-      next = res.next
-      task = res.next!
+      task = res.next
     }
 
-    expect(next).toMatchObject({
+    expect(task).toBeUndefined()
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'queued',
+      leaseToken: null,
+      candidates: null,
       audioLanguage: 'en',
-      checkAudio: false,
-      location: {
-        location: { case: 'httpsUrl', value: candidate(0).httpsUrl },
-      },
     })
   })
+
   it('never deletes an object that is already claimed when finishing fails', async () => {
     const firstJob = await queueJob({})
     const first = await claim()
@@ -1827,7 +1826,9 @@ describe('swapping in an upgraded copy', () => {
     }
 
     it('serves the old file through the Copying step, then swaps once with every copy', async () => {
-      const old = await storedCopy({ addedAt: new Date('2026-01-01T00:00:00Z') })
+      const old = await storedCopy({
+        addedAt: new Date('2026-01-01T00:00:00Z'),
+      })
       const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
       const client = sourcesClient(admin.headers)
       const lease = { jobId, leaseToken: task.leaseToken }
@@ -2087,9 +2088,7 @@ describe('swapping in an upgraded copy', () => {
       const before = await inFlight()
       await createInstanceSettingsIfMissing(ctx.db)
       const used = await getPoolUsedBytes(ctx, ctx.db)
-      await ctx.db
-        .update(iamInstanceSettings)
-        .set({ storageLimitBytes: used })
+      await ctx.db.update(iamInstanceSettings).set({ storageLimitBytes: used })
       try {
         // The job's own estimate still holds room for its file, but none for a copy.
         expect(await codeOf(prepare(1n))).toBe('ok')
@@ -2328,7 +2327,10 @@ describe('WaitForStorage', () => {
       kind: 'storage_wait',
       details: { error: expect.stringContaining('gave up the h264_720p copy') },
     })
-    expect(events.at(-1)?.details).not.toHaveProperty('retryAt', expect.anything())
+    expect(events.at(-1)?.details).not.toHaveProperty(
+      'retryAt',
+      expect.anything(),
+    )
 
     const redownload = await waitedLong('redownload')
     expect(redownload.res.gaveUp).toBe(false)

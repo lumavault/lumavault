@@ -171,12 +171,16 @@ export interface CandidateContext {
   /** The title's original language as an ISO 639-1 code, or null when unknown. */
   originalLanguage: string | null
   /**
-   * The audio language the viewer chose as an ISO 639-1 code. Inside a quality tier,
-   * releases that hint at it rank first. English, null, or omitted leaves ranking as it is.
+   * The title's main audio as an ISO 639-1 code. Inside a quality tier, releases with it and
+   * the second wanted language rank first, then ones with it alone. The second is English, or
+   * the original language when the main audio is English. Null, omitted, or English on an
+   * English title leaves ranking as it is.
    */
   audioLanguage?: string | null
   /** Stop when the language is missing: drops releases that name only other languages. */
   stopWhenAudioMissing?: boolean
+  /** True for shows: both wanted languages beat a higher quality, down to 1080p. */
+  bothLanguagesFirst?: boolean
   /** Release year from TMDB, or null when unknown. Older films get a lower Play now floor. */
   releaseYear: number | null
   /** Runtime in minutes from TMDB, or null when unknown. Sizes are judged per hour of it. */

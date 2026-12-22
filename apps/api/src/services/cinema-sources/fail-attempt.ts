@@ -9,6 +9,7 @@ import type {
 } from '#/data/cinema/download-job/types.js'
 import {
   clearQueuedSiblingCandidates,
+  releaseLeasedDownloadJob,
   updateDownloadJob,
 } from '#/data/cinema/download-job/update-download-job.js'
 import type { ReleaseHistoryTarget } from '#/data/cinema/release-history/types.js'
@@ -16,7 +17,7 @@ import { recordReleaseFailure } from '#/data/cinema/release-history/upsert-relea
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { INFO_HASH_RE } from '#/lib/addons/constants.js'
-import { FALLBACK_LANGUAGE, type AddonPackScope } from '#/lib/addons/index.js'
+import type { AddonPackScope } from '#/lib/addons/index.js'
 import { MAX_DOWNLOAD_ATTEMPTS } from '#/routers/cinema-sources/constants.js'
 
 import { missingAudioPlan } from './missing-audio.js'
@@ -36,14 +37,16 @@ export interface FailAttemptInput {
 
 export type FailAttemptOutcome =
   | { kind: 'next'; row: DownloadJobRow; candidate: StoredCandidate }
+  | { kind: 'requeued' }
   | { kind: 'unavailable' }
 
 /**
  * Fails a job's current candidate: records the failed release, drops it from queued sibling
  * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
  * every attempt. A race that failed before any winner instead falls back to its candidates one
- * at a time. A job whose last candidates lacked its audio language follows its missing audio
- * choice instead of ending. FailDownloadJob and the lease sweep both use it. Lock the job first.
+ * at a time. A job whose last candidates lacked its audio language may go back to the queue
+ * instead, to have every release ranked again for its fallback language. FailDownloadJob and
+ * the lease sweep both use it. Lock the job first.
  */
 export async function failDownloadAttempt(
   tx: DbOrTx,
@@ -85,25 +88,25 @@ async function moveToCandidate(
   }
   const plan = await missingAudioPlan(tx, job, input.details.kind)
   if (plan?.kind === 'fall_back') {
-    // A new round in English with the audio check off. A relay job takes them one at a time,
-    // since the downloader gets just the next task.
-    return startCandidate(
-      tx,
-      job,
-      {
-        ...input,
-        advance: {
-          ...input.advance,
-          candidates: plan.candidates,
-          audioLanguage: FALLBACK_LANGUAGE,
-          audioCheck: false,
-          raceWinner: isRelayMode(job.mode) ? 0 : null,
-        },
-      },
-      failed,
-      0,
-      plan.candidates[0]!,
-    )
+    // The lease sweep has already put its jobs back in the queue, so they hold no lease.
+    if (job.leaseToken !== null) {
+      await releaseLeasedDownloadJob(tx, {
+        jobId: job.id,
+        leaseToken: job.leaseToken,
+      })
+    }
+    // Without candidates, the candidate worker asks every source again.
+    await updateDownloadJob(tx, job.id, {
+      candidates: null,
+      attempts: 0,
+      leaseExpirations: 0,
+      error: null,
+      raceWinner: null,
+      audioLanguage: plan.audioLanguage,
+      audioCheck: plan.audioCheck,
+    })
+    await createDownloadJobEvents(tx, [failed])
+    return { kind: 'requeued' }
   }
   const error = plan?.error ?? input.details.error
   await updateDownloadJob(tx, job.id, {

@@ -1064,8 +1064,8 @@ describe('rankCandidates with a chosen audio language', () => {
       japanese('hi', { stopWhenAudioMissing: true }),
     )
     expect(labels(ranked)).toEqual([
-      'multi-audio-english',
       'hindi-and-english',
+      'multi-audio-english',
       'no-hint',
     ])
     expect(dropReasons(ranked)).toEqual({
@@ -1074,7 +1074,28 @@ describe('rankCandidates with a chosen audio language', () => {
     })
   })
 
-  it('ranks the same with the language set to English or unset', () => {
+  it('ranks English first on a foreign title set to English', () => {
+    const list = [
+      candidate('japanese', { languages: ['ja'], seeders: 900 }),
+      candidate('no-hint', { seeders: 900 }),
+      candidate('english', { languages: ['en'], seeders: 5 }),
+      candidate('dual-audio', { multiAudio: true, seeders: 5 }),
+    ]
+    const ranked = rankCandidates(list, japanese('EN'))
+    expect(labels(ranked)).toEqual([
+      'dual-audio',
+      'english',
+      'no-hint',
+      'japanese',
+    ])
+    const stop = rankCandidates(
+      list,
+      japanese('en', { stopWhenAudioMissing: true }),
+    )
+    expect(dropReasons(stop)).toEqual({ japanese: 'language' })
+  })
+
+  it('ignores language on an English title or with none set', () => {
     const list = [
       candidate('english', { languages: ['en'], seeders: 50 }),
       candidate('japanese', { languages: ['ja'], seeders: 40 }),
@@ -1083,7 +1104,7 @@ describe('rankCandidates with a chosen audio language', () => {
       candidate('japanese-720p', { languages: ['ja'], resolution: '720p' }),
       candidate('french', { languages: ['fr'] }),
     ]
-    const unset = rankCandidates(list, at1080p('ja'))
+    const unset = rankCandidates(list, japanese(null))
     expect(labels(unset)).toEqual([
       'no-hint',
       'english',
@@ -1091,14 +1112,11 @@ describe('rankCandidates with a chosen audio language', () => {
       'dual-audio',
       'japanese-720p',
     ])
-    for (const context of [
-      japanese(null),
-      japanese(''),
-      japanese('en'),
-      japanese('EN', { stopWhenAudioMissing: true }),
-    ]) {
-      expect(rankCandidates(list, context)).toEqual(unset)
-    }
+    expect(rankCandidates(list, japanese(''))).toEqual(unset)
+    const english = { ...at1080p('en'), bothLanguagesFirst: true }
+    expect(rankCandidates(list, { ...english, audioLanguage: 'en' })).toEqual(
+      rankCandidates(list, english),
+    )
   })
 
   it('in Play now, goes after playing directly and resolution', () => {
@@ -1158,6 +1176,125 @@ describe('rankCandidates with a chosen audio language', () => {
       'Attack on Titan S01-S04 1080p WEB x264 English Dub',
       'Attack on Titan S01-S04 720p WEB x264 Japanese',
     ])
+  })
+})
+
+describe('rankCandidates with both wanted languages', () => {
+  const show = (
+    audioLanguage: string,
+    overrides: Partial<CandidateContext> = {},
+  ) =>
+    japanese(audioLanguage, {
+      preset: '4k',
+      bothLanguagesFirst: true,
+      ...overrides,
+    })
+  const offers = [
+    candidate('4k-japanese', {
+      languages: ['ja'],
+      resolution: '2160p',
+      seeders: 900,
+    }),
+    candidate('720p-dual', {
+      multiAudio: true,
+      resolution: '720p',
+      seeders: 900,
+    }),
+    candidate('1080p-japanese', { languages: ['ja'], seeders: 900 }),
+    candidate('1080p-dual', { multiAudio: true, seeders: 5 }),
+  ]
+
+  it('for a show, beats a higher resolution but never goes below 1080p', () => {
+    expect(labels(rankCandidates(offers, show('ja')))).toEqual([
+      '1080p-dual',
+      '4k-japanese',
+      '1080p-japanese',
+      '720p-dual',
+    ])
+  })
+
+  it('counts a release that names both languages, and keeps quality order among them', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('1080p-both', { languages: ['ja', 'en'], seeders: 900 }),
+        candidate('4k-japanese', { languages: ['ja'], resolution: '2160p' }),
+        candidate('4k-both', {
+          languages: ['en', 'ja'],
+          resolution: '2160p',
+          seeders: 60,
+        }),
+      ],
+      show('ja'),
+    )
+    expect(labels(ranked)).toEqual(['4k-both', '1080p-both', '4k-japanese'])
+  })
+
+  it('at the 720p preset, only breaks a tie inside the tier', () => {
+    const ranked = rankCandidates(offers, show('ja', { preset: '720p' }))
+    expect(labels(ranked)[0]).toBe('720p-dual')
+  })
+
+  it('for a movie, only breaks a tie inside a quality tier', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('1080p-hindi', { languages: ['hi'], seeders: 900 }),
+        candidate('1080p-multi', { multiAudio: true, seeders: 5 }),
+        candidate('4k-hindi', {
+          languages: ['hi'],
+          resolution: '2160p',
+          seeders: 60,
+        }),
+      ],
+      { ...at1080p('hi'), preset: '4k', audioLanguage: 'hi' },
+    )
+    expect(labels(ranked)).toEqual(['4k-hindi', '1080p-multi', '1080p-hindi'])
+  })
+
+  it('trusts an unnamed dual for a Hindi dub only when the title is Indian', () => {
+    const list = [
+      candidate('dual', { multiAudio: true, seeders: 900 }),
+      candidate('no-hint', { seeders: 900 }),
+      candidate('hindi', { languages: ['hi'], seeders: 5 }),
+      candidate('hindi-english', { languages: ['hi', 'en'], seeders: 1 }),
+    ]
+    expect(labels(rankCandidates(list, show('hi')))).toEqual([
+      'hindi-english',
+      'hindi',
+      'dual',
+      'no-hint',
+    ])
+    expect(
+      labels(rankCandidates(list, show('hi', { originalLanguage: 'te' }))),
+    ).toEqual(['dual', 'hindi-english', 'hindi', 'no-hint'])
+  })
+
+  it('in Play now, goes ahead of playing directly for a show but not a movie', () => {
+    const list = [
+      torrent('japanese-direct', {
+        languages: ['ja'],
+        container: 'mp4',
+        audioCodec: 'aac',
+      }),
+      torrent('dual-1080p', { multiAudio: true, seeders: 5 }),
+      torrent('dual-720p', { multiAudio: true, resolution: '720p' }),
+    ]
+    expect(
+      labels(rankCandidates(list, show('ja', { preset: 'play_now' }))),
+    ).toEqual(['dual-1080p', 'japanese-direct', 'dual-720p'])
+    expect(
+      labels(rankCandidates(list, japanese('ja', { preset: 'play_now' }))),
+    ).toEqual(['japanese-direct', 'dual-1080p', 'dual-720p'])
+  })
+
+  it('still puts a known-bad hash last', () => {
+    const ranked = rankCandidates(
+      [
+        hashedTorrent('dual-bad', OTHER_HASH_A, { multiAudio: true }),
+        candidate('720p-japanese', { languages: ['ja'], resolution: '720p' }),
+      ],
+      show('ja', { badInfoHashes: new Set([OTHER_HASH_A]) }),
+    )
+    expect(labels(ranked)).toEqual(['720p-japanese', 'dual-bad'])
   })
 })
 

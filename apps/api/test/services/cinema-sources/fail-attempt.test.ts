@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { DownloadFailureKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
@@ -122,7 +123,14 @@ describe('failDownloadAttempt on a race with no winner', () => {
 async function episodeJob(
   episodeNumber: number,
   candidates: StoredCandidate[],
-  audio: { audioLanguage?: string; whenAudioMissing?: MissingAudioValue } = {},
+  {
+    originalLanguage = 'ja',
+    ...audio
+  }: {
+    originalLanguage?: string
+    audioLanguage?: string
+    whenAudioMissing?: MissingAudioValue
+  } = {},
 ): Promise<DownloadJobRow> {
   const job = await createDownloadJobIfNoneActive(database.db, {
     target: {
@@ -138,8 +146,26 @@ async function episodeJob(
   })
   const [row] = await database.db
     .update(cinemaDownloadJobs)
-    .set({ status: 'downloading', candidates, originalLanguage: 'ja' })
+    .set({
+      status: 'downloading',
+      leaseToken: randomUUID(),
+      candidates,
+      originalLanguage,
+    })
     .where(eq(cinemaDownloadJobs.id, job!.id))
+    .returning()
+  return row!
+}
+
+// Hands a job put back in the queue to the downloader again, with newly ranked candidates.
+async function restart(
+  jobId: string,
+  candidates: StoredCandidate[],
+): Promise<DownloadJobRow> {
+  const [row] = await database.db
+    .update(cinemaDownloadJobs)
+    .set({ status: 'downloading', leaseToken: randomUUID(), candidates })
+    .where(eq(cinemaDownloadJobs.id, jobId))
     .returning()
   return row!
 }
@@ -183,7 +209,7 @@ const WRONG_AUDIO = DownloadFailureKind.WRONG_AUDIO
 const RELEASE = DownloadFailureKind.RELEASE
 
 describe('failDownloadAttempt when no release has the chosen audio', () => {
-  it('falls back to the best English pack with the audio check off', async () => {
+  it('queues a fresh ranking in English when the original language is missing', async () => {
     const job = await episodeJob(1, englishPacks)
 
     const outcome = await failInTurn(job, [
@@ -192,37 +218,73 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
       WRONG_AUDIO,
     ])
 
-    expect(outcome).toMatchObject({
-      kind: 'next',
-      candidate: { infoHash: '1'.repeat(40) },
-      row: {
-        status: 'downloading',
-        attempts: 0,
-        candidates: englishPacks,
-        audioLanguage: 'en',
-        audioCheck: false,
-        raceWinner: null,
-      },
+    expect(outcome).toEqual({ kind: 'requeued' })
+    expect(await jobRow(job.id)).toMatchObject({
+      status: 'queued',
+      leaseToken: null,
+      candidates: null,
+      attempts: 0,
+      error: null,
+      audioLanguage: 'en',
+      audioCheck: false,
+      raceWinner: null,
     })
     const events = await getDownloadJobEvents(database.db, job.id)
-    expect(events.map((e) => e.event.kind).slice(-2)).toEqual([
-      'attempt_failed',
-      'attempt_started',
-    ])
+    expect(events.at(-1)!.event.kind).toBe('attempt_failed')
     expect(await database.db.select().from(cinemaReleaseHistory)).toEqual([])
   })
 
-  it('ends with the downloader error when the English round fails too', async () => {
-    const job = await episodeJob(1, englishPacks)
+  it('tries the original language before English, still checking for it', async () => {
+    const job = await episodeJob(1, englishPacks, { audioLanguage: 'hi' })
 
-    const outcome = await failInTurn(job, [
-      WRONG_AUDIO,
-      WRONG_AUDIO,
-      WRONG_AUDIO,
-      RELEASE,
-      RELEASE,
-      RELEASE,
-    ])
+    await failInTurn(job, [WRONG_AUDIO, WRONG_AUDIO, WRONG_AUDIO])
+    expect(await jobRow(job.id)).toMatchObject({
+      audioLanguage: 'ja',
+      audioCheck: true,
+    })
+
+    const second = await restart(job.id, [torrent('4')])
+    await failInTurn(second, [WRONG_AUDIO])
+    expect(await jobRow(job.id)).toMatchObject({
+      status: 'queued',
+      audioLanguage: 'en',
+      audioCheck: false,
+    })
+  })
+
+  it('lets a Play now job race again after the new ranking', async () => {
+    const job = await episodeJob(1, englishPacks)
+    // A race the third candidate won, now moved to the front.
+    const [raced] = await database.db
+      .update(cinemaDownloadJobs)
+      .set({ mode: 'asap', raceWinner: 2 })
+      .where(eq(cinemaDownloadJobs.id, job.id))
+      .returning()
+
+    await failInTurn(raced!, [WRONG_AUDIO, WRONG_AUDIO, WRONG_AUDIO])
+
+    expect(await jobRow(job.id)).toMatchObject({
+      status: 'queued',
+      candidates: null,
+      raceWinner: null,
+    })
+  })
+
+  it('ignores missing audio from an earlier round', async () => {
+    const job = await episodeJob(1, englishPacks, { audioLanguage: 'hi' })
+    await failInTurn(job, [WRONG_AUDIO, WRONG_AUDIO, WRONG_AUDIO])
+
+    const second = await restart(job.id, [torrent('4')])
+
+    expect(await failInTurn(second, [RELEASE])).toEqual({ kind: 'unavailable' })
+  })
+
+  it('ends with the downloader error when the last language fails too', async () => {
+    const job = await episodeJob(1, englishPacks)
+    await failInTurn(job, [WRONG_AUDIO, WRONG_AUDIO, WRONG_AUDIO])
+
+    const second = await restart(job.id, englishPacks)
+    const outcome = await failInTurn(second, [RELEASE, RELEASE, RELEASE])
 
     expect(outcome).toEqual({ kind: 'unavailable' })
     expect(await jobRow(job.id)).toMatchObject({
@@ -231,39 +293,34 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
     })
   })
 
-  it('falls back one candidate at a time in a relay mode', async () => {
-    const job = await episodeJob(1, englishPacks)
-    // A Play now job whose race the third candidate won, now moved to the front.
-    const [raced] = await database.db
-      .update(cinemaDownloadJobs)
-      .set({ mode: 'asap', raceWinner: 2 })
-      .where(eq(cinemaDownloadJobs.id, job.id))
-      .returning()
-
-    const outcome = await failInTurn(raced!, [
-      WRONG_AUDIO,
-      WRONG_AUDIO,
-      WRONG_AUDIO,
-    ])
-
-    expect(outcome).toMatchObject({
-      kind: 'next',
-      candidate: { infoHash: '1'.repeat(40) },
-      row: { attempts: 0, raceWinner: 0, audioCheck: false },
-    })
-  })
-
-  it('retries only the candidates dropped for missing audio', async () => {
+  it('falls back when only some candidates lacked the audio', async () => {
     const job = await episodeJob(1, englishPacks)
 
-    const outcome = await failInTurn(job, [RELEASE, WRONG_AUDIO, WRONG_AUDIO])
+    const outcome = await failInTurn(job, [WRONG_AUDIO, RELEASE, RELEASE])
 
-    expect(outcome).toMatchObject({
-      kind: 'next',
-      candidate: { infoHash: '2'.repeat(40) },
-      row: { attempts: 0, candidates: [torrent('2'), torrent('3')] },
-    })
+    expect(outcome).toEqual({ kind: 'requeued' })
   })
+
+  it.each(['upgrade', 'redownload'] as const)(
+    'never falls back for a job of kind %s',
+    async (kind) => {
+      const job = await episodeJob(1, englishPacks)
+      const [replacing] = await database.db
+        .update(cinemaDownloadJobs)
+        .set({ kind })
+        .where(eq(cinemaDownloadJobs.id, job.id))
+        .returning()
+
+      const outcome = await failInTurn(replacing!, [
+        WRONG_AUDIO,
+        WRONG_AUDIO,
+        WRONG_AUDIO,
+      ])
+
+      expect(outcome).toEqual({ kind: 'unavailable' })
+      expect((await jobRow(job.id)).error).toBe('No release has Japanese audio')
+    },
+  )
 
   it('ends unavailable naming the language under stop', async () => {
     const job = await episodeJob(1, englishPacks, { whenAudioMissing: 'stop' })
@@ -287,8 +344,23 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
     })
   })
 
-  it('ends unavailable when English itself is missing', async () => {
+  it('falls back from English to the original language of a foreign title', async () => {
     const job = await episodeJob(1, englishPacks, { audioLanguage: 'en' })
+
+    await failInTurn(job, [WRONG_AUDIO, WRONG_AUDIO, WRONG_AUDIO])
+
+    expect(await jobRow(job.id)).toMatchObject({
+      status: 'queued',
+      audioLanguage: 'ja',
+      audioCheck: false,
+    })
+  })
+
+  it('ends unavailable when an English title has no English release', async () => {
+    const job = await episodeJob(1, englishPacks, {
+      audioLanguage: 'en',
+      originalLanguage: 'en',
+    })
 
     const outcome = await failInTurn(job, [
       WRONG_AUDIO,
