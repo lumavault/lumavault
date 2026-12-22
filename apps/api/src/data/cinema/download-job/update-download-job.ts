@@ -96,8 +96,9 @@ export async function raiseDownloadJobToRelayMode(
  * space with its retry time still ahead. Re-downloads still run then, waiting for eviction to
  * free room, but are skipped once REDOWNLOAD_RUNNING_CAP of them are downloading. A job held for
  * space is skipped until its not-before time, and a Download job while its next candidate is one
- * of busyTorrents (lowercase info hashes); both keep their place. Concurrent claims skip each
- * other's rows, so two downloaders never get the same job. Call inside a transaction.
+ * of busyTorrents (lowercase info hashes); both keep their place. Call inside a transaction that
+ * took lockTorrentChoice before reading busyTorrents, so claims run one at a time. A row locked
+ * by anything else is skipped.
  */
 export async function lockNextQueuedDownloadJob(
   tx: DbOrTx,
@@ -117,7 +118,7 @@ export async function lockNextQueuedDownloadJob(
         ),
       ),
   )
-  // Not locked: the one downloader claims a job at a time, so two claims never race the count.
+  // Claims run one at a time under lockTorrentChoice, so two never race the count.
   const redownloadsAtCap = sql`(${tx
     .select({ running: count() })
     .from(other)

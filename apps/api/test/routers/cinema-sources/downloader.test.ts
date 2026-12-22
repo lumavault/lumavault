@@ -4192,6 +4192,31 @@ describe('one download per torrent', () => {
     })
   })
 
+  it('starts one of two jobs that fall back to the same torrent together', async () => {
+    const tasks = []
+    for (const [episode, own] of [torrent('c'), torrent('d')].entries()) {
+      await queueEpisode(episode + 1, [own, OTHER])
+      tasks.push(await claim())
+    }
+
+    const results = await Promise.all(
+      tasks.map((task) =>
+        sourcesClient(admin.headers).failDownloadJob({
+          jobId: task.jobId,
+          leaseToken: task.leaseToken,
+          error: 'wrong audio',
+          kind: DownloadFailureKind.WRONG_AUDIO,
+        }),
+      ),
+    )
+
+    expect(results.filter((res) => res.next !== undefined)).toHaveLength(1)
+    const statuses = await Promise.all(
+      tasks.map(async (task) => (await jobRow(task.jobId)).status),
+    )
+    expect(statuses.sort()).toEqual(['downloading', 'queued'])
+  })
+
   it('lets a Play now job fall back to a busy torrent', async () => {
     const running = await queueEpisode(1, [OTHER])
     expect(await claimedJobId()).toBe(running)
