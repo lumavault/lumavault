@@ -49,9 +49,11 @@ extension DownloadEngine {
         }
     }
 
+    // A location the app can't place clears the saved one, so finish and the sweep know the
+    // video is unaccounted for.
     private func saveLocation(_ url: URL, for id: String) {
-        guard let index = index(of: id), let path = store?.relativeAssetPath(for: url),
-              entries[index].assetPath != path else { return }
+        let path = store?.relativeAssetPath(for: url) ?? ""
+        guard let index = index(of: id), entries[index].assetPath != path else { return }
         entries[index].assetPath = path
         save()
     }
@@ -74,13 +76,15 @@ extension DownloadEngine {
 
     private func finish(_ id: String) {
         guard let index = index(of: id) else { return }
+        guard let assetURL = store?.assetURL(for: entries[index]) else {
+            stop(id, reason: .notSaved)
+            return
+        }
         entries[index].state = .downloaded
         entries[index].stopReason = nil
         entries[index].progress = 1
         save()
-        if let assetURL = store?.assetURL(for: entries[index]) {
-            keepAsset(assetURL)
-        }
+        keepAsset(assetURL)
     }
 
     func fail(_ id: String, _ failure: DownloadFailure) {

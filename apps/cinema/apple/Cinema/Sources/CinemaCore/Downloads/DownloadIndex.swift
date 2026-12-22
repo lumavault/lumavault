@@ -17,6 +17,8 @@ public enum DownloadStopReason: String, Codable, Sendable, CaseIterable {
     case missingObject
     case fileChanged
     case removedFromDevice
+    // It finished, but iOS never named a place for it that the app recognises.
+    case notSaved
 
     public var message: String {
         switch self {
@@ -25,6 +27,7 @@ public enum DownloadStopReason: String, Codable, Sendable, CaseIterable {
         case .missingObject: return "This title is no longer in the library."
         case .fileChanged: return "This title was updated. Download it again."
         case .removedFromDevice: return "Removed from this device. Download it again."
+        case .notSaved: return "This download couldn't be saved. Download it again."
         }
     }
 }
@@ -129,7 +132,8 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     public var progress: Double
     public var bytesDownloaded: Int64
     // Relative to the home folder, because the app container path changes across updates
-    // and restores. Empty until the download session names the asset.
+    // and restores. Empty while the location is unknown: before the download session names the
+    // asset, or when it names a place outside the home folder.
     public var assetPath: String
     // Relative to the person's downloads folder. Empty when no poster was saved.
     public var posterPath: String
@@ -171,6 +175,8 @@ public struct DownloadIndexStore: Sendable {
     public static let indexFileName = "index.json"
     // iOS spells the container path with or without this prefix.
     static let privatePrefix = "/private"
+    // From iOS 27, download locations start with this, before any /private.
+    static let nofollowPrefix = "/.nofollow"
     // Where AVAssetDownloadURLSession puts downloaded assets, under Library.
     static let systemAssetFolderPrefix = "com.apple.UserManagedAssets"
 
@@ -268,8 +274,9 @@ public struct DownloadIndexStore: Sendable {
     }
 
     // The path to save for an asset the download session placed, or nil when it lies
-    // outside the home folder. iOS reports the container as /private/var or /var depending
-    // on the API, and the asset may not exist yet, so both paths drop the /private prefix.
+    // outside the home folder. iOS spells the container as /var, /private/var or either behind
+    // /.nofollow, depending on the API and version, and the asset may not exist yet, so both
+    // paths drop those prefixes.
     public func relativeAssetPath(for assetURL: URL) -> String? {
         let home = Self.canonicalPath(homeDirectory)
         let asset = Self.canonicalPath(assetURL)
@@ -278,14 +285,15 @@ public struct DownloadIndexStore: Sendable {
         return String(asset.dropFirst(prefix.count))
     }
 
-    // Asset paths every person folder on the device lists, or nil when an index can't be read,
-    // so the sweep never deletes assets it can't account for.
+    // Asset paths every person folder on the device lists, or nil when an index can't be read or
+    // a download has no known location, so the sweep never deletes assets it can't account for.
     static func listedAssetPaths(homeDirectory: URL, userIDs: [String]) -> Set<String>? {
         var listed = Set<String>()
         for userID in userIDs {
             guard let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory),
-                  let entries = try? store.load() else { return nil }
-            listed.formUnion(entries.map(\.assetPath).filter { !$0.isEmpty })
+                  let entries = try? store.load(),
+                  !entries.contains(where: \.assetPath.isEmpty) else { return nil }
+            listed.formUnion(entries.map(\.assetPath))
         }
         return listed
     }
@@ -312,8 +320,13 @@ public struct DownloadIndexStore: Sendable {
     }
 
     private static func canonicalPath(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().path
-        return path.hasPrefix(privatePrefix + "/") ? String(path.dropFirst(privatePrefix.count)) : path
+        // Dropped first, because no symlink behind it would resolve.
+        let plain = dropPrefix(nofollowPrefix, from: url.path)
+        return dropPrefix(privatePrefix, from: URL(fileURLWithPath: plain).resolvingSymlinksInPath().path)
+    }
+
+    private static func dropPrefix(_ prefix: String, from path: String) -> String {
+        path.hasPrefix(prefix + "/") ? String(path.dropFirst(prefix.count)) : path
     }
 
     private func removeIfPresent(_ url: URL) throws {

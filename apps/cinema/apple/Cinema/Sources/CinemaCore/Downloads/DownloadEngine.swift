@@ -174,7 +174,8 @@ public final class DownloadEngine {
         markRemovedAssets()
     }
 
-    // A finished download whose asset is gone was deleted in iPhone Storage or not restored.
+    // A finished download whose asset is gone was deleted in iPhone Storage or not restored. One
+    // with no saved location may still have its video, so it doesn't claim that.
     func markRemovedAssets() {
         guard let store else { return }
         var changed = false
@@ -182,7 +183,7 @@ public final class DownloadEngine {
             let assetURL = store.assetURL(for: entries[index])
             if assetURL.map({ FileManager.default.fileExists(atPath: $0.path) }) != true {
                 entries[index].state = .stopped
-                entries[index].stopReason = .removedFromDevice
+                entries[index].stopReason = assetURL == nil ? .notSaved : .removedFromDevice
                 changed = true
             }
         }
