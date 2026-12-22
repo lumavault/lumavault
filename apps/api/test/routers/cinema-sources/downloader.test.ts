@@ -371,6 +371,7 @@ beforeAll(async () => {
         title: id === MOVIE_TMDB_ID ? 'The Matrix' : 'Other Movie',
         overview: '',
         releaseYear: 1999,
+        releaseDate: '1999-03-31',
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,

@@ -92,6 +92,7 @@ export function normalizeMovieDetails(body: unknown): TmdbMovieDetails {
     title: movie.title,
     overview: movie.overview ?? '',
     releaseYear: parseYear(movie.release_date),
+    releaseDate: parseIsoDate(movie.release_date),
     runtimeMinutes: parsePositiveMinutes(movie.runtime),
     posterPath: parseRelativePath(movie.poster_path),
     backdropPath: parseRelativePath(movie.backdrop_path),

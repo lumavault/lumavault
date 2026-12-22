@@ -6,8 +6,12 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-download-job-place.js'
-import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import {
+  downloadJobTarget,
+  getActiveDownloadJob,
+} from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
+import { isWaitingForRelease } from '#/data/cinema/download-job/release.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
@@ -60,6 +64,7 @@ import {
   statusTargetsFromWire,
   titleDownloadStatsToWire,
   titleRequestStatusToWire,
+  unreleasedPlayNowError,
   type RequestTargetValue,
 } from './convert.js'
 import { joinOrQueueJob, lockActiveJob } from './join-job.js'
@@ -263,6 +268,13 @@ export const module: ApiModule = {
         const audio = await getTitleAudio(tx, title)
         const joined: DownloadJobRow[] = []
         for (const job of jobs) {
+          // A job still waiting for its release keeps waiting, even when TMDB now says it is out.
+          if (isRelayMode(job.mode)) {
+            const active = await getActiveDownloadJob(tx, job.target)
+            if (active && isWaitingForRelease(active, new Date())) {
+              throw unreleasedPlayNowError()
+            }
+          }
           joined.push(
             await joinOrQueueJob(tx, viewer.userId, {
               ...job,

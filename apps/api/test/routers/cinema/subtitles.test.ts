@@ -212,6 +212,7 @@ const fakeTmdb: TmdbClient = {
       title: `Movie ${tmdbId}`,
       overview: 'Overview',
       releaseYear: 2024,
+      releaseDate: '2024-03-31',
       runtimeMinutes: 120,
       posterPath: null,
       backdropPath: null,
