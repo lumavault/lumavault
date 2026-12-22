@@ -50,11 +50,11 @@ func (j *Copies) missingMatrix(ctx context.Context) (string, error) {
 // args returns ffmpeg arguments that encode the original's fragments from next to end to one
 // file per copy, with a keyframe where each fragment starts and nowhere else.
 func (j *Copies) args(end int, chunks []string) []string {
-	// A frame shown just before a keyframe can be stored after it, so read one fragment more.
 	args := []string{"-nostdin", "-v", "error", "-y"}
 	if j.toneMapsOnGPU() {
 		args = append(args, "-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk")
 	}
+	// A frame shown just before a keyframe can be stored after it, so read one fragment more.
 	args = append(args, "-copyts", "-i", j.input(min(end+1, len(j.original.fragments))), "-filter_complex", j.filters(end))
 
 	var keyframes []string

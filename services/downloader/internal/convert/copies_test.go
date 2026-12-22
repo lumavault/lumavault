@@ -294,16 +294,16 @@ func TestAChunkHoldsTheHeavySlotOnlyWhileItRuns(t *testing.T) {
 	}
 }
 
-// fakeGPU puts an ffmpeg on PATH that fails every run using broken, and swaps Quick Sync for x264
-// in the others, so a machine with no GPU can run them.
-func fakeGPU(t *testing.T, broken string) {
+// fakeGPU puts an ffmpeg on PATH that swaps Quick Sync for x264, so a machine with no GPU can run
+// it. Once the file broken exists, every run whose arguments mention feature fails.
+func fakeGPU(t *testing.T, broken, feature string) {
 	t.Helper()
 	RequireTools(t)
 	real, err := exec.LookPath(constants.FFmpegBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeTools(t, `exec "`+strings.Replace(real, "ffmpeg", "ffprobe", 1)+`" "$@"`, `if [ -e "`+broken+`" ]; then case "$*" in *_qsv*) echo "device failed" >&2; exit 1;; esac; fi
+	fakeTools(t, `exec "`+strings.Replace(real, "ffmpeg", "ffprobe", 1)+`" "$@"`, `if [ -e "`+broken+`" ]; then case "$*" in *`+feature+`*) echo "device failed" >&2; exit 1;; esac; fi
 for a; do shift
 case "$a" in h264_qsv) a=libx264;; hevc_qsv) a=libx265;; veryslow) a=ultrafast;; -forced_idr) a=-forced-idr;; esac
 set -- "$@" "$a"; done
@@ -313,7 +313,7 @@ exec "`+real+`" "$@"`)
 func TestCopiesStartOverOnTheCPUWhenTheGPUBreaks(t *testing.T) {
 	video := clip(t, "testsrc2=s=640x360:r=24:d=6", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p")
 	broken := filepath.Join(t.TempDir(), "broken")
-	fakeGPU(t, broken)
+	fakeGPU(t, broken, "_qsv")
 	c := New(1).WithGPU(gpu.Support{QuickSyncH264: true}, slog.New(slog.DiscardHandler))
 	c.limits.copyChunk = 2 * time.Second
 	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{{Width: 320, Height: 180, AverageBitrate: 300_000, MaxBitrate: 450_000}})
@@ -340,10 +340,36 @@ func TestCopiesStartOverOnTheCPUWhenTheGPUBreaks(t *testing.T) {
 	checkLinesUp(t, video, j.Paths[0])
 }
 
+func TestCopiesStartOverWhenOnlyTheGPUToneMapBreaks(t *testing.T) {
+	video := clip(t, "testsrc2=s=640x360:r=24:d=2", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p")
+	broken := filepath.Join(t.TempDir(), "broken")
+	if err := os.WriteFile(broken, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeGPU(t, broken, "libplacebo")
+	c := New(1).WithGPU(gpu.Support{QuickSyncH264: true, Libplacebo: true}, slog.New(slog.DiscardHandler))
+	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{{Width: 320, Height: 180, AverageBitrate: 300_000, MaxBitrate: 450_000, ToneMap: ToneMapPQ}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.EncodeNext(context.Background()); err != nil {
+		t.Fatalf("EncodeNext() with a broken tone-map = %v, want a fresh start", err)
+	}
+	want := gpu.Support{QuickSyncH264: true}
+	if j.next != 0 || j.gpu != want || c.gpuSupport() != want {
+		t.Fatalf("next = %d, gpu = %+v, want a start over with only Quick Sync", j.next, j.gpu)
+	}
+	// Not run here, since the software tone-map needs a filter some ffmpeg builds lack.
+	args := strings.Join(j.args(j.chunkEnd(), j.Paths), " ")
+	if strings.Contains(args, "vulkan") || !strings.Contains(args, constants.SoftwareToneMap) || !strings.Contains(args, constants.QuickSyncH264Encoder) {
+		t.Errorf("arguments after the start over = %s, want the software tone-map and Quick Sync", args)
+	}
+}
+
 func TestAFailureOnAWorkingGPUIsAFailedTry(t *testing.T) {
 	video := clip(t, "testsrc2=s=640x360:r=24:d=6", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p")
 	broken := filepath.Join(t.TempDir(), "broken")
-	fakeGPU(t, broken)
+	fakeGPU(t, broken, "_qsv")
 	c := New(1).WithGPU(gpu.Support{QuickSyncH264: true}, slog.New(slog.DiscardHandler))
 	c.limits.copyChunk = 2 * time.Second
 	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{{Width: 320, Height: 180, AverageBitrate: 300_000, MaxBitrate: 450_000}})
