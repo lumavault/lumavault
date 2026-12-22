@@ -5,8 +5,10 @@ import {
   ASAP_OLD_FILM_RESOLUTIONS,
   ASAP_RESOLUTIONS,
   ASAP_UNKNOWN_RESOLUTION_MIN_GIB_PER_HOUR,
+  BOTH_LANGUAGES_FIRST_RESOLUTIONS,
   DISC_RELEASE_TYPES,
   FALLBACK_LANGUAGE,
+  INDIAN_LANGUAGES,
   PLAY_NOW_FALLBACK_PRESET,
   PREFERRED_RESOLUTIONS,
   PRESET_LADDER,
@@ -37,9 +39,10 @@ const GIB = 1024 ** 3
  * stored file. Any other preset ranks its own matches first, then steps down the ladder,
  * then falls back to the simple rule of 1080p, then 720p, then anything else. A thinly
  * seeded 4K torrent joins the 1080p tier when a strong 1080p one is on offer. Remuxes count
- * only for the 4K Remux preset. Inside a tier, releases that hint at the chosen audio
- * language come first, then releases in a healthier seeder bucket. The best
- * STORED_CANDIDATE_COUNT ranked are stored.
+ * only for the 4K Remux preset. Inside a tier, releases with the wanted audio languages come
+ * first, then releases in a healthier seeder bucket. For shows, a release with both wanted
+ * languages at 1080p or better goes ahead of every tier. The best STORED_CANDIDATE_COUNT
+ * ranked are stored.
  */
 export function rankCandidates(
   candidates: AddonCandidate[],
@@ -105,41 +108,88 @@ export function rankCandidates(
   return { candidates: verdicts, usedFallback }
 }
 
-// The chosen audio language, or null when it is English or unset and ranking ignores it.
-function chosenLanguage(context: CandidateContext): string | null {
-  const language = context.audioLanguage?.toLowerCase() || null
-  return language === FALLBACK_LANGUAGE ? null : language
+interface WantedLanguages {
+  main: string
+  /** Null when the main audio is English and the original language is unknown. */
+  second: string | null
+  /** Whether a release that says only Dual or Multi Audio is taken to have both. */
+  trustMultiAudio: boolean
 }
 
-// Stop accepts only the chosen language; otherwise English and the original language join it.
+// The languages ranking looks for, or null when none is set or an English title is in English.
+function wantedLanguages(context: CandidateContext): WantedLanguages | null {
+  const main = context.audioLanguage?.toLowerCase()
+  const original = context.originalLanguage?.toLowerCase() ?? null
+  if (!main || (main === FALLBACK_LANGUAGE && original === FALLBACK_LANGUAGE)) {
+    return null
+  }
+  return {
+    main,
+    second: main === FALLBACK_LANGUAGE ? original : FALLBACK_LANGUAGE,
+    // Dual Audio nearly always means the original language and English, so it says nothing
+    // about a Hindi dub of a Japanese show. Indian releases mix Indian languages instead.
+    trustMultiAudio:
+      main === FALLBACK_LANGUAGE ||
+      main === original ||
+      (original !== null &&
+        INDIAN_LANGUAGES.has(main) &&
+        INDIAN_LANGUAGES.has(original)),
+  }
+}
+
+// Stop accepts only the main audio; otherwise English and the original language join it.
 function acceptedLanguages(context: CandidateContext): Set<string> {
-  const chosen = chosenLanguage(context)
-  if (chosen && context.stopWhenAudioMissing) {
-    return new Set([chosen])
+  const main = wantedLanguages(context)?.main
+  if (main && context.stopWhenAudioMissing) {
+    return new Set([main])
   }
   const accepted = new Set([FALLBACK_LANGUAGE])
   if (context.originalLanguage) {
     accepted.add(context.originalLanguage.toLowerCase())
   }
-  if (chosen) {
-    accepted.add(chosen)
+  if (main) {
+    accepted.add(main)
   }
   return accepted
 }
 
-// A release with no language hint sits between the chosen language and other languages.
+function hasBothLanguages(
+  candidate: AddonCandidate,
+  wanted: WantedLanguages | null,
+): boolean {
+  // Nobody seeds a torrent with 0 seeders, so its languages must not win it a try.
+  if (!wanted?.second || candidate.seeders === 0) {
+    return false
+  }
+  const { languages } = candidate
+  const namesMain = languages.includes(wanted.main)
+  // One named language may be just the dub, but two without the main audio are the whole list.
+  // Hindi may come from India's flag, which add-ons also put on Telugu or Tamil releases.
+  const mayHaveMain =
+    namesMain ||
+    languages.length < 2 ||
+    (INDIAN_LANGUAGES.has(wanted.main) && languages.includes('hi'))
+  const multiHasMain =
+    candidate.multiAudio && wanted.trustMultiAudio && mayHaveMain
+  return multiHasMain || (namesMain && languages.includes(wanted.second))
+}
+
+// Both languages, then the main audio alone, then Dual or Multi Audio that may lack it, then
+// no language hint, then only other languages.
 function languageRank(
   candidate: AddonCandidate,
-  chosen: string | null,
+  wanted: WantedLanguages | null,
 ): number {
-  if (
-    chosen === null ||
-    candidate.multiAudio ||
-    candidate.languages.includes(chosen)
-  ) {
+  if (wanted === null || hasBothLanguages(candidate, wanted)) {
     return 0
   }
-  return candidate.languages.length === 0 ? 1 : 2
+  if (candidate.languages.includes(wanted.main)) {
+    return 1
+  }
+  if (candidate.multiAudio) {
+    return 2
+  }
+  return candidate.languages.length === 0 ? 3 : 4
 }
 
 // Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
@@ -147,13 +197,19 @@ function rankForPlayNow(
   watchable: AddonCandidate[],
   context: CandidateContext,
 ): AddonCandidate[] {
-  const chosen = chosenLanguage(context)
+  const wanted = wantedLanguages(context)
+  const goesFirst = (candidate: AddonCandidate) =>
+    context.bothLanguagesFirst === true &&
+    candidate.resolution !== null &&
+    BOTH_LANGUAGES_FIRST_RESOLUTIONS.has(candidate.resolution) &&
+    hasBothLanguages(candidate, wanted)
   return [...watchable].sort(
     (a, b) =>
       Number(isBadHash(a, context)) - Number(isBadHash(b, context)) ||
+      Number(!goesFirst(a)) - Number(!goesFirst(b)) ||
       Number(!playsDirectly(a)) - Number(!playsDirectly(b)) ||
       resolutionRank(a) - resolutionRank(b) ||
-      languageRank(a, chosen) - languageRank(b, chosen) ||
+      languageRank(a, wanted) - languageRank(b, wanted) ||
       byHealth(a, b) ||
       byHistoryAndPack(a, b, context) ||
       bySeeders(a, b),
@@ -167,7 +223,7 @@ function rankByLadder(
   reasons: Map<AddonCandidate, CandidateDropReason>,
 ): AddonCandidate[] {
   const tiers = stepDownFrom(context.preset)
-  const chosen = chosenLanguage(context)
+  const wanted = wantedLanguages(context)
   const ranked = usable.flatMap((candidate) => {
     const tier = tiers.findIndex((rule) =>
       matchesRule(candidate, rule, context.runtimeMinutes),
@@ -193,15 +249,21 @@ function rankByLadder(
       }
     }
   }
+  // No tier of the 720p preset is 1080p or better, so hdTier is -1 there and none goes first.
+  const goesFirst = (entry: { candidate: AddonCandidate; tier: number }) =>
+    context.bothLanguagesFirst === true &&
+    entry.tier <= hdTier &&
+    hasBothLanguages(entry.candidate, wanted)
   return ranked
     .sort((a, b) => {
       const rule = tiers[a.tier]
       const byLanguage =
-        languageRank(a.candidate, chosen) - languageRank(b.candidate, chosen)
+        languageRank(a.candidate, wanted) - languageRank(b.candidate, wanted)
       // Outside every tier, resolution is the quality, so language and health wait for it.
       return (
         Number(isBadHash(a.candidate, context)) -
           Number(isBadHash(b.candidate, context)) ||
+        Number(!goesFirst(a)) - Number(!goesFirst(b)) ||
         a.tier - b.tier ||
         (rule ? byLanguage || byHealth(a.candidate, b.candidate) : 0) ||
         (rule
