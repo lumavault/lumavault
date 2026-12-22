@@ -675,11 +675,11 @@ describe('Play now', () => {
     ).toBeInTheDocument()
   })
 
-  it('opens an episode the same way, and seasons offer only Download', async () => {
+  it('opens an episode the same way, and seasons offer only Request', async () => {
     const { requests, history } = renderPlayNow(SERIES_PATH)
     await openTitle('Dune: Prophecy')
 
-    await screen.findByRole('button', { name: 'Download Season 1' })
+    await screen.findByRole('button', { name: 'Request Season 1' })
     expect(
       screen.queryByRole('button', { name: 'Play Season 1 now' }),
     ).not.toBeInTheDocument()
