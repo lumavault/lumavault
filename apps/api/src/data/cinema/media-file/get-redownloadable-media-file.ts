@@ -11,7 +11,6 @@ import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import {
   and,
   asc,
-  desc,
   eq,
   exists,
   isNotNull,
@@ -58,8 +57,7 @@ export function titleHasActiveJob(
 /**
  * Matched downloaded files made by a conversion rule older than ruleVersion, or before versions
  * were recorded, that are not queued or failed in the backfill and whose title has no active job.
- * Oldest first. Files added with the ingest tool have no job and are left alone. Each carries the
- * audio choice of the newest job that made it.
+ * Oldest first. Files added with the ingest tool have no job and are left alone.
  */
 export async function getRedownloadableMediaFiles(
   db: DbOrTx,
@@ -67,17 +65,6 @@ export async function getRedownloadableMediaFiles(
 ): Promise<RedownloadableMediaFile[]> {
   const f = cinemaMediaFiles
   const job = cinemaDownloadJobs
-  const madeBy = db
-    .select({
-      id: job.id,
-      audioLanguage: job.requestedAudioLanguage,
-      whenAudioMissing: job.whenAudioMissing,
-    })
-    .from(job)
-    .where(eq(job.mediaFileId, f.id))
-    .orderBy(desc(job.createdAt))
-    .limit(1)
-    .as('made_by')
   const rows = await db
     .select({
       file: {
@@ -92,17 +79,11 @@ export async function getRedownloadableMediaFiles(
         title: cinemaEpisodes.title,
       },
       series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
-      madeBy: {
-        id: madeBy.id,
-        audioLanguage: madeBy.audioLanguage,
-        whenAudioMissing: madeBy.whenAudioMissing,
-      },
     })
     .from(f)
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, f.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
-    .innerJoinLateral(madeBy, sql`true`)
     .where(
       and(
         or(
@@ -112,6 +93,12 @@ export async function getRedownloadableMediaFiles(
         // A re-download of an older rule is old again; a failed or queued one waits on the user.
         or(isNull(f.backfillState), eq(f.backfillState, 'done')),
         or(isNotNull(cinemaMovies.id), isNotNull(cinemaSeries.id)),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(job)
+            .where(eq(job.mediaFileId, f.id)),
+        ),
         not(titleHasActiveJob(db)),
       ),
     )
@@ -119,13 +106,11 @@ export async function getRedownloadableMediaFiles(
     .limit(filter.limit)
 
   return rows.flatMap<RedownloadableMediaFile>(
-    ({ file, movie, episode, series, madeBy }) => {
+    ({ file, movie, episode, series }) => {
       const base = {
         mediaFileId: file.id,
         matchedPreset: file.matchedPreset,
         durationMs: file.durationMs,
-        audioLanguage: madeBy.audioLanguage,
-        whenAudioMissing: madeBy.whenAudioMissing,
       }
       if (movie) {
         return [

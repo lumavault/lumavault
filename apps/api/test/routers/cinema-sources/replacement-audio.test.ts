@@ -1,0 +1,64 @@
+import {
+  audioRefusal,
+  wantedAudio,
+} from '#/routers/cinema-sources/replacement-audio.js'
+import { describe, expect, it } from 'vitest'
+
+function tracks(...languages: (string | null)[]) {
+  return languages.map((language) => ({ language }))
+}
+
+describe('wantedAudio', () => {
+  it('wants the saved language, else the original one, plus English', () => {
+    expect(wantedAudio('hi', 'te')).toEqual({ main: 'hi', second: 'en' })
+    expect(wantedAudio(null, 'ja')).toEqual({ main: 'ja', second: 'en' })
+    expect(wantedAudio(null, null)).toEqual({ main: null, second: 'en' })
+  })
+
+  it('wants the original language second when the main audio is English', () => {
+    expect(wantedAudio('en', 'ja')).toEqual({ main: 'en', second: 'ja' })
+  })
+})
+
+describe('audioRefusal', () => {
+  const japanese = wantedAudio(null, 'ja')
+
+  it.each([
+    ['no main audio', tracks('en'), tracks('en')],
+    ['a lost second language', tracks('ja', 'en'), tracks('ja')],
+    [
+      'a lost second language beside an untagged track',
+      tracks('ja', 'en'),
+      tracks('ja', null),
+    ],
+    ['an untagged track for a known main audio', tracks('ja'), tracks(null)],
+    ['a mul track for a known main audio', tracks('ja'), tracks('mul')],
+    ['no audio at all', tracks(null), tracks()],
+  ])('refuses %s', (_why, stored, next) => {
+    expect(audioRefusal(japanese, stored, next)).not.toBeNull()
+  })
+
+  it.each([
+    [
+      'both languages, by region too',
+      tracks('ja', 'en'),
+      tracks('en-US', 'ja-JP'),
+    ],
+    ['the main audio the stored copy lacks', tracks('fr'), tracks('ja')],
+    [
+      'an untagged track when the stored main audio is not known',
+      tracks(null),
+      tracks(null),
+    ],
+    ['a lost language nobody asked for', tracks('ja', 'fr'), tracks('ja')],
+    ['a silent film for a silent film', tracks(), tracks()],
+  ])('accepts %s', (_why, stored, next) => {
+    expect(audioRefusal(japanese, stored, next)).toBeNull()
+  })
+
+  it('checks only for English when the main audio is not known', () => {
+    const unknown = wantedAudio(null, null)
+    expect(audioRefusal(unknown, tracks('ja'), tracks('fr'))).toBeNull()
+    expect(audioRefusal(unknown, tracks('en'), tracks('fr'))).not.toBeNull()
+  })
+})

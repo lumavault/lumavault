@@ -44,6 +44,7 @@ import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
 import { getRecentlyAddedMovies } from '#/data/cinema/movie/get-home-movies.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
@@ -68,6 +69,7 @@ import {
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
+import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient, TmdbError } from '#/lib/tmdb/index.js'
@@ -295,6 +297,17 @@ async function makeCinemaViewer(email: string): Promise<TestUser> {
   return account
 }
 
+// One stereo track per language tag, as the downloader probes them. Empty is an untagged track.
+function audioTracks(languages: string[]) {
+  return languages.map((language, i) => ({
+    streamIndex: i + 1,
+    language,
+    codec: 'aac',
+    channels: 2,
+    isDefault: i === 0,
+  }))
+}
+
 async function claim(): Promise<DownloadTask> {
   const res = await sourcesClient(admin.headers).claimDownloadJob({})
   expect(res.task).toBeDefined()
@@ -440,6 +453,7 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(cinemaMovies)
+  await ctx.db.delete(cinemaTitleAudio)
 })
 
 describe('a fake downloader working a job', () => {
@@ -1389,7 +1403,7 @@ describe('swapping in an upgraded copy', () => {
             },
           ],
         }
-      : { objectId }
+      : { objectId, audioTracks: audioTracks(['']) }
     const res = await sourcesClient(admin.headers).finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
@@ -1415,6 +1429,7 @@ describe('swapping in an upgraded copy', () => {
         jobId,
         leaseToken: task.leaseToken,
         objectId,
+        audioTracks: audioTracks(['']),
         quality: {
           ...storedQuality(quality),
           ...(durationMs === undefined ? {} : { durationMs }),
@@ -1809,6 +1824,112 @@ describe('swapping in an upgraded copy', () => {
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
+  describe("keeping the title's audio", () => {
+    // Finishes an episode of a Japanese show with one track per language tag.
+    async function finishEpisode(
+      kind: 'request' | 'upgrade' | 'redownload',
+      quality: QualityPreset,
+      languages: string[],
+    ) {
+      const jobId = await queueJob({
+        episode: [1, 1],
+        kind,
+        originalLanguage: 'ja',
+      })
+      const task = await claim()
+      const objectId = await store(task)
+      const finish = sourcesClient(admin.headers).finishDownloadJob({
+        jobId,
+        leaseToken: task.leaseToken,
+        objectId,
+        quality: storedQuality(quality),
+        audioTracks: audioTracks(languages),
+      })
+      return { jobId, objectId, finish }
+    }
+
+    async function storeEpisode(languages: string[]): Promise<string> {
+      const { finish } = await finishEpisode(
+        'request',
+        QualityPreset.QUALITY_PRESET_1080P,
+        languages,
+      )
+      return (await finish).mediaFileId
+    }
+
+    it.each([
+      ['an English-only 4K release', ['ja'], ['en']],
+      ['a Japanese-only 4K release', ['ja', 'en'], ['ja']],
+      ['an untagged 4K release', ['ja'], ['']],
+    ])('keeps the 1080p copy over %s', async (_release, stored, offered) => {
+      const storedId = await storeEpisode(stored)
+      const before = await ctx.db.select().from(cinemaReleaseHistory)
+
+      const { jobId, objectId, finish } = await finishEpisode(
+        'upgrade',
+        QualityPreset.QUALITY_PRESET_4K,
+        offered,
+      )
+
+      expect(await finish).toMatchObject({
+        mediaFileId: storedId,
+        duplicate: true,
+      })
+      expect(await jobRow(jobId)).toMatchObject({
+        status: 'ready',
+        mediaFileId: null,
+      })
+      expect(await ctx.gateway.stat(objectId)).toBeNull()
+      expect(await ctx.db.select().from(cinemaPendingReleases)).toEqual([])
+      // The release is marked neither good nor bad.
+      expect(await ctx.db.select().from(cinemaReleaseHistory)).toEqual(before)
+    })
+
+    it('takes a 4K release that has both languages', async () => {
+      const storedId = await storeEpisode(['ja', 'en'])
+      const { finish } = await finishEpisode(
+        'upgrade',
+        QualityPreset.QUALITY_PRESET_4K,
+        ['en', 'ja'],
+      )
+      const res = await finish
+      expect(res.duplicate).toBe(false)
+      expect(res.mediaFileId).not.toBe(storedId)
+    })
+
+    it("checks for the show's saved language, not the original one", async () => {
+      const storedId = await storeEpisode(['ja'])
+      await createTitleAudioIfNone(
+        ctx.db,
+        { kind: 'series', tmdbId: SERIES_TMDB_ID },
+        'hi',
+      )
+      const { finish } = await finishEpisode(
+        'upgrade',
+        QualityPreset.QUALITY_PRESET_4K,
+        ['ja'],
+      )
+      expect(await finish).toMatchObject({
+        mediaFileId: storedId,
+        duplicate: true,
+      })
+    })
+
+    it('refuses a re-download without the main audio, so the next release is tried', async () => {
+      const storedId = await storeEpisode(['ja'])
+      const { jobId, objectId, finish } = await finishEpisode(
+        'redownload',
+        QualityPreset.QUALITY_PRESET_1080P,
+        ['en'],
+      )
+      expect(await codeOf(finish)).toBe(Code.InvalidArgument)
+      expect(await ctx.gateway.stat(objectId)).toBeNull()
+      expect((await jobRow(jobId)).status).toBe('downloading')
+      const files = await ctx.db.select().from(cinemaMediaFiles)
+      expect(files.map((f) => f.id)).toEqual([storedId])
+    })
+  })
+
   describe('finishing with quality copies', () => {
     // Claims an upgrade and uploads its file and HLS video under the live lease.
     async function startUpgrade() {
@@ -1848,6 +1969,7 @@ describe('swapping in an upgraded copy', () => {
       await report(CopyKind.H264_720P, 0)
       const copy720 = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
       await report(CopyKind.H264_480P, 0)
+      const audioObjectId = await store(task, copyBytes(3))
 
       // Every copy is made and uploaded, and players still get the old file.
       expect(await playedObjectId(old.movie.id)).toBe(old.file.objectId)
@@ -1862,6 +1984,7 @@ describe('swapping in an upgraded copy', () => {
           objectId,
           quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
           hlsVideoObjectId,
+          audioTracks: [{ ...audioTracks([''])[0]!, objectId: audioObjectId }],
           copies: [
             { kind: CopyKind.H264_1080P, objectId: copy1080 },
             { kind: CopyKind.H264_720P, objectId: copy720 },

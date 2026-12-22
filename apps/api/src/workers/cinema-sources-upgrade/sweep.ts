@@ -10,6 +10,8 @@ import { getDuePendingReleaseObjectIds } from '#/data/cinema/pending-release/get
 import { createQualitySettingsIfMissing } from '#/data/cinema/quality-settings/create-quality-settings.js'
 import { getQualitySettings } from '#/data/cinema/quality-settings/get-quality-settings.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
+import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
+import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
 import {
   isHigherPreset,
   isThin4k,
@@ -145,7 +147,8 @@ export async function upgradeLowCopies(
 
 /**
  * Asks every enabled source for the file's title and queues a job with no requests when one
- * offers a copy at a higher preset. The check time is recorded whether or not a job is made,
+ * offers a copy at a higher preset. The job asks for the title's main audio language and never
+ * falls back to another one. The check time is recorded whether or not a job is made,
  * but not when no source answered, so the file is tried again next pass.
  */
 async function upgradeFile(
@@ -166,6 +169,11 @@ async function upgradeFile(
       sourceOf.set(candidate, r.source)
     }
   }
+  const audio = await getTitleAudio(ctx.db, audioTitleOf(file.target))
+  const audioChoice = {
+    audioLanguage: audio?.language ?? null,
+    whenAudioMissing: 'stop' as const,
+  }
   let better: AddonCandidate[] = []
   let originalLanguage: string | null = null
   if (sourceOf.size > 0) {
@@ -174,10 +182,7 @@ async function upgradeFile(
       tmdbClientFor(ctx),
       file.target,
       { preset: upgradePreset },
-      {
-        audioLanguage: file.audioLanguage,
-        whenAudioMissing: file.whenAudioMissing ?? 'fall_back_to_english',
-      },
+      audioChoice,
     )
     originalLanguage = context.originalLanguage
     // The stored copy's own duration judges sizes better than the TMDB runtime.
@@ -210,12 +215,9 @@ async function upgradeFile(
       kind: 'upgrade',
       priority: UPGRADE_JOB_PRIORITY,
       mode: 'when_ready',
-      audioLanguage: file.audioLanguage,
+      ...audioChoice,
       // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
       originalLanguage,
-      ...(file.whenAudioMissing
-        ? { whenAudioMissing: file.whenAudioMissing }
-        : {}),
       candidates: better.map((c) => toStoredCandidate(sourceOf.get(c)!, c)),
     })
     if (job) {

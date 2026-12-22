@@ -17,6 +17,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
 import { createAudioTracks } from '#/data/cinema/audio/create-audio-tracks.js'
+import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import {
@@ -74,6 +75,8 @@ import {
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { moveManualSubtitleTracks } from '#/data/cinema/subtitle/update-subtitle.js'
+import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
+import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { getVideoVariantByObjectId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { isPostgresNotReady } from '#/db/errors.js'
@@ -166,6 +169,7 @@ import {
   type LiveJobReport,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
+import { audioRefusal, wantedAudio } from './replacement-audio.js'
 
 const leaseSchema = z.object({
   jobId: requiredUuidSchema('job_id'),
@@ -437,6 +441,24 @@ function replacesStoredCopy(
   return from === 'play_now' || isHigherPreset(to, from)
 }
 
+/**
+ * Why a finished file's audio may not replace the title's stored copy, or null when it may. It
+ * reads the title's language now, since it may have changed after the job was queued.
+ */
+async function storedAudioRefusal(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  current: MediaFileRow,
+  audio: DownloadedAudio,
+): Promise<string | null> {
+  const saved = await getTitleAudio(tx, audioTitleOf(downloadJobTarget(job)))
+  return audioRefusal(
+    wantedAudio(saved?.language ?? null, job.originalLanguage),
+    await listAudioTracksByMediaFileId(tx, current.id),
+    audio.tracks,
+  )
+}
+
 function minutes(ms: bigint): string {
   return `${Math.round(Number(ms) / 60_000)} min`
 }
@@ -559,9 +581,9 @@ type FinishOutcome =
  * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
  * in one transaction. When the title already has a file the new copy either replaces it, with
  * the old copy's objects held until its links expire, or is a duplicate: the job then ends with
- * no file and the caller releases the upload. A re-download never ends as a duplicate: a copy
- * that misses its target is refused so the next candidate is tried, and a title whose file is
- * gone ends the job unavailable.
+ * no file and the caller releases the upload. A better copy in the wrong language is a duplicate
+ * too. A re-download never ends as a duplicate: a copy that misses its target or its language is
+ * refused so the next candidate is tried, and a title whose file is gone ends the job unavailable.
  */
 async function finishJob(
   ctx: ModuleContext,
@@ -609,6 +631,9 @@ async function finishJob(
         : { kind: 'episode', id: target.episodeId },
     )
     const current = existing.status === 'ok' ? existing.source.file : null
+    const wrongAudio = current
+      ? await storedAudioRefusal(tx, locked, current, audio)
+      : null
     if (locked.kind === 'redownload') {
       if (!current) {
         const error = STORED_FILE_GONE_ERROR
@@ -625,12 +650,17 @@ async function finishJob(
       // A hand upload has no preset, so it aims at the library's upgrade preset.
       const target =
         current.matchedPreset ?? (await loadQualitySettings(tx)).upgradePreset
-      const refusal = redownloadRefusal(current, target, quality)
+      const refusal =
+        redownloadRefusal(current, target, quality) ??
+        (wrongAudio && `re-download refused: ${wrongAudio}`)
       if (refusal) {
         // The downloader fails this candidate and moves to the next one.
         throw new ConnectError(refusal, Code.InvalidArgument)
       }
-    } else if (current && !replacesStoredCopy(current, quality)) {
+    } else if (
+      current &&
+      (wrongAudio !== null || !replacesStoredCopy(current, quality))
+    ) {
       // The job keeps no file link, so a file it did not download never counts as downloaded.
       await updateLeasedDownloadJob(tx, lease, {
         status: 'ready',
@@ -638,7 +668,15 @@ async function finishJob(
         error: null,
       })
       await finished(current.id)
-      await recordFinishedRelease(tx, locked, quality, container)
+      if (wrongAudio === null) {
+        await recordFinishedRelease(tx, locked, quality, container)
+      } else {
+        // Not marked good, or ranking would prefer the same release at the next check.
+        log().info(
+          { jobId: locked.id, mediaFileId: current.id, reason: wrongAudio },
+          'kept the stored copy for its audio',
+        )
+      }
       return {
         kind: 'stored' as const,
         mediaFileId: current.id,
