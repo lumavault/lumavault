@@ -16,6 +16,7 @@ import {
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import { PRIORITY_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
+import { jobProgressPercent } from '#/components/admin/cinema/sources/running-job-progress'
 import { formatDateTime } from '#/lib/format'
 import { XIcon } from 'lucide-react'
 
@@ -91,20 +92,12 @@ function Muted({ children = '—' }: { children?: React.ReactNode }) {
   return <span className="text-muted-foreground">{children}</span>
 }
 
-function progressPercent(job: DownloadJob): number | undefined {
-  const { downloadedBytes, totalBytes } = job
-  if (totalBytes === undefined || totalBytes === 0n) return undefined
-  const capped = downloadedBytes > totalBytes ? totalBytes : downloadedBytes
-  // Bigint math keeps precision on files above 2^53 bytes; one decimal of percent is enough.
-  return Number((capped * 1000n) / totalBytes) / 10
-}
-
 export function JobProgress({ job }: { job: DownloadJob }) {
   const { downloadedBytes, totalBytes } = job
   if (totalBytes === undefined || totalBytes === 0n) {
     return downloadedBytes > 0n ? formatBytes(downloadedBytes) : <Muted />
   }
-  const percent = progressPercent(job) ?? 0
+  const percent = jobProgressPercent(job) ?? 0
   const label = `${formatBytes(downloadedBytes)} of ${formatBytes(totalBytes)}`
   return (
     <div className="flex min-w-36 flex-col gap-1">
@@ -184,7 +177,7 @@ export function createDownloadJobsColumns(actions: {
     },
     {
       id: 'progress',
-      accessorFn: progressPercent,
+      accessorFn: (row) => jobProgressPercent(row) ?? undefined,
       enableGlobalFilter: false,
       enableSorting: false,
       header: () => 'Progress',

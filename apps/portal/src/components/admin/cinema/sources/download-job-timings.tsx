@@ -6,8 +6,11 @@ import {
   TableHeader,
   TableRow,
 } from '@lumavault/ui/components/ui/table'
+import { cn } from '@lumavault/ui/lib/utils'
 import type {
   JobTimings,
+  OfferStepTime,
+  OfferTimings,
   Span,
 } from '#/components/admin/cinema/sources/download-job-history'
 import { STEP_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
@@ -23,24 +26,56 @@ function msText(ms: number | null): string {
   return ms === null ? '—' : formatDurationMs(Math.max(0, Math.round(ms)))
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({
+  label,
+  value,
+  sub = false,
+}: {
+  label: string
+  value: string
+  sub?: boolean
+}) {
   return (
-    <div className="flex justify-between gap-4 py-1">
-      <dt className="text-muted-foreground">{label}</dt>
+    <div className={cn('flex justify-between gap-4 py-1', sub && 'pl-4')}>
+      <dt className={sub ? 'text-muted-foreground' : 'font-medium'}>{label}</dt>
       <dd className="lv-num">{value}</dd>
     </div>
   )
 }
 
-/** How long each step took, how soon the title could be watched, and what viewers waited. */
+const OUTCOME_SUFFIX: Record<OfferTimings['outcome'], string> = {
+  running: '',
+  finished: '',
+  failed: ', failed',
+  stopped: ', stopped',
+}
+
+function offerTitle(offer: OfferTimings): string {
+  const name = offer.ref ? `Offer #${offer.ref.rank + 1}` : 'Offer'
+  return `${name}${OUTCOME_SUFFIX[offer.outcome]}`
+}
+
+function stepRow(row: OfferStepTime): { label: string; value: string } {
+  const label =
+    row.step === 'storageWait'
+      ? 'Waiting for storage space'
+      : STEP_LABELS[row.step]
+  const stalled = row.stalledMs
+    ? `, ${formatDurationMs(Math.round(row.stalledMs))} stalled`
+    : ''
+  return { label, value: `${spanText(row.span)}${stalled}` }
+}
+
+/**
+ * How long the job took since its request, how much of that was idle, each offer's wall time
+ * broken into its steps, how soon the title could be watched, and what viewers waited.
+ */
 export function DownloadJobTimings({ timings }: { timings: JobTimings }) {
   return (
     <div className="flex flex-col gap-3">
       <dl aria-label="Job timings" className="divide-y">
-        <Row label="Waiting in line" value={spanText(timings.queued)} />
-        {timings.steps.map(({ step, span }) => (
-          <Row key={step} label={STEP_LABELS[step]} value={spanText(span)} />
-        ))}
+        <Row label="Total since request" value={spanText(timings.total)} />
+        <Row label="Idle" value={spanText(timings.idle)} />
         <Row
           label={
             timings.servesFromLibrary ? 'Time to library' : 'Time to serve'
@@ -48,6 +83,20 @@ export function DownloadJobTimings({ timings }: { timings: JobTimings }) {
           value={spanText(timings.toServe)}
         />
       </dl>
+      <dl aria-label="Waiting in line" className="divide-y">
+        <Row label="Waiting in line" value={spanText(timings.waitingInLine)} />
+      </dl>
+      {timings.offers.map((offer, i) => {
+        const title = offerTitle(offer)
+        return (
+          <dl key={i} aria-label={title} className="divide-y">
+            <Row label={title} value={spanText(offer.span)} />
+            {offer.steps.map((row) => (
+              <Row key={row.step} sub {...stepRow(row)} />
+            ))}
+          </dl>
+        )
+      })}
       {timings.viewers.length > 0 ? (
         <Table aria-label="Viewer timings">
           <TableHeader>

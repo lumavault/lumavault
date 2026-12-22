@@ -7,6 +7,7 @@ import {
   type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { Progress } from '@lumavault/ui/components/ui/progress'
 import { Separator } from '@lumavault/ui/components/ui/separator'
 import {
   Sheet,
@@ -37,6 +38,7 @@ import {
   JobStatusBadge,
 } from '#/components/admin/cinema/sources/download-jobs-columns'
 import { isDownloadingJob } from '#/components/admin/cinema/sources/download-queue-model'
+import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import { rpcErrorMessage } from '#/lib/format'
 
 const EVENTS_REFRESH_MS = 5000
@@ -53,6 +55,27 @@ function Section({
       <h3 className="text-sm font-medium">{title}</h3>
       {children}
     </section>
+  )
+}
+
+// A running job's bar: its download, conversion, or saving, with speed and time left.
+function RunningProgress({
+  job,
+  live,
+}: {
+  job: DownloadJob
+  live: LiveDownloadJob | undefined
+}) {
+  const { percent, label, detail } = runningJobProgress(job, live)
+  return (
+    <div className="flex flex-col gap-1">
+      {percent === null ? null : (
+        <Progress value={percent} aria-label={`${job.displayTitle} progress`} />
+      )}
+      <span className="lv-num text-xs text-muted-foreground">
+        {detail ? `${label} · ${detail}` : label}
+      </span>
+    </div>
   )
 }
 
@@ -116,7 +139,11 @@ function JobDetail({
             <span>{STEP_LABELS[job.step]}</span>
           )}
           <div className="min-w-48 flex-1">
-            <JobProgress job={job} />
+            {isDownloadingJob(job) ? (
+              <RunningProgress job={job} live={live} />
+            ) : (
+              <JobProgress job={job} />
+            )}
           </div>
         </div>
         {job.error ? (

@@ -91,6 +91,7 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 		return HLS{}, err
 	}
 	defer c.release()
+	EnterStage(ctx, StageEncoding)
 
 	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
@@ -120,6 +121,7 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 	if err != nil {
 		return HLS{}, fmt.Errorf("hls video: %w", err)
 	}
+	EnterStage(ctx, StageFinishing)
 	out.Tracks, err = c.audioTracks(ctx, src, dir, audio, duration)
 	if err != nil {
 		return HLS{}, err

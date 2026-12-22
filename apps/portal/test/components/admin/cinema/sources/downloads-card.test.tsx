@@ -776,16 +776,18 @@ describe('Live download stats', () => {
     expect(
       within(dialog).getByText('Converting · 1 h 15 min left'),
     ).toBeInTheDocument()
-    expect(within(dialog).getByText('42%')).toBeInTheDocument()
+    expect(within(dialog).getByText('42.0%')).toBeInTheDocument()
     fireEvent.keyDown(dialog, { key: 'Escape' })
 
-    // A conversion that reports no progress, such as one of unknown length, shows its step only.
+    // A conversion that reports no progress, such as one of unknown length, shows its step
+    // and no percent rather than the finished download's.
     calls.stream.message = { jobs: [], downloader: DOWNLOADER }
     await advance(1_000)
     await waitFor(() =>
       expect(within(slot).queryByText('42%')).not.toBeInTheDocument(),
     )
-    expect(within(slot).getAllByText('Converting')).toHaveLength(1)
+    expect(within(slot).getAllByText('Converting')).toHaveLength(2)
+    expect(within(slot).getByText('—')).toBeInTheDocument()
     expect(within(slot).queryByText(/left$/)).not.toBeInTheDocument()
   })
 

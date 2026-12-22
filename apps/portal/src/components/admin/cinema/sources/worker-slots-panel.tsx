@@ -11,7 +11,6 @@ import { Button } from '@lumavault/ui/components/ui/button'
 import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
-import { formatSpeed, formatTimeLeft } from '@lumavault/ui/lib/format-speed'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
   MODE_LABELS,
@@ -19,7 +18,6 @@ import {
 } from '#/components/admin/cinema/sources/download-job-labels'
 import {
   classifyQueueTier,
-  runningJobPercent,
   targetBadgeLabel,
   tierMetaFor,
   type EnrichedJob,
@@ -28,6 +26,7 @@ import {
 } from '#/components/admin/cinema/sources/download-queue-model'
 import { DownloaderHealth } from '#/components/admin/cinema/sources/downloader-health'
 import { JobPoster } from '#/components/admin/cinema/sources/job-poster'
+import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import {
   AlertTriangleIcon,
   CpuIcon,
@@ -203,10 +202,9 @@ function OccupiedSlotCard({
   onCancel,
 }: OccupiedSlotCardProps) {
   const { job, enrichment, artwork } = entry
-  const stats = live?.stats
-  const conversion = live?.conversion
   const tier = tierMetaFor(classifyQueueTier(job, enrichment))
-  const percent = runningJobPercent(job, live)
+  const progress = runningJobProgress(job, live)
+  const percent = progress.percent
   const candidate = job.candidates[job.attempts]
   const targetLabel = targetBadgeLabel(job)
   const bgArt = artwork?.backdropUrl || artwork?.posterUrl
@@ -307,13 +305,7 @@ function OccupiedSlotCard({
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between text-[11px] lv-num">
               <span className="truncate text-muted-foreground">
-                {conversion
-                  ? 'Converting'
-                  : job.totalBytes && job.totalBytes > 0n
-                    ? `${formatBytes(job.downloadedBytes)} / ${formatBytes(job.totalBytes)}`
-                    : job.downloadedBytes > 0n
-                      ? formatBytes(job.downloadedBytes)
-                      : 'Preparing...'}
+                {progress.label}
               </span>
               <span className="font-semibold">
                 {percent === null ? '—' : `${Math.round(percent)}%`}
@@ -323,18 +315,9 @@ function OccupiedSlotCard({
               value={percent ?? 0}
               aria-label={`Slot ${slotNumber} ${job.displayTitle} progress`}
             />
-            {conversion ? (
-              conversion.secondsLeft === undefined ? null : (
-                <span className="text-[11px] text-muted-foreground lv-num">
-                  {formatTimeLeft(conversion.secondsLeft)}
-                </span>
-              )
-            ) : stats ? (
+            {progress.detail ? (
               <span className="text-[11px] text-muted-foreground lv-num">
-                {formatSpeed(stats.bytesPerSecond)}
-                {stats.secondsLeft === undefined
-                  ? ''
-                  : ` · ${formatTimeLeft(stats.secondsLeft)}`}
+                {progress.detail}
               </span>
             ) : null}
           </div>

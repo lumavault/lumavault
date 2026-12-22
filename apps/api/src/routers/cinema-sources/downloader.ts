@@ -12,6 +12,7 @@ import {
   type CopyProgress,
   type DownloaderStatus,
   type DownloadJobStats,
+  type SavingProgress,
   type TorrentFileChoiceSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
@@ -155,6 +156,7 @@ import {
   plannedCopyToWire,
   probedVideoFromWire,
   raceCandidates,
+  savingProgressFromWire,
   serviceUnavailableError,
   staleLeaseError,
   storedQualityFromWire,
@@ -176,8 +178,8 @@ const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
 })
 const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
-// Bad stats, conversion or copy progress are dropped, never refused, so a bug in them cannot
-// cost a job its lease.
+// Bad stats, conversion, copy or saving progress are dropped, never refused, so a bug in them
+// cannot cost a job its lease.
 function dropBad<T>(jobId: string, what: string, parse: () => T): T | null {
   try {
     return parse()
@@ -192,6 +194,7 @@ function liveReportFrom(req: {
   stats?: DownloadJobStats
   conversion?: ConversionProgress
   copy?: CopyProgress
+  saving?: SavingProgress
 }): LiveJobReport | null {
   const stats = dropBad(req.jobId, 'download stats', () =>
     downloadJobStatsFromWire(req.stats),
@@ -202,7 +205,12 @@ function liveReportFrom(req: {
   const copy = dropBad(req.jobId, 'copy progress', () =>
     copyProgressFromWire(req.copy),
   )
-  return stats || conversion || copy ? { stats, conversion, copy } : null
+  const saving = dropBad(req.jobId, 'saving progress', () =>
+    savingProgressFromWire(req.saving),
+  )
+  return stats || conversion || copy || saving
+    ? { stats, conversion, copy, saving }
+    : null
 }
 
 function recordDownloaderStatus(status: DownloaderStatus | undefined): void {
@@ -995,8 +1003,8 @@ export const module: ApiModule = {
             live,
           )
         } else {
-          // The fetch, the main conversion or a copy just ended, so the Portal stops showing it
-          // now rather than when the entry expires.
+          // The fetch, the main conversion, a copy or saving just ended, so the Portal stops showing
+          // it now rather than when the entry expires.
           liveDownloadStats.clearJob(row.id, lease.leaseToken)
         }
         return {
