@@ -306,16 +306,9 @@ export function requestTargetFromWire(
   }
 }
 
-/** The stored mode for a wire RequestMode; unspecified means When ready. */
+/** The stored mode for a wire RequestMode; unspecified means Download. */
 export function requestModeFromWire(mode: RequestMode): RequestModeValue {
-  switch (mode) {
-    case RequestMode.ASAP:
-      return 'asap'
-    case RequestMode.WAIT_FOR_QUALITY:
-      return 'wait_for_quality'
-    default:
-      return 'when_ready'
-  }
+  return mode === RequestMode.ASAP ? 'asap' : 'when_ready'
 }
 
 /** The audio choice on a request; an empty language leaves the title's original language. */
@@ -335,10 +328,10 @@ function missingAudioFromWire(value: MissingAudio): MissingAudioValue {
   return value === MissingAudio.STOP ? 'stop' : 'fall_back_to_english'
 }
 
-/** InvalidArgument error for a Play now or Wait for quality request for a whole season. */
+/** InvalidArgument error for a Play now request for a whole season. */
 export function seasonRelayModeError(): ConnectError {
   return new ConnectError(
-    'play now and wait for quality are for a movie or a single episode, not a season',
+    'play now is for a movie or a single episode, not a season',
     Code.InvalidArgument,
   )
 }
@@ -552,7 +545,6 @@ const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
 const MODE_TO_WIRE: Record<RequestModeValue, RequestMode> = {
   when_ready: RequestMode.WHEN_READY,
   asap: RequestMode.ASAP,
-  wait_for_quality: RequestMode.WAIT_FOR_QUALITY,
 }
 
 const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
@@ -769,7 +761,7 @@ export function downloadTaskToWire(
   }
 }
 
-/** The untried candidates a Play now or Wait for quality job races, by their index in the job's ranked list. */
+/** The untried candidates a Play now job races, by their index in the job's ranked list. */
 export function raceCandidates(
   row: DownloadJobRow,
   count: number,
@@ -779,7 +771,7 @@ export function raceCandidates(
     .slice(row.attempts, row.attempts + count)
 }
 
-/** A leased Play now or Wait for quality job as a DownloadTask that races the given candidates. */
+/** A leased Play now job as a DownloadTask that races the given candidates. */
 export function raceTaskToWire(
   row: DownloadJobRow,
   race: { index: number; candidate: StoredCandidate }[],
@@ -881,20 +873,14 @@ const EVICTION_FACTOR_TO_WIRE: Record<
   my_list: EvictionFactorKind.MY_LIST,
 }
 
-/** FailedPrecondition error for a relay call on a job that is not Play now or Wait for quality. */
+/** FailedPrecondition error for a relay call on a job that is not Play now. */
 export function notRelayJobError(): ConnectError {
-  return new ConnectError(
-    'job is not a Play now or Wait for quality job',
-    Code.FailedPrecondition,
-  )
+  return new ConnectError('job is not a Play now job', Code.FailedPrecondition)
 }
 
 /** NotFound error when a title has no relay job a viewer can watch. */
 export function noRelayPlaybackError(): ConnectError {
-  return new ConnectError(
-    'no Play now or Wait for quality job for this title',
-    Code.NotFound,
-  )
+  return new ConnectError('no Play now job for this title', Code.NotFound)
 }
 
 export function playbackReportLimitError(): ConnectError {
@@ -930,7 +916,6 @@ export function qualityPresetsToWire(
 ): MessageInitShape<typeof QualityPresetsSchema> {
   return {
     whenReady: QUALITY_PRESET_TO_WIRE[presets.whenReadyPreset],
-    waitForQuality: QUALITY_PRESET_TO_WIRE[presets.waitForQualityPreset],
     upgrade: QUALITY_PRESET_TO_WIRE[presets.upgradePreset],
   }
 }
@@ -944,7 +929,6 @@ function modePresetSchema(field: string) {
 
 const qualityPresetsSchema = z.object({
   whenReadyPreset: modePresetSchema('when_ready'),
-  waitForQualityPreset: modePresetSchema('wait_for_quality'),
   upgradePreset: modePresetSchema('upgrade'),
 })
 
@@ -957,7 +941,6 @@ export function qualityPresetsFromWire(
   }
   return parseInput(qualityPresetsSchema, {
     whenReadyPreset: QUALITY_PRESET_FROM_WIRE[presets.whenReady],
-    waitForQualityPreset: QUALITY_PRESET_FROM_WIRE[presets.waitForQuality],
     upgradePreset: QUALITY_PRESET_FROM_WIRE[presets.upgrade],
   })
 }

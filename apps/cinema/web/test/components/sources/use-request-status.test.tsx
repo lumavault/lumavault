@@ -313,14 +313,14 @@ describe('Live download stats', () => {
     live.delete(MOVIE_KEY)
     await advance(1_000)
     expect(
-      await screen.findByRole('button', { name: 'When ready' }),
+      await screen.findByRole('button', { name: 'Download' }),
     ).toBeEnabled()
   })
 
   it('opens no stream while nothing is on its way', async () => {
     const { opens } = renderLive(MOVIE_PATH)
     await openTitle('Dune: Part Two')
-    await screen.findByRole('button', { name: 'When ready' })
+    await screen.findByRole('button', { name: 'Download' })
     await advance(REQUEST_STATUS_REFRESH_MS)
     expect(opens).toHaveLength(0)
   })

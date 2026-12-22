@@ -161,7 +161,7 @@ async function backOffRanking(
 /**
  * Asks every enabled source for one queued job and stores its ranked candidates, or ends it
  * Unavailable. The sweep runs it for each queued job, and RequestTitle runs it at once for a
- * new Play now or Wait for quality job. Running it twice for one job is safe: only the first
+ * new Play now job. Running it twice for one job is safe: only the first
  * result for the job's current mode is stored.
  */
 export async function chooseCandidatesForJob(

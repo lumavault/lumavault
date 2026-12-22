@@ -32,10 +32,9 @@ export const SAVING_PHASE_LABELS: Record<SavingPhase, string> = {
 }
 
 export const MODE_LABELS: Record<RequestMode, string> = {
-  [RequestMode.UNSPECIFIED]: 'When ready',
-  [RequestMode.WHEN_READY]: 'When ready',
+  [RequestMode.UNSPECIFIED]: 'Download',
+  [RequestMode.WHEN_READY]: 'Download',
   [RequestMode.ASAP]: 'Play now',
-  [RequestMode.WAIT_FOR_QUALITY]: 'Wait for quality',
 }
 
 /** Names the jobs no viewer asked for; empty for requests. */

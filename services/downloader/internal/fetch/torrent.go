@@ -20,7 +20,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/relay"
 )
 
-// Relay serves Play now and Wait for quality files to the player while they download. Offer hands it a file keyed
+// Relay serves Play now files to the player while they download. Offer hands it a file keyed
 // by the fetch's folder, so the worker can pick which of a race's files it serves; Withdraw
 // takes back a file whose fetch failed.
 type Relay interface {
@@ -31,7 +31,7 @@ type Relay interface {
 // Torrent fetches the chosen file of a BitTorrent candidate through the shared client.
 type Torrent struct {
 	Client *bittorrent.Client
-	// Relay, when set, takes Play now and Wait for quality jobs' files as they start downloading
+	// Relay, when set, takes Play now jobs' files as they start downloading
 	// and owns them.
 	Relay Relay
 	// StallTimeout and PollInterval override the constants when set, for tests.

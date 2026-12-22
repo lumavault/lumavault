@@ -1,5 +1,4 @@
-// Package relay serves Play now and Wait for quality files to the player while the downloader
-// still fetches them.
+// Package relay serves Play now files to the player while the downloader still fetches them.
 // Every request needs a relay token for its job, so the relay is never an open proxy. It never
 // logs query strings, since they carry the token.
 package relay
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
@@ -29,8 +29,6 @@ type Media interface {
 	NewReader(ctx context.Context) io.ReadSeekCloser
 	// Ready reports whether the n bytes at off are on disk.
 	Ready(off, n int64) bool
-	// Completed returns how many of the file's bytes are on disk.
-	Completed() int64
 	// SetBackground starts or pauses fetching the parts no reader is waiting on.
 	SetBackground(on bool)
 	// Starved reports whether the file is incomplete and no peer is connected to send it.
@@ -52,7 +50,12 @@ func (realClock) AfterFunc(d time.Duration, f func()) func() bool {
 	return time.AfterFunc(d, f).Stop
 }
 
-// Relay serves the files of running and recently ended Play now and Wait for quality jobs.
+// Serves reports whether jobs of mode watch from the relay while they download: Play now.
+func Serves(mode cinemav1.RequestMode) bool {
+	return mode == cinemav1.RequestMode_REQUEST_MODE_ASAP
+}
+
+// Relay serves the files of running and recently ended Play now jobs.
 type Relay struct {
 	verify *verifier
 	clock  Clock
@@ -82,9 +85,8 @@ type job struct {
 	pending map[string]Media
 	retired bool
 	// probed is the Media instance whose hls state was computed.
-	probed   Media
-	duration time.Duration
-	hls      *hlsState
+	probed Media
+	hls    *hlsState
 	// served is set once WaitServable reports media servable, so links may have been handed out.
 	served bool
 	// waits holds when each waiting player read began.
@@ -114,7 +116,7 @@ func (r *Relay) entry(jobID string) *job {
 	return j
 }
 
-// Offer hands the relay a Play now or Wait for quality file as soon as it starts downloading.
+// Offer hands the relay a Play now file as soon as it starts downloading.
 // key names the fetch, such as its folder. The relay owns the file from now on: it serves it
 // once Promote names the same key, and deletes it when the job is dropped or retired otherwise.
 func (r *Relay) Offer(jobID, key string, m Media) {
@@ -200,8 +202,8 @@ func (r *Relay) Drop(jobID string) {
 
 // Retire marks a job finished or cancelled. Its served file stops fetching in the background
 // but stays served, fetching only what the player asks for, and is deleted after
-// constants.RelayKeepAfterJob. Files it never served, such as a Wait for quality file whose
-// video needs re-encoding, are deleted now.
+// constants.RelayKeepAfterJob. Files it never served, such as one whose video
+// needs re-encoding, are deleted now.
 func (r *Relay) Retire(jobID string) {
 	r.mu.Lock()
 	j := r.jobs[jobID]
@@ -309,19 +311,15 @@ func (r *Relay) serveBridge(w http.ResponseWriter, req *http.Request) {
 
 // WaitServable waits until the job serves a file whose start is on disk, probes the real file,
 // and prepares its HLS stream, playing the audio track in language when the file has one.
-// With stayAhead, for Wait for quality, it then also waits until the download stays far enough
-// ahead to play to the end without stalling. It returns ErrUnsupportedVideo when the video
-// stream needs re-encoding and, with checkAudio, ErrWrongAudio when no audio track is in
-// language.
-func (r *Relay) WaitServable(ctx context.Context, jobID, language string, checkAudio, stayAhead bool) error {
+// It returns ErrUnsupportedVideo when the video stream needs re-encoding and, with
+// checkAudio, ErrWrongAudio when no audio track is in language.
+func (r *Relay) WaitServable(ctx context.Context, jobID, language string, checkAudio bool) error {
 	interval := r.PollInterval
 	if interval <= 0 {
 		interval = constants.RelayPollInterval
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	var paced Media
-	var p pace
 	for {
 		r.mu.Lock()
 		j := r.jobs[jobID]
@@ -331,18 +329,12 @@ func (r *Relay) WaitServable(ctx context.Context, jobID, language string, checkA
 		}
 		r.mu.Unlock()
 
-		if m != nil && stayAhead {
-			if m != paced {
-				paced, p = m, pace{}
-			}
-			p.add(r.clock.Now(), m.Completed())
-		}
 		if m != nil && m.Ready(0, min(constants.RelayServableBytes, m.Size())) {
-			duration, ok, err := r.probe(ctx, jobID, language, checkAudio, j, m)
+			ok, err := r.probe(ctx, jobID, language, checkAudio, j, m)
 			if err != nil {
 				return err
 			}
-			if ok && (!stayAhead || p.staysAhead(m.Size(), duration)) && r.markServed(jobID, j, m) {
+			if ok && r.markServed(jobID, j, m) {
 				return nil
 			}
 		}
@@ -354,42 +346,39 @@ func (r *Relay) WaitServable(ctx context.Context, jobID, language string, checkA
 	}
 }
 
-// probe returns the duration of the job's file m, probing it and preparing its HLS stream on
-// first use, and picking its audio track in language. With checkAudio, a file with no audio
+// probe probes the job's file m and prepares its HLS stream on first use, picking its audio
+// track in language. With checkAudio, a file with no audio
 // track in language fails with ErrWrongAudio. ok is false when the job moved to another file
 // meanwhile.
-func (r *Relay) probe(ctx context.Context, jobID, language string, checkAudio bool, j *job, m Media) (duration time.Duration, ok bool, err error) {
+func (r *Relay) probe(ctx context.Context, jobID, language string, checkAudio bool, j *job, m Media) (ok bool, err error) {
 	r.mu.Lock()
 	if j.probed == m && j.hls != nil {
-		duration = j.duration
 		r.mu.Unlock()
-		return duration, true, nil
+		return true, nil
 	}
 	r.mu.Unlock()
 	localURL, err := r.localMediaURL(jobID)
 	if err != nil {
-		return 0, false, err
+		return false, err
 	}
 	info, err := probeURL(ctx, localURL, language)
-	// Wrong audio comes before a video the relay cannot serve, so Wait for quality, which
-	// stores such a file instead of failing it, still drops it.
 	if checkAudio && info.wrongAudio {
-		return 0, false, fmt.Errorf("%w: wanted %s", ErrWrongAudio, language)
+		return false, fmt.Errorf("%w: wanted %s", ErrWrongAudio, language)
 	}
 	if err != nil {
-		return 0, false, err
+		return false, err
 	}
 	if err := checkVideo(info.video); err != nil {
-		return 0, false, err
+		return false, err
 	}
 	hls := r.prepareHLS(ctx, j, m, info, localURL)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.jobs[jobID] != j || j.media != m {
-		return 0, false, nil
+		return false, nil
 	}
-	j.probed, j.duration, j.hls = m, info.duration, hls
-	return info.duration, true, nil
+	j.probed, j.hls = m, hls
+	return true, nil
 }
 
 // markServed records that the job's file m may be handed out, unless the job moved on.
@@ -449,7 +438,7 @@ func (r *Relay) endWait(j *job, m Media, key *int) {
 
 // resetProbe forgets what was learned about the previous served file.
 func (j *job) resetProbe() {
-	j.probed, j.duration, j.hls, j.served = nil, 0, nil, false
+	j.probed, j.hls, j.served = nil, nil, false
 }
 
 func (j *job) close() {

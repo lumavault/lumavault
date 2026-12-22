@@ -273,7 +273,7 @@ export const module: ApiModule = {
         }
         return joined
       })
-      // A Play now or Wait for quality job gets its candidates now rather than on the worker's
+      // A Play now job gets its candidates now rather than on the worker's
       // next pass. The reply does not wait for the sources; the worker retries anything that
       // fails here.
       for (const row of rows) {

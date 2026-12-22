@@ -1,5 +1,5 @@
 {
-  "id": "338e2f2c-b7ea-4d96-a9a3-93e6c1ee6363",
+  "id": "3f9cbaf7-3082-483e-8cf1-70e31ea722b3",
   "prevId": "486d4d38-bb42-4fcc-a586-f10ab1828cfc",
   "version": "7",
   "dialect": "postgresql",
@@ -2819,14 +2819,6 @@
           "notNull": true,
           "default": "'4k'"
         },
-        "wait_for_quality_preset": {
-          "name": "wait_for_quality_preset",
-          "type": "quality_preset",
-          "typeSchema": "cinema",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'1080p'"
-        },
         "upgrade_preset": {
           "name": "upgrade_preset",
           "type": "quality_preset",
@@ -2855,7 +2847,7 @@
         },
         "quality_settings_no_play_now": {
           "name": "quality_settings_no_play_now",
-          "value": "'play_now' not in (\"cinema\".\"quality_settings\".\"when_ready_preset\", \"cinema\".\"quality_settings\".\"wait_for_quality_preset\", \"cinema\".\"quality_settings\".\"upgrade_preset\")"
+          "value": "'play_now' not in (\"cinema\".\"quality_settings\".\"when_ready_preset\", \"cinema\".\"quality_settings\".\"upgrade_preset\")"
         }
       },
       "isRLSEnabled": false
@@ -4165,79 +4157,6 @@
       },
       "isRLSEnabled": false
     },
-    "cinema.title_audio": {
-      "name": "title_audio",
-      "schema": "cinema",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "kind": {
-          "name": "kind",
-          "type": "title_kind",
-          "typeSchema": "cinema",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "tmdb_id": {
-          "name": "tmdb_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "language": {
-          "name": "language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "set_at": {
-          "name": "set_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "title_audio_kind_tmdb_id_unique": {
-          "name": "title_audio_kind_tmdb_id_unique",
-          "columns": [
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "tmdb_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "title_audio_tmdb_id_positive": {
-          "name": "title_audio_tmdb_id_positive",
-          "value": "\"cinema\".\"title_audio\".\"tmdb_id\" > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "cinema.title_availability": {
       "name": "title_availability",
       "schema": "cinema",
@@ -4504,8 +4423,7 @@
       "schema": "cinema",
       "values": [
         "when_ready",
-        "asap",
-        "wait_for_quality"
+        "asap"
       ]
     },
     "cinema.request_priority": {

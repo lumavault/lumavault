@@ -144,7 +144,7 @@ function describe(
     }
     case 'ranked': {
       const fallback = d.value.fallbackUsed
-        ? ', nothing passed the Play now rules so When ready rules were used'
+        ? ', nothing passed the Play now rules so Download rules were used'
         : ''
       return {
         title: `Ranked ${d.value.candidates.length} offers by ${MODE_LABELS[d.value.mode]} rules${fallback}`,

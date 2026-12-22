@@ -147,7 +147,7 @@ const fakeAddons: AddonClient = {
   },
 }
 
-// A When ready pick stored on a job by hand, standing in for the candidate worker.
+// A Download pick stored on a job by hand, standing in for the candidate worker.
 const WHEN_READY_PICK: StoredCandidate = {
   sourceId: '00000000-0000-4000-8000-000000000001',
   sourceName: 'Test Source',
@@ -254,10 +254,6 @@ function request(
 
 function requestNow(account: TestUser, target: RequestTarget | object) {
   return request(account, target, RequestMode.ASAP)
-}
-
-function requestQuality(account: TestUser, target: RequestTarget | object) {
-  return request(account, target, RequestMode.WAIT_FOR_QUALITY)
 }
 
 async function movieJob() {
@@ -1020,7 +1016,7 @@ describe('RequestTitle with Play now', () => {
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
   })
 
-  it('queues the next episode as When ready', async () => {
+  it('queues the next episode as Download', async () => {
     await requestNow(alice, episodeTarget(1, 1))
     const rows = await ctx.db.select().from(cinemaDownloadJobs)
     expect(
@@ -1066,7 +1062,7 @@ describe('RequestTitle with Play now', () => {
     })
   })
 
-  it("makes a viewer's own When ready request Play now when they ask again", async () => {
+  it("makes a viewer's own Download request Play now when they ask again", async () => {
     await request(alice, movieTarget)
     await requestNow(alice, movieTarget)
     const [row] = await ctx.db.select().from(cinemaRequests)
@@ -1075,83 +1071,8 @@ describe('RequestTitle with Play now', () => {
   })
 })
 
-describe('RequestTitle with Wait for quality', () => {
-  it('chooses candidates at its preset at once and races them ahead of an older When ready job', async () => {
-    offered = [
-      { ...playableTorrent('720p'), resolution: '720p', seeders: 90 },
-      { ...playableTorrent('1080p-few'), seeders: 5 },
-      { ...playableTorrent('1080p-many'), seeders: 50 },
-      { ...playableTorrent('1080p-hevc'), videoCodec: 'hevc', seeders: 40 },
-    ]
-    await request(alice, episodeTarget(1, 1))
-    await ctx.db
-      .update(cinemaDownloadJobs)
-      .set({ candidates: [WHEN_READY_PICK] })
-
-    const reply = await requestQuality(bob, movieTarget)
-
-    expect(reply.titles.map((t) => t.status)).toEqual([RequestStatus.REQUESTED])
-    expect((await movieJob()).mode).toBe('wait_for_quality')
-    expect((await waitForCandidates()).map((c) => c.streamTitle)).toEqual([
-      '1080p-many',
-      '1080p-few',
-      '1080p-hevc',
-    ])
-    const { task } = await sourcesClient(downloader.headers).claimDownloadJob(
-      {},
-    )
-    expect(task?.target?.target).toEqual({
-      case: 'tmdbMovieId',
-      value: MOVIE_TMDB_ID,
-    })
-    expect(task?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(task?.race.map((r) => r.candidateIndex)).toEqual([0, 1, 2])
-  })
-
-  it('rejects a season and queues nothing', async () => {
-    expect(await codeOf(requestQuality(alice, seasonTarget(1)))).toBe(
-      Code.InvalidArgument,
-    )
-    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
-  })
-
-  it('makes a joined When ready job Wait for quality, and keeps it when Play now joins', async () => {
-    const first = await request(alice, movieTarget)
-    expect(first.titles[0]!.mode).toBe(RequestMode.WHEN_READY)
-    const joined = await requestQuality(bob, movieTarget)
-    expect(joined.titles[0]!.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect((await movieJob()).mode).toBe('wait_for_quality')
-    const ranked = await waitForCandidates()
-
-    const again = await requestNow(alice, movieTarget)
-    expect(again.titles[0]!.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await movieJob()).toMatchObject({
-      mode: 'wait_for_quality',
-      candidates: ranked,
-    })
-    expect(await movieModeFor(alice)).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await movieModeFor(bob)).toBe(RequestMode.WAIT_FOR_QUALITY)
-  })
-
-  it('keeps the candidate of a joined downloading Play now job', async () => {
-    await requestNow(alice, movieTarget)
-    await waitForCandidates()
-    await sourcesClient(downloader.headers).claimDownloadJob({})
-
-    await requestQuality(bob, movieTarget)
-
-    expect(await movieJob()).toMatchObject({
-      mode: 'asap',
-      status: 'downloading',
-    })
-    expect((await movieJob()).candidates!.map((c) => c.streamTitle)).toEqual([
-      'play-now',
-    ])
-  })
-})
-
 describe('GetRequestStatuses', () => {
-  it("reports the active job's mode to every viewer on it, Play now once a When ready job is raised", async () => {
+  it("reports the active job's mode to every viewer on it, Play now once a Download job is raised", async () => {
     expect(await movieModeFor(alice)).toBe(RequestMode.UNSPECIFIED)
     await request(alice, movieTarget)
     expect(await movieModeFor(alice)).toBe(RequestMode.WHEN_READY)
@@ -1790,26 +1711,20 @@ describe('CancelMyRequest', () => {
     expect((await episodeJobPriorities()).S1E3).toBe('low')
   })
 
-  it.each([
-    ['Play now', RequestMode.ASAP],
-    ['Wait for quality', RequestMode.WAIT_FOR_QUALITY],
-  ])(
-    'turns a queued %s job back into When ready and clears its candidates',
-    async (_name, mode) => {
-      await request(alice, movieTarget, mode)
-      await waitForCandidates()
-      await request(bob, movieTarget)
-      const [alices] = await myRequests(alice)
-      await cancel(alice, alices!.id)
-      const job = await movieJob()
-      expect(job).toMatchObject({
-        status: 'queued',
-        mode: 'when_ready',
-        candidates: null,
-        attempts: 0,
-      })
-    },
-  )
+  it('turns a queued Play now job back into Download and clears its candidates', async () => {
+    await requestNow(alice, movieTarget)
+    await waitForCandidates()
+    await request(bob, movieTarget)
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    const job = await movieJob()
+    expect(job).toMatchObject({
+      status: 'queued',
+      mode: 'when_ready',
+      candidates: null,
+      attempts: 0,
+    })
+  })
 
   it('cancels a downloading job when the last viewer withdraws', async () => {
     await request(alice, movieTarget)

@@ -104,7 +104,7 @@ export async function queueRedownload(
       ctx.db,
       tmdbClientFor(ctx),
       input.target,
-      { preset, relayFirst: false },
+      { preset },
       {
         audioLanguage: input.audioLanguage,
         whenAudioMissing: input.whenAudioMissing ?? 'fall_back_to_english',

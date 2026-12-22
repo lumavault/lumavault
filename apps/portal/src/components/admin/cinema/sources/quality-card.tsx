@@ -56,8 +56,7 @@ const SELECTABLE_PRESETS = [
 ].map((value) => ({ value, label: PRESET_NAMES[value] }))
 
 const MODE_FIELDS = [
-  { name: 'whenReady', label: 'When ready' },
-  { name: 'waitForQuality', label: 'Wait for quality' },
+  { name: 'whenReady', label: 'Download' },
   { name: 'upgrade', label: 'Upgrades' },
 ] as const
 
@@ -103,7 +102,6 @@ function QualityForm({ presets }: { presets: QualityPresets }) {
   const form = useAppForm({
     defaultValues: {
       whenReady: presets.whenReady,
-      waitForQuality: presets.waitForQuality,
       upgrade: presets.upgrade,
     },
     onSubmit: async ({ value }) => {

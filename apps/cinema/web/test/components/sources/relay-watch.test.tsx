@@ -199,12 +199,8 @@ function renderPlayNow(
         // A season never reaches these tests, so the request target reads as a single title.
         const key = keyOf(req.target as SourceTarget | undefined)
         statuses.set(key, RequestStatus.REQUESTED)
-        // The first relay mode a title's job gets keeps it.
-        const running = jobs.get(key)?.mode
-        if (
-          running !== RequestMode.ASAP &&
-          running !== RequestMode.WAIT_FOR_QUALITY
-        ) {
+        // A Play now job stays Play now.
+        if (jobs.get(key)?.mode !== RequestMode.ASAP) {
           jobs.set(key, { mode: req.mode, step: ViewerStep.WAITING_IN_LINE })
         }
         return create(RequestTitleResponseSchema)
@@ -679,11 +675,11 @@ describe('Play now', () => {
     ).toBeInTheDocument()
   })
 
-  it('opens an episode the same way, and seasons offer only When ready', async () => {
+  it('opens an episode the same way, and seasons offer only Download', async () => {
     const { requests, history } = renderPlayNow(SERIES_PATH)
     await openTitle('Dune: Prophecy')
 
-    await screen.findByRole('button', { name: 'Request Season 1 when ready' })
+    await screen.findByRole('button', { name: 'Download Season 1' })
     expect(
       screen.queryByRole('button', { name: 'Play Season 1 now' }),
     ).not.toBeInTheDocument()
@@ -726,57 +722,13 @@ describe('Play now', () => {
   })
 })
 
-describe('Wait for quality', () => {
-  it('requests a movie, shows Preparing with its mode and step, then plays it', async () => {
-    const { requests, relay, history } = renderPlayNow(MOVIE_PATH)
-    await openTitle('Dune: Part Two')
-
-    const button = await screen.findByRole('button', {
-      name: 'Wait for quality',
-    })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    await confirmAudio()
-
-    await waitFor(() =>
-      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
-    )
-    expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await screen.findByRole('status')).toHaveTextContent('Preparing')
-    expect(await screen.findByTestId('relay-mode')).toHaveTextContent(
-      'Wait for quality',
-    )
-
-    // The page asks again on its own and shows how far the download is.
-    relay.answer = {
-      state: 'preparing',
-      step: ViewerStep.DOWNLOADING,
-      percent: 42,
-    }
-    await waitForRefresh()
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/^Downloading$/),
-    )
-    expect(
-      screen.getByRole('progressbar', { name: 'Downloaded' }),
-    ).toHaveAttribute('aria-valuenow', '42')
-    expect(screen.getByTestId('relay-mode')).toHaveTextContent(
-      'Wait for quality',
-    )
-    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
-
-    relay.answer = { state: 'ready', url: RELAY_URL }
-    await waitForRefresh()
-    const video = await findVideo()
-    expect(video).toHaveAttribute('src', RELAY_URL)
-  })
-
+describe('Joining a running job', () => {
   it('shows Play and Downloading to library with progress, joining the running mode', async () => {
     const { statuses, jobs, requests, history } = renderPlayNow(MOVIE_PATH)
     const key = `movie:${MOVIE.tmdbId}`
     statuses.set(key, RequestStatus.PREPARING)
     jobs.set(key, {
-      mode: RequestMode.WAIT_FOR_QUALITY,
+      mode: RequestMode.ASAP,
       step: ViewerStep.DOWNLOADING,
       percent: 10,
     })
@@ -784,9 +736,6 @@ describe('Wait for quality', () => {
 
     const join = await screen.findByRole('button', { name: 'Play' })
     expect(screen.queryByRole('button', { name: 'Play now' })).toBeNull()
-    expect(
-      screen.queryByRole('button', { name: 'Wait for quality' }),
-    ).toBeNull()
     expect(screen.getByTestId('request-progress')).toHaveTextContent(
       'Downloading to library',
     )
@@ -795,7 +744,7 @@ describe('Wait for quality', () => {
     ).toHaveAttribute('aria-valuenow', '40')
 
     jobs.set(key, {
-      mode: RequestMode.WAIT_FOR_QUALITY,
+      mode: RequestMode.ASAP,
       step: ViewerStep.FINISHING_UP,
     })
     await act(() => vi.advanceTimersByTimeAsync(REQUEST_STATUS_REFRESH_MS))
@@ -810,7 +759,7 @@ describe('Wait for quality', () => {
     await waitFor(() =>
       expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
-    expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
+    expect(requests[0]?.mode).toBe(RequestMode.ASAP)
   })
 
   it('shows Play and the active step while a Play now job runs', async () => {
@@ -821,34 +770,9 @@ describe('Wait for quality', () => {
     await openTitle('Dune: Part Two')
 
     expect(await screen.findByRole('button', { name: 'Play' })).toBeEnabled()
-    expect(
-      screen.queryByRole('button', { name: 'Wait for quality' }),
-    ).toBeNull()
     expect(screen.getByTestId('request-progress')).toHaveTextContent(
       'Downloading to library · Connecting',
     )
-  })
-
-  it('offers an episode but not a season', async () => {
-    const { requests, history } = renderPlayNow(SERIES_PATH)
-    await openTitle('Dune: Prophecy')
-
-    await screen.findByRole('button', { name: 'Request Season 1 when ready' })
-    expect(
-      screen.queryByRole('button', { name: 'Wait for quality for Season 1' }),
-    ).toBeNull()
-    const button = await screen.findByRole('button', {
-      name: 'Wait for quality for episode 1',
-    })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    await confirmAudio()
-
-    await waitFor(() =>
-      expect(history.location.pathname).toBe('/title/watch/episode/90228/1/1'),
-    )
-    expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await screen.findByRole('status')).toHaveTextContent('Preparing')
   })
 })
 

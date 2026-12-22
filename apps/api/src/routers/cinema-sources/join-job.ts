@@ -32,9 +32,8 @@ export async function lockActiveJob(
 /**
  * Joins the title's active job or queues one, then records the request and logs it on the job.
  * When the active job finishes between the insert and the read, the second pass queues a new
- * one. A Play now or Wait for quality request makes a joined When ready job that mode; a job
- * already in a relay mode keeps it, and the viewer watches what it serves. The returned row
- * reflects that.
+ * one. A Play now request makes a joined Download job Play now. The returned row reflects
+ * that.
  */
 export async function joinOrQueueJob(
   tx: DbOrTx,

@@ -118,7 +118,7 @@ describe('failDownloadAttempt on a race with no winner', () => {
   })
 })
 
-// A When ready Attack on Titan episode job downloading its first candidate.
+// A Download Attack on Titan episode job downloading its first candidate.
 async function episodeJob(
   episodeNumber: number,
   candidates: StoredCandidate[],
@@ -324,7 +324,7 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
         seasonNumber: 1,
         episodeNumber: 2,
       },
-      { preset: '1080p', relayFirst: false },
+      { preset: '1080p' },
       { audioLanguage: 'en', whenAudioMissing: 'fall_back_to_english' },
     )
     expect([...(context.badInfoHashes ?? [])]).not.toContain(pack.infoHash)
