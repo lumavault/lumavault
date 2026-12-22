@@ -7,6 +7,7 @@ import {
   FileChoiceReason,
   RequestMode,
   RequestPriority,
+  SavingPhase,
   type CandidateVerdict,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { OfferRef } from '#/components/admin/cinema/sources/download-job-history'
@@ -19,6 +20,14 @@ export const STEP_LABELS: Record<DownloadStep, string> = {
   [DownloadStep.CONVERTING]: 'Converting',
   [DownloadStep.SAVING]: 'Saving',
   [DownloadStep.WAITING_FOR_DISK]: 'Waiting for disk space',
+  [DownloadStep.WAITING_FOR_CONVERSION]: 'Waiting for a conversion slot',
+  [DownloadStep.FINISHING_CONVERSION]: 'Finishing conversion',
+}
+
+export const SAVING_PHASE_LABELS: Record<SavingPhase, string> = {
+  [SavingPhase.UNSPECIFIED]: 'Saving',
+  [SavingPhase.HASHING]: 'Hashing',
+  [SavingPhase.UPLOADING]: 'Uploading',
 }
 
 export const MODE_LABELS: Record<RequestMode, string> = {

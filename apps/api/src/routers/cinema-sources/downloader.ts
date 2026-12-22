@@ -11,6 +11,7 @@ import {
   type ConversionProgress,
   type DownloaderStatus,
   type DownloadJobStats,
+  type SavingProgress,
   type TorrentFileChoiceSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { signUploadTicket } from '#/auth/tickets.js'
@@ -150,6 +151,7 @@ import {
   plannedCopyToWire,
   probedVideoFromWire,
   raceCandidates,
+  savingProgressFromWire,
   serviceUnavailableError,
   staleLeaseError,
   storedQualityFromWire,
@@ -170,7 +172,7 @@ const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
 })
 const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
-// Bad stats or conversion progress are dropped, never refused, so a bug in them cannot cost a
+// Bad stats, conversion or saving progress are dropped, never refused, so a bug in them cannot cost a
 // job its lease.
 function dropBad<T>(jobId: string, what: string, parse: () => T): T | null {
   try {
@@ -185,6 +187,7 @@ function liveReportFrom(req: {
   jobId: string
   stats?: DownloadJobStats
   conversion?: ConversionProgress
+  saving?: SavingProgress
 }): LiveJobReport | null {
   const stats = dropBad(req.jobId, 'download stats', () =>
     downloadJobStatsFromWire(req.stats),
@@ -192,7 +195,10 @@ function liveReportFrom(req: {
   const conversion = dropBad(req.jobId, 'conversion progress', () =>
     conversionProgressFromWire(req.conversion),
   )
-  return stats || conversion ? { stats, conversion } : null
+  const saving = dropBad(req.jobId, 'saving progress', () =>
+    savingProgressFromWire(req.saving),
+  )
+  return stats || conversion || saving ? { stats, conversion, saving } : null
 }
 
 function recordDownloaderStatus(status: DownloaderStatus | undefined): void {
@@ -908,7 +914,7 @@ export const module: ApiModule = {
             live,
           )
         } else {
-          // The fetch or the main conversion just ended, so the Portal stops showing it now
+          // The fetch, the main conversion or saving just ended, so the Portal stops showing it now
           // rather than when the entry expires.
           liveDownloadStats.clearJob(row.id, lease.leaseToken)
         }

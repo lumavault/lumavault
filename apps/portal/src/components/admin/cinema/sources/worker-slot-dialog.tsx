@@ -23,7 +23,6 @@ import {
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { Separator } from '@lumavault/ui/components/ui/separator'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
-import { formatTimeLeft } from '@lumavault/ui/lib/format-speed'
 import { cn } from '@lumavault/ui/lib/utils'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import {
@@ -36,7 +35,6 @@ import { JobStatusBadge } from '#/components/admin/cinema/sources/download-jobs-
 import {
   classifyQueueTier,
   isAutomaticJob,
-  runningJobPercent,
   targetBadgeLabel,
   tierMetaFor,
   type EnrichedJob,
@@ -44,6 +42,7 @@ import {
   type WorkerSlot,
 } from '#/components/admin/cinema/sources/download-queue-model'
 import { JobPoster } from '#/components/admin/cinema/sources/job-poster'
+import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -60,7 +59,9 @@ const PIPELINE_STEPS: readonly DownloadStep[] = [
   DownloadStep.CONNECTING,
   DownloadStep.DOWNLOADING,
   DownloadStep.PREPARING_PLAYBACK,
+  DownloadStep.WAITING_FOR_CONVERSION,
   DownloadStep.CONVERTING,
+  DownloadStep.FINISHING_CONVERSION,
   DownloadStep.SAVING,
 ]
 
@@ -106,8 +107,7 @@ export function WorkerSlotDialog({
   const tier =
     job && enrichment ? tierMetaFor(classifyQueueTier(job, enrichment)) : null
   const activeCandidate = job ? job.candidates[job.attempts] : undefined
-  const percent = job ? runningJobPercent(job, live) : null
-  const conversion = live?.conversion
+  const progress = job ? runningJobProgress(job, live) : null
   const currentStepIdx = job ? stepRank(job.step) : -1
   const targetLabel = job ? targetBadgeLabel(job) : null
 
@@ -190,7 +190,7 @@ export function WorkerSlotDialog({
                         : STEP_LABELS[job.step]}
                     </span>
                   </div>
-                  <ol className="grid grid-cols-6 gap-1.5">
+                  <ol className="grid grid-cols-4 gap-1.5">
                     {PIPELINE_STEPS.map((step, idx) => {
                       const done = currentStepIdx > idx
                       const current = currentStepIdx === idx
@@ -230,24 +230,18 @@ export function WorkerSlotDialog({
                   <div className="mt-1 flex flex-col gap-1">
                     <div className="flex items-center justify-between text-xs lv-num">
                       <span className="text-muted-foreground">
-                        {conversion
-                          ? conversion.secondsLeft === undefined
-                            ? 'Converting'
-                            : `Converting · ${formatTimeLeft(conversion.secondsLeft)}`
-                          : job.totalBytes && job.totalBytes > 0n
-                            ? `${formatBytes(job.downloadedBytes)} of ${formatBytes(job.totalBytes)}`
-                            : job.downloadedBytes > 0n
-                              ? `${formatBytes(job.downloadedBytes)} downloaded`
-                              : 'Waiting for transfer size'}
+                        {progress?.detail
+                          ? `${progress.label} · ${progress.detail}`
+                          : progress?.label}
                       </span>
                       <span className="font-medium">
-                        {percent === null
+                        {progress?.percent == null
                           ? '—'
-                          : `${conversion ? percent : percent.toFixed(1)}%`}
+                          : `${progress.percent.toFixed(1)}%`}
                       </span>
                     </div>
                     <Progress
-                      value={percent ?? 0}
+                      value={progress?.percent ?? 0}
                       aria-label={`${job.displayTitle} slot progress`}
                     />
                   </div>

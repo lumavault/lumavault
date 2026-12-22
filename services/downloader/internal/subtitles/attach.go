@@ -38,7 +38,7 @@ func New(iam iamv1connect.IamServiceClient, cinema cinemav1connect.CinemaService
 // Attach stores one WebVTT track and adds it to the media file. It hashes the file first so the
 // ticket is bound to it, and cancels the reservation if any later step fails.
 func (a *Attacher) Attach(ctx context.Context, mediaFileID string, sub convert.Subtitle) error {
-	plan, err := upload.PlanFile(sub.Path)
+	plan, err := upload.PlanFile(sub.Path, nil)
 	if err != nil {
 		return fmt.Errorf("subtitle file: %w", err)
 	}

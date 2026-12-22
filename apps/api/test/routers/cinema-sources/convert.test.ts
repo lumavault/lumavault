@@ -93,6 +93,7 @@ function torrentLive(): LiveJobStats & { stats: DownloadJobStatsValue } {
       newestAt: NEWEST_AT,
     },
     conversion: null,
+    saving: null,
   }
 }
 
@@ -101,6 +102,7 @@ function convertingLive(): LiveJobStats {
     stats: null,
     speedHistory: { bytesPerSecond: [], newestAt: null },
     conversion: { percent: 42, secondsLeft: 3_900 },
+    saving: null,
   }
 }
 
@@ -364,6 +366,22 @@ describe('waiting for disk', () => {
       ViewerStep.WAITING_FOR_SPACE,
     )
   })
+})
+
+describe('conversion steps', () => {
+  it.each([
+    ['waiting_for_conversion', DownloadStep.WAITING_FOR_CONVERSION],
+    ['finishing_conversion', DownloadStep.FINISHING_CONVERSION],
+  ] as const)(
+    'round-trips %s and shows viewers Finishing up',
+    (value, wire) => {
+      expect(downloadStepFromWire(wire)).toBe(value)
+      expect(downloadStepToWire(value)).toBe(wire)
+      expect(viewerStepFor(jobRow({ downloaderStep: value }))).toBe(
+        ViewerStep.FINISHING_UP,
+      )
+    },
+  )
 })
 
 describe('downloadJobEventToWire', () => {

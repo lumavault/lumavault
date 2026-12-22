@@ -328,7 +328,8 @@ type harness struct {
 // piece and one audio piece for copyAudio.
 type copyConverter struct{}
 
-func (copyConverter) Convert(_ context.Context, src, dst, hlsDir, _ string) (convert.HLS, error) {
+func (copyConverter) Convert(ctx context.Context, src, dst, hlsDir, _ string) (convert.HLS, error) {
+	convert.EnterStage(ctx, convert.StageEncoding)
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return convert.HLS{}, err
@@ -336,6 +337,7 @@ func (copyConverter) Convert(_ context.Context, src, dst, hlsDir, _ string) (con
 	if err := os.WriteFile(dst, data, 0o600); err != nil {
 		return convert.HLS{}, err
 	}
+	convert.EnterStage(ctx, convert.StageFinishing)
 	return writeHLS(hlsDir, []convert.AudioTrack{copyAudio})
 }
 

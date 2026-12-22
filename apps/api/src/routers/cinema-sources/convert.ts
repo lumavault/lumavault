@@ -20,6 +20,7 @@ import {
   RequestMode,
   RequestPriority,
   RequestStatus,
+  SavingPhase,
   SourceTransport,
   ToneMap,
   VideoCodec,
@@ -48,6 +49,8 @@ import {
   type QualityPresetsSchema,
   type RankedCandidateSchema,
   type RequestTarget,
+  type SavingProgress,
+  type SavingProgressSchema,
   type SourceCandidateSchema,
   type SourceSchema,
   type SourceTarget,
@@ -388,6 +391,8 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   converting: ViewerStep.FINISHING_UP,
   saving: ViewerStep.FINISHING_UP,
   waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
+  waiting_for_conversion: ViewerStep.FINISHING_UP,
+  finishing_conversion: ViewerStep.FINISHING_UP,
 }
 
 /**
@@ -553,6 +558,8 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   converting: DownloadStep.CONVERTING,
   saving: DownloadStep.SAVING,
   waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
+  waiting_for_conversion: DownloadStep.WAITING_FOR_CONVERSION,
+  finishing_conversion: DownloadStep.FINISHING_CONVERSION,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -1108,10 +1115,20 @@ export interface ConversionProgressValue {
   secondsLeft: number | null
 }
 
+/** How far a job's Saving step is through all its files, as the downloader reports it. */
+export interface SavingProgressValue {
+  phase: 'hashing' | 'uploading'
+  doneBytes: bigint
+  totalBytes: bigint
+  bytesPerSecond: number
+  secondsLeft: number | null
+}
+
 /** What one progress report carries live; null parts were not reported. */
 export interface LiveJobReport {
   stats: DownloadJobStatsValue | null
   conversion: ConversionProgressValue | null
+  saving: SavingProgressValue | null
 }
 
 /** The downloader's own status, reported with every claim poll and progress report. */
@@ -1216,6 +1233,47 @@ export function conversionProgressFromWire(
   })
 }
 
+const SAVING_PHASE_FROM_WIRE = new Map<
+  SavingPhase,
+  SavingProgressValue['phase']
+>([
+  [SavingPhase.HASHING, 'hashing'],
+  [SavingPhase.UPLOADING, 'uploading'],
+])
+
+const SAVING_PHASE_TO_WIRE: Record<SavingProgressValue['phase'], SavingPhase> =
+  { hashing: SavingPhase.HASHING, uploading: SavingPhase.UPLOADING }
+
+const savingProgressSchema = z
+  .object({
+    phase: z.enum(['hashing', 'uploading'], {
+      error: 'saving.phase must be hashing or uploading',
+    }),
+    doneBytes: nonNegativeBigintSchema,
+    totalBytes: nonNegativeBigintSchema,
+    bytesPerSecond: speedSchema('saving.bytes_per_second'),
+    secondsLeft: z.number().nullable(),
+  })
+  .refine((s) => s.doneBytes <= s.totalBytes, {
+    error: 'saving.done_bytes must not exceed total_bytes',
+  })
+
+/** The saving progress on a progress report, or null when the report carries none. */
+export function savingProgressFromWire(
+  saving: SavingProgress | undefined,
+): SavingProgressValue | null {
+  if (!saving) {
+    return null
+  }
+  return parseInput(savingProgressSchema, {
+    phase: SAVING_PHASE_FROM_WIRE.get(saving.phase),
+    doneBytes: saving.doneBytes,
+    totalBytes: saving.totalBytes,
+    bytesPerSecond: saving.bytesPerSecond,
+    secondsLeft: saving.secondsLeft ?? null,
+  })
+}
+
 /** The downloader status on a claim poll or progress report, or null when it carries none. */
 export function downloaderStatusFromWire(
   status: DownloaderStatus | undefined,
@@ -1272,6 +1330,19 @@ export function conversionProgressToWire(
   }
 }
 
+/** A job's saving progress as a SavingProgress message, for Super-Admins only. */
+export function savingProgressToWire(
+  saving: SavingProgressValue,
+): MessageInitShape<typeof SavingProgressSchema> {
+  return {
+    phase: SAVING_PHASE_TO_WIRE[saving.phase],
+    doneBytes: saving.doneBytes,
+    totalBytes: saving.totalBytes,
+    bytesPerSecond: BigInt(saving.bytesPerSecond),
+    secondsLeft: saving.secondsLeft ?? undefined,
+  }
+}
+
 /** The downloader's status as a DownloaderStatus message, for Super-Admins only. */
 export function downloaderStatusToWire(
   status: DownloaderStatusValue,
@@ -1292,6 +1363,7 @@ export function downloadStatsToWire(
       conversion: job.conversion
         ? conversionProgressToWire(job.conversion)
         : undefined,
+      saving: job.saving ? savingProgressToWire(job.saving) : undefined,
     })),
     downloader: downloader ? downloaderStatusToWire(downloader) : undefined,
   }
