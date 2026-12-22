@@ -485,10 +485,10 @@ function redownloadRefusal(
   return null
 }
 
-/** The FinishDownloadJob error for a re-download whose title no longer has a file. */
-function storedFileGoneError(): ConnectError {
+/** The FinishDownloadJob error for a re-download that ended with nothing stored. */
+function redownloadEndedError(reason: string): ConnectError {
   return new ConnectError(
-    `the re-download ended: ${STORED_FILE_GONE_ERROR}`,
+    `the re-download ended: ${reason}`,
     Code.FailedPrecondition,
   )
 }
@@ -572,18 +572,19 @@ async function recordFinishedRelease(
   })
 }
 
-/** How a finish ended: the file it stored or kept, or a re-download with no file to replace. */
+/** How a finish ended: the file it stored or kept, or why a re-download ended unavailable. */
 type FinishOutcome =
   | { kind: 'stored'; mediaFileId: string; duplicate: boolean }
-  | { kind: 'file_gone' }
+  | { kind: 'redownload_ended'; reason: string }
 
 /**
  * Adds the uploaded file to the library for the leased job's title and marks the job ready, all
  * in one transaction. When the title already has a file the new copy either replaces it, with
  * the old copy's objects held until its links expire, or is a duplicate: the job then ends with
  * no file and the caller releases the upload. A better copy in the wrong language is a duplicate
- * too. A re-download never ends as a duplicate: a copy that misses its target or its language is
- * refused so the next candidate is tried, and a title whose file is gone ends the job unavailable.
+ * too. A re-download never ends as a duplicate: a copy that misses its target is refused so the
+ * next candidate is tried. One in the wrong language ends the job unavailable instead, since a
+ * refusal marks the release bad for other episodes too, and so does a title whose file is gone.
  */
 async function finishJob(
   ctx: ModuleContext,
@@ -635,8 +636,7 @@ async function finishJob(
       ? await storedAudioRefusal(tx, locked, current, audio)
       : null
     if (locked.kind === 'redownload') {
-      if (!current) {
-        const error = STORED_FILE_GONE_ERROR
+      const end = async (error: string) => {
         await updateLeasedDownloadJob(tx, lease, {
           status: 'unavailable',
           mediaFileId: null,
@@ -645,17 +645,21 @@ async function finishJob(
         await createDownloadJobEvents(tx, [
           { jobId: locked.id, kind: 'unavailable', details: { error } },
         ])
-        return { kind: 'file_gone' as const }
+        return { kind: 'redownload_ended' as const, reason: error }
+      }
+      if (!current) {
+        return end(STORED_FILE_GONE_ERROR)
       }
       // A hand upload has no preset, so it aims at the library's upgrade preset.
       const target =
         current.matchedPreset ?? (await loadQualitySettings(tx)).upgradePreset
-      const refusal =
-        redownloadRefusal(current, target, quality) ??
-        (wrongAudio && `re-download refused: ${wrongAudio}`)
+      const refusal = redownloadRefusal(current, target, quality)
       if (refusal) {
         // The downloader fails this candidate and moves to the next one.
         throw new ConnectError(refusal, Code.InvalidArgument)
+      }
+      if (wrongAudio !== null) {
+        return end(wrongAudio)
       }
     } else if (
       current &&
@@ -1170,9 +1174,9 @@ export const module: ApiModule = {
             ruleVersion,
             copies,
           )
-          if (outcome.kind === 'file_gone') {
+          if (outcome.kind === 'redownload_ended') {
             // The job has ended, so the catch below removes the uploads.
-            throw storedFileGoneError()
+            throw redownloadEndedError(outcome.reason)
           }
           if (outcome.duplicate) {
             await deleteUnclaimedObjects(ctx, uploaded)

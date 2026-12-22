@@ -1915,19 +1915,31 @@ describe('swapping in an upgraded copy', () => {
       })
     })
 
-    it('refuses a re-download without the main audio, so the next release is tried', async () => {
-      const storedId = await storeEpisode(['ja'])
-      const { jobId, objectId, finish } = await finishEpisode(
-        'redownload',
-        QualityPreset.QUALITY_PRESET_1080P,
-        ['en'],
-      )
-      expect(await codeOf(finish)).toBe(Code.InvalidArgument)
-      expect(await ctx.gateway.stat(objectId)).toBeNull()
-      expect((await jobRow(jobId)).status).toBe('downloading')
-      const files = await ctx.db.select().from(cinemaMediaFiles)
-      expect(files.map((f) => f.id)).toEqual([storedId])
-    })
+    it.each([
+      ['the main audio', ['ja'], ['en'], 'ja audio'],
+      ['the second language', ['ja', 'en'], ['ja'], 'en audio'],
+    ])(
+      'ends a re-download without %s and marks nothing bad',
+      async (_missing, stored, offered, reason) => {
+        const storedId = await storeEpisode(stored)
+        const before = await ctx.db.select().from(cinemaReleaseHistory)
+        const { jobId, objectId, finish } = await finishEpisode(
+          'redownload',
+          QualityPreset.QUALITY_PRESET_1080P,
+          offered,
+        )
+        expect(await codeOf(finish)).toBe(Code.FailedPrecondition)
+        expect(await ctx.gateway.stat(objectId)).toBeNull()
+        expect(await jobRow(jobId)).toMatchObject({
+          status: 'unavailable',
+          mediaFileId: null,
+          error: expect.stringContaining(reason),
+        })
+        expect(await ctx.db.select().from(cinemaReleaseHistory)).toEqual(before)
+        const files = await ctx.db.select().from(cinemaMediaFiles)
+        expect(files.map((f) => f.id)).toEqual([storedId])
+      },
+    )
   })
 
   describe('finishing with quality copies', () => {
