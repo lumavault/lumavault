@@ -122,9 +122,9 @@ import {
   videoCodecName,
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
+import { videoTier } from '#/routers/cinema/hls-ladder.js'
 import {
   episodeDisplayTitle,
-  qualityTier,
   type CopyStats,
   type PlannedCopy,
   type ProbedVideo as ProbedVideoValue,
@@ -930,15 +930,13 @@ function storedObjectToWire(
 ): MessageInitShape<typeof StoredObjectSchema>['object'] {
   if (variant) {
     const codec = videoCodecName(layout?.codec)
+    const tier = videoTier(layout)
     return {
       case: 'video',
       value: {
         isCopy,
         codec: codec && VIDEO_CODEC_TO_WIRE[codec],
-        tier:
-          layout?.width && layout.height
-            ? qualityTierToWire(qualityTier(layout.width, layout.height))
-            : undefined,
+        tier: tier ? qualityTierToWire(tier) : undefined,
       },
     }
   }

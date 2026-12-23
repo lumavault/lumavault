@@ -674,9 +674,6 @@ message GetMyListIdsResponse {
 
 // Playback messages.
 
-// PlaybackCapabilities describes what the client player can decode. GetPlayback offers HLS when
-// containers lists it. StartDownload refuses a device without HLS or without the video codec of
-// the title's variant.
 // The quality tier a video's picture size reaches.
 enum QualityTier {
   QUALITY_TIER_UNSPECIFIED = 0;
@@ -686,6 +683,9 @@ enum QualityTier {
   QUALITY_TIER_480P = 4;
 }
 
+// PlaybackCapabilities describes what the client player can decode. GetPlayback offers HLS when
+// containers lists it. StartDownload refuses a device without HLS or without the video codec of
+// the title's variant.
 message PlaybackCapabilities {
   // Supported video codec names, for example "h264", "hevc", "av1".
   repeated string video_codecs = 1;

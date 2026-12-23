@@ -56,7 +56,7 @@ export function playsVideo(
 
 /** The quality tier of a stored video, or null when its size is unknown. */
 export function videoTier(
-  layout: ObjectLayout | undefined,
+  layout: Pick<ObjectLayout, 'width' | 'height'> | null | undefined,
 ): QualityTier | null {
   return layout?.width && layout.height
     ? qualityTier(layout.width, layout.height)
