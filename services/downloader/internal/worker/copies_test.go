@@ -340,29 +340,41 @@ func TestAFullDiskLetsTheOtherTitlesGoOn(t *testing.T) {
 	}
 }
 
-// refusingUploader fails the first upload of a quality copy with a Gateway error.
+// refusingUploader fails the first upload of a quality copy with err.
 type refusingUploader struct {
 	Uploader
+	err     error
 	refused atomic.Bool
 }
 
 func (u *refusingUploader) Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error) {
 	if strings.HasPrefix(filepath.Base(path), "copy.") && !u.refused.Swap(true) {
-		return "", fmt.Errorf("commit object: %w", connect.NewError(connect.CodeFailedPrecondition, "chunk not found"))
+		return "", fmt.Errorf("commit object: %w", u.err)
 	}
 	return u.Uploader.Upload(ctx, path, plan, ticket)
 }
 
-func TestAGatewayErrorDoesNotDropTheCopy(t *testing.T) {
-	path, _ := localFile(t, 1000)
-	api := copyAPI(task("job-1", "link"))
-	enc := &fakeEncoder{}
-	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start, retryBackoff: time.Millisecond,
-		uploader: func(u Uploader) Uploader { return &refusingUploader{Uploader: u} }})
-	api.waitCalls(t, "add "+kind720.String(), "add "+kind480.String())
-	waitFor(t, "the queue to empty", h.queueEmpty)
-	if n := enc.started(); n != 1 {
-		t.Errorf("encoded %d times, want once", n)
+func TestAGatewayErrorOnlySkipsACopyThatHasNoRoom(t *testing.T) {
+	add720, add480 := "add "+kind720.String(), "add "+kind480.String()
+	for name, tt := range map[string]struct {
+		err  error
+		want []string
+	}{
+		"missing chunk": {connect.NewError(connect.CodeFailedPrecondition, "chunk not found"), []string{add720, add480}},
+		"full":          {upload.ErrNoSpace, []string{"skip " + kind720.String() + " COPY_SKIP_REASON_NO_SPACE", add480}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := localFile(t, 1000)
+			api := copyAPI(task("job-1", "link"))
+			enc := &fakeEncoder{}
+			h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start, retryBackoff: time.Millisecond,
+				uploader: func(u Uploader) Uploader { return &refusingUploader{Uploader: u, err: tt.err} }})
+			api.waitCalls(t, tt.want...)
+			waitFor(t, "the queue to empty", h.queueEmpty)
+			if n := enc.started(); n != 1 {
+				t.Errorf("encoded %d times, want once", n)
+			}
+		})
 	}
 }
 

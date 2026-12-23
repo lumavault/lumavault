@@ -110,8 +110,8 @@ type fakeAPI struct {
 	plan   []*cinemav1.PlannedCopy
 	probed map[string]*cinemav1.ProbedVideo
 	// copyCalls lists every AddCopy and SkipCopy call as "add KIND" or "skip KIND REASON", and
-	// copyObjects and copyJobs the object and job each AddCopy named. addErrs fails the next AddCopy calls in turn,
-	// and refuseCopies refuses these kinds for space.
+	// copyObjects and copyJobs the object and job each AddCopy named. addErrs fails the next
+	// AddCopy calls in turn, and refuseCopies refuses these kinds for space.
 	copyCalls    []string
 	copyObjects  []string
 	copyJobs     []string
