@@ -750,7 +750,7 @@ describe('video layout re-read migration', () => {
       await migrateBefore(
         legacy,
         'cinema',
-        '0048_reread_video_layouts_without_frame_rate',
+        '0049_reread_video_layouts_without_frame_rate',
       )
       const layouts = [
         { objectId: 'video-old', videoRange: 'pq' as const, frameRate: null },

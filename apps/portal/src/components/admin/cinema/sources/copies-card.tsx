@@ -24,6 +24,8 @@ const COPY_KIND_LABELS: Record<CopyKind, string> = {
   [CopyKind.H264_720P]: '720p',
   [CopyKind.H264_480P]: '480p',
   [CopyKind.HEVC_4K]: '4K HEVC',
+  [CopyKind.HEVC_1080P]: '1080p HEVC',
+  [CopyKind.HEVC_720P]: '720p HEVC',
 }
 
 interface CopiesCardProps {

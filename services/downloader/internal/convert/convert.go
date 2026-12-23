@@ -1,7 +1,6 @@
 // Package convert turns a downloaded video into its HLS pieces, a video-only fragmented MP4 and
-// one audio-only fragmented MP4 per track. It ports the ingest conversion rule from
-// apps/cinema/ingest/src/ffmpeg.ts, copying video that browsers already play and re-encoding
-// the rest to H.264.
+// one audio-only fragmented MP4 per track. It copies video that browsers already play and
+// re-encodes the rest to H.264.
 package convert
 
 import (

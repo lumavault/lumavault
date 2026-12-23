@@ -63,15 +63,17 @@ export const cinemaSubtitleSource = cinemaSchema.enum('subtitle_source', [
   'manual',
 ])
 
-// A quality copy a file can hold besides its original: an H.264 copy at one quality tier, or
-// the 4K HEVC 10-bit copy of a remux. An HEVC or AV1 original's own-size H.264 copy is the
-// H.264 kind of its own tier. Stored as checked text, since drizzle-kit keeps re-altering enum
-// arrays and array defaults.
+// A quality copy a file can hold besides its original: an H.264 copy at one quality tier, or an
+// HEVC 10-bit copy that keeps the range of a 4K HEVC original. An HEVC or AV1 original's own-size
+// H.264 copy is the H.264 kind of its own tier. Stored as checked text, since drizzle-kit keeps
+// re-altering enum arrays and array defaults.
 export const COPY_KINDS = [
   'h264_1080p',
   'h264_720p',
   'h264_480p',
   'hevc_4k',
+  'hevc_1080p',
+  'hevc_720p',
 ] as const
 export type CopyKind = (typeof COPY_KINDS)[number]
 

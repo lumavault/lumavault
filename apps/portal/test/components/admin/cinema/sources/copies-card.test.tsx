@@ -51,6 +51,10 @@ describe('CopiesCard', () => {
           kinds: [CopyKind.H264_1080P, CopyKind.H264_720P],
         },
         { displayTitle: 'Severance S01E02', kinds: [CopyKind.H264_480P] },
+        {
+          displayTitle: 'Sicario (2015)',
+          kinds: [CopyKind.HEVC_1080P, CopyKind.HEVC_720P],
+        },
       ],
       dolbyVision5Titles: ['The Batman (2022)'],
     })
@@ -59,12 +63,16 @@ describe('CopiesCard', () => {
       await card.findByRole('region', { name: 'Failed copies' }),
     )
     expect(statValue(card, 'Titles waiting')).toBe('214')
-    expect(statValue(card, 'Failed')).toBe('2')
+    expect(statValue(card, 'Failed')).toBe('3')
     expect(statValue(card, 'Space used')).toBe('412 GB')
     expect(card.getByText('4 titles not checked yet')).toBeInTheDocument()
     expect(
       failed.getAllByRole('listitem').map((item) => item.textContent),
-    ).toEqual(['Dune (2021)1080p720p', 'Severance S01E02480p'])
+    ).toEqual([
+      'Dune (2021)1080p720p',
+      'Severance S01E02480p',
+      'Sicario (2015)1080p HEVC720p HEVC',
+    ])
     const heldBack = within(
       card.getByRole('region', { name: 'Dolby Vision 5, no copies made' }),
     )

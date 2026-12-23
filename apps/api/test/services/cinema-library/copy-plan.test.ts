@@ -22,8 +22,8 @@ function video(overrides: Partial<ProbedVideo>): ProbedVideo {
   }
 }
 
-function sizes(probe: ProbedVideo, hevc4k = false): string[] {
-  return planCopies(probe, { hevc4k }).map(
+function sizes(probe: ProbedVideo, hevcCopies = false): string[] {
+  return planCopies(probe, { hevcCopies }).map(
     (copy) => `${copy.kind} ${copy.width}x${copy.height}`,
   )
 }
@@ -50,62 +50,68 @@ describe('planCopies', () => {
     )
   })
 
-  it('gives a 4K HEVC remux 1080p, 720p and 480p copies while the 4K rule is off', () => {
-    const remux = video({
-      width: 3840,
-      height: 2160,
-      codec: 'hevc',
-      range: 'pq',
-      bitrate: 60_000_000,
-    })
-    expect(sizes(remux)).toEqual([
-      'h264_1080p 1920x1080',
-      'h264_720p 1280x720',
-      'h264_480p 854x480',
-    ])
-    expect(planCopies(remux).map((copy) => copy.toneMap)).toEqual([
+  const H264_COPIES = [
+    'h264_1080p 1920x1080',
+    'h264_720p 1280x720',
+    'h264_480p 854x480',
+  ]
+  const webDl = video({
+    width: 3840,
+    height: 2160,
+    codec: 'hevc',
+    range: 'pq',
+    bitrate: 20_000_000,
+  })
+  const remux = { ...webDl, bitrate: 60_000_000 }
+
+  it('gives a 4K HEVC remux only H.264 copies while the HEVC rule is off, as it is by default', () => {
+    expect(sizes(remux)).toEqual(H264_COPIES)
+    const plan = planCopies(remux)
+    expect(plan).toEqual(planCopies(remux, { hevcCopies: false }))
+    expect(plan.map((copy) => copy.toneMap)).toEqual([
       'pq_to_sdr',
       'pq_to_sdr',
       'pq_to_sdr',
     ])
   })
 
-  it('adds the 4K HEVC copy last once the rule is on, only above 40 Mbps', () => {
-    const remux = video({
-      width: 3840,
-      height: 2160,
-      codec: 'hevc',
-      range: 'pq',
-      bitrate: 60_000_000,
-    })
-    const plan = planCopies(remux, { hevc4k: true })
-    expect(plan.at(-1)).toMatchObject({
-      kind: 'hevc_4k',
-      codec: 'hevc',
-      width: 3840,
-      height: 2160,
-      toneMap: 'none',
-    })
-    expect(
-      planCopies({ ...remux, bitrate: 30_000_000 }, { hevc4k: true }).map(
-        (copy) => copy.kind,
-      ),
-    ).not.toContain('hevc_4k')
+  it('adds 1080p and 720p HDR copies to a 4K HDR HEVC film after its H.264 ones', () => {
+    expect(sizes(webDl, true)).toEqual([
+      ...H264_COPIES,
+      'hevc_1080p 1920x1080',
+      'hevc_720p 1280x720',
+    ])
+    expect(planCopies(webDl, { hevcCopies: true }).slice(3)).toMatchObject([
+      { codec: 'hevc', averageBitrate: 7_000_000, toneMap: 'none' },
+      { codec: 'hevc', averageBitrate: 3_500_000, toneMap: 'none' },
+    ])
+    expect(sizes({ ...webDl, range: 'hlg' }, true)).toEqual(sizes(webDl, true))
+  })
+
+  it('adds the 4K HEVC copy last above 40 Mbps, also to a standard-range film', () => {
+    expect(sizes(remux, true)).toEqual([
+      ...sizes(webDl, true),
+      'hevc_4k 3840x2160',
+    ])
+    expect(sizes({ ...remux, range: 'sdr' }, true)).toEqual([
+      ...H264_COPIES,
+      'hevc_4k 3840x2160',
+    ])
+  })
+
+  it('gives no HEVC copy to AV1, H.264, 1080p or 4K standard-range WEB-DL originals', () => {
+    for (const probe of [
+      { ...remux, codec: 'av1' as const },
+      { ...remux, codec: 'h264' as const },
+      { ...remux, width: 1920, height: 1080 },
+      { ...webDl, range: 'sdr' as const },
+    ]) {
+      expect(sizes(probe, true)).toEqual(H264_COPIES)
+    }
   })
 
   it('gives a Dolby Vision 5 file no copies', () => {
-    expect(
-      planCopies(
-        video({
-          width: 3840,
-          height: 2160,
-          codec: 'hevc',
-          range: 'pq',
-          dolbyVisionProfile: 5,
-        }),
-        { hevc4k: true },
-      ),
-    ).toEqual([])
+    expect(sizes({ ...remux, dolbyVisionProfile: 5 }, true)).toEqual([])
   })
 
   it('gives a 480p H.264 file none and maps HLG for an HLG file', () => {
@@ -129,17 +135,22 @@ describe('listMediaFilesWantingCopies', () => {
     await database?.drop()
   })
 
+  type StoredVideo = Pick<ProbedVideo, 'width' | 'height'> & {
+    codec: string
+    videoRange?: ProbedVideo['range']
+  }
+
   async function addVariant(
     mediaFileId: string,
-    layout: { codec: string; width: number; height: number },
+    layout: StoredVideo,
   ): Promise<void> {
     const objectId = await claimObject(database, 1000n)
     await createVideoVariant(database.db, mediaFileId, objectId)
     await database.db.insert(cinemaObjectLayouts).values({
       objectId,
       sizeBytes: 1_000_000_000,
-      ...layout,
       videoRange: 'sdr',
+      ...layout,
       fragments: [],
     })
   }
@@ -147,7 +158,7 @@ describe('listMediaFilesWantingCopies', () => {
   let nextTmdbId = 1
 
   async function addFile(
-    original?: { codec: string; width: number; height: number },
+    original?: StoredVideo,
     matched = true,
   ): Promise<string> {
     const movie = matched ? await addMovie(database, nextTmdbId++) : null
@@ -166,9 +177,12 @@ describe('listMediaFilesWantingCopies', () => {
     return file!.id
   }
 
-  async function wanted(mediaFileId: string): Promise<string[] | undefined> {
+  async function wanted(
+    mediaFileId: string,
+    hevcCopies = false,
+  ): Promise<string[] | undefined> {
     const files = await listMediaFilesWantingCopies(database.db, {
-      hevc4k: false,
+      hevcCopies,
     })
     return files
       .find((file) => file.mediaFileId === mediaFileId)
@@ -202,6 +216,33 @@ describe('listMediaFilesWantingCopies', () => {
       'h264_720p',
       'h264_480p',
     ])
+  })
+
+  it('tells HDR copies from the H.264 copies of the same size, and stores them as failed', async () => {
+    const fileId = await addFile({
+      codec: 'hvc1.2.4.L153.B0',
+      width: 3840,
+      height: 1600,
+      videoRange: 'pq',
+    })
+    await addVariant(fileId, { codec: 'avc1.640028', width: 1920, height: 800 })
+    await addVariant(fileId, {
+      codec: 'hvc1.2.4.L93.B0',
+      width: 1280,
+      height: 534,
+      videoRange: 'pq',
+    })
+    expect(await wanted(fileId, true)).toEqual([
+      'h264_720p',
+      'h264_480p',
+      'hevc_1080p',
+    ])
+
+    await database.db
+      .update(cinemaMediaFiles)
+      .set({ failedCopyKinds: ['hevc_1080p', 'hevc_720p'] })
+      .where(eq(cinemaMediaFiles.id, fileId))
+    expect(await wanted(fileId, true)).toEqual(['h264_720p', 'h264_480p'])
   })
 
   it('leaves a file out while a copy has no saved layout, and unmatched files', async () => {
