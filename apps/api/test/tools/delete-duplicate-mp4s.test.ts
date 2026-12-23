@@ -189,6 +189,15 @@ describe('with --delete', () => {
       },
     ],
     [
+      'a file with one audio track only inside the MP4',
+      'some of its audio tracks are only in the MP4',
+      async (id: string) => {
+        await ctx.db
+          .insert(cinemaAudioTracks)
+          .values({ mediaFileId: id, streamIndex: 2 })
+      },
+    ],
+    [
       'a file whose HLS video was released',
       'some of its stored files are already released',
       async (_id: string, hls: string) => releaseObject(database, hls),

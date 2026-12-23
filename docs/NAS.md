@@ -507,8 +507,8 @@ cd ~/lumavault && sudo docker compose exec api node --conditions=@lumavault/dist
 ```
 
 It shows each MP4 it would keep and why, each MP4 it would delete, and the space that frees. It
-keeps the MP4 of any title that has no HLS video, has no audio track stored on its own, or has
-stored files that are already released.
+keeps the MP4 of any title that has no HLS video, has an audio track that is not stored on its
+own, has no audio track at all, or has stored files that are already released.
 
 > **Warning:** The next command deletes the listed MP4s for good. Anyone watching one of them at
 > that moment is cut off, so run it when nobody is watching. They can press play again to watch

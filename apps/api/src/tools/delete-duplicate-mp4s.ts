@@ -32,6 +32,9 @@ export function keepReason(mp4: StoredMp4): string | null {
   if (!mp4.hasStoredAudio) {
     return 'it has no audio track stored on its own'
   }
+  if (mp4.hasAudioOnlyInMp4) {
+    return 'some of its audio tracks are only in the MP4'
+  }
   if (mp4.hasReleasedObject) {
     return 'some of its stored files are already released'
   }

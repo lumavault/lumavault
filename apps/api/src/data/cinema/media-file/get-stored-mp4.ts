@@ -10,7 +10,16 @@ import {
 } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { and, eq, exists, isNotNull, or, sql, type SQL } from 'drizzle-orm'
+import {
+  and,
+  eq,
+  exists,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import { mediaFileObjects } from './get-media-file-objects.js'
@@ -26,6 +35,8 @@ export interface StoredMp4 {
   series: { title: string } | null
   hasHlsVideo: boolean
   hasStoredAudio: boolean
+  /** True when an audio track has no stored object, so it exists only inside the MP4. */
+  hasAudioOnlyInMp4: boolean
   /** True when any object the file owns, the MP4 included, is released or waits to be. */
   hasReleasedObject: boolean
 }
@@ -41,6 +52,15 @@ export async function listStoredMp4s(
   const objects = mediaFileObjects(db)
   const one = { one: sql`1` }
   const flag = (condition: SQL) => sql<boolean>`${condition}`
+  const hasAudio = (condition: SQL) =>
+    flag(
+      exists(
+        db
+          .select(one)
+          .from(cinemaAudioTracks)
+          .where(and(eq(cinemaAudioTracks.mediaFileId, f.id), condition)),
+      ),
+    )
 
   const rows = await db
     .select({
@@ -60,19 +80,8 @@ export async function listStoredMp4s(
             .where(eq(cinemaVideoVariants.mediaFileId, f.id)),
         ),
       ),
-      hasStoredAudio: flag(
-        exists(
-          db
-            .select(one)
-            .from(cinemaAudioTracks)
-            .where(
-              and(
-                eq(cinemaAudioTracks.mediaFileId, f.id),
-                isNotNull(cinemaAudioTracks.objectId),
-              ),
-            ),
-        ),
-      ),
+      hasStoredAudio: hasAudio(isNotNull(cinemaAudioTracks.objectId)),
+      hasAudioOnlyInMp4: hasAudio(isNull(cinemaAudioTracks.objectId)),
       hasReleasedObject: flag(
         exists(
           db
