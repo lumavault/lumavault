@@ -1054,7 +1054,7 @@ describe('one ladder per player', () => {
     }
   })
 
-  it('lists only the original in a master signed without a player, as downloads are', async () => {
+  it('lists only the original in a master signed without a player', async () => {
     const { file, objectIds } = await insertLadderTitle(
       'hevc_4k_hdr',
       'h264_1080p',
@@ -1062,6 +1062,25 @@ describe('one ladder per player', () => {
     const { levels } = await masterOf(file.id)
     expect(levels).toHaveLength(1)
     expect(levels[0]!.url).toContain(objectIds[0]!)
+  })
+
+  it('lists only the chosen video in a master signed for one, and nothing once it is gone', async () => {
+    const { file, objectIds } = await insertLadderTitle(
+      'hevc_4k_hdr',
+      'h264_1080p',
+      'h264_720p',
+    )
+    const player = { videoObjectId: objectIds[1]! }
+    const { url, body, levels } = await masterOf(file.id, { player })
+    expect(levels).toHaveLength(1)
+    expect(levels[0]!.url).toContain(objectIds[1]!)
+    expect(body).not.toContain(objectIds[0]!)
+    expect(body).not.toContain(objectIds[2]!)
+
+    await database.db
+      .delete(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.objectId, objectIds[1]!))
+    expect((await app.request(path(url))).status).toBe(404)
   })
 
   it('plays a title that is only 1080p at a 720p cap', async () => {

@@ -11,6 +11,7 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import {
@@ -19,6 +20,7 @@ import {
 } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -27,6 +29,7 @@ import {
   cinemaMovies,
   cinemaObjectLayouts,
   cinemaSeries,
+  cinemaSubtitleTracks,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
@@ -38,6 +41,7 @@ import { mountCinemaHlsRoutes } from '#/routers/cinema/hls.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { videoLayout, VIDEOS } from '#test/support/cinema-videos.js'
 import {
   createTestContext,
   signUp,
@@ -50,6 +54,7 @@ import {
   buildFmp4,
   bytes,
   colr,
+  eac3Fmp4,
   h264Fmp4,
   moov,
   visualEntry,
@@ -95,7 +100,11 @@ const IPHONE = {
   videoCodecs: ['h264', 'hevc'],
   audioCodecs: ['aac', 'ac3', 'eac3', 'flac'],
   containers: ['mp4', 'mov', 'hls'],
+  hdr: true,
+  dolbyVision: true,
+  maxQuality: QualityTier.QUALITY_TIER_4K,
 }
+const IPHONE_SDR = { ...IPHONE, hdr: false }
 const IPHONE_WITH_AV1 = {
   ...IPHONE,
   videoCodecs: [...IPHONE.videoCodecs, 'av1'],
@@ -277,6 +286,111 @@ async function insertFile(
     objectId: audioId,
   })
   return file!
+}
+
+const AUDIO_BYTES = 400
+const SUBTITLE_BYTES = 50
+// What every download of insertCopies' titles stores beside its video.
+const SHARED_BYTES = AUDIO_BYTES + SUBTITLE_BYTES
+
+/**
+ * A movie whose videos have the given sizes in bytes, the original first. It also has a surround
+ * track with an AAC fallback, one active subtitle and one released subtitle.
+ */
+async function insertCopies(
+  ...videos: Array<[name: keyof typeof VIDEOS, sizeBytes: number]>
+) {
+  const movie = await insertMovie()
+  const [file] = await database.db
+    .insert(cinemaMediaFiles)
+    .values({ filename: 'title.mkv', container: 'mp4', movieId: movie.id })
+    .returning()
+  const videoIds: string[] = []
+  for (const [name, sizeBytes] of videos) {
+    const objectId = `obj-${name}-${randomUUID()}`
+    await claim(objectId, sizeBytes)
+    await createObjectLayout(
+      database.db,
+      objectId,
+      videoLayout({ ...VIDEOS[name], sizeBytes }),
+    )
+    await createVideoVariant(database.db, file!.id, objectId)
+    videoIds.push(objectId)
+  }
+  const stored = async (kind: string, bytes: number) => {
+    const objectId = `obj-${kind}-${randomUUID()}`
+    await claim(objectId, bytes)
+    return objectId
+  }
+  const audioId = await stored('audio', AUDIO_BYTES)
+  const fallbackId = await stored('fallback', 100)
+  await saveLayout(audioId, eac3Fmp4())
+  await saveLayout(fallbackId, aacFmp4())
+  await database.db.insert(cinemaAudioTracks).values({
+    mediaFileId: file!.id,
+    streamIndex: 1,
+    language: 'en',
+    label: 'English',
+    codec: 'eac3',
+    channels: 6,
+    isDefault: true,
+    objectId: audioId,
+    aacFallbackObjectId: fallbackId,
+  })
+  const releasedId = await stored('released-subtitle', 9000)
+  for (const objectId of [
+    await stored('subtitle', SUBTITLE_BYTES),
+    releasedId,
+  ]) {
+    await database.db.insert(cinemaSubtitleTracks).values({
+      mediaFileId: file!.id,
+      objectId,
+      language: 'en',
+      label: 'English',
+    })
+  }
+  await database.db
+    .update(iamObjectClaims)
+    .set({ releasedAt: new Date() })
+    .where(eq(iamObjectClaims.objectId, releasedId))
+  return { target: movieRef(movie.id), videoIds }
+}
+
+type Capabilities = typeof IPHONE
+
+// Each option as its quality, video bytes and range, highest quality first.
+async function listOptions(
+  target: ReturnType<typeof movieRef>,
+  capabilities: Capabilities,
+) {
+  const { options } = await cinemaClient(alice.headers).getDownloadOptions({
+    target,
+    capabilities,
+  })
+  return options.map(({ quality, sizeBytes, hdr }) => [
+    quality,
+    Number(sizeBytes) - SHARED_BYTES,
+    hdr ? 'hdr' : 'sdr',
+  ])
+}
+
+// The video objects the master of a download in this quality lists.
+async function downloadedVideos(
+  target: ReturnType<typeof movieRef>,
+  capabilities: Capabilities,
+  maxQuality: QualityTier,
+) {
+  const { master } = await cinemaClient(alice.headers).startDownload({
+    target,
+    capabilities: { ...capabilities, maxQuality },
+  })
+  const response = await app.request(path(master!.url))
+  expect(response.status).toBe(200)
+  const body = await response.text()
+  const streams = body.matchAll(
+    /#EXT-X-(?:STREAM-INF|I-FRAME-STREAM-INF):[^\n]*?\n?[^\n]*objects\/([^/]+)\//g,
+  )
+  return [...new Set([...streams].map((match) => match[1]))]
 }
 
 // Stores bytes in the running test Gateway and claims them, returning the object ID.
@@ -636,6 +750,187 @@ describe('StartDownload', () => {
     } finally {
       stat.mockRestore()
       logs.restore()
+    }
+  })
+})
+
+describe('download quality', () => {
+  const {
+    QUALITY_TIER_4K: UHD,
+    QUALITY_TIER_1080P: FHD,
+    QUALITY_TIER_720P: HD,
+    QUALITY_TIER_480P: SD,
+  } = QualityTier
+
+  it('lists each quality with the size of what its download stores, and the master lists only that file', async () => {
+    const { target, videoIds } = await insertCopies(
+      ['h264_1080p', 9000],
+      ['h264_720p', 5000],
+      ['h264_480p', 3000],
+    )
+    // The size counts the stored surround track and the active subtitle, not the AAC fallback.
+    const { options } = await cinemaClient(alice.headers).getDownloadOptions({
+      target,
+      capabilities: IPHONE,
+    })
+    expect(options.map(({ sizeBytes }) => sizeBytes)).toEqual([
+      9450n,
+      5450n,
+      3450n,
+    ])
+    expect(await listOptions(target, IPHONE)).toEqual([
+      [FHD, 9000, 'sdr'],
+      [HD, 5000, 'sdr'],
+      [SD, 3000, 'sdr'],
+    ])
+    expect(await eventsFor(alice.id)).toEqual([])
+
+    // A cap above the best quality gives the best one.
+    for (const [cap, index] of [
+      [UHD, 0],
+      [FHD, 0],
+      [HD, 1],
+      [SD, 2],
+    ] as const) {
+      expect(await downloadedVideos(target, IPHONE, cap)).toEqual([
+        videoIds[index],
+      ])
+    }
+  })
+
+  it('takes the smaller of a 4K original and its 4K copy', async () => {
+    const { target, videoIds } = await insertCopies(
+      ['hevc_4k_hdr_remux', 70_000],
+      ['h264_1080p', 6000],
+      ['hevc_4k_hdr', 20_000],
+    )
+    expect(await listOptions(target, IPHONE)).toEqual([
+      [UHD, 20_000, 'hdr'],
+      [FHD, 6000, 'sdr'],
+    ])
+    expect(await downloadedVideos(target, IPHONE, UHD)).toEqual([videoIds[2]])
+  })
+
+  it('takes the smaller of a 1080p HEVC original and its H.264 copy, whichever that is', async () => {
+    for (const [original, copy, smaller] of [
+      [4000, 6000, 0],
+      [8000, 6000, 1],
+    ] as const) {
+      const { target, videoIds } = await insertCopies(
+        ['hevc_1080p', original],
+        ['h264_1080p', copy],
+      )
+      expect(await listOptions(target, IPHONE)).toEqual([
+        [FHD, Math.min(original, copy), 'sdr'],
+      ])
+      expect(await downloadedVideos(target, IPHONE, FHD)).toEqual([
+        videoIds[smaller],
+      ])
+    }
+  })
+
+  it('takes the HDR copy at 1080p and 720p on a device that shows HDR, and the H.264 copy on one that does not', async () => {
+    const { target, videoIds } = await insertCopies(
+      ['hevc_4k_hdr', 20_000],
+      ['h264_1080p', 6000],
+      ['h264_720p', 3000],
+      ['h264_480p', 1500],
+      ['hevc_1080p_hdr', 8000],
+      ['hevc_720p_hdr', 4000],
+    )
+    expect(await listOptions(target, IPHONE)).toEqual([
+      [UHD, 20_000, 'hdr'],
+      [FHD, 8000, 'hdr'],
+      [HD, 4000, 'hdr'],
+      [SD, 1500, 'sdr'],
+    ])
+    expect(await downloadedVideos(target, IPHONE, FHD)).toEqual([videoIds[4]])
+    expect(await downloadedVideos(target, IPHONE, HD)).toEqual([videoIds[5]])
+
+    expect(await listOptions(target, IPHONE_SDR)).toEqual([
+      [FHD, 6000, 'sdr'],
+      [HD, 3000, 'sdr'],
+      [SD, 1500, 'sdr'],
+    ])
+    expect(await downloadedVideos(target, IPHONE_SDR, FHD)).toEqual([
+      videoIds[1],
+    ])
+    expect(await downloadedVideos(target, IPHONE_SDR, HD)).toEqual([
+      videoIds[2],
+    ])
+  })
+
+  it('gives an HDR original no such preference over a smaller H.264 copy', async () => {
+    const { target } = await insertCopies(
+      ['hevc_1080p_hdr', 9000],
+      ['h264_1080p', 6000],
+    )
+    expect(await listOptions(target, IPHONE)).toEqual([[FHD, 6000, 'sdr']])
+  })
+
+  it('offers an HDR original on a standard-range screen when the title has nothing else', async () => {
+    const { target, videoIds } = await insertCopies(['hevc_4k_hdr', 20_000])
+    expect(await listOptions(target, IPHONE_SDR)).toEqual([
+      [UHD, 20_000, 'hdr'],
+    ])
+    expect(await downloadedVideos(target, IPHONE_SDR, FHD)).toEqual([
+      videoIds[0],
+    ])
+  })
+
+  it('downloads the copy of a title whose original the device cannot play', async () => {
+    const { target, videoIds } = await insertCopies(
+      ['av1_4k_hdr', 15_000],
+      ['h264_1080p', 6000],
+    )
+    expect(await listOptions(target, IPHONE)).toEqual([[FHD, 6000, 'sdr']])
+    expect(await downloadedVideos(target, IPHONE, UHD)).toEqual([videoIds[1]])
+  })
+
+  it('takes the next quality down for one the title lacks, and the lowest when all are above it', async () => {
+    const { target, videoIds } = await insertCopies(
+      ['hevc_4k_hdr', 20_000],
+      ['h264_720p', 3000],
+    )
+    expect(await downloadedVideos(target, IPHONE, FHD)).toEqual([videoIds[1]])
+    expect(await downloadedVideos(target, IPHONE, SD)).toEqual([videoIds[1]])
+  })
+
+  it('refuses a download that names no quality, and lists options without one', async () => {
+    const { target } = await insertCopies(['h264_1080p', 9000])
+    const client = cinemaClient(alice.headers)
+    const unset = {
+      ...IPHONE,
+      maxQuality: QualityTier.QUALITY_TIER_UNSPECIFIED,
+    }
+    for (const capabilities of [unset, undefined]) {
+      const err = await catchConnectError(
+        client.startDownload({ target, capabilities }),
+      )
+      expect(err?.code).toBe(Code.InvalidArgument)
+    }
+    expect(await eventsFor(alice.id)).toEqual([])
+    expect(await listOptions(target, unset)).toHaveLength(1)
+  })
+
+  it('refuses options without Cinema access, for a missing title and for one the device cannot play', async () => {
+    const { target } = await insertCopies(['av1_4k_hdr', 15_000])
+    const cases: [Headers, ReturnType<typeof movieRef>, Code][] = [
+      [photosOnlyMember.headers, target, Code.PermissionDenied],
+      [alice.headers, movieRef(randomUUID()), Code.NotFound],
+      [alice.headers, target, Code.FailedPrecondition],
+    ]
+    for (const [headers, title, code] of cases) {
+      const err = await catchConnectError(
+        cinemaClient(headers).getDownloadOptions({
+          target: title,
+          capabilities: IPHONE,
+        }),
+      )
+      expect(err?.code).toBe(code)
+      expect(err?.findDetails(NoPlayableSourceErrorSchema)).toHaveLength(
+        code === Code.FailedPrecondition ? 1 : 0,
+      )
     }
   })
 })

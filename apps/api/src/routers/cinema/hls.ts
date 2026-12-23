@@ -53,9 +53,14 @@ export interface MasterPlayer {
   cap: QualityCap
 }
 
+/** The one video a master lists, signed into its link. */
+export interface ChosenVideo {
+  videoObjectId: string
+}
+
 export interface MasterLinkOptions {
   // Without a player, the master lists only the original.
-  player?: MasterPlayer
+  player?: MasterPlayer | ChosenVideo
   ttlSeconds?: number
 }
 
@@ -153,13 +158,14 @@ function signHlsPath(
   return `${apiUrl}${CINEMA_HLS_PATH}${relPath}?${query}`
 }
 
-function encodePlayer(player: MasterPlayer): string {
+function encodePlayer(player: MasterPlayer | ChosenVideo): string {
   return Buffer.from(JSON.stringify(player)).toString('base64url')
 }
 
 // Only read once the link's signature proves this API wrote it.
-function decodePlayer(param: string): MasterPlayer {
-  return JSON.parse(Buffer.from(param, 'base64url').toString()) as MasterPlayer
+function decodePlayer(param: string): MasterPlayer | ChosenVideo {
+  return JSON.parse(Buffer.from(param, 'base64url').toString()) as
+    MasterPlayer | ChosenVideo
 }
 
 // The link's expiry in epoch seconds when it is authentic and current, else the status to return.
@@ -414,7 +420,7 @@ export async function loadLadderVideos(
   }))
 }
 
-/** Signs a Cinema media file ID and its player into an HLS master playlist URL, by default for 6 hours. */
+/** Signs a Cinema media file ID and what to list into an HLS master playlist URL, by default for 6 hours. */
 export function createHlsUrlSigner(
   ctx: Pick<ModuleContext, 'config'>,
   now: () => number = Date.now,
@@ -497,16 +503,20 @@ export function mountCinemaHlsRoutes(
     if ('status' in verified) {
       return c.body(null, verified.status)
     }
-    const variants = await listVideoVariantsByMediaFileId(ctx.db, mediaFileId)
-    if (variants.length === 0) {
-      return c.body(null, 404)
-    }
     const player =
       playerParam === undefined ? undefined : decodePlayer(playerParam)
-    // Without a player only the original is listed, so no copy needs reading.
-    const videoObjectIds = (player ? variants : variants.slice(0, 1)).map(
-      (variant) => variant.objectId,
-    )
+    const variants = await listVideoVariantsByMediaFileId(ctx.db, mediaFileId)
+    const allObjectIds = variants.map((variant) => variant.objectId)
+    // Only a player's ladder needs every video. A chosen video that is gone leaves nothing to
+    // list, since a download must never switch to another file.
+    const videoObjectIds = !player
+      ? allObjectIds.slice(0, 1)
+      : 'videoObjectId' in player
+        ? allObjectIds.filter((id) => id === player.videoObjectId)
+        : allObjectIds
+    if (videoObjectIds.length === 0) {
+      return c.body(null, 404)
+    }
     const [allTracks, subtitleTracks] = await Promise.all([
       listAudioTracksByMediaFileId(ctx.db, mediaFileId),
       listActiveSubtitleTracksByMediaFileId(ctx.db, mediaFileId),
@@ -528,9 +538,10 @@ export function mountCinemaHlsRoutes(
       loadLadderVideos(ctx.db, loadLayouts, videoObjectIds),
       loadLayouts(audioObjectIds, logUnreadLayout),
     ])
-    const videos = player
-      ? planLadder(stored, player.profile, player.cap).videos
-      : stored
+    const videos =
+      player && 'profile' in player
+        ? planLadder(stored, player.profile, player.cap).videos
+        : stored
     // Copies keep the original's frame rate, so every line names the same one. hls.js never
     // switches up to a line with a lower or missing rate, and even rounding would make one lower.
     const frameRate = stored.find(({ layout }) => layout?.frameRate)?.layout
