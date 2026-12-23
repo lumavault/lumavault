@@ -341,8 +341,15 @@
     {
       "idx": 48,
       "version": "7",
-      "when": 1798010839256,
-      "tag": "0048_eviction_score_required",
+      "when": 1798010959909,
+      "tag": "0048_hdr_copy_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798012314882,
+      "tag": "0049_eviction_score_required",
       "breakpoints": true
     }
   ]

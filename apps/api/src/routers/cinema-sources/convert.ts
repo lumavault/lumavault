@@ -1182,6 +1182,8 @@ const COPY_KIND_TO_WIRE: Record<CopyKindValue, CopyKind> = {
   h264_720p: CopyKind.H264_720P,
   h264_480p: CopyKind.H264_480P,
   hevc_4k: CopyKind.HEVC_4K,
+  hevc_1080p: CopyKind.HEVC_1080P,
+  hevc_720p: CopyKind.HEVC_720P,
 }
 
 const VIDEO_CODEC_TO_WIRE: Record<

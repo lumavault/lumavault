@@ -1,5 +1,5 @@
 {
-  "id": "b5950183-2532-4d4e-8256-960ab552c6dc",
+  "id": "1ef004af-a55a-46b2-b2ef-90a5b6612f29",
   "prevId": "7a81e1d5-5593-45b4-81bd-64abb0f6e363",
   "version": "7",
   "dialect": "postgresql",
@@ -671,11 +671,11 @@
         },
         "media_files_failed_copy_kinds_known": {
           "name": "media_files_failed_copy_kinds_known",
-          "value": "\"cinema\".\"media_files\".\"failed_copy_kinds\" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k']::text[]"
+          "value": "\"cinema\".\"media_files\".\"failed_copy_kinds\" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k', 'hevc_1080p', 'hevc_720p']::text[]"
         },
         "media_files_pending_copy_kinds_known": {
           "name": "media_files_pending_copy_kinds_known",
-          "value": "\"cinema\".\"media_files\".\"pending_copy_kinds\" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k']::text[]"
+          "value": "\"cinema\".\"media_files\".\"pending_copy_kinds\" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k', 'hevc_1080p', 'hevc_720p']::text[]"
         },
         "media_files_conversion_rule_version_positive": {
           "name": "media_files_conversion_rule_version_positive",
@@ -3949,13 +3949,13 @@
           "name": "keep_score",
           "type": "double precision",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "factors": {
           "name": "factors",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         }
       },
       "indexes": {
