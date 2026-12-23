@@ -33,7 +33,7 @@ import {
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
 import { QualityMenu, type QualityChoice } from './quality-menu'
-import { loadQualityCap, saveQualityCap } from './quality-prefs'
+import { loadQualityCap, saveQualityCap, tierOfSize } from './quality-prefs'
 import {
   fileAudioLanguage,
   isForeignAudio,
@@ -551,6 +551,7 @@ export function Player({
   const quality: QualityChoice = {
     tiers: qualityTiers,
     cap: qualityCap,
+    playing: tierOfSize(state.videoWidth, state.videoHeight),
     disabled: recovering,
     onSelect: (cap) => void changeQuality(cap),
   }

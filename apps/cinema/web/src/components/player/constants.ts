@@ -78,6 +78,14 @@ export const QUALITY_TIER_LABELS: Record<QualityTier, string> = {
   [QualityTier.QUALITY_TIER_480P]: '480p',
 }
 
+// Where each tier above 480p starts, highest first. Same rule as TIER_MIN_SIZE in the API, so the
+// size on screen gets the name the menu lists it under.
+export const QUALITY_TIER_MIN_SIZES = [
+  { tier: QualityTier.QUALITY_TIER_4K, width: 3200, height: 1800 },
+  { tier: QualityTier.QUALITY_TIER_1080P, width: 1600, height: 900 },
+  { tier: QualityTier.QUALITY_TIER_720P, width: 1100, height: 650 },
+]
+
 // Base language whose tracks the subtitle picker lists before Show more.
 export const SUBTITLE_SHORT_LIST_LANGUAGE = 'en'
 

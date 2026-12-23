@@ -19,6 +19,8 @@ export interface QualityChoice {
   tiers: readonly QualityTier[]
   // The highest tier to play. Unspecified means Auto.
   cap: QualityTier
+  // The tier on screen. Unspecified while it is not known.
+  playing: QualityTier
   // True while a reload is under way, which would overwrite a new choice.
   disabled: boolean
   onSelect: (cap: QualityTier) => void
@@ -37,10 +39,12 @@ export function QualityMenu({
   align?: 'start' | 'end'
   triggerClassName?: string
 }) {
-  const { tiers, cap, disabled, onSelect } = quality
+  const { tiers, cap, playing, disabled, onSelect } = quality
   if (tiers.length < 2) {
     return null
   }
+  const auto = QualityTier.QUALITY_TIER_UNSPECIFIED
+  const showPlaying = cap === auto && playing !== auto
   return (
     <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
@@ -58,13 +62,15 @@ export function QualityMenu({
             value={String(effectiveCap(cap, tiers))}
             onValueChange={(value) => onSelect(Number(value))}
           >
-            {[QualityTier.QUALITY_TIER_UNSPECIFIED, ...tiers].map((tier) => (
+            {[auto, ...tiers].map((tier) => (
               <DropdownMenuRadioItem
                 key={tier}
                 value={String(tier)}
                 closeOnClick
               >
-                {QUALITY_TIER_LABELS[tier]}
+                {tier === auto && showPlaying
+                  ? `${QUALITY_TIER_LABELS[auto]} (${QUALITY_TIER_LABELS[playing]})`
+                  : QUALITY_TIER_LABELS[tier]}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

@@ -9,7 +9,11 @@ import {
   QUALITY_CAP_STORAGE_KEY,
   TOUCH_ONLY_QUERY,
 } from '#/components/player/constants'
-import { effectiveCap, loadQualityCap } from '#/components/player/quality-prefs'
+import {
+  effectiveCap,
+  loadQualityCap,
+  tierOfSize,
+} from '#/components/player/quality-prefs'
 import {
   findVideo,
   hlsSource,
@@ -20,6 +24,7 @@ import {
   failVideo,
   loadVideo,
   playTo,
+  resizeVideo,
   stubMediaPlayback,
 } from '#test/support/video'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -96,8 +101,34 @@ describe('quality menu', () => {
     await openMenu()
     expect(
       screen.getAllByRole('menuitemradio').map((item) => item.textContent),
-    ).toEqual(['Auto', '1080p', '720p'])
-    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
+    ).toEqual(['Auto (4K)', '1080p', '720p'])
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Auto (4K)' }),
+    ).toBeChecked()
+  })
+
+  it('shows the resolution on screen beside Auto, also when it changes with the menu open', async () => {
+    renderPlayer((req) => playbackFor(req))
+    const video = await findStream(AUTO)
+    await openMenu()
+    const auto = screen.getAllByRole('menuitemradio')[0]!
+    expect(auto).toHaveTextContent(/^Auto$/)
+
+    loadVideo(video, { videoWidth: 1920, videoHeight: 800 })
+    expect(auto).toHaveTextContent(/^Auto \(1080p\)$/)
+    resizeVideo(video, 854, 356)
+    expect(auto).toHaveTextContent(/^Auto \(480p\)$/)
+  })
+
+  it('says only Auto while another quality is picked', async () => {
+    renderPlayer((req) => playbackFor(req))
+    showVideo(await findStream(AUTO))
+
+    await pick('720p')
+    showVideo(await findStream(HD))
+
+    await openMenu()
+    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeVisible()
   })
 
   it('reloads at the same position with the new cap and remembers it', async () => {
@@ -149,7 +180,9 @@ describe('quality menu', () => {
     expect(await screen.findByText("Couldn't change the quality")).toBeVisible()
     expect(await findVideo()).toBe(video)
     await openMenu()
-    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Auto (4K)' }),
+    ).toBeChecked()
     expect(loadQualityCap()).toBe(AUTO)
   })
 
@@ -249,7 +282,7 @@ describe('quality menu', () => {
     const video = await findStream(AUTO)
     showVideo(video)
 
-    await pick('Auto')
+    await pick('Auto (4K)')
     await new Promise((resolve) => setTimeout(resolve, 20))
 
     expect(getPlayback).toHaveBeenCalledTimes(1)
@@ -313,5 +346,14 @@ describe('quality preference', () => {
     expect(effectiveCap(HD, [FHD, HD])).toBe(HD)
     expect(effectiveCap(UHD, [FHD, HD])).toBe(FHD)
     expect(effectiveCap(SD, [FHD, HD])).toBe(HD)
+  })
+
+  it('names a picture size as the menu does, by width or height', () => {
+    expect(tierOfSize(3840, 1600)).toBe(UHD)
+    expect(tierOfSize(1920, 800)).toBe(FHD)
+    expect(tierOfSize(1440, 1080)).toBe(FHD)
+    expect(tierOfSize(1280, 534)).toBe(HD)
+    expect(tierOfSize(854, 480)).toBe(SD)
+    expect(tierOfSize(0, 0)).toBe(AUTO)
   })
 })
