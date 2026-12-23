@@ -76,8 +76,7 @@ public struct CinemaHomeView: View {
                                         safeLeading: safeLeading,
                                         safeTrailing: safeTrailing,
                                         isRegularWidth: isRegularWidth,
-                                        onAction: handleContinueWatchingAction,
-                                        onOpenDetails: handleRoute
+                                        onAction: handleContinueWatchingAction
                                     )
 
                                 case .posters(let cards):
@@ -87,8 +86,7 @@ public struct CinemaHomeView: View {
                                         safeLeading: safeLeading,
                                         safeTrailing: safeTrailing,
                                         isRegularWidth: isRegularWidth,
-                                        onSelect: { handleRoute($0.route) },
-                                        onPlayMovie: { router.play(.movie(id: $0)) }
+                                        onSelect: { handleRoute($0.route) }
                                     )
                                 }
                             }
@@ -397,7 +395,6 @@ private struct ContinueWatchingRowView: View {
     let safeTrailing: CGFloat
     let isRegularWidth: Bool
     let onAction: (ContinueWatchingAction) -> Void
-    let onOpenDetails: (CinemaDetailRoute) -> Void
 
     private func select(_ item: ContinueWatchingCard) {
         if let action = item.primaryAction {
@@ -467,22 +464,7 @@ private struct ContinueWatchingRowView: View {
                             }
                             .buttonStyle(.card)
                             .disabled(item.primaryAction == nil)
-                            .contextMenu {
-                                if item.isAvailable {
-                                    Button {
-                                        select(item)
-                                    } label: {
-                                        Label("Resume", systemImage: "play.fill")
-                                    }
-                                }
-                                if let route = item.detailRoute {
-                                    Button {
-                                        onOpenDetails(route)
-                                    } label: {
-                                        Label("View Details", systemImage: "info.circle")
-                                    }
-                                }
-                            }
+                            .cardMenu(item.menu)
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title)
@@ -546,6 +528,7 @@ private struct ContinueWatchingRowView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(item.primaryAction == nil)
+                        .cardMenu(item.menu)
                         #endif
                     }
                 }
@@ -587,7 +570,6 @@ private struct PosterRowView: View {
     let safeTrailing: CGFloat
     let isRegularWidth: Bool
     let onSelect: (HomePosterCard) -> Void
-    let onPlayMovie: (String) -> Void
 
     private var posterWidth: CGFloat {
         #if os(tvOS)
@@ -637,20 +619,7 @@ private struct PosterRowView: View {
                                 .frame(width: posterWidth, height: posterWidth * 1.5)
                             }
                             .buttonStyle(.card)
-                            .contextMenu {
-                                if case .movie(let movieID) = item.route {
-                                    Button {
-                                        onPlayMovie(movieID)
-                                    } label: {
-                                        Label("Play", systemImage: "play.fill")
-                                    }
-                                }
-                                Button {
-                                    onSelect(item)
-                                } label: {
-                                    Label("View Details", systemImage: "info.circle")
-                                }
-                            }
+                            .cardMenu(item.menu)
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title)
@@ -699,6 +668,7 @@ private struct PosterRowView: View {
                             .frame(width: posterWidth, alignment: .leading)
                         }
                         .buttonStyle(.plain)
+                        .cardMenu(item.menu)
                         #endif
                     }
                 }

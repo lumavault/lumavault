@@ -126,7 +126,6 @@ public final class SeriesDetailViewModel {
     public let seriesID: String
     public private(set) var state: SeriesDetailState = .loading
     public var selectedSeasonNumber: UInt32?
-    public private(set) var updatingEpisodeIDs: Set<String> = []
     public private(set) var actionError: String?
 
     private let client: any CinemaLibraryClient
@@ -169,47 +168,6 @@ public final class SeriesDetailViewModel {
 
     public func selectSeason(_ seasonNumber: UInt32) {
         selectedSeasonNumber = seasonNumber
-    }
-
-    public func toggleEpisodeWatched(episodeID: String) async {
-        guard case .loaded(var model) = state,
-              !updatingEpisodeIDs.contains(episodeID) else {
-            return
-        }
-
-        var currentWatched = false
-        for season in model.seasons {
-            if let match = season.episodes.first(where: { $0.id == episodeID }) {
-                currentWatched = match.hasProgress && match.progress.finished
-                break
-            }
-        }
-
-        updatingEpisodeIDs.insert(episodeID)
-        actionError = nil
-        defer { updatingEpisodeIDs.remove(episodeID) }
-
-        do {
-            let response = try await client.setWatched(
-                target: .episode(id: episodeID),
-                watched: !currentWatched
-            )
-            for sIndex in model.seasons.indices {
-                if let eIndex = model.seasons[sIndex].episodes.firstIndex(where: { $0.id == episodeID }) {
-                    if response.hasProgress {
-                        model.seasons[sIndex].episodes[eIndex].progress = response.progress
-                    } else {
-                        model.seasons[sIndex].episodes[eIndex].clearProgress()
-                    }
-                    break
-                }
-            }
-            state = .loaded(model)
-        } catch let error as ConnectError {
-            actionError = UserFacingError.message(for: error, fallback: "Could not update watched status.")
-        } catch {
-            actionError = UserFacingError.message(for: error, fallback: "Could not update watched status.")
-        }
     }
 
     private func load(showLoading: Bool) async {

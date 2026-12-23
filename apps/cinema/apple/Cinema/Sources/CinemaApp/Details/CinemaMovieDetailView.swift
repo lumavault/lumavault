@@ -136,7 +136,13 @@ public struct CinemaMovieDetailView: View {
 
                                     Menu {
                                         Button {
-                                            Task { await viewModel.toggleWatched() }
+                                            Task {
+                                                await viewModel.toggleWatched()
+                                                // Cards on other screens show this movie's watch state.
+                                                if viewModel.actionError == nil {
+                                                    router.noteTitleStateChanged()
+                                                }
+                                            }
                                         } label: {
                                             Label(
                                                 movie.isWatched ? "Mark Unwatched" : "Mark Watched",

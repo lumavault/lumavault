@@ -63,6 +63,66 @@ struct PlayerSessionModelTests {
         #expect(client.progressReports().last == RecordedProgress(target: .movie(id: "m-1"), positionMs: 60_000, durationMs: 300_000))
     }
 
+    @Test @MainActor func startingFromTheBeginningKeepsTheSavedPointUntilPlaybackMoves() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m1?token=t1",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 45_000,
+                durationMs: 300_000,
+                movieTitle: "Arrival"
+            )
+        )
+
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            startFromBeginning: true,
+            clock: { clock.now }
+        )
+        await model.load()
+        #expect(model.prepareInitialSeekOnReady(durationMs: 300_000) == 0)
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 300_000)
+
+        // Closing the player before anything plays leaves the saved 45 seconds alone.
+        await model.handleTimeTick(positionMs: 0, durationMs: 300_000, isPlaying: false)
+        await model.handlePause()
+        #expect(client.progressReports().isEmpty)
+
+        // Once playback moves, progress saves as usual.
+        await model.handleTimeTick(positionMs: 2_000, durationMs: 300_000, isPlaying: true)
+        await model.handlePause()
+        #expect(client.progressReports().last == RecordedProgress(target: .movie(id: "m-1"), positionMs: 2_000, durationMs: 300_000))
+    }
+
+    @Test @MainActor func retryingAFailedStartFromTheBeginningStillStartsAtZero() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueueError(ConnectError(code: .unavailable, message: "server is down"))
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m1?token=t1",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 45_000,
+                durationMs: 300_000,
+                movieTitle: "Arrival"
+            )
+        )
+
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            startFromBeginning: true,
+            clock: { clock.now }
+        )
+        await model.load()
+        await model.retry()
+
+        #expect(model.prepareInitialSeekOnReady(durationMs: 300_000) == 0)
+    }
+
     @Test @MainActor func refreshesExpiredStreamLinkAndPreservesPosition() async {
         let clock = MutableClock(Date(timeIntervalSince1970: 10_000))
         let client = FakePlayerCinemaClient()
@@ -644,6 +704,14 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
         Lumavault_Cinema_V1_SetWatchedResponse()
     }
+
+    func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse {
+        Lumavault_Cinema_V1_GetMyListIdsResponse()
+    }
+
+    func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
+
+    func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
 }
 
 // Finished downloads play from the device, online or offline.
