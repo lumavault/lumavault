@@ -141,7 +141,8 @@ public final class DownloadStarter {
         } catch {
             return Self.startMessage(for: error)
         }
-        guard engine.openCount == openCount else { return nil }
+        // Another page may have started this title meanwhile.
+        guard engine.openCount == openCount, !isListed(target) else { return nil }
         guard let best = choices.first else { return Self.failedMessage }
         guard choices.count > 1 else {
             return await send(target, quality: best.quality, season: season, openCount: openCount)

@@ -212,6 +212,20 @@ struct DownloadStarterTests {
         #expect(client.startedDownloads().isEmpty)
     }
 
+    @Test func aTitleStartedElsewhereWhileTheQualitiesLoadAsksNothing() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let client = Self.asking()
+        client.beforeOptionsReturn = { try? await h.engine.start(DownloadEngineHarness.movie("m1")) }
+        let starter = Self.starter(h, client: client)
+
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+
+        #expect(starter.question == nil)
+        #expect(!starter.isStarting(.movie(id: "m1")))
+        #expect(try h.saved().count == 1)
+    }
+
     @Test func aSignOutWhileTheQuestionIsOpenDropsTheAnswer() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
