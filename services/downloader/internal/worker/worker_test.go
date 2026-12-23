@@ -344,7 +344,7 @@ type copyConverter struct{}
 
 func (copyConverter) Convert(ctx context.Context, src, dir, _ string) (convert.HLS, error) {
 	convert.EnterStage(ctx, convert.StageEncoding)
-	convert.EnterStage(ctx, convert.StageFinishing)
+	convert.EnterStage(ctx, convert.StageAudio)
 	return writeHLS(src, dir, []convert.AudioTrack{copyAudio})
 }
 

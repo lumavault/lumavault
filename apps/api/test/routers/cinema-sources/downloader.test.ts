@@ -2931,7 +2931,8 @@ describe('live stats', () => {
     for (const step of [
       DownloadStep.WAITING_FOR_CONVERSION,
       DownloadStep.CONVERTING,
-      DownloadStep.FINISHING_CONVERSION,
+      DownloadStep.CONVERTING_AUDIO,
+      DownloadStep.EXTRACTING_SUBTITLES,
     ]) {
       await sourcesClient(admin.headers).reportDownloadProgress({
         jobId,
@@ -2940,7 +2941,7 @@ describe('live stats', () => {
         step,
       })
     }
-    expect((await jobRow(jobId)).downloaderStep).toBe('finishing_conversion')
+    expect((await jobRow(jobId)).downloaderStep).toBe('extracting_subtitles')
     const { events } = await sourcesClient(admin.headers).getDownloadJobEvents({
       jobId,
     })
@@ -2950,7 +2951,8 @@ describe('live stats', () => {
     expect(steps).toEqual([
       DownloadStep.WAITING_FOR_CONVERSION,
       DownloadStep.CONVERTING,
-      DownloadStep.FINISHING_CONVERSION,
+      DownloadStep.CONVERTING_AUDIO,
+      DownloadStep.EXTRACTING_SUBTITLES,
     ])
   })
 

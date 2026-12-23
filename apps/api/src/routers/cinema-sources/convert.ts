@@ -421,7 +421,8 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
   copying: ViewerStep.FINISHING_UP,
   waiting_for_conversion: ViewerStep.FINISHING_UP,
-  finishing_conversion: ViewerStep.FINISHING_UP,
+  converting_audio: ViewerStep.FINISHING_UP,
+  extracting_subtitles: ViewerStep.FINISHING_UP,
 }
 
 /**
@@ -597,7 +598,8 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
   copying: DownloadStep.COPYING,
   waiting_for_conversion: DownloadStep.WAITING_FOR_CONVERSION,
-  finishing_conversion: DownloadStep.FINISHING_CONVERSION,
+  converting_audio: DownloadStep.CONVERTING_AUDIO,
+  extracting_subtitles: DownloadStep.EXTRACTING_SUBTITLES,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -1291,7 +1293,7 @@ export interface DownloadJobStatsValue {
   swarm: TorrentSwarmValue | null
 }
 
-/** How far a job's main conversion is, as the downloader reports it. */
+/** How far a job's current conversion step is, as the downloader reports it. */
 export interface ConversionProgressValue {
   /** Whole percent of the source converted, 0 to 100. */
   percent: number

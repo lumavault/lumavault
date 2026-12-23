@@ -60,7 +60,8 @@ const SAVING_JOB = log([
   [16, { case: 'stallEnded', value: {} }],
   [30, step(DownloadStep.WAITING_FOR_CONVERSION)],
   [50, step(DownloadStep.CONVERTING)],
-  [70, step(DownloadStep.FINISHING_CONVERSION)],
+  [70, step(DownloadStep.CONVERTING_AUDIO)],
+  [73, step(DownloadStep.EXTRACTING_SUBTITLES)],
   [75, step(DownloadStep.SAVING)],
   [
     80,
@@ -100,8 +101,12 @@ describe('jobTimings', () => {
       },
       { step: DownloadStep.CONVERTING, span: { ms: 20_000, open: false } },
       {
-        step: DownloadStep.FINISHING_CONVERSION,
-        span: { ms: 5_000, open: false },
+        step: DownloadStep.CONVERTING_AUDIO,
+        span: { ms: 3_000, open: false },
+      },
+      {
+        step: DownloadStep.EXTRACTING_SUBTITLES,
+        span: { ms: 2_000, open: false },
       },
       { step: DownloadStep.SAVING, span: { ms: 20_000, open: true } },
       { step: 'storageWait', span: { ms: 5_000, open: false } },

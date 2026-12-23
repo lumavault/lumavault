@@ -28,7 +28,7 @@ type lease struct {
 	live  bool
 	meter meter
 	swarm func() *cinemav1.TorrentSwarm
-	// conversion is set while the main conversion reports progress on a source of known length.
+	// conversion is set while a conversion step reports progress on a source of known length.
 	conversion *conversion
 	// saving is set at the Saving step once the files to save are known.
 	saving *saving
@@ -41,7 +41,8 @@ type saving struct {
 	meter       meter
 }
 
-// conversion is how far the main conversion is into the source, and its speed meter.
+// conversion is how far the current conversion step is through its work, counted in source
+// time, and its speed meter.
 type conversion struct {
 	done, length time.Duration
 	meter        meter
@@ -168,8 +169,9 @@ func (l *lease) servingStarted() {
 	}
 }
 
-// converted records how far the main conversion is into a source of length. A zero length ends
-// it, and so does one too short to count in microseconds. It is the job's convert.ProgressFunc.
+// converted records how far the current conversion step is through work of length. A zero length
+// ends it, and so does one too short to count in microseconds, so the next step starts from zero
+// with its own speed. It is the job's convert.ProgressFunc.
 func (l *lease) converted(done, length time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -254,7 +256,7 @@ type leaseState struct {
 	choice     *cinemav1.TorrentFileChoice
 	// stats is nil while the candidate's fetch is not live.
 	stats *cinemav1.DownloadJobStats
-	// conversion is nil unless the main conversion reports progress.
+	// conversion is nil unless a conversion step reports progress.
 	conversion *cinemav1.ConversionProgress
 	// saving is nil unless the job saves its files.
 	saving *cinemav1.SavingProgress
