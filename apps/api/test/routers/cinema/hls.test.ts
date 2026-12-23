@@ -967,6 +967,30 @@ describe('one ladder per player', () => {
     expect(body).toContain('VIDEO-RANGE=PQ,FRAME-RATE=24.000')
   })
 
+  it('keeps a device that plays HEVC on a 1080p HEVC original on Auto until the 1080p copy exists', async () => {
+    const h264Only = { ...CHROME_SDR, videoCodecs: ['h264'] }
+    const partial = await insertLadderTitle('hevc_1080p', 'h264_480p')
+    expect(await sizes(partial.file.id, CHROME_SDR, null)).toEqual([
+      '1920x1080',
+    ])
+    expect(await sizes(partial.file.id, h264Only, null)).toEqual(['854x480'])
+
+    const complete = await insertLadderTitle(
+      'hevc_1080p',
+      'h264_480p',
+      'h264_1080p',
+    )
+    for (const profile of [CHROME_SDR, h264Only]) {
+      const { levels } = await masterOf(complete.file.id, {
+        player: { profile, cap: null },
+      })
+      expect(levels.map((level) => level.url.split('/').at(-2))).toEqual([
+        complete.objectIds[2],
+        complete.objectIds[1],
+      ])
+    }
+  })
+
   it('gives Apple TV a remux and its 4K copy on Auto, highest first with an I-frame playlist each', async () => {
     const { file, objectIds } = await insertLadderTitle(
       'hevc_4k_hdr_remux',

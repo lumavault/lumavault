@@ -1,0 +1,4 @@
+ALTER TABLE "cinema"."media_files" DROP CONSTRAINT "media_files_failed_copy_kinds_known";--> statement-breakpoint
+ALTER TABLE "cinema"."media_files" DROP CONSTRAINT "media_files_pending_copy_kinds_known";--> statement-breakpoint
+ALTER TABLE "cinema"."media_files" ADD CONSTRAINT "media_files_failed_copy_kinds_known" CHECK ("cinema"."media_files"."failed_copy_kinds" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k', 'hevc_1080p', 'hevc_720p']::text[]);--> statement-breakpoint
+ALTER TABLE "cinema"."media_files" ADD CONSTRAINT "media_files_pending_copy_kinds_known" CHECK ("cinema"."media_files"."pending_copy_kinds" <@ array['h264_1080p', 'h264_720p', 'h264_480p', 'hevc_4k', 'hevc_1080p', 'hevc_720p']::text[]);

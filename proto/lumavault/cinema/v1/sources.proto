@@ -448,15 +448,17 @@ enum VideoRange {
   VIDEO_RANGE_HLG = 3;
 }
 
-// A quality copy of a stored file: an H.264 copy at one quality tier, or the 4K HEVC 10-bit
-// copy of a remux. An HEVC or AV1 original's own-size H.264 copy is the H.264 kind of its own
-// tier.
+// A quality copy of a stored file: an H.264 copy at one quality tier, or an HEVC 10-bit copy
+// that keeps the range of a 4K HEVC original. An HEVC or AV1 original's own-size H.264 copy is
+// the H.264 kind of its own tier.
 enum CopyKind {
   COPY_KIND_UNSPECIFIED = 0;
   COPY_KIND_H264_1080P = 1;
   COPY_KIND_H264_720P = 2;
   COPY_KIND_H264_480P = 3;
   COPY_KIND_HEVC_4K = 4;
+  COPY_KIND_HEVC_1080P = 5;
+  COPY_KIND_HEVC_720P = 6;
 }
 
 // How a copy maps the source's dynamic range.

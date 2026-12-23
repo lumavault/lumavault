@@ -17,8 +17,8 @@ import {
   COPY_BUFFER_SECONDS,
   COPY_KIND_SPECS,
   DOLBY_VISION_NO_COPIES,
-  HEVC_4K_COPY_ENABLED,
   HEVC_4K_COPY_MIN_SOURCE_BITRATE,
+  HEVC_COPIES_ENABLED,
   TIER_MIN_SIZE,
   TIERS,
 } from './constants.js'
@@ -54,7 +54,7 @@ export interface PlannedCopy {
 }
 
 export interface CopyRuleOptions {
-  hevc4k: boolean
+  hevcCopies: boolean
 }
 
 /** A media file and the copies it still wants, in the order to make them. */
@@ -74,7 +74,7 @@ export function qualityTier(width: number, height: number): QualityTier {
 /** Every copy the video gets, in the order to make them. */
 export function planCopies(
   video: ProbedVideo,
-  options: CopyRuleOptions = { hevc4k: HEVC_4K_COPY_ENABLED },
+  options: CopyRuleOptions = { hevcCopies: HEVC_COPIES_ENABLED },
 ): PlannedCopy[] {
   if (video.dolbyVisionProfile === DOLBY_VISION_NO_COPIES) {
     return []
@@ -86,9 +86,13 @@ export function planCopies(
     spec.codec === 'h264'
       ? TIERS.indexOf(spec.tier) > rank ||
         (spec.tier === tier && video.codec !== 'h264')
-      : options.hevc4k &&
+      : options.hevcCopies &&
         tier === '4k' &&
-        video.bitrate > HEVC_4K_COPY_MIN_SOURCE_BITRATE,
+        // Players can't switch between AV1 and HEVC mid-film.
+        video.codec === 'hevc' &&
+        (spec.tier === '4k'
+          ? video.bitrate > HEVC_4K_COPY_MIN_SOURCE_BITRATE
+          : video.range !== 'sdr'),
   )
   return wanted.map((spec) => {
     const scale = Math.min(
