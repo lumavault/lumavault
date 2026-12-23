@@ -72,7 +72,7 @@ describe('access', () => {
   ][] = [
     [
       'CreateApiKey',
-      (c) => c.createApiKey({ name: 'ingest', kind: ApiKeyKind.SUPER_ADMIN }),
+      (c) => c.createApiKey({ name: 'backup', kind: ApiKeyKind.SUPER_ADMIN }),
     ],
     ['ListApiKeys', (c) => c.listApiKeys({})],
     ['RevokeApiKey', (c) => c.revokeApiKey({ apiKeyId: randomUUID() })],
@@ -107,7 +107,7 @@ describe('CreateApiKey', () => {
   it('returns a key that works on the next RPC and is listed without its secret', async () => {
     const client = iamClient(app, superAdmin.headers)
     const { key } = await client.createApiKey({
-      name: '  ingest  ',
+      name: '  backup  ',
       description: 'home server',
       expiresAt: inDays(180),
       kind: ApiKeyKind.SUPER_ADMIN,
@@ -120,7 +120,7 @@ describe('CreateApiKey', () => {
     const { apiKeys } = await client.listApiKeys({})
     const listed = apiKeys.find((k) => key.startsWith(`lvk_${k.shortId}_`))
     expect(listed).toMatchObject({
-      name: 'ingest',
+      name: 'backup',
       description: 'home server',
       kind: ApiKeyKind.SUPER_ADMIN,
       owner: {

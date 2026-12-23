@@ -107,8 +107,8 @@ async function storeObject(): Promise<string> {
 interface FileOptions {
   /** Null for a file with no probed quality. */
   preset?: '1080p' | '4k' | null
-  /** Added with the ingest tool, so no job made it. */
-  ingested?: boolean
+  /** No download job made the file. */
+  jobless?: boolean
   ruleVersion?: number | null
   hls?: boolean
   matched?: boolean
@@ -147,7 +147,7 @@ async function addMovieFile(options: FileOptions = {}) {
       .insert(cinemaVideoVariants)
       .values({ mediaFileId: file!.id, objectId: await storeObject() })
   }
-  if (!options.ingested) {
+  if (!options.jobless) {
     await ctx.db.insert(cinemaDownloadJobs).values({
       tmdbMovieId: tmdbId,
       displayTitle: `Movie ${tmdbId}`,
@@ -425,8 +425,8 @@ describe('redownloadOldFiles', () => {
     })
   })
 
-  it('leaves files added with the ingest tool alone', async () => {
-    const file = await addMovieFile({ ingested: true })
+  it('leaves files with no download job alone', async () => {
+    const file = await addMovieFile({ jobless: true })
 
     expect((await redownloadOldFiles(ctx)).queued).toBe(0)
     expect(await redownloadsFor(file.tmdbId)).toHaveLength(0)

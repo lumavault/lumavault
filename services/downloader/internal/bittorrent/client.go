@@ -24,8 +24,8 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 )
 
-// Sample clips shipped with releases, the same pattern as SAMPLE_RE in
-// apps/cinema/ingest/src/constants.ts.
+// Sample clips shipped with releases: the word sample on its own in a name, set off by spaces or
+// punctuation.
 var samplePattern = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])sample(?:$|[\s._\-\])])`)
 
 // Config sets up the client.
@@ -424,9 +424,9 @@ func (t *Torrent) Listing(chosen *torrent.File) (files []ListedFile, chosenIndex
 	return files, chosenIndex
 }
 
-// Sidecars returns the loose subtitle files that belong to video, by the ingest tool's rule in
-// apps/cinema/ingest/src/scan.ts: every subtitle file when the torrent has one video, otherwise
-// those beside it named after it, such as Show.S01E02.en.srt beside Show.S01E02.mkv.
+// Sidecars returns the loose subtitle files that belong to video: every subtitle file when the
+// torrent has one video, otherwise those beside it named after it, such as Show.S01E02.en.srt
+// beside Show.S01E02.mkv.
 func (t *Torrent) Sidecars(video *torrent.File) []*torrent.File {
 	files := t.Files()
 	paths := make([]string, len(files))

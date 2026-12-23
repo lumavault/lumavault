@@ -164,7 +164,7 @@ func videoPieceArgs(src string, v Stream, dst string) []string {
 
 // videoArgs returns ffmpeg arguments that write the video stream v of src, with the codec
 // arguments given, to a video-only fragmented MP4 split at keyframes into fragments of at least
-// 2 seconds. It ports videoRenditionArgs in apps/cinema/ingest/src/ffmpeg.ts.
+// 2 seconds.
 func videoArgs(src string, v Stream, dst string, codec ...string) []string {
 	args := []string{
 		"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(v.Index),
@@ -193,8 +193,7 @@ func aacFallbackArgs(src string, a Stream, dst string) []string {
 }
 
 // audioArgs returns ffmpeg arguments that write the audio stream a of src, with the codec
-// arguments given, to an audio-only fragmented MP4 split every few seconds. It ports
-// audioRenditionArgs in apps/cinema/ingest/src/ffmpeg.ts.
+// arguments given, to an audio-only fragmented MP4 split every few seconds.
 func audioArgs(src string, a Stream, dst string, codec ...string) []string {
 	args := []string{
 		"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(a.Index),
