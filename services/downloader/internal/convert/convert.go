@@ -10,15 +10,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/gpu"
 )
 
 // ErrNoVideo marks a file with no video stream to convert.
@@ -54,6 +57,11 @@ type Converter struct {
 	limits limits
 	light  lane
 	heavy  lane
+
+	// gpu says which GPU features the copies may use, none unless WithGPU sets them.
+	gpuMu sync.Mutex
+	gpu   gpu.Support
+	log   *slog.Logger
 }
 
 // New returns a Converter that runs at most light conversions that copy the video at once,
