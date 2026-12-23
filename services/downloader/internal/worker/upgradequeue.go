@@ -65,21 +65,19 @@ func newUpgradeState() upgradeState {
 	return upgradeState{hold: &sync.Mutex{}, made: make(chan struct{})}
 }
 
-// skipRun gives up the copies of the next run, for reason.
-func (e *copyEntry) skipRun(reason cinemav1.CopySkipReason, why string, log *slog.Logger) {
-	run := e.nextRun()
-	for _, c := range run {
+// skip gives up copies, for reason.
+func (e *copyEntry) skip(copies []queuedCopy, reason cinemav1.CopySkipReason, why string, log *slog.Logger) {
+	for _, c := range copies {
 		log.Warn("copy skipped", "kind", c.Kind.String(), "reason", reason.String(), "err", why)
 		e.Upgrade.Skipped = append(e.Upgrade.Skipped, queuedSkip{Kind: c.Kind, Reason: reason, Error: why})
 	}
-	made := slices.IndexFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
-	e.Copies = slices.Delete(e.Copies, made, made+len(run))
+	e.dropCopies(copies)
 }
 
 // skipUnmade gives up every copy not made yet, for reason.
 func (e *copyEntry) skipUnmade(reason cinemav1.CopySkipReason, why string, log *slog.Logger) {
 	for !e.encoded() {
-		e.skipRun(reason, why, log)
+		e.skip(e.nextRun(), reason, why, log)
 	}
 }
 

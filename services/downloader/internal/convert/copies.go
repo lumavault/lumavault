@@ -183,7 +183,7 @@ func (j *Copies) Done() bool {
 // copy in one ffmpeg run and adds it to their files. After an error the same chunk can be tried
 // again. When the GPU turns out to have stopped working, or breaks a copy's rate cap, H.264 copies
 // start over on the CPU, since one file cannot mix two encoders. HEVC copies then end with
-// ErrNeedsGPU or the broken cap.
+// ErrNeedsGPU, or an OverCapError for the copy over its cap.
 func (j *Copies) EncodeNext(ctx context.Context) error {
 	if j.Done() {
 		return nil
@@ -201,14 +201,16 @@ func (j *Copies) EncodeNext(ctx context.Context) error {
 		j.took += time.Since(started)
 		return nil
 	}
-	if errors.Is(err, errOverCap) && !j.hevc() {
+	var over *OverCapError
+	overCap := errors.As(err, &over)
+	if overCap && !j.hevc() {
 		j.c.log.Warn("the GPU cannot keep this video's copies under their rate caps, starting them over on the CPU", "error", err)
 		j.gpu.QuickSyncH264 = false
 		j.startedOver = true
 		j.restart()
 		return nil
 	}
-	if ctx.Err() == nil && j.hevc() && !errors.Is(err, errOverCap) {
+	if ctx.Err() == nil && j.hevc() && !overCap {
 		if works := j.c.recheckGPU(ctx); !works.QuickSyncHEVC {
 			return fmt.Errorf("%w: %w", ErrNeedsGPU, err)
 		}
@@ -303,7 +305,7 @@ func (j *Copies) encodeChunk(ctx context.Context, end int) error {
 		// Quick Sync plans its bits from one frame rate per chunk, so a video whose frame rate
 		// changes can get far too many. x264 goes by the real frame times.
 		if j.quickSync() && done[i].overCap(j.copies[i]) {
-			return fmt.Errorf("%w: %s peaks at %d bits per second, over %d", errOverCap, filepath.Base(j.Paths[i]), done[i].peak/constants.CopyCapSeconds, j.copies[i].MaxBitrate)
+			return &OverCapError{Copy: j.copies[i], Peak: done[i].peak / constants.CopyCapSeconds}
 		}
 	}
 	j.out = done

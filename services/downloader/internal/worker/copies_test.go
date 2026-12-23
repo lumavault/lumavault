@@ -330,6 +330,50 @@ func TestAFailedRunCostsOnlyItsOwnCopies(t *testing.T) {
 	}
 }
 
+func TestACopyOverItsCapCostsOnlyItself(t *testing.T) {
+	over := &convert.OverCapError{Copy: convert.Copy{Width: 1280, Height: 720, HEVC: true, AverageBitrate: 800_000, MaxBitrate: 1_600_000}}
+	for name, job := range map[string]*cinemav1.DownloadTask{"new title": task("job-1", "link"), "upgrade": upgradeTask("job-1", "link")} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := localFile(t, 1000)
+			api := hdrCopyAPI(job)
+			// The H.264 run takes two chunks, then the HDR run uses its three tries up.
+			enc := &fakeEncoder{errs: []error{nil, nil, over, over, over}}
+			h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
+			h.waitDone(t, 1)
+			waitFor(t, "the queue to empty", h.queueEmpty)
+			h.shutdown()
+			failed := hdr720.String() + " " + cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED.String()
+			if name == "upgrade" {
+				finish := api.finish("job-1")
+				if got := copyKinds(finish); !slices.Equal(got, []cinemav1.CopyKind{kind720, kind480, hdr1080, hdr4K}) {
+					t.Errorf("finished with copies %v, want all but the 720p HDR one", got)
+				}
+				if got := skips(finish); !slices.Equal(got, []string{failed}) {
+					t.Errorf("skipped %q, want %q", got, failed)
+				}
+				return
+			}
+			api.waitCalls(t, "add "+kind720.String(), "add "+kind480.String(), "skip "+failed, "add "+hdr1080.String(), "add "+hdr4K.String())
+		})
+	}
+}
+
+func TestAFailedRunLeavesNoFiles(t *testing.T) {
+	w := &Worker{log: slog.New(slog.DiscardHandler), copies: newCopyQueue(t.TempDir(), slog.New(slog.DiscardHandler))}
+	w.startCopies = (&fakeEncoder{errs: []error{nil, errors.New("one"), errors.New("two"), errors.New("three")}}).start
+	e := &copyEntry{dir: t.TempDir(), Copies: []queuedCopy{{Kind: hdr720, Copy: convert.Copy{Width: 1280, Height: 720, HEVC: true}}}}
+	if err := os.WriteFile(e.videoPath(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := w.encodeRun(context.Background(), e, e.nextRun(), w.log)
+	if failed == nil || err != nil {
+		t.Fatalf("encodeRun() = %v, %v, want a failed run", failed, err)
+	}
+	if left, _ := filepath.Glob(e.path("copy.*")); len(left) > 0 {
+		t.Errorf("files left behind: %q", left)
+	}
+}
+
 func TestEachRunsCopiesAreNamedOnTheJob(t *testing.T) {
 	l := &lease{}
 	var named []cinemav1.CopyKind

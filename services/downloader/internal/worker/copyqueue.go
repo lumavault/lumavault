@@ -95,6 +95,17 @@ func firstRun(left []queuedCopy) []queuedCopy {
 	return left[:end]
 }
 
+// dropCopies takes gone out of Copies. It makes a new slice, since gone is often part of the old one.
+func (e *copyEntry) dropCopies(gone []queuedCopy) {
+	var left []queuedCopy
+	for _, c := range e.Copies {
+		if !slices.ContainsFunc(gone, func(g queuedCopy) bool { return g.Kind == c.Kind }) {
+			left = append(left, c)
+		}
+	}
+	e.Copies = left
+}
+
 // save writes the entry to its folder, whole or not at all.
 func (e *copyEntry) save() error {
 	raw, err := json.Marshal(e)

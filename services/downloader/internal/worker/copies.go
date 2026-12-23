@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -168,10 +169,11 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 				return err
 			}
 			if failed != nil {
-				for _, c := range run {
+				lost := lostCopies(run, failed)
+				for _, c := range lost {
 					w.skipCopy(ctx, e, c.Kind, skipReason(failed), failed, log)
 				}
-				e.Copies = e.Copies[len(run):]
+				e.dropCopies(lost)
 				w.saveEntry(e, log)
 			}
 			continue
@@ -213,8 +215,20 @@ func skipReason(err error) cinemav1.CopySkipReason {
 	return cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED
 }
 
-// encodeRun encodes run, e's next copies, and counts the run. It returns failed when they will not
-// come, and err when a later try may work.
+// lostCopies are the copies of run that will not come because of err. One over its rate cap costs the
+// title only itself, and the others are made again without it.
+func lostCopies(run []queuedCopy, err error) []queuedCopy {
+	var over *convert.OverCapError
+	if errors.As(err, &over) {
+		if i := slices.IndexFunc(run, func(c queuedCopy) bool { return c.Copy == over.Copy }); i >= 0 {
+			return run[i : i+1]
+		}
+	}
+	return run
+}
+
+// encodeRun encodes run, e's next copies, and counts the run. It returns failed when run cannot be
+// made as it is, and err when a later try may work.
 func (w *Worker) encodeRun(ctx context.Context, e *copyEntry, run []queuedCopy, log *slog.Logger) (failed, err error) {
 	// Counted before the encode, so a run that never comes back stays counted. Any end this
 	// process sees, a clean stop included, takes it off again.
@@ -233,6 +247,13 @@ func (w *Worker) encodeRun(ctx context.Context, e *copyEntry, run []queuedCopy, 
 		return nil, err
 	}
 	log.Error("quality copies failed", "err", err)
+	// The space held is only enough for one run's files.
+	for _, c := range run {
+		path := filepath.Join(e.dir, convert.CopyFileName(c.Copy))
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Warn("could not delete a failed copy", "err", err)
+		}
+	}
 	return err, nil
 }
 

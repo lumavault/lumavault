@@ -524,6 +524,26 @@ func TestCopiesStartOverOnTheCPUWhenTheGPUBreaksTheirCap(t *testing.T) {
 	}
 }
 
+func TestAnHEVCCopyOverItsCapIsNamed(t *testing.T) {
+	video := clip(t, "color=gray:s=640x360:r=24:d=4,noise=alls=60:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-pix_fmt", "yuv420p")
+	fakeGPU(t, filepath.Join(t.TempDir(), "broken"), "_qsv")
+	c := New(1).WithGPU(gpu.Support{QuickSyncHEVC: true}, slog.New(slog.DiscardHandler))
+	fits := Copy{Width: 320, Height: 180, HEVC: true, AverageBitrate: 40_000_000, MaxBitrate: 60_000_000}
+	// Noise cannot be made this small.
+	over := Copy{Width: 640, Height: 360, HEVC: true, AverageBitrate: 10_000, MaxBitrate: 15_000}
+	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{fits, over})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var broke *OverCapError
+	if err := j.EncodeNext(context.Background()); !errors.As(err, &broke) || broke.Copy != over {
+		t.Errorf("EncodeNext() = %v, want an OverCapError for the 360p copy", err)
+	}
+	if j.next != 0 || j.startedOver {
+		t.Errorf("next = %d, startedOver = %v; want no chunk made and no start over", j.next, j.startedOver)
+	}
+}
+
 func TestCopiesStartOverWhenOnlyTheGPUToneMapBreaks(t *testing.T) {
 	video := clip(t, "testsrc2=s=640x360:r=24:d=2", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p")
 	broken := filepath.Join(t.TempDir(), "broken")

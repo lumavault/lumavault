@@ -91,8 +91,9 @@ func (w *Worker) runUpgradeCopies(ctx context.Context) {
 		var err error
 		for err == nil && !e.encoded() {
 			var failed error
-			if failed, err = w.encodeRun(turn, e, e.nextRun(), log); failed != nil {
-				e.skipRun(skipReason(failed), failed.Error(), log)
+			run := e.nextRun()
+			if failed, err = w.encodeRun(turn, e, run, log); failed != nil {
+				e.skip(lostCopies(run, failed), skipReason(failed), failed.Error(), log)
 				w.saveEntry(e, log)
 			}
 		}
