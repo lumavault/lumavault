@@ -1343,11 +1343,15 @@ describe('qualities and players', () => {
         target,
         capabilities: { ...HLS_BROWSER, maxQuality },
       })
-      expect(await masterBody(playback.sources[0]!.url)).not.toContain('PQ')
+      expect(await masterBody(playback.sources[0]!.url)).not.toContain(
+        'VIDEO-RANGE=PQ',
+      )
       return masterBody(playback.airplaySource!.url)
     }
     expect(await at(QualityTier.QUALITY_TIER_4K)).toContain('VIDEO-RANGE=PQ')
-    expect(await at(QualityTier.QUALITY_TIER_1080P)).not.toContain('PQ')
+    expect(await at(QualityTier.QUALITY_TIER_1080P)).not.toContain(
+      'VIDEO-RANGE=PQ',
+    )
   })
 
   it('refuses Dolby Vision 5 as Apple only where it is not decoded, and logs no playback', async () => {

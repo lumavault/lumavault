@@ -46,6 +46,18 @@ export const VIDEOS = {
     height: 2160,
     videoRange: 'pq',
   },
+  hevc_1080p_hdr: {
+    codec: 'hvc1.2.4.L120.B0',
+    width: 1920,
+    height: 1080,
+    videoRange: 'pq',
+  },
+  hevc_720p_hdr: {
+    codec: 'hvc1.2.4.L93.B0',
+    width: 1280,
+    height: 720,
+    videoRange: 'pq',
+  },
   hevc_1080p: { codec: 'hvc1.1.6.L120.90', width: 1920, height: 1080 },
   h264_4k: { codec: 'avc1.640033', width: 3840, height: 2160 },
   h264_1080p: { codec: 'avc1.640028', width: 1920, height: 1080 },

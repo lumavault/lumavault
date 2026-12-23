@@ -116,6 +116,47 @@ describe('planLadder', () => {
     }
   })
 
+  it('uses the original ladder at a lower cap only when it has a copy of that tier', () => {
+    const film = videos(
+      'hevc_4k_hdr',
+      ...COPIES,
+      'hevc_1080p_hdr',
+      'hevc_720p_hdr',
+    )
+    const hdrCopies = ['hevc_1080p_hdr', 'hevc_720p_hdr']
+    expect(rungs(film, APPLE_TV, null)).toEqual(['hevc_4k_hdr', ...hdrCopies])
+    expect(rungs(film, APPLE_TV, '4k')).toEqual(['hevc_4k_hdr', ...hdrCopies])
+    expect(rungs(film, APPLE_TV, '1080p')).toEqual(hdrCopies)
+    expect(rungs(film, APPLE_TV, '720p')).toEqual(['hevc_720p_hdr'])
+    expect(rungs(film, APPLE_TV, '480p')).toEqual(['h264_480p'])
+    for (const cap of [null, '4k', '1080p'] as const) {
+      expect(rungs(film, CHROME_SDR, cap)).toEqual([...COPIES])
+    }
+    // A tier with both an HDR and a standard-range copy is listed once.
+    expect(planLadder(film, APPLE_TV, null).tiers).toEqual([
+      '4k',
+      '1080p',
+      '720p',
+      '480p',
+    ])
+
+    // The original itself is no copy, so a 1080p HDR original leaves the cap to H.264.
+    const smaller = videos('hevc_1080p_hdr', ...COPIES)
+    expect(rungs(smaller, APPLE_TV, '1080p')).toEqual([...COPIES])
+  })
+
+  it('keeps a copy of another range out of the original ladder', () => {
+    const stored = videos('hevc_4k_hdr', 'hevc_1080p')
+    expect(rungs(stored, APPLE_TV, null)).toEqual(['hevc_4k_hdr'])
+  })
+
+  it('gives the original to a player that decodes only a copy of it on no ladder', () => {
+    const hevcOnly = { ...APPLE_TV, videoCodecs: ['hevc'] }
+    expect(rungs(videos('h264_4k', 'hevc_1080p'), hevcOnly, null)).toEqual([
+      'h264_4k',
+    ])
+  })
+
   it('plays the smallest video when the cap is below every one', () => {
     expect(rungs(videos('h264_4k', 'h264_1080p'), CHROME_SDR, '480p')).toEqual([
       'h264_1080p',

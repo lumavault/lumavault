@@ -986,6 +986,40 @@ describe('one ladder per player', () => {
     expect(iframes.map((match) => match[1])).toEqual(originalLadder)
   })
 
+  it('gives Apple TV the HDR copies of a 4K HDR film at the tiers it has them, and an SDR browser the H.264 ones', async () => {
+    const { file } = await insertLadderTitle(
+      'hevc_4k_hdr',
+      'h264_1080p',
+      'h264_720p',
+      'h264_480p',
+      'hevc_1080p_hdr',
+      'hevc_720p_hdr',
+    )
+    const listed = async (
+      profile: typeof APPLE_TV,
+      cap: '1080p' | '480p' | null,
+    ) => {
+      const { levels } = await masterOf(file.id, { player: { profile, cap } })
+      return levels.map(
+        (level) => `${level.height} ${level.attrs['VIDEO-RANGE']}`,
+      )
+    }
+    expect(await listed(APPLE_TV, null)).toEqual([
+      '2160 PQ',
+      '1080 PQ',
+      '720 PQ',
+    ])
+    expect(await listed(APPLE_TV, '1080p')).toEqual(['1080 PQ', '720 PQ'])
+    expect(await listed(APPLE_TV, '480p')).toEqual(['480 SDR'])
+    for (const cap of [null, '1080p'] as const) {
+      expect(await listed(CHROME_SDR, cap)).toEqual([
+        '1080 SDR',
+        '720 SDR',
+        '480 SDR',
+      ])
+    }
+  })
+
   // hls.js skips an up-switch to a level whose frame rate is lower or missing.
   it('gives every quality one frame rate when the original was read before rates were saved', async () => {
     const { file, objectIds } = await insertLadderTitle(

@@ -1,6 +1,9 @@
 // The rules for which of a file's videos one player is offered. A player switches only within one
 // ladder, since hls.js never changes codec or dynamic range while playing.
-import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
+import type {
+  ObjectLayout,
+  VideoRangeValue,
+} from '#/data/cinema/object-layout/types.js'
 import {
   qualityTier,
   TIERS,
@@ -63,8 +66,9 @@ export function videoTier(
 /**
  * Picks the ladder for one player and cap from a file's videos, the original first. The H.264
  * ladder holds the standard-range H.264 videos. The original ladder holds an HDR or non-H.264
- * original and its 4K HEVC copy, and wins at a 4K cap, on Auto when it has two rungs, or when
- * there is no H.264 video. With nothing the player surely plays, it gets the original to try.
+ * original and its HEVC copies of the same range. It wins at a 4K cap, at a lower cap when it has
+ * a copy of that tier, on Auto when it has two rungs, or when there is no H.264 video. With
+ * nothing the player surely plays, it gets the original to try.
  */
 export function planLadder(
   videos: readonly LadderVideo[],
@@ -73,7 +77,9 @@ export function planLadder(
 ): Ladder {
   const original = videos.slice(0, 1)
   const playable = videos.filter(({ layout }) => playsVideo(player, layout))
-  if (playable.length === 0) {
+  const h264Ladder = playable.filter(isBrowserSafe)
+  const originalLadder = originalLadderOf(original[0], playable)
+  if (h264Ladder.length === 0 && originalLadder.length === 0) {
     return {
       videos: original,
       tiers: tiersOf(original),
@@ -82,26 +88,41 @@ export function planLadder(
         dolbyVisionProfile(original[0]?.layout?.codec) !== null,
     }
   }
-  const h264Ladder = playable.filter(isBrowserSafe)
-  // An H.264 original belongs to the H.264 ladder, so its 4K HEVC copy must not displace it.
-  // When the player cannot play another original, its 4K copy alone still stands in for it.
-  const originalLadder = original.some(isBrowserSafe)
-    ? []
-    : playable.filter((video) => !isBrowserSafe(video))
+  const hasCopyAtCap = originalLadder.some(
+    (video) => video !== original[0] && videoTier(video.layout) === cap,
+  )
   const useOriginal =
     originalLadder.length > 0 &&
-    (cap === '4k' ||
-      (cap === null && originalLadder.length > 1) ||
-      h264Ladder.length === 0)
+    (h264Ladder.length === 0 ||
+      cap === '4k' ||
+      (cap === null ? originalLadder.length > 1 : hasCopyAtCap))
   return {
     videos: applyCap(useOriginal ? originalLadder : h264Ladder, cap),
-    tiers: tiersOf(playable),
+    tiers: tiersOf([...h264Ladder, ...originalLadder]),
     appleDevicesOnly: false,
   }
 }
 
+// The playable videos beside the H.264 ones. An H.264 original belongs to the H.264 ladder, so a
+// HEVC copy of it must not displace it. Copies stand in for an original the player cannot play.
+function originalLadderOf(
+  original: LadderVideo | undefined,
+  playable: readonly LadderVideo[],
+): LadderVideo[] {
+  if (!original || isBrowserSafe(original)) {
+    return []
+  }
+  const ladder = playable.filter((video) => !isBrowserSafe(video))
+  const range = videoRange(original.layout ?? ladder[0]?.layout)
+  return ladder.filter(({ layout }) => videoRange(layout) === range)
+}
+
+function videoRange(layout: ObjectLayout | undefined): VideoRangeValue {
+  return layout?.videoRange ?? 'sdr'
+}
+
 function isStandardRange(layout: ObjectLayout): boolean {
-  return (layout.videoRange ?? 'sdr') === 'sdr'
+  return videoRange(layout) === 'sdr'
 }
 
 function isBrowserSafe({ layout }: LadderVideo): boolean {
