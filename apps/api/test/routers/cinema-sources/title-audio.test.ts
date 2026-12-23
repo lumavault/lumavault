@@ -162,10 +162,10 @@ describe('audio languages on GetRequestStatuses', () => {
       { language: 'fr', label: "Director's Commentary" },
     )
     await addTracks(files[1]!.id, { language: 'ja' }, { language: null })
-    await addTracks(files[2]!.id, { language: 'ko' })
-    const stored = await seed.insertMovie({ originalLanguage: 'tl' })
+    await addTracks(files[2]!.id, { language: 'fil' })
+    const stored = await seed.insertMovie({ originalLanguage: 'sh' })
     const movieFile = await seed.attachFile({ movieId: stored.id })
-    await addTracks(movieFile.id, { language: 'fil' })
+    await addTracks(movieFile.id, { language: 'sr-Latn' })
 
     expect(
       await audioOf(
@@ -180,12 +180,30 @@ describe('audio languages on GetRequestStatuses', () => {
       { original: 'ja', main: '', stored: ['ja', 'en'] },
       { original: 'ja', main: '', stored: ['ja', 'und'] },
       { original: 'ja', main: '', stored: [] },
-      { original: 'ja', main: '', stored: ['ko'] },
-      // A Tagalog track is tagged fil, but reads as the code the title uses.
-      { original: 'tl', main: '', stored: ['tl'] },
+      { original: 'ja', main: '', stored: ['tl'] },
+      { original: 'sh', main: '', stored: ['sh'] },
     ])
     expect(seriesLanguage).not.toHaveBeenCalled()
     expect(movieLanguage).not.toHaveBeenCalled()
+  })
+
+  it('looks up only a few titles on TMDB at a time', async () => {
+    let running = 0
+    let most = 0
+    movieLanguage.mockImplementation(async (id) => {
+      most = Math.max(most, ++running)
+      await new Promise((resolve) => setImmediate(resolve))
+      running--
+      return id % 2 ? 'te' : 'hi'
+    })
+    const ids = Array.from({ length: 25 }, (_, i) => 900_000 + i)
+    const audio = await audioOf(alice, ...ids.map(movie))
+    movieLanguage.mockImplementation(async () => 'te')
+
+    expect(audio.map((a) => a.original)).toEqual(
+      ids.map((id) => (id % 2 ? 'te' : 'hi')),
+    )
+    expect(most).toBe(10)
   })
 
   it('answers without the original language while TMDB is down', async () => {

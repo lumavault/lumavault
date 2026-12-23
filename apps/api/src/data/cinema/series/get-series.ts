@@ -225,6 +225,28 @@ export async function getSeriesNeedingArt(
   }))
 }
 
+/** Stored original languages keyed by TMDB ID, for only the given series that have one. */
+export async function getSeriesLanguagesByTmdbIds(
+  db: DbOrTx,
+  tmdbIds: number[],
+): Promise<Map<number, string>> {
+  if (tmdbIds.length === 0) {
+    return new Map()
+  }
+  const rows = await db
+    .select({
+      tmdbId: cinemaSeries.tmdbId,
+      originalLanguage: cinemaSeries.originalLanguage,
+    })
+    .from(cinemaSeries)
+    .where(inArray(cinemaSeries.tmdbId, tmdbIds))
+  return new Map(
+    rows.flatMap((row) =>
+      row.originalLanguage ? [[row.tmdbId, row.originalLanguage]] : [],
+    ),
+  )
+}
+
 /** A series' TMDB ID and stored original language, or null when the series does not exist. */
 export async function getSeriesLanguageById(
   db: DbOrTx,

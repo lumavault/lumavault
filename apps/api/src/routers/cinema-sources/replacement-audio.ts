@@ -76,11 +76,14 @@ export function storedLanguages(
   stored: readonly ReplacementTrack[],
   known: readonly (string | null)[],
 ): string[] {
-  return [...spokenLanguages(stored)].map((language) =>
-    language === null
-      ? UNKNOWN_LANGUAGE
-      : (known.find((code) => trackCode(code) === language) ?? language),
-  )
+  return [...spokenLanguages(stored)].map((language) => {
+    if (language === null) {
+      return UNKNOWN_LANGUAGE
+    }
+    const code = known.find((known) => trackCode(known) === language)
+    // Tagalog's tag is the only one no request accepts.
+    return code ?? (language === 'fil' ? 'tl' : language)
+  })
 }
 
 // A language code in the form a track's tag is compared in: Tagalog is fil and not tl, and

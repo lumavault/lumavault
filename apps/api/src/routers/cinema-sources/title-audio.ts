@@ -4,8 +4,12 @@ import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sou
 import { listStoredAudioTracks } from '#/data/cinema/audio/get-audio-tracks.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
-import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
-import { getStoredOriginalLanguages } from '#/data/cinema/title-audio/get-original-language.js'
+import { getMovieLanguagesByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import { getSeriesLanguagesByTmdbIds } from '#/data/cinema/series/get-series.js'
+import {
+  audioTitleOf,
+  tmdbIdsByKind,
+} from '#/data/cinema/title-audio/audio-title.js'
 import { getTitleAudios } from '#/data/cinema/title-audio/get-title-audio.js'
 import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import { upsertTitleAudio } from '#/data/cinema/title-audio/upsert-title-audio.js'
@@ -13,6 +17,7 @@ import { requireCinemaAccess } from '#/routers/cinema/convert.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import { lookUpOriginalLanguage } from '#/services/cinema-library/index.js'
 
+import { ORIGINAL_LANGUAGE_LOOKUPS_AT_ONCE } from './constants.js'
 import { titleAudioFromWire, type TitleAudioInfo } from './convert.js'
 import { storedLanguages } from './replacement-audio.js'
 import { targetKey } from './request-plan.js'
@@ -27,17 +32,33 @@ async function loadOriginalLanguages(
   ctx: ModuleContext,
   titles: AudioTitle[],
 ): Promise<Map<string, string | null>> {
-  const stored = await getStoredOriginalLanguages(ctx.db, titles)
-  const languages = new Map(
-    stored.map((title) => [titleKey(title), title.language]),
-  )
-  await Promise.all(
-    titles
-      .filter((title) => !languages.has(titleKey(title)))
-      .map(async (title) => {
-        languages.set(titleKey(title), await lookUpOriginalLanguage(ctx, title))
-      }),
-  )
+  const { movieIds, seriesIds } = tmdbIdsByKind(titles)
+  const [movies, series] = await Promise.all([
+    getMovieLanguagesByTmdbIds(ctx.db, movieIds),
+    getSeriesLanguagesByTmdbIds(ctx.db, seriesIds),
+  ])
+  const languages = new Map<string, string | null>()
+  const unknown: AudioTitle[] = []
+  for (const title of titles) {
+    const stored = (title.kind === 'movie' ? movies : series).get(title.tmdbId)
+    if (stored) {
+      languages.set(titleKey(title), stored)
+    } else {
+      unknown.push(title)
+    }
+  }
+  for (let i = 0; i < unknown.length; i += ORIGINAL_LANGUAGE_LOOKUPS_AT_ONCE) {
+    await Promise.all(
+      unknown
+        .slice(i, i + ORIGINAL_LANGUAGE_LOOKUPS_AT_ONCE)
+        .map(async (title) => {
+          languages.set(
+            titleKey(title),
+            await lookUpOriginalLanguage(ctx, title),
+          )
+        }),
+    )
+  }
   return languages
 }
 

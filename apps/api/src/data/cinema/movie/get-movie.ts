@@ -196,6 +196,28 @@ export async function getMoviesNeedingArt(
   }))
 }
 
+/** Stored original languages keyed by TMDB ID, for only the given movies that have one. */
+export async function getMovieLanguagesByTmdbIds(
+  db: DbOrTx,
+  tmdbIds: number[],
+): Promise<Map<number, string>> {
+  if (tmdbIds.length === 0) {
+    return new Map()
+  }
+  const rows = await db
+    .select({
+      tmdbId: cinemaMovies.tmdbId,
+      originalLanguage: cinemaMovies.originalLanguage,
+    })
+    .from(cinemaMovies)
+    .where(inArray(cinemaMovies.tmdbId, tmdbIds))
+  return new Map(
+    rows.flatMap((row) =>
+      row.originalLanguage ? [[row.tmdbId, row.originalLanguage]] : [],
+    ),
+  )
+}
+
 /** A movie's TMDB ID and stored original language, or null when the movie does not exist. */
 export async function getMovieLanguageById(
   db: DbOrTx,
