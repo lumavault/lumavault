@@ -58,8 +58,9 @@ const (
 	// long for its copies, and its files as long for the API to hand its job out again.
 	CopyMaxAge = 7 * 24 * time.Hour
 	// An upgrade uploads a file again before finishing once it was stored this long ago. The API
-	// refuses files stored over 36 hours before the finish.
-	UpgradeUploadMaxAge = 24 * time.Hour
+	// refuses files stored over 36 hours before the finish. It outlasts the 24 hours a copy may wait
+	// for room, since the API could refuse the video the second time and end the job.
+	UpgradeUploadMaxAge = 30 * time.Hour
 	// How long an upgrade's ticket for a copy is used for more tries at its upload. The API makes
 	// tickets that last 24 hours, and an upload may start late in that time.
 	CopyTicketMaxAge = 12 * time.Hour
