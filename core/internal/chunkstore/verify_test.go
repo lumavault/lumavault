@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -183,6 +184,11 @@ func TestVerifyChunksSkipsVanishedChunksAndStrayFiles(t *testing.T) {
 		}
 	}
 
+	// A chunk name filed under another chunk's folder must not get that chunk checked twice.
+	if err := os.WriteFile(filepath.Join(leaf, hashes[5]), []byte("x"), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
 	var seen []string
 	if _, err := store.VerifyChunks(context.Background(), "", 0, func(c ChunkCheck) error {
 		if len(seen) == 0 {
@@ -232,5 +238,25 @@ func TestVerifyChunkAndVerifyChunksArguments(t *testing.T) {
 	}
 	if _, err := store.VerifyChunks(ctx, "", 0, visit); err != nil {
 		t.Fatalf("VerifyChunks with no chunks folder: %v", err)
+	}
+}
+
+func TestReadFailureTellsDiskErrorsFromAStarvedProcess(t *testing.T) {
+	hash := sha256Hex([]byte("chunk"))
+	open := func(errno syscall.Errno) error {
+		return &os.PathError{Op: "open", Path: hash, Err: errno}
+	}
+
+	for _, errno := range []syscall.Errno{syscall.EIO, syscall.EACCES} {
+		check, err := readFailure(ChunkCheck{Hash: hash, Bytes: 7}, open(errno))
+		if err != nil || check.Hash != hash || check.Bytes != 7 || check.Damage != ChunkUnreadable || !errors.Is(check.Err, errno) {
+			t.Errorf("%v: check %+v, err %v; want the chunk reported unreadable", errno, check, err)
+		}
+	}
+	for _, errno := range []syscall.Errno{syscall.EMFILE, syscall.ENFILE, syscall.ENOMEM} {
+		check, err := readFailure(ChunkCheck{Hash: hash}, open(errno))
+		if !errors.Is(err, errno) || check != (ChunkCheck{}) {
+			t.Errorf("%v: check %+v, err %v; want an error and no finding", errno, check, err)
+		}
 	}
 }

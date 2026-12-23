@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -39,7 +41,8 @@ type ChunkCheck struct {
 
 // VerifyChunk re-reads one chunk and compares the SHA-256 of its bytes with its name. It
 // returns ErrChunkNotFound when the chunk is not on disk. A disk error is reported in the
-// result rather than as an error, since it is a finding about the chunk.
+// result rather than as an error, since it is a finding about the chunk. Running out of file
+// handles or memory is returned as an error, since it says nothing about the chunk.
 func (s *LocalChunkStore) VerifyChunk(ctx context.Context, hash string) (ChunkCheck, error) {
 	if err := ctx.Err(); err != nil {
 		return ChunkCheck{}, err
@@ -56,8 +59,7 @@ func (s *LocalChunkStore) VerifyChunk(ctx context.Context, hash string) (ChunkCh
 		if errors.Is(err, os.ErrNotExist) {
 			return ChunkCheck{}, ErrChunkNotFound
 		}
-		check.Damage, check.Err = ChunkUnreadable, err
-		return check, nil
+		return readFailure(check, err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -74,13 +76,23 @@ func (s *LocalChunkStore) VerifyChunk(ctx context.Context, hash string) (ChunkCh
 			break
 		}
 		if readErr != nil {
-			check.Damage, check.Err = ChunkUnreadable, readErr
-			return check, nil
+			return readFailure(check, readErr)
 		}
 	}
 	if hex.EncodeToString(hasher.Sum(nil)) != hash {
 		check.Damage = ChunkChanged
 	}
+	return check, nil
+}
+
+// readFailure turns an error from opening or reading a chunk into what VerifyChunk returns.
+// The chunk is unreadable unless the process ran out of file handles or memory, which would
+// fail any chunk, so the caller gets an error and checks this chunk again later.
+func readFailure(check ChunkCheck, err error) (ChunkCheck, error) {
+	if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOMEM) {
+		return ChunkCheck{}, fmt.Errorf("chunkstore: read chunk %s: %w", check.Hash, err)
+	}
+	check.Damage, check.Err = ChunkUnreadable, err
 	return check, nil
 }
 
@@ -93,8 +105,8 @@ func (s *LocalChunkStore) VerifyChunk(ctx context.Context, hash string) (ChunkCh
 // bytesPerSecond, so the pass never reads faster than that on average. Zero means no limit.
 //
 // It returns the name of the last chunk visit accepted, or after if there was none, along
-// with the first error from ctx, the disk folders, or visit. A chunk that disappears
-// mid-pass is skipped, since GC may delete it.
+// with the first error from ctx, the disk folders, VerifyChunk, or visit. A chunk that
+// disappears mid-pass is skipped, since GC may delete it.
 func (s *LocalChunkStore) VerifyChunks(ctx context.Context, after string, bytesPerSecond int64, visit func(ChunkCheck) error) (string, error) {
 	last := after
 	if after != "" {
@@ -135,7 +147,9 @@ func (s *LocalChunkStore) VerifyChunks(ctx context.Context, after string, bytesP
 				return last, err
 			}
 			for _, hash := range hashes {
-				if hash <= after || checkHash(hash) != nil {
+				// A chunk name filed under the wrong folder is passed over too: checking it
+				// would read the file in its right folder, out of name order.
+				if hash <= after || !strings.HasPrefix(hash, ab+cd) || checkHash(hash) != nil {
 					continue
 				}
 				started := time.Now()
