@@ -11,6 +11,7 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import { cinemaSources } from '#/db/schemas/cinema/sources.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
 import {
@@ -41,6 +42,8 @@ const HOUR_MS = 60 * 60 * 1000
 const DURATION_MS = 2n * BigInt(HOUR_MS)
 const GB = 10n ** 9n
 const GIB = 1024 ** 3
+
+const DOWN_SOURCE_URL = 'https://down.example/manifest.json'
 
 let database: TestDatabase
 let ctx: ModuleContext
@@ -85,8 +88,8 @@ const fakeAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
-  async getStreams(_manifestUrl, target) {
-    if (failing.has(target.imdbId)) {
+  async getStreams(manifestUrl, target) {
+    if (manifestUrl === DOWN_SOURCE_URL || failing.has(target.imdbId)) {
       throw new Error('source is down')
     }
     return offered
@@ -209,10 +212,6 @@ beforeAll(async () => {
     apps: appDataHooks(await loadModules()),
   })
   await createInstanceSettingsIfMissing(ctx.db)
-  await createSource(ctx.db, {
-    manifestUrl: 'https://alpha.example/manifest.json',
-    name: 'Alpha',
-  })
 })
 
 afterAll(async () => {
@@ -232,6 +231,11 @@ beforeEach(async () => {
   await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(iamObjectClaims)
+  await ctx.db.delete(cinemaSources)
+  await createSource(ctx.db, {
+    manifestUrl: 'https://alpha.example/manifest.json',
+    name: 'Alpha',
+  })
 })
 
 describe('backfillCopies', () => {
@@ -341,6 +345,21 @@ describe('backfillCopies', () => {
       queued: 0,
     })
     expect(await jobs()).toHaveLength(2)
+  })
+
+  it('keeps the one try of a title with no release while a source is down', async () => {
+    await createSource(ctx.db, { manifestUrl: DOWN_SOURCE_URL, name: 'Down' })
+    offered = [release('1080p', 4)]
+    const missing = await addMovieFile({ video: 'h264_4k', preset: '4k' })
+    const found = await addMovieFile({ age: 2 })
+
+    expect(await backfillCopies(ctx)).toMatchObject({
+      unavailable: 0,
+      waiting: 1,
+      queued: 1,
+    })
+    expect(await takeQueuedMovie()).toBe(found.tmdbId)
+    expect((await backfillOf(missing.fileId))!.state).toBeNull()
   })
 
   it('fetches a title again for its copies only once, but takes one the old-rule sweep replaced', async () => {

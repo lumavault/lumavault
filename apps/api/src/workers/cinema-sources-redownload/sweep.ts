@@ -26,7 +26,7 @@ export interface RedownloadSweepSummary {
   queued: number
   /** Re-download jobs created that ended Unavailable at once, with no release at the target. */
   unavailable: number
-  /** Files left for a later pass because no source answered or their title got a job. */
+  /** Files left for a later pass because a source did not answer or their title got a job. */
   waiting: number
   /** Files whose queueing threw. */
   errors: number

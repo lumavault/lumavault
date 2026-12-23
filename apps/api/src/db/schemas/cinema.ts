@@ -87,7 +87,7 @@ export const cinemaBackfillState = cinemaSchema.enum('backfill_state', [
 
 // Which sweep last queued the file's re-download: it was made by an older conversion rule, or it
 // lacked quality copies. A re-download takes over the reason of the file it replaces, so a title
-// is downloaded again for its copies only once, whatever came of it.
+// is downloaded again for its copies only once under each conversion rule, whatever came of it.
 export const cinemaBackfillReason = cinemaSchema.enum('backfill_reason', [
   'old_rule',
   'missing_copies',

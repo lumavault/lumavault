@@ -878,13 +878,13 @@ enum MediaFileKind {
 }
 
 // Where a file stands in the re-download backfill, which fetches titles stored by an older
-// conversion rule again.
+// conversion rule, or that lack quality copies, again.
 enum BackfillState {
-  // The backfill has not queued the file.
+  // The backfill has not queued the file, or its re-download ended and the file only lacks copies.
   BACKFILL_STATE_UNSPECIFIED = 0;
   // Its re-download is queued or running.
   BACKFILL_STATE_QUEUED = 1;
-  // Its re-download ended without replacing it. The file still plays.
+  // Its re-download ended without replacing it, so it keeps an older rule. The file still plays.
   BACKFILL_STATE_FAILED = 2;
   // The file is itself a re-download.
   BACKFILL_STATE_DONE = 3;

@@ -48,8 +48,8 @@ export interface RedownloadInput {
 
 /**
  * How queueing went: a job was created (queued, or ended Unavailable at once because nothing
- * reaches the target), the title already has an active job, or no source answered, so nothing
- * was created and a later pass tries again.
+ * reaches the target), the title already has an active job, or nothing reaches the target but a
+ * source did not answer, so nothing was created and a later pass tries again.
  */
 export type RedownloadOutcome =
   | { kind: 'created'; job: DownloadJobRow }
@@ -84,10 +84,11 @@ export async function replacementAudioChoice(
 
 /**
  * Queues a lowest-priority re-download of a stored file, with the releases that reach its
- * preset (or the upgrade preset when it was never probed) or better. The job is always created once a
- * source answers: with no release at the target it ends Unavailable with the reason. It asks for
- * the title's main audio language and never falls back to another one. onCreated
- * runs in the job's transaction, so callers can record the job with it atomically.
+ * preset (or the upgrade preset when it was never probed) or better. With no release at the target
+ * the job ends Unavailable with the reason, but only once every enabled source has answered, since
+ * the one that is down may have it. It asks for the title's main audio language and never falls
+ * back to another one. onCreated runs in the job's transaction, so callers can record the job with
+ * it atomically.
  */
 export async function queueRedownload(
   ctx: ModuleContext,
@@ -100,13 +101,9 @@ export async function queueRedownload(
   if (results?.length === 0) {
     return { kind: 'waiting' }
   }
-  const answered = results?.filter((r) => r.error === null) ?? null
-  if (answered?.length === 0) {
-    return { kind: 'waiting' }
-  }
 
   const sourceOf = new Map<AddonCandidate, SourceRow>()
-  for (const r of answered ?? []) {
+  for (const r of results ?? []) {
     for (const candidate of r.candidates) {
       sourceOf.set(candidate, r.source)
     }
@@ -136,6 +133,9 @@ export async function queueRedownload(
       )
       .slice(0, STORED_CANDIDATE_COUNT)
       .map((c) => toStoredCandidate(sourceOf.get(c)!, c))
+  }
+  if (kept.length === 0 && results?.some((r) => r.error !== null)) {
+    return { kind: 'waiting' }
   }
 
   return ctx.db.transaction(async (tx) => {

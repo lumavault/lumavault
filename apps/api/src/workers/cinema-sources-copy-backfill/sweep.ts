@@ -28,7 +28,7 @@ export interface CopyBackfillSummary {
   queued: number
   /** Re-download jobs that ended Unavailable at once, with no release at the stored quality. */
   unavailable: number
-  /** Files left for a later pass because no source answered or their title got a job. */
+  /** Files left for a later pass because a source did not answer or their title got a job. */
   waiting: number
   /** Files whose queueing threw. */
   errors: number
@@ -76,7 +76,7 @@ export async function backfillCopies(
   })
   const storage = await getCinemaLibraryStorage(ctx)
   // Shows that could not be looked up, so a long one cannot fill every pass.
-  const skippedShows = new Set<number | null>()
+  const skippedShows = new Set<number>()
   let asked = 0
   for (const file of files) {
     if (options.shouldStop?.() || asked >= COPY_BACKFILL_BATCH_SIZE) {
@@ -107,7 +107,7 @@ export async function backfillCopies(
       )
       if (outcome.kind !== 'created') {
         summary.waiting += 1
-        if (outcome.kind === 'waiting') {
+        if (outcome.kind === 'waiting' && show !== null) {
           skippedShows.add(show)
         }
       } else if (outcome.job.status === 'unavailable') {
@@ -119,7 +119,9 @@ export async function backfillCopies(
     } catch (err) {
       options.onError?.(err)
       summary.errors += 1
-      skippedShows.add(show)
+      if (show !== null) {
+        skippedShows.add(show)
+      }
     }
   }
   return summary

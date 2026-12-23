@@ -8,6 +8,7 @@ import {
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import {
+  BackfillState,
   CinemaService,
   MediaContainer,
   MediaFileFilter,
@@ -1027,6 +1028,23 @@ describe('ListMediaFiles', () => {
     } while (pageToken)
     return items
   }
+
+  it('shows a failed re-download only for a file its rule wanted replaced', async () => {
+    const client = cinemaClient(app, superAdmin.headers)
+    const { id } = await addSample('failed.mp4', 100n, new Date())
+    const shownFor = async (backfillReason: 'old_rule' | 'missing_copies') => {
+      await database.db
+        .update(cinemaMediaFiles)
+        .set({ backfillState: 'failed', backfillReason })
+        .where(eq(cinemaMediaFiles.id, id))
+      const { files } = await client.listMediaFiles({})
+      return files.find((file) => file.id === id)!.backfillState
+    }
+
+    expect(await shownFor('old_rule')).toBe(BackfillState.FAILED)
+    // It is current and plays, and only lacks copies.
+    expect(await shownFor('missing_copies')).toBe(BackfillState.UNSPECIFIED)
+  })
 
   it('filters by all, unspecified, unmatched, and matched with movie and episode joins', async () => {
     const t0 = new Date('2026-01-01T00:00:00.100Z')
