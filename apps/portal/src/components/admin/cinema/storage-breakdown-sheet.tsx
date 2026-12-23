@@ -21,7 +21,7 @@ import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { cn } from '@lumavault/ui/lib/utils'
 import { useQuery } from '@lumavault/ui/rpc'
-import { targetLabel } from '#/components/admin/cinema/match-target'
+import { matchedTitle } from '#/components/admin/cinema/match-target'
 import { formatSubtitleLanguage } from '#/components/admin/cinema/subtitle-file'
 import { rpcErrorMessage } from '#/lib/format'
 
@@ -109,16 +109,6 @@ function breakdownRow({ object }: StoredObject): BreakdownRow {
   }
 }
 
-function fileTitle({ match, filename }: MediaFile): string {
-  if (match.case === 'movie') {
-    return targetLabel({ case: 'movie', ...match.value })
-  }
-  if (match.case === 'episode') {
-    return targetLabel({ case: 'episode', ...match.value })
-  }
-  return filename
-}
-
 interface StorageBreakdownSheetProps {
   /** File to show. The sheet is open while this is set. */
   file: MediaFile | null
@@ -136,7 +126,7 @@ export function StorageBreakdownSheet({
         {file ? (
           <>
             <SheetHeader>
-              <SheetTitle>{fileTitle(file)}</SheetTitle>
+              <SheetTitle>{matchedTitle(file) ?? file.filename}</SheetTitle>
               <SheetDescription>What this file stores.</SheetDescription>
             </SheetHeader>
             <div className="px-4 pb-6">
@@ -153,6 +143,8 @@ function Breakdown({ mediaFileId }: { mediaFileId: string }) {
   const { data, error, isPending } = useQuery(
     CinemaSourcesService.method.getMediaFileStorage,
     { mediaFileId },
+    // Read again on each opening, so the total matches the Size of the row beside it.
+    { staleTime: 0 },
   )
   if (isPending) {
     return (

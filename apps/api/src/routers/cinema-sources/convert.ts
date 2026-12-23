@@ -907,22 +907,31 @@ const QUALITY_TIER_TO_WIRE: Record<QualityTierValue, QualityTier> = {
   '480p': QualityTier.QUALITY_TIER_480P,
 }
 
-/** A file's stored objects, as the data layer orders them, with their total. */
+/** A file's objects still in storage, as the data layer orders them, with their total. */
 export function mediaFileStorageToWire(
   objects: StoredMediaFileObject[],
 ): MessageInitShape<typeof GetMediaFileStorageResponseSchema> {
+  // Variants come oldest first, so the first is the original and the rest are copies, also when
+  // the original itself was released.
+  const stored = objects.flatMap(({ sizeBytes, ...object }, index) =>
+    sizeBytes === null
+      ? []
+      : [{ sizeBytes, object: storedObjectToWire(object, index > 0) }],
+  )
   return {
-    totalBytes: objects.reduce((sum, object) => sum + object.sizeBytes, 0n),
-    // Variants come oldest first, so the first is the original and the rest are copies.
-    objects: objects.map((object, index) => ({
-      sizeBytes: object.sizeBytes,
-      object: storedObjectToWire(object, index > 0),
-    })),
+    totalBytes: stored.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0n),
+    objects: stored,
   }
 }
 
 function storedObjectToWire(
-  { variant, audio, isAacFallback, subtitle, layout }: StoredMediaFileObject,
+  {
+    variant,
+    audio,
+    isAacFallback,
+    subtitle,
+    layout,
+  }: Omit<StoredMediaFileObject, 'sizeBytes'>,
   isCopy: boolean,
 ): MessageInitShape<typeof StoredObjectSchema>['object'] {
   if (variant) {

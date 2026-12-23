@@ -788,6 +788,32 @@ describe('quality copies', () => {
     expect((await getMediaFileById(ctx.db, fileId))?.sizeBytes).toBe(totalBytes)
   })
 
+  it('still tells copies from the original while a delete is half done', async () => {
+    const admin = sourcesClient(superAdmin.headers)
+    const mediaFileId = await addFile(await movie('Half deleted'), [
+      { bytes: 9000n, layout: HEVC_4K },
+      { bytes: 3000n, layout: H264_1080P },
+    ])
+    const variants = await ctx.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+      .orderBy(cinemaVideoVariants.createdAt)
+
+    await releaseObject(database, variants[0]!.objectId)
+    const halfDone = await admin.getMediaFileStorage({ mediaFileId })
+    expect(halfDone.totalBytes).toBe(3000n)
+    expect(halfDone.objects.map((o) => o.object)).toMatchObject([
+      { case: 'video', value: { isCopy: true } },
+    ])
+
+    await releaseObject(database, variants[1]!.objectId)
+    expect(await admin.getMediaFileStorage({ mediaFileId })).toMatchObject({
+      totalBytes: 0n,
+      objects: [],
+    })
+  })
+
   it('fails with NOT_FOUND for a missing file and refuses other viewers', async () => {
     const admin = sourcesClient(superAdmin.headers)
     for (const mediaFileId of [randomUUID(), 'not-a-uuid', '']) {

@@ -6,7 +6,7 @@ import {
   QualityTier,
   VideoCodec,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
 import { describe, expect, it } from 'vitest'
@@ -45,14 +45,15 @@ async function openBreakdown(
       },
     },
   })
+  return { sheet: await openSheet(), requested }
+}
+
+async function openSheet() {
   fireEvent.click(
     await screen.findByRole('button', { name: 'Actions for dune.mkv' }),
   )
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Storage…' }))
-  const sheet = within(
-    await screen.findByRole('dialog', { name: 'Dune (2021)' }),
-  )
-  return { sheet, requested }
+  return within(await screen.findByRole('dialog', { name: 'Dune (2021)' }))
 }
 
 describe('StorageBreakdownSheet', () => {
@@ -161,6 +162,17 @@ describe('StorageBreakdownSheet', () => {
         ['Unknown language', '1 MB'],
       ],
     })
+  })
+
+  it('reads the sizes again each time it opens', async () => {
+    const { sheet, requested } = await openBreakdown({ totalBytes: 5n * MIB })
+    await sheet.findByText('5 MB')
+    fireEvent.click(sheet.getByRole('button', { name: 'Close' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
+    await openSheet()
+    await waitFor(() => expect(requested).toHaveLength(2))
   })
 
   it('shows the error when the breakdown cannot load', async () => {

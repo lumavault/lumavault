@@ -83,9 +83,10 @@ export async function listMediaFileObjectIds(
 }
 
 /**
- * Every object one media file owns that is still claimed, the ones eviction sizes it by. Video
- * variants come first, oldest first, so the original leads, then the whole MP4, then each audio
- * track followed by its fallback, then subtitles. Empty for a missing file or a bad ID.
+ * Every object one media file owns with its claimed size, which eviction sizes the file by, or
+ * null once released. Video variants come first, oldest first, so the original leads, then the
+ * whole MP4, then each audio track followed by its fallback, then subtitles. Empty for a missing
+ * file or a bad ID.
  */
 export async function listStoredMediaFileObjects(
   db: DbOrTx,
@@ -122,7 +123,7 @@ export async function listStoredMediaFileObjects(
       },
     })
     .from(objects)
-    .innerJoin(
+    .leftJoin(
       iamObjectClaims,
       and(
         eq(iamObjectClaims.objectId, objects.objectId),

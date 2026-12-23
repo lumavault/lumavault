@@ -125,8 +125,9 @@ function AdminCinemaPage() {
   const copyStatsQuery = useQuery(
     CinemaSourcesService.method.getCopyStats,
     {},
-    // Counting reads every library file, so it runs only for the tab that shows it.
-    { enabled: section === 'settings' },
+    // Counting reads every library file, so it runs only for the tab that shows it, and again
+    // on each visit, since files may have been deleted in the Library tab.
+    { enabled: section === 'settings', staleTime: 0 },
   )
 
   const qualityQuery = useQuery(

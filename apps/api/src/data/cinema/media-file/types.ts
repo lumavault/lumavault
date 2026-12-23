@@ -165,11 +165,12 @@ export interface CopyPlanMediaFile {
 }
 
 /**
- * One claimed object a media file owns. At most one of variant, audio and subtitle is set, and
- * none for the whole MP4. An AAC fallback carries the audio track it stands in for.
+ * One object a media file owns. At most one of variant, audio and subtitle is set, and none for
+ * the whole MP4. An AAC fallback carries the audio track it stands in for.
  */
 export interface StoredMediaFileObject {
-  sizeBytes: bigint
+  /** Null once released, as after a delete that stopped half way. */
+  sizeBytes: bigint | null
   variant: { id: string } | null
   audio: Pick<
     typeof cinemaAudioTracks.$inferSelect,
