@@ -1085,8 +1085,8 @@ message DownloadTask {
   // When set, the downloader fails a release with WRONG_AUDIO if none of its audio tracks is in
   // audio_language. Never set when audio_language is empty.
   bool check_audio = 11;
-  // Why the job exists. A re-download's conversion waits until no other job is waiting for the
-  // conversion slot.
+  // Why the job exists. A re-download's conversion waits behind every other job waiting for the
+  // same conversion lane.
   DownloadJobKind kind = 12;
 }
 

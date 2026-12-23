@@ -17,7 +17,7 @@ type priorityConverter struct {
 }
 
 func (c priorityConverter) Convert(ctx context.Context, src, dir, language string) (convert.HLS, error) {
-	c.low.Store(convert.IsLowPriority(ctx))
+	c.low.Store(convert.PriorityOf(ctx) == convert.PriorityRedownload)
 	return c.hlsConverter.Convert(ctx, src, dir, language)
 }
 

@@ -264,6 +264,36 @@ func TestStatfsReadsTheRealDisk(t *testing.T) {
 	}
 }
 
+func TestHoldCountsWhatItsFilesHaveYetToFill(t *testing.T) {
+	d, _ := newFake(1000<<10, 1000<<10, 0)
+	dir := t.TempDir()
+	release := d.Hold(dir, 600<<10)
+	writeRandom(t, filepath.Join(dir, "video.mp4"), 200<<10)
+	if s, err := d.Status(); err != nil || s.Unwritten < 390<<10 || s.Unwritten > 400<<10 {
+		t.Errorf("unwritten = %d (%v), want about 400 KiB", s.Unwritten, err)
+	}
+	release()
+	release()
+	if n := d.held(); n != 0 {
+		t.Errorf("still holds %d bytes after release", n)
+	}
+}
+
+func TestSweepKeepsTheNamedFolders(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"copies", "job-1"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Sweep(dir, "copies"); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 1 || left[0].Name() != "copies" {
+		t.Errorf("left = %v (%v), want only the copies folder", left, err)
+	}
+}
+
 func TestSweepEmptiesTheFolder(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "job-1", "source"), 0o700); err != nil {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -300,6 +302,54 @@ func TestAChunkHoldsTheHeavySlotOnlyWhileItRuns(t *testing.T) {
 	}
 }
 
+func TestAnOriginalGoesBeforeTheNextChunkOfARunningCopy(t *testing.T) {
+	video := clip(t, "testsrc2=s=320x180:r=24:d=6", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p")
+	c := New(1)
+	c.limits.copyChunk = 2 * time.Second
+	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{{Width: 160, Height: 90, AverageBitrate: 100_000, MaxBitrate: 150_000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var order []string
+	ran := func(what string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, what)
+		return len(order)
+	}
+	ctx := WithStages(WithPriority(context.Background(), PriorityNewCopy), func(Stage) {
+		if ran("chunk") > 1 {
+			return
+		}
+		// An original that needs an encode arrives while the first chunk runs.
+		go func() {
+			if err := c.heavy.acquire(context.Background()); err != nil {
+				t.Error(err)
+			}
+			ran("original")
+			c.heavy.release()
+		}()
+		waitFor(t, "the original to wait", func() bool { return c.Queue().Waiting == 1 })
+	})
+	for !j.Done() {
+		if err := j.EncodeNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"chunk", "original", "chunk", "chunk"}; !slices.Equal(order, want) {
+		t.Errorf("slot order = %v, want %v", order, want)
+	}
+	checkLinesUp(t, video, j.Paths[0])
+	s := j.Stats()
+	if s.Done != s.Length || (s.Length-6*time.Second).Abs() > 100*time.Millisecond || s.Took <= 0 || s.Encoder != "libx264" || s.StartedOver {
+		t.Errorf("Stats() = %+v, want all 6 seconds made by libx264 in one go", s)
+	}
+	if got, want := float64(s.Peaks[0]), peakRate(t, j.Paths[0]); math.Abs(got-want) > want/20 {
+		t.Errorf("Stats() peak = %.0f, want about %.0f", got, want)
+	}
+}
+
 // fakeGPU puts an ffmpeg on PATH that swaps Quick Sync for x264, so a machine with no GPU can run
 // it. Like Quick Sync, it plans its bits from the one frame rate ffmpeg reports. Once the file broken exists, every run whose arguments mention feature fails.
 func fakeGPU(t *testing.T, broken, feature string) {
@@ -338,6 +388,9 @@ func TestCopiesStartOverOnTheCPUWhenTheGPUBreaks(t *testing.T) {
 	}
 	if j.next != 0 || j.gpu.QuickSyncH264 || c.gpuSupport().QuickSyncH264 {
 		t.Fatalf("next = %d, gpu = %+v, want a start over on the CPU", j.next, j.gpu)
+	}
+	if s := j.Stats(); s.Done != 0 || s.Took != 0 || s.Encoder != "libx264" || !s.StartedOver {
+		t.Fatalf("Stats() = %+v, want nothing made and a start over on libx264", s)
 	}
 	for !j.Done() {
 		if err := j.EncodeNext(context.Background()); err != nil {

@@ -72,9 +72,9 @@ func (j *Copies) args(end int, chunks []string) []string {
 		rate, buffer := encoderRates(k)
 		args = append(args, "-map", fmt.Sprintf("[v%d]", i))
 		if j.gpu.QuickSyncH264 {
-			args = append(args, "-c:v", constants.QuickSyncH264Encoder, "-preset", constants.QuickSyncPreset, "-forced_idr", "1")
+			args = append(args, "-c:v", j.encoder(), "-preset", constants.QuickSyncPreset, "-forced_idr", "1")
 		} else {
-			args = append(args, "-c:v", "libx264", "-preset", constants.CopySoftwarePreset, "-forced-idr", "1", "-sc_threshold", "0")
+			args = append(args, "-c:v", j.encoder(), "-preset", constants.CopySoftwarePreset, "-forced-idr", "1", "-sc_threshold", "0")
 		}
 		// ffmpeg guesses the frame rate from each chunk alone, and the encoders put it and the level
 		// it needs in the file's header, which has to be the same for every chunk.
