@@ -362,8 +362,9 @@ export function Player({
   // Reloads at the same position from a playlist for the new cap. The current stream plays on
   // until the link arrives, and stays if none does. Only the latest pick counts.
   const changeQuality = async (cap: QualityTier) => {
-    // The menu also reports a click on the choice already made.
-    if (cap === qualityCap) {
+    // The menu also reports a click on the choice already made, and one left open during a
+    // reload still takes clicks.
+    if (cap === qualityCap || recovering) {
       return
     }
     qualityPickRef.current += 1
@@ -456,6 +457,8 @@ export function Player({
     if (fallBackToFile()) {
       return
     }
+    // The error screen removes the video, and a quality picked just before may still load.
+    rememberPlayback()
     setFailure(failure)
   }
 

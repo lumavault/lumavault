@@ -203,6 +203,7 @@ describe('quality menu', () => {
     const first = await findStream(AUTO)
     showVideo(first)
     playTo(first, 754)
+    first.volume = 0.4
 
     await pick('480p')
     await waitFor(() => expect(getPlayback).toHaveBeenCalledTimes(2))
@@ -213,6 +214,34 @@ describe('quality menu', () => {
     const second = await findStream(SD)
     showVideo(second)
     expect(second.currentTime).toBe(754)
+    expect(second.volume).toBe(0.4)
+  })
+
+  it('ignores a pick from a menu left open while the link is being refreshed', async () => {
+    let answer = () => {}
+    const { getPlayback } = renderPlayer(async (req) => {
+      if (getPlayback.mock.calls.length === 2) {
+        await new Promise<void>((resolve) => {
+          answer = resolve
+        })
+      }
+      const response = playbackFor(req)
+      return getPlayback.mock.calls.length === 1
+        ? { ...response, sources: [hlsSource(masterUrl(AUTO), -1000)] }
+        : response
+    })
+    const first = await findStream(AUTO)
+    showVideo(first)
+
+    await openMenu()
+    failVideo(first, MEDIA_ERR_SRC_NOT_SUPPORTED)
+    await waitFor(() => expect(getPlayback).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '480p' }))
+    answer()
+
+    await waitFor(() => expect(first).not.toBeInTheDocument())
+    await findStream(AUTO)
+    expect(getPlayback).toHaveBeenCalledTimes(2)
   })
 
   it('does nothing when the current choice is picked again', async () => {
