@@ -15,11 +15,16 @@ export async function getLastWatchedEpisode(
   db: DbOrTx,
   userId: string,
   tmdbSeriesId: number,
-): Promise<{ seasonNumber: number; episodeNumber: number } | null> {
+): Promise<{
+  seasonNumber: number
+  episodeNumber: number
+  finished: boolean
+} | null> {
   const [row] = await db
     .select({
       seasonNumber: cinemaEpisodes.seasonNumber,
       episodeNumber: cinemaEpisodes.episodeNumber,
+      finished: cinemaWatchProgress.finished,
     })
     .from(cinemaWatchProgress)
     .innerJoin(

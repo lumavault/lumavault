@@ -29,13 +29,18 @@ export interface EpisodeNumbers {
   episodeNumber: number
 }
 
-// Up to count aired episodes after the given one, or none when TMDB does not list it.
+/** An episode a viewer watched, and whether they watched it to the end. */
+export type WatchedEpisode = EpisodeNumbers & { finished: boolean }
+
+// Up to count aired episodes after the given one, or none when TMDB does not list it. With
+// including set, the given episode comes first, ahead of the count after it.
 async function airedEpisodesAfter(
   tmdb: TmdbClient,
   series: TmdbSeriesDetails,
   after: EpisodeNumbers,
   now: Date,
   count: number,
+  including = false,
 ): Promise<EpisodeAt[]> {
   const episodes = await getSeasonEpisodes(
     tmdb,
@@ -50,9 +55,13 @@ async function airedEpisodesAfter(
   return followingAiredEpisodes(
     tmdb,
     series,
-    { seasonNumber: after.seasonNumber, episodes, index },
+    {
+      seasonNumber: after.seasonNumber,
+      episodes,
+      index: including ? index - 1 : index,
+    },
     now,
-    count,
+    including ? count + 1 : count,
   )
 }
 
@@ -125,13 +134,14 @@ async function firstAiredEpisodes(
 /**
  * The jobs a My List save queues for a title outside the library, all low, Download and
  * auto-queued. A movie queues itself once it is out. A series queues its first aired episodes,
- * plus those after lastWatched when given, in episode order without repeats. Empty when the
+ * plus those after lastWatched when given, in episode order without repeats. An unfinished
+ * lastWatched is queued too, since it is the one the viewer resumes. Empty when the
  * title has any playable file, TMDB does not know it, or nothing is out.
  */
 export async function planSavedTitle(
   ctx: ModuleContext,
   title: MyListTitle,
-  lastWatched: EpisodeNumbers | null,
+  lastWatched: WatchedEpisode | null,
   now = new Date(),
 ): Promise<PlannedJob[]> {
   const tmdb = resolveTmdb(ctx)
@@ -174,6 +184,7 @@ export async function planSavedTitle(
           lastWatched,
           now,
           MY_LIST_EPISODES_QUEUED,
+          !lastWatched.finished,
         )
       : [],
   ])

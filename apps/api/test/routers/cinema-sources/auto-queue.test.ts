@@ -664,6 +664,7 @@ describe('queueing a title saved to My List', () => {
       finished,
       updatedAt,
     })
+    return episodeId
   }
 
   it('queues a released movie for the viewer, low and auto-queued', async () => {
@@ -727,6 +728,31 @@ describe('queueing a title saved to My List', () => {
   it('also queues the episodes after the one the viewer watched last', async () => {
     await addWatchedEpisode(alice, 1, 2, new Date('2026-01-01'))
     await addWatchedEpisode(alice, 1, 4, new Date('2026-02-01'))
+
+    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
+    expect(await queuedEpisodes()).toEqual([
+      'S1E1',
+      'S1E2',
+      'S1E3',
+      'S1E5',
+      'S2E1',
+      'S2E2',
+    ])
+  })
+
+  it('also queues a last episode the viewer stopped partway through', async () => {
+    await addWatchedEpisode(alice, 1, 4, new Date('2026-01-01'))
+    const episodeId = await addWatchedEpisode(
+      alice,
+      1,
+      5,
+      new Date('2026-02-01'),
+      false,
+    )
+    await ctx.db
+      .update(cinemaWatchProgress)
+      .set({ positionMs: 1_200_000n })
+      .where(eq(cinemaWatchProgress.episodeId, episodeId))
 
     await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
     expect(await queuedEpisodes()).toEqual([
