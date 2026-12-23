@@ -962,6 +962,28 @@ describe('Live download stats', () => {
     ).toBeInTheDocument()
   })
 
+  it('lists a job with two entries once', async () => {
+    const entry = {
+      jobId: 'job-heat',
+      displayTitle: 'Heat (1995)',
+      kinds: [CopyKind.H264_720P],
+    }
+    renderDownloads({
+      stats: {
+        downloader: {
+          ...DOWNLOADER,
+          copyQueue: [
+            { ...entry, step: CopyQueueStep.ENCODING },
+            { ...entry, step: CopyQueueStep.WAITING },
+          ],
+        },
+      },
+    })
+    const row = await screen.findByRole('listitem', { name: 'Heat (1995)' })
+    expect(within(row).getByText('Making copies')).toBeInTheDocument()
+    expect(screen.getByText('1 title')).toBeInTheDocument()
+  })
+
   it('says when no title waits for copies', async () => {
     renderDownloads()
     expect(

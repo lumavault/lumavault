@@ -300,13 +300,17 @@ export function buildCopyQueue(
   entries: CopyQueueEntry[],
   activeJobs: ReadonlyMap<string, EnrichedJob>,
 ): CopyQueueRow[] {
-  const rows = entries.map((entry): CopyQueueRow => {
-    const job = activeJobs.get(entry.jobId)
-    // A new title's job is open again when the downloader was killed just before its finish, and
-    // then it downloads in a slot of its own.
-    return { entry, job: job && isAutomaticJob(job.job) ? job : null }
-  })
-  const listed = new Set(entries.map((entry) => entry.jobId))
+  const rows: CopyQueueRow[] = []
+  const listed = new Set<string>()
+  for (const entry of entries) {
+    // A new title's job runs again when the downloader was killed just before its finish. It then
+    // downloads in a slot of its own, and later has a second entry, which waits behind the first.
+    if (!listed.has(entry.jobId)) {
+      listed.add(entry.jobId)
+      const job = activeJobs.get(entry.jobId)
+      rows.push({ entry, job: job && isAutomaticJob(job.job) ? job : null })
+    }
+  }
   for (const [jobId, job] of activeJobs) {
     if (!listed.has(jobId) && job.job.step === DownloadStep.COPYING) {
       const { displayTitle } = job.job
