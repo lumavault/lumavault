@@ -1,5 +1,6 @@
 import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
+import { upsertTitleAudio } from '#/data/cinema/title-audio/upsert-title-audio.js'
 import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -60,5 +61,22 @@ describe('createTitleAudioIfNone', () => {
 
     expect(await second).toBe('hi')
     expect((await getTitleAudio(database.db, movie))?.language).toBe('hi')
+  })
+})
+
+describe('upsertTitleAudio', () => {
+  it('replaces the saved language and moves the time it was set, even to the same one', async () => {
+    await upsertTitleAudio(database.db, movie, 'te')
+    const first = await getTitleAudio(database.db, movie)
+
+    await upsertTitleAudio(database.db, movie, 'hi')
+    const second = await getTitleAudio(database.db, movie)
+    expect(second?.language).toBe('hi')
+    expect(second!.setAt.getTime()).toBeGreaterThan(first!.setAt.getTime())
+
+    await upsertTitleAudio(database.db, movie, 'hi')
+    const third = await getTitleAudio(database.db, movie)
+    expect(third!.setAt.getTime()).toBeGreaterThan(second!.setAt.getTime())
+    expect(await getTitleAudio(database.db, series)).toBeNull()
   })
 })

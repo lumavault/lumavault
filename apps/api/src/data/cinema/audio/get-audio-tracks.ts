@@ -1,10 +1,17 @@
+import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaAudioTracks } from '#/db/schemas/cinema.js'
-import { asc, desc, eq, or } from 'drizzle-orm'
+import {
+  cinemaAudioTracks,
+  cinemaEpisodes,
+  cinemaMediaFiles,
+  cinemaMovies,
+  cinemaSeries,
+} from '#/db/schemas/cinema.js'
+import { and, asc, desc, eq, inArray, or } from 'drizzle-orm'
 
-import type { AudioTrackRow } from './types.js'
+import type { AudioTrackRow, StoredAudioTrack } from './types.js'
 
 /** Lists audio tracks for one media file, ordered with default tracks first, then by stream index. */
 export async function listAudioTracksByMediaFileId(
@@ -17,6 +24,81 @@ export async function listAudioTracksByMediaFileId(
     .where(eq(cinemaAudioTracks.mediaFileId, uuid(mediaFileId)))
     .orderBy(desc(cinemaAudioTracks.isDefault), asc(cinemaAudioTracks.streamIndex))
     .catch(noRowsOnBadUuid)
+}
+
+/**
+ * The audio tracks of the stored copies of the given movies and episodes, each with the title it
+ * belongs to, default tracks first and then by stream index. Reads whole seasons, so it can
+ * return episodes that were not asked for.
+ */
+export async function listStoredAudioTracks(
+  db: DbOrTx,
+  targets: readonly DownloadTarget[],
+): Promise<StoredAudioTrack[]> {
+  const movieIds = targets.flatMap((t) =>
+    t.kind === 'movie' ? [t.tmdbMovieId] : [],
+  )
+  const episodes = targets.flatMap((t) => (t.kind === 'episode' ? [t] : []))
+  const order = [
+    desc(cinemaAudioTracks.isDefault),
+    asc(cinemaAudioTracks.streamIndex),
+  ]
+  const [movieRows, episodeRows] = await Promise.all([
+    db
+      .select({ track: cinemaAudioTracks, tmdbMovieId: cinemaMovies.tmdbId })
+      .from(cinemaAudioTracks)
+      .innerJoin(
+        cinemaMediaFiles,
+        eq(cinemaMediaFiles.id, cinemaAudioTracks.mediaFileId),
+      )
+      .innerJoin(cinemaMovies, eq(cinemaMovies.id, cinemaMediaFiles.movieId))
+      .where(
+        and(
+          eq(cinemaMediaFiles.kind, 'original'),
+          inArray(cinemaMovies.tmdbId, movieIds),
+        ),
+      )
+      .orderBy(...order),
+    db
+      .select({
+        track: cinemaAudioTracks,
+        tmdbSeriesId: cinemaSeries.tmdbId,
+        seasonNumber: cinemaEpisodes.seasonNumber,
+        episodeNumber: cinemaEpisodes.episodeNumber,
+      })
+      .from(cinemaAudioTracks)
+      .innerJoin(
+        cinemaMediaFiles,
+        eq(cinemaMediaFiles.id, cinemaAudioTracks.mediaFileId),
+      )
+      .innerJoin(
+        cinemaEpisodes,
+        eq(cinemaEpisodes.id, cinemaMediaFiles.episodeId),
+      )
+      .innerJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+      .where(
+        and(
+          eq(cinemaMediaFiles.kind, 'original'),
+          inArray(cinemaSeries.tmdbId, [
+            ...new Set(episodes.map((e) => e.tmdbSeriesId)),
+          ]),
+          inArray(cinemaEpisodes.seasonNumber, [
+            ...new Set(episodes.map((e) => e.seasonNumber)),
+          ]),
+        ),
+      )
+      .orderBy(...order),
+  ])
+  return [
+    ...movieRows.map(({ track, tmdbMovieId }) => ({
+      target: { kind: 'movie' as const, tmdbMovieId },
+      track,
+    })),
+    ...episodeRows.map(({ track, ...episode }) => ({
+      target: { kind: 'episode' as const, ...episode },
+      track,
+    })),
+  ]
 }
 
 /** An audio track row by its rendition or AAC fallback object ID, or null when unattached. */

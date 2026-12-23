@@ -75,3 +75,10 @@ export const REQUEST_STATS_REFRESH_MS = 4_000
 // Titles one GetRequestStatuses call or WatchRequestStats stream may ask about. Well above the
 // longest season, since daily shows and long anime run past 100 episodes in one season.
 export const MAX_STATUS_TARGETS = 1000
+
+// Titles one status call looks up on TMDB at the same time, so a call about many titles outside
+// the library cannot use up TMDB's rate limit for everyone.
+export const ORIGINAL_LANGUAGE_LOOKUPS_AT_ONCE = 10
+
+// ISO 639 code for a language nobody knows, listed for a stored track that does not say its own.
+export const UNKNOWN_LANGUAGE = 'und'

@@ -58,6 +58,10 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Saves the main audio language of a movie, or of every episode of a series, for the whole
+  // instance. Replaces a saved one. Changes no download already queued or running.
+  rpc SetTitleAudio(SetTitleAudioRequest) returns (SetTitleAudioResponse);
+
   // Lists the seasons of a catalog series with their episodes, so a viewer can request one.
   rpc ListCatalogSeasons(ListCatalogSeasonsRequest) returns (ListCatalogSeasonsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -553,6 +557,15 @@ message TitleRequestStatus {
   string cancelled_by = 7;
   // TMDB air date of the episode as YYYY-MM-DD, set only at the Waiting for release step.
   string air_date = 8;
+  // Original language of the movie or series as an ISO 639-1 code, empty when unknown.
+  string original_language = 9;
+  // Main audio language saved for the movie or series, shared by every viewer. Empty when nobody
+  // has chosen one, so the original language is used.
+  string main_audio_language = 10;
+  // Languages of the stored copy's audio tracks, in the same codes as the two fields above, each
+  // listed once and without commentary tracks. "und" stands for a track that does not say its
+  // language. Empty when no copy is stored or the copy has no audio.
+  repeated string stored_audio_languages = 11;
 }
 
 // One of the caller's own requests.
@@ -637,6 +650,15 @@ message RequestTitleResponse {
   // with the one asked for; a season lists every episode.
   repeated TitleRequestStatus titles = 1;
 }
+
+message SetTitleAudioRequest {
+  // The movie or series, in the library or not.
+  TmdbTitleRef title = 1;
+  // Lowercase ISO 639-1 code, such as "hi". Required.
+  string audio_language = 2;
+}
+
+message SetTitleAudioResponse {}
 
 message GetRequestStatusesRequest {
   repeated SourceTarget targets = 1;

@@ -69,6 +69,7 @@ import {
 } from './convert.js'
 import { joinOrQueueJob, lockActiveJob } from './join-job.js'
 import { inLibraryKeys, planRequest, targetKey } from './request-plan.js'
+import { loadTitleAudio } from './title-audio.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 const requestIdSchema = requiredUuidSchema('request_id')
@@ -306,9 +307,18 @@ export const module: ApiModule = {
           )
         }
       }
+      const audio = await loadTitleAudio(
+        ctx,
+        jobs.map((job) => job.target),
+      )
       return {
         titles: jobs.map((job, i) =>
-          titleRequestStatusToWire(job.target, false, rows[i]),
+          titleRequestStatusToWire(
+            job.target,
+            false,
+            rows[i],
+            audio.get(targetKey(job.target)),
+          ),
         ),
       }
     })
@@ -319,9 +329,10 @@ export const module: ApiModule = {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const targets = statusTargetsFromWire(req.targets)
         // Only the caller's own requests count; others' look untouched.
-        const [library, jobs] = await Promise.all([
+        const [library, jobs, audio] = await Promise.all([
           inLibraryKeys(ctx.db, targets, viewer.userId),
           getMyLatestRequestedJobs(ctx.db, viewer.userId, targets),
+          loadTitleAudio(ctx, targets),
         ])
         const byTarget = new Map(
           jobs.map((job) => [targetKey(downloadJobTarget(job)), job]),
@@ -335,6 +346,7 @@ export const module: ApiModule = {
               target,
               library.has(key),
               job,
+              audio.get(key),
               job && cancelledBy.get(job.id),
             )
           }),
