@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -74,6 +75,20 @@ func NewWithUsage(usage func() (Usage, error), floor uint64) *Disk {
 // Close it when the attempt ends.
 func (d *Disk) Space(srcDir string, log *slog.Logger) *Space {
 	return &Space{disk: d, srcDir: srcDir, log: log}
+}
+
+// Hold keeps bytes of space for the files written under dir until release is called. It does not
+// wait for them to be free, so callers cap what they hold themselves.
+func (d *Disk) Hold(dir string, bytes uint64) (release func()) {
+	h := &hold{bytes: bytes, written: func() uint64 { return allocated(dir, "") }}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.holds[h] = struct{}{}
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.drop(h)
+	}
 }
 
 // Status is the disk's size and free space, what running reservations have yet to write, and
@@ -248,8 +263,9 @@ func subFloor(a, b uint64) uint64 {
 	return a - min(a, b)
 }
 
-// Sweep deletes everything inside dir, which holds only temp files left by a crash or kill.
-func Sweep(dir string) error {
+// Sweep deletes everything inside dir but the entries named in keep. The rest is temp files left by
+// a crash or kill.
+func Sweep(dir string, keep ...string) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -259,7 +275,9 @@ func Sweep(dir string) error {
 	}
 	var errs []error
 	for _, e := range entries {
-		errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+		if !slices.Contains(keep, e.Name()) {
+			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+		}
 	}
 	return errors.Join(errs...)
 }

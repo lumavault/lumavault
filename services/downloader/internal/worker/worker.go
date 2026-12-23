@@ -49,12 +49,13 @@ type Uploader interface {
 // holding one conversion slot for all of it. It calls convert.EnterStage once it holds the slot
 // and once the video piece is written. Subtitles writes the source's text subtitles, with loose
 // subtitle files under its folder, to WebVTT in dir, and returns the tracks it wrote even when
-// some failed. Quality probes the converted pieces. Queue reads how many conversions run and
-// wait.
+// some failed. Quality probes the converted pieces. StartCopies prepares the quality copies of a
+// converted video in dir. Queue reads how many conversions run and wait.
 type Converter interface {
 	Convert(ctx context.Context, src, dir, language string) (convert.HLS, error)
 	Quality(ctx context.Context, file convert.HLS) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
+	StartCopies(ctx context.Context, video, dir string, copies []convert.Copy) (*convert.Copies, error)
 	Queue() convert.Queue
 }
 
@@ -147,6 +148,10 @@ type Worker struct {
 	slotFreed chan struct{}
 	backoff   *backoff
 	claimLog  *claimProblem
+
+	copies *copyQueue
+	// startCopies is the converter's StartCopies, which tests replace.
+	startCopies func(ctx context.Context, video, dir string, copies []convert.Copy) (copyRun, error)
 }
 
 // New returns a Worker.
@@ -176,21 +181,32 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 		slotFreed: make(chan struct{}, 1),
 		backoff:   &backoff{min: cfg.RetryBackoff, max: cfg.RetryBackoffMax},
 		claimLog:  newClaimProblem(log, constants.ClaimFailureReminder),
+		copies:    newCopyQueue(filepath.Join(cfg.Dir, constants.CopyQueueDirName), log),
+		startCopies: func(ctx context.Context, video, dir string, copies []convert.Copy) (copyRun, error) {
+			run, err := converter.StartCopies(ctx, video, dir, copies)
+			if err != nil {
+				return nil, err
+			}
+			return run, nil
+		},
 	}
 }
 
-// Run deletes temp files a crash left behind, then claims and runs jobs until ctx is
-// cancelled, and waits for running jobs to stop. It claims nothing while the tunnel is down.
+// Run deletes temp files a crash left behind, carries on with the copies still queued, then claims
+// and runs jobs until ctx is cancelled, and waits for running jobs to stop. It claims nothing
+// while the tunnel is down.
 // When all slots are full of When ready jobs, it still polls for Play now jobs and preempts
 // one When ready job to make room. Jobs stopped by shutdown are not failed but handed back, so
 // the API queues them again at once.
 func (w *Worker) Run(ctx context.Context) {
-	if err := tempdisk.Sweep(w.cfg.Dir); err != nil {
+	if err := tempdisk.Sweep(w.cfg.Dir, constants.CopyQueueDirName); err != nil {
 		w.log.Warn("could not delete leftover temp files", "dir", w.cfg.Dir, "err", err)
 	}
 	slots := make(chan struct{}, w.cfg.Jobs)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	w.copies.load(w.disk)
+	wg.Go(func() { w.runCopies(ctx) })
 	for {
 		var task *cinemav1.DownloadTask
 		select {
@@ -577,12 +593,13 @@ type stored struct {
 // converts at low priority, behind every other job. An upgrade that would not beat the stored
 // copy fails here, before anything is uploaded. Otherwise it writes the subtitles to WebVTT,
 // deletes the source, uploads the pieces, and finishes the job with its quality and audio tracks.
+// A new title's video then moves to the copy queue, which makes its quality copies after the job.
 func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, srcDir, src string, space *tempdisk.Space, lease *lease, log *slog.Logger) (*stored, error) {
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_CONVERSION)
 	space.WritingCopy(dir)
 	convertCtx := ctx
 	if task.GetKind() == cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD {
-		convertCtx = convert.WithLowPriority(ctx)
+		convertCtx = convert.WithPriority(ctx, convert.PriorityRedownload)
 	}
 	staged := convert.WithStages(convert.WithProgress(convertCtx, lease.converted), func(s convert.Stage) {
 		switch s {
@@ -606,6 +623,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 			return nil, err
 		}
 	}
+	copies := w.planCopies(ctx, task, hls, probed, lease, log)
 	subs, err := w.converter.Subtitles(convertCtx, src, filepath.Join(dir, constants.SubtitlesDirName))
 	if err != nil {
 		log.Warn("some subtitles could not be extracted", "kept", len(subs), "err", err)
@@ -649,7 +667,15 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	// Once the objects exist, finishing beats leaving them unclaimed, so shutdown gives it a
 	// short budget instead of cutting it off. A cancelled job is still refused by the API.
 	finish.LeaseToken = lease.token()
+	queued := w.queueCopies(finish, hls.VideoPath, probed, copies, log)
 	res, err := finishWithRetry(ctx, w.api, finish, w.cfg.FinishRetryDelays, constants.FinishShutdownBudget, log)
+	if queued != nil {
+		if err != nil || res.GetDuplicate() {
+			w.copies.remove(queued)
+		} else {
+			w.copies.start(queued)
+		}
+	}
 	if err != nil {
 		return nil, retryable(err)
 	}

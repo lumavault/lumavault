@@ -23,6 +23,7 @@ const (
 	// The user chose these two by eye: Quick Sync on the GPU, and x264 without one.
 	QuickSyncH264Encoder = "h264_qsv"
 	QuickSyncPreset      = "veryslow"
+	CopySoftwareEncoder  = "libx264"
 	CopySoftwarePreset   = "medium"
 	// Ticks per second of the clock Quick Sync keeps frame times in.
 	QuickSyncTimescale = 90000
@@ -33,6 +34,26 @@ const (
 	// Lowest CPU priority, and first in line when the memory limit is hit.
 	CopyNiceness    = "19"
 	CopyOOMScoreAdj = "1000"
+)
+
+// The copy queue: converted videos of finished jobs whose copies are still to be made.
+const (
+	// Holds one folder per title in the temp folder, and survives a restart. No job ID is this name,
+	// so no job folder beside it can be.
+	CopyQueueDirName   = "copies"
+	CopyEntryName      = "entry.json"
+	CopyQueueVideoName = "video" + ConvertedExt
+	// The most scratch space queued videos and their copies may take together. A title over it
+	// finishes without copies, unless the queue is empty.
+	CopyQueueBudgetBytes = 100 << 30
+	// A title whose encode was cut short by a crash or kill this many times is dropped, in case it
+	// is the cause.
+	CopyMaxLostRuns = 3
+	// ffmpeg errors after which a title's copies are marked failed.
+	CopyMaxErrors = 3
+	// The API stops counting a finished title's copies as on their way after this long,
+	// PENDING_COPIES_MS in apps/api/src/routers/cinema-sources/constants.ts.
+	CopyMaxAge = 7 * 24 * time.Hour
 )
 
 // H264Level is one H.264 level and the most 16x16 blocks it allows in a frame and in a second.

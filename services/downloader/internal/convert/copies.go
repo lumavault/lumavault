@@ -59,6 +59,50 @@ type Copies struct {
 	out    []copyOutput
 	// next is the original's fragment the next chunk starts at.
 	next int
+	// took is how long the chunks made so far took to encode.
+	took        time.Duration
+	startedOver bool
+}
+
+// CopyStats is how the encode of one video's copies is going.
+type CopyStats struct {
+	// Done is how much of the film's Length is encoded, and Took how long that took, without the
+	// waits for the slot.
+	Done, Length, Took time.Duration
+	// Encoder is ffmpeg's name for the encoder in use.
+	Encoder string
+	// StartedOver is set once the copies started over on the CPU.
+	StartedOver bool
+	// Peaks is the highest rate of each copy so far over any cap window, in bits per second.
+	Peaks []int64
+}
+
+// Stats reads how far the copies are.
+func (j *Copies) Stats() CopyStats {
+	all := j.original.fragments
+	at := func(ticks int64) time.Duration {
+		return time.Duration(float64(ticks-all[0].showStart()) / float64(j.original.timescale) * float64(time.Second))
+	}
+	s := CopyStats{Length: at(j.showEnd(len(all) - 1)), Took: j.took, Encoder: j.encoder(), StartedOver: j.startedOver}
+	if j.next > 0 {
+		s.Done = at(j.showEnd(j.next - 1))
+	}
+	for i := range j.out {
+		s.Peaks = append(s.Peaks, j.out[i].peak/constants.CopyCapSeconds)
+	}
+	return s
+}
+
+func (j *Copies) encoder() string {
+	if j.gpu.QuickSyncH264 {
+		return constants.QuickSyncH264Encoder
+	}
+	return constants.CopySoftwareEncoder
+}
+
+// CopyFileName is the name StartCopies gives copy k's file.
+func CopyFileName(k Copy) string {
+	return fmt.Sprintf("copy.%dx%d%s", k.Width, k.Height, constants.ConvertedExt)
 }
 
 // StartCopies reads the layout of video, a converted file's video piece, and prepares its copies
@@ -88,7 +132,7 @@ func (c *Converter) StartCopies(ctx context.Context, video, dir string, copies [
 	}
 	j := &Copies{c: c, video: video, original: original, copies: copies, gpu: c.gpuSupport()}
 	for _, k := range copies {
-		j.Paths = append(j.Paths, filepath.Join(dir, fmt.Sprintf("copy.%dx%d%s", k.Width, k.Height, constants.ConvertedExt)))
+		j.Paths = append(j.Paths, filepath.Join(dir, CopyFileName(k)))
 	}
 	if j.matrix, err = j.missingMatrix(ctx); err != nil {
 		return nil, err
@@ -99,7 +143,7 @@ func (c *Converter) StartCopies(ctx context.Context, video, dir string, copies [
 
 // restart forgets every chunk made so far.
 func (j *Copies) restart() {
-	j.next = 0
+	j.next, j.took = 0, 0
 	j.out = make([]copyOutput, len(j.copies))
 }
 
@@ -108,10 +152,10 @@ func (j *Copies) Done() bool {
 	return j.next == len(j.original.fragments)
 }
 
-// EncodeNext waits for the heavy lane's slot, encodes the next chunk of every copy in one ffmpeg
-// run and adds it to their files. After an error the same chunk can be tried again. When the GPU
-// turns out to have stopped working, or breaks a copy's rate cap, the copies start over on the CPU,
-// since one file cannot mix two encoders.
+// EncodeNext waits for the heavy lane's slot at ctx's priority, encodes the next chunk of every
+// copy in one ffmpeg run and adds it to their files. After an error the same chunk can be tried
+// again. When the GPU turns out to have stopped working, or breaks a copy's rate cap, the copies
+// start over on the CPU, since one file cannot mix two encoders.
 func (j *Copies) EncodeNext(ctx context.Context) error {
 	if j.Done() {
 		return nil
@@ -120,15 +164,19 @@ func (j *Copies) EncodeNext(ctx context.Context) error {
 		return err
 	}
 	defer j.c.heavy.release()
+	EnterStage(ctx, StageEncoding)
+	started := time.Now()
 	end := j.chunkEnd()
 	err := j.encodeChunk(ctx, end)
 	if err == nil {
 		j.next = end
+		j.took += time.Since(started)
 		return nil
 	}
 	if errors.Is(err, errOverCap) {
 		j.c.log.Warn("the GPU cannot keep this video's copies under their rate caps, starting them over on the CPU", "error", err)
 		j.gpu.QuickSyncH264 = false
+		j.startedOver = true
 		j.restart()
 		return nil
 	}
@@ -137,6 +185,7 @@ func (j *Copies) EncodeNext(ctx context.Context) error {
 			// A video whose copies broke their cap on Quick Sync never goes back to it.
 			works.QuickSyncH264 = works.QuickSyncH264 && j.gpu.QuickSyncH264
 			j.gpu = works
+			j.startedOver = true
 			j.restart()
 			return nil
 		}
@@ -220,7 +269,7 @@ func (j *Copies) encodeChunk(ctx context.Context, end int) error {
 		// Quick Sync plans its bits from one frame rate per chunk, so a video whose frame rate
 		// changes can get far too many. x264 goes by the real frame times.
 		if j.gpu.QuickSyncH264 && done[i].overCap(j.copies[i]) {
-			return fmt.Errorf("%w: %s", errOverCap, filepath.Base(j.Paths[i]))
+			return fmt.Errorf("%w: %s peaks at %d bits per second, over %d", errOverCap, filepath.Base(j.Paths[i]), done[i].peak/constants.CopyCapSeconds, j.copies[i].MaxBitrate)
 		}
 	}
 	j.out = done

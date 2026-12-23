@@ -48,6 +48,8 @@ type Stream struct {
 	Forced  bool
 	// Comment marks a commentary track by its flag.
 	Comment bool
+	// DolbyVisionProfile is zero for video without Dolby Vision.
+	DolbyVisionProfile int
 }
 
 // Converter runs ffmpeg with a cap on conversions at once. Conversions that copy the video wait
@@ -105,7 +107,7 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
 		return HLS{}, err
 	}
-	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt)}
+	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt), DolbyVisionProfile: video.DolbyVisionProfile}
 	w := watch{duration: duration, sizeOf: out.VideoPath}
 	report := progressFrom(ctx)
 	if report != nil && duration > 0 {
@@ -159,6 +161,9 @@ func ParseStreams(raw []byte) ([]Stream, error) {
 			Channels    int               `json:"channels"`
 			Tags        map[string]string `json:"tags"`
 			Disposition map[string]int    `json:"disposition"`
+			SideData    []struct {
+				DolbyVisionProfile int `json:"dv_profile"`
+			} `json:"side_data_list"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -186,6 +191,9 @@ func ParseStreams(raw []byte) ([]Stream, error) {
 			Default:         s.Disposition["default"] == 1,
 			Forced:          s.Disposition["forced"] == 1,
 			Comment:         s.Disposition["comment"] == 1,
+		}
+		for _, d := range s.SideData {
+			streams[i].DolbyVisionProfile = max(streams[i].DolbyVisionProfile, d.DolbyVisionProfile)
 		}
 	}
 	return streams, nil
