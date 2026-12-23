@@ -1,5 +1,6 @@
 // Re-downloads fetch a stored title again at its own quality or better, at the lowest priority.
-// The backfill sweep queues them for files made by an older conversion rule.
+// One sweep queues them for files made by an older conversion rule, another for files that lack
+// quality copies.
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
 import type {

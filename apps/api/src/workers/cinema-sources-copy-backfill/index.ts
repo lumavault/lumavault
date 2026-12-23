@@ -5,11 +5,7 @@ import { COPY_BACKFILL_INTERVAL_MS } from './constants.js'
 import { backfillCopies, type CopyBackfillSummary } from './sweep.js'
 
 export { COPY_BACKFILL_BATCH_SIZE } from './constants.js'
-export {
-  backfillCopies,
-  type CopyBackfillOptions,
-  type CopyBackfillSummary,
-} from './sweep.js'
+export { backfillCopies } from './sweep.js'
 
 export const CINEMA_SOURCES_COPY_BACKFILL_WORKER_ID =
   'cinema-sources-copy-backfill'
@@ -64,7 +60,7 @@ function createCopyBackfillWorker(ctx: ModuleContext): CopyBackfillWorker {
 }
 
 /** The worker's run summary for the Portal's Workers page. */
-export function formatCopyBackfillSummary(
+function formatCopyBackfillSummary(
   summary: CopyBackfillSummary,
 ): string {
   if (summary.busy) {
