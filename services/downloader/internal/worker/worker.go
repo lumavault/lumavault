@@ -653,6 +653,10 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	if err != nil {
 		return nil, retryable(err)
 	}
+	if res.GetDuplicate() {
+		// The title kept its own file, and these subtitles are timed for the one it refused.
+		subs = nil
+	}
 	return &stored{mediaFileID: res.GetMediaFileId(), subtitles: subs}, nil
 }
 

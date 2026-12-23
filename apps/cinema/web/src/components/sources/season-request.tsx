@@ -34,7 +34,8 @@ export function SeasonRequest({
   const requestable = episodeStatuses.some(
     (status) =>
       status === RequestStatus.NOT_REQUESTED ||
-      status === RequestStatus.UNAVAILABLE,
+      status === RequestStatus.UNAVAILABLE ||
+      status === RequestStatus.CANCELLED,
   )
   const started = episodeStatuses.some(
     (status) => status !== undefined && status !== RequestStatus.NOT_REQUESTED,

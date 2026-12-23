@@ -375,8 +375,10 @@ enum RequestStatus {
   REQUEST_STATUS_PREPARING = 3;
   // In the library.
   REQUEST_STATUS_READY = 4;
-  // No copy could be stored, or the download was cancelled. The title can be requested again.
+  // No copy could be stored. The title can be requested again.
   REQUEST_STATUS_UNAVAILABLE = 5;
+  // The download was cancelled before it finished. The title can be requested again.
+  REQUEST_STATUS_CANCELLED = 6;
 }
 
 // How soon a viewer wants a title. Unspecified is treated as Download.
@@ -494,7 +496,7 @@ enum ViewerStep {
   // Converting and saving to the library.
   VIEWER_STEP_FINISHING_UP = 6;
   VIEWER_STEP_READY = 7;
-  // No copy could be stored, or the job was cancelled.
+  // No copy could be stored.
   VIEWER_STEP_UNAVAILABLE = 8;
   // An earlier copy failed and the next one has not started downloading yet.
   VIEWER_STEP_TRYING_ANOTHER_COPY = 9;
@@ -506,6 +508,9 @@ enum ViewerStep {
   // The downloader has no room to fetch the copy yet, so it waits for running downloads to
   // finish. Separate from low storage, which is about the library.
   VIEWER_STEP_WAITING_FOR_SPACE = 12;
+  // The job was cancelled before it finished. A viewer who withdraws their own request no
+  // longer has one, so this is a job someone else stopped.
+  VIEWER_STEP_CANCELLED = 13;
 }
 
 message TitleRequestStatus {
@@ -522,6 +527,9 @@ message TitleRequestStatus {
   // who joins sees the language they get. Empty when no job is active, or when the job follows
   // the title's original language and has not looked it up yet.
   string audio_language = 6;
+  // Name of the account that cancelled the download. Empty unless the status is cancelled, or
+  // when that account is gone.
+  string cancelled_by = 7;
 }
 
 // One of the caller's own requests.
@@ -550,6 +558,9 @@ message MyRequest {
   // True for an episode queued automatically, after one the caller played or asked for, that
   // the caller has not finished watching. Requesting the episode makes it the caller's own.
   bool auto_queued = 13;
+  // Name of the account that cancelled the download. Empty unless the step is cancelled, or
+  // when that account is gone.
+  string cancelled_by = 14;
 }
 
 message ListMyRequestsRequest {}

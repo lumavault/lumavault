@@ -1245,12 +1245,57 @@ describe('GetRequestStatuses', () => {
       // Queued for bob as the episode after the one he asked for.
       RequestStatus.REQUESTED,
       RequestStatus.READY,
-      RequestStatus.UNAVAILABLE,
+      RequestStatus.CANCELLED,
     ])
     expect(res.titles[3]!.target?.target.value).toMatchObject({
       seasonNumber: 2,
       episodeNumber: 1,
     })
+  })
+
+  it('shows a download a Super-Admin cancelled as cancelled, naming them', async () => {
+    await request(alice, movieTarget)
+    const [job] = await ctx.db.select().from(cinemaDownloadJobs)
+    // The downloader account is a Super-Admin.
+    await sourcesClient(downloader.headers).cancelDownloadJob({
+      jobId: job!.id,
+    })
+
+    const statusFor = async (account: TestUser) => {
+      const res = await sourcesClient(account.headers).getRequestStatuses({
+        targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+      })
+      const { status, step, cancelledBy } = res.titles[0]!
+      return { status, step, cancelledBy }
+    }
+    expect(await statusFor(alice)).toEqual({
+      status: RequestStatus.CANCELLED,
+      step: ViewerStep.CANCELLED,
+      cancelledBy: 'downloader',
+    })
+    // Bob never asked for it, so to him it is untouched.
+    expect(await statusFor(bob)).toEqual({
+      status: RequestStatus.NOT_REQUESTED,
+      step: ViewerStep.UNSPECIFIED,
+      cancelledBy: '',
+    })
+    expect(
+      (await myRequests(alice)).map((r) => [r.step, r.cancelledBy]),
+    ).toEqual([[ViewerStep.CANCELLED, 'downloader']])
+  })
+
+  it('goes back to not requested when a viewer cancels their own request', async () => {
+    await request(alice, movieTarget)
+    const [mine] = await myRequests(alice)
+    await cancel(alice, mine!.id)
+
+    const res = await sourcesClient(alice.headers).getRequestStatuses({
+      targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+    })
+    expect(res.titles.map((t) => [t.status, t.cancelledBy])).toEqual([
+      [RequestStatus.NOT_REQUESTED, ''],
+    ])
+    expect(await myRequests(alice)).toEqual([])
   })
 
   it('reads a newer request over an older unavailable job', async () => {
@@ -1341,7 +1386,7 @@ describe('viewer steps on GetRequestStatuses', () => {
     expect((await movie(alice)).step).toBe(ViewerStep.NO_SPACE)
 
     await setJob({ status: 'cancelled' })
-    expect((await movie(alice)).step).toBe(ViewerStep.UNAVAILABLE)
+    expect((await movie(alice)).step).toBe(ViewerStep.CANCELLED)
   })
 })
 

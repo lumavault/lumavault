@@ -392,8 +392,9 @@ export function requestStatusToWire(
     case 'downloading':
       return RequestStatus.PREPARING
     case 'unavailable':
-    case 'cancelled':
       return RequestStatus.UNAVAILABLE
+    case 'cancelled':
+      return RequestStatus.CANCELLED
     default:
       return RequestStatus.NOT_REQUESTED
   }
@@ -448,7 +449,7 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.NO_SPACE
         : ViewerStep.UNAVAILABLE
     case 'cancelled':
-      return ViewerStep.UNAVAILABLE
+      return ViewerStep.CANCELLED
   }
 }
 
@@ -467,12 +468,14 @@ export function viewerPercentFor(job: DownloadJobRow): number | undefined {
 
 /**
  * A title's status as a viewer sees it, from whether it is playable and the newest job the
- * viewer asked for. The step is left unset when the title counts as not requested.
+ * viewer asked for. The step is left unset when the title counts as not requested. cancelledBy
+ * names who cancelled the job, and is sent only while the title shows as cancelled.
  */
 export function titleRequestStatusToWire(
   target: DownloadTarget,
   inLibrary: boolean,
   job: DownloadJobRow | undefined,
+  cancelledBy = '',
 ): MessageInitShape<typeof TitleRequestStatusSchema> {
   const status = requestStatusToWire(inLibrary, job?.status)
   const requested = job && status !== RequestStatus.NOT_REQUESTED
@@ -483,16 +486,21 @@ export function titleRequestStatusToWire(
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
     audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
+    cancelledBy: status === RequestStatus.CANCELLED ? cancelledBy : '',
   }
 }
 
 // Episode display titles end in a season and episode tag, as episodeDisplayTitle writes them.
 const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 
-/** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
+/**
+ * One of the viewer's own requests as a MyRequest message. Never names sources or candidates.
+ * cancelledBy names who cancelled the job, and is sent only for a cancelled job.
+ */
 export function myRequestToWire(
   { request, job, libraryId, finished }: MyRequestItem,
   imageUrl: CatalogImageUrlSigner,
+  cancelledBy = '',
 ): MessageInitShape<typeof MyRequestSchema> {
   return {
     id: request.id,
@@ -511,6 +519,7 @@ export function myRequestToWire(
     posterUrl: imageUrl('poster', job.posterPath),
     stillUrl: imageUrl('still', job.stillPath),
     autoQueued: request.autoQueued && !finished,
+    cancelledBy: job.status === 'cancelled' ? cancelledBy : '',
   }
 }
 
