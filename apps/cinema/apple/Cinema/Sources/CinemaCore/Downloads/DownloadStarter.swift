@@ -31,7 +31,7 @@ public final class DownloadStarter {
         engine: DownloadEngine,
         store: DownloadIndexStore,
         capabilities: @escaping @MainActor () -> Lumavault_Cinema_V1_PlaybackCapabilities = {
-            ApplePlaybackCapabilities.current()
+            DownloadStarter.bestQualityCapabilities()
         },
         loadArt: @escaping @Sendable (String) async -> Data? = { url in
             await SignedArtLoader.shared.loadData(for: url)
@@ -42,6 +42,14 @@ public final class DownloadStarter {
         self.store = store
         self.capabilities = capabilities
         self.loadArt = loadArt
+    }
+
+    // A download asks for the best quality, not the streaming one, until the viewer can choose
+    // one for downloads (LUM-522).
+    public static func bestQualityCapabilities() -> Lumavault_Cinema_V1_PlaybackCapabilities {
+        var capabilities = ApplePlaybackCapabilities.current()
+        capabilities.maxQuality = .qualityTier4K
+        return capabilities
     }
 
     // Opens the person's downloads in the engine, so pages show each title's state.
