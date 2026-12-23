@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { createClient, type Client } from '@connectrpc/connect'
+import { createClient, type Client, type Transport } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import pg from 'pg'
 
@@ -18,10 +19,11 @@ import type { SeedContext } from './context'
 
 export type IamClient = Client<typeof IamService>
 
-/** A signed-in person and an IAM client that calls the API as them. */
+/** A signed-in person and clients that call the API as them. */
 export interface SeedSession {
   readonly email: string
   readonly iam: IamClient
+  readonly cinemaSources: Client<typeof CinemaSourcesService>
 }
 
 function cookieFrom(headers: Headers): string {
@@ -32,19 +34,29 @@ function cookieFrom(headers: Headers): string {
     .join('; ')
 }
 
-function iamClient(ctx: SeedContext, cookie?: string): IamClient {
-  return createClient(
-    IamService,
-    createConnectTransport({
-      baseUrl: `${ctx.apiUrl}${RPC_PATH}`,
-      interceptors: [
-        (next) => (req) => {
-          if (cookie) req.header.set('cookie', cookie)
-          return next(req)
-        },
-      ],
-    }),
-  )
+function apiTransport(ctx: SeedContext, cookie?: string): Transport {
+  return createConnectTransport({
+    baseUrl: `${ctx.apiUrl}${RPC_PATH}`,
+    interceptors: [
+      (next) => (req) => {
+        if (cookie) req.header.set('cookie', cookie)
+        return next(req)
+      },
+    ],
+  })
+}
+
+function sessionFor(
+  ctx: SeedContext,
+  email: string,
+  cookie: string,
+): SeedSession {
+  const transport = apiTransport(ctx, cookie)
+  return {
+    email,
+    iam: createClient(IamService, transport),
+    cinemaSources: createClient(CinemaSourcesService, transport),
+  }
 }
 
 /** Sends a request again after Better Auth's rate limit window, up to a total wait. */
@@ -111,7 +123,7 @@ export async function signInByMagicLink(
       `sign-in link for ${email} failed: ${error ?? `status ${res.status}`}`,
     )
   }
-  return { email, iam: iamClient(ctx, cookie) }
+  return sessionFor(ctx, email, cookie)
 }
 
 async function firstSuperAdminEmail(databaseUrl: string): Promise<string> {
@@ -140,7 +152,8 @@ async function firstSuperAdminEmail(databaseUrl: string): Promise<string> {
  * first-run setup; otherwise the existing one signs in by magic link.
  */
 export async function signInSuperAdmin(ctx: SeedContext): Promise<SeedSession> {
-  const status = await iamClient(ctx).getSetupStatus({})
+  const setup = createClient(IamService, apiTransport(ctx))
+  const status = await setup.getSetupStatus({})
   if (!status.needsSetup) {
     const email =
       ctx.adminEmail ?? (await firstSuperAdminEmail(ctx.databaseUrl))
@@ -164,7 +177,7 @@ export async function signInSuperAdmin(ctx: SeedContext): Promise<SeedSession> {
   }
   const email = ctx.adminEmail ?? SETUP_ADMIN.email
   let cookie = ''
-  await iamClient(ctx).completeSetup(
+  await setup.completeSetup(
     {
       name: SETUP_ADMIN.name,
       email,
@@ -179,5 +192,5 @@ export async function signInSuperAdmin(ctx: SeedContext): Promise<SeedSession> {
     throw new Error('first-run setup did not sign the seed Super-Admin in')
   }
   ctx.log(`Set up the stack with Super-Admin ${email}`)
-  return { email, iam: iamClient(ctx, cookie) }
+  return sessionFor(ctx, email, cookie)
 }

@@ -1,3 +1,4 @@
+import { cinemaCopies } from './cinema-copies'
 import type { SeedScenario } from './context'
 import { householdMember } from './household-member'
 
@@ -10,6 +11,7 @@ export {
 
 /** Every seed scenario by the name make seed SCENARIO=<name> takes. Each is safe to run again. */
 export const scenarios = {
+  'cinema-copies': cinemaCopies,
   'household-member': householdMember,
 } as const satisfies Record<string, SeedScenario>
 

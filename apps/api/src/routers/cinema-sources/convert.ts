@@ -17,6 +17,7 @@ import {
   EvictionFactorKind,
   MissingAudio,
   QualityPreset,
+  QualityTier,
   RequestMode,
   RequestPriority,
   RequestStatus,
@@ -43,6 +44,8 @@ import {
   type DownloadLocationSchema,
   type DownloadTaskSchema,
   type EvictionSchema,
+  type GetCopyStatsResponseSchema,
+  type GetMediaFileStorageResponseSchema,
   type LibraryStorageSchema,
   type MyRequestSchema,
   type PlannedCopySchema,
@@ -58,6 +61,7 @@ import {
   type SourceTarget,
   type SourceTargetSchema,
   type SpeedHistorySchema,
+  type StoredObjectSchema,
   type StoredQuality,
   type TitleDownloadStatsSchema,
   type TitleRequestStatusSchema,
@@ -84,7 +88,9 @@ import type {
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type {
   CopyKindValue,
+  CopyPlanMediaFile,
   MediaFileQuality,
+  StoredMediaFileObject,
 } from '#/data/cinema/media-file/types.js'
 import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
 import type { MyRequestItem } from '#/data/cinema/request/types.js'
@@ -113,11 +119,16 @@ import {
 import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   matchTargetFromWire,
+  videoCodecName,
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
-import type {
-  PlannedCopy,
-  ProbedVideo as ProbedVideoValue,
+import {
+  episodeDisplayTitle,
+  qualityTier,
+  type CopyStats,
+  type PlannedCopy,
+  type ProbedVideo as ProbedVideoValue,
+  type QualityTier as QualityTierValue,
 } from '#/services/cinema-library/index.js'
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
 import type { LibraryStorage } from '#/services/quotas/index.js'
@@ -860,6 +871,108 @@ export function libraryStorageToWire(
   }
 }
 
+// How the copies card names a file's title, with the year telling remakes apart.
+function copyTitle({ movie, episode, series }: CopyPlanMediaFile): string {
+  if (episode && series) {
+    return episodeDisplayTitle(
+      series.title,
+      episode.seasonNumber,
+      episode.episodeNumber,
+    )
+  }
+  const title = movie?.title ?? ''
+  return movie?.releaseYear ? `${title} (${movie.releaseYear})` : title
+}
+
+/** The library's copy counts as a GetCopyStatsResponse message. */
+export function copyStatsToWire(
+  stats: CopyStats,
+): MessageInitShape<typeof GetCopyStatsResponseSchema> {
+  return {
+    waitingTitles: stats.waiting,
+    uncheckedTitles: stats.unchecked,
+    copyBytes: stats.copyBytes,
+    failed: stats.failed.map((file) => ({
+      displayTitle: copyTitle(file),
+      kinds: file.failedCopyKinds.map(copyKindToWire),
+    })),
+    dolbyVision5Titles: stats.dolbyVision5.map(copyTitle),
+  }
+}
+
+const QUALITY_TIER_TO_WIRE: Record<QualityTierValue, QualityTier> = {
+  '4k': QualityTier.QUALITY_TIER_4K,
+  '1080p': QualityTier.QUALITY_TIER_1080P,
+  '720p': QualityTier.QUALITY_TIER_720P,
+  '480p': QualityTier.QUALITY_TIER_480P,
+}
+
+/** A file's objects still in storage, as the data layer orders them, with their total. */
+export function mediaFileStorageToWire(
+  objects: StoredMediaFileObject[],
+): MessageInitShape<typeof GetMediaFileStorageResponseSchema> {
+  // Variants come oldest first, so the first is the original and the rest are copies, also when
+  // the original itself was released.
+  const stored = objects.flatMap(({ sizeBytes, ...object }, index) =>
+    sizeBytes === null
+      ? []
+      : [{ sizeBytes, object: storedObjectToWire(object, index > 0) }],
+  )
+  return {
+    totalBytes: stored.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0n),
+    objects: stored,
+  }
+}
+
+function storedObjectToWire(
+  {
+    variant,
+    audio,
+    isAacFallback,
+    subtitle,
+    layout,
+  }: Omit<StoredMediaFileObject, 'sizeBytes'>,
+  isCopy: boolean,
+): MessageInitShape<typeof StoredObjectSchema>['object'] {
+  if (variant) {
+    const codec = videoCodecName(layout?.codec)
+    return {
+      case: 'video',
+      value: {
+        isCopy,
+        codec: codec && VIDEO_CODEC_TO_WIRE[codec],
+        tier:
+          layout?.width && layout.height
+            ? QUALITY_TIER_TO_WIRE[qualityTier(layout.width, layout.height)]
+            : undefined,
+      },
+    }
+  }
+  if (audio) {
+    return {
+      case: 'audio',
+      value: {
+        language: audio.language ?? '',
+        label: audio.label,
+        codec: audio.codec,
+        channels: audio.channels,
+        isAacFallback,
+      },
+    }
+  }
+  if (subtitle) {
+    return {
+      case: 'subtitle',
+      value: {
+        language: subtitle.language ?? '',
+        label: subtitle.label,
+        isForced: subtitle.isForced,
+      },
+    }
+  }
+  return { case: 'mp4', value: {} }
+}
+
 /** An eviction as an Eviction message. The target is unset once the title left the catalog. */
 export function evictionToWire({
   eviction,
@@ -1056,9 +1169,13 @@ const COPY_KIND_TO_WIRE: Record<CopyKindValue, CopyKind> = {
   hevc_4k: CopyKind.HEVC_4K,
 }
 
-const COPY_CODEC_TO_WIRE: Record<PlannedCopy['codec'], VideoCodec> = {
+const VIDEO_CODEC_TO_WIRE: Record<
+  NonNullable<MediaFileQuality['videoCodec']>,
+  VideoCodec
+> = {
   h264: VideoCodec.H264,
   hevc: VideoCodec.HEVC,
+  av1: VideoCodec.AV1,
 }
 
 const TONE_MAP_TO_WIRE: Record<PlannedCopy['toneMap'], ToneMap> = {
@@ -1145,7 +1262,7 @@ export function plannedCopyToWire(
 ): MessageInitShape<typeof PlannedCopySchema> {
   return {
     kind: COPY_KIND_TO_WIRE[copy.kind],
-    codec: COPY_CODEC_TO_WIRE[copy.codec],
+    codec: VIDEO_CODEC_TO_WIRE[copy.codec],
     width: copy.width,
     height: copy.height,
     averageBitrate: BigInt(copy.averageBitrate),
