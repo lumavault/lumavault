@@ -48,10 +48,10 @@ interface DownloadChoice {
 }
 
 /**
- * The file each quality takes, highest quality first, from a title's videos with the original
- * first. The smaller file wins, except that at 1080p and 720p a device that shows HDR takes the
- * HDR copy, as streaming does. With nothing the device surely plays, it takes what it decodes:
- * it converts an HDR video for a standard-range screen itself.
+ * The file each quality takes from a title's videos, highest quality first. The smaller file
+ * wins, except that at 1080p and 720p a device that shows HDR takes the smallest HDR file when
+ * there is one. With nothing the device surely plays, it takes what it decodes: it converts an
+ * HDR video for a standard-range screen itself.
  */
 function downloadChoices(
   videos: readonly LadderVideo[],
@@ -82,13 +82,11 @@ function downloadChoices(
     const files = candidates
       .filter((file) => file.tier === tier)
       .sort((a, b) => a.sizeBytes - b.sizeBytes)
-    const hdrCopy =
+    const hdrFile =
       player.hdr && (tier === '1080p' || tier === '720p')
-        ? files.find(
-            (file) => file.hdr && file.objectId !== videos[0]?.objectId,
-          )
+        ? files.find((file) => file.hdr)
         : undefined
-    const chosen = hdrCopy ?? files[0]
+    const chosen = hdrFile ?? files[0]
     return chosen ? [chosen] : []
   })
 }

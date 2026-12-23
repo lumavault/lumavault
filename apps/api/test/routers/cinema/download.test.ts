@@ -860,12 +860,14 @@ describe('download quality', () => {
     ])
   })
 
-  it('gives an HDR original no such preference over a smaller H.264 copy', async () => {
-    const { target } = await insertCopies(
+  it('takes a 1080p HDR original over its smaller H.264 copy only on a device that shows HDR', async () => {
+    const { target, videoIds } = await insertCopies(
       ['hevc_1080p_hdr', 9000],
       ['h264_1080p', 6000],
     )
-    expect(await listOptions(target, IPHONE)).toEqual([[FHD, 6000, 'sdr']])
+    expect(await listOptions(target, IPHONE)).toEqual([[FHD, 9000, 'hdr']])
+    expect(await downloadedVideos(target, IPHONE, FHD)).toEqual([videoIds[0]])
+    expect(await listOptions(target, IPHONE_SDR)).toEqual([[FHD, 6000, 'sdr']])
   })
 
   it('offers an HDR original on a standard-range screen when the title has nothing else', async () => {
