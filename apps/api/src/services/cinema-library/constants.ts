@@ -21,9 +21,9 @@ export const TIER_MIN_SIZE: readonly {
   { tier: '720p', width: 1100, height: 650 },
 ]
 
-// Covers every HEVC copy kind. Off until the downloader can make them (LUM-541). Turning it on is
-// a copy rule change, so it ships with a migration that clears failed_copy_kinds.
-export const HEVC_COPIES_ENABLED = false
+// Covers every HEVC copy kind. Changing it is a copy rule change, so it ships with a migration
+// that clears failed_copy_kinds.
+export const HEVC_COPIES_ENABLED = true
 
 // A 4K HEVC original whose video runs above this many bits per second also gets the 4K HEVC copy.
 export const HEVC_4K_COPY_MIN_SOURCE_BITRATE = 40_000_000

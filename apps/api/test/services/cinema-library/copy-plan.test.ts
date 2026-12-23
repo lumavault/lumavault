@@ -64,10 +64,10 @@ describe('planCopies', () => {
   })
   const remux = { ...webDl, bitrate: 60_000_000 }
 
-  it('gives a 4K HEVC remux only H.264 copies while the HEVC rule is off, as it is by default', () => {
+  it('makes HEVC copies by default, and only H.264 copies while the rule is off', () => {
+    expect(planCopies(remux)).toEqual(planCopies(remux, { hevcCopies: true }))
     expect(sizes(remux)).toEqual(H264_COPIES)
-    const plan = planCopies(remux)
-    expect(plan).toEqual(planCopies(remux, { hevcCopies: false }))
+    const plan = planCopies(remux, { hevcCopies: false })
     expect(plan.map((copy) => copy.toneMap)).toEqual([
       'pq_to_sdr',
       'pq_to_sdr',
