@@ -64,10 +64,10 @@ describe('planCopies', () => {
   })
   const remux = { ...webDl, bitrate: 60_000_000 }
 
-  it('gives a 4K HEVC remux only H.264 copies while the HEVC rule is off, as it is by default', () => {
+  it('makes HEVC copies by default, and only H.264 copies while the rule is off', () => {
+    expect(planCopies(remux)).toEqual(planCopies(remux, { hevcCopies: true }))
     expect(sizes(remux)).toEqual(H264_COPIES)
-    const plan = planCopies(remux)
-    expect(plan).toEqual(planCopies(remux, { hevcCopies: false }))
+    const plan = planCopies(remux, { hevcCopies: false })
     expect(plan.map((copy) => copy.toneMap)).toEqual([
       'pq_to_sdr',
       'pq_to_sdr',
@@ -88,15 +88,12 @@ describe('planCopies', () => {
     expect(sizes({ ...webDl, range: 'hlg' }, true)).toEqual(sizes(webDl, true))
   })
 
-  it('adds the 4K HEVC copy last above 40 Mbps, also to a standard-range film', () => {
+  it('makes every HEVC copy above 40 Mbps, the 4K one last, also for a standard-range film', () => {
     expect(sizes(remux, true)).toEqual([
       ...sizes(webDl, true),
       'hevc_4k 3840x2160',
     ])
-    expect(sizes({ ...remux, range: 'sdr' }, true)).toEqual([
-      ...H264_COPIES,
-      'hevc_4k 3840x2160',
-    ])
+    expect(sizes({ ...remux, range: 'sdr' }, true)).toEqual(sizes(remux, true))
   })
 
   it('gives no HEVC copy to AV1, H.264, 1080p or 4K standard-range WEB-DL originals', () => {

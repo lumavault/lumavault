@@ -350,8 +350,8 @@ func TestAnOriginalGoesBeforeTheNextChunkOfARunningCopy(t *testing.T) {
 	}
 }
 
-// fakeGPU puts an ffmpeg on PATH that swaps Quick Sync for x264, so a machine with no GPU can run
-// it. Like Quick Sync, it plans its bits from the one frame rate ffmpeg reports. Once the file broken exists, every run whose arguments mention feature fails.
+// fakeGPU puts an ffmpeg on PATH that swaps Quick Sync for x264 and x265, so a machine with no GPU
+// can run it. Like Quick Sync, it plans its bits from the one frame rate ffmpeg reports. Once the file broken exists, every run whose arguments mention feature fails.
 func fakeGPU(t *testing.T, broken, feature string) {
 	t.Helper()
 	RequireTools(t)
@@ -362,9 +362,97 @@ func fakeGPU(t *testing.T, broken, feature string) {
 	fakeTools(t, `exec "`+strings.Replace(real, "ffmpeg", "ffprobe", 1)+`" "$@"`, `if [ -e "`+broken+`" ]; then case "$*" in *`+feature+`*) echo "device failed" >&2; exit 1;; esac; fi
 case "$*" in *h264_qsv*) fixed=1;; *) fixed=0;; esac
 for a; do shift
-case "$a" in *fixed_frame_rate_flag=0) a="${a%0}$fixed";; h264_qsv) set -- "$@" libx264 -x264-params; a=force-cfr=1;; hevc_qsv) a=libx265;; veryslow) a=ultrafast;; -forced_idr) a=-forced-idr;; esac
+case "$a" in *fixed_frame_rate_flag=0) a="${a%0}$fixed";; h264_qsv) set -- "$@" libx264 -x264-params; a=force-cfr=1;; hevc_qsv) set -- "$@" libx265 -x265-params; a=scenecut=0:info=0:log-level=error;; veryslow) a=ultrafast;; -forced_idr) a=-forced-idr;; esac
 set -- "$@" "$a"; done
 exec "`+real+`" "$@"`)
+}
+
+func TestHEVCCopiesKeepHDR10(t *testing.T) {
+	const mastering = "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,1)"
+	for name, tc := range map[string]struct{ transfer, params string }{
+		"hdr10": {"smpte2084", ":hdr10=1:master-display=" + mastering + ":max-cll=462,284"},
+		"hlg":   {"arib-std-b67", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			video := clip(t, "testsrc2=s=1280x720:r=24000/1001:d=9", "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le",
+				"-x265-params", "log-level=error:open-gop=1:keyint=60:min-keyint=60:bframes=4:b-adapt=0:scenecut=0:colorprim=bt2020:transfer="+tc.transfer+":colormatrix=bt2020nc"+tc.params)
+			fakeGPU(t, filepath.Join(t.TempDir(), "broken"), "_qsv")
+			c := New(1).WithGPU(gpu.Support{QuickSyncHEVC: true}, slog.New(slog.DiscardHandler))
+			c.limits.copyChunk = 4 * time.Second
+			large, small := copy480, copy360
+			large.HEVC, small.HEVC = true, true
+			j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{large, small})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for !j.Done() {
+				if err := j.EncodeNext(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := hdrData(t, video, "frame_side_data")
+			if tc.params != "" && (!strings.Contains(want, "Mastering display") || !strings.Contains(want, "max_content=462")) {
+				t.Fatalf("the clip has no HDR10 metadata: %s", want)
+			}
+			for _, path := range j.Paths {
+				checkLinesUp(t, video, path)
+				q := probeVideo(t, path)
+				for key, want := range map[string]string{"codec_name": "hevc", "codec_tag_string": "hvc1", "profile": "Main 10", "pix_fmt": "yuv420p10le",
+					"level": "93", "color_space": "bt2020nc", "color_transfer": tc.transfer, "color_primaries": "bt2020", "sample_aspect_ratio": "1:1"} {
+					if q[key] != want {
+						t.Errorf("%s: %s = %q, want %q", filepath.Base(path), key, q[key], want)
+					}
+				}
+				header, frame := hdrData(t, path, "stream_side_data"), hdrData(t, path, "frame_side_data")
+				if header != want || frame != want {
+					t.Errorf("%s: HDR10 metadata = %q in the header and %q in the first frame, want %q", filepath.Base(path), header, frame, want)
+				}
+			}
+		})
+	}
+}
+
+// hdrData reads the mastering display and light level data of a video's header or first frame.
+func hdrData(t *testing.T, path, entries string) string {
+	t.Helper()
+	out, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_entries", entries, "-of", "default=nw=1", path).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found strings.Builder
+	for line := range strings.Lines(string(out)) {
+		for _, key := range []string{"side_data_type=Mastering", "side_data_type=Content", "red_", "green_", "blue_", "white_", "min_lum", "max_"} {
+			if strings.HasPrefix(line, key) {
+				found.WriteString(line)
+			}
+		}
+	}
+	return found.String()
+}
+
+func TestHEVCCopiesNeedAWorkingGPU(t *testing.T) {
+	video := clip(t, "testsrc2=s=640x360:r=24:d=6", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=48", "-pix_fmt", "yuv420p10le")
+	k := Copy{Width: 320, Height: 180, HEVC: true, AverageBitrate: 300_000, MaxBitrate: 450_000}
+	if _, err := New(1).StartCopies(context.Background(), video, t.TempDir(), []Copy{k}); !errors.Is(err, ErrNeedsGPU) {
+		t.Errorf("StartCopies() without a GPU = %v, want ErrNeedsGPU", err)
+	}
+	broken := filepath.Join(t.TempDir(), "broken")
+	fakeGPU(t, broken, "_qsv")
+	c := New(1).WithGPU(gpu.Support{QuickSyncHEVC: true}, slog.New(slog.DiscardHandler))
+	c.limits.copyChunk = 2 * time.Second
+	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.EncodeNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.EncodeNext(context.Background()); !errors.Is(err, ErrNeedsGPU) {
+		t.Errorf("EncodeNext() on a broken GPU = %v, want ErrNeedsGPU", err)
+	}
 }
 
 func TestCopiesStartOverOnTheCPUWhenTheGPUBreaks(t *testing.T) {
@@ -433,6 +521,26 @@ func TestCopiesStartOverOnTheCPUWhenTheGPUBreaksTheirCap(t *testing.T) {
 	checkLinesUp(t, video, j.Paths[0])
 	if got := peakRate(t, j.Paths[0]); got > float64(k.MaxBitrate) {
 		t.Errorf("peak = %.0f bits per second, want at most %d", got, k.MaxBitrate)
+	}
+}
+
+func TestAnHEVCCopyOverItsCapIsNamed(t *testing.T) {
+	video := clip(t, "color=gray:s=640x360:r=24:d=4,noise=alls=60:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-pix_fmt", "yuv420p")
+	fakeGPU(t, filepath.Join(t.TempDir(), "broken"), "_qsv")
+	c := New(1).WithGPU(gpu.Support{QuickSyncHEVC: true}, slog.New(slog.DiscardHandler))
+	fits := Copy{Width: 320, Height: 180, HEVC: true, AverageBitrate: 40_000_000, MaxBitrate: 60_000_000}
+	// Noise cannot be made this small.
+	over := Copy{Width: 640, Height: 360, HEVC: true, AverageBitrate: 10_000, MaxBitrate: 15_000}
+	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{fits, over})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var broke *OverCapError
+	if err := j.EncodeNext(context.Background()); !errors.As(err, &broke) || broke.Copy != over {
+		t.Errorf("EncodeNext() = %v, want an OverCapError for the 360p copy", err)
+	}
+	if j.next != 0 || j.startedOver {
+		t.Errorf("next = %d, startedOver = %v; want no chunk made and no start over", j.next, j.startedOver)
 	}
 }
 

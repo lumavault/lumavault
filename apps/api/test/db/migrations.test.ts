@@ -475,3 +475,38 @@ describe('video layout re-read migration', () => {
     }
   }, 30_000)
 })
+
+describe('HDR copies migration', () => {
+  it('clears the failed copy kinds of every file', async () => {
+    const legacy = await createEmptyTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', '0051_hdr_copies_on')
+      const files = cinemaSchemaTables.cinemaMediaFiles
+      await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
+        ['failed', 'fine'].map((objectId) => ({
+          objectId,
+          app: 'cinema' as const,
+          bytes: 10n,
+        })),
+      )
+      await legacy.db.insert(files).values([
+        {
+          objectId: 'failed',
+          filename: 'failed.mp4',
+          container: 'mp4',
+          failedCopyKinds: ['h264_480p'],
+        },
+        { objectId: 'fine', filename: 'fine.mp4', container: 'mp4' },
+      ])
+
+      await migrateAll(legacy.pool)
+
+      const kinds = await legacy.db
+        .select({ failed: files.failedCopyKinds })
+        .from(files)
+      expect(kinds).toEqual([{ failed: [] }, { failed: [] }])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})

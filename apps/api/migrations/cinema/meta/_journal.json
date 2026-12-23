@@ -358,6 +358,13 @@
       "when": 1798012594575,
       "tag": "0050_eviction_score_required",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798014974653,
+      "tag": "0051_hdr_copies_on",
+      "breakpoints": true
     }
   ]
 }

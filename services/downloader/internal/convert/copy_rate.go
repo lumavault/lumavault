@@ -1,13 +1,21 @@
 package convert
 
 import (
-	"errors"
+	"fmt"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
-// errOverCap marks a chunk the GPU spent more bits on than its copy's cap allows.
-var errOverCap = errors.New("copy breaks its rate cap")
+// OverCapError marks a chunk the GPU spent more bits on than Copy's cap allows.
+type OverCapError struct {
+	Copy Copy
+	// Peak is the rate it reached, in bits per second.
+	Peak int64
+}
+
+func (e *OverCapError) Error() string {
+	return fmt.Sprintf("%s breaks its rate cap: it peaks at %d bits per second, over %d", CopyFileName(e.Copy), e.Peak, e.Copy.MaxBitrate)
+}
 
 // copyOutput is how far one copy's file has got.
 type copyOutput struct {

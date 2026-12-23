@@ -88,10 +88,14 @@ func (w *Worker) runUpgradeCopies(ctx context.Context) {
 			continue
 		}
 		log := w.log.With("job", e.JobID, "file", e.Name)
-		failed, err := w.encodeEntry(turn, e, log)
-		if failed != nil {
-			e.skip(cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED, failed.Error(), log)
-			w.saveEntry(e, log)
+		var err error
+		for err == nil && !e.encoded() {
+			var failed error
+			run := e.nextRun()
+			if failed, err = w.encodeRun(turn, e, run, log); failed != nil {
+				e.skip(lostCopies(run, failed), skipReason(failed), failed.Error(), log)
+				w.saveEntry(e, log)
+			}
 		}
 		stopped := turn.Err() != nil
 		w.copies.endTurn(e, turn, err == nil)
@@ -217,7 +221,7 @@ func (w *Worker) finishUpgrade(ctx context.Context, e *copyEntry, l *lease, log 
 	}
 	if !e.encoded() {
 		// No space is the reason that lets the backfill make them later.
-		e.skip(cinemav1.CopySkipReason_COPY_SKIP_REASON_NO_SPACE, fmt.Sprintf("not made within %s", constants.CopyMaxAge), log)
+		e.skipUnmade(cinemav1.CopySkipReason_COPY_SKIP_REASON_NO_SPACE, fmt.Sprintf("not made within %s", constants.CopyMaxAge), log)
 		w.saveEntry(e, log)
 	}
 	e.release()

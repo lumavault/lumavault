@@ -2,7 +2,7 @@ package constants
 
 import "time"
 
-// Quality copies: smaller H.264 versions of a converted video. Their sizes and rates come from
+// Quality copies: smaller H.264 and HEVC versions of a converted video. Their sizes and rates come from
 // the API's plan.
 const (
 	// A copy is encoded in chunks of at least this much film, so other work can go in between.
@@ -20,9 +20,12 @@ const (
 	// Longest run of frames without a keyframe. Every fragment starts with a forced one, so this
 	// only has to be longer than any fragment, and grows for a video with longer ones.
 	CopyMinKeyint = 600
-	// The user chose these two by eye: Quick Sync on the GPU, and x264 without one.
+	// The user chose these: Quick Sync on the GPU, and x264 without one for H.264 only. HEVC looked
+	// the same at medium as at veryslow and is faster.
 	QuickSyncH264Encoder = "h264_qsv"
-	QuickSyncPreset      = "veryslow"
+	QuickSyncH264Preset  = "veryslow"
+	QuickSyncHEVCEncoder = "hevc_qsv"
+	QuickSyncHEVCPreset  = "medium"
 	CopySoftwareEncoder  = "libx264"
 	CopySoftwarePreset   = "medium"
 	// Ticks per second of the clock Quick Sync keeps frame times in.
@@ -47,7 +50,7 @@ const (
 	CopyParkedName = "parked"
 	// The most scratch space queued videos and their copies may take together. A title over it
 	// finishes without copies, unless the queue is empty.
-	CopyQueueBudgetBytes = 100 << 30
+	CopyQueueBudgetBytes = 200 << 30
 	// A title whose encode was cut short by a crash or kill this many times is dropped, in case it
 	// is the cause.
 	CopyMaxLostRuns = 3
@@ -69,16 +72,25 @@ const (
 	UpgradeSaveMaxTries = 150
 )
 
-// H264Level is one H.264 level and the most 16x16 blocks it allows in a frame and in a second.
-type H264Level struct {
-	IDC                          int
-	FrameBlocks, BlocksPerSecond int64
+// CodecLevel is one level of a video codec and the largest frame it allows, by itself and as the sum
+// of a second's frames. H.264 counts in 16x16 blocks and HEVC in pixels.
+type CodecLevel struct {
+	IDC                      int
+	FrameSize, SizePerSecond int64
 }
 
-// H264Levels are the levels a copy may have, lowest first, from table A-1 of the H.264 standard.
-var H264Levels = []H264Level{
+// H264Levels are the levels an H.264 copy may have, lowest first, from table A-1 of its standard.
+var H264Levels = []CodecLevel{
 	{30, 1620, 40_500}, {31, 3600, 108_000}, {32, 5120, 216_000}, {40, 8192, 245_760}, {42, 8704, 522_240},
 	{50, 22_080, 589_824}, {51, 36_864, 983_040}, {52, 36_864, 2_073_600},
+}
+
+// HEVCLevels are the levels an HEVC copy may have, lowest first, from tables A.8 and A.9 of its
+// standard. Each one's bit rate limit is above the peak rate the encoder gets for copies of its size,
+// CopyPeakShare of the planned cap.
+var HEVCLevels = []CodecLevel{
+	{93, 983_040, 33_177_600}, {120, 2_228_224, 66_846_720}, {123, 2_228_224, 133_693_440},
+	{150, 8_912_896, 267_386_880}, {153, 8_912_896, 534_773_760}, {156, 8_912_896, 1_069_547_520},
 }
 
 // Tone-maps from HDR to BT.709, both with the hable curve. The user chose libplacebo by eye.

@@ -34,7 +34,9 @@ type copyEntry struct {
 	// Name is the file's name in the library, for the logs.
 	Name     string
 	QueuedAt time.Time
-	// Bytes is the video's size plus every copy's at its peak rate.
+	// Bytes is the most scratch space the entry takes at once, with copies at their peak rate: a new
+	// title's video and largest run, since each run's copies are added and deleted before the next,
+	// or an upgrade's files and all its copies, which it adds together at its finish.
 	Bytes uint64
 	// Copies are those left, in the order the API planned them.
 	Copies []queuedCopy
@@ -72,6 +74,36 @@ func (e *copyEntry) videoPath() string {
 // encoded reports whether every copy left is a finished file.
 func (e *copyEntry) encoded() bool {
 	return !slices.ContainsFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
+}
+
+// nextRun is the part of Copies the next ffmpeg run makes, empty when every copy is made.
+func (e *copyEntry) nextRun() []queuedCopy {
+	start := slices.IndexFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
+	if start < 0 {
+		return nil
+	}
+	return firstRun(e.Copies[start:])
+}
+
+// firstRun is the part of left, which is not empty, that one ffmpeg run makes: every H.264 copy, or
+// every HEVC one.
+func firstRun(left []queuedCopy) []queuedCopy {
+	end := slices.IndexFunc(left, func(c queuedCopy) bool { return c.Copy.HEVC != left[0].Copy.HEVC })
+	if end < 0 {
+		end = len(left)
+	}
+	return left[:end]
+}
+
+// dropCopies takes gone out of Copies. It makes a new slice, since gone is often part of the old one.
+func (e *copyEntry) dropCopies(gone []queuedCopy) {
+	var left []queuedCopy
+	for _, c := range e.Copies {
+		if !slices.ContainsFunc(gone, func(g queuedCopy) bool { return g.Kind == c.Kind }) {
+			left = append(left, c)
+		}
+	}
+	e.Copies = left
 }
 
 // save writes the entry to its folder, whole or not at all.

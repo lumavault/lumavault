@@ -26,6 +26,10 @@ import (
 const (
 	kind720 = cinemav1.CopyKind_COPY_KIND_H264_720P
 	kind480 = cinemav1.CopyKind_COPY_KIND_H264_480P
+
+	hdr1080 = cinemav1.CopyKind_COPY_KIND_HEVC_1080P
+	hdr720  = cinemav1.CopyKind_COPY_KIND_HEVC_720P
+	hdr4K   = cinemav1.CopyKind_COPY_KIND_HEVC_4K
 )
 
 func (a *fakeAPI) PlanCopies(ctx context.Context, req *cinemav1.PlanCopiesRequest) (*cinemav1.PlanCopiesResponse, error) {
@@ -107,6 +111,16 @@ func copyAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 	return api
 }
 
+// hdrCopyAPI plans the copies of a 4K HDR remux for every title.
+func hdrCopyAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
+	api := copyAPI(tasks...)
+	for _, c := range []*cinemav1.PlannedCopy{plannedCopy(hdr1080, 1920, 1080), plannedCopy(hdr720, 1280, 720), plannedCopy(hdr4K, 3840, 2160)} {
+		c.Codec = cinemav1.VideoCodec_VIDEO_CODEC_HEVC
+		api.plan = append(api.plan, c)
+	}
+	return api
+}
+
 // shortConverter probes every file as 10 seconds long, so its copies need 4 MB of scratch.
 type shortConverter struct{ copyConverter }
 
@@ -118,10 +132,14 @@ func (shortConverter) Quality(context.Context, convert.HLS) (convert.Quality, er
 // waits for a token on gate when it is set, then fails with the next of errs.
 type fakeEncoder struct {
 	gate chan struct{}
+	// noGPU refuses HEVC copies, as the converter does without a working GPU.
+	noGPU bool
 
 	mu     sync.Mutex
 	errs   []error
 	starts int
+	// runs lists the files each run makes.
+	runs []string
 }
 
 type fakeRun struct {
@@ -135,6 +153,14 @@ func (f *fakeEncoder) start(_ context.Context, video, dir string, copies []conve
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts++
+	if copies[0].HEVC && f.noGPU {
+		return nil, convert.ErrNeedsGPU
+	}
+	var files []string
+	for _, c := range copies {
+		files = append(files, convert.CopyFileName(c))
+	}
+	f.runs = append(f.runs, strings.Join(files, " "))
 	if _, err := os.Stat(video); err != nil {
 		return nil, err
 	}
@@ -220,6 +246,147 @@ func TestANewTitleFreesItsJobSlotBeforeItsCopiesRun(t *testing.T) {
 		if _, stored, ok := h.gateway.Object(api.copyObjects[i]); !ok || string(stored) != want {
 			t.Errorf("copy %d stored %q, want %q", i, stored, want)
 		}
+	}
+}
+
+var hdrRuns = []string{"copy.1280x720.mp4 copy.854x480.mp4", "copy.hevc.1920x1080.mp4 copy.hevc.1280x720.mp4 copy.hevc.3840x2160.mp4"}
+
+func TestHDRCopiesAreMadeLastAndAddedRunByRun(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := hdrCopyAPI(task("job-1", "link"))
+	enc := &fakeEncoder{gate: make(chan struct{})}
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
+	want := []string{"add " + kind720.String(), "add " + kind480.String(), "add " + hdr1080.String(), "add " + hdr720.String(), "add " + hdr4K.String()}
+	for _, added := range []int{2, 5} {
+		for range 2 {
+			enc.gate <- struct{}{}
+		}
+		api.waitCalls(t, want[:added]...)
+	}
+	waitFor(t, "the queue to empty", h.queueEmpty)
+	h.shutdown()
+	if !slices.Equal(enc.runs, hdrRuns) {
+		t.Errorf("runs = %q, want %q", enc.runs, hdrRuns)
+	}
+}
+
+func TestANewTitleHoldsSpaceForItsLargestRunOnly(t *testing.T) {
+	queued := func(kind cinemav1.CopyKind, hevc bool, mbps int64) queuedCopy {
+		return queuedCopy{Kind: kind, Copy: convert.Copy{HEVC: hevc, MaxBitrate: mbps * 1e6}}
+	}
+	h264 := []queuedCopy{queued(kind720, false, 5), queued(kind480, false, 2)}
+	hdr := []queuedCopy{queued(hdr1080, true, 10), queued(hdr720, true, 6)}
+	for _, tt := range []struct {
+		name   string
+		copies []queuedCopy
+		want   uint64
+	}{
+		{"none", nil, 0},
+		{"H.264 only", h264, 7e6},
+		{"with HDR copies", slices.Concat(h264, hdr), 16e6},
+	} {
+		if got := largestRunBytes(tt.copies, 8*time.Second); got != tt.want {
+			t.Errorf("%s: %d bytes, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestWithoutAGPUATitleFinishesWithItsOtherCopies(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := hdrCopyAPI(task("job-1", "link"), upgradeTask("job-2", "link"))
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: (&fakeEncoder{noGPU: true}).start})
+	h.waitDone(t, 2)
+	noSpace := " " + cinemav1.CopySkipReason_COPY_SKIP_REASON_NO_SPACE.String()
+	skipped := []string{hdr1080.String() + noSpace, hdr720.String() + noSpace, hdr4K.String() + noSpace}
+	api.waitCalls(t, "add "+kind720.String(), "add "+kind480.String(), "skip "+skipped[0], "skip "+skipped[1], "skip "+skipped[2])
+	waitFor(t, "the queue to empty", h.queueEmpty)
+	h.shutdown()
+	upgrade := api.finish("job-2")
+	if got := copyKinds(upgrade); !slices.Equal(got, []cinemav1.CopyKind{kind720, kind480}) {
+		t.Errorf("the upgrade finished with copies %v, want 720p and 480p", got)
+	}
+	if got := skips(upgrade); !slices.Equal(got, skipped) {
+		t.Errorf("the upgrade skipped %q, want %q", got, skipped)
+	}
+}
+
+func TestAFailedRunCostsOnlyItsOwnCopies(t *testing.T) {
+	broken := errors.New("ffmpeg failed")
+	upgrade := upgradeTask("job-1", "link")
+	path, _ := localFile(t, 1000)
+	api := hdrCopyAPI(upgrade)
+	// The first run uses its three tries up, and the second needs two more.
+	enc := &fakeEncoder{errs: []error{broken, broken, broken, broken, broken}}
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
+	h.waitDone(t, 1)
+	h.shutdown()
+	finish := api.finish("job-1")
+	if got := copyKinds(finish); !slices.Equal(got, []cinemav1.CopyKind{hdr1080, hdr720, hdr4K}) {
+		t.Errorf("finished with copies %v, want the HDR ones", got)
+	}
+	failed := " " + cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED.String()
+	if got := skips(finish); !slices.Equal(got, []string{kind720.String() + failed, kind480.String() + failed}) {
+		t.Errorf("skipped %q, want the H.264 copies as failed", got)
+	}
+}
+
+func TestACopyOverItsCapCostsOnlyItself(t *testing.T) {
+	over := &convert.OverCapError{Copy: convert.Copy{Width: 1280, Height: 720, HEVC: true, AverageBitrate: 800_000, MaxBitrate: 1_600_000}}
+	for name, job := range map[string]*cinemav1.DownloadTask{"new title": task("job-1", "link"), "upgrade": upgradeTask("job-1", "link")} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := localFile(t, 1000)
+			api := hdrCopyAPI(job)
+			// The H.264 run takes two chunks, then the HDR run uses its three tries up.
+			enc := &fakeEncoder{errs: []error{nil, nil, over, over, over}}
+			h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
+			h.waitDone(t, 1)
+			waitFor(t, "the queue to empty", h.queueEmpty)
+			h.shutdown()
+			failed := hdr720.String() + " " + cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED.String()
+			if name == "upgrade" {
+				finish := api.finish("job-1")
+				if got := copyKinds(finish); !slices.Equal(got, []cinemav1.CopyKind{kind720, kind480, hdr1080, hdr4K}) {
+					t.Errorf("finished with copies %v, want all but the 720p HDR one", got)
+				}
+				if got := skips(finish); !slices.Equal(got, []string{failed}) {
+					t.Errorf("skipped %q, want %q", got, failed)
+				}
+				return
+			}
+			api.waitCalls(t, "add "+kind720.String(), "add "+kind480.String(), "skip "+failed, "add "+hdr1080.String(), "add "+hdr4K.String())
+		})
+	}
+}
+
+func TestAFailedRunLeavesNoFiles(t *testing.T) {
+	w := &Worker{log: slog.New(slog.DiscardHandler), copies: newCopyQueue(t.TempDir(), slog.New(slog.DiscardHandler))}
+	w.startCopies = (&fakeEncoder{errs: []error{nil, errors.New("one"), errors.New("two"), errors.New("three")}}).start
+	e := &copyEntry{dir: t.TempDir(), Copies: []queuedCopy{{Kind: hdr720, Copy: convert.Copy{Width: 1280, Height: 720, HEVC: true}}}}
+	if err := os.WriteFile(e.videoPath(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := w.encodeRun(context.Background(), e, e.nextRun(), w.log)
+	if failed == nil || err != nil {
+		t.Fatalf("encodeRun() = %v, %v, want a failed run", failed, err)
+	}
+	if left, _ := filepath.Glob(e.path("copy.*")); len(left) > 0 {
+		t.Errorf("files left behind: %q", left)
+	}
+}
+
+func TestEachRunsCopiesAreNamedOnTheJob(t *testing.T) {
+	l := &lease{}
+	var named []cinemav1.CopyKind
+	for _, run := range [][]cinemav1.CopyKind{{kind720, kind480}, {hdr1080, hdr720, hdr4K}} {
+		for range 3 {
+			l.copied(run, convert.CopyStats{})
+			sent := copyProgress(l.copying.kinds[0], l.copying.stats)
+			named = append(named, sent.GetKind())
+			l.copySent(sent)
+		}
+	}
+	if want := []cinemav1.CopyKind{kind720, kind480, kind480, hdr1080, hdr720, hdr4K}; !slices.Equal(named, want) {
+		t.Errorf("reports named %v, want %v", named, want)
 	}
 }
 

@@ -19,6 +19,10 @@ import (
 // switch between the two.
 var ErrMisaligned = errors.New("copy does not line up with its original")
 
+// ErrNeedsGPU marks HEVC copies on a machine whose GPU cannot make them. Without one an encode would
+// take most of a day, so they wait for a working GPU instead.
+var ErrNeedsGPU = errors.New("no working GPU to make HEVC copies with")
+
 // ToneMap is how a copy maps the original's dynamic range.
 type ToneMap int
 
@@ -28,9 +32,12 @@ const (
 	ToneMapHLG
 )
 
-// Copy is one H.264 copy to make, as the API plans it. Rates are in bits per second.
+// Copy is one copy to make, as the API plans it. Rates are in bits per second.
 type Copy struct {
 	Width, Height int
+	// HEVC is set for a 10-bit HEVC copy, which keeps the original's dynamic range. Any other is
+	// H.264 in standard range.
+	HEVC bool
 	// AverageBitrate is the rate to aim at, and MaxBitrate the most any 2 seconds may use.
 	AverageBitrate, MaxBitrate int64
 	ToneMap                    ToneMap
@@ -43,7 +50,7 @@ func (c *Converter) WithGPU(works gpu.Support, log *slog.Logger) *Converter {
 	return c
 }
 
-// Copies makes every H.264 copy of one converted video, a chunk at a time. It is not safe for
+// Copies makes copies of one converted video in one codec, a chunk at a time. It is not safe for
 // concurrent use.
 type Copies struct {
 	// Paths are the copies' files, in the order the copies were given. They are whole once Done.
@@ -94,21 +101,41 @@ func (j *Copies) Stats() CopyStats {
 }
 
 func (j *Copies) encoder() string {
-	if j.gpu.QuickSyncH264 {
+	switch {
+	case j.hevc():
+		return constants.QuickSyncHEVCEncoder
+	case j.gpu.QuickSyncH264:
 		return constants.QuickSyncH264Encoder
 	}
 	return constants.CopySoftwareEncoder
 }
 
+func (j *Copies) hevc() bool {
+	return j.copies[0].HEVC
+}
+
+// quickSync reports whether the copies are encoded on the GPU.
+func (j *Copies) quickSync() bool {
+	return j.hevc() || j.gpu.QuickSyncH264
+}
+
 // CopyFileName is the name StartCopies gives copy k's file.
 func CopyFileName(k Copy) string {
+	if k.HEVC {
+		return fmt.Sprintf("copy.hevc.%dx%d%s", k.Width, k.Height, constants.ConvertedExt)
+	}
 	return fmt.Sprintf("copy.%dx%d%s", k.Width, k.Height, constants.ConvertedExt)
 }
 
 // StartCopies reads the layout of video, a converted file's video piece, and prepares its copies
-// in dir. copies holds at least one, the largest first, and all share one tone-map, since they
-// share one original. It encodes nothing yet.
+// in dir. copies holds at least one, the largest first, all in one codec, and all share one
+// tone-map, since they share one original. It encodes nothing yet, and returns ErrNeedsGPU for HEVC
+// copies the GPU cannot make.
 func (c *Converter) StartCopies(ctx context.Context, video, dir string, copies []Copy) (*Copies, error) {
+	works := c.gpuSupport()
+	if copies[0].HEVC && !works.QuickSyncHEVC {
+		return nil, ErrNeedsGPU
+	}
 	f, err := os.Open(video)
 	if err != nil {
 		return nil, err
@@ -130,7 +157,7 @@ func (c *Converter) StartCopies(ctx context.Context, video, dir string, copies [
 	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
 		return nil, err
 	}
-	j := &Copies{c: c, video: video, original: original, copies: copies, gpu: c.gpuSupport()}
+	j := &Copies{c: c, video: video, original: original, copies: copies, gpu: works}
 	for _, k := range copies {
 		j.Paths = append(j.Paths, filepath.Join(dir, CopyFileName(k)))
 	}
@@ -154,8 +181,9 @@ func (j *Copies) Done() bool {
 
 // EncodeNext waits for the heavy lane's slot at ctx's priority, encodes the next chunk of every
 // copy in one ffmpeg run and adds it to their files. After an error the same chunk can be tried
-// again. When the GPU turns out to have stopped working, or breaks a copy's rate cap, the copies
-// start over on the CPU, since one file cannot mix two encoders.
+// again. When the GPU turns out to have stopped working, or breaks a copy's rate cap, H.264 copies
+// start over on the CPU, since one file cannot mix two encoders. HEVC copies then end with
+// ErrNeedsGPU, or an OverCapError for the copy over its cap.
 func (j *Copies) EncodeNext(ctx context.Context) error {
 	if j.Done() {
 		return nil
@@ -173,12 +201,20 @@ func (j *Copies) EncodeNext(ctx context.Context) error {
 		j.took += time.Since(started)
 		return nil
 	}
-	if errors.Is(err, errOverCap) {
+	var over *OverCapError
+	overCap := errors.As(err, &over)
+	if overCap && !j.hevc() {
 		j.c.log.Warn("the GPU cannot keep this video's copies under their rate caps, starting them over on the CPU", "error", err)
 		j.gpu.QuickSyncH264 = false
 		j.startedOver = true
 		j.restart()
 		return nil
+	}
+	if ctx.Err() == nil && j.hevc() && !overCap {
+		if works := j.c.recheckGPU(ctx); !works.QuickSyncHEVC {
+			return fmt.Errorf("%w: %w", ErrNeedsGPU, err)
+		}
+		return err
 	}
 	if ctx.Err() == nil && j.usesGPU() {
 		if works := j.c.recheckGPU(ctx); (j.gpu.QuickSyncH264 && !works.QuickSyncH264) || (j.toneMapsOnGPU() && !works.Libplacebo) {
@@ -268,8 +304,8 @@ func (j *Copies) encodeChunk(ctx context.Context, end int) error {
 		}
 		// Quick Sync plans its bits from one frame rate per chunk, so a video whose frame rate
 		// changes can get far too many. x264 goes by the real frame times.
-		if j.gpu.QuickSyncH264 && done[i].overCap(j.copies[i]) {
-			return fmt.Errorf("%w: %s peaks at %d bits per second, over %d", errOverCap, filepath.Base(j.Paths[i]), done[i].peak/constants.CopyCapSeconds, j.copies[i].MaxBitrate)
+		if j.quickSync() && done[i].overCap(j.copies[i]) {
+			return &OverCapError{Copy: j.copies[i], Peak: done[i].peak / constants.CopyCapSeconds}
 		}
 	}
 	j.out = done

@@ -2999,7 +2999,7 @@ describe('PlanCopies', () => {
     bitrate: 60_000_000n,
   }
 
-  it('plans tone-mapped H.264 copies of a 4K HDR remux under the lease', async () => {
+  it('plans tone-mapped H.264 and HDR copies of a 4K HDR remux under the lease', async () => {
     const jobId = await queueJob({})
     const task = await claim()
     const { copies } = await sourcesClient(admin.headers).planCopies({
@@ -3011,6 +3011,9 @@ describe('PlanCopies', () => {
       [CopyKind.H264_1080P, 1920, 1080],
       [CopyKind.H264_720P, 1280, 720],
       [CopyKind.H264_480P, 854, 480],
+      [CopyKind.HEVC_1080P, 1920, 1080],
+      [CopyKind.HEVC_720P, 1280, 720],
+      [CopyKind.HEVC_4K, 3840, 2160],
     ])
     expect(copies[0]).toMatchObject({
       codec: VideoCodec.H264,
