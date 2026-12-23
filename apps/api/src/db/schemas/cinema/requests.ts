@@ -70,6 +70,7 @@ export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
   'waiting_for_conversion',
   'converting_audio',
   'extracting_subtitles',
+  'waiting_for_copies',
 ])
 
 // Why a job is waiting instead of being worked on. Low storage means its file was refused for

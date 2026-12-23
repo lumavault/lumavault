@@ -17,7 +17,8 @@ type copyView struct {
 	stats convert.CopyStats
 }
 
-// show sets what the status shows of e. Callers hold mu and are the one that may change Copies now.
+// show sets what the status shows of e, and the step of its open job. Callers hold mu and are the one
+// that may change Copies now.
 func (e *copyEntry) show(s copyState, stats convert.CopyStats) {
 	start := 0
 	if e.Upgrade != nil {
@@ -30,6 +31,19 @@ func (e *copyEntry) show(s copyState, stats convert.CopyStats) {
 		later = e.Copies[start+len(now):]
 	}
 	e.copyView = copyView{state: s, kinds: kindsOf(now), laterKinds: kindsOf(later), stats: stats}
+	e.showStep()
+}
+
+// showStep sets the step of e's open job, if any, to whether its copies are encoded now or wait. The
+// job sets its Saving step itself. Callers hold mu.
+func (e *copyEntry) showStep() {
+	switch {
+	case e.lease == nil:
+	case e.state == copyEncoding:
+		e.lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_COPYING)
+	case e.state == copyWaiting:
+		e.lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_COPIES)
+	}
 }
 
 func kindsOf(copies []queuedCopy) []cinemav1.CopyKind {

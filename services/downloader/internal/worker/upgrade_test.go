@@ -446,6 +446,61 @@ func TestAnUpgradesChunksWaitForNewTitles(t *testing.T) {
 	}
 }
 
+func TestAnUpgradeBehindANewTitleReportsThatItWaits(t *testing.T) {
+	copying, waiting := cinemav1.DownloadStep_DOWNLOAD_STEP_COPYING, cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_COPIES
+	upgrade := task("job-1", "link")
+	upgrade.Kind = cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD
+	api := copyAPI(upgrade)
+	enc := &fakeEncoder{gate: make(chan struct{})}
+	h := start(t, api, countFetches(t), 1, options{converter: shortSubtitles{}, startCopies: enc.start})
+	stepIs := func(want cinemav1.DownloadStep) func() bool {
+		return func() bool {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			return api.lastStep["job-1"] == want
+		}
+	}
+	waitFor(t, "the first chunk", stepIs(copying))
+
+	api.enqueue(task("job-2", "link"))
+	h.waitDone(t, 1)
+	waitFor(t, "the new title's encode", func() bool { return enc.started() == 2 })
+	// The upgrade waited at the gate first, so this ends its chunk.
+	enc.gate <- struct{}{}
+	waitFor(t, "the upgrade to wait", stepIs(waiting))
+	waitFor(t, "its progress to stay", func() bool {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		return slices.Contains(api.copyReports["job-1"], kind480.String()+" 50%")
+	})
+
+	// The new title's two chunks.
+	enc.gate <- struct{}{}
+	enc.gate <- struct{}{}
+	waitFor(t, "the upgrade to go on", stepIs(copying))
+	close(enc.gate)
+	h.waitDone(t, 1)
+	h.shutdown()
+	if len(copyKinds(api.finish("job-1"))) != 2 {
+		t.Error("the upgrade finished without its copies")
+	}
+}
+
+func TestAReopenedJobShowsWhatItsCopiesDo(t *testing.T) {
+	for state, want := range map[copyState]cinemav1.DownloadStep{
+		copyWaiting:  cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_COPIES,
+		copyEncoding: cinemav1.DownloadStep_DOWNLOAD_STEP_COPYING,
+	} {
+		q := newCopyQueue(t.TempDir(), slog.New(slog.DiscardHandler))
+		e := &copyEntry{dir: t.TempDir(), Upgrade: &upgradeJob{}, ready: true, copyView: copyView{state: state}}
+		q.entries = []*copyEntry{e}
+		l := newLease(upgradeTask("job-1", "link"))
+		if !q.open(e, l) || l.currentStep() != want {
+			t.Errorf("state %d reopened at %v, want %v", state, l.currentStep(), want)
+		}
+	}
+}
+
 func TestOnlyNewTitlesUseTheBudget(t *testing.T) {
 	q := newCopyQueue(filepath.Join(t.TempDir(), "copies"), slog.New(slog.DiscardHandler))
 	q.budget = 100

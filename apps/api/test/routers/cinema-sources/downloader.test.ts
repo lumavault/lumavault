@@ -1961,7 +1961,10 @@ describe('swapping in an upgraded copy', () => {
       return new URL(playback.sources[0]!.url).pathname.split('/').at(-1)!
     }
 
-    it('forgets lost leases once the copies are being made', async () => {
+    it.each([
+      ['are being made', DownloadStep.COPYING],
+      ['wait for their turn', DownloadStep.WAITING_FOR_COPIES],
+    ])('forgets lost leases once the copies %s', async (_, copyStep) => {
       await storedCopy({ addedAt: new Date('2026-01-01T00:00:00Z') })
       const { jobId, task } = await startUpgrade()
       await ctx.db
@@ -1978,8 +1981,42 @@ describe('swapping in an upgraded copy', () => {
 
       await report(DownloadStep.CONVERTING)
       expect((await jobRow(jobId)).leaseExpirations).toBe(2)
-      await report(DownloadStep.COPYING)
+      await report(copyStep)
       expect((await jobRow(jobId)).leaseExpirations).toBe(0)
+    })
+
+    it('logs each pause and resume, and each copy as started once', async () => {
+      await storedCopy({ addedAt: new Date('2026-01-01T00:00:00Z') })
+      const { jobId, task } = await startUpgrade()
+      const report = (step: DownloadStep, kind?: CopyKind) =>
+        sourcesClient(admin.headers).reportDownloadProgress({
+          jobId,
+          leaseToken: task.leaseToken,
+          downloadedBytes: 1000n,
+          step,
+          copy: kind === undefined ? undefined : { kind, percent: 35 },
+        })
+
+      await report(DownloadStep.WAITING_FOR_COPIES)
+      await report(DownloadStep.COPYING, CopyKind.H264_1080P)
+      await report(DownloadStep.WAITING_FOR_COPIES, CopyKind.H264_1080P)
+      await report(DownloadStep.WAITING_FOR_COPIES, CopyKind.H264_1080P)
+      await report(DownloadStep.COPYING, CopyKind.H264_1080P)
+      await report(DownloadStep.COPYING, CopyKind.HEVC_1080P)
+
+      const events = await jobEvents(jobId)
+      expect(
+        events
+          .filter((e) => ['step_changed', 'copy_started'].includes(e.kind))
+          .map(({ details }) => ({ ...details, $typeName: undefined })),
+      ).toEqual([
+        { step: DownloadStep.WAITING_FOR_COPIES },
+        { step: DownloadStep.COPYING },
+        { kind: CopyKind.H264_1080P },
+        { step: DownloadStep.WAITING_FOR_COPIES },
+        { step: DownloadStep.COPYING },
+        { kind: CopyKind.HEVC_1080P },
+      ])
     })
 
     it('serves the old file through the Copying step, then swaps once with every copy', async () => {

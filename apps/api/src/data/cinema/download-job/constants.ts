@@ -9,6 +9,10 @@ export const RELEASE_LEAD_DAYS = 1
 
 export const DAY_MS = 24 * 60 * 60 * 1000
 
+// Steps of an upgrade or re-download in the downloader's copy queue. It goes back and forth between
+// them as other work goes ahead of it.
+export const COPY_STEPS: DownloadStepValue[] = ['waiting_for_copies', 'copying']
+
 // Steps after the file is fetched, when the downloader has let go of the job's torrent.
 export const FETCH_DONE_STEPS: DownloadStepValue[] = [
   'waiting_for_conversion',
@@ -16,7 +20,7 @@ export const FETCH_DONE_STEPS: DownloadStepValue[] = [
   'converting_audio',
   'extracting_subtitles',
   'saving',
-  'copying',
+  ...COPY_STEPS,
 ]
 
 // Postgres advisory lock key for choosing the torrent a job starts on. Any fixed number works,

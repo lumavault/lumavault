@@ -78,6 +78,15 @@ describe('runningJobProgress', () => {
     })
   })
 
+  it('keeps the percent of copies that wait for their turn', () => {
+    const live = create(LiveDownloadJobSchema, {
+      copy: { kind: CopyKind.H264_720P, percent: 42 },
+    })
+    expect(
+      runningJobProgress(job(DownloadStep.WAITING_FOR_COPIES), live),
+    ).toEqual({ percent: 42, label: 'Waiting to make copies', detail: null })
+  })
+
   it('names the conversion step its progress belongs to', () => {
     const live = create(LiveDownloadJobSchema, {
       conversion: { percent: 60, secondsLeft: 240 },

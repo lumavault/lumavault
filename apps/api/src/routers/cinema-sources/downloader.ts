@@ -30,6 +30,7 @@ import type {
   DownloadJobEventItem,
   NewDownloadJobEvent,
 } from '#/data/cinema/download-job-event/types.js'
+import { COPY_STEPS } from '#/data/cinema/download-job/constants.js'
 import {
   getDownloadJobById,
   getLeasedDownloadJobForUpdate,
@@ -1049,9 +1050,12 @@ export const module: ApiModule = {
           if (!job) {
             return null
           }
-          // A copy started once its kind differs from the last one this Copying step logged.
+          // A copy started once its kind differs from the last one logged, also when its encode
+          // goes on after a wait.
           const lastCopy =
-            copy && job.downloaderStep === 'copying'
+            copy &&
+            job.downloaderStep &&
+            COPY_STEPS.includes(job.downloaderStep)
               ? await getLatestCopyStartedKind(tx, job.id)
               : null
           const copyStarted =
@@ -1071,7 +1075,9 @@ export const module: ApiModule = {
             ...(step === null ? {} : { downloaderStep: step }),
             // An upgrade can wait days for its copies, long enough for a few outages. The
             // downloader itself gives up copies that keep crashing it.
-            ...(step === 'copying' ? { leaseExpirations: 0 } : {}),
+            ...(step && COPY_STEPS.includes(step)
+              ? { leaseExpirations: 0 }
+              : {}),
             stalledAt: req.stalled ? new Date() : null,
             leaseExpiresAt: leaseExpiry(),
           })

@@ -823,7 +823,7 @@ describe('Live download stats', () => {
       id: 'job-dune',
       displayTitle: 'Dune (2021)',
       kind: DownloadJobKind.UPGRADE,
-      step: DownloadStep.COPYING,
+      step: DownloadStep.WAITING_FOR_COPIES,
     }
     const h264 = [CopyKind.H264_1080P, CopyKind.H264_720P]
     const calls = renderDownloads({
@@ -846,6 +846,7 @@ describe('Live download stats', () => {
               displayTitle: 'Dune (2021)',
               step: CopyQueueStep.WAITING,
               kinds: h264,
+              percent: 35,
             },
           ],
         },
@@ -871,7 +872,8 @@ describe('Live download stats', () => {
     const dune = within(copies).getByRole('listitem', { name: 'Dune (2021)' })
     expect(within(dune).getByText('Waiting')).toBeInTheDocument()
     expect(within(dune).getByText('Automatic upgrade')).toBeInTheDocument()
-    expect(within(dune).queryByRole('progressbar')).not.toBeInTheDocument()
+    // A pause keeps how far its copies are.
+    expect(dune).toHaveTextContent('35%')
     expect(screen.getAllByText('Dune (2021)')).toHaveLength(1)
     expect(
       screen.getByRole('article', { name: 'Slot 1: Arrival (2016)' }),
@@ -920,23 +922,31 @@ describe('Live download stats', () => {
     ).toBeInTheDocument()
   })
 
-  it('keeps an upgrade at its Copying step in the copies list while the downloader is unknown', async () => {
-    renderDownloads({
-      jobs: [
-        {
-          ...DOWNLOADING,
-          kind: DownloadJobKind.UPGRADE,
-          step: DownloadStep.COPYING,
-        },
-      ],
-      stats: {},
-    })
-    const row = await screen.findByRole('listitem', { name: 'Arrival (2016)' })
-    expect(within(row).getByText('Making quality copies')).toBeInTheDocument()
-    expect(
-      screen.queryByRole('article', { name: /Arrival/ }),
-    ).not.toBeInTheDocument()
-  })
+  it.each([
+    [DownloadStep.COPYING, 'Making quality copies'],
+    [DownloadStep.WAITING_FOR_COPIES, 'Waiting to make copies'],
+  ])(
+    'keeps an upgrade at step %s in the copies list while the downloader is unknown',
+    async (step, label) => {
+      renderDownloads({
+        jobs: [
+          {
+            ...DOWNLOADING,
+            kind: DownloadJobKind.UPGRADE,
+            step,
+          },
+        ],
+        stats: {},
+      })
+      const row = await screen.findByRole('listitem', {
+        name: 'Arrival (2016)',
+      })
+      expect(within(row).getByText(label)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('article', { name: /Arrival/ }),
+      ).not.toBeInTheDocument()
+    },
+  )
 
   it('keeps a new title that downloads again in its slot while its old copies are made', async () => {
     renderDownloads({

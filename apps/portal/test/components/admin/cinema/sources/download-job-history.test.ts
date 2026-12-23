@@ -113,6 +113,41 @@ describe('jobTimings', () => {
     ])
   })
 
+  it('counts a paused re-download as waiting, not as making copies', () => {
+    const events = [
+      ...SAVING_JOB.slice(0, 5),
+      ...log([
+        [10, step(DownloadStep.WAITING_FOR_COPIES)],
+        [20, step(DownloadStep.COPYING)],
+        [50, step(DownloadStep.WAITING_FOR_COPIES)],
+      ]),
+    ]
+    const job = create(DownloadJobSchema, {
+      status: DownloadJobStatus.DOWNLOADING,
+    })
+    const paused = jobTimings(job, events, s(90))
+    expect(paused.offers[0]!.steps.slice(-2)).toEqual([
+      {
+        step: DownloadStep.WAITING_FOR_COPIES,
+        span: { ms: 50_000, open: true },
+      },
+      { step: DownloadStep.COPYING, span: { ms: 30_000, open: false } },
+    ])
+    // Waiting in line for 5 s, then for copies.
+    expect(paused.idle).toEqual({ ms: 55_000, open: true })
+
+    const resumed = jobTimings(
+      job,
+      [...events, ...log([[90, step(DownloadStep.COPYING)]])],
+      s(100),
+    )
+    expect(resumed.offers[0]!.steps.at(-1)).toEqual({
+      step: DownloadStep.COPYING,
+      span: { ms: 40_000, open: true },
+    })
+    expect(resumed.idle).toEqual({ ms: 55_000, open: false })
+  })
+
   it('counts the time a job sits back in the queue as idle, and stops at the end', () => {
     const events = [
       ...SAVING_JOB.slice(0, 5),

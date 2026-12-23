@@ -526,13 +526,19 @@ describe('conversion steps', () => {
 })
 
 describe('copying', () => {
-  it('round-trips the step and shows viewers Finishing up', () => {
-    expect(downloadStepFromWire(DownloadStep.COPYING)).toBe('copying')
-    expect(downloadStepToWire('copying')).toBe(DownloadStep.COPYING)
-    expect(viewerStepFor(jobRow({ downloaderStep: 'copying' }))).toBe(
-      ViewerStep.FINISHING_UP,
-    )
-  })
+  it.each([
+    ['copying', DownloadStep.COPYING],
+    ['waiting_for_copies', DownloadStep.WAITING_FOR_COPIES],
+  ] as const)(
+    'round-trips %s and shows viewers Finishing up',
+    (value, wire) => {
+      expect(downloadStepFromWire(wire)).toBe(value)
+      expect(downloadStepToWire(value)).toBe(wire)
+      expect(viewerStepFor(jobRow({ downloaderStep: value }))).toBe(
+        ViewerStep.FINISHING_UP,
+      )
+    },
+  )
 
   it('stops showing Low storage once a copy gave up waiting', () => {
     const waited = {
