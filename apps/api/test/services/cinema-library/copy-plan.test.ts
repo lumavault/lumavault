@@ -88,15 +88,12 @@ describe('planCopies', () => {
     expect(sizes({ ...webDl, range: 'hlg' }, true)).toEqual(sizes(webDl, true))
   })
 
-  it('adds the 4K HEVC copy last above 40 Mbps, also to a standard-range film', () => {
+  it('makes every HEVC copy above 40 Mbps, the 4K one last, also for a standard-range film', () => {
     expect(sizes(remux, true)).toEqual([
       ...sizes(webDl, true),
       'hevc_4k 3840x2160',
     ])
-    expect(sizes({ ...remux, range: 'sdr' }, true)).toEqual([
-      ...H264_COPIES,
-      'hevc_4k 3840x2160',
-    ])
+    expect(sizes({ ...remux, range: 'sdr' }, true)).toEqual(sizes(remux, true))
   })
 
   it('gives no HEVC copy to AV1, H.264, 1080p or 4K standard-range WEB-DL originals', () => {

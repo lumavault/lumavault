@@ -81,6 +81,7 @@ export function planCopies(
   }
   const tier = qualityTier(video.width, video.height)
   const rank = TIERS.indexOf(tier)
+  const wants4kHevc = video.bitrate > HEVC_4K_COPY_MIN_SOURCE_BITRATE
   // Smaller tiers always; the own tier too for a non-H.264 original, as its browser fallback.
   const wanted = COPY_KIND_SPECS.filter((spec) =>
     spec.codec === 'h264'
@@ -90,9 +91,8 @@ export function planCopies(
         tier === '4k' &&
         // Players can't switch between AV1 and HEVC mid-film.
         video.codec === 'hevc' &&
-        (spec.tier === '4k'
-          ? video.bitrate > HEVC_4K_COPY_MIN_SOURCE_BITRATE
-          : video.range !== 'sdr'),
+        // With a 4K HEVC copy, Auto stays on HEVC, so it needs the smaller ones for slow links.
+        (wants4kHevc || (spec.tier !== '4k' && video.range !== 'sdr')),
   )
   return wanted.map((spec) => {
     const scale = Math.min(

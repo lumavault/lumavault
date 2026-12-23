@@ -25,7 +25,8 @@ export const TIER_MIN_SIZE: readonly {
 // that clears failed_copy_kinds.
 export const HEVC_COPIES_ENABLED = true
 
-// A 4K HEVC original whose video runs above this many bits per second also gets the 4K HEVC copy.
+// A 4K HEVC original whose video runs above this many bits per second gets every HEVC copy, the 4K
+// one included, also in standard range.
 export const HEVC_4K_COPY_MIN_SOURCE_BITRATE = 40_000_000
 
 // Every copy's encoder may hold its peak rate over this many seconds of buffer.
