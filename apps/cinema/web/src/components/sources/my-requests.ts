@@ -29,10 +29,18 @@ const STEP_LABEL: Record<ViewerStep, string> = {
   [ViewerStep.LOW_STORAGE]: 'Waiting for space',
   [ViewerStep.NO_SPACE]: 'Not enough space',
   [ViewerStep.WAITING_FOR_SPACE]: 'Waiting for space to download',
+  [ViewerStep.CANCELLED]: 'Cancelled',
 }
 
 export function stepLabel(step: ViewerStep): string {
   return STEP_LABEL[step]
+}
+
+// Names who cancelled a download, when the server said who.
+export function cancelledLabel(cancelledBy: string | undefined): string {
+  return cancelledBy
+    ? `Cancelled by ${cancelledBy}`
+    : STEP_LABEL[ViewerStep.CANCELLED]
 }
 
 export type LoadingStepState = 'done' | 'current' | 'upcoming'
@@ -57,6 +65,7 @@ const STAGE_INDEX: Record<ViewerStep, number> = {
   [ViewerStep.READY]: 4,
   [ViewerStep.UNAVAILABLE]: -1,
   [ViewerStep.NO_SPACE]: -1,
+  [ViewerStep.CANCELLED]: -1,
 }
 
 // Ordered stages for the loading checklist, with done/current/upcoming state for each.
@@ -132,17 +141,22 @@ export function overallProgress(step: ViewerStep, percent?: number): number {
       return 100
     case ViewerStep.UNAVAILABLE:
     case ViewerStep.NO_SPACE:
+    case ViewerStep.CANCELLED:
       return 0
   }
 }
 
 export function isActiveStep(step: ViewerStep): boolean {
-  return step !== ViewerStep.READY && !isUnavailableStep(step)
+  return step !== ViewerStep.READY && !isEndedStep(step)
 }
 
-// Steps of a request that ended without a copy.
-export function isUnavailableStep(step: ViewerStep): boolean {
-  return step === ViewerStep.UNAVAILABLE || step === ViewerStep.NO_SPACE
+// Steps of a request that ended without a copy, so the title can be requested again.
+export function isEndedStep(step: ViewerStep): boolean {
+  return (
+    step === ViewerStep.UNAVAILABLE ||
+    step === ViewerStep.NO_SPACE ||
+    step === ViewerStep.CANCELLED
+  )
 }
 
 export interface RequestedSeason {
@@ -241,7 +255,12 @@ export function seriesStatusSummary(episodes: MyRequest[]): string {
   }
   const active = episodes.filter((ep) => isActiveStep(ep.step)).length
   const ready = episodes.filter((ep) => ep.step === ViewerStep.READY).length
-  const unavailable = episodes.filter((ep) => isUnavailableStep(ep.step)).length
+  const cancelled = episodes.filter(
+    (ep) => ep.step === ViewerStep.CANCELLED,
+  ).length
+  const unavailable = episodes.filter(
+    (ep) => isEndedStep(ep.step) && ep.step !== ViewerStep.CANCELLED,
+  ).length
   if (ready === episodes.length) {
     return 'All ready'
   }
@@ -249,6 +268,7 @@ export function seriesStatusSummary(episodes: MyRequest[]): string {
   if (active > 0) parts.push(`${active} in progress`)
   if (ready > 0) parts.push(`${ready} ready`)
   if (unavailable > 0) parts.push(`${unavailable} unavailable`)
+  if (cancelled > 0) parts.push(`${cancelled} cancelled`)
   return parts.join(' · ')
 }
 

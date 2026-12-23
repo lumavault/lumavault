@@ -5,6 +5,7 @@ import {
   type WatchRequestStatsResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import { getDownloadJobCancellerNames } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-download-job-place.js'
 import {
   downloadJobTarget,
@@ -113,6 +114,17 @@ async function cancelMyRequest(
       whenReady: isRelayMode(job.mode) && !remaining.hasRelayMode,
     })
   }
+}
+
+// Who cancelled each cancelled job among the given ones, by job ID.
+function getCancellerNames(
+  db: DbOrTx,
+  jobs: DownloadJobRow[],
+): Promise<Map<string, string>> {
+  return getDownloadJobCancellerNames(
+    db,
+    jobs.filter((job) => job.status === 'cancelled').map((job) => job.id),
+  )
 }
 
 type RequestStatsMessage = MessageInitShape<
@@ -314,13 +326,16 @@ export const module: ApiModule = {
         const byTarget = new Map(
           jobs.map((job) => [targetKey(downloadJobTarget(job)), job]),
         )
+        const cancelledBy = await getCancellerNames(ctx.db, jobs)
         return {
           titles: targets.map((target) => {
             const key = targetKey(target)
+            const job = byTarget.get(key)
             return titleRequestStatusToWire(
               target,
               library.has(key),
-              byTarget.get(key),
+              job,
+              job && cancelledBy.get(job.id),
             )
           }),
         }
@@ -342,8 +357,16 @@ export const module: ApiModule = {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const since = new Date(Date.now() - MY_FINISHED_REQUESTS_MS)
         const items = await getMyRequests(ctx.db, viewer.userId, since)
+        const cancelledBy = await getCancellerNames(
+          ctx.db,
+          items.map((item) => item.job),
+        )
         const imageUrl = createCatalogImageUrlSigner(ctx)
-        return { requests: items.map((item) => myRequestToWire(item, imageUrl)) }
+        return {
+          requests: items.map((item) =>
+            myRequestToWire(item, imageUrl, cancelledBy.get(item.job.id)),
+          ),
+        }
       },
     )
 
