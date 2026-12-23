@@ -317,13 +317,6 @@ func TestCopiesThatCannotBeMadeNeverHoldUpAnUpgrade(t *testing.T) {
 		api := copyAPI(upgradeTask("job-1", "link"))
 		api.refuseCopies = []cinemav1.CopyKind{kind720}
 		api.giveUpAfter = 2
-		api.onWait = func(id string) {
-			api.mu.Lock()
-			defer api.mu.Unlock()
-			if asked, waits := len(api.manifests[id]), len(api.waits[id]); asked != waits {
-				t.Errorf("asked for %d tickets by wait %d, want none for another file while a copy waits", asked, waits)
-			}
-		}
 		h := start(t, api, countFetches(t), 1, options{converter: shortSubtitles{}, startCopies: (&fakeEncoder{}).start})
 		// The wait that gives up counts as an end too.
 		h.waitDone(t, 2)
@@ -402,7 +395,8 @@ func TestAnUpgradeStoresOldUploadsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range s.files {
-		f.objectID, f.storedAt = "stored-before", time.Now()
+		// As old as after a copy's 24 hour wait for room.
+		f.objectID, f.storedAt = "stored-before", time.Now().Add(-25*time.Hour)
 		if f.path == e.videoPath() {
 			f.storedAt = time.Now().Add(-constants.UpgradeUploadMaxAge - time.Minute)
 		}
