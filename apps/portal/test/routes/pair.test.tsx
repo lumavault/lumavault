@@ -34,6 +34,14 @@ describe('Apple TV pairing route (/pair)', () => {
     expect(receivedCode).toBe('AB23CD')
   })
 
+  it('asks phones for a letter keyboard, since codes mix letters and digits', async () => {
+    renderPortal({ initialPath: '/pair' })
+
+    const input = await screen.findByLabelText('Pairing code')
+    expect(input).toHaveAttribute('inputmode', 'text')
+    expect(input).toHaveAttribute('autocapitalize', 'characters')
+  })
+
   it('shows clear errors for wrong/expired codes and rate limits', async () => {
     let attempts = 0
     renderPortal({

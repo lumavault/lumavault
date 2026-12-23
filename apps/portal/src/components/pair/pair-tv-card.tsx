@@ -217,6 +217,10 @@ export function PairTvCard({
                             id={inputId}
                             name={field.name}
                             maxLength={PAIRING_CODE_LENGTH}
+                            // Codes mix letters and digits, so phones need the full keyboard, not the default number pad.
+                            inputMode="text"
+                            autoCapitalize="characters"
+                            autoCorrect="off"
                             value={field.state.value}
                             onBlur={field.handleBlur}
                             onChange={(value) => {
