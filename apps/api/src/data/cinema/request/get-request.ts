@@ -29,7 +29,7 @@ import type { MyRequestItem, RemainingRequests, RequestRow } from './types.js'
 
 /**
  * The viewer's own requests on active jobs, plus those whose job finished after the given time,
- * newest first, each with whether the viewer has finished watching the title's episode.
+ * newest first, each with whether the viewer has finished watching the movie or episode.
  */
 export async function getMyRequests(
   db: DbOrTx,
@@ -68,7 +68,10 @@ export async function getMyRequests(
     .leftJoin(
       cinemaWatchProgress,
       and(
-        eq(cinemaWatchProgress.episodeId, cinemaEpisodes.id),
+        or(
+          eq(cinemaWatchProgress.episodeId, cinemaEpisodes.id),
+          eq(cinemaWatchProgress.movieId, cinemaMovies.id),
+        ),
         eq(cinemaWatchProgress.userId, userId),
       ),
     )

@@ -1,7 +1,8 @@
 import { cn } from '@lumavault/ui/lib/utils'
 import { ListPlusIcon } from 'lucide-react'
 
-// Marks an episode queued for the viewer after one they played or asked for, until they watch it.
+// Marks a title queued for the viewer, after an episode they played or asked for or when they saved
+// it to My List, until they watch it.
 // compact shortens it on phones, for rows with little room beside their actions.
 export function AutoQueuedNote({
   compact = false,

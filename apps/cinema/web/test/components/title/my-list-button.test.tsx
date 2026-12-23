@@ -15,6 +15,10 @@ import {
   type AddToMyListRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CinemaSourcesService,
+  ListMyRequestsResponseSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
   createQueryClient,
   RpcProvider,
   useQuery,
@@ -53,6 +57,12 @@ function ListPageProbe() {
   return null
 }
 
+// Loads the viewer's requests too, so tests can see a save refetch them.
+function RequestsProbe() {
+  useQuery(CinemaSourcesService.method.listMyRequests, {})
+  return null
+}
+
 // Stands in for another action, such as Watched, that refetches every Cinema query.
 function RefetchAllButton() {
   const queryClient = useQueryClient()
@@ -63,11 +73,20 @@ function RefetchAllButton() {
   )
 }
 
-function renderButtons(handlers: Partial<ServiceImpl<typeof CinemaService>>) {
+function renderButtons(
+  handlers: Partial<ServiceImpl<typeof CinemaService>>,
+  onListMyRequests: () => void = () => {},
+) {
   const transport = createRouterTransport(({ service }) => {
     service(CinemaService, {
       listMyList: () => create(ListMyListResponseSchema),
       ...handlers,
+    })
+    service(CinemaSourcesService, {
+      listMyRequests: () => {
+        onListMyRequests()
+        return create(ListMyRequestsResponseSchema)
+      },
     })
   })
   return render(
@@ -82,6 +101,7 @@ function renderButtons(handlers: Partial<ServiceImpl<typeof CinemaService>>) {
       <MyListCardButton title={arrivalSeries} name="Arrival Series" />
       <RefetchAllButton />
       <ListPageProbe />
+      <RequestsProbe />
     </RpcProvider>,
   )
 }
@@ -168,6 +188,44 @@ describe('My List button', () => {
     expect(pageButton()).toHaveAttribute('aria-pressed', 'true')
     expect(requests).toHaveLength(1)
     expect(requests[0]!.title).toMatchObject(arrival)
+  })
+
+  it("refreshes the viewer's requests after a save, as it may queue the title, but not after a removal", async () => {
+    let saved: number[] = []
+    let requestsCalls = 0
+    renderButtons(
+      {
+        getMyListIds: () =>
+          create(GetMyListIdsResponseSchema, { movieTmdbIds: saved }),
+        addToMyList: () => {
+          saved = [101]
+          return create(AddToMyListResponseSchema)
+        },
+        removeFromMyList: () => {
+          saved = []
+          return create(RemoveFromMyListResponseSchema)
+        },
+      },
+      () => {
+        requestsCalls += 1
+      },
+    )
+    await waitFor(() => expect(pageButton()).toBeEnabled())
+    await waitFor(() => expect(requestsCalls).toBe(1))
+
+    fireEvent.click(pageButton())
+    await waitFor(() => expect(requestsCalls).toBe(2))
+    await waitFor(() =>
+      expect(pageButton()).toHaveAttribute('aria-pressed', 'true'),
+    )
+    await waitFor(() => expect(pageButton()).toBeEnabled())
+
+    fireEvent.click(pageButton())
+    await waitFor(() =>
+      expect(pageButton()).toHaveAttribute('aria-pressed', 'false'),
+    )
+    await waitFor(() => expect(pageButton()).toBeEnabled())
+    expect(requestsCalls).toBe(2)
   })
 
   it('keeps a pending save when another action refetches the IDs', async () => {
