@@ -1,3 +1,4 @@
+import { COPY_STEPS } from '#/data/cinema/download-job/constants.js'
 import type { QualityPresetValue } from '#/data/cinema/media-file/types.js'
 import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
@@ -311,9 +312,12 @@ describe('backfillCopies', () => {
     })
   })
 
-  it.each(['queued', 'downloading'] as const)(
-    'queues nothing while a re-download is %s',
-    async (status) => {
+  it.each([
+    ['queued', null],
+    ...COPY_STEPS.map((step) => ['downloading', step] as const),
+  ] as const)(
+    'queues nothing while a re-download is %s at step %s',
+    async (status, downloaderStep) => {
       await addMovieFile()
       await ctx.db.insert(cinemaDownloadJobs).values({
         tmdbMovieId: nextTmdbId++,
@@ -321,8 +325,7 @@ describe('backfillCopies', () => {
         kind: 'redownload',
         priority: 'low',
         status,
-        // A downloading one is making its copies.
-        ...(status === 'downloading' ? { downloaderStep: 'copying' } : {}),
+        downloaderStep,
       })
 
       expect(await backfillCopies(ctx)).toMatchObject({ busy: true, queued: 0 })
