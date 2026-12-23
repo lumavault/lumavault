@@ -11,7 +11,7 @@ import type {
 } from '#/data/cinema/media-file/types.js'
 import type { VideoRangeValue } from '#/data/cinema/object-layout/types.js'
 import type { DbOrTx } from '#/db/index.js'
-import { videoCodecName } from '#/routers/cinema/convert.js'
+import { dolbyVisionProfile, videoCodecName } from '#/routers/cinema/convert.js'
 
 import {
   COPY_BUFFER_SECONDS,
@@ -220,15 +220,13 @@ function storedVideo(file: CopyPlanMediaFile): ProbedVideo | null {
   if (!layout?.codec || !codec || !layout.width || !layout.height) {
     return null
   }
-  const [entry, profile] = layout.codec.split('.')
-  const dolbyVision = entry === 'dvh1' || entry === 'dvhe'
   const seconds = file.durationMs ? Number(file.durationMs) / 1000 : 0
   return {
     width: layout.width,
     height: layout.height,
     codec,
     range: layout.videoRange ?? 'sdr',
-    dolbyVisionProfile: dolbyVision && profile ? Number(profile) : null,
+    dolbyVisionProfile: dolbyVisionProfile(layout.codec),
     bitrate: seconds > 0 ? (layout.sizeBytes * 8) / seconds : 0,
   }
 }

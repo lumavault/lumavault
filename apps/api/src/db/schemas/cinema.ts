@@ -515,6 +515,8 @@ export const cinemaObjectLayouts = cinemaSchema.table('object_layouts', {
   width: integer('width'),
   height: integer('height'),
   videoRange: cinemaVideoRange('video_range'),
+  // Average frames per second. Null for audio and for video read before this was saved.
+  frameRate: real('frame_rate'),
   // E-AC-3 audio whose dec3 header marks Dolby Atmos.
   atmos: boolean('atmos').notNull().default(false),
   fragments: jsonb('fragments').$type<StoredFragment[]>().notNull(),

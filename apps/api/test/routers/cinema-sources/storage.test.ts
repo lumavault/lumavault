@@ -6,11 +6,11 @@ import {
   type Client,
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
+import { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   CopyKind,
   EvictionFactorKind,
-  QualityTier,
   VideoCodec,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'

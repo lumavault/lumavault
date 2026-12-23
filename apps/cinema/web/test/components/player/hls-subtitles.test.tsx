@@ -84,6 +84,9 @@ vi.mock('hls.js', () => {
     static isSupported() {
       return fake.supported
     }
+    static getMediaSource() {
+      return undefined
+    }
     audioTracks = []
     audioTrack = -1
     levels = []

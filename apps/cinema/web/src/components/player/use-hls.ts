@@ -25,8 +25,9 @@ export function canOfferNativeAlternative(): boolean {
 }
 
 // ManagedMediaSource playback cannot be AirPlayed itself. Safari picks this child source when
-// the viewer starts AirPlay, so the Apple TV loads the playlist directly. hls.js clears all
-// source children while it attaches, so this has to be added afterwards.
+// the viewer starts AirPlay, so the Apple TV loads the playlist directly. The server signs that
+// playlist for an Apple TV, which plays more than Safari does. hls.js clears all source children
+// while it attaches, so this has to be added afterwards.
 function addNativeAlternative(video: HTMLVideoElement, url: string) {
   const source = document.createElement('source')
   source.type = HLS_MIME_TYPE
@@ -79,6 +80,7 @@ export interface UseHlsResult {
 export function useHls(
   video: HTMLVideoElement | null,
   url: string | undefined,
+  airplayUrl: string | undefined,
   onFailure: (failure: HlsFailure) => void,
   onManifest: (hls: Hls) => void,
   onSubtitlesDropped: () => void,
@@ -153,7 +155,7 @@ export function useHls(
         hls.loadSource(url)
         hls.attachMedia(video)
         if (offerNative) {
-          addNativeAlternative(video, url)
+          addNativeAlternative(video, airplayUrl ?? url)
           // hls.js turns remote playback off on every ManagedMediaSource attach, which hides
           // AirPlay. The alternative source keeps the stream opening with it back on.
           video.disableRemotePlayback = false
@@ -169,7 +171,7 @@ export function useHls(
       cancelled = true
       destroy?.()
     }
-  }, [video, url])
+  }, [video, url, airplayUrl])
 
   return { hls: instance, useNative }
 }

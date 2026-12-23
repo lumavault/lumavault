@@ -110,10 +110,11 @@ type fakeAPI struct {
 	plan   []*cinemav1.PlannedCopy
 	probed map[string]*cinemav1.ProbedVideo
 	// copyCalls lists every AddCopy and SkipCopy call as "add KIND" or "skip KIND REASON", and
-	// copyObjects the object each AddCopy named. addErrs fails the next AddCopy calls in turn,
-	// and refuseCopies refuses these kinds for space.
+	// copyObjects and copyJobs the object and job each AddCopy named. addErrs fails the next
+	// AddCopy calls in turn, and refuseCopies refuses these kinds for space.
 	copyCalls    []string
 	copyObjects  []string
+	copyJobs     []string
 	addErrs      []error
 	refuseCopies []cinemav1.CopyKind
 }
@@ -505,6 +506,8 @@ type options struct {
 	// startCopies stands in for the converter's, and copyBudget for the copy queue's budget.
 	startCopies func(ctx context.Context, video, dir string, copies []convert.Copy) (copyRun, error)
 	copyBudget  uint64
+	// uploader wraps the real one, so a test can fail an upload.
+	uploader func(Uploader) Uploader
 }
 
 // fakeTunnel is up until set down, and leaves through exit while up.
@@ -581,6 +584,9 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 	w.disk = fakeDisk(1 << 30)
 	if opt.startCopies != nil {
 		w.startCopies = opt.startCopies
+	}
+	if opt.uploader != nil {
+		w.uploader = opt.uploader(w.uploader)
 	}
 	if opt.copyBudget > 0 {
 		w.copies.budget = opt.copyBudget

@@ -334,8 +334,15 @@
     {
       "idx": 47,
       "version": "7",
-      "when": 1798008391631,
-      "tag": "0047_eviction_score_required",
+      "when": 1798009378017,
+      "tag": "0047_object_layout_frame_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798010839256,
+      "tag": "0048_eviction_score_required",
       "breakpoints": true
     }
   ]

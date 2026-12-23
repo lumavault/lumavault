@@ -1,5 +1,5 @@
 {
-  "id": "77a55106-37af-4e0f-8320-19539d8080bd",
+  "id": "7a81e1d5-5593-45b4-81bd-64abb0f6e363",
   "prevId": "e36127d9-d35e-43c8-9ede-ce4803e8d95d",
   "version": "7",
   "dialect": "postgresql",
@@ -1084,6 +1084,12 @@
           "name": "video_range",
           "type": "video_range",
           "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "frame_rate": {
+          "name": "frame_rate",
+          "type": "real",
           "primaryKey": false,
           "notNull": false
         },
@@ -3943,13 +3949,13 @@
           "name": "keep_score",
           "type": "double precision",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "factors": {
           "name": "factors",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         }
       },
       "indexes": {
