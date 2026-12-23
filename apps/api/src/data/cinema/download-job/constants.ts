@@ -13,7 +13,8 @@ export const DAY_MS = 24 * 60 * 60 * 1000
 export const FETCH_DONE_STEPS: DownloadStepValue[] = [
   'waiting_for_conversion',
   'converting',
-  'finishing_conversion',
+  'converting_audio',
+  'extracting_subtitles',
   'saving',
   'copying',
 ]

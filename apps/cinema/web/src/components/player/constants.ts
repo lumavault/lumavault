@@ -3,13 +3,20 @@ import { NoPlayableSourceReason } from '@lumavault/sdk/gen/lumavault/cinema/v1/c
 // How often a playing video saves its position.
 export const PROGRESS_REPORT_INTERVAL_MS = 10_000
 
-// Codec and container names sent in PlaybackCapabilities, each with the MIME type probed to detect it.
+// Codec and container names sent in PlaybackCapabilities, each with the MIME type probed to
+// detect it. HEVC and AV1 are probed as 4K 10-bit, the most demanding video in the library.
 export const VIDEO_CODEC_PROBES: Record<string, string> = {
   h264: 'video/mp4; codecs="avc1.640028"',
-  hevc: 'video/mp4; codecs="hvc1.1.6.L120.90"',
-  av1: 'video/mp4; codecs="av01.0.08M.08"',
+  hevc: 'video/mp4; codecs="hvc1.2.4.L153.B0"',
+  av1: 'video/mp4; codecs="av01.0.13M.10"',
   vp9: 'video/mp4; codecs="vp09.00.40.08"',
 }
+
+// Dolby Vision profile 5, which has no HDR10 or standard-range base to fall back on.
+export const DOLBY_VISION_PROBE = 'video/mp4; codecs="dvh1.05.06"'
+
+// Matches while the browser is on a screen that shows HDR.
+export const HDR_SCREEN_QUERY = '(dynamic-range: high)'
 
 export const AUDIO_CODEC_PROBES: Record<string, string> = {
   aac: 'audio/mp4; codecs="mp4a.40.2"',
@@ -99,4 +106,6 @@ export const NO_PLAYABLE_SOURCE_MESSAGES: Record<
   [NoPlayableSourceReason.NOT_CONVERTED]: 'This title is still being prepared.',
   [NoPlayableSourceReason.NO_AUDIO]:
     "This copy has no sound and can't be played.",
+  [NoPlayableSourceReason.APPLE_DEVICES_ONLY]:
+    'This title plays only in the Cinema app on Apple devices.',
 }

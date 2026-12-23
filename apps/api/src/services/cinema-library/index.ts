@@ -118,6 +118,10 @@ export {
   getCopiesInFlightBytes,
   listMediaFilesWantingCopies,
   planCopies,
+  qualityTier,
   type PlannedCopy,
   type ProbedVideo,
+  type QualityTier,
 } from './copy-plan.js'
+export { TIERS } from './constants.js'
+export { getCopyStats, type CopyStats } from './copy-stats.js'

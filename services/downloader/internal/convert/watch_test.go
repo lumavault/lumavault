@@ -3,6 +3,7 @@ package convert
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,17 +104,17 @@ func convertWithProgress(t *testing.T) [][2]time.Duration {
 	return p.calls
 }
 
-func TestConvertReportsTheMainConversionsProgress(t *testing.T) {
-	// Every ffmpeg run prints the same progress, but only the video piece reports it. Each
+func TestConvertReportsTheVideoAndThenTheAudioProgress(t *testing.T) {
+	// Every ffmpeg run prints the same progress: the video piece, then the one audio piece. Each
 	// run lingers well inside the end deadline, so its last line is heard before it exits.
 	fakeTools(t, "", `for i in 2 5 10; do printf 'out_time_us=%s000000\nprogress=continue\n' $i; done; sleep 0.3`)
-	want := [][2]time.Duration{
+	step := [][2]time.Duration{
 		{2 * time.Second, 10 * time.Second},
 		{5 * time.Second, 10 * time.Second},
 		{10 * time.Second, 10 * time.Second},
 		{0, 0},
 	}
-	if got := convertWithProgress(t); !slices.Equal(got, want) {
+	if got, want := convertWithProgress(t), slices.Concat(step, step); !slices.Equal(got, want) {
 		t.Errorf("progress = %v, want %v", got, want)
 	}
 }
@@ -167,8 +168,11 @@ func TestEndDeadlineGrowsWithFileSize(t *testing.T) {
 	}
 }
 
-func TestConvertTellsItsStagesAroundTheMainEncode(t *testing.T) {
-	fakeTools(t, "", `printf 'out_time_us=10000000\nprogress=continue\n'; sleep 0.1`)
+func TestConvertReportsEachStepsProgressAfterItsStage(t *testing.T) {
+	// An AC-3 track is two ffmpeg runs, its copy and its AAC fallback. Every fake run stops
+	// halfway into the ten second source.
+	probe := `echo '{"format":{"duration":"10.0"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},{"index":1,"codec_type":"audio","codec_name":"ac3","channels":6}]}'`
+	fakeTools(t, probe, `printf 'out_time_us=5000000\nprogress=continue\n'; sleep 0.1`)
 	var mu sync.Mutex
 	var heard []string
 	note := func(s string) {
@@ -176,17 +180,15 @@ func TestConvertTellsItsStagesAroundTheMainEncode(t *testing.T) {
 		defer mu.Unlock()
 		heard = append(heard, s)
 	}
-	ctx := WithProgress(context.Background(), func(done, _ time.Duration) {
-		if done == 0 {
-			note("encode ended")
-		}
-	})
-	ctx = WithStages(ctx, func(s Stage) { note(map[Stage]string{StageEncoding: "encoding", StageFinishing: "finishing"}[s]) })
+	ctx := WithProgress(context.Background(), func(done, length time.Duration) { note(fmt.Sprintf("%s of %s", done, length)) })
+	ctx = WithStages(ctx, func(s Stage) { note(map[Stage]string{StageEncoding: "video", StageAudio: "audio"}[s]) })
 	dir := t.TempDir()
 	if _, err := fastConverter().Convert(ctx, filepath.Join(dir, "in.mkv"), filepath.Join(dir, "hls"), ""); err != nil {
 		t.Fatalf("err = %v, want a finished conversion", err)
 	}
-	if want := []string{"encoding", "encode ended", "finishing"}; !slices.Equal(heard, want) {
+	// The audio step counts both runs as one piece of work, and each step ends with two zeros.
+	want := []string{"video", "5s of 10s", "0s of 0s", "audio", "5s of 20s", "15s of 20s", "0s of 0s"}
+	if !slices.Equal(heard, want) {
 		t.Errorf("heard %v, want %v", heard, want)
 	}
 }

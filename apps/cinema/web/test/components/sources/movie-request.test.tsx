@@ -28,6 +28,8 @@ function renderMovie() {
   const statuses = new Map<string, RequestStatus>()
   // Audio language of the movie's job. A request that joins a job keeps the job's language.
   const audio = new Map<string, string>()
+  // Who cancelled the movie's job, for a test that sets its status to cancelled.
+  const cancelledBy = new Map<string, string>()
   const requests: RequestTitleRequest[] = []
   // Set by a test to refuse requests as the server does when the library is full.
   const cinema = { full: false }
@@ -60,7 +62,14 @@ function renderMovie() {
             const status = statuses.get(KEY)
             return status === undefined
               ? []
-              : [{ target, status, audioLanguage: audio.get(KEY) }]
+              : [
+                  {
+                    target,
+                    status,
+                    audioLanguage: audio.get(KEY),
+                    cancelledBy: cancelledBy.get(KEY),
+                  },
+                ]
           }),
         }),
       requestTitle: (req) => {
@@ -79,7 +88,15 @@ function renderMovie() {
       },
     },
   })
-  return { ...rendered, statuses, audio, requests, cinema, library }
+  return {
+    ...rendered,
+    statuses,
+    audio,
+    cancelledBy,
+    requests,
+    cinema,
+    library,
+  }
 }
 
 async function findEnabled(name: string) {
@@ -181,6 +198,30 @@ describe('Requesting a movie from its title page', () => {
       await screen.findByText('Downloading to library'),
     ).toBeInTheDocument()
     expect(requests).toHaveLength(1)
+  })
+
+  it('names who cancelled a movie and offers Request again, never Unavailable', async () => {
+    const { statuses, cancelledBy, requests } = renderMovie()
+    statuses.set(KEY, RequestStatus.CANCELLED)
+    cancelledBy.set(KEY, 'Sam')
+
+    expect(await screen.findByText('Cancelled by Sam')).toBeInTheDocument()
+    expect(screen.queryByText('Unavailable')).not.toBeInTheDocument()
+    expect(await findEnabled('Play now')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Request again' }))
+    await confirmAudio()
+
+    expect(
+      await screen.findByText('Downloading to library'),
+    ).toBeInTheDocument()
+    expect(requests).toHaveLength(1)
+  })
+
+  it('says only Cancelled when the server does not name who cancelled', async () => {
+    const { statuses } = renderMovie()
+    statuses.set(KEY, RequestStatus.CANCELLED)
+
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument()
   })
 
   it('opens the library page when the movie reached the library meanwhile', async () => {

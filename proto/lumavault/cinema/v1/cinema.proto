@@ -91,7 +91,7 @@ service CinemaService {
   // Playback. Require Cinema access.
 
   // Returns signed playback sources and the caller's resume position for a movie or episode.
-  // Clients send what they can decode; v1 ignores capabilities and returns the original file.
+  // The one source is an HLS playlist of the videos that suit the client's capabilities.
   // Fails with FAILED_PRECONDITION and NoPlayableSourceError when no playable source exists.
   rpc GetPlayback(GetPlaybackRequest) returns (GetPlaybackResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -674,8 +674,17 @@ message GetMyListIdsResponse {
 
 // Playback messages.
 
-// PlaybackCapabilities describes what the client player can decode. GetPlayback offers HLS when
-// containers lists it. StartDownload refuses a device without HLS or without the video codec of
+// The quality tier a video's picture size reaches.
+enum QualityTier {
+  QUALITY_TIER_UNSPECIFIED = 0;
+  QUALITY_TIER_4K = 1;
+  QUALITY_TIER_1080P = 2;
+  QUALITY_TIER_720P = 3;
+  QUALITY_TIER_480P = 4;
+}
+
+// PlaybackCapabilities describes what the client player can decode. GetPlayback always returns HLS
+// and ignores containers. StartDownload refuses a device without HLS or without the video codec of
 // the title's variant.
 message PlaybackCapabilities {
   // Supported video codec names, for example "h264", "hevc", "av1".
@@ -686,6 +695,13 @@ message PlaybackCapabilities {
   repeated string containers = 3;
   // Largest video height in pixels the client wants, for example 2160. Zero means no cap.
   uint32 max_height = 4;
+  // The screen shows HDR video (PQ and HLG).
+  bool hdr = 5;
+  // The device decodes Dolby Vision profile 5, which has no HDR10 or standard-range base.
+  bool dolby_vision = 6;
+  // Highest quality to play. Unspecified means Auto. When every video is above it, the
+  // smallest one plays.
+  QualityTier max_quality = 7;
 }
 
 // PlaybackSource is one playable stream with room for future resolution, bitrate, or
@@ -754,6 +770,12 @@ message GetPlaybackResponse {
   string original_language = 10;
   // The media file the sources point at, compared with GetPlaybackFile to spot a swap.
   string media_file_id = 11;
+  // The qualities of this title that this device plays, highest first, for a quality menu. They
+  // do not depend on max_quality.
+  repeated QualityTier quality_tiers = 12;
+  // The HLS playlist for an Apple TV that a browser hands playback to over AirPlay. Unset when
+  // the request has no capabilities.
+  PlaybackSource airplay_source = 13;
 }
 
 message GetPlaybackFileRequest {
@@ -1101,6 +1123,8 @@ enum NoPlayableSourceReason {
   NO_PLAYABLE_SOURCE_REASON_NOT_CONVERTED = 2;
   // The file has HLS video but no audio track at all.
   NO_PLAYABLE_SOURCE_REASON_NO_AUDIO = 3;
+  // The only video is Dolby Vision profile 5, which other devices cannot show.
+  NO_PLAYABLE_SOURCE_REASON_APPLE_DEVICES_ONLY = 4;
 }
 
 // Attached to FAILED_PRECONDITION when GetPlayback or StartDownload finds no playable source

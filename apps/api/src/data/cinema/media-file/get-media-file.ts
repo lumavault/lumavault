@@ -40,16 +40,18 @@ import type {
 
 const posterClaim = alias(iamObjectClaims, 'media_file_movie_poster_claim')
 
-// Sizes add up every object the file owns, released claims included as the old MP4 join did,
-// while eviction counts only active ones. Rows group by the primary key of each joined table,
-// which lets the selected tables stay whole.
+// Sizes add up every object the file owns that is still claimed, the bytes eviction counts. A
+// file whose claims are all released still lists, at 0. Rows group by the primary key of each
+// joined table, which lets the selected tables stay whole.
 function selectMediaFiles(db: DbOrTx) {
   const objects = mediaFileObjects(db)
   return db
     .select({
       file: cinemaMediaFiles,
       sizeBytes:
-        sql<bigint>`coalesce(sum(${iamObjectClaims.bytes}), 0)`.mapWith(BigInt),
+        sql<bigint>`coalesce(sum(${iamObjectClaims.bytes}) filter (where ${iamObjectClaims.releasedAt} is null), 0)`.mapWith(
+          BigInt,
+        ),
       movie: cinemaMovies,
       moviePosterObjectId: posterClaim.objectId,
       episode: cinemaEpisodes,

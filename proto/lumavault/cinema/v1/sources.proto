@@ -127,6 +127,17 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Counts the quality copies the library still wants, has, and could not make.
+  rpc GetCopyStats(GetCopyStatsRequest) returns (GetCopyStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Lists every stored object of one media file with its size. Fails with NOT_FOUND when the
+  // file does not exist.
+  rpc GetMediaFileStorage(GetMediaFileStorageRequest) returns (GetMediaFileStorageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Quality presets. Restricted to Super-Admins.
 
   // Returns the preset each mode downloads at. Play now always uses the Play now preset.
@@ -375,8 +386,10 @@ enum RequestStatus {
   REQUEST_STATUS_PREPARING = 3;
   // In the library.
   REQUEST_STATUS_READY = 4;
-  // No copy could be stored, or the download was cancelled. The title can be requested again.
+  // No copy could be stored. The title can be requested again.
   REQUEST_STATUS_UNAVAILABLE = 5;
+  // The download was cancelled before it finished. The title can be requested again.
+  REQUEST_STATUS_CANCELLED = 6;
 }
 
 // How soon a viewer wants a title. Unspecified is treated as Download.
@@ -494,7 +507,7 @@ enum ViewerStep {
   // Converting and saving to the library.
   VIEWER_STEP_FINISHING_UP = 6;
   VIEWER_STEP_READY = 7;
-  // No copy could be stored, or the job was cancelled.
+  // No copy could be stored.
   VIEWER_STEP_UNAVAILABLE = 8;
   // An earlier copy failed and the next one has not started downloading yet.
   VIEWER_STEP_TRYING_ANOTHER_COPY = 9;
@@ -506,6 +519,9 @@ enum ViewerStep {
   // The downloader has no room to fetch the copy yet, so it waits for running downloads to
   // finish. Separate from low storage, which is about the library.
   VIEWER_STEP_WAITING_FOR_SPACE = 12;
+  // The job was cancelled before it finished. A viewer who withdraws their own request no
+  // longer has one, so this is a job someone else stopped.
+  VIEWER_STEP_CANCELLED = 13;
 }
 
 message TitleRequestStatus {
@@ -522,6 +538,9 @@ message TitleRequestStatus {
   // who joins sees the language they get. Empty when no job is active, or when the job follows
   // the title's original language and has not looked it up yet.
   string audio_language = 6;
+  // Name of the account that cancelled the download. Empty unless the status is cancelled, or
+  // when that account is gone.
+  string cancelled_by = 7;
 }
 
 // One of the caller's own requests.
@@ -550,6 +569,9 @@ message MyRequest {
   // True for an episode queued automatically, after one the caller played or asked for, that
   // the caller has not finished watching. Requesting the episode makes it the caller's own.
   bool auto_queued = 13;
+  // Name of the account that cancelled the download. Empty unless the step is cancelled, or
+  // when that account is gone.
+  string cancelled_by = 14;
 }
 
 message ListMyRequestsRequest {}
@@ -755,7 +777,8 @@ enum DownloadStep {
   // Play now only: the start of the file is on disk and the relay is checking it before
   // StartServingDownload.
   DOWNLOAD_STEP_PREPARING_PLAYBACK = 3;
-  // The main encode, from the moment the job holds a conversion slot.
+  // Writing the video piece, a copy or an encode, from the moment the job holds a conversion
+  // slot.
   DOWNLOAD_STEP_CONVERTING = 4;
   // Hashing and uploading the converted file and its pieces, and adding them to the library.
   DOWNLOAD_STEP_SAVING = 5;
@@ -766,9 +789,12 @@ enum DownloadStep {
   DOWNLOAD_STEP_COPYING = 7;
   // The file is fetched and the job waits for a free conversion slot.
   DOWNLOAD_STEP_WAITING_FOR_CONVERSION = 8;
-  // The main encode is done: writing the HLS pieces and audio fallbacks, probing the quality,
-  // and extracting subtitles.
-  DOWNLOAD_STEP_FINISHING_CONVERSION = 9;
+  // The video piece is written: writing each audio track's HLS piece and AAC fallback, then
+  // probing the quality.
+  DOWNLOAD_STEP_CONVERTING_AUDIO = 9;
+  // Writing the text subtitles to WebVTT, then reading English picture subtitles with OCR when
+  // no full English text track exists.
+  DOWNLOAD_STEP_EXTRACTING_SUBTITLES = 10;
 }
 
 message GetDownloadJobEventsRequest {
@@ -1012,6 +1038,80 @@ message ListEvictionsResponse {
   string next_page_token = 2;
 }
 
+message GetCopyStatsRequest {}
+
+// Quality copies across the library. A title is one movie or episode with a stored file.
+message GetCopyStatsResponse {
+  // Titles with at least one copy still to make.
+  uint32 waiting_titles = 1;
+  // Titles whose stored video has not been read yet, so the copies they want are unknown.
+  uint32 unchecked_titles = 2;
+  // Bytes every stored copy uses, originals left out.
+  uint64 copy_bytes = 3;
+  // Titles with copies that failed for good, newest file first.
+  repeated FailedCopies failed = 4;
+  // Dolby Vision profile 5 titles, which get no copies, newest file first.
+  repeated string dolby_vision_5_titles = 5;
+}
+
+// The copies that failed for one title.
+message FailedCopies {
+  string display_title = 1;
+  repeated CopyKind kinds = 2;
+}
+
+message GetMediaFileStorageRequest {
+  string media_file_id = 1;
+}
+
+message GetMediaFileStorageResponse {
+  // Sum of every object's size, the bytes evicting the file would free.
+  uint64 total_bytes = 1;
+  // Video first, original before copies, then audio, each track before its fallback, then
+  // subtitles.
+  repeated StoredObject objects = 2;
+}
+
+// One object a media file owns in storage.
+message StoredObject {
+  uint64 size_bytes = 1;
+  oneof object {
+    StoredMp4 mp4 = 2;
+    StoredVideo video = 3;
+    StoredAudio audio = 4;
+    StoredSubtitle subtitle = 5;
+  }
+}
+
+// The whole MP4 of an older file, with its video and audio in one object.
+message StoredMp4 {}
+
+// A video-only stream: the original or a quality copy of it.
+message StoredVideo {
+  bool is_copy = 1;
+  // Codec and tier are unspecified until the stored video has been read.
+  VideoCodec codec = 2;
+  QualityTier tier = 3;
+}
+
+// An audio track, or its AAC fallback for players that cannot decode the track.
+message StoredAudio {
+  // BCP-47 language code, empty when unknown.
+  string language = 1;
+  string label = 2;
+  // Codec and channels of the track itself, also on its fallback.
+  string codec = 3;
+  uint32 channels = 4;
+  bool is_aac_fallback = 5;
+}
+
+message StoredSubtitle {
+  // BCP-47 language code, empty when unknown.
+  string language = 1;
+  string label = 2;
+  bool is_forced = 3;
+}
+
 // The preset each mode downloads at. Upgrades replace stored copies below the upgrade preset.
 message QualityPresets {
   QualityPreset when_ready = 1;
@@ -1074,8 +1174,8 @@ message DownloadTask {
   // When set, the downloader fails a release with WRONG_AUDIO if none of its audio tracks is in
   // audio_language. Never set when audio_language is empty.
   bool check_audio = 11;
-  // Why the job exists. A re-download's conversion waits until no other job is waiting for the
-  // conversion slot.
+  // Why the job exists. A re-download's conversion waits behind every other job waiting for the
+  // same conversion lane.
   DownloadJobKind kind = 12;
 }
 
@@ -1154,7 +1254,8 @@ message ReportDownloadProgressRequest {
   // Unset until a Play now race has a winner.
   DownloadJobStats stats = 8;
   DownloaderStatus downloader = 9;
-  // Set only while the job's main conversion runs on a source of known length.
+  // Set only while a conversion step measures its work: writing the video, the audio tracks or
+  // the text subtitles of a source of known length.
   ConversionProgress conversion = 10;
   // Set only at the Copying step, for the copy being made. A new kind records a copy started
   // event.
@@ -1163,12 +1264,13 @@ message ReportDownloadProgressRequest {
   SavingProgress saving = 12;
 }
 
-// How far a job's main conversion is, the long encode at the Converting step. Never sent to
-// viewers.
+// How far the job's current conversion step is: Converting, Converting audio or Extracting
+// subtitles. Each step starts again from 0. Never sent to viewers.
 message ConversionProgress {
-  // Whole percent of the source's length converted, 0 to 100.
+  // Whole percent of the step's work done, 0 to 100. Converting audio counts every track and
+  // fallback together.
   uint32 percent = 1;
-  // Unset until the encode speed is known.
+  // Unset until the step's speed is known.
   optional uint32 seconds_left = 2;
 }
 
@@ -1274,7 +1376,7 @@ message LiveDownloadJob {
   // Unset while the job's fetch is not live, such as while it converts.
   DownloadJobStats stats = 2;
   SpeedHistory speed_history = 3;
-  // Set only while the job's main conversion reports progress.
+  // Set only while the job's current conversion step reports progress.
   ConversionProgress conversion = 4;
   // Set only while the job reports a copy's progress at the Copying step.
   CopyProgress copy = 5;

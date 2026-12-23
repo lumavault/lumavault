@@ -34,6 +34,37 @@ struct BrowseViewModelTests {
         #expect(viewModel.loadMoreError == nil)
     }
 
+    @Test @MainActor func refreshRereadsThePagesOnScreen() async {
+        let client = FakeBrowseCinemaClient()
+        let viewModel = CinemaBrowseViewModel(
+            client: client,
+            initialSegment: .movies,
+            pageSize: 2,
+            debounceDuration: .zero
+        )
+
+        // Before the first load there is nothing on screen to reread.
+        await viewModel.refresh()
+        #expect(client.kinds().isEmpty)
+
+        await viewModel.loadIfNeeded()
+        await viewModel.loadMore()
+        #expect(viewModel.items.map(\.title) == ["Arrival", "Blade Runner", "Dune"])
+        #expect(viewModel.items.first?.menu == .movie(id: "m-1", tmdbID: 0, watchState: .unwatched, isAvailable: false))
+
+        // Both loaded pages are read again, so the list keeps its length and place.
+        await viewModel.refresh()
+        #expect(client.kinds().count == 4)
+        #expect(viewModel.items.map(\.title) == ["Arrival", "Blade Runner", "Dune"])
+        #expect(viewModel.hasMore == false)
+
+        // A failed reread keeps what is shown.
+        client.setFailNextPage2(true)
+        await viewModel.refresh()
+        #expect(viewModel.items.map(\.title) == ["Arrival", "Blade Runner", "Dune"])
+        #expect(viewModel.hasMore == false)
+    }
+
     @Test @MainActor func switchesSegmentsAndDebouncedSearchResetsPagination() async throws {
         let client = FakeBrowseCinemaClient()
         let viewModel = CinemaBrowseViewModel(
@@ -206,4 +237,12 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
         Lumavault_Cinema_V1_SetWatchedResponse()
     }
+
+    func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse {
+        Lumavault_Cinema_V1_GetMyListIdsResponse()
+    }
+
+    func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
+
+    func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
 }

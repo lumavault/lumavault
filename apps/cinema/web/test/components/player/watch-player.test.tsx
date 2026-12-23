@@ -243,6 +243,10 @@ describe('WatchPlayer', () => {
       NoPlayableSourceReason.NO_AUDIO,
       "This copy has no sound and can't be played.",
     ],
+    [
+      NoPlayableSourceReason.APPLE_DEVICES_ONLY,
+      'This title plays only in the Cinema app on Apple devices.',
+    ],
   ])(
     'explains why the server has no source (reason %s)',
     async (reason, message) => {

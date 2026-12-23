@@ -19,6 +19,7 @@ export async function createObjectLayout(
       width: layout.width,
       height: layout.height,
       videoRange: layout.videoRange,
+      frameRate: layout.frameRate,
       atmos: layout.atmos,
       fragments: layout.fragments.map((f) => [
         f.offset,

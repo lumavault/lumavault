@@ -11,9 +11,12 @@ import {
   CinemaService,
   NoPlayableSourceErrorSchema,
   NoPlayableSourceReason,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { READ_TICKET_TTL_SECONDS, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
+import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -29,6 +32,7 @@ import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { videoLayout, VIDEOS } from '#test/support/cinema-videos.js'
 import {
   createTestContext,
   signUp,
@@ -962,5 +966,113 @@ describe('GetPlaybackFile', () => {
         }),
       ),
     ).toBe(Code.NotFound)
+  })
+})
+
+describe('qualities and players', () => {
+  const HLS_BROWSER = { containers: ['hls'], videoCodecs: ['h264', 'hevc'] }
+  const APPLE_APP = { ...HLS_BROWSER, hdr: true, dolbyVision: true }
+
+  // A movie with the named videos, the original first, and one audio track.
+  async function insertVideos(...names: Array<keyof typeof VIDEOS>) {
+    const movie = await insertMovie()
+    const ids = names.map((name) => `obj-${name}-${randomUUID()}`)
+    const file = await attachClaimedFile({
+      movieId: movie.id,
+      mp4: false,
+      videoVariant: false,
+    })
+    await database.db.insert(iamObjectClaims).values(
+      ids.map((objectId) => ({
+        objectId,
+        app: 'cinema' as const,
+        bytes: 4096n,
+      })),
+    )
+    for (const [index, objectId] of ids.entries()) {
+      await createVideoVariant(database.db, file.id, objectId)
+      await createObjectLayout(
+        database.db,
+        objectId,
+        videoLayout(VIDEOS[names[index]!]),
+      )
+    }
+    return movieRef(movie.id)
+  }
+
+  async function masterBody(url: string) {
+    const { pathname, search } = new URL(url)
+    const res = await app.request(`${pathname}${search}`)
+    expect(res.status).toBe(200)
+    return res.text()
+  }
+
+  it('lists the qualities this device plays and signs its cap into the master', async () => {
+    const target = await insertVideos('hevc_4k_hdr', 'h264_1080p', 'h264_720p')
+    const client = cinemaClient(alice.headers)
+
+    const browser = await client.getPlayback({
+      target,
+      capabilities: {
+        ...HLS_BROWSER,
+        maxQuality: QualityTier.QUALITY_TIER_720P,
+      },
+    })
+    expect(browser.qualityTiers).toEqual([
+      QualityTier.QUALITY_TIER_1080P,
+      QualityTier.QUALITY_TIER_720P,
+    ])
+    const capped = await masterBody(browser.sources[0]!.url)
+    expect(capped).toContain('RESOLUTION=1280x720')
+    expect(capped).not.toContain('RESOLUTION=1920x1080')
+
+    const appleTv = await client.getPlayback({
+      target,
+      capabilities: { ...APPLE_APP, maxQuality: QualityTier.QUALITY_TIER_4K },
+    })
+    expect(appleTv.qualityTiers).toEqual([
+      QualityTier.QUALITY_TIER_4K,
+      QualityTier.QUALITY_TIER_1080P,
+      QualityTier.QUALITY_TIER_720P,
+    ])
+    expect(await masterBody(appleTv.sources[0]!.url)).toContain(
+      'VIDEO-RANGE=PQ',
+    )
+  })
+
+  it('returns an AirPlay master built for an Apple TV, with the same cap', async () => {
+    const target = await insertVideos('hevc_4k_hdr', 'h264_1080p')
+    const client = cinemaClient(alice.headers)
+    const at = async (maxQuality: QualityTier) => {
+      const playback = await client.getPlayback({
+        target,
+        capabilities: { ...HLS_BROWSER, maxQuality },
+      })
+      expect(await masterBody(playback.sources[0]!.url)).not.toContain(
+        'VIDEO-RANGE=PQ',
+      )
+      return masterBody(playback.airplaySource!.url)
+    }
+    expect(await at(QualityTier.QUALITY_TIER_4K)).toContain('VIDEO-RANGE=PQ')
+    expect(await at(QualityTier.QUALITY_TIER_1080P)).not.toContain(
+      'VIDEO-RANGE=PQ',
+    )
+  })
+
+  it('refuses Dolby Vision 5 as Apple only where it is not decoded, and logs no playback', async () => {
+    const target = await insertVideos('dolby_vision_5')
+    const client = cinemaClient(alice.headers)
+    const before = await database.db.$count(cinemaPlaybackEvents)
+    const err = await catchConnectError(
+      client.getPlayback({ target, capabilities: HLS_BROWSER }),
+    )
+    expect(err?.code).toBe(Code.FailedPrecondition)
+    expect(err?.findDetails(NoPlayableSourceErrorSchema)[0]?.reason).toBe(
+      NoPlayableSourceReason.APPLE_DEVICES_ONLY,
+    )
+    expect(await database.db.$count(cinemaPlaybackEvents)).toBe(before)
+
+    const apple = await client.getPlayback({ target, capabilities: APPLE_APP })
+    expect(apple.sources).toHaveLength(1)
   })
 })

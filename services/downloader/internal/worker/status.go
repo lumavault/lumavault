@@ -4,6 +4,7 @@ import (
 	"math"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/vpn"
 )
 
@@ -16,8 +17,16 @@ type statusChange struct {
 	conversionsWaiting int
 }
 
-func (w *Worker) statusChange() statusChange {
+// conversions counts the conversions running and waiting, and each title waiting for its copies as
+// one more waiting. The oldest wait leaves copies out, since they wait for hours as a rule.
+func (w *Worker) conversions() convert.Queue {
 	q := w.converter.Queue()
+	q.Waiting += w.copies.waiting()
+	return q
+}
+
+func (w *Worker) statusChange() statusChange {
+	q := w.conversions()
 	return statusChange{exit: w.tunnel.Exit(), slotsInUse: w.slotsInUse(), conversionsRunning: q.Running, conversionsWaiting: q.Waiting}
 }
 
@@ -31,7 +40,7 @@ func (w *Worker) slotsInUse() int {
 // last check's, and a disk that cannot be read leaves its fields at zero.
 func (w *Worker) status() *cinemav1.DownloaderStatus {
 	exit := w.tunnel.Exit()
-	q := w.converter.Queue()
+	q := w.conversions()
 	s := &cinemav1.DownloaderStatus{
 		VpnCountry: exit.Country, VpnServer: exit.City, PublicIp: exit.IP,
 		SlotsInUse: uint32(w.slotsInUse()), SlotCount: uint32(w.cfg.Jobs),

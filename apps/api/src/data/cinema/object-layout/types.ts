@@ -19,6 +19,8 @@ export interface ObjectLayout {
   width: number | null
   height: number | null
   videoRange: VideoRangeValue | null
+  // Average frames per second. Null for audio and for video read before this was saved.
+  frameRate: number | null
   // E-AC-3 audio whose header marks Dolby Atmos.
   atmos: boolean
   fragments: ObjectLayoutFragment[]

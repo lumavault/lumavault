@@ -11,7 +11,7 @@ import type {
 } from '#/data/cinema/media-file/types.js'
 import type { VideoRangeValue } from '#/data/cinema/object-layout/types.js'
 import type { DbOrTx } from '#/db/index.js'
-import { videoCodecName } from '#/routers/cinema/convert.js'
+import { dolbyVisionProfile, videoCodecName } from '#/routers/cinema/convert.js'
 
 import {
   COPY_BUFFER_SECONDS,
@@ -169,32 +169,45 @@ export async function listMediaFilesWantingCopies(
 ): Promise<MediaFileWantingCopies[]> {
   const files = await listCopyPlanMediaFiles(db)
   return files.flatMap((file) => {
-    const original = storedVideo(file)
-    const sizes = file.variants
-      .slice(1)
-      .map(({ layout }) =>
-        layout?.width && layout.height
-          ? { codec: layout.codec, width: layout.width, height: layout.height }
-          : null,
-      )
-    if (!original || sizes.includes(null)) {
-      return []
-    }
-    const held = new Set(
-      sizes.flatMap((size) => {
-        const kind =
-          size &&
-          copyKindOf(videoCodecName(size.codec), size.width, size.height)
-        return kind ? [kind] : []
-      }),
+    const wanted = planStoredCopies(file, options)?.wanted ?? []
+    return wanted.length > 0 ? [{ mediaFileId: file.id, copies: wanted }] : []
+  })
+}
+
+/**
+ * A stored file's original as probed and the copies it still wants, or null while a variant has
+ * no saved layout, since what the file holds is not known until then.
+ */
+export function planStoredCopies(
+  file: CopyPlanMediaFile,
+  options?: CopyRuleOptions,
+): { original: ProbedVideo; wanted: PlannedCopy[] } | null {
+  const original = storedVideo(file)
+  const sizes = file.variants
+    .slice(1)
+    .map(({ layout }) =>
+      layout?.width && layout.height
+        ? { codec: layout.codec, width: layout.width, height: layout.height }
+        : null,
     )
-    const wanted = wantedCopies(
+  if (!original || sizes.includes(null)) {
+    return null
+  }
+  const held = new Set(
+    sizes.flatMap((size) => {
+      const kind =
+        size && copyKindOf(videoCodecName(size.codec), size.width, size.height)
+      return kind ? [kind] : []
+    }),
+  )
+  return {
+    original,
+    wanted: wantedCopies(
       planCopies(original, options),
       held,
       file.failedCopyKinds,
-    )
-    return wanted.length > 0 ? [{ mediaFileId: file.id, copies: wanted }] : []
-  })
+    ),
+  }
 }
 
 // The original's probe as its saved layout tells it. Dolby Vision 5 is named by its own
@@ -207,15 +220,13 @@ function storedVideo(file: CopyPlanMediaFile): ProbedVideo | null {
   if (!layout?.codec || !codec || !layout.width || !layout.height) {
     return null
   }
-  const [entry, profile] = layout.codec.split('.')
-  const dolbyVision = entry === 'dvh1' || entry === 'dvhe'
   const seconds = file.durationMs ? Number(file.durationMs) / 1000 : 0
   return {
     width: layout.width,
     height: layout.height,
     codec,
     range: layout.videoRange ?? 'sdr',
-    dolbyVisionProfile: dolbyVision && profile ? Number(profile) : null,
+    dolbyVisionProfile: dolbyVisionProfile(layout.codec),
     bitrate: seconds > 0 ? (layout.sizeBytes * 8) / seconds : 0,
   }
 }

@@ -43,6 +43,9 @@ vi.mock('hls.js', () => {
     static isSupported() {
       return hls.supported
     }
+    static getMediaSource() {
+      return undefined
+    }
     loadSource = vi.fn()
     attachMedia = vi.fn()
     destroy = vi.fn()

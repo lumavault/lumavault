@@ -165,6 +165,11 @@ public final class CinemaPlayerSessionModel {
     private var swapFallback: (generation: Int, previous: ActivePlaybackStream)?
     // A better copy that would not play, so the check stops swapping to it every minute.
     private var rejectedFileID: String?
+    // True while the first title plays from its start instead of the saved resume point.
+    private var startsFromBeginning: Bool
+    // True from a start from the beginning until playback moves, so closing the player first
+    // leaves the saved resume point as it was.
+    private var keepsSavedProgress: Bool
     @ObservationIgnored private var offlineUpNext: (generation: Int, episode: Lumavault_Cinema_V1_Episode?)?
 
     public init(
@@ -172,6 +177,7 @@ public final class CinemaPlayerSessionModel {
         client: any CinemaLibraryClient,
         localSource: (any LocalPlaybackSource)? = nil,
         isOnline: @escaping @MainActor () -> Bool = { true },
+        startFromBeginning: Bool = false,
         capabilitiesProvider: @escaping @Sendable () -> Lumavault_Cinema_V1_PlaybackCapabilities = {
             ApplePlaybackCapabilities.current()
         },
@@ -181,6 +187,8 @@ public final class CinemaPlayerSessionModel {
         self.client = client
         self.localSource = localSource
         self.isOnline = isOnline
+        self.startsFromBeginning = startFromBeginning
+        self.keepsSavedProgress = startFromBeginning
         self.capabilitiesProvider = capabilitiesProvider
         self.clock = clock
     }
@@ -203,14 +211,18 @@ public final class CinemaPlayerSessionModel {
         lastFileCheckAt = nil
         state = .loading
 
-        await fetchPlayback(start: .resume)
+        await fetchPlayback(start: initialStart)
     }
 
     public func retry() async {
         let resumeMs = lastKnownPositionMs
         isItemReady = false
         state = .loading
-        await fetchPlayback(start: resumeMs > 0 ? .at(resumeMs) : .resume)
+        await fetchPlayback(start: resumeMs > 0 ? .at(resumeMs) : initialStart)
+    }
+
+    private var initialStart: StartPosition {
+        startsFromBeginning ? .at(0) : .resume
     }
 
     // Called once AVPlayerItem reaches .readyToPlay. Returns the seek target in milliseconds
@@ -241,6 +253,9 @@ public final class CinemaPlayerSessionModel {
         guard isItemReady else { return }
 
         lastKnownPositionMs = positionMs
+        if positionMs > 0 {
+            keepsSavedProgress = false
+        }
         if durationMs > 0 {
             lastKnownDurationMs = durationMs
         }
@@ -401,6 +416,8 @@ public final class CinemaPlayerSessionModel {
         lastKnownDurationMs = 0
         lastPeriodicReportAt = nil
         lastFileCheckAt = nil
+        startsFromBeginning = false
+        keepsSavedProgress = false
         target = .episode(id: next.id)
         state = .loading
 
@@ -408,7 +425,7 @@ public final class CinemaPlayerSessionModel {
     }
 
     public func flushProgress() async {
-        guard isItemReady, lastKnownDurationMs > 0 else { return }
+        guard isItemReady, lastKnownDurationMs > 0, !keepsSavedProgress else { return }
 
         let reportTarget = target
         let position = min(lastKnownPositionMs, lastKnownDurationMs)

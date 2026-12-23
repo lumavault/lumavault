@@ -25,6 +25,7 @@ public struct CinemaPlayerView: View {
         coordinator: CinemaPlayerCoordinator,
         localSource: (any LocalPlaybackSource)? = nil,
         isOnline: @escaping @MainActor () -> Bool = { true },
+        startFromBeginning: Bool = false,
         onDismiss: @escaping () -> Void
     ) {
         self.target = target
@@ -46,7 +47,8 @@ public struct CinemaPlayerView: View {
                 target: target,
                 client: client,
                 localSource: localSource,
-                isOnline: isOnline
+                isOnline: isOnline,
+                startFromBeginning: startFromBeginning
             )
             _sessionModel = State(initialValue: model)
             _host = State(initialValue: nil)
@@ -57,13 +59,21 @@ public struct CinemaPlayerView: View {
             }
         }
         #elseif os(tvOS)
-        let model = CinemaPlayerSessionModel(target: target, client: client)
+        let model = CinemaPlayerSessionModel(
+            target: target,
+            client: client,
+            startFromBeginning: startFromBeginning
+        )
         let created = TVPlayerHostController(model: model, coordinator: coordinator)
         coordinator.retainedPlaybackObject = created
         _sessionModel = State(initialValue: model)
         _tvHost = State(initialValue: created)
         #else
-        _sessionModel = State(initialValue: CinemaPlayerSessionModel(target: target, client: client))
+        _sessionModel = State(initialValue: CinemaPlayerSessionModel(
+            target: target,
+            client: client,
+            startFromBeginning: startFromBeginning
+        ))
         #endif
     }
 

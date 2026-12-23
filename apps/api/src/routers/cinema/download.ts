@@ -116,7 +116,9 @@ export const module: ApiModule = {
 
       return {
         master: hlsPlaybackSourceToWire(
-          signHlsMasterUrl(mediaFileId, DOWNLOAD_PLAYLIST_TTL_SECONDS),
+          signHlsMasterUrl(mediaFileId, {
+            ttlSeconds: DOWNLOAD_PLAYLIST_TTL_SECONDS,
+          }),
         ),
         mediaFileId,
         movie,

@@ -5,13 +5,14 @@ import {
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
 import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
-import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
+import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
 import { log } from '#/lib/logger.js'
 import { queueNextEpisodes } from '#/routers/cinema-sources/auto-queue.js'
 import type { ApiModule } from '#/server/modules.js'
 import { getOriginalLanguage } from '#/services/cinema-library/index.js'
 
+import { AIRPLAY_PLAYER } from './constants.js'
 import {
   audioTrackToWire,
   createArtUrlSigner,
@@ -20,12 +21,21 @@ import {
   missingHlsReason,
   noPlayableSourceError,
   playableRefFromWire,
+  playerProfileFromWire,
+  qualityCapFromWire,
+  qualityTierToWire,
   requireCinemaAccess,
   resumePositionFromProgress,
   subtitleTrackToWire,
   targetNotFoundError,
 } from './convert.js'
-import { createHlsUrlSigner } from './hls.js'
+import { planLadder } from './hls-ladder.js'
+import {
+  createGatewayRangeReader,
+  createHlsUrlSigner,
+  createLayoutLoader,
+  loadLadderVideos,
+} from './hls.js'
 import { getPlayingInfo, logPlaybackEvent } from './play-details.js'
 
 export const module: ApiModule = {
@@ -34,6 +44,7 @@ export const module: ApiModule = {
     const signMediaUrl = createMediaUrlSigner(ctx)
     const signHlsMasterUrl = createHlsUrlSigner(ctx)
     const artUrl = createArtUrlSigner(ctx)
+    const loadLayouts = createLayoutLoader(ctx, createGatewayRangeReader(ctx))
 
     router.rpc(CinemaService.method.getPlayback, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
@@ -53,16 +64,41 @@ export const module: ApiModule = {
       }
 
       const { file } = lookup.source
-      const [audioTracks, videoVariant] = await Promise.all([
+      const [audioTracks, videoVariants] = await Promise.all([
         listAudioTracksByMediaFileId(ctx.db, file.id),
-        getFirstVideoVariant(ctx.db, file.id),
+        listVideoVariantsByMediaFileId(ctx.db, file.id),
       ])
-      const missing = missingHlsReason(videoVariant !== null, audioTracks)
+      const missing = missingHlsReason(videoVariants.length > 0, audioTracks)
       if (missing !== null) {
         throw noPlayableSourceError(
           target,
           missing,
           `${target.kind} has no HLS file`,
+        )
+      }
+
+      // The rest of the capabilities choose qualities. The containers do not matter, since HLS is
+      // all there is.
+      const player = req.capabilities && {
+        profile: playerProfileFromWire(req.capabilities),
+        cap: qualityCapFromWire(req.capabilities.maxQuality),
+      }
+      const ladder =
+        player &&
+        planLadder(
+          await loadLadderVideos(
+            ctx.db,
+            loadLayouts,
+            videoVariants.map((variant) => variant.objectId),
+          ),
+          player.profile,
+          player.cap,
+        )
+      if (ladder?.appleDevicesOnly) {
+        throw noPlayableSourceError(
+          target,
+          NoPlayableSourceReason.APPLE_DEVICES_ONLY,
+          `${target.kind} plays only on Apple devices`,
         )
       }
 
@@ -89,7 +125,9 @@ export const module: ApiModule = {
       }
 
       return {
-        sources: [hlsPlaybackSourceToWire(signHlsMasterUrl(file.id))],
+        sources: [
+          hlsPlaybackSourceToWire(signHlsMasterUrl(file.id, { player })),
+        ],
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),
         ),
@@ -98,6 +136,14 @@ export const module: ApiModule = {
         audioTracks: audioTracks.map(audioTrackToWire),
         originalLanguage: originalLanguage ?? '',
         mediaFileId: file.id,
+        qualityTiers: ladder?.tiers.map(qualityTierToWire) ?? [],
+        airplaySource:
+          player &&
+          hlsPlaybackSourceToWire(
+            signHlsMasterUrl(file.id, {
+              player: { profile: AIRPLAY_PLAYER, cap: player.cap },
+            }),
+          ),
         ...playing,
       }
     })

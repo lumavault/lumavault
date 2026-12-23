@@ -7,7 +7,6 @@ import {
   NoPlayableSourceReason,
   type GetPlaybackResponse,
   type PlayableRef,
-  type PlaybackSource,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
 import { useMutation, useQuery, useTransport } from '@lumavault/ui/rpc'
@@ -55,11 +54,12 @@ function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
   }
 }
 
-function toPlayerSource(source: PlaybackSource): PlayerSource {
-  return {
+function toPlayerSources(playback: GetPlaybackResponse): PlayerSource[] {
+  return playback.sources.map((source) => ({
     url: source.url,
     expiresAt: source.expiresAt ? timestampDate(source.expiresAt) : undefined,
-  }
+    airplayUrl: playback.airplaySource?.url,
+  }))
 }
 
 // Fresh links from a GetPlayback reply, rejecting when it has nothing to play.
@@ -70,7 +70,7 @@ export function toRefreshedPlayback(
     throw new Error('no playback source')
   }
   return {
-    sources: playback.sources.map(toPlayerSource),
+    sources: toPlayerSources(playback),
     audioTracks: playback.audioTracks,
     fileId: playback.mediaFileId,
   }
@@ -150,7 +150,7 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
 
   return (
     <Player
-      initialSources={sources.map(toPlayerSource)}
+      initialSources={toPlayerSources(playback.data)}
       initialAudioTracks={audioTracks}
       originalLanguage={playback.data.originalLanguage}
       titleKey={titleKeyOf(playback.data)}

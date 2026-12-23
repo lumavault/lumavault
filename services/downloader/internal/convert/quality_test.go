@@ -17,9 +17,34 @@ func TestParseQualitySkipsCoverArt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond}
+	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond, DisplayWidth: 3840}
 	if q != want {
 		t.Errorf("quality = %+v, want %+v", q, want)
+	}
+}
+
+func TestParseQualityReadsWhatTheCopyPlanNeeds(t *testing.T) {
+	for aspect, want := range map[string]int{"32:27": 853, "1:1": 720, "0:1": 720, "N/A": 720, "": 720} {
+		q, err := parseQuality([]byte(`{"format":{"duration":"10"},"streams":[{"codec_type":"video","codec_name":"hevc","width":720,"height":480,
+			"sample_aspect_ratio":"` + aspect + `","color_transfer":"smpte2084"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q.DisplayWidth != want || q.Width != 720 || q.Transfer != "smpte2084" {
+			t.Errorf("aspect %q: quality = %+v, want %d square pixels wide in PQ", aspect, q, want)
+		}
+	}
+}
+
+func TestParseStreamsReadsTheDolbyVisionProfile(t *testing.T) {
+	streams, err := ParseStreams([]byte(`{"streams":[
+		{"codec_type":"video","codec_name":"hevc","side_data_list":[{"side_data_type":"Content light level metadata"},{"side_data_type":"DOVI configuration record","dv_profile":5}]},
+		{"codec_type":"video","codec_name":"hevc"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if streams[0].DolbyVisionProfile != 5 || streams[1].DolbyVisionProfile != 0 {
+		t.Errorf("profiles = %d, %d; want 5, 0", streams[0].DolbyVisionProfile, streams[1].DolbyVisionProfile)
 	}
 }
 
@@ -48,6 +73,9 @@ func TestQualityMeasuresTheVideoAndMainAudioPieces(t *testing.T) {
 			t.Fatal(err)
 		}
 		want += info.Size()
+	}
+	if info, err := os.Stat(file.VideoPath); err != nil || q.VideoBytes != info.Size() {
+		t.Errorf("video size = %d, want the video piece's alone (%v)", q.VideoBytes, err)
 	}
 	if q.SizeBytes != want {
 		t.Errorf("size = %d, want the video and default audio pieces' %d", q.SizeBytes, want)

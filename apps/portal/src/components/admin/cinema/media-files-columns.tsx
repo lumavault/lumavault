@@ -17,6 +17,7 @@ import {
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatDate } from '#/lib/format'
 import {
+  HardDriveIcon,
   LinkIcon,
   MoreHorizontalIcon,
   SubtitlesIcon,
@@ -26,6 +27,7 @@ import {
 export interface MediaFileActions {
   onMatch: (file: MediaFile) => void
   onSubtitles: (file: MediaFile) => void
+  onStorage: (file: MediaFile) => void
   onDelete: (file: MediaFile) => void
 }
 
@@ -84,6 +86,10 @@ export function FileActionsMenu({
         <DropdownMenuItem onClick={() => actions.onSubtitles(file)}>
           <SubtitlesIcon />
           Subtitles…
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => actions.onStorage(file)}>
+          <HardDriveIcon />
+          Storage…
         </DropdownMenuItem>
         <DropdownMenuItem
           variant="destructive"

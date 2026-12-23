@@ -22,7 +22,8 @@ export const STEP_LABELS: Record<DownloadStep, string> = {
   [DownloadStep.WAITING_FOR_DISK]: 'Waiting for disk space',
   [DownloadStep.COPYING]: 'Making quality copies',
   [DownloadStep.WAITING_FOR_CONVERSION]: 'Waiting for a conversion slot',
-  [DownloadStep.FINISHING_CONVERSION]: 'Finishing conversion',
+  [DownloadStep.CONVERTING_AUDIO]: 'Converting audio',
+  [DownloadStep.EXTRACTING_SUBTITLES]: 'Extracting subtitles',
 }
 
 export const SAVING_PHASE_LABELS: Record<SavingPhase, string> = {

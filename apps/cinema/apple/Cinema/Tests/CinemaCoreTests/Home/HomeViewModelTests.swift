@@ -143,6 +143,44 @@ struct HomeViewModelTests {
         #expect(posterCards(content.shelves[1]).map(\.title) == ["Arrival"])
     }
 
+    @Test @MainActor func cardsCarryTheMenuForTheirKind() {
+        var movie = Lumavault_Cinema_V1_Movie()
+        movie.id = "m-1"
+        movie.tmdbID = 11
+        movie.available = true
+        var movieEntry = Lumavault_Cinema_V1_ContinueWatchingItem()
+        movieEntry.movie = movie
+        movieEntry.progress.positionMs = 600_000
+        movieEntry.progress.durationMs = 6_000_000
+
+        var episodeEntry = Lumavault_Cinema_V1_ContinueWatchingItem()
+        episodeEntry.episode.seriesID = "s-1"
+        episodeEntry.episode.episode.id = "e-2"
+        episodeEntry.episode.episode.available = true
+
+        var series = Lumavault_Cinema_V1_SeriesSummary()
+        series.id = "s-1"
+        series.tmdbID = 22
+        series.available = true
+
+        var response = Lumavault_Cinema_V1_GetHomeResponse()
+        response.shelves = [
+            makeShelf(.continueWatching, "Continue Watching", [shelfItem(movieEntry), shelfItem(episodeEntry)]),
+            makeShelf(.myList, "My List", [shelfItem(movie), shelfItem(series)]),
+        ]
+
+        let content = CinemaHomeViewModel.buildContent(from: response)
+        // Continue Watching carries the progress beside the movie, and a queued next episode has none.
+        #expect(continueWatchingCards(content.shelves[0]).map(\.menu) == [
+            .movie(id: "m-1", tmdbID: 11, watchState: .inProgress, isAvailable: true),
+            .episode(id: "e-2", seriesID: "s-1", watchState: .unwatched, isAvailable: true),
+        ])
+        #expect(posterCards(content.shelves[1]).map(\.menu) == [
+            .movie(id: "m-1", tmdbID: 11, watchState: .unwatched, isAvailable: true),
+            .series(id: "s-1", tmdbID: 22, isAvailable: true),
+        ])
+    }
+
     @Test @MainActor func marksNotAvailableItemsAndDisablesPlay() async {
         var response = Lumavault_Cinema_V1_GetHomeResponse()
 
@@ -336,4 +374,12 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
         Lumavault_Cinema_V1_SetWatchedResponse()
     }
+
+    func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse {
+        Lumavault_Cinema_V1_GetMyListIdsResponse()
+    }
+
+    func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
+
+    func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
 }

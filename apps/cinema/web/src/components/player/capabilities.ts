@@ -1,8 +1,16 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { PlaybackCapabilitiesSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  QualityTier,
+  type PlaybackCapabilitiesSchema,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import Hls from 'hls.js'
 
-import { AUDIO_CODEC_PROBES, VIDEO_CODEC_PROBES } from './constants'
+import {
+  AUDIO_CODEC_PROBES,
+  DOLBY_VISION_PROBE,
+  HDR_SCREEN_QUERY,
+  VIDEO_CODEC_PROBES,
+} from './constants'
 import { canPlayHlsNatively } from './use-hls'
 
 export type PlaybackCapabilitiesInit = MessageInitShape<
@@ -10,22 +18,33 @@ export type PlaybackCapabilitiesInit = MessageInitShape<
 >
 
 function supported(
-  video: HTMLVideoElement,
   probes: Record<string, string>,
+  plays: (mimeType: string) => boolean,
 ): string[] {
   return Object.entries(probes)
-    .filter(([, mimeType]) => video.canPlayType(mimeType) !== '')
+    .filter(([, mimeType]) => plays(mimeType))
     .map(([name]) => name)
 }
 
-// Asks this browser which codecs it can decode, and whether it plays HLS natively or through
-// hls.js.
+// Asks this browser what it can decode and show, so the server lists only videos that play.
 export function detectPlaybackCapabilities(): PlaybackCapabilitiesInit {
   const video = document.createElement('video')
+  const canPlay = (mimeType: string) => video.canPlayType(mimeType) !== ''
+  // hls.js feeds MediaSource, whose answer for a codec can differ from the video element's. An
+  // iPhone without it plays HLS natively.
+  const mediaSource = Hls.getMediaSource()
+  const decodes = mediaSource
+    ? (mimeType: string) => mediaSource.isTypeSupported(mimeType)
+    : canPlay
   return {
-    videoCodecs: supported(video, VIDEO_CODEC_PROBES),
-    audioCodecs: supported(video, AUDIO_CODEC_PROBES),
+    videoCodecs: supported(VIDEO_CODEC_PROBES, decodes),
+    audioCodecs: supported(AUDIO_CODEC_PROBES, decodes),
     containers: canPlayHlsNatively() || Hls.isSupported() ? ['hls'] : [],
     maxHeight: 0,
+    hdr: window.matchMedia(HDR_SCREEN_QUERY).matches,
+    dolbyVision: decodes(DOLBY_VISION_PROBE),
+    // Until the player has a quality menu (LUM-425), so an HDR original keeps playing in HDR
+    // where it can. On Auto its standard-range copies would play instead.
+    maxQuality: QualityTier.QUALITY_TIER_4K,
   }
 }
