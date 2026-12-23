@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createForkManager } from '@lumavault/lumaflow'
-import { DEFAULT_ADMIN_DATABASE_URL } from '#/constants'
+import { DEFAULT_ADMIN_DATABASE_URL, FLOW_SERVICE_KEY } from '#/constants'
 import type { SeedContext, SeedMail } from '#/seed/context'
 import type { MailInbox } from '#/smtp'
 import { createLumaVaultStack } from '#/stack'
@@ -58,6 +58,8 @@ export async function startSeedStack(name: string): Promise<SeedStack> {
           apiUrl: branch.handles.apiUrl,
           portalUrl: branch.handles.portalUrl,
           databaseUrl: branch.handles.databaseUrl,
+          gatewayUrl: branch.handles.gatewayUrl,
+          serviceKey: FLOW_SERVICE_KEY,
           mail: inboxMail(branch.handles.mail),
           log: () => {},
         },

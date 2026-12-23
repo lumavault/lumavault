@@ -12,6 +12,7 @@ import {
   GetPlaybackFileResponseSchema,
   GetPlaybackResponseSchema,
   GetTitleSeasonResponseSchema,
+  QualityTier,
   ReportProgressResponseSchema,
   TitleState,
   type ReportProgressRequest,
@@ -42,6 +43,7 @@ import {
   FILE_CHECK_INTERVAL_MS,
   HLS_MIME_TYPE,
   PLAY_NOW_REPORT_DELAY_MS,
+  QUALITY_CAP_STORAGE_KEY,
 } from '#/components/player/constants'
 import {
   RELAY_PLAYBACK_REFRESH_MS,
@@ -113,6 +115,8 @@ function renderPlayNow(
   const jobs = new Map<string, JobProgress>()
   const requests: RequestTitleRequest[] = []
   const relayCalls: GetRelayPlaybackRequest[] = []
+  // The quality cap of each library link asked for.
+  const playbackCaps: Array<QualityTier | undefined> = []
   const reports: ReportProgressRequest[] = []
   const cancels: CancelMyRequestRequest[] = []
   const relay = { answer }
@@ -170,6 +174,7 @@ function renderPlayNow(
         create(GetPlaybackFileResponseSchema, { mediaFileId: library.fileId }),
       getPlayback: (req) => {
         expect(req.target?.target).toEqual({ case: 'movieId', value: 'm-9' })
+        playbackCaps.push(req.capabilities?.maxQuality)
         return create(GetPlaybackResponseSchema, {
           sources: [
             {
@@ -179,6 +184,10 @@ function renderPlayNow(
             },
           ],
           mediaFileId: library.fileId,
+          qualityTiers: [
+            QualityTier.QUALITY_TIER_1080P,
+            QualityTier.QUALITY_TIER_720P,
+          ],
         })
       },
     },
@@ -268,6 +277,7 @@ function renderPlayNow(
     jobs,
     requests,
     relayCalls,
+    playbackCaps,
     reports,
     relay,
     mine,
@@ -350,6 +360,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  window.localStorage.clear()
 })
 
 describe('Play now', () => {
@@ -641,6 +652,37 @@ describe('Play now', () => {
       case: 'movieId',
       value: 'm-9',
     })
+  })
+
+  it('offers the quality menu once the stored copy plays, at the saved cap', async () => {
+    window.localStorage.setItem(
+      QUALITY_CAP_STORAGE_KEY,
+      String(QualityTier.QUALITY_TIER_720P),
+    )
+    const { library, playbackCaps } = renderPlayNow(
+      '/title/watch/movie/693134',
+      { state: 'ready', url: RELAY_URL },
+    )
+
+    const relayed = await findVideo()
+    loadVideo(relayed)
+    setPlaying(relayed, true)
+    expect(screen.queryByRole('button', { name: 'Quality' })).toBeNull()
+
+    library.fileId = 'f1'
+    await advance(FILE_CHECK_INTERVAL_MS)
+    fireEvent.click(await screen.findByRole('button', { name: 'Quality' }))
+    expect(
+      await screen.findByRole('menuitemradio', { name: '720p' }),
+    ).toBeChecked()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Auto' }))
+
+    await waitFor(() =>
+      expect(playbackCaps).toEqual([
+        QualityTier.QUALITY_TIER_720P,
+        QualityTier.QUALITY_TIER_UNSPECIFIED,
+      ]),
+    )
   })
 
   it('plays the stored copy when the link fails after the download is stored', async () => {
