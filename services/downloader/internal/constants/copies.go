@@ -86,7 +86,8 @@ var H264Levels = []CodecLevel{
 }
 
 // HEVCLevels are the levels an HEVC copy may have, lowest first, from tables A.8 and A.9 of its
-// standard. Each one's bit rate limit is well above the rates planned for copies of its size.
+// standard. Each one's bit rate limit is above the peak rate the encoder gets for copies of its size,
+// CopyPeakShare of the planned cap.
 var HEVCLevels = []CodecLevel{
 	{93, 983_040, 33_177_600}, {120, 2_228_224, 66_846_720}, {123, 2_228_224, 133_693_440},
 	{150, 8_912_896, 267_386_880}, {153, 8_912_896, 534_773_760}, {156, 8_912_896, 1_069_547_520},

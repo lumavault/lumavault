@@ -25,7 +25,7 @@ var (
 	}
 	quickSyncHEVCArgs = []string{
 		"-f", "lavfi", "-i", clipHDR,
-		"-c:v", "hevc_qsv", "-profile:v", "main10",
+		"-c:v", constants.QuickSyncHEVCEncoder, "-preset", constants.QuickSyncHEVCPreset, "-bf", constants.CopyBFrames, "-profile:v", "main10",
 		"-b:v", "20M", "-maxrate", "30M", "-bufsize", "60M",
 	}
 	libplaceboArgs = []string{
