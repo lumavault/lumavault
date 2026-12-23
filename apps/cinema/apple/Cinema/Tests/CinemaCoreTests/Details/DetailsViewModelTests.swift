@@ -132,7 +132,7 @@ struct DetailsViewModelTests {
         #expect(resumed?.isResume == true)
     }
 
-    @Test @MainActor func seriesDetailSwitchesSeasonsAndTogglesEpisodeWatched() async {
+    @Test @MainActor func seriesDetailSwitchesSeasons() async {
         var series = Lumavault_Cinema_V1_Series()
         series.id = "s-1"
         series.title = "Andor"
@@ -170,9 +170,6 @@ struct DetailsViewModelTests {
         viewModel.selectSeason(1)
         #expect(viewModel.activeSeason?.episodes.map(\.id) == ["ep-1"])
 
-        await viewModel.toggleEpisodeWatched(episodeID: "ep-1")
-        #expect(client.lastWatchedCall() == WatchedCall(target: .episode(id: "ep-1"), watched: false))
-        #expect(viewModel.activeSeason?.episodes.first?.progress.finished == false)
     }
 
     #if !os(tvOS)
@@ -300,7 +297,13 @@ struct WatchedCall: Equatable, Sendable {
     let watched: Bool
 }
 
-// Shared with the download starter tests.
+struct MyListCall: Equatable, Sendable {
+    let kind: Lumavault_Cinema_V1_CatalogKind
+    let tmdbID: Int32
+    let onList: Bool
+}
+
+// Shared with the download starter and card menu tests.
 final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
     private let lock = NSLock()
     private let movieResponse: Result<Lumavault_Cinema_V1_GetMovieResponse, Error>
@@ -308,6 +311,11 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
     private let downloadResponse: Result<Lumavault_Cinema_V1_StartDownloadResponse, Error>
     private var watchedCall: WatchedCall?
     private var downloadTargets: [PlaybackTarget] = []
+    private var recordedMyListCalls: [MyListCall] = []
+    private var myListIDs: Result<Lumavault_Cinema_V1_GetMyListIdsResponse, Error> =
+        .success(Lumavault_Cinema_V1_GetMyListIdsResponse())
+    // Thrown by SetWatched and the My List changes when set.
+    private var changeError: Error?
 
     init(
         movieResponse: Result<Lumavault_Cinema_V1_GetMovieResponse, Error> = .success(Lumavault_Cinema_V1_GetMovieResponse()),
@@ -325,6 +333,18 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
 
     func startedDownloads() -> [PlaybackTarget] {
         lock.withLock { downloadTargets }
+    }
+
+    func myListCalls() -> [MyListCall] {
+        lock.withLock { recordedMyListCalls }
+    }
+
+    func setMyListIDs(_ result: Result<Lumavault_Cinema_V1_GetMyListIdsResponse, Error>) {
+        lock.withLock { myListIDs = result }
+    }
+
+    func setChangeError(_ error: Error?) {
+        lock.withLock { changeError = error }
     }
 
     func getHome() async throws -> Lumavault_Cinema_V1_GetHomeResponse {
@@ -380,9 +400,31 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
         target: PlaybackTarget,
         watched: Bool
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
-        lock.withLock { watchedCall = WatchedCall(target: target, watched: watched) }
+        try lock.withLock {
+            if let changeError { throw changeError }
+            watchedCall = WatchedCall(target: target, watched: watched)
+        }
         var res = Lumavault_Cinema_V1_SetWatchedResponse()
         res.progress.finished = watched
         return res
+    }
+
+    func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse {
+        try lock.withLock { try myListIDs.get() }
+    }
+
+    func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {
+        try recordMyList(title, onList: true)
+    }
+
+    func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {
+        try recordMyList(title, onList: false)
+    }
+
+    private func recordMyList(_ title: Lumavault_Cinema_V1_TmdbTitleRef, onList: Bool) throws {
+        try lock.withLock {
+            if let changeError { throw changeError }
+            recordedMyListCalls.append(MyListCall(kind: title.kind, tmdbID: title.tmdbID, onList: onList))
+        }
     }
 }

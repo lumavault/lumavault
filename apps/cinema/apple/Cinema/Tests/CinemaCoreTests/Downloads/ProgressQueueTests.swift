@@ -324,5 +324,13 @@ final class RecordingProgressClient: CinemaLibraryClient, @unchecked Sendable {
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
         Lumavault_Cinema_V1_SetWatchedResponse()
     }
+
+    nonisolated func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse {
+        Lumavault_Cinema_V1_GetMyListIdsResponse()
+    }
+
+    nonisolated func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
+
+    nonisolated func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
 }
 #endif
