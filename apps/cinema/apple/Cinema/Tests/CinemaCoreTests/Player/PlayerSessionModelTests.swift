@@ -820,6 +820,21 @@ struct QualityChoicePlaybackTests {
         #expect(quality.cap == .uhd)
     }
 
+    @Test func aSecondChangeBeforeTheFirstPlaysReturnsToTheStreamThatPlayed() async {
+        let model = await playingModel()
+        enqueue("second")
+        quality.cap = .p720
+        await model.reloadForQualityCap()
+        enqueue("third")
+        quality.cap = .p480
+        await model.reloadForQualityCap()
+        #expect(model.currentStream?.url.lastPathComponent == "third")
+        await model.handlePlaybackFailure(isUnsupportedDecode: true)
+
+        #expect(model.currentStream?.url.lastPathComponent == "first")
+        #expect(model.pendingSeekMs == 90_000)
+    }
+
     @Test func aSecondChangeDuringTheFetchWins() async {
         let model = await playingModel()
         enqueue("for-1080p")

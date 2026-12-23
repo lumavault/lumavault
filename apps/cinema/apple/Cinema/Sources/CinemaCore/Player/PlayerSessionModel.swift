@@ -339,7 +339,12 @@ public final class CinemaPlayerSessionModel {
         guard case .ready(let stream) = state, !stream.isLocal else { return }
         if await fetchPlayback(start: .current, keepingCurrentOnFailure: true),
            let generation = currentStream?.generation {
-            swapFallback = (generation, stream, false)
+            // A stream that was itself still a swap has not proven it plays, so keep its fallback.
+            if let unproven = swapFallback, unproven.generation == stream.generation {
+                swapFallback = (generation, unproven.previous, unproven.isBetterCopy)
+            } else {
+                swapFallback = (generation, stream, false)
+            }
         }
     }
 
