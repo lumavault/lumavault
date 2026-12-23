@@ -55,9 +55,10 @@ export function CopyQueueList({
         </p>
       ) : (
         <ul className="flex max-h-[26rem] flex-col divide-y overflow-y-auto rounded-lg border">
-          {rows.map((row) => (
+          {rows.map((row, index) => (
             <CopyQueueItem
-              key={row.entry.jobId}
+              // A job can have two entries after the downloader was killed before its finish.
+              key={`${row.entry.jobId}-${index}`}
               row={row}
               live={liveJobs.get(row.entry.jobId)}
               onOpenTimeline={onOpenTimeline}
