@@ -20,7 +20,7 @@ const (
 var (
 	quickSyncH264Args = []string{
 		"-f", "lavfi", "-i", clipSDR,
-		"-c:v", constants.QuickSyncH264Encoder, "-preset", constants.QuickSyncPreset, "-bf", constants.CopyBFrames, "-profile:v", "high",
+		"-c:v", constants.QuickSyncH264Encoder, "-preset", constants.QuickSyncH264Preset, "-bf", constants.CopyBFrames, "-profile:v", "high",
 		"-b:v", "3M", "-maxrate", "4500k", "-bufsize", "9M",
 	}
 	quickSyncHEVCArgs = []string{

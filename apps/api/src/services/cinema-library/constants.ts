@@ -32,8 +32,8 @@ export const HEVC_4K_COPY_MIN_SOURCE_BITRATE = 40_000_000
 export const COPY_BUFFER_SECONDS = 2
 
 // The box each copy is fitted into and its rates in bits per second, in the order copies are
-// made. Peaks are 1.5 times the average, as LUM-535 measured them. The 1080p and 720p HEVC rates
-// are estimates until LUM-541 measures them.
+// made. Peaks are 1.5 times the average, as LUM-535 measured them. The user chose the 1080p
+// and 720p HEVC rates from LUM-541's measurements.
 export const COPY_KIND_SPECS: readonly {
   kind: CopyKindValue
   tier: QualityTier

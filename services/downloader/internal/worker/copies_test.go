@@ -249,7 +249,7 @@ func TestANewTitleFreesItsJobSlotBeforeItsCopiesRun(t *testing.T) {
 	}
 }
 
-var hdrRuns = []string{"copy.1280x720.mp4 copy.854x480.mp4", "copy.hevc.1920x1080.mp4 copy.hevc.1280x720.mp4", "copy.hevc.3840x2160.mp4"}
+var hdrRuns = []string{"copy.1280x720.mp4 copy.854x480.mp4", "copy.hevc.1920x1080.mp4 copy.hevc.1280x720.mp4 copy.hevc.3840x2160.mp4"}
 
 func TestHDRCopiesAreMadeLastAndAddedRunByRun(t *testing.T) {
 	path, _ := localFile(t, 1000)
@@ -257,7 +257,7 @@ func TestHDRCopiesAreMadeLastAndAddedRunByRun(t *testing.T) {
 	enc := &fakeEncoder{gate: make(chan struct{})}
 	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
 	want := []string{"add " + kind720.String(), "add " + kind480.String(), "add " + hdr1080.String(), "add " + hdr720.String(), "add " + hdr4K.String()}
-	for _, added := range []int{2, 4, 5} {
+	for _, added := range []int{2, 5} {
 		for range 2 {
 			enc.gate <- struct{}{}
 		}
@@ -276,7 +276,6 @@ func TestANewTitleHoldsSpaceForItsLargestRunOnly(t *testing.T) {
 	}
 	h264 := []queuedCopy{queued(kind720, false, 5), queued(kind480, false, 2)}
 	hdr := []queuedCopy{queued(hdr1080, true, 10), queued(hdr720, true, 6)}
-	all := slices.Concat(h264, hdr, []queuedCopy{queued(hdr4K, true, 30)})
 	for _, tt := range []struct {
 		name   string
 		copies []queuedCopy
@@ -284,8 +283,7 @@ func TestANewTitleHoldsSpaceForItsLargestRunOnly(t *testing.T) {
 	}{
 		{"none", nil, 0},
 		{"H.264 only", h264, 7e6},
-		{"with the smaller HDR copies", slices.Concat(h264, hdr), 16e6},
-		{"with the 4K copy", all, 30e6},
+		{"with HDR copies", slices.Concat(h264, hdr), 16e6},
 	} {
 		if got := largestRunBytes(tt.copies, 8*time.Second); got != tt.want {
 			t.Errorf("%s: %d bytes, want %d", tt.name, got, tt.want)
@@ -317,25 +315,25 @@ func TestAFailedRunCostsOnlyItsOwnCopies(t *testing.T) {
 	upgrade := upgradeTask("job-1", "link")
 	path, _ := localFile(t, 1000)
 	api := hdrCopyAPI(upgrade)
-	// The first run needs two more tries, the second uses its three up, and the last needs two more.
-	enc := &fakeEncoder{errs: []error{broken, broken, nil, nil, broken, broken, broken, broken, broken}}
+	// The first run uses its three tries up, and the second needs two more.
+	enc := &fakeEncoder{errs: []error{broken, broken, broken, broken, broken}}
 	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
 	h.waitDone(t, 1)
 	h.shutdown()
 	finish := api.finish("job-1")
-	if got := copyKinds(finish); !slices.Equal(got, []cinemav1.CopyKind{kind720, kind480, hdr4K}) {
-		t.Errorf("finished with copies %v, want 720p, 480p and 4K", got)
+	if got := copyKinds(finish); !slices.Equal(got, []cinemav1.CopyKind{hdr1080, hdr720, hdr4K}) {
+		t.Errorf("finished with copies %v, want the HDR ones", got)
 	}
 	failed := " " + cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED.String()
-	if got := skips(finish); !slices.Equal(got, []string{hdr1080.String() + failed, hdr720.String() + failed}) {
-		t.Errorf("skipped %q, want the 1080p and 720p HDR copies as failed", got)
+	if got := skips(finish); !slices.Equal(got, []string{kind720.String() + failed, kind480.String() + failed}) {
+		t.Errorf("skipped %q, want the H.264 copies as failed", got)
 	}
 }
 
 func TestEachRunsCopiesAreNamedOnTheJob(t *testing.T) {
 	l := &lease{}
 	var named []cinemav1.CopyKind
-	for _, run := range [][]cinemav1.CopyKind{{kind720, kind480}, {hdr1080, hdr720}, {hdr4K}} {
+	for _, run := range [][]cinemav1.CopyKind{{kind720, kind480}, {hdr1080, hdr720, hdr4K}} {
 		for range 3 {
 			l.copied(run, convert.CopyStats{})
 			sent := copyProgress(l.copying.kinds[0], l.copying.stats)
@@ -343,7 +341,7 @@ func TestEachRunsCopiesAreNamedOnTheJob(t *testing.T) {
 			l.copySent(sent)
 		}
 	}
-	if want := []cinemav1.CopyKind{kind720, kind480, kind480, hdr1080, hdr720, hdr720, hdr4K, hdr4K, hdr4K}; !slices.Equal(named, want) {
+	if want := []cinemav1.CopyKind{kind720, kind480, kind480, hdr1080, hdr720, hdr4K}; !slices.Equal(named, want) {
 		t.Errorf("reports named %v, want %v", named, want)
 	}
 }

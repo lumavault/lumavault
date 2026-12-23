@@ -20,10 +20,12 @@ const (
 	// Longest run of frames without a keyframe. Every fragment starts with a forced one, so this
 	// only has to be longer than any fragment, and grows for a video with longer ones.
 	CopyMinKeyint = 600
-	// The user chose these two by eye: Quick Sync on the GPU, and x264 without one.
+	// The user chose these: Quick Sync on the GPU, and x264 without one for H.264 only. HEVC looked
+	// the same at medium as at veryslow and is faster.
 	QuickSyncH264Encoder = "h264_qsv"
+	QuickSyncH264Preset  = "veryslow"
 	QuickSyncHEVCEncoder = "hevc_qsv"
-	QuickSyncPreset      = "veryslow"
+	QuickSyncHEVCPreset  = "medium"
 	CopySoftwareEncoder  = "libx264"
 	CopySoftwarePreset   = "medium"
 	// Ticks per second of the clock Quick Sync keeps frame times in.
@@ -48,7 +50,7 @@ const (
 	CopyParkedName = "parked"
 	// The most scratch space queued videos and their copies may take together. A title over it
 	// finishes without copies, unless the queue is empty.
-	CopyQueueBudgetBytes = 100 << 30
+	CopyQueueBudgetBytes = 200 << 30
 	// A title whose encode was cut short by a crash or kill this many times is dropped, in case it
 	// is the cause.
 	CopyMaxLostRuns = 3

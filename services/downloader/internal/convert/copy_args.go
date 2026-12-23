@@ -76,7 +76,11 @@ func (j *Copies) args(end int, chunks []string) []string {
 		rate, buffer := encoderRates(k)
 		args = append(args, "-map", fmt.Sprintf("[v%d]", i))
 		if j.quickSync() {
-			args = append(args, "-c:v", j.encoder(), "-preset", constants.QuickSyncPreset, "-forced_idr", "1")
+			preset := constants.QuickSyncH264Preset
+			if k.HEVC {
+				preset = constants.QuickSyncHEVCPreset
+			}
+			args = append(args, "-c:v", j.encoder(), "-preset", preset, "-forced_idr", "1")
 		} else {
 			args = append(args, "-c:v", j.encoder(), "-preset", constants.CopySoftwarePreset, "-forced-idr", "1", "-sc_threshold", "0")
 		}

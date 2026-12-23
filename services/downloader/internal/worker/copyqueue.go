@@ -85,13 +85,10 @@ func (e *copyEntry) nextRun() []queuedCopy {
 	return firstRun(e.Copies[start:])
 }
 
-// firstRun is the part of left, which is not empty, that one ffmpeg run makes. All H.264 copies share
-// a run, the smaller HEVC copies share another, and the 4K HEVC copy has its own.
+// firstRun is the part of left, which is not empty, that one ffmpeg run makes: every H.264 copy, or
+// every HEVC one.
 func firstRun(left []queuedCopy) []queuedCopy {
-	alone := func(c queuedCopy) bool { return c.Kind == cinemav1.CopyKind_COPY_KIND_HEVC_4K }
-	end := slices.IndexFunc(left, func(c queuedCopy) bool {
-		return c.Copy.HEVC != left[0].Copy.HEVC || alone(c) != alone(left[0])
-	})
+	end := slices.IndexFunc(left, func(c queuedCopy) bool { return c.Copy.HEVC != left[0].Copy.HEVC })
 	if end < 0 {
 		end = len(left)
 	}
