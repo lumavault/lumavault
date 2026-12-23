@@ -36,7 +36,7 @@ const (
 	CopyOOMScoreAdj = "1000"
 )
 
-// The copy queue: converted videos of finished jobs whose copies are still to be made.
+// The copy queue: converted videos whose copies are still to be made.
 const (
 	// Holds one folder per title in the temp folder, and survives a restart. No job ID is this name,
 	// so no job folder beside it can be.
@@ -51,9 +51,19 @@ const (
 	CopyMaxLostRuns = 3
 	// ffmpeg errors after which a title's copies are marked failed.
 	CopyMaxErrors = 3
+	// An upgrade whose encode was lost this many times finishes without copies. It is one below
+	// MAX_LEASE_EXPIRATIONS in the API, which would blame the release for one more.
+	CopyMaxLostUpgradeRuns = 2
 	// The API stops counting a finished title's copies as on their way after this long,
-	// PENDING_COPIES_MS in apps/api/src/routers/cinema-sources/constants.ts.
+	// PENDING_COPIES_MS in apps/api/src/routers/cinema-sources/constants.ts. An upgrade waits as
+	// long for its copies, and its files as long for the API to hand its job out again.
 	CopyMaxAge = 7 * 24 * time.Hour
+	// An upgrade uploads a file again before finishing once it was stored this long ago. The API
+	// refuses files stored over 36 hours before the finish.
+	UpgradeUploadMaxAge = 24 * time.Hour
+	// Failed tries at saving an upgrade before its job goes back to the API to start over. It is
+	// about a day at the longest pause between them.
+	UpgradeSaveMaxTries = 150
 )
 
 // H264Level is one H.264 level and the most 16x16 blocks it allows in a frame and in a second.

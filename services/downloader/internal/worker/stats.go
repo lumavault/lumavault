@@ -6,6 +6,7 @@ import (
 	"time"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 )
 
 // sample is a growing count at one moment: a job's bytes, or the microseconds of source its
@@ -114,6 +115,19 @@ func savingProgress(m *meter, phase cinemav1.SavingPhase, done, total uint64) *c
 		Phase: phase, DoneBytes: min(done, total), TotalBytes: total,
 		BytesPerSecond: m.speed(), SecondsLeft: secondsLeft(m, done, total),
 	}
+}
+
+// copyProgress is how far a job's copies are, reported under kind. Time left goes by the speed so
+// far without the waits for a slot, since a chunk takes minutes.
+func copyProgress(kind cinemav1.CopyKind, s convert.CopyStats) *cinemav1.CopyProgress {
+	p := &cinemav1.CopyProgress{Kind: kind}
+	if s.Length <= 0 || s.Done <= 0 {
+		return p
+	}
+	p.Percent = uint32(100 * min(s.Done, s.Length) / s.Length)
+	left := uint32(math.Round((s.Length - min(s.Done, s.Length)).Seconds() * s.Took.Seconds() / s.Done.Seconds()))
+	p.SecondsLeft = &left
+	return p
 }
 
 // secondsLeft is the time to go from done to total at the meter's smoothed speed, or nil when the

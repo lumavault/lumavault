@@ -6,6 +6,7 @@ import (
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 )
 
 // lease is a running job's lease token, expiry, step, and progress, shared by the job and the
@@ -32,6 +33,16 @@ type lease struct {
 	conversion *conversion
 	// saving is set at the Saving step once the files to save are known.
 	saving *saving
+	// copying is set at the Copying step once the job's copies are being made.
+	copying *copying
+}
+
+// copying is how far a job's quality copies are, which are all made at once.
+type copying struct {
+	// kinds are the copies no report named yet, then the last one, which later reports go on under.
+	// Each kind is named once, so the API logs that it started.
+	kinds []cinemav1.CopyKind
+	stats convert.CopyStats
 }
 
 // saving is how far the Saving step's current pass is through the job's files, and its meter.
@@ -71,6 +82,7 @@ func (l *lease) reset(task *cinemav1.DownloadTask) {
 	l.swarm = nil
 	l.conversion = nil
 	l.saving = nil
+	l.copying = nil
 }
 
 // startLive starts stats for a race winner, which fetched before the lease saw it.
@@ -202,6 +214,32 @@ func (l *lease) saved(bytes int64) {
 	}
 }
 
+// copied records how far the job's copies of these kinds are.
+func (l *lease) copied(kinds []cinemav1.CopyKind, stats convert.CopyStats) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.copying == nil {
+		l.copying = &copying{kinds: kinds}
+	}
+	l.copying.stats = stats
+}
+
+// copiesMade ends the copies' progress, before the job saves its files.
+func (l *lease) copiesMade() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.copying = nil
+}
+
+// copySent moves on to the next kind once a report named this one.
+func (l *lease) copySent(sent *cinemav1.CopyProgress) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c := l.copying; sent != nil && c != nil && len(c.kinds) > 1 && c.kinds[0] == sent.GetKind() {
+		c.kinds = c.kinds[1:]
+	}
+}
+
 // savedBytes is how far the current saving pass is, 0 before one starts.
 func (l *lease) savedBytes() uint64 {
 	l.mu.Lock()
@@ -260,6 +298,8 @@ type leaseState struct {
 	conversion *cinemav1.ConversionProgress
 	// saving is nil unless the job saves its files.
 	saving *cinemav1.SavingProgress
+	// copying is nil unless the job's copies are being made.
+	copying *cinemav1.CopyProgress
 }
 
 // state reads the lease at a moment and, while the fetch is live, the conversion reports, or
@@ -274,6 +314,9 @@ func (l *lease) state(at time.Time) leaseState {
 	if sv := l.saving; sv != nil {
 		sv.meter.add(at, sv.done)
 		s.saving = savingProgress(&sv.meter, sv.phase, sv.done, sv.total)
+	}
+	if c := l.copying; c != nil {
+		s.copying = copyProgress(c.kinds[0], c.stats)
 	}
 	if !l.live {
 		l.mu.Unlock()
