@@ -70,6 +70,8 @@ public final class CardActionsModel {
     private func playNextEpisode(seriesID: String) async {
         do {
             let response = try await client.getSeries(seriesID: seriesID)
+            // Something else started playing while the series loaded, so that keeps the player.
+            guard router.activePlayback == nil else { return }
             if let next = SeriesOrdering.nextEpisode(in: response.series)?.episode, next.available {
                 router.play(.episode(id: next.id))
             } else {

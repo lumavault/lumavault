@@ -200,6 +200,20 @@ struct CardActionsModelTests {
         #expect(failing.errorMessage == "server is down")
     }
 
+    @Test func aSeriesCardLeavesAPlaybackThatStartedMeanwhile() async {
+        let router = CinemaRouter()
+        let model = CardActionsModel(
+            client: FakeDetailsCinemaClient(seriesResponse: .success(seriesResponse(nextAvailable: true))),
+            router: router
+        )
+        router.play(.movie(id: "m-1"))
+
+        await model.perform(.playNextEpisode(seriesID: "s-1"))
+
+        #expect(router.activePlayback == .movie(id: "m-1"))
+        #expect(router.homePath.isEmpty)
+    }
+
     @Test func markingWatchedSavesAndTellsScreensToReload() async {
         let client = FakeDetailsCinemaClient()
         let router = CinemaRouter()
