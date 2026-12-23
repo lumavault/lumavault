@@ -385,6 +385,32 @@ func TestIntegrityPassRetriesWhenChunksFolderIsGone(t *testing.T) {
 	eventually(t, "the pass to finish once the folder is back", passFinished(check))
 }
 
+// A shard folder that cannot be listed does not keep a pass from starting. The pass checks
+// the chunks before that folder, stops there with the error, and keeps its place.
+func TestIntegrityPassStopsAtUnlistableShardFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can list a folder with no permissions")
+	}
+	dataDir, cs, hashes := integrityStore(t, 3)
+	if hashes[1][:2] == hashes[2][:2] {
+		t.Fatalf("test chunks %s and %s share a shard folder", hashes[1], hashes[2])
+	}
+	shard := filepath.Join(dataDir, chunkStoreSubdir, chunksSubdir, hashes[2][:2])
+	if err := os.Chmod(shard, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shard, 0o755) })
+
+	check, logs, _ := startIntegrity(t, &spyVerifier{inner: cs}, dataDir, time.Hour, nil)
+	eventually(t, "the pass to stop at the folder", func() bool {
+		return strings.Contains(logs.String(), "integrity pass stopped on an error")
+	})
+	pass := check.snapshot().Pass
+	if pass == nil || pass.After != hashes[1] || pass.ChunksChecked != 2 || pass.TotalChunks != 2 {
+		t.Fatalf("pass = %+v, want it stopped after %s with the 2 chunks it could count and check", pass, hashes[1])
+	}
+}
+
 // A pass that ends early waits until one pass length after it started, also across a restart.
 func TestIntegrityWaitsOutPassLength(t *testing.T) {
 	dataDir, cs, _ := integrityStore(t, 2)

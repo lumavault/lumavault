@@ -63,6 +63,8 @@ func newIntegrityCheck(log *slog.Logger, chunks chunkVerifier, dataDir string, p
 }
 
 // snapshot returns a copy of the pass under way, the last finished pass and the findings.
+// It is how anything outside the goroutine in run reads the state, which is why the state
+// sits behind a lock.
 func (c *integrityCheck) snapshot() integrityState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -237,8 +239,8 @@ func (c *integrityCheck) save() {
 }
 
 // chunkTotals counts the stored chunks and their bytes from file sizes, without reading
-// them. A chunk GC removes mid-walk is skipped. A folder that is gone or cannot be listed is
-// an error, as it is for the pass itself.
+// them. A chunk GC removes mid-walk is skipped. A chunks folder that is gone or cannot be
+// listed is an error, as it is for the pass itself.
 func chunkTotals(ctx context.Context, chunksDir string) (chunks, bytes int64, err error) {
 	// WalkDir does not follow a link at its root, and would count nothing in a chunks folder
 	// that is a link to another disk.
@@ -246,8 +248,14 @@ func chunkTotals(ctx context.Context, chunksDir string) (chunks, bytes int64, er
 	if err != nil {
 		return 0, 0, err
 	}
-	err = filepath.WalkDir(chunksDir, func(_ string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(chunksDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			// A shard folder that cannot be listed only makes the totals a little low. Failing
+			// here would keep the pass from checking the chunks before that folder, where the
+			// pass itself stops with the error and keeps its place.
+			if path != chunksDir {
+				return nil
+			}
 			return walkErr
 		}
 		if err := ctx.Err(); err != nil {
