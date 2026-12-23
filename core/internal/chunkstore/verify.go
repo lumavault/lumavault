@@ -106,7 +106,8 @@ func readFailure(check ChunkCheck, err error) (ChunkCheck, error) {
 //
 // It returns the name of the last chunk visit accepted, or after if there was none, along
 // with the first error from ctx, the disk folders, VerifyChunk, or visit. A chunk that
-// disappears mid-pass is skipped, since GC may delete it.
+// disappears mid-pass is skipped, since GC may delete it. A folder that is gone is an error:
+// the store never removes one, so the disk under it went away.
 func (s *LocalChunkStore) VerifyChunks(ctx context.Context, after string, bytesPerSecond int64, visit func(ChunkCheck) error) (string, error) {
 	last := after
 	if after != "" {
@@ -175,13 +176,10 @@ func (s *LocalChunkStore) VerifyChunks(ctx context.Context, after string, bytesP
 
 // sortedNames lists the entries of dir in name order, leaving out names that sort before
 // from and, with foldersOnly, anything that is not a folder, so a stray file among the shard
-// folders is passed over. A folder that is not there has no entries.
+// folders is passed over.
 func sortedNames(dir, from string, foldersOnly bool) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, fmt.Errorf("chunkstore: list %s: %w", filepath.Base(dir), err)
 	}
 	names := make([]string, 0, len(entries))

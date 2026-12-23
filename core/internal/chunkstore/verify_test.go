@@ -29,6 +29,30 @@ func putChunks(t *testing.T, store *LocalChunkStore, n, size int) []string {
 	return hashes
 }
 
+// putSiblingChunks stores two chunks whose names fall in the same shard folder and returns
+// their hashes in name order.
+func putSiblingChunks(t *testing.T, store *LocalChunkStore) (string, string) {
+	t.Helper()
+	byFolder := map[string][]byte{}
+	for i := 0; ; i++ {
+		payload := fmt.Appendf(nil, "sibling-%d", i)
+		hash := sha256Hex(payload)
+		other, ok := byFolder[hash[:4]]
+		if !ok {
+			byFolder[hash[:4]] = payload
+			continue
+		}
+		pair := []string{sha256Hex(other), hash}
+		for j, p := range [][]byte{other, payload} {
+			if _, err := store.PutChunk(context.Background(), pair[j], bytes.NewReader(p)); err != nil {
+				t.Fatalf("PutChunk failed: %v", err)
+			}
+		}
+		slices.Sort(pair)
+		return pair[0], pair[1]
+	}
+}
+
 // verifyAll runs one unpaced pass from after and returns every check in visit order.
 func verifyAll(t *testing.T, store *LocalChunkStore, after string) []ChunkCheck {
 	t.Helper()
@@ -92,7 +116,11 @@ func TestVerifyChunksReportsAnUnreadableChunk(t *testing.T) {
 		t.Fatalf("Mkdir failed: %v", err)
 	}
 
-	for _, c := range verifyAll(t, store, "") {
+	checks := verifyAll(t, store, "")
+	if got := checkedHashes(checks); !slices.Equal(got, hashes) {
+		t.Fatalf("checked %v, want every chunk in name order %v", got, hashes)
+	}
+	for _, c := range checks {
 		if c.Hash != broken {
 			if c.Damage != ChunkIntact {
 				t.Errorf("chunk %s: damage %d, want intact", c.Hash, c.Damage)
@@ -108,6 +136,9 @@ func TestVerifyChunksReportsAnUnreadableChunk(t *testing.T) {
 func TestVerifyChunksResumesAfterTheLastCheckedChunk(t *testing.T) {
 	store := newTestStore(t)
 	hashes := putChunks(t, store, 40, 64)
+	sibling, second := putSiblingChunks(t, store)
+	hashes = append(hashes, sibling, second)
+	slices.Sort(hashes)
 	stop := errors.New("stop")
 
 	for _, cancel := range []bool{false, true} {
@@ -136,6 +167,12 @@ func TestVerifyChunksResumesAfterTheLastCheckedChunk(t *testing.T) {
 		if !slices.Equal(seen, hashes) {
 			t.Fatalf("cancel=%v: two passes checked %d chunks, want each of %d once in order", cancel, len(seen), len(hashes))
 		}
+	}
+
+	// Resuming inside a shard folder still checks the chunks after it in that folder.
+	rest := hashes[slices.Index(hashes, sibling)+1:]
+	if got := checkedHashes(verifyAll(t, store, sibling)); !slices.Equal(got, rest) {
+		t.Fatalf("resuming after %s checked %v, want %v", sibling, got, rest)
 	}
 
 	if got := verifyAll(t, store, hashes[len(hashes)-1]); len(got) != 0 {
@@ -174,12 +211,16 @@ func TestVerifyChunksHoldsTheGivenSpeed(t *testing.T) {
 func TestVerifyChunksSkipsVanishedChunksAndStrayFiles(t *testing.T) {
 	store := newTestStore(t)
 	hashes := putChunks(t, store, 6, 64)
-	doomed := hashes[4]
+	first, doomed := putSiblingChunks(t, store)
 
 	// One stray file beside the chunks, one beside each level of shard folders.
 	leaf := filepath.Dir(store.chunkPath(hashes[0]))
-	for _, dir := range []string{leaf, filepath.Dir(leaf), store.chunksDir} {
-		if err := os.WriteFile(filepath.Join(dir, "not-a-chunk"), []byte("x"), 0o644); err != nil {
+	for _, stray := range []string{
+		store.chunkPath(hashes[0]) + ".bak",
+		filepath.Join(filepath.Dir(leaf), "not-a-chunk"),
+		filepath.Join(store.chunksDir, "not-a-chunk"),
+	} {
+		if err := os.WriteFile(stray, []byte("x"), 0o644); err != nil {
 			t.Fatalf("WriteFile failed: %v", err)
 		}
 	}
@@ -191,8 +232,9 @@ func TestVerifyChunksSkipsVanishedChunksAndStrayFiles(t *testing.T) {
 
 	var seen []string
 	if _, err := store.VerifyChunks(context.Background(), "", 0, func(c ChunkCheck) error {
-		if len(seen) == 0 {
-			// GC deleting a chunk ahead of the walk must not stop the pass or count as damage.
+		if c.Hash == first {
+			// GC deleting a chunk the walk has already listed must not stop the pass or
+			// count as damage.
 			if err := store.DeleteChunk(context.Background(), doomed); err != nil {
 				return err
 			}
@@ -202,7 +244,8 @@ func TestVerifyChunksSkipsVanishedChunksAndStrayFiles(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("VerifyChunks failed: %v", err)
 	}
-	want := slices.DeleteFunc(slices.Clone(hashes), func(h string) bool { return h == doomed })
+	want := append(slices.Clone(hashes), first)
+	slices.Sort(want)
 	if !slices.Equal(seen, want) {
 		t.Fatalf("checked %v, want every chunk but the deleted one %v", seen, want)
 	}
@@ -229,15 +272,34 @@ func TestVerifyChunkAndVerifyChunksArguments(t *testing.T) {
 		t.Fatal("VerifyChunks with no visit: want an error")
 	}
 
-	// An empty store, or one whose chunks folder is gone, has nothing to check.
+	// An empty store has nothing to check.
 	if last, err := store.VerifyChunks(ctx, "", 0, visit); err != nil || last != "" {
 		t.Fatalf("VerifyChunks on an empty store: last %q, err %v", last, err)
 	}
+}
+
+func TestVerifyChunksFailsWhenAFolderIsGone(t *testing.T) {
+	store := newTestStore(t)
+	hashes := putChunks(t, store, 6, 64)
+	first, lastHash := hashes[0], hashes[len(hashes)-1]
+	if first[:2] == lastHash[:2] {
+		t.Fatalf("test chunks %s and %s share a top folder", first, lastHash)
+	}
+
+	// A volume that goes away mid-pass takes the folders not yet walked with it. That must
+	// not end as a finished pass.
+	last, err := store.VerifyChunks(context.Background(), "", 0, func(ChunkCheck) error {
+		return os.RemoveAll(filepath.Join(store.chunksDir, lastHash[:2]))
+	})
+	if !errors.Is(err, os.ErrNotExist) || last == lastHash {
+		t.Fatalf("pass over a vanished shard folder: last %s, err %v; want a not-exist error before the last chunk", last, err)
+	}
+
 	if err := os.RemoveAll(store.chunksDir); err != nil {
 		t.Fatalf("RemoveAll failed: %v", err)
 	}
-	if _, err := store.VerifyChunks(ctx, "", 0, visit); err != nil {
-		t.Fatalf("VerifyChunks with no chunks folder: %v", err)
+	if _, err := store.VerifyChunks(context.Background(), "", 0, func(ChunkCheck) error { return nil }); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pass with no chunks folder: err = %v, want a not-exist error", err)
 	}
 }
 
