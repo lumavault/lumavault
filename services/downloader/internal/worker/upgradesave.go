@@ -40,17 +40,20 @@ type upgradeSave struct {
 }
 
 func (w *Worker) newUpgradeSave(e *copyEntry, l *lease) (*upgradeSave, error) {
-	files := []*upgradeFile{{path: e.videoPath(), use: func(r *cinemav1.FinishDownloadJobRequest, id string) { r.HlsVideoObjectId = id }}}
+	var files []*upgradeFile
+	// Copies go first, since one can wait a day for room. Files stored before that wait would have to
+	// be stored again, and the API could then refuse the video and end the job.
+	for _, c := range e.Copies {
+		files = append(files, &upgradeFile{path: e.path(c.File), copyKind: c.Kind, use: func(r *cinemav1.FinishDownloadJobRequest, id string) {
+			r.Copies = append(r.Copies, &cinemav1.FinishedCopy{Kind: c.Kind, ObjectId: id})
+		}})
+	}
+	files = append(files, &upgradeFile{path: e.videoPath(), use: func(r *cinemav1.FinishDownloadJobRequest, id string) { r.HlsVideoObjectId = id }})
 	for i, a := range e.Upgrade.Audio {
 		files = append(files, &upgradeFile{path: e.path(a.File), use: func(r *cinemav1.FinishDownloadJobRequest, id string) { r.AudioTracks[i].ObjectId = id }})
 		if a.Fallback != "" {
 			files = append(files, &upgradeFile{path: e.path(a.Fallback), use: func(r *cinemav1.FinishDownloadJobRequest, id string) { r.AudioTracks[i].AacFallbackObjectId = id }})
 		}
-	}
-	for _, c := range e.Copies {
-		files = append(files, &upgradeFile{path: e.path(c.File), copyKind: c.Kind, use: func(r *cinemav1.FinishDownloadJobRequest, id string) {
-			r.Copies = append(r.Copies, &cinemav1.FinishedCopy{Kind: c.Kind, ObjectId: id})
-		}})
 	}
 	paths := make([]string, len(files))
 	for i, f := range files {
