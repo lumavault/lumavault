@@ -230,6 +230,11 @@ func (q *copyQueue) deleteFolder(dir string) {
 func (q *copyQueue) moveBack(e *copyEntry) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.putLast(e)
+}
+
+// putLast is moveBack for callers that hold mu.
+func (q *copyQueue) putLast(e *copyEntry) {
 	e.state = copyWaiting
 	q.entries = append(slices.DeleteFunc(q.entries, func(other *copyEntry) bool { return other == e }), e)
 }

@@ -35,6 +35,13 @@ type lease struct {
 	saving *saving
 	// copying is set at the Copying step once the job's copies are being made.
 	copying *copying
+	// tickets are the upload tickets for the job's quality copies under this lease.
+	tickets map[cinemav1.CopyKind]copyTicket
+}
+
+type copyTicket struct {
+	value     string
+	grantedAt time.Time
 }
 
 // copying is how far a job's quality copies are, which are all made at once.
@@ -83,6 +90,7 @@ func (l *lease) reset(task *cinemav1.DownloadTask) {
 	l.conversion = nil
 	l.saving = nil
 	l.copying = nil
+	l.tickets = nil
 }
 
 // startLive starts stats for a race winner, which fetched before the lease saw it.
@@ -238,6 +246,25 @@ func (l *lease) copySent(sent *cinemav1.CopyProgress) {
 	if c := l.copying; sent != nil && c != nil && len(c.kinds) > 1 && c.kinds[0] == sent.GetKind() {
 		c.kinds = c.kinds[1:]
 	}
+}
+
+// copyTicket is the ticket kept for a quality copy, or empty when there is none that lasts.
+func (l *lease) copyTicket(kind cinemav1.CopyKind) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if t := l.tickets[kind]; time.Since(t.grantedAt) < constants.CopyTicketMaxAge {
+		return t.value
+	}
+	return ""
+}
+
+func (l *lease) keepCopyTicket(kind cinemav1.CopyKind, ticket string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.tickets == nil {
+		l.tickets = map[cinemav1.CopyKind]copyTicket{}
+	}
+	l.tickets[kind] = copyTicket{value: ticket, grantedAt: time.Now()}
 }
 
 // savedBytes is how far the current saving pass is, 0 before one starts.

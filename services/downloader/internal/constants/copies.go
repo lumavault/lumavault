@@ -43,6 +43,8 @@ const (
 	CopyQueueDirName   = "copies"
 	CopyEntryName      = "entry.json"
 	CopyQueueVideoName = "video" + ConvertedExt
+	// Empty file in an upgrade's folder, written when its job went back to the API.
+	CopyParkedName = "parked"
 	// The most scratch space queued videos and their copies may take together. A title over it
 	// finishes without copies, unless the queue is empty.
 	CopyQueueBudgetBytes = 100 << 30
@@ -51,9 +53,6 @@ const (
 	CopyMaxLostRuns = 3
 	// ffmpeg errors after which a title's copies are marked failed.
 	CopyMaxErrors = 3
-	// An upgrade whose encode was lost this many times finishes without copies. It is one below
-	// MAX_LEASE_EXPIRATIONS in the API, which would blame the release for one more.
-	CopyMaxLostUpgradeRuns = 2
 	// The API stops counting a finished title's copies as on their way after this long,
 	// PENDING_COPIES_MS in apps/api/src/routers/cinema-sources/constants.ts. An upgrade waits as
 	// long for its copies, and its files as long for the API to hand its job out again.
@@ -61,6 +60,9 @@ const (
 	// An upgrade uploads a file again before finishing once it was stored this long ago. The API
 	// refuses files stored over 36 hours before the finish.
 	UpgradeUploadMaxAge = 24 * time.Hour
+	// How long an upgrade's ticket for a copy is used for more tries at its upload. The API makes
+	// tickets that last 24 hours, and an upload may start late in that time.
+	CopyTicketMaxAge = 12 * time.Hour
 	// Failed tries at saving an upgrade before its job goes back to the API to start over. It is
 	// about a day at the longest pause between them.
 	UpgradeSaveMaxTries = 150

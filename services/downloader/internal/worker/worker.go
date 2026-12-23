@@ -781,7 +781,12 @@ func (w *Worker) upload(ctx context.Context, jobID, path string, kind cinemav1.C
 	}
 }
 
+// uploadOnce makes one try. The API holds room for every ticket it grants for a quality copy until the
+// job ends, so tries at a copy share one.
 func (w *Worker) uploadOnce(ctx context.Context, jobID, path string, kind cinemav1.CopyKind, plan upload.Plan, lease *lease) (string, error) {
+	if ticket := lease.copyTicket(kind); ticket != "" {
+		return w.uploader.Upload(ctx, path, plan, ticket)
+	}
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	prepared, err := w.api.PrepareDownloadUpload(rpcCtx, &cinemav1.PrepareDownloadUploadRequest{
 		JobId: jobID, LeaseToken: lease.token(), SizeBytes: uint64(plan.SizeBytes), ManifestHash: plan.ManifestHash(), CopyKind: kind,
@@ -789,6 +794,9 @@ func (w *Worker) uploadOnce(ctx context.Context, jobID, path string, kind cinema
 	cancel()
 	if err != nil {
 		return "", err
+	}
+	if kind != cinemav1.CopyKind_COPY_KIND_UNSPECIFIED {
+		lease.keepCopyTicket(kind, prepared.GetUploadTicket())
 	}
 	return w.uploader.Upload(ctx, path, plan, prepared.GetUploadTicket())
 }

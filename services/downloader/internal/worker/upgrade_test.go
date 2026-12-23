@@ -122,12 +122,16 @@ func TestAnUpgradeFreesItsSlotAndFinishesOnceWithItsCopies(t *testing.T) {
 			}
 			api.mu.Unlock()
 
+			reported := func(line string) func() bool {
+				return func() bool {
+					api.mu.Lock()
+					defer api.mu.Unlock()
+					return slices.Contains(api.copyReports["job-1"], kind480.String()+line)
+				}
+			}
+			waitFor(t, "both copies to be named", reported(" 0%"))
 			enc.gate <- struct{}{}
-			waitFor(t, "progress halfway", func() bool {
-				api.mu.Lock()
-				defer api.mu.Unlock()
-				return slices.Contains(api.copyReports["job-1"], kind480.String()+" 50%")
-			})
+			waitFor(t, "progress halfway", reported(" 50%"))
 			close(enc.gate)
 			h.waitDone(t, 1)
 			subs.waitCalls(t, 1)
@@ -323,7 +327,7 @@ func TestCopiesThatCannotBeMadeNeverHoldUpAnUpgrade(t *testing.T) {
 	})
 	for name, edit := range map[string]func(e *copyEntry){
 		"waited too long": func(e *copyEntry) { e.QueuedAt = time.Now().Add(-constants.CopyMaxAge) },
-		"kept crashing":   func(e *copyEntry) { e.Runs = constants.CopyMaxLostUpgradeRuns },
+		"kept crashing":   func(e *copyEntry) { e.Runs = constants.CopyMaxLostRuns },
 	} {
 		t.Run(name, func(t *testing.T) {
 			fetcher := countFetches(t)
@@ -345,14 +349,18 @@ func TestCopiesThatCannotBeMadeNeverHoldUpAnUpgrade(t *testing.T) {
 	}
 }
 
-func TestAnOutageAtTheFinishIsTriedAgain(t *testing.T) {
+func TestAnOutageWhileSavingIsTriedAgain(t *testing.T) {
 	api := copyAPI(upgradeTask("job-1", "link"))
 	api.refuseFinish = 2
-	h := start(t, api, countFetches(t), 1, options{converter: shortSubtitles{}, startCopies: (&fakeEncoder{}).start, retryBackoff: time.Millisecond})
+	h := start(t, api, countFetches(t), 1, options{converter: shortSubtitles{}, startCopies: (&fakeEncoder{}).start, retryBackoff: time.Millisecond,
+		uploader: func(u Uploader) Uploader {
+			return &refusingUploader{Uploader: u, err: connect.NewError(connect.CodeUnavailable, "restarting")}
+		}})
 	h.waitDone(t, 1)
 	waitFor(t, "the queue to empty", h.queueEmpty)
 	h.shutdown()
-	// The video, two tracks with one fallback, and two copies, each stored once.
+	// The video, two tracks with one fallback, and two copies. The copy whose first upload failed
+	// asks for no second ticket, since the API would hold room for both.
 	if n := len(api.manifests["job-1"]); n != 6 {
 		t.Errorf("asked for %d upload tickets, want 6", n)
 	}
@@ -484,4 +492,27 @@ func TestFilesTheAPINeverAsksForAgainAreDropped(t *testing.T) {
 		_, err := os.Stat(e.dir)
 		return q.upgrade("job-1") == nil && os.IsNotExist(err)
 	})
+}
+
+func TestARestartDoesNotRestartTheWaitForTheAPI(t *testing.T) {
+	dir := stopWithQueuedUpgrade(t, countFetches(t))
+	markers, _ := filepath.Glob(filepath.Join(dir, constants.CopyQueueDirName, "*", constants.CopyParkedName))
+	if len(markers) != 1 {
+		t.Fatalf("%d upgrades are noted as parked, want 1", len(markers))
+	}
+	load := func(parkedAt time.Time) *copyQueue {
+		if err := os.Chtimes(markers[0], parkedAt, parkedAt); err != nil {
+			t.Fatal(err)
+		}
+		q := newCopyQueue(filepath.Join(dir, constants.CopyQueueDirName), slog.New(slog.DiscardHandler))
+		q.load(fakeDisk(1 << 30))
+		return q
+	}
+	q := load(time.Now().Add(-constants.CopyMaxAge + time.Hour))
+	time.Sleep(30 * time.Millisecond)
+	if q.upgrade("job-1") == nil {
+		t.Fatal("dropped an upgrade before its time was up")
+	}
+	q = load(time.Now().Add(-constants.CopyMaxAge))
+	waitFor(t, "the files to go", func() bool { return q.upgrade("job-1") == nil })
 }

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -52,6 +53,8 @@ type upgradeState struct {
 	made chan struct{}
 	// lease is the open job's, nil while the API has the job.
 	lease *lease
+	// copied tells a lease how far the copies are, nil before their encode starts.
+	copied func(l *lease)
 	// stopTurn stops the runner's work on the entry, nil when it is not working on it.
 	stopTurn context.CancelFunc
 	// expiry drops the files when the API never hands the job out again, nil while it is open.
@@ -75,7 +78,7 @@ func (e *copyEntry) skip(reason cinemav1.CopySkipReason, why string, log *slog.L
 // its job, unless they are what keeps killing the downloader.
 func (e *copyEntry) loadUpgrade(log *slog.Logger) {
 	e.upgradeState = newUpgradeState()
-	if !e.encoded() && e.Runs >= constants.CopyMaxLostUpgradeRuns {
+	if !e.encoded() && e.Runs >= constants.CopyMaxLostRuns {
 		// No space is the reason that lets the backfill try them again.
 		e.skip(cinemav1.CopySkipReason_COPY_SKIP_REASON_NO_SPACE, "the downloader was killed too often while making the copies", log)
 		if err := e.save(); err != nil {
@@ -119,12 +122,24 @@ func (q *copyQueue) open(e *copyEntry, l *lease) bool {
 		e.expiry = nil
 	}
 	e.lease = l
+	if e.copied != nil {
+		e.copied(l)
+	}
+	if err := os.Remove(e.path(constants.CopyParkedName)); err != nil && !os.IsNotExist(err) {
+		q.log.Warn("could not note that an upgrade is open again", "job", e.JobID, "err", err)
+	}
 	return true
 }
 
 // park keeps e's files, whose job went back to the API, until the API hands it out again or wait has
-// passed. Callers hold e.hold, or know that nobody else has e yet.
+// passed, counting the time before a restart. Callers hold e.hold, or know that nobody else has e yet.
 func (q *copyQueue) park(e *copyEntry, wait time.Duration) {
+	marker := e.path(constants.CopyParkedName)
+	if info, err := os.Stat(marker); err == nil {
+		wait -= time.Since(info.ModTime())
+	} else if err := os.WriteFile(marker, nil, constants.CopyFilePerm); err != nil {
+		q.log.Warn("could not note when an upgrade went back to the API", "job", e.JobID, "err", err)
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	e.lease = nil
@@ -184,17 +199,16 @@ func (q *copyQueue) startTurn(ctx context.Context, e *copyEntry) context.Context
 // turn. Otherwise e waits behind every other entry for another turn.
 func (q *copyQueue) endTurn(e *copyEntry, turn context.Context, done bool) {
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	over := done || turn.Err() != nil
 	e.stopTurn()
 	e.stopTurn = nil
-	if over && e.ready {
+	if over {
 		e.ready = false
 		close(e.made)
+		return
 	}
-	q.mu.Unlock()
-	if !over {
-		q.moveBack(e)
-	}
+	q.putLast(e)
 }
 
 // waitTurn holds an upgrade's next chunk back while a new title still wants its copies encoded. The
@@ -210,19 +224,18 @@ func (q *copyQueue) waitTurn(ctx context.Context, e *copyEntry) error {
 	})
 }
 
-// progress reports how far an upgrade's copies are on its job, if that is open.
+// progress reports how far an upgrade's copies are on its job, now or once that is open.
 func (q *copyQueue) progress(e *copyEntry, s convert.CopyStats) {
-	q.mu.Lock()
-	l := e.lease
-	q.mu.Unlock()
-	if l == nil {
-		return
-	}
 	kinds := make([]cinemav1.CopyKind, len(e.Copies))
 	for i, c := range e.Copies {
 		kinds[i] = c.Kind
 	}
-	l.copied(kinds, s)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	e.copied = func(l *lease) { l.copied(kinds, s) }
+	if e.lease != nil {
+		e.copied(e.lease)
+	}
 }
 
 // path is where e keeps the file of this name.
