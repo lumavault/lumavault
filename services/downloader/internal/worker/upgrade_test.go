@@ -490,6 +490,9 @@ func TestFilesTheAPINeverAsksForAgainAreDropped(t *testing.T) {
 	if !q.open(e, &lease{expires: timestamppb.Now().AsTime()}) {
 		t.Fatal("the upgrade left the queue")
 	}
+	if _, err := os.Stat(e.path(constants.CopyParkedName)); !os.IsNotExist(err) {
+		t.Errorf("an open upgrade is still noted as parked: %v", err)
+	}
 	time.Sleep(30 * time.Millisecond)
 	if q.upgrade("job-1") == nil {
 		t.Fatal("dropped an upgrade whose job is open")
