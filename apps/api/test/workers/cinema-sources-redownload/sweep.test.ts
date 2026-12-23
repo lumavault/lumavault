@@ -330,7 +330,10 @@ describe('redownloadOldFiles', () => {
         'movie-1080p',
         'movie-4k-web',
       ])
-      expect((await fileRow(file.fileId))!.backfillState).toBe('queued')
+      expect(await fileRow(file.fileId)).toMatchObject({
+        backfillState: 'queued',
+        backfillReason: 'old_rule',
+      })
     }
     // The re-download asks for the title's saved audio, else its original language.
     expect((await redownloadsFor(unversioned.tmdbId))[0]).toMatchObject({

@@ -489,15 +489,13 @@ describe('HDR copies migration', () => {
           bytes: 10n,
         })),
       )
-      await legacy.db.insert(files).values([
-        {
-          objectId: 'failed',
-          filename: 'failed.mp4',
-          container: 'mp4',
-          failedCopyKinds: ['h264_480p'],
-        },
-        { objectId: 'fine', filename: 'fine.mp4', container: 'mp4' },
-      ])
+      // Raw SQL, since Drizzle would name columns that later migrations add.
+      await legacy.pool.query(
+        `insert into cinema.media_files
+           (object_id, filename, container, failed_copy_kinds, pending_copy_kinds)
+         values ('failed', 'failed.mp4', 'mp4', '{h264_480p}', '{}'),
+                ('fine', 'fine.mp4', 'mp4', '{}', '{}')`,
+      )
 
       await migrateAll(legacy.pool)
 
@@ -505,6 +503,35 @@ describe('HDR copies migration', () => {
         .select({ failed: files.failedCopyKinds })
         .from(files)
       expect(kinds).toEqual([{ failed: [] }, { failed: [] }])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})
+
+describe('backfill reason migration', () => {
+  it('gives every file the old-rule sweep touched its reason', async () => {
+    const legacy = await createEmptyTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', '0053_media_file_backfill_reason')
+      await legacy.pool.query(
+        `insert into cinema.media_files
+           (filename, container, backfill_state, failed_copy_kinds, pending_copy_kinds)
+         values ('done.mp4', 'mp4', 'done', '{}', '{}'),
+                ('new.mp4', 'mp4', null, '{}', '{}')`,
+      )
+
+      await migrateAll(legacy.pool)
+
+      const files = cinemaSchemaTables.cinemaMediaFiles
+      const rows = await legacy.db
+        .select({ filename: files.filename, reason: files.backfillReason })
+        .from(files)
+        .orderBy(files.filename)
+      expect(rows).toEqual([
+        { filename: 'done.mp4', reason: 'old_rule' },
+        { filename: 'new.mp4', reason: null },
+      ])
     } finally {
       await legacy.drop()
     }

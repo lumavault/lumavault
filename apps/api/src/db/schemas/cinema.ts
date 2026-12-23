@@ -85,6 +85,14 @@ export const cinemaBackfillState = cinemaSchema.enum('backfill_state', [
   'done',
 ])
 
+// Which sweep last queued the file's re-download: it was made by an older conversion rule, or it
+// lacked quality copies. A re-download takes over the reason of the file it replaces, so a title
+// is downloaded again for its copies only once, whatever came of it.
+export const cinemaBackfillReason = cinemaSchema.enum('backfill_reason', [
+  'old_rule',
+  'missing_copies',
+])
+
 // One fragment of a stored fMP4: byte offset, byte length, duration in seconds, and the
 // length from its start through its first sample, which the I-frame playlist names.
 export type StoredFragment = [
@@ -401,6 +409,7 @@ export const cinemaMediaFiles = cinemaSchema.table(
     // reported. The backfill re-downloads files below the current one.
     conversionRuleVersion: integer('conversion_rule_version'),
     backfillState: cinemaBackfillState('backfill_state'),
+    backfillReason: cinemaBackfillReason('backfill_reason'),
     // Copy kinds that failed for this file and are not wanted again. A copy rule change clears
     // it in its own migration, so those copies are tried again.
     failedCopyKinds: text('failed_copy_kinds')

@@ -1444,6 +1444,10 @@ describe('swapping in an upgraded copy', () => {
   describe('finishing a re-download', () => {
     it('replaces the file at the same preset, keeping its plays and hand-added subtitles', async () => {
       const old = await storedCopy({ addedAt: new Date() })
+      await ctx.db
+        .update(cinemaMediaFiles)
+        .set({ backfillState: 'queued', backfillReason: 'missing_copies' })
+        .where(eq(cinemaMediaFiles.id, old.file.id))
       await ctx.db.insert(cinemaPlaybackEvents).values({
         userId: viewer.id,
         movieId: old.movie.id,
@@ -1475,7 +1479,7 @@ describe('swapping in an upgraded copy', () => {
         status: 'ready',
         mediaFileId: swapped.mediaFileId,
       })
-      // The new file records the rule it was made with, and that it is a re-download.
+      // The new file records the rule it was made with, that it is a re-download, and why.
       const [file] = await ctx.db
         .select()
         .from(cinemaMediaFiles)
@@ -1483,6 +1487,7 @@ describe('swapping in an upgraded copy', () => {
       expect(file).toMatchObject({
         conversionRuleVersion: 1,
         backfillState: 'done',
+        backfillReason: 'missing_copies',
       })
 
       const evictionFile = (await getEvictionFiles(ctx.db, new Date(0))).find(

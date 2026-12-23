@@ -39,12 +39,16 @@ export type NewMediaFile = Pick<
   | 'addedAt'
   | 'conversionRuleVersion'
   | 'backfillState'
+  | 'backfillReason'
   | 'pendingCopyKinds'
   | 'pendingCopiesUntil'
 > & { quality?: MediaFileQuality }
 
 /** queued, failed, or done; null for a file the backfill has not queued. */
 export type BackfillStateValue = NonNullable<MediaFileRow['backfillState']>
+
+/** Which sweep queued the file: old_rule or missing_copies. */
+export type BackfillReasonValue = NonNullable<MediaFileRow['backfillReason']>
 
 /** Match filter for listing library media files. */
 export type MediaFileFilterMode = 'all' | 'unmatched' | 'matched' | 'movies'
@@ -117,7 +121,7 @@ export interface UpgradableMediaFile {
   episodeTitle: string | null
 }
 
-/** A matched downloaded file made by an older conversion rule, with what its re-download needs. */
+/** A matched downloaded file a sweep may fetch again, with what its re-download needs. */
 export interface RedownloadableMediaFile {
   mediaFileId: string
   /** The stored copy's preset, null when it was never probed. */

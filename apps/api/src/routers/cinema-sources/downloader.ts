@@ -747,7 +747,9 @@ async function finishJob(
       // An upgrade keeps the title's place in Recently added.
       addedAt: current?.addedAt,
       conversionRuleVersion: ruleVersion,
-      ...(locked.kind === 'redownload' ? { backfillState: 'done' } : {}),
+      ...(locked.kind === 'redownload'
+        ? { backfillState: 'done', backfillReason: current?.backfillReason }
+        : {}),
       // Copies are variants beside the HLS video, so a file without one gets none.
       ...(copies.planned.length > 0 && audio.hlsVideoObjectId
         ? {

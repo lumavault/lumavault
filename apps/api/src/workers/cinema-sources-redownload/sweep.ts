@@ -117,6 +117,7 @@ function queueFile(
       tx,
       file.mediaFileId,
       job.status === 'unavailable' ? 'failed' : 'queued',
+      'old_rule',
     ),
   )
 }
