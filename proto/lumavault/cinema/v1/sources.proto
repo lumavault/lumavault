@@ -127,6 +127,17 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Counts the quality copies the library still wants, has, and could not make.
+  rpc GetCopyStats(GetCopyStatsRequest) returns (GetCopyStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Lists every stored object of one media file with its size. Fails with NOT_FOUND when the
+  // file does not exist.
+  rpc GetMediaFileStorage(GetMediaFileStorageRequest) returns (GetMediaFileStorageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Quality presets. Restricted to Super-Admins.
 
   // Returns the preset each mode downloads at. Play now always uses the Play now preset.
@@ -1021,6 +1032,89 @@ message ListEvictionsRequest {
 message ListEvictionsResponse {
   repeated Eviction evictions = 1;
   string next_page_token = 2;
+}
+
+message GetCopyStatsRequest {}
+
+// Quality copies across the library. A title is one movie or episode with a stored file.
+message GetCopyStatsResponse {
+  // Titles with at least one copy still to make.
+  uint32 waiting_titles = 1;
+  // Titles whose stored video has not been read yet, so the copies they want are unknown.
+  uint32 unchecked_titles = 2;
+  // Bytes every stored copy uses, originals left out.
+  uint64 copy_bytes = 3;
+  // Titles with copies that failed for good, newest file first.
+  repeated FailedCopies failed = 4;
+  // Dolby Vision profile 5 titles, which get no copies, newest file first.
+  repeated string dolby_vision_5_titles = 5;
+}
+
+// The copies that failed for one title.
+message FailedCopies {
+  string display_title = 1;
+  repeated CopyKind kinds = 2;
+}
+
+message GetMediaFileStorageRequest {
+  string media_file_id = 1;
+}
+
+message GetMediaFileStorageResponse {
+  // Sum of every object's size, the bytes evicting the file would free.
+  uint64 total_bytes = 1;
+  // Video first, original before copies, then audio, each track before its fallback, then
+  // subtitles.
+  repeated StoredObject objects = 2;
+}
+
+// One object a media file owns in storage.
+message StoredObject {
+  uint64 size_bytes = 1;
+  oneof object {
+    StoredMp4 mp4 = 2;
+    StoredVideo video = 3;
+    StoredAudio audio = 4;
+    StoredSubtitle subtitle = 5;
+  }
+}
+
+// The whole MP4 of an older file, with its video and audio in one object.
+message StoredMp4 {}
+
+// A video-only stream: the original or a quality copy of it.
+message StoredVideo {
+  bool is_copy = 1;
+  // Codec and tier are unspecified until the stored video has been read.
+  VideoCodec codec = 2;
+  QualityTier tier = 3;
+}
+
+// The quality tier a video's picture size reaches.
+enum QualityTier {
+  QUALITY_TIER_UNSPECIFIED = 0;
+  QUALITY_TIER_4K = 1;
+  QUALITY_TIER_1080P = 2;
+  QUALITY_TIER_720P = 3;
+  QUALITY_TIER_480P = 4;
+}
+
+// An audio track, or its AAC fallback for players that cannot decode the track.
+message StoredAudio {
+  // BCP-47 language code, empty when unknown.
+  string language = 1;
+  string label = 2;
+  // Codec and channels of the track itself, also on its fallback.
+  string codec = 3;
+  uint32 channels = 4;
+  bool is_aac_fallback = 5;
+}
+
+message StoredSubtitle {
+  // BCP-47 language code, empty when unknown.
+  string language = 1;
+  string label = 2;
+  bool is_forced = 3;
 }
 
 // The preset each mode downloads at. Upgrades replace stored copies below the upgrade preset.

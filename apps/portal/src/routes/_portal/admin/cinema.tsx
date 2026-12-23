@@ -24,6 +24,7 @@ import {
 } from '#/components/admin/cinema/constants'
 import { LibraryFilesCard } from '#/components/admin/cinema/library-files-card'
 import { DOWNLOADS_REFRESH_MS } from '#/components/admin/cinema/sources/constants'
+import { CopiesCard } from '#/components/admin/cinema/sources/copies-card'
 import { DownloadsCard } from '#/components/admin/cinema/sources/downloads-card'
 import { EvictionsCard } from '#/components/admin/cinema/sources/evictions-card'
 import { QualityCard } from '#/components/admin/cinema/sources/quality-card'
@@ -119,6 +120,13 @@ function AdminCinemaPage() {
   const storageQuery = useQuery(
     CinemaSourcesService.method.getLibraryStorage,
     {},
+  )
+
+  const copyStatsQuery = useQuery(
+    CinemaSourcesService.method.getCopyStats,
+    {},
+    // Counting reads every library file, so it runs only for the tab that shows it.
+    { enabled: section === 'settings' },
   )
 
   const qualityQuery = useQuery(
@@ -283,6 +291,19 @@ function AdminCinemaPage() {
             errorMessage={
               storageQuery.error
                 ? rpcErrorMessage(storageQuery.error, 'Could not load storage.')
+                : undefined
+            }
+          />
+
+          <CopiesCard
+            stats={copyStatsQuery.data}
+            isPending={copyStatsQuery.isPending}
+            errorMessage={
+              copyStatsQuery.error
+                ? rpcErrorMessage(
+                    copyStatsQuery.error,
+                    'Could not load copies.',
+                  )
                 : undefined
             }
           />

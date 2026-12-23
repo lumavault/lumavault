@@ -1,10 +1,12 @@
 import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
 import type {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaSubtitleTracks,
   CopyKind,
 } from '#/db/schemas/cinema.js'
 
@@ -129,9 +131,13 @@ export interface RedownloadableMediaFile {
   episodeTitle: string | null
 }
 
-/** A stored video variant's layout facts, null when its layout is not saved yet. */
+/**
+ * A stored video variant's size, 0 once its claim is released, and its layout facts, null when
+ * its layout is not saved yet.
+ */
 export interface CopyPlanVariant {
   objectId: string
+  sizeBytes: bigint
   layout: Pick<
     ObjectLayout,
     'codec' | 'width' | 'height' | 'videoRange' | 'sizeBytes'
@@ -146,11 +152,34 @@ export type PendingCopies = Pick<
 
 /**
  * A media file with what the copy rule reads: its video variants oldest first, so the original
- * comes first, and the copy kinds that failed for it.
+ * comes first, and the copy kinds that failed for it. Movie, or episode and series, name it.
  */
 export interface CopyPlanMediaFile {
   id: string
   durationMs: bigint | null
   failedCopyKinds: CopyKindValue[]
+  movie: { title: string; releaseYear: number | null } | null
+  episode: { seasonNumber: number; episodeNumber: number } | null
+  series: { title: string } | null
   variants: CopyPlanVariant[]
+}
+
+/**
+ * One claimed object a media file owns. At most one of variant, audio and subtitle is set, and
+ * none for the whole MP4. An AAC fallback carries the audio track it stands in for.
+ */
+export interface StoredMediaFileObject {
+  sizeBytes: bigint
+  variant: { id: string } | null
+  audio: Pick<
+    typeof cinemaAudioTracks.$inferSelect,
+    'id' | 'language' | 'label' | 'codec' | 'channels'
+  > | null
+  isAacFallback: boolean
+  subtitle: Pick<
+    typeof cinemaSubtitleTracks.$inferSelect,
+    'id' | 'language' | 'label' | 'isForced'
+  > | null
+  /** Null until the object's layout is saved, and for objects that get none. */
+  layout: Pick<ObjectLayout, 'codec' | 'width' | 'height'> | null
 }
