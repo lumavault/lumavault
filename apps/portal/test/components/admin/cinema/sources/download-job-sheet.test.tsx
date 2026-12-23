@@ -4,6 +4,7 @@ import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinem
 import {
   CandidateDropReason,
   CandidateOutcome,
+  DownloadJobKind,
   DownloadJobStatus,
   DownloadStep,
   FileChoiceReason,
@@ -165,7 +166,15 @@ const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
   [45, { case: 'finished', value: { candidateIndex: 1 } }],
 ]
 
-function renderJob() {
+// An upgrade is queued already ranked, so its log has no requested or ranked event.
+const UPGRADE_EVENTS: typeof EVENTS = [
+  [0, { case: 'claimed', value: {} }],
+  [1, { case: 'attemptStarted', value: { candidateIndex: 0 } }],
+  [40, { case: 'finished', value: { candidateIndex: 0 } }],
+]
+
+function renderJob(kind = DownloadJobKind.REQUEST) {
+  const events = kind === DownloadJobKind.REQUEST ? EVENTS : UPGRADE_EVENTS
   const calls = {
     events: [] as GetDownloadJobEventsRequest[],
     candidates: [] as ListCandidatesRequest[],
@@ -189,6 +198,7 @@ function renderJob() {
               displayTitle: 'Arrival (2016)',
               priority: RequestPriority.HIGH,
               status: DownloadJobStatus.READY,
+              kind,
               attempts: 1,
               downloadedBytes: 4_000_000_000n,
               totalBytes: 4_000_000_000n,
@@ -199,7 +209,7 @@ function renderJob() {
       getDownloadJobEvents: (req) => {
         calls.events.push(req)
         return create(GetDownloadJobEventsResponseSchema, {
-          events: EVENTS.map(([seconds, details, extra], i) => ({
+          events: events.map(([seconds, details, extra], i) => ({
             id: String(i + 1),
             occurredAt: timestampFromMs(T0 + seconds * 1000),
             details,
@@ -222,6 +232,20 @@ async function openJob() {
   fireEvent.click(await screen.findByRole('tab', { name: /History/ }))
   fireEvent.click(await screen.findByRole('button', { name: 'Arrival (2016)' }))
   return screen.findByRole('dialog', { name: 'Arrival (2016)' })
+}
+
+async function pickRules(section: HTMLElement, name: string) {
+  fireEvent.click(within(section).getByLabelText('Ranking rules'))
+  const option = await screen.findByRole('option', { name })
+  fireEvent.pointerDown(option)
+  fireEvent.mouseDown(option)
+  fireEvent.pointerUp(option)
+  fireEvent.click(option)
+  await waitFor(() =>
+    expect(within(section).getByLabelText('Ranking rules')).toHaveTextContent(
+      name,
+    ),
+  )
 }
 
 function offerTimings(sheet: HTMLElement, title: string) {
@@ -319,44 +343,73 @@ describe('Download job sheet', () => {
     ).toBeInTheDocument()
   })
 
-  it('checks sources for the job title by the mode the Super-Admin picks', async () => {
+  it('checks sources by the job class, then by the class the Super-Admin picks', async () => {
     const calls = renderJob()
     const sheet = await openJob()
     await within(sheet).findByRole('list', { name: 'Timeline' })
-    fireEvent.click(
-      within(sheet).getByRole('button', { name: 'Check sources' }),
-    )
-
     const section = within(sheet).getByRole('region', {
       name: 'Check sources',
     })
+    // The picker starts at the job's own class.
+    expect(within(section).getByLabelText('Ranking rules')).toHaveTextContent(
+      'Play now',
+    )
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Check sources' }),
+    )
+
     expect(await within(section).findByText('Arrival D')).toBeInTheDocument()
-    // The picker starts at the job's own mode.
     expect(calls.candidates[0]).toMatchObject({
+      jobId: 'job-arrival',
+      kind: DownloadJobKind.REQUEST,
       mode: RequestMode.ASAP,
-      target: { target: { case: 'tmdbMovieId', value: 329865 } },
     })
     fireEvent.click(
       within(section).getByRole('button', { name: 'Show all 2 offers' }),
     )
     expect(within(section).getByText('Arrival TS')).toBeInTheDocument()
 
-    fireEvent.click(within(section).getByLabelText('Ranking mode'))
-    const whenReady = await screen.findByRole('option', { name: 'Download' })
-    fireEvent.pointerDown(whenReady)
-    fireEvent.mouseDown(whenReady)
-    fireEvent.pointerUp(whenReady)
-    fireEvent.click(whenReady)
+    await pickRules(section, 'Automatic re-download')
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Check sources' }),
+    )
     await waitFor(() =>
-      expect(within(section).getByLabelText('Ranking mode')).toHaveTextContent(
-        'Download',
-      ),
+      expect(calls.candidates.at(-1)).toMatchObject({
+        jobId: 'job-arrival',
+        kind: DownloadJobKind.REDOWNLOAD,
+      }),
+    )
+  })
+
+  it('starts an automatic upgrade on upgrade rules', async () => {
+    const calls = renderJob(DownloadJobKind.UPGRADE)
+    const sheet = await openJob()
+    await within(sheet).findByRole('list', { name: 'Timeline' })
+    const section = within(sheet).getByRole('region', {
+      name: 'Check sources',
+    })
+    expect(within(section).getByLabelText('Ranking rules')).toHaveTextContent(
+      'Automatic upgrade',
     )
     fireEvent.click(
       within(section).getByRole('button', { name: 'Check sources' }),
     )
     await waitFor(() =>
-      expect(calls.candidates.at(-1)?.mode).toBe(RequestMode.WHEN_READY),
+      expect(calls.candidates[0]).toMatchObject({
+        jobId: 'job-arrival',
+        kind: DownloadJobKind.UPGRADE,
+      }),
+    )
+
+    await pickRules(section, 'Download')
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Check sources' }),
+    )
+    await waitFor(() =>
+      expect(calls.candidates.at(-1)).toMatchObject({
+        kind: DownloadJobKind.REQUEST,
+        mode: RequestMode.WHEN_READY,
+      }),
     )
   })
 })

@@ -1,10 +1,12 @@
 // Builds what ranking needs to know about a requested title. Shared by the candidate worker,
 // upgrade worker, and ListCandidates.
 import type {
+  DownloadJobKindValue,
   DownloadJobRow,
   DownloadTarget,
   RequestModeValue,
 } from '#/data/cinema/download-job/types.js'
+import { getMediaFileQualityByTarget } from '#/data/cinema/media-file/get-media-file-quality.js'
 import type { QualitySettingsRow } from '#/data/cinema/quality-settings/types.js'
 import {
   getReleaseHistoryForTarget,
@@ -32,6 +34,44 @@ export function rankingRulesFor(
   settings: QualitySettingsRow,
 ): RankingRules {
   return { preset: presetForMode(mode, settings) }
+}
+
+/** A class of job that ranking has its own rules for: a kind and, for a request, a mode. */
+export interface JobClass {
+  kind: DownloadJobKindValue
+  mode: RequestModeValue
+}
+
+interface ClassRankingRules extends RankingRules {
+  /** The stored copy's runtime, which sizes are judged by. Null to keep the TMDB runtime. */
+  runtimeMinutes: number | null
+}
+
+/**
+ * The ranking rules a job of the given class gets for a title, under the current settings and
+ * the copy stored now. A request ranks by its mode's preset. An upgrade ranks by the upgrade
+ * preset. A re-download ranks by the stored copy's preset, or the upgrade preset when no probed
+ * copy is stored. Those two judge sizes by the stored copy's runtime. The checks they run
+ * against the stored copy after ranking are not part of these rules.
+ */
+export async function rankingRulesForClass(
+  db: DbOrTx,
+  jobClass: JobClass,
+  target: DownloadTarget,
+  settings: QualitySettingsRow,
+): Promise<ClassRankingRules> {
+  if (jobClass.kind === 'request') {
+    return { ...rankingRulesFor(jobClass.mode, settings), runtimeMinutes: null }
+  }
+  const stored = await getMediaFileQualityByTarget(db, target)
+  return {
+    preset:
+      jobClass.kind === 'upgrade'
+        ? settings.upgradePreset
+        : (stored?.matchedPreset ?? settings.upgradePreset),
+    runtimeMinutes:
+      stored?.durationMs == null ? null : Number(stored.durationMs) / 60_000,
+  }
 }
 
 type AudioChoice = Pick<DownloadJobRow, 'audioLanguage' | 'whenAudioMissing'>
