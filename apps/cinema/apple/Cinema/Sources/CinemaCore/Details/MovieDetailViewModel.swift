@@ -186,6 +186,19 @@ extension MovieDetailViewModel {
         actionError = await downloads.start(target)
     }
 
+    public var downloadQuestion: DownloadQuestion? {
+        downloads?.question
+    }
+
+    public func answer(_ question: DownloadQuestion, with quality: QualityCap) async {
+        actionError = nil
+        actionError = await downloads?.answer(question, with: quality)
+    }
+
+    public func cancel(_ question: DownloadQuestion) {
+        downloads?.cancel(question)
+    }
+
     public func pauseDownload() {
         downloads?.pause(target)
     }

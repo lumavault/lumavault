@@ -18,6 +18,7 @@ struct LocalPositionTests {
         DownloadEntry(
             target: .episode(id: id),
             mediaFileID: "file-\(id)",
+            quality: .p1080,
             state: state,
             assetPath: assetPath,
             details: OfflineDetails(

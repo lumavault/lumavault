@@ -348,6 +348,13 @@ private final class FakeHomeCinemaClient: CinemaLibraryClient, Sendable {
         Lumavault_Cinema_V1_GetPlaybackResponse()
     }
 
+    func getDownloadOptions(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_GetDownloadOptionsResponse {
+        Lumavault_Cinema_V1_GetDownloadOptionsResponse()
+    }
+
     func startDownload(
         target: PlaybackTarget,
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities

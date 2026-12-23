@@ -208,6 +208,13 @@ public struct CinemaSeriesDetailView: View {
             await viewModel.loadIfNeeded()
         }
         #if os(iOS)
+        // Waits while the player covers the page, because showing it then closes the player.
+        .downloadQualitySheet(
+            router.isPlayerPresented ? nil : viewModel.downloadQuestion,
+            title: downloadQuestionTitle,
+            onChoose: { question, quality in Task { await viewModel.answer(question, with: quality) } },
+            onClose: { viewModel.cancel($0) }
+        )
         .task {
             await viewModel.activateDownloads()
         }
@@ -235,6 +242,14 @@ public struct CinemaSeriesDetailView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private var downloadQuestionTitle: String {
+        guard let episode = viewModel.downloadQuestion?.episode else { return headerTitle }
+        let code = CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber)
+        return "\(headerTitle) \(code)"
+    }
+    #endif
 
     private var headerTitle: String {
         if case .loaded(let series) = viewModel.state {

@@ -239,6 +239,20 @@ extension SeriesDetailViewModel {
         )
     }
 
+    public var downloadQuestion: DownloadQuestion? {
+        downloads?.question
+    }
+
+    public func answer(_ question: DownloadQuestion, with quality: QualityCap) async {
+        actionError = nil
+        let message = await downloads?.answer(question, with: quality)
+        actionError = question.episode.map { Self.episodeMessage(message, $0) } ?? message
+    }
+
+    public func cancel(_ question: DownloadQuestion) {
+        downloads?.cancel(question)
+    }
+
     public func pauseDownload(_ episode: Lumavault_Cinema_V1_Episode) {
         downloads?.pause(.episode(id: episode.id))
     }

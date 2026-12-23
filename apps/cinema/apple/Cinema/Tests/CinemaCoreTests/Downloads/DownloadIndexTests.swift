@@ -15,6 +15,7 @@ struct DownloadIndexTests {
         DownloadEntry(
             target: .episode(id: "ep-1"),
             mediaFileID: "file-1",
+            quality: .p1080,
             state: .paused,
             progress: 0.5,
             bytesDownloaded: 1_000,
@@ -50,6 +51,7 @@ struct DownloadIndexTests {
         DownloadEntry(
             target: .movie(id: "movie-1"),
             mediaFileID: "file-2",
+            quality: .p1080,
             state: .downloaded,
             progress: 1,
             bytesDownloaded: 2_000,

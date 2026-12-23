@@ -119,9 +119,14 @@ public struct OfflineDetails: Codable, Equatable, Sendable {
     }
 }
 
+// Saved with each download by its raw value, such as 720p.
+extension QualityCap: Codable {}
+
 public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     public var target: PlaybackTarget
     public var mediaFileID: String
+    // What StartDownload was asked for, so Download again asks for the same.
+    public var quality: QualityCap
     public var state: DownloadState
     // Set only while the state is stopped.
     public var stopReason: DownloadStopReason?
@@ -144,6 +149,7 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     public init(
         target: PlaybackTarget,
         mediaFileID: String,
+        quality: QualityCap,
         state: DownloadState,
         stopReason: DownloadStopReason? = nil,
         sourceURL: URL? = nil,
@@ -156,6 +162,7 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.target = target
         self.mediaFileID = mediaFileID
+        self.quality = quality
         self.state = state
         self.stopReason = stopReason
         self.sourceURL = sourceURL

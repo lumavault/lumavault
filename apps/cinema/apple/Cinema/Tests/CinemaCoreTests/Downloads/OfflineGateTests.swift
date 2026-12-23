@@ -30,6 +30,7 @@ struct OfflineGateTests {
         DownloadEntry(
             target: .movie(id: id),
             mediaFileID: "file-\(id)",
+            quality: .p1080,
             state: .downloaded,
             details: OfflineDetails(
                 title: .movie(DownloadedMovie(id: id, title: "Film", releaseYear: 2020, runtimeMinutes: 100, overview: "")),
