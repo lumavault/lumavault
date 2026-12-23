@@ -288,6 +288,26 @@ describe('Requesting a movie from its title page', () => {
     expect(await findEnabled('Request')).toBeInTheDocument()
   })
 
+  it('drops the label when the queued download is cancelled while the page is open', async () => {
+    const { statuses, mine, cancelledBy } = renderMovie()
+    statuses.set(KEY, RequestStatus.REQUESTED)
+    mine.request = { autoQueued: true }
+
+    expect(
+      await screen.findByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    // Someone else cancels the job; only the live status hears of it.
+    statuses.set(KEY, RequestStatus.CANCELLED)
+    cancelledBy.set(KEY, 'Sam')
+
+    expect(
+      await screen.findByText('Cancelled by Sam', {}, { timeout: 8000 }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Automatically queued for you'),
+    ).not.toBeInTheDocument()
+  })
+
   it('drops the label once the viewer requests the queued movie themselves', async () => {
     const { statuses, mine, requests } = renderMovie()
     statuses.set(KEY, RequestStatus.REQUESTED)

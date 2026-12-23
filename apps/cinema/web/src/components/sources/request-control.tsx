@@ -80,7 +80,8 @@ function PlayNowButton({
   )
 }
 
-function isOnItsWay(status: RequestStatus | undefined) {
+// The viewer's request is still coming: requested, or being prepared to play.
+export function isOnItsWay(status: RequestStatus | undefined) {
   return (
     status === RequestStatus.REQUESTED || status === RequestStatus.PREPARING
   )

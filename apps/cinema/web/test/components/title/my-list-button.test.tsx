@@ -10,6 +10,7 @@ import {
   CatalogKind,
   CinemaService,
   GetMyListIdsResponseSchema,
+  GetTitleSeasonResponseSchema,
   ListMyListResponseSchema,
   RemoveFromMyListResponseSchema,
   type AddToMyListRequest,
@@ -57,9 +58,13 @@ function ListPageProbe() {
   return null
 }
 
-// Loads the viewer's requests too, so tests can see a save refetch them.
+// Loads the viewer's requests and a season too, so tests can see a save refetch them.
 function RequestsProbe() {
   useQuery(CinemaSourcesService.method.listMyRequests, {})
+  useQuery(CinemaService.method.getTitleSeason, {
+    tmdbSeriesId: 101,
+    seasonNumber: 1,
+  })
   return null
 }
 
@@ -75,16 +80,21 @@ function RefetchAllButton() {
 
 function renderButtons(
   handlers: Partial<ServiceImpl<typeof CinemaService>>,
-  onListMyRequests: () => void = () => {},
+  // Counts reads of the viewer's requests and of a season, which a save refreshes.
+  onRequestRead: () => void = () => {},
 ) {
   const transport = createRouterTransport(({ service }) => {
     service(CinemaService, {
       listMyList: () => create(ListMyListResponseSchema),
+      getTitleSeason: () => {
+        onRequestRead()
+        return create(GetTitleSeasonResponseSchema)
+      },
       ...handlers,
     })
     service(CinemaSourcesService, {
       listMyRequests: () => {
-        onListMyRequests()
+        onRequestRead()
         return create(ListMyRequestsResponseSchema)
       },
     })
@@ -190,9 +200,9 @@ describe('My List button', () => {
     expect(requests[0]!.title).toMatchObject(arrival)
   })
 
-  it("refreshes the viewer's requests after a save, as it may queue the title, but not after a removal", async () => {
+  it("refreshes the viewer's requests and seasons after a save, as it may queue the title, but not after a removal", async () => {
     let saved: number[] = []
-    let requestsCalls = 0
+    let requestReads = 0
     renderButtons(
       {
         getMyListIds: () =>
@@ -207,14 +217,14 @@ describe('My List button', () => {
         },
       },
       () => {
-        requestsCalls += 1
+        requestReads += 1
       },
     )
     await waitFor(() => expect(pageButton()).toBeEnabled())
-    await waitFor(() => expect(requestsCalls).toBe(1))
+    await waitFor(() => expect(requestReads).toBe(2))
 
     fireEvent.click(pageButton())
-    await waitFor(() => expect(requestsCalls).toBe(2))
+    await waitFor(() => expect(requestReads).toBe(4))
     await waitFor(() =>
       expect(pageButton()).toHaveAttribute('aria-pressed', 'true'),
     )
@@ -225,7 +235,7 @@ describe('My List button', () => {
       expect(pageButton()).toHaveAttribute('aria-pressed', 'false'),
     )
     await waitFor(() => expect(pageButton()).toBeEnabled())
-    expect(requestsCalls).toBe(2)
+    expect(requestReads).toBe(4)
   })
 
   it('keeps a pending save when another action refetches the IDs', async () => {

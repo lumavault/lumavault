@@ -5,7 +5,10 @@ import { useNavigate } from '@tanstack/react-router'
 import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import { ConfirmCancel } from '#/components/sources/confirm-cancel'
 import { useMyActiveRequest } from '#/components/sources/relay-preparing'
-import { RequestControl } from '#/components/sources/request-control'
+import {
+  isOnItsWay,
+  RequestControl,
+} from '#/components/sources/request-control'
 import {
   movieTarget,
   useRefreshWhenReady,
@@ -125,7 +128,10 @@ export function MovieRequest({
         }
       />
       {couldntCheck ? <RetryButton /> : null}
-      {autoQueued ? <AutoQueuedNote className="order-last basis-full" /> : null}
+      {/* The requests list is not polled here, so the live status decides when the note goes. */}
+      {autoQueued && isOnItsWay(status) ? (
+        <AutoQueuedNote className="order-last basis-full" />
+      ) : null}
       {status === Status.NOT_REQUESTED || couldntCheck ? (
         <div className="order-last basis-full">
           <RequestStatus
