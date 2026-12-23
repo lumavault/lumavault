@@ -60,7 +60,7 @@ export function titleHasActiveJob(
  * Matched downloaded files made by a conversion rule older than ruleVersion, or before versions
  * were recorded, that are not queued or failed in the backfill and whose title has no active job.
  * Oldest first, with at most limitPerShow episodes of one show and none of skipShows (TMDB series
- * IDs). Files added with the ingest tool have no job and are left alone.
+ * IDs). A file that no download job made is left alone.
  */
 export async function getRedownloadableMediaFiles(
   db: DbOrTx,

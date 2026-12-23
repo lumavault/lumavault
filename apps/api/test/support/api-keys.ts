@@ -11,7 +11,7 @@ export function newApiKeyRow(
   return {
     keyHash: hashSecret(newSecret()),
     shortId: randomBytes(8).toString('hex'),
-    name: 'ingest',
+    name: 'backup',
     description: '',
     ownerId,
     kind: API_KEY_KIND_SUPER_ADMIN,
