@@ -1,5 +1,4 @@
 import {
-  isDuplicateSchemaObject,
   isForeignKeyViolation,
   isPostgresNotReady,
   isUniqueViolation,
@@ -34,12 +33,6 @@ describe('db/errors', () => {
     expect(isForeignKeyViolation(otherFk, allowed)).toBe(false)
     expect(isForeignKeyViolation(noConstraint, allowed)).toBe(false)
     expect(isForeignKeyViolation(uniqueErr, allowed)).toBe(false)
-  })
-
-  it('recognizes duplicate table and duplicate object codes', () => {
-    expect(isDuplicateSchemaObject({ code: '42P07' })).toBe(true)
-    expect(isDuplicateSchemaObject({ cause: { code: '42710' } })).toBe(true)
-    expect(isDuplicateSchemaObject({ cause: { code: '23505' } })).toBe(false)
   })
 
   it('treats a dropped connection as not ready, directly or wrapped by Drizzle', () => {

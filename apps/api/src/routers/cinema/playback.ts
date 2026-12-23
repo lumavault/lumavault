@@ -54,7 +54,7 @@ export const module: ApiModule = {
         getOriginalMediaFileByTarget(ctx.db, target),
         getWatchProgress(ctx.db, viewer.userId, target),
         getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
-        getOriginalLanguage(ctx, target),
+        getOriginalLanguage(ctx.db, target),
       ])
       if (lookup.status === 'missing_target') {
         throw targetNotFoundError(target)
@@ -126,7 +126,12 @@ export const module: ApiModule = {
 
       return {
         sources: [
-          hlsPlaybackSourceToWire(signHlsMasterUrl(file.id, { player })),
+          hlsPlaybackSourceToWire(
+            signHlsMasterUrl(file.id, {
+              // Without capabilities there is no ladder to pick, so the original plays.
+              player: player ?? { videoObjectId: videoVariants[0]!.objectId },
+            }),
+          ),
         ],
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),

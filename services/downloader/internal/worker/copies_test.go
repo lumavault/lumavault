@@ -148,7 +148,7 @@ func (f *fakeEncoder) started() int {
 }
 
 func (r *fakeRun) EncodeNext(ctx context.Context) error {
-	if convert.PriorityOf(ctx) != convert.PriorityNewCopy {
+	if convert.PriorityOf(ctx) < convert.PriorityNewCopy {
 		return errors.New("copies must wait behind originals")
 	}
 	convert.EnterStage(ctx, convert.StageEncoding)
@@ -180,7 +180,10 @@ func (r *fakeRun) EncodeNext(ctx context.Context) error {
 func (r *fakeRun) Done() bool { return r.chunks == 2 }
 
 func (r *fakeRun) Stats() convert.CopyStats {
-	return convert.CopyStats{Encoder: "fake", Peaks: make([]int64, len(r.copies))}
+	return convert.CopyStats{
+		Done: time.Duration(r.chunks) * 5 * time.Second, Length: 10 * time.Second, Took: time.Duration(r.chunks) * time.Second,
+		Encoder: "fake", Peaks: make([]int64, len(r.copies)),
+	}
 }
 
 // queueEmpty reports whether the copy queue's folder holds no title.
@@ -299,7 +302,7 @@ func TestAJobRunAgainGetsItsOwnQueueFolder(t *testing.T) {
 	for i := range entries {
 		video, _ := localFile(t, 100)
 		entries[i] = &copyEntry{JobID: "job-1", Copies: []queuedCopy{{Kind: kind720}}}
-		if ok, err := q.take(entries[i], video, disk); !ok || err != nil {
+		if ok, err := q.take(entries[i], video, nil, disk); !ok || err != nil {
 			t.Fatalf("take = %v, %v", ok, err)
 		}
 	}
@@ -453,18 +456,12 @@ func TestATitleOverTheBudgetFinishesWithoutCopies(t *testing.T) {
 }
 
 func TestTitlesThatGetNoCopiesHere(t *testing.T) {
-	upgrade := task("job-1", "link")
-	upgrade.Kind = cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_UPGRADE
-	redownload := task("job-1", "link")
-	redownload.Kind = cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD
 	for name, tt := range map[string]struct {
 		task         *cinemav1.DownloadTask
 		duplicate    bool
 		refuseFinish int
 	}{
-		"upgrade":     {task: upgrade},
-		"re-download": {task: redownload},
-		"duplicate":   {task: task("job-1", "link"), duplicate: true},
+		"duplicate": {task: task("job-1", "link"), duplicate: true},
 		// The API runs the job again, which then queues its own video.
 		"failed finish": {task: task("job-1", "link"), refuseFinish: 1},
 	} {

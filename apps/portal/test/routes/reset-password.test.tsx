@@ -35,6 +35,58 @@ describe('Reset password route (/reset-password)', () => {
     })
   })
 
+  it('keeps returnTo when it sends the visitor back to sign in', async () => {
+    const resetPassword = vi.fn(async () => ({ data: { status: true } }))
+    const authClient = createFakeAuthClient({ resetPassword })
+
+    const { router } = renderPortal({
+      initialPath:
+        '/reset-password?returnTo=%2Fpair%3Fcode%3DAB23CD%26app%3Dcinema&token=valid-token-123',
+      unauthenticated: true,
+      authClient,
+    })
+
+    fireEvent.change(
+      await screen.findByLabelText('New password', { selector: 'input' }),
+      { target: { value: 'new-secret-password' } },
+    )
+    fireEvent.change(
+      screen.getByLabelText('Confirm new password', { selector: 'input' }),
+      { target: { value: 'new-secret-password' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/login')
+      expect(router.state.location.search).toEqual({
+        notice: 'password-reset',
+        returnTo: '/pair?code=AB23CD&app=cinema',
+      })
+    })
+  })
+
+  it('keeps returnTo on the links of an expired reset link', async () => {
+    renderPortal({
+      initialPath:
+        '/reset-password?returnTo=%2Fpair%3Fcode%3DAB23CD%26app%3Dcinema&error=INVALID_TOKEN',
+      unauthenticated: true,
+      authClient: createFakeAuthClient(),
+    })
+
+    expect(
+      await screen.findByRole('link', { name: 'Request a new reset link' }),
+    ).toHaveAttribute(
+      'href',
+      '/forgot-password?returnTo=%2Fpair%3Fcode%3DAB23CD%26app%3Dcinema',
+    )
+    expect(
+      screen.getByRole('link', { name: 'Back to sign in' }),
+    ).toHaveAttribute(
+      'href',
+      '/login?returnTo=%2Fpair%3Fcode%3DAB23CD%26app%3Dcinema',
+    )
+  })
+
   it('shows an error when the token is missing or invalid in URL', async () => {
     const authClient = createFakeAuthClient()
 

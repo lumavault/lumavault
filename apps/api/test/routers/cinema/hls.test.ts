@@ -65,6 +65,11 @@ let superAdmin: TestUser
 const MAIN = 'main' as never
 const AUDIO = 'audio' as never
 
+// For tests whose title has one video, which every player gets.
+const ANY_PLAYER: MasterLinkOptions = {
+  player: { profile: CHROME_SDR, cap: null },
+}
+
 function path(url: string): string {
   const parsed = new URL(url)
   return `${parsed.pathname}${parsed.search}`
@@ -250,7 +255,7 @@ describe('Cinema HLS playlists', () => {
     const frId = await uploadToGateway(fr.bytes, 'audio-fr.mp4')
     const { file } = await insertTitle(videoId, [enId, frId])
 
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterRes = await app.request(path(masterUrl))
     expect(masterRes.status).toBe(200)
     expect(masterRes.headers.get('content-type')).toBe(HLS_MIME_TYPE)
@@ -414,7 +419,7 @@ describe('Cinema HLS playlists', () => {
       { ...ctx, gateway: memory.gateway },
       { readRange: memory.readRange },
     )
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterBody = await (await groupsApp.request(path(masterUrl))).text()
 
     const peak = (object: SyntheticFmp4) =>
@@ -496,7 +501,7 @@ describe('Cinema HLS playlists', () => {
       { ...ctx, gateway: memory.gateway },
       { readRange: memory.readRange },
     )
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterBody = await (await atmosApp.request(path(masterUrl))).text()
     const master = M3U8Parser.parseMasterPlaylist(masterBody, masterUrl)
     const media = M3U8Parser.parseMasterPlaylistMedia(
@@ -540,7 +545,9 @@ describe('Cinema HLS playlists', () => {
       { readRange: noReads },
     )
     const masterBody = await (
-      await offline.request(path(createHlsUrlSigner(ctx)(file.id).url))
+      await offline.request(
+        path(createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url),
+      )
     ).text()
     expect(masterBody).toContain('CODECS="avc1.64001F,mp4a.40.2"')
     const links = [...masterBody.matchAll(/(http[^"\n]+\.m3u8\?[^"\n]+)/g)].map(
@@ -573,7 +580,7 @@ describe('Cinema HLS playlists', () => {
       { readRange: memory.readRange },
     )
 
-    const master = path(createHlsUrlSigner(ctx)(file.id).url)
+    const master = path(createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url)
     expect((await fallbackApp.request(master)).status).toBe(200)
     expect(memory.counts.stats).toBe(2)
     const saved = await listObjectLayouts(database.db, [videoId, audioId])
@@ -618,6 +625,7 @@ describe('Cinema HLS playlists', () => {
     // A master signed for a week, as offline downloads will be.
     const weekSeconds = 7 * 24 * 60 * 60
     const signed = createHlsUrlSigner(ctx, () => clockMs)(file.id, {
+      ...ANY_PLAYER,
       ttlSeconds: weekSeconds,
     })
     const masterExp = Math.floor(clockMs / 1000) + weekSeconds
@@ -694,7 +702,7 @@ describe('Cinema HLS playlists', () => {
       { ...ctx, gateway: noGateway },
       { readRange: noReads },
     )
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterBody = await (await offline.request(path(masterUrl))).text()
     const lines = masterBody.split('\n')
     const subtitleLines = lines.filter((line) =>
@@ -794,23 +802,23 @@ describe('Cinema HLS playlists', () => {
 
     const sign = createHlsUrlSigner(ctx, () => clockMs)
     const mediaFileId = randomUUID()
-    const signed = new URL(sign(mediaFileId).url)
+    const signed = new URL(sign(mediaFileId, ANY_PLAYER).url)
     const exp = signed.searchParams.get(HLS_EXPIRES_PARAM)!
     const sig = signed.searchParams.get(HLS_SIGNATURE_PARAM)!
     const request = (url: string) => isolatedApp.request(url)
+    const withPlayer = `${signed.pathname}?${HLS_PLAYER_PARAM}=${signed.searchParams.get(HLS_PLAYER_PARAM)}`
 
     expect((await request(signed.pathname)).status).toBe(401)
     expect(
-      (await request(`${signed.pathname}?${HLS_EXPIRES_PARAM}=${exp}`)).status,
+      (await request(`${withPlayer}&${HLS_EXPIRES_PARAM}=${exp}`)).status,
     ).toBe(401)
     expect(
-      (await request(`${signed.pathname}?${HLS_SIGNATURE_PARAM}=${sig}`))
-        .status,
+      (await request(`${withPlayer}&${HLS_SIGNATURE_PARAM}=${sig}`)).status,
     ).toBe(401)
     expect(
       (
         await request(
-          `${signed.pathname}?${HLS_EXPIRES_PARAM}=abc&${HLS_SIGNATURE_PARAM}=${sig}`,
+          `${withPlayer}&${HLS_EXPIRES_PARAM}=abc&${HLS_SIGNATURE_PARAM}=${sig}`,
         )
       ).status,
     ).toBe(403)
@@ -818,14 +826,14 @@ describe('Cinema HLS playlists', () => {
     expect(
       (
         await request(
-          `${signed.pathname}?${HLS_EXPIRES_PARAM}=${exp}&${HLS_SIGNATURE_PARAM}=${badSig}`,
+          `${withPlayer}&${HLS_EXPIRES_PARAM}=${exp}&${HLS_SIGNATURE_PARAM}=${badSig}`,
         )
       ).status,
     ).toBe(403)
     expect(
       (
         await request(
-          `${signed.pathname}?${HLS_EXPIRES_PARAM}=${Number(exp) + 100}&${HLS_SIGNATURE_PARAM}=${sig}`,
+          `${withPlayer}&${HLS_EXPIRES_PARAM}=${Number(exp) + 100}&${HLS_SIGNATURE_PARAM}=${sig}`,
         )
       ).status,
     ).toBe(403)
@@ -847,8 +855,12 @@ describe('Cinema HLS playlists', () => {
 
   it('returns 404 for an unknown media file, a file without a variant, or an unknown object', async () => {
     const sign = createHlsUrlSigner(ctx)
-    expect((await app.request(path(sign(randomUUID()).url))).status).toBe(404)
-    expect((await app.request(path(sign('not-a-uuid').url))).status).toBe(404)
+    expect(
+      (await app.request(path(sign(randomUUID(), ANY_PLAYER).url))).status,
+    ).toBe(404)
+    expect(
+      (await app.request(path(sign('not-a-uuid', ANY_PLAYER).url))).status,
+    ).toBe(404)
 
     const mp4ObjectId = `obj-mp4-${randomUUID()}`
     await claim(mp4ObjectId, 1)
@@ -860,7 +872,9 @@ describe('Cinema HLS playlists', () => {
         container: 'mp4',
       })
       .returning()
-    expect((await app.request(path(sign(file!.id).url))).status).toBe(404)
+    expect(
+      (await app.request(path(sign(file!.id, ANY_PLAYER).url))).status,
+    ).toBe(404)
 
     // An object link for an object the Gateway does not have.
     const memory = memoryObjects(new Map())
@@ -875,7 +889,7 @@ describe('Cinema HLS playlists', () => {
     await claim(videoId, video.bytes.byteLength)
     const { file: titled } = await insertTitle(videoId, [])
     const masterBody = await (
-      await objectApp.request(path(sign(titled.id).url))
+      await objectApp.request(path(sign(titled.id, ANY_PLAYER).url))
     ).text()
     expect(masterBody).toContain(`#EXT-X-STREAM-INF:BANDWIDTH=5000000\n`)
     const videoLink = masterBody
@@ -931,7 +945,7 @@ describe('one ladder per player', () => {
     return { file, objectIds }
   }
 
-  async function masterOf(fileId: string, options?: MasterLinkOptions) {
+  async function masterOf(fileId: string, options: MasterLinkOptions) {
     const url = createHlsUrlSigner(ctx)(fileId, options).url
     const res = await app.request(path(url))
     expect(res.status).toBe(200)
@@ -965,6 +979,30 @@ describe('one ladder per player', () => {
     })
     expect(levels).toHaveLength(1)
     expect(body).toContain('VIDEO-RANGE=PQ,FRAME-RATE=24.000')
+  })
+
+  it('keeps a device that plays HEVC on a 1080p HEVC original on Auto until the 1080p copy exists', async () => {
+    const h264Only = { ...CHROME_SDR, videoCodecs: ['h264'] }
+    const partial = await insertLadderTitle('hevc_1080p', 'h264_480p')
+    expect(await sizes(partial.file.id, CHROME_SDR, null)).toEqual([
+      '1920x1080',
+    ])
+    expect(await sizes(partial.file.id, h264Only, null)).toEqual(['854x480'])
+
+    const complete = await insertLadderTitle(
+      'hevc_1080p',
+      'h264_480p',
+      'h264_1080p',
+    )
+    for (const profile of [CHROME_SDR, h264Only]) {
+      const { levels } = await masterOf(complete.file.id, {
+        player: { profile, cap: null },
+      })
+      expect(levels.map((level) => level.url.split('/').at(-2))).toEqual([
+        complete.objectIds[2],
+        complete.objectIds[1],
+      ])
+    }
   })
 
   it('gives Apple TV a remux and its 4K copy on Auto, highest first with an I-frame playlist each', async () => {
@@ -1054,14 +1092,23 @@ describe('one ladder per player', () => {
     }
   })
 
-  it('lists only the original in a master signed without a player, as downloads are', async () => {
+  it('lists only the chosen video in a master signed for one, and nothing once it is gone', async () => {
     const { file, objectIds } = await insertLadderTitle(
       'hevc_4k_hdr',
       'h264_1080p',
+      'h264_720p',
     )
-    const { levels } = await masterOf(file.id)
+    const player = { videoObjectId: objectIds[1]! }
+    const { url, body, levels } = await masterOf(file.id, { player })
     expect(levels).toHaveLength(1)
-    expect(levels[0]!.url).toContain(objectIds[0]!)
+    expect(levels[0]!.url).toContain(objectIds[1]!)
+    expect(body).not.toContain(objectIds[0]!)
+    expect(body).not.toContain(objectIds[2]!)
+
+    await database.db
+      .delete(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.objectId, objectIds[1]!))
+    expect((await app.request(path(url))).status).toBe(404)
   })
 
   it('plays a title that is only 1080p at a 720p cap', async () => {
@@ -1089,7 +1136,7 @@ describe('one ladder per player', () => {
     expect(body).not.toContain(copyId)
   })
 
-  it('refuses a master link whose player was changed, added or removed', async () => {
+  it('refuses a master link whose player was changed or removed', async () => {
     const { file } = await insertLadderTitle('h264_1080p')
     const sign = createHlsUrlSigner(ctx)
     const player = { profile: CHROME_SDR, cap: null }
@@ -1101,9 +1148,7 @@ describe('one ladder per player', () => {
     changed.searchParams.set(HLS_PLAYER_PARAM, other)
     const removed = new URL(sign(file.id, { player }).url)
     removed.searchParams.delete(HLS_PLAYER_PARAM)
-    const added = new URL(sign(file.id).url)
-    added.searchParams.set(HLS_PLAYER_PARAM, other)
-    for (const url of [changed, removed, added]) {
+    for (const url of [changed, removed]) {
       expect((await app.request(path(url.href))).status).toBe(403)
     }
   })

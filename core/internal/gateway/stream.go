@@ -72,12 +72,12 @@ func (g *gateway) stream(w http.ResponseWriter, r *http.Request) {
 		if wantsDownload(r) {
 			h.Set(headerContentDisposition, attachmentDisposition(obj.GetFilename()))
 		}
-		h.Set(headerContentLength, strconv.FormatInt(max(br.length(), 0), 10))
+		h.Set(headerContentLength, strconv.FormatInt(br.length(), 10))
 		if status == http.StatusPartialContent {
 			h.Set(headerContentRange, fmt.Sprintf(contentRangeFull, br.start, br.end, size))
 		}
 	}
-	if size == 0 || r.Method == http.MethodHead {
+	if r.Method == http.MethodHead {
 		setContentHeaders()
 		w.WriteHeader(status)
 		return

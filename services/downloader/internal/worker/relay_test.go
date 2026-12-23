@@ -159,10 +159,16 @@ func relayToken(t *testing.T, jobID string) string {
 }
 
 func TestPlayNowTorrentStreamsWhileItDownloads(t *testing.T) {
-	data := makeNoisyMP4(t, 12)
-	// A slow seeder keeps the download running while the player reads far ahead.
-	seed := seedtest.Start(t, []seedtest.File{{Path: "movie.mp4", Data: data}},
-		seedtest.Options{PieceLength: 64 << 10, UploadBytesPerSecond: 512 << 10})
+	data := makeNoisyMP4(t, 18)
+	// The seeder keeps back a piece halfway in, so the download cannot finish before the test
+	// releases it. That piece is past the start the relay waits for and before the last segment,
+	// so neither serving nor the far seek needs it. The speed cap keeps the far pieces off disk
+	// until the player asks for them.
+	const pieceLength = 64 << 10
+	seed := seedtest.Start(t, []seedtest.File{{Path: "movie.mp4", Data: data}}, seedtest.Options{
+		PieceLength: pieceLength, UploadBytesPerSecond: 512 << 10,
+		Withhold: []int{len(data) / 2 / pieceLength},
+	})
 	rl, err := relay.New([]byte(relaySecret), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -193,9 +199,10 @@ func TestPlayNowTorrentStreamsWhileItDownloads(t *testing.T) {
 	finishedEarly := api.finished["job-1"] != ""
 	api.mu.Unlock()
 	if finishedEarly {
-		t.Error("job finished before the far seek was served; the seeder is too fast for this test")
+		t.Error("job finished while the seeder still kept a piece back")
 	}
 
+	seed.Release()
 	h.waitDone(t, 1)
 	h.shutdown()
 	api.mu.Lock()

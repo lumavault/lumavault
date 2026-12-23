@@ -13,7 +13,7 @@ func TestDataPlaneTickets(t *testing.T) {
 	obj, _ := h.seed()
 	chunk := obj.GetChunkHashes()[0]
 	readObj := mint(t, ticket.Claims{Kind: ticket.KindRead, ObjectID: obj.GetId()})
-	upload := mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(obj.GetNamespace()), MaxSizeBytes: 1 << 20})
+	upload := mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(obj.GetNamespace()), MaxSizeBytes: 1 << 20, ManifestHash: sha([]byte("manifest"))})
 
 	// A second object whose chunk the first object's ticket must not reach.
 	other := []byte("a different object's only chunk")

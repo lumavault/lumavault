@@ -73,6 +73,10 @@ import type {
   DownloadJobEventKindValue,
 } from '#/data/cinema/download-job-event/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import {
+  airDateForReleaseTime,
+  isWaitingForRelease,
+} from '#/data/cinema/download-job/release.js'
 import type {
   DownloadJobKindValue,
   DownloadJobRow,
@@ -425,15 +429,21 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
 }
 
 /**
- * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
- * Waiting in line, or Low storage while it waits for room to start. A downloading job shows
- * the downloader's step, or Trying another copy after a failed copy until the next one moves
- * bytes, or Low storage while its file waits for space. A job that ended for lack of space is
- * No space rather than Unavailable.
+ * The step a viewer sees for a job. Queued is Waiting for release before its release time,
+ * then Finding a copy until candidates are chosen, then Waiting in line, or Low storage while
+ * it waits for room to start. A downloading job shows the downloader's step, or Trying
+ * another copy after a failed copy until the next one moves bytes, or Low storage while its
+ * file waits for space. A job that ended for lack of space is No space rather than Unavailable.
  */
-export function viewerStepFor(job: DownloadJobRow): ViewerStep {
+export function viewerStepFor(
+  job: DownloadJobRow,
+  now = new Date(),
+): ViewerStep {
   switch (job.status) {
     case 'queued':
+      if (isWaitingForRelease(job, now)) {
+        return ViewerStep.WAITING_FOR_RELEASE
+      }
       if (job.waitReason === 'low_storage') {
         return ViewerStep.LOW_STORAGE
       }
@@ -464,6 +474,14 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
   }
 }
 
+/** The episode's air date while the viewer sees Waiting for release, otherwise empty. */
+export function viewerAirDateFor(job: DownloadJobRow, now: Date): string {
+  return viewerStepFor(job, now) === ViewerStep.WAITING_FOR_RELEASE &&
+    job.releaseAt
+    ? airDateForReleaseTime(job.releaseAt)
+    : ''
+}
+
 /** Whole percent downloaded, only while the viewer sees Downloading and the total is known. */
 export function viewerPercentFor(job: DownloadJobRow): number | undefined {
   if (
@@ -490,14 +508,17 @@ export function titleRequestStatusToWire(
 ): MessageInitShape<typeof TitleRequestStatusSchema> {
   const status = requestStatusToWire(inLibrary, job?.status)
   const requested = job && status !== RequestStatus.NOT_REQUESTED
+  // One clock for the step and the air date, so they always agree.
+  const now = new Date()
   return {
     target: downloadTargetToWire(target),
     status,
-    step: requested ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
+    step: requested ? viewerStepFor(job, now) : ViewerStep.UNSPECIFIED,
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
     audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
     cancelledBy: status === RequestStatus.CANCELLED ? cancelledBy : '',
+    airDate: requested ? viewerAirDateFor(job, now) : '',
   }
 }
 
@@ -513,6 +534,7 @@ export function myRequestToWire(
   imageUrl: CatalogImageUrlSigner,
   cancelledBy = '',
 ): MessageInitShape<typeof MyRequestSchema> {
+  const now = new Date()
   return {
     id: request.id,
     target: downloadTargetToWire(downloadJobTarget(job)),
@@ -522,7 +544,7 @@ export function myRequestToWire(
         ? ''
         : job.displayTitle.replace(EPISODE_TAG, ''),
     mode: requestModeToWire(request.mode),
-    step: viewerStepFor(job),
+    step: viewerStepFor(job, now),
     percent: viewerPercentFor(job),
     requestedAt: timestampFromDate(request.createdAt),
     libraryId: libraryId ?? '',
@@ -531,6 +553,7 @@ export function myRequestToWire(
     stillUrl: imageUrl('still', job.stillPath),
     autoQueued: request.autoQueued && !finished,
     cancelledBy: job.status === 'cancelled' ? cancelledBy : '',
+    airDate: viewerAirDateFor(job, now),
   }
 }
 
@@ -984,8 +1007,8 @@ export function evictionToWire({
     sizeBytes: eviction.sizeBytes,
     lastActivityAt: timestampFromDate(eviction.lastActivityAt),
     evictedAt: timestampFromDate(eviction.evictedAt),
-    keepScore: eviction.keepScore ?? undefined,
-    factors: (eviction.factors ?? []).map((f) => ({
+    keepScore: eviction.keepScore,
+    factors: eviction.factors.map((f) => ({
       kind: EVICTION_FACTOR_TO_WIRE[f.kind],
       value: f.value,
     })),
@@ -1159,6 +1182,8 @@ const COPY_KIND_TO_WIRE: Record<CopyKindValue, CopyKind> = {
   h264_720p: CopyKind.H264_720P,
   h264_480p: CopyKind.H264_480P,
   hevc_4k: CopyKind.HEVC_4K,
+  hevc_1080p: CopyKind.HEVC_1080P,
+  hevc_720p: CopyKind.HEVC_720P,
 }
 
 const VIDEO_CODEC_TO_WIRE: Record<

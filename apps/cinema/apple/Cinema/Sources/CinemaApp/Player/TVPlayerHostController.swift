@@ -63,12 +63,13 @@ final class TVPlayerHostController {
         guard !isTornDown, loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
         // A swap to another copy keeps the viewer's play or pause, and holds the new item still
-        // until it has sought to where the old one was.
-        playsWhenReady = stream.continuesPlayback ? player.rate != 0 : true
+        // until it has sought to where the old one was. A swap during that wait keeps waiting to play.
+        playsWhenReady = stream.continuesPlayback ? player.rate != 0 || playsWhenReady : true
         if stream.continuesPlayback {
             player.pause()
         }
         coordinator?.replaceTarget(stream.target)
+        showQualityMenu(for: stream)
 
         // The stream URL has no file extension, so tell AVPlayer the type the server reported.
         var assetOptions: [String: Any] = [:]
@@ -105,6 +106,32 @@ final class TVPlayerHostController {
                 )
             }
         }
+    }
+
+    // Auto and the title's own qualities, beside the system's audio and subtitle menus.
+    private func showQualityMenu(for stream: ActivePlaybackStream) {
+        guard !stream.qualities.isEmpty else {
+            controller.transportBarCustomMenuItems = []
+            return
+        }
+        let checked = model.qualityCap.cap.effective(among: stream.qualities)
+        let actions = ([.auto] + stream.qualities).map { cap in
+            UIAction(title: cap.label, state: cap == checked ? .on : .off) { [weak self] _ in
+                // The checked row may stand for a higher saved choice, which picking it keeps.
+                guard let self, cap != checked else { return }
+                self.model.qualityCap.cap = cap
+                self.showQualityMenu(for: stream)
+                Task { await self.model.reloadForQualityCap() }
+            }
+        }
+        controller.transportBarCustomMenuItems = [
+            UIMenu(
+                title: "Quality",
+                image: UIImage(systemName: "slider.horizontal.3"),
+                options: .singleSelection,
+                children: actions
+            ),
+        ]
     }
 
     func syncCountdownTimer(active: Bool) {
@@ -237,6 +264,7 @@ final class TVPlayerHostController {
                     let actualMs = Self.milliseconds(from: self.player.currentTime())
                     self.model.markReadyAfterSeek(positionMs: actualMs, durationMs: durationMs)
                     if self.playsWhenReady {
+                        self.playsWhenReady = false
                         self.player.play()
                     }
 

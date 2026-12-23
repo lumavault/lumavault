@@ -33,6 +33,10 @@ export function AuthGuard({
   // Kept in a ref so an inline callback from the caller does not re-run the redirect effect.
   const onRedirectRef = React.useRef(onRedirect)
   onRedirectRef.current = onRedirect
+  // Also a ref: an in-app redirect changes the URL while this guard is still mounted, and
+  // redirecting again from the login URL would drop the page the visitor asked for.
+  const currentUrlRef = React.useRef(currentUrl)
+  currentUrlRef.current = currentUrl
 
   const shouldRedirectToLogin =
     !viewer.isPending && !viewer.error && !viewer.isAuthenticated
@@ -51,7 +55,7 @@ export function AuthGuard({
   React.useEffect(() => {
     if (shouldRedirectToLogin) {
       const target =
-        currentUrl ??
+        currentUrlRef.current ??
         (typeof window !== 'undefined' ? window.location.href : undefined)
       const safeReturn = validateReturnUrl(target, {
         portalOrigin: config.portalUrl,
@@ -68,7 +72,6 @@ export function AuthGuard({
     shouldRedirectToLogin,
     shouldRedirectNoHousehold,
     shouldRedirectForbidden,
-    currentUrl,
     config.portalUrl,
     config.allowedOrigins,
   ])

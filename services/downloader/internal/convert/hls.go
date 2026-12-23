@@ -34,8 +34,8 @@ type AudioTrack struct {
 type HLS struct {
 	VideoPath string
 	Tracks    []AudioTrack
-	// DolbyVisionProfile is the source's, zero without Dolby Vision. The video piece does not say,
-	// since ffmpeg leaves the Dolby Vision header out of an MP4.
+	// DolbyVisionProfile is the source's, zero without Dolby Vision. The video piece says so only
+	// for profile 5, and leaves the Dolby Vision header out for the others.
 	DolbyVisionProfile int
 }
 
@@ -154,6 +154,11 @@ func videoPieceArgs(src string, v Stream, dst string) []string {
 	case !CanCopyVideo(v):
 		return videoArgs(src, v, dst, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF,
 			"-pix_fmt", "yuv420p", "-force_key_frames", constants.H264KeyframeExpr)
+	case v.Codec == "hevc" && v.DolbyVisionProfile == 5:
+		// Profile 5 has no HDR10 or SDR picture to fall back on, so its colours come out right only
+		// under the dvh1 tag with the Dolby Vision header, which ffmpeg writes to MP4 only when
+		// unofficial extensions are allowed.
+		return videoArgs(src, v, dst, "-c:v", "copy", "-tag:v", "dvh1", "-strict", "unofficial")
 	case v.Codec == "hevc":
 		// Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
 		return videoArgs(src, v, dst, "-c:v", "copy", "-tag:v", "hvc1")
@@ -164,7 +169,7 @@ func videoPieceArgs(src string, v Stream, dst string) []string {
 
 // videoArgs returns ffmpeg arguments that write the video stream v of src, with the codec
 // arguments given, to a video-only fragmented MP4 split at keyframes into fragments of at least
-// 2 seconds. It ports videoRenditionArgs in apps/cinema/ingest/src/ffmpeg.ts.
+// 2 seconds.
 func videoArgs(src string, v Stream, dst string, codec ...string) []string {
 	args := []string{
 		"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(v.Index),
@@ -193,8 +198,7 @@ func aacFallbackArgs(src string, a Stream, dst string) []string {
 }
 
 // audioArgs returns ffmpeg arguments that write the audio stream a of src, with the codec
-// arguments given, to an audio-only fragmented MP4 split every few seconds. It ports
-// audioRenditionArgs in apps/cinema/ingest/src/ffmpeg.ts.
+// arguments given, to an audio-only fragmented MP4 split every few seconds.
 func audioArgs(src string, a Stream, dst string, codec ...string) []string {
 	args := []string{
 		"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(a.Index),

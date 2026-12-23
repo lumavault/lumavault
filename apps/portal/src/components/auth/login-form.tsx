@@ -140,6 +140,7 @@ export function LoginForm({
             autoFocusEmail={autoFocusEmail}
             disabled={pendingAction !== null}
             isSubmitting={pendingAction === 'password'}
+            returnTo={validatedReturn}
             onSubmit={handlePasswordSubmit}
           />
         }

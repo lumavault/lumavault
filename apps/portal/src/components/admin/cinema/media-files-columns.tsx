@@ -33,7 +33,7 @@ export interface MediaFileActions {
 
 /**
  * Where a file stands in the re-download of old titles, shown only while it is queued or after
- * it failed. A failed file still plays; re-ingest or delete it.
+ * it failed. A failed file still plays.
  */
 export function BackfillBadge({ state }: { state: BackfillState }) {
   if (state === BackfillState.QUEUED) {
@@ -48,7 +48,7 @@ export function BackfillBadge({ state }: { state: BackfillState }) {
       <Badge
         variant="destructive"
         className="shrink-0"
-        title="Its re-download ended without replacing it, as the Downloads card says. It still plays; re-ingest or delete it."
+        title="Its re-download ended without replacing it, as the Downloads card says. It still plays; delete it if you no longer want it."
       >
         Re-download failed
       </Badge>
