@@ -22,9 +22,6 @@ public enum ApplePlaybackCapabilities {
         capabilities.hdr = hdrScreen
         // Every supported device decodes Dolby Vision and converts it for a standard-range screen.
         capabilities.dolbyVision = true
-        // Until the app has a quality setting (LUM-544), so an HDR original keeps playing in HDR.
-        // On Auto its standard-range copies would play instead.
-        capabilities.maxQuality = .qualityTier4K
         return capabilities
     }
 }

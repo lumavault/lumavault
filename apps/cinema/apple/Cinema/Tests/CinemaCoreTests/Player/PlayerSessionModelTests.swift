@@ -23,7 +23,7 @@ struct PlayerSessionModelTests {
             let capabilities = ApplePlaybackCapabilities.current(hdrScreen: hdrScreen)
             #expect(capabilities.hdr == hdrScreen)
             #expect(capabilities.dolbyVision)
-            #expect(capabilities.maxQuality == .qualityTier4K)
+            #expect(capabilities.maxQuality == .unspecified)
         }
     }
 
@@ -602,10 +602,15 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     // Runs while getPlayback is waiting, after it took its reply, to act out a race.
     var beforePlaybackReturns: (@MainActor () async -> Void)?
     private var fileChecks = 0
-    private var playbackCalls = 0
+    private var requestedQualities: [Lumavault_Cinema_V1_QualityTier] = []
 
     func playbackCallCount() -> Int {
-        lock.withLock { playbackCalls }
+        lock.withLock { requestedQualities.count }
+    }
+
+    // The quality each getPlayback call asked for, in order.
+    func playbackQualities() -> [Lumavault_Cinema_V1_QualityTier] {
+        lock.withLock { requestedQualities }
     }
 
     func enqueueFileID(_ id: String) {
@@ -662,7 +667,7 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
     ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse {
         let next: Result<Lumavault_Cinema_V1_GetPlaybackResponse, Error> = lock.withLock {
-            playbackCalls += 1
+            requestedQualities.append(capabilities.maxQuality)
             return playbackQueue.isEmpty ? .success(Lumavault_Cinema_V1_GetPlaybackResponse()) : playbackQueue.removeFirst()
         }
         if let hook = beforePlaybackReturns {
@@ -721,6 +726,148 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
 
     func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
+}
+
+// The viewer's quality choice, sent with GetPlayback and changed while a title plays.
+@Suite
+@MainActor
+struct QualityChoicePlaybackTests {
+    private let client = FakePlayerCinemaClient()
+    private let clock = MutableClock(Date(timeIntervalSince1970: 70_000))
+    private let quality = QualityCapSetting(defaults: UserDefaults(suiteName: "QualityChoice.\(UUID().uuidString)")!)
+
+    private func enqueue(_ name: String, fileID: String = "file-1") {
+        var source = Lumavault_Cinema_V1_PlaybackSource()
+        source.url = "https://storage.example.com/\(name)"
+        source.expiresAt = Google_Protobuf_Timestamp(date: clock.now.addingTimeInterval(3600))
+        var response = Lumavault_Cinema_V1_GetPlaybackResponse()
+        response.sources = [source]
+        response.durationMs = 600_000
+        response.mediaFileID = fileID
+        response.qualityTiers = [.qualityTier4K, .qualityTier1080P]
+        client.enqueuePlayback(response)
+    }
+
+    // A model playing the stream named first at 90 seconds.
+    private func playingModel() async -> CinemaPlayerSessionModel {
+        enqueue("first")
+        let clock = clock
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            qualityCap: quality,
+            clock: { clock.now }
+        )
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 600_000)
+        await model.handleTimeTick(positionMs: 90_000, durationMs: 600_000, isPlaying: true)
+        return model
+    }
+
+    @Test(arguments: [
+        (QualityCap.auto, Lumavault_Cinema_V1_QualityTier.unspecified),
+        (.uhd, .qualityTier4K),
+        (.p1080, .qualityTier1080P),
+        (.p720, .qualityTier720P),
+        (.p480, .qualityTier480P),
+    ])
+    func eachChoiceIsSentAndAutoSendsNone(cap: QualityCap, tier: Lumavault_Cinema_V1_QualityTier) async {
+        quality.cap = cap
+        let model = await playingModel()
+        #expect(client.playbackQualities() == [tier])
+        #expect(model.currentStream?.qualities == [.uhd, .p1080])
+    }
+
+    @Test func aChangeReloadsAtTheSamePositionWithoutTheUpgradeNotice() async throws {
+        let model = await playingModel()
+        enqueue("second")
+        quality.cap = .p720
+        await model.reloadForQualityCap()
+
+        #expect(client.playbackQualities() == [.unspecified, .qualityTier720P])
+        let stream = try #require(model.currentStream)
+        #expect(stream.url.lastPathComponent == "second")
+        #expect(stream.continuesPlayback)
+        #expect(model.pendingSeekMs == 90_000)
+
+        model.markReadyAfterSeek(positionMs: 90_000, durationMs: 600_000)
+        await model.handleTimeTick(positionMs: 95_000, durationMs: 600_000, isPlaying: true)
+        #expect(model.qualityUpgradedAt == nil)
+    }
+
+    @Test func aChangeThatCannotLoadKeepsTheStreamAndTheChoice() async {
+        let model = await playingModel()
+        let playing = model.state
+        client.enqueueError(URLError(.notConnectedToInternet))
+        quality.cap = .p480
+        await model.reloadForQualityCap()
+
+        #expect(model.state == playing)
+        #expect(model.isItemReady)
+        #expect(quality.cap == .p480)
+    }
+
+    @Test func aChangeThatWillNotPlayReturnsToTheOldStream() async {
+        let model = await playingModel()
+        enqueue("second", fileID: "file-2")
+        quality.cap = .uhd
+        await model.reloadForQualityCap()
+        await model.handlePlaybackFailure(isUnsupportedDecode: true)
+
+        #expect(model.currentStream?.url.lastPathComponent == "first")
+        #expect(model.currentStream?.continuesPlayback == true)
+        #expect(model.pendingSeekMs == 90_000)
+        #expect(quality.cap == .uhd)
+    }
+
+    @Test func aSecondChangeBeforeTheFirstPlaysReturnsToTheStreamThatPlayed() async {
+        let model = await playingModel()
+        enqueue("second")
+        quality.cap = .p720
+        await model.reloadForQualityCap()
+        enqueue("third")
+        quality.cap = .p480
+        await model.reloadForQualityCap()
+        #expect(model.currentStream?.url.lastPathComponent == "third")
+        await model.handlePlaybackFailure(isUnsupportedDecode: true)
+
+        #expect(model.currentStream?.url.lastPathComponent == "first")
+        #expect(model.pendingSeekMs == 90_000)
+    }
+
+    @Test func aSecondChangeDuringTheFetchWins() async {
+        let model = await playingModel()
+        enqueue("for-1080p")
+        enqueue("for-480p")
+        quality.cap = .p1080
+        client.beforePlaybackReturns = {
+            client.beforePlaybackReturns = nil
+            quality.cap = .p480
+        }
+        await model.reloadForQualityCap()
+
+        #expect(client.playbackQualities() == [.unspecified, .qualityTier1080P, .qualityTier480P])
+        #expect(model.currentStream?.url.lastPathComponent == "for-480p")
+    }
+
+    @Test func aDownloadIgnoresAChange() async {
+        let local = FakeLocalSource()
+        local.items[.movie(id: "m-1")] = LocalPlaybackTests.item()
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            localSource: local,
+            isOnline: { false },
+            qualityCap: quality
+        )
+        await model.load()
+        let playing = model.state
+        quality.cap = .p480
+        await model.reloadForQualityCap()
+
+        #expect(model.state == playing)
+        #expect(client.playbackCallCount() == 0)
+    }
 }
 
 // Finished downloads play from the device, online or offline.
