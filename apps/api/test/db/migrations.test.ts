@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +7,8 @@ import { promisify } from 'node:util'
 import { MIGRATIONS_TABLE, type DbSchema } from '#/db/constants.js'
 import { loadSchemaModules } from '#/db/index.js'
 import { migrateAll, MIGRATIONS_DIR } from '#/db/migrate.js'
+import * as cinemaSchemaTables from '#/db/schemas/cinema.js'
+import * as iamSchemaTables from '#/db/schemas/iam.js'
 import { createEmptyTestDatabase, type TestDatabase } from '#test/support/db.js'
 import {
   generateDrizzleJson,
@@ -400,6 +402,76 @@ describe('per-schema migrations', () => {
     } finally {
       await rm(migrationsDir, { recursive: true, force: true })
       await fresh.drop()
+    }
+  }, 30_000)
+})
+
+// Migrates a fresh database up to, but not including, one schema's migration, so tests can seed
+// data in the old shape before the real migrations run.
+async function migrateBefore(
+  database: TestDatabase,
+  schema: DbSchema,
+  tag: string,
+): Promise<void> {
+  const migrationsDir = await mkdtemp(join(tmpdir(), 'lv-migrations-'))
+  try {
+    await cp(MIGRATIONS_DIR, migrationsDir, { recursive: true })
+    const journalPath = join(migrationsDir, schema, 'meta', '_journal.json')
+    const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
+      entries: Array<{ tag: string }>
+    }
+    const cut = journal.entries.findIndex((e) => e.tag === tag)
+    expect(cut).toBeGreaterThan(0)
+    journal.entries = journal.entries.slice(0, cut)
+    await writeFile(journalPath, JSON.stringify(journal))
+    await migrateAll(database.pool, { migrationsDir })
+  } finally {
+    await rm(migrationsDir, { recursive: true, force: true })
+  }
+}
+
+describe('video layout re-read migration', () => {
+  it('deletes only video layouts saved without a frame rate', async () => {
+    const legacy = await createEmptyTestDatabase()
+    try {
+      await migrateBefore(
+        legacy,
+        'cinema',
+        '0049_reread_video_layouts_without_frame_rate',
+      )
+      const layouts = [
+        { objectId: 'video-old', videoRange: 'pq' as const, frameRate: null },
+        { objectId: 'video-new', videoRange: 'pq' as const, frameRate: 24 },
+        { objectId: 'audio', videoRange: null, frameRate: null },
+      ]
+      await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
+        layouts.map(({ objectId }) => ({
+          objectId,
+          app: 'cinema' as const,
+          bytes: 10n,
+        })),
+      )
+      await legacy.db
+        .insert(cinemaSchemaTables.cinemaObjectLayouts)
+        .values(
+          layouts.map((layout) => ({
+            ...layout,
+            sizeBytes: 10,
+            fragments: [],
+          })),
+        )
+
+      await migrateAll(legacy.pool)
+
+      const kept = await legacy.db
+        .select({ objectId: cinemaSchemaTables.cinemaObjectLayouts.objectId })
+        .from(cinemaSchemaTables.cinemaObjectLayouts)
+      expect(kept.map((row) => row.objectId).sort()).toEqual([
+        'audio',
+        'video-new',
+      ])
+    } finally {
+      await legacy.drop()
     }
   }, 30_000)
 })

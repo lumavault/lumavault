@@ -91,4 +91,30 @@ describe('MovieDetails', () => {
     await screen.findByRole('link', { name: 'Play' })
     expect(screen.queryByRole('button', { name: 'Trailer' })).toBeNull()
   })
+
+  it('labels a playable movie queued when the viewer saved it', async () => {
+    const { unmount } = renderComponent(
+      <MovieDetails
+        movie={makeMovie({ id: 'm1', title: 'Arrival', autoQueued: true })}
+        state={TitleState.PLAYABLE}
+        details={NO_DETAILS}
+      />,
+    )
+    expect(
+      await screen.findByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    unmount()
+
+    renderComponent(
+      <MovieDetails
+        movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
+        details={NO_DETAILS}
+      />,
+    )
+    expect(await screen.findByRole('link', { name: 'Play' })).toBeVisible()
+    expect(
+      screen.queryByText('Automatically queued for you'),
+    ).not.toBeInTheDocument()
+  })
 })

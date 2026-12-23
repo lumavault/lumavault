@@ -4,6 +4,7 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CatalogKind,
   CinemaService,
+  type Movie,
   type Series,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
@@ -902,5 +903,48 @@ describe('queueing a title saved to My List', () => {
     const ids = await cinemaClient(alice).getMyListIds({})
     expect(ids.movieTmdbIds).toEqual([MOVIE_TMDB_ID])
     expect(ids.seriesTmdbIds).toEqual([SHORT_SERIES_TMDB_ID])
+  })
+
+  it('labels a saved movie on its library page until the viewer finishes it', async () => {
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    await save(bob, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    // Bob asks for it himself, so his request is no longer auto-queued.
+    await sourcesClient(bob).requestTitle({
+      target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
+      mode: RequestMode.WHEN_READY,
+    })
+    // The download finishes and the movie reaches the library.
+    await ctx.db.update(cinemaDownloadJobs).set({ status: 'ready' })
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
+      .returning()
+    const objectId = `obj-${randomUUID()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId, app: 'cinema', bytes: 1024n })
+    await ctx.db.insert(cinemaMediaFiles).values({
+      objectId,
+      filename: 'movie.mp4',
+      container: 'mp4',
+      movieId: movie!.id,
+    })
+
+    const labeled = async (account: TestUser) => {
+      const res = await cinemaClient(account).getTitle({
+        title: {
+          case: 'tmdb',
+          value: { kind: CatalogKind.MOVIE, tmdbId: MOVIE_TMDB_ID },
+        },
+      })
+      return (res.title.value as Movie).autoQueued
+    }
+    expect(await labeled(alice)).toBe(true)
+    expect(await labeled(bob)).toBe(false)
+
+    await ctx.db
+      .insert(cinemaWatchProgress)
+      .values({ userId: alice.id, movieId: movie!.id, finished: true })
+    expect(await labeled(alice)).toBe(false)
   })
 })

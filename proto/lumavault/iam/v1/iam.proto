@@ -835,7 +835,7 @@ message StartPairingRequest {
 
 message StartPairingResponse {
   string pairing_id = 1;
-  // Six characters to show on screen.
+  // Six digits to show on screen, kept as text because a code can start with zeros.
   string code = 2;
   // Kept only on the Apple TV and sent with each poll.
   string device_secret = 3;

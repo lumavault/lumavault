@@ -14,7 +14,8 @@ export const STORAGE_WAIT_LIMIT_MS = 24 * 60 * 60 * 1000
 export const MAX_DOWNLOAD_ATTEMPTS = 3
 
 // Lease expirations on one candidate before the sweep fails it, so a candidate that keeps crashing
-// the downloader moves the job on. A couple below this ride out ordinary restarts.
+// the downloader moves the job on. A couple below this ride out ordinary restarts. The count starts
+// over while the downloader makes the job's quality copies.
 export const MAX_LEASE_EXPIRATIONS = 3
 
 // The attempt_failed error for a candidate failed for too many lease expirations.

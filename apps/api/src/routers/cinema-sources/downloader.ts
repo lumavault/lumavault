@@ -1032,6 +1032,9 @@ export const module: ApiModule = {
             downloadedBytes,
             ...(totalBytes === undefined ? {} : { totalBytes }),
             ...(step === null ? {} : { downloaderStep: step }),
+            // An upgrade can wait days for its copies, long enough for a few outages. The
+            // downloader itself gives up copies that keep crashing it.
+            ...(step === 'copying' ? { leaseExpirations: 0 } : {}),
             stalledAt: req.stalled ? new Date() : null,
             leaseExpiresAt: leaseExpiry(),
           })
