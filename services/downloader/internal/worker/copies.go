@@ -162,7 +162,6 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 		}
 		c := e.Copies[0]
 		if c.File == "" {
-			w.copies.setState(e, copyWaiting)
 			run := e.nextRun()
 			failed, err := w.encodeRun(ctx, e, run, log)
 			if err != nil {
@@ -233,6 +232,7 @@ func (w *Worker) encodeRun(ctx context.Context, e *copyEntry, run []queuedCopy, 
 	// Counted before the encode, so a run that never comes back stays counted. Any end this
 	// process sees, a clean stop included, takes it off again.
 	e.Runs++
+	w.copies.setState(e, copyWaiting)
 	w.saveEntry(e, log)
 	err = w.encodeCopies(ctx, e, run, log)
 	e.Runs--
@@ -263,9 +263,8 @@ func (w *Worker) encodeRun(ctx context.Context, e *copyEntry, run []queuedCopy, 
 // once. Each run begins at the start of the film, writing over what the one before left.
 func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, queued []queuedCopy, log *slog.Logger) error {
 	copies := make([]convert.Copy, len(queued))
-	kinds := make([]cinemav1.CopyKind, len(queued))
 	for i, c := range queued {
-		copies[i], kinds[i] = c.Copy, c.Kind
+		copies[i] = c.Copy
 	}
 	priority := convert.PriorityNewCopy
 	if e.Upgrade != nil {
@@ -273,8 +272,7 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, queued []queued
 	}
 	var run copyRun
 	ctx = convert.WithStages(convert.WithPriority(ctx, priority), func(convert.Stage) {
-		w.copies.setState(e, copyEncoding)
-		w.copies.progress(e, kinds, run.Stats())
+		w.copies.progress(e, copyEncoding, run.Stats())
 	})
 	for run == nil || !run.Done() {
 		var err error
@@ -282,8 +280,7 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, queued []queued
 			run, err = w.startCopies(ctx, e.videoPath(), e.dir, copies)
 		} else if err = w.copies.waitTurn(ctx, e); err == nil {
 			err = run.EncodeNext(ctx)
-			w.copies.setState(e, copyWaiting)
-			w.copies.progress(e, kinds, run.Stats())
+			w.copies.progress(e, copyWaiting, run.Stats())
 		}
 		switch {
 		case ctx.Err() != nil:

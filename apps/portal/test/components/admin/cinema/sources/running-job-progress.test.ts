@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import {
+  CopyKind,
   DownloadJobSchema,
   DownloadStep,
   LiveDownloadJobSchema,
@@ -62,6 +63,17 @@ describe('runningJobProgress', () => {
     expect(runningJobProgress(job(DownloadStep.CONVERTING), live)).toEqual({
       percent: 42,
       label: 'Converting',
+      detail: '10 min left',
+    })
+  })
+
+  it('shows an upgrade at its Copying step while its copies report', () => {
+    const live = create(LiveDownloadJobSchema, {
+      copy: { kind: CopyKind.H264_720P, percent: 42, secondsLeft: 600 },
+    })
+    expect(runningJobProgress(job(DownloadStep.COPYING), live)).toEqual({
+      percent: 42,
+      label: 'Making quality copies',
       detail: '10 min left',
     })
   })

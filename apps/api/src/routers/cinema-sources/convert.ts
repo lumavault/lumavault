@@ -10,6 +10,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CandidateOutcome,
   CopyKind,
+  CopyQueueStep,
   CopySkipReason,
   DownloadJobKind,
   DownloadJobStatus,
@@ -32,6 +33,8 @@ import {
   type ConversionProgressSchema,
   type CopyProgress,
   type CopyProgressSchema,
+  type CopyQueueEntry,
+  type CopyQueueEntrySchema,
   type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
@@ -1384,6 +1387,19 @@ export interface LiveJobReport {
   saving: SavingProgressValue | null
 }
 
+/** One title in the downloader's copy queue. */
+export interface CopyQueueEntryValue {
+  jobId: string
+  displayTitle: string
+  step: 'waiting' | 'encoding' | 'saving'
+  /** The copies the step is about. */
+  kinds: CopyKindValue[]
+  laterKinds: CopyKindValue[]
+  /** Whole percent of the current encode done, or null outside one. */
+  percent: number | null
+  secondsLeft: number | null
+}
+
 /** The downloader's own status, reported with every claim poll and progress report. */
 export interface DownloaderStatusValue {
   vpnCountry: string
@@ -1398,6 +1414,7 @@ export interface DownloaderStatusValue {
   conversionsRunning: number
   conversionsWaiting: number
   oldestConversionWaitSeconds: number
+  copyQueue: CopyQueueEntryValue[]
 }
 
 /** A job's average speed per 5 seconds, oldest first, in bytes per second. */
@@ -1551,9 +1568,61 @@ export function copyProgressFromWire(
   }
 }
 
-/** The downloader status on a claim poll or progress report, or null when it carries none. */
+const COPY_QUEUE_STEP_FROM_WIRE = new Map<
+  CopyQueueStep,
+  CopyQueueEntryValue['step']
+>([
+  [CopyQueueStep.WAITING, 'waiting'],
+  [CopyQueueStep.ENCODING, 'encoding'],
+  [CopyQueueStep.SAVING, 'saving'],
+])
+
+const COPY_QUEUE_STEP_TO_WIRE: Record<
+  CopyQueueEntryValue['step'],
+  CopyQueueStep
+> = {
+  waiting: CopyQueueStep.WAITING,
+  encoding: CopyQueueStep.ENCODING,
+  saving: CopyQueueStep.SAVING,
+}
+
+const copyQueueEntrySchema = z.object({
+  step: z.enum(['waiting', 'encoding', 'saving'], {
+    error: 'copy_queue.step must be waiting, encoding or saving',
+  }),
+  percent: z
+    .number()
+    .int()
+    .max(100, { error: 'copy_queue.percent must not exceed 100' })
+    .nullable(),
+  secondsLeft: z.number().nullable(),
+})
+
+/** One title in the copy queue, under the display title of the job that brought its file. */
+export function copyQueueEntryFromWire(
+  entry: CopyQueueEntry,
+  displayTitle: string,
+): CopyQueueEntryValue {
+  return {
+    jobId: entry.jobId,
+    displayTitle,
+    kinds: entry.kinds.map(copyKindFromWire),
+    laterKinds: entry.laterKinds.map(copyKindFromWire),
+    ...parseInput(copyQueueEntrySchema, {
+      step: COPY_QUEUE_STEP_FROM_WIRE.get(entry.step),
+      percent: entry.percent ?? null,
+      secondsLeft: entry.secondsLeft ?? null,
+    }),
+  }
+}
+
+/**
+ * The downloader status on a claim poll or progress report, or null when it carries none. The
+ * caller converts its copy queue, whose titles come from the database.
+ */
 export function downloaderStatusFromWire(
   status: DownloaderStatus | undefined,
+  copyQueue: CopyQueueEntryValue[],
 ): DownloaderStatusValue | null {
   if (!status) {
     return null
@@ -1571,6 +1640,7 @@ export function downloaderStatusFromWire(
     conversionsRunning: status.conversionsRunning,
     conversionsWaiting: status.conversionsWaiting,
     oldestConversionWaitSeconds: status.oldestConversionWaitSeconds,
+    copyQueue,
   }
 }
 
@@ -1631,11 +1701,25 @@ export function copyProgressToWire(
   }
 }
 
+function copyQueueEntryToWire(
+  entry: CopyQueueEntryValue,
+): MessageInitShape<typeof CopyQueueEntrySchema> {
+  return {
+    jobId: entry.jobId,
+    displayTitle: entry.displayTitle,
+    step: COPY_QUEUE_STEP_TO_WIRE[entry.step],
+    kinds: entry.kinds.map(copyKindToWire),
+    laterKinds: entry.laterKinds.map(copyKindToWire),
+    percent: entry.percent ?? undefined,
+    secondsLeft: entry.secondsLeft ?? undefined,
+  }
+}
+
 /** The downloader's status as a DownloaderStatus message, for Super-Admins only. */
 export function downloaderStatusToWire(
   status: DownloaderStatusValue,
 ): MessageInitShape<typeof DownloaderStatusSchema> {
-  return { ...status }
+  return { ...status, copyQueue: status.copyQueue.map(copyQueueEntryToWire) }
 }
 
 /** Every running job's live stats plus the downloader's status, for Super-Admins only. */

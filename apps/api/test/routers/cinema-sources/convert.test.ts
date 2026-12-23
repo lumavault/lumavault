@@ -131,6 +131,7 @@ const STATUS: DownloaderStatusValue = {
   conversionsRunning: 1,
   conversionsWaiting: 2,
   oldestConversionWaitSeconds: 40,
+  copyQueue: [],
 }
 
 function codeOf(fn: () => unknown): Code | 'ok' {
@@ -241,12 +242,15 @@ describe('copyProgressFromWire', () => {
 
 describe('downloaderStatusFromWire', () => {
   it('returns null when the request carries no status', () => {
-    expect(downloaderStatusFromWire(undefined)).toBeNull()
+    expect(downloaderStatusFromWire(undefined, [])).toBeNull()
   })
 
   it('reads every field', () => {
     expect(
-      downloaderStatusFromWire(create(DownloaderStatusSchema, STATUS)),
+      downloaderStatusFromWire(
+        create(DownloaderStatusSchema, { ...STATUS, copyQueue: [] }),
+        [],
+      ),
     ).toEqual(STATUS)
   })
 })

@@ -225,6 +225,7 @@ func (w *Worker) finishUpgrade(ctx context.Context, e *copyEntry, l *lease, log 
 		w.saveEntry(e, log)
 	}
 	e.release()
+	w.copies.setState(e, copySaving)
 	l.copiesMade()
 	l.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
 

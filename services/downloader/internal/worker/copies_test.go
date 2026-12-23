@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
@@ -93,8 +94,50 @@ func (a *fakeAPI) waitQueued(t *testing.T) {
 	waitFor(t, "one title's copies running and one's waiting", func() bool {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		return a.claimStatus.GetSlotsInUse() == 0 && a.claimStatus.GetConversionsWaiting() == 1
+		if a.claimStatus.GetSlotsInUse() != 0 {
+			return false
+		}
+		steps := map[cinemav1.CopyQueueStep]int{}
+		for _, e := range a.claimStatus.GetCopyQueue() {
+			steps[e.GetStep()]++
+		}
+		return steps[cinemav1.CopyQueueStep_COPY_QUEUE_STEP_ENCODING] == 1 && steps[cinemav1.CopyQueueStep_COPY_QUEUE_STEP_WAITING] == 1
 	})
+}
+
+// copyQueue describes the copy queue of the latest claim's status, a title a line.
+func (a *fakeAPI) copyQueue() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var lines []string
+	for _, e := range a.claimStatus.GetCopyQueue() {
+		line := e.GetJobId() + " " + strings.TrimPrefix(e.GetStep().String(), "COPY_QUEUE_STEP_")
+		for _, kind := range e.GetKinds() {
+			line += " " + strings.TrimPrefix(kind.String(), "COPY_KIND_")
+		}
+		if e.Percent != nil {
+			line += fmt.Sprintf(" %d%%", e.GetPercent())
+		}
+		if e.SecondsLeft != nil {
+			line += fmt.Sprintf(" %ds", e.GetSecondsLeft())
+		}
+		if later := e.GetLaterKinds(); len(later) > 0 {
+			line += fmt.Sprintf(" then %d", len(later))
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *fakeAPI) waitCopyQueue(t *testing.T, want ...string) {
+	t.Helper()
+	deadline := time.Now().Add(waitTimeout)
+	for a.copyQueue() != strings.Join(want, "\n") {
+		if time.Now().After(deadline) {
+			t.Fatalf("copy queue = %q, want %q", a.copyQueue(), want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func plannedCopy(kind cinemav1.CopyKind, width, height uint32) *cinemav1.PlannedCopy {
@@ -267,6 +310,56 @@ func TestHDRCopiesAreMadeLastAndAddedRunByRun(t *testing.T) {
 	h.shutdown()
 	if !slices.Equal(enc.runs, hdrRuns) {
 		t.Errorf("runs = %q, want %q", enc.runs, hdrRuns)
+	}
+}
+
+func TestTheStatusShowsEachEncodeOfTheCopyQueue(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := hdrCopyAPI(upgradeTask("job-1", "link"), task("job-2", "link"))
+	enc := &fakeEncoder{gate: make(chan struct{})}
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
+	h.waitDone(t, 1)
+
+	// The upgrade's encode began first, and its next chunk waits for the new title's copies.
+	api.waitCopyQueue(t, "job-2 ENCODING H264_720P H264_480P 0% then 3", "job-1 ENCODING H264_720P H264_480P 0% then 3")
+	enc.gate <- struct{}{}
+	enc.gate <- struct{}{}
+	api.waitCopyQueue(t, "job-2 ENCODING H264_720P H264_480P 50% 1s then 3", "job-1 WAITING H264_720P H264_480P 50% then 3")
+	enc.gate <- struct{}{}
+	// The upgrade may go on while the new title stores its first copies, so its own step can differ.
+	waitFor(t, "the new title's HDR copies", func() bool {
+		return strings.HasPrefix(api.copyQueue(), "job-2 ENCODING HEVC_1080P HEVC_720P HEVC_4K 0%\n")
+	})
+	close(enc.gate)
+	api.waitCopyQueue(t)
+	h.shutdown()
+}
+
+func TestTheStatusShowsStoredCopiesAsSaving(t *testing.T) {
+	h264, hevc := queuedCopy{Kind: kind720, File: "copy.720.mp4"}, queuedCopy{Kind: hdr1080, Copy: convert.Copy{HEVC: true}}
+	made := hevc
+	made.File = "copy.1080.mp4"
+	q := newCopyQueue(t.TempDir(), slog.New(slog.DiscardHandler))
+	title := &copyEntry{JobID: "title", Copies: []queuedCopy{h264, hevc}}
+	upgrade := &copyEntry{JobID: "upgrade", Copies: []queuedCopy{h264, made}, Upgrade: &upgradeJob{}}
+	q.entries = []*copyEntry{upgrade, title}
+	for _, e := range q.entries {
+		q.progress(e, copyEncoding, convert.CopyStats{Done: time.Second, Length: time.Second, Took: time.Second})
+		q.setState(e, copySaving)
+	}
+	if got := q.status(); len(got) != 1 || got[0].GetJobId() != "upgrade" {
+		t.Errorf("status = %v, want no title whose job still runs", got)
+	}
+	q.start(title)
+	got := q.status()
+	saving := cinemav1.CopyQueueStep_COPY_QUEUE_STEP_SAVING
+	for i, want := range []*cinemav1.CopyQueueEntry{
+		{JobId: "title", Step: saving, Kinds: []cinemav1.CopyKind{kind720}, LaterKinds: []cinemav1.CopyKind{hdr1080}},
+		{JobId: "upgrade", Step: saving, Kinds: []cinemav1.CopyKind{kind720, hdr1080}},
+	} {
+		if !proto.Equal(got[i], want) {
+			t.Errorf("entry %d = %v, want %v", i, got[i], want)
+		}
 	}
 }
 

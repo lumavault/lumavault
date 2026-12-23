@@ -2,6 +2,8 @@
 import {
   CandidateDropReason,
   CandidateOutcome,
+  CopyKind,
+  CopyQueueStep,
   DownloadJobKind,
   DownloadStep,
   FileChoiceReason,
@@ -24,6 +26,23 @@ export const STEP_LABELS: Record<DownloadStep, string> = {
   [DownloadStep.WAITING_FOR_CONVERSION]: 'Waiting for a conversion slot',
   [DownloadStep.CONVERTING_AUDIO]: 'Converting audio',
   [DownloadStep.EXTRACTING_SUBTITLES]: 'Extracting subtitles',
+}
+
+export const COPY_KIND_LABELS: Record<CopyKind, string> = {
+  [CopyKind.UNSPECIFIED]: 'Unknown',
+  [CopyKind.H264_1080P]: '1080p',
+  [CopyKind.H264_720P]: '720p',
+  [CopyKind.H264_480P]: '480p',
+  [CopyKind.HEVC_4K]: '4K HEVC',
+  [CopyKind.HEVC_1080P]: '1080p HEVC',
+  [CopyKind.HEVC_720P]: '720p HEVC',
+}
+
+export const COPY_QUEUE_STEP_LABELS: Record<CopyQueueStep, string> = {
+  [CopyQueueStep.UNSPECIFIED]: STEP_LABELS[DownloadStep.COPYING],
+  [CopyQueueStep.WAITING]: 'Waiting',
+  [CopyQueueStep.ENCODING]: 'Making copies',
+  [CopyQueueStep.SAVING]: 'Saving',
 }
 
 export const SAVING_PHASE_LABELS: Record<SavingPhase, string> = {

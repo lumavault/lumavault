@@ -150,6 +150,9 @@ func (q *copyQueue) park(e *copyEntry, wait time.Duration) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	e.lease = nil
+	if e.state == copySaving {
+		e.state = copyWaiting
+	}
 	e.expiry = time.AfterFunc(wait, func() {
 		e.hold.Lock()
 		defer e.hold.Unlock()
@@ -212,6 +215,7 @@ func (q *copyQueue) endTurn(e *copyEntry, turn context.Context, done bool) {
 	e.stopTurn = nil
 	if over {
 		e.ready = false
+		e.show(copyWaiting, convert.CopyStats{})
 		close(e.made)
 		return
 	}
@@ -231,11 +235,18 @@ func (q *copyQueue) waitTurn(ctx context.Context, e *copyEntry) error {
 	})
 }
 
-// progress reports how far the copies of an upgrade's current run are on its job, now or once that is
-// open.
-func (q *copyQueue) progress(e *copyEntry, kinds []cinemav1.CopyKind, s convert.CopyStats) {
+// progress records how far e's current run is, and whether it encodes now or waits for its turn. An
+// upgrade's job reports it too, now or once that is open.
+func (q *copyQueue) progress(e *copyEntry, state copyState, s convert.CopyStats) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if state == copyWaiting {
+		// Nobody knows when a paused encode goes on, so it has no time left to show.
+		s.Took = 0
+	}
+	e.show(state, s)
+	q.signal()
+	kinds := e.kinds
 	e.copied = func(l *lease) { l.copied(kinds, s) }
 	if e.lease != nil {
 		e.copied(e.lease)
