@@ -17,7 +17,10 @@ import {
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import { evictionShouldStart } from '#/workers/cinema-sources-eviction/index.js'
 
-import { COPY_BACKFILL_BATCH_SIZE } from './constants.js'
+import {
+  COPY_BACKFILL_BATCH_SIZE,
+  COPY_BACKFILL_SHOW_MISS_CAP,
+} from './constants.js'
 
 export interface CopyBackfillSummary {
   /** True when a re-download was already queued or running, so nothing was looked at. */
@@ -75,8 +78,12 @@ export async function backfillCopies(
     now: options.now?.() ?? new Date(),
   })
   const storage = await getCinemaLibraryStorage(ctx)
-  // Shows that could not be looked up, so a long one cannot fill every pass.
-  const skippedShows = new Set<number>()
+  const missesByShow = new Map<number, number>()
+  const addMiss = (show: number | null) => {
+    if (show !== null) {
+      missesByShow.set(show, (missesByShow.get(show) ?? 0) + 1)
+    }
+  }
   let asked = 0
   for (const file of files) {
     if (options.shouldStop?.() || asked >= COPY_BACKFILL_BATCH_SIZE) {
@@ -85,7 +92,11 @@ export async function backfillCopies(
     const copies = copiesOf.get(file.mediaFileId)
     const show =
       file.target.kind === 'episode' ? file.target.tmdbSeriesId : null
-    if (!copies || (show !== null && skippedShows.has(show))) {
+    if (
+      !copies ||
+      (show !== null &&
+        (missesByShow.get(show) ?? 0) >= COPY_BACKFILL_SHOW_MISS_CAP)
+    ) {
       continue
     }
     try {
@@ -107,9 +118,7 @@ export async function backfillCopies(
       )
       if (outcome.kind !== 'created') {
         summary.waiting += 1
-        if (outcome.kind === 'waiting' && show !== null) {
-          skippedShows.add(show)
-        }
+        addMiss(show)
       } else if (outcome.job.status === 'unavailable') {
         summary.unavailable += 1
       } else {
@@ -119,9 +128,7 @@ export async function backfillCopies(
     } catch (err) {
       options.onError?.(err)
       summary.errors += 1
-      if (show !== null) {
-        skippedShows.add(show)
-      }
+      addMiss(show)
     }
   }
   return summary

@@ -25,6 +25,7 @@ import {
   backfillCopies,
   CINEMA_SOURCES_COPY_BACKFILL_WORKER_ID,
   COPY_BACKFILL_BATCH_SIZE,
+  COPY_BACKFILL_SHOW_MISS_CAP,
 } from '#/workers/cinema-sources-copy-backfill/index.js'
 import {
   addEpisode,
@@ -143,6 +144,26 @@ async function addMovieFile(options: FileOptions = {}) {
   const tmdbId = nextTmdbId++
   const movie = await addMovie(database, tmdbId)
   return { tmdbId, fileId: await addFile({ movieId: movie.id }, options) }
+}
+
+/** Adds a show with that many episodes and returns their IDs, first episode first. */
+async function addShow(showId: number, episodes: number): Promise<string[]> {
+  const { series, episode } = await addEpisode(database, showId, 1)
+  const ids = [episode.id]
+  for (let number = 2; number <= episodes; number++) {
+    const [next] = await ctx.db
+      .insert(cinemaEpisodes)
+      .values({
+        seriesId: series.id,
+        tmdbId: showId * 100 + number,
+        seasonNumber: 1,
+        episodeNumber: number,
+        title: `Episode ${number}`,
+      })
+      .returning()
+    ids.push(next!.id)
+  }
+  return ids
 }
 
 async function jobs() {
@@ -404,27 +425,31 @@ describe('backfillCopies', () => {
     expect(await takeQueuedMovie()).toBe(pending.tmdbId)
   })
 
+  it('looks past one episode of a show with no release while a source is down', async () => {
+    await createSource(ctx.db, { manifestUrl: DOWN_SOURCE_URL, name: 'Down' })
+    offered = [release('1080p', 4)]
+    const [missing, found] = await addShow(nextTmdbId++, 2)
+    await addFile({ episodeId: missing! }, { video: 'h264_4k', preset: '4k' })
+    await addFile({ episodeId: found! }, { age: 2 })
+
+    expect(await backfillCopies(ctx)).toMatchObject({ waiting: 1, queued: 1 })
+    expect(await jobs()).toMatchObject([{ episodeNumber: 2 }])
+  })
+
   it('looks past a long show no source answers for, leaving it for a later pass', async () => {
     const showId = nextTmdbId++
     failing.add(imdbId(showId))
-    const { series, episode } = await addEpisode(database, showId, 1)
-    const fileIds = [await addFile({ episodeId: episode.id })]
-    for (let number = 2; number <= COPY_BACKFILL_BATCH_SIZE + 1; number++) {
-      const [next] = await ctx.db
-        .insert(cinemaEpisodes)
-        .values({
-          seriesId: series.id,
-          tmdbId: showId * 100 + number,
-          seasonNumber: 1,
-          episodeNumber: number,
-          title: `Episode ${number}`,
-        })
-        .returning()
-      fileIds.push(await addFile({ episodeId: next!.id }))
+    const episodeIds = await addShow(showId, COPY_BACKFILL_BATCH_SIZE + 1)
+    const fileIds = []
+    for (const episodeId of episodeIds) {
+      fileIds.push(await addFile({ episodeId }))
     }
     const movie = await addMovieFile({ age: 2 })
 
-    expect(await backfillCopies(ctx)).toMatchObject({ waiting: 1, queued: 1 })
+    expect(await backfillCopies(ctx)).toMatchObject({
+      waiting: COPY_BACKFILL_SHOW_MISS_CAP,
+      queued: 1,
+    })
     expect(await takeQueuedMovie()).toBe(movie.tmdbId)
     for (const fileId of fileIds) {
       expect((await backfillOf(fileId))!.state).toBeNull()

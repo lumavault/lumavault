@@ -4,7 +4,10 @@ import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import { COPY_BACKFILL_INTERVAL_MS } from './constants.js'
 import { backfillCopies, type CopyBackfillSummary } from './sweep.js'
 
-export { COPY_BACKFILL_BATCH_SIZE } from './constants.js'
+export {
+  COPY_BACKFILL_BATCH_SIZE,
+  COPY_BACKFILL_SHOW_MISS_CAP,
+} from './constants.js'
 export { backfillCopies } from './sweep.js'
 
 export const CINEMA_SOURCES_COPY_BACKFILL_WORKER_ID =
