@@ -1336,7 +1336,7 @@ message CopyProgress {
   CopyKind kind = 1;
   // Whole percent of the copy made, 0 to 100.
   uint32 percent = 2;
-  // Unset until the encode speed is known.
+  // Unset until the encode speed is known, and while the encode waits for its turn.
   optional uint32 seconds_left = 3;
 }
 
@@ -1387,6 +1387,37 @@ message DownloaderStatus {
   uint32 conversions_waiting = 11;
   // How long the oldest waiting download has waited, 0 when none waits.
   uint32 oldest_conversion_wait_seconds = 12;
+  // Titles whose quality copies are not all in the library yet, in the order they are made.
+  repeated CopyQueueEntry copy_queue = 13;
+}
+
+// What the downloader does now with a title in its copy queue.
+enum CopyQueueStep {
+  COPY_QUEUE_STEP_UNSPECIFIED = 0;
+  // Waiting for its turn, before or in the middle of an encode.
+  COPY_QUEUE_STEP_WAITING = 1;
+  COPY_QUEUE_STEP_ENCODING = 2;
+  // Storing finished copies. An upgrade or re-download stores its original with them.
+  COPY_QUEUE_STEP_SAVING = 3;
+}
+
+// One title in the downloader's copy queue: a new title, already in the library, or an upgrade or
+// re-download, whose job stays open until its copies are made.
+message CopyQueueEntry {
+  // The download job that brought the title's file.
+  string job_id = 1;
+  // Filled in by the API from the job. The downloader leaves it empty.
+  string display_title = 2;
+  CopyQueueStep step = 3;
+  // The copies the step is about: those one encode makes together, or those being stored.
+  repeated CopyKind kinds = 4;
+  // The copies made after those.
+  repeated CopyKind later_kinds = 5;
+  // Whole percent of the current encode done, 0 to 100, shared by every copy in kinds. Unset
+  // before the encode starts and once it has ended.
+  optional uint32 percent = 6;
+  // Time left for the current encode only. Unset until its speed is known, and while it waits.
+  optional uint32 seconds_left = 7;
 }
 
 // A job's average speed per 5 seconds over the last 10 minutes.

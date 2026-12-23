@@ -1483,6 +1483,7 @@ describe('WatchRequestStats', () => {
       conversionsRunning: 0,
       conversionsWaiting: 0,
       oldestConversionWaitSeconds: 0,
+      copyQueue: [],
     })
 
     const { stream, close } = open(alice)

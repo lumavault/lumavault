@@ -21,6 +21,7 @@ import {
   type OfferRef,
 } from '#/components/admin/cinema/sources/download-job-history'
 import {
+  COPY_KIND_LABELS,
   FILE_CHOICE_LABELS,
   MODE_LABELS,
   offerLabel,
@@ -179,6 +180,8 @@ function describe(
       return { title: `Started ${offer}` }
     case 'stepChanged':
       return { title: `Step: ${STEP_LABELS[d.value.step]}` }
+    case 'copyStarted':
+      return { title: `Started the ${COPY_KIND_LABELS[d.value.kind]} copy` }
     case 'raceFinished':
       return {
         title: `Race won by ${offerLabel(ref && { rank: ref.rank, slot: ref.rank })}`,

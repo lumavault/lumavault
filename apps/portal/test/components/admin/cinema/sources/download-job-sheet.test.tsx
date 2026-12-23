@@ -4,6 +4,7 @@ import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinem
 import {
   CandidateDropReason,
   CandidateOutcome,
+  CopyKind,
   DownloadJobStatus,
   DownloadStep,
   FileChoiceReason,
@@ -161,6 +162,7 @@ const EVENTS: [number, EventInit['details'], typeof VIEWER?][] = [
   [21, { case: 'claimed', value: {} }],
   [21, { case: 'attemptStarted', value: { candidateIndex: 1 } }],
   [22, { case: 'stepChanged', value: { step: DownloadStep.DOWNLOADING } }],
+  [30, { case: 'copyStarted', value: { kind: CopyKind.HEVC_4K } }],
   [40, { case: 'stepChanged', value: { step: DownloadStep.SAVING } }],
   [45, { case: 'finished', value: { candidateIndex: 1 } }],
 ]
@@ -307,6 +309,9 @@ describe('Download job sheet', () => {
     ).toBeInTheDocument()
     expect(
       within(timeline).getByText('Lease expired (1 of 3), back in the queue'),
+    ).toBeInTheDocument()
+    expect(
+      within(timeline).getByText('Started the 4K HEVC copy'),
     ).toBeInTheDocument()
     expect(
       within(timeline).getByText('Relay started serving'),

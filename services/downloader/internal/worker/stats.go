@@ -118,13 +118,16 @@ func savingProgress(m *meter, phase cinemav1.SavingPhase, done, total uint64) *c
 }
 
 // copyProgress is how far a job's copies are, reported under kind. Time left goes by the speed so
-// far without the waits for a slot, since a chunk takes minutes.
+// far without the waits for a slot, since a chunk takes minutes. It is unset without a Took.
 func copyProgress(kind cinemav1.CopyKind, s convert.CopyStats) *cinemav1.CopyProgress {
 	p := &cinemav1.CopyProgress{Kind: kind}
 	if s.Length <= 0 || s.Done <= 0 {
 		return p
 	}
 	p.Percent = uint32(100 * min(s.Done, s.Length) / s.Length)
+	if s.Took <= 0 {
+		return p
+	}
 	left := uint32(math.Round((s.Length - min(s.Done, s.Length)).Seconds() * s.Took.Seconds() / s.Done.Seconds()))
 	p.SecondsLeft = &left
 	return p

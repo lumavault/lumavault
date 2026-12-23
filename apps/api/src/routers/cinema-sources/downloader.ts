@@ -10,6 +10,7 @@ import {
   DownloadFailureKind,
   type ConversionProgress,
   type CopyProgress,
+  type CopyQueueEntry,
   type DownloaderStatus,
   type DownloadJobStats,
   type SavingProgress,
@@ -148,6 +149,7 @@ import {
   copyKindToWire,
   copyNotPendingError,
   copyProgressFromWire,
+  copyQueueEntryFromWire,
   copySkipFailedFromWire,
   downloadedAudioFromWire,
   downloaderStatusFromWire,
@@ -165,6 +167,7 @@ import {
   serviceUnavailableError,
   staleLeaseError,
   storedQualityFromWire,
+  type CopyQueueEntryValue,
   type DownloadedAudio,
   type FinishCopies,
   type FinishedUpload,
@@ -184,8 +187,8 @@ const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
 })
 const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
-// Bad stats, conversion, copy or saving progress are dropped, never refused, so a bug in them
-// cannot cost a job its lease.
+// Bad stats, conversion, copy or saving progress, or copy queue entries, are dropped, never
+// refused, so a bug in them cannot cost a job its lease.
 function dropBad<T>(jobId: string, what: string, parse: () => T): T | null {
   try {
     return parse()
@@ -219,8 +222,42 @@ function liveReportFrom(req: {
     : null
 }
 
-function recordDownloaderStatus(status: DownloaderStatus | undefined): void {
-  const value = downloaderStatusFromWire(status)
+// Titles of the jobs in the last reported copy queue, since a status arrives every second.
+let copyQueueTitles = new Map<string, string>()
+
+/** The copy queue with each job's title, without bad entries and jobs this API does not know. */
+async function copyQueueFrom(
+  ctx: ModuleContext,
+  entries: CopyQueueEntry[],
+): Promise<CopyQueueEntryValue[]> {
+  const known = copyQueueTitles
+  const titles = new Map<string, string>()
+  const queue: CopyQueueEntryValue[] = []
+  for (const entry of entries) {
+    const title =
+      known.get(entry.jobId) ??
+      (await getDownloadJobById(ctx.db, entry.jobId))?.displayTitle
+    if (title === undefined) {
+      continue
+    }
+    titles.set(entry.jobId, title)
+    const value = dropBad(entry.jobId, 'copy queue entry', () =>
+      copyQueueEntryFromWire(entry, title),
+    )
+    if (value) {
+      queue.push(value)
+    }
+  }
+  copyQueueTitles = titles
+  return queue
+}
+
+async function recordDownloaderStatus(
+  ctx: ModuleContext,
+  status: DownloaderStatus | undefined,
+): Promise<void> {
+  const copyQueue = await copyQueueFrom(ctx, status?.copyQueue ?? [])
+  const value = downloaderStatusFromWire(status, copyQueue)
   if (value) {
     liveDownloadStats.recordDownloader(value)
   }
@@ -894,7 +931,7 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         // Asking for work counts as contact for the NAS monitor's downloader check.
         downloaderContact.record()
-        recordDownloaderStatus(req.downloader)
+        await recordDownloaderStatus(ctx, req.downloader)
         const now = new Date()
         // Read before taking the lock, so a slow Gateway never holds up uploads.
         const disk = await readCachedDisk(ctx.gateway)
@@ -989,7 +1026,7 @@ export const module: ApiModule = {
         await requireSuperAdmin(call, ctx)
         // A downloader busy with long jobs stops asking for work, so progress counts too.
         downloaderContact.record()
-        recordDownloaderStatus(req.downloader)
+        await recordDownloaderStatus(ctx, req.downloader)
         const lease = leaseFrom(req)
         const live = liveReportFrom(req)
         const downloadedBytes = parseInput(

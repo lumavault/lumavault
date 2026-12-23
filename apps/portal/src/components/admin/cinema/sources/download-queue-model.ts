@@ -1,11 +1,15 @@
 // Pure queue ordering, tier classification, and worker slot modeling for the Downloads view.
+import { create } from '@bufbuild/protobuf'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CopyQueueEntrySchema,
   DownloadJobKind,
   DownloadJobStatus,
+  DownloadStep,
   RequestMode,
   RequestPriority,
+  type CopyQueueEntry,
   type DownloadJob,
   type DownloadJobEvent,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -148,6 +152,13 @@ export interface QueuedTitleGroup {
   items: QueuedJobEntry[]
 }
 
+/** A title in the downloader's copy queue, with its job while that is still open. */
+export interface CopyQueueRow {
+  entry: CopyQueueEntry
+  /** Set for an upgrade or re-download, null for a new title. */
+  job: EnrichedJob | null
+}
+
 export interface CatalogLookup {
   key: string
   query: string
@@ -278,6 +289,38 @@ export function tierMetaFor(key: QueueTierKey): QueueTierMeta {
 
 function createdMs(job: DownloadJob): number {
   return job.createdAt ? timestampMs(job.createdAt) : 0
+}
+
+/**
+ * Joins the downloader's copy queue with the open jobs. A job at its Copying step always gets a
+ * row, also while the downloader's status is unknown. A row's job holds no worker slot, so show it
+ * nowhere else.
+ */
+export function buildCopyQueue(
+  entries: CopyQueueEntry[],
+  activeJobs: ReadonlyMap<string, EnrichedJob>,
+): CopyQueueRow[] {
+  const rows: CopyQueueRow[] = []
+  const listed = new Set<string>()
+  for (const entry of entries) {
+    // A new title's job runs again when the downloader was killed just before its finish. It then
+    // downloads in a slot of its own, and later has a second entry, which waits behind the first.
+    if (!listed.has(entry.jobId)) {
+      listed.add(entry.jobId)
+      const job = activeJobs.get(entry.jobId)
+      rows.push({ entry, job: job && isAutomaticJob(job.job) ? job : null })
+    }
+  }
+  for (const [jobId, job] of activeJobs) {
+    if (!listed.has(jobId) && job.job.step === DownloadStep.COPYING) {
+      const { displayTitle } = job.job
+      rows.push({
+        entry: create(CopyQueueEntrySchema, { jobId, displayTitle }),
+        job,
+      })
+    }
+  }
+  return rows
 }
 
 /** Places downloading jobs into stable worker slots and fills remaining capacity with idle slots. */

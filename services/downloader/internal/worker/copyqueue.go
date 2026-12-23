@@ -51,14 +51,14 @@ type copyEntry struct {
 	// release gives back the scratch space its copies have yet to fill. Calling it again does
 	// nothing.
 	release func()
-	// ready and state are guarded by the queue's mu. An entry is ready while the runner may work on
-	// it: a new title once its job finished, an upgrade until its copies are made or given up.
+	// ready is guarded by the queue's mu. An entry is ready while the runner may work on it: a new
+	// title once its job finished, an upgrade until its copies are made or given up.
 	ready bool
-	state copyState
+	copyView
 	upgradeState
 }
 
-// copyState is what a ready entry is doing now.
+// copyState is what an entry is doing now.
 type copyState int
 
 const (
@@ -174,6 +174,7 @@ func (q *copyQueue) load(disk *tempdisk.Disk) {
 				e.release()
 			}
 			q.mu.Lock()
+			e.show(copyWaiting, convert.CopyStats{})
 			q.entries = append(q.entries, e)
 			q.mu.Unlock()
 			if e.Upgrade != nil {
@@ -215,6 +216,7 @@ func (q *copyQueue) take(e *copyEntry, video string, others []string, disk *temp
 		return false, err
 	}
 	e.release = disk.Hold(e.dir, e.Bytes)
+	e.show(copyWaiting, convert.CopyStats{})
 	q.entries = append(q.entries, e)
 	q.mu.Unlock()
 
@@ -267,7 +269,7 @@ func (q *copyQueue) moveBack(e *copyEntry) {
 
 // putLast is moveBack for callers that hold mu.
 func (q *copyQueue) putLast(e *copyEntry) {
-	e.state = copyWaiting
+	e.show(copyWaiting, convert.CopyStats{})
 	q.entries = append(slices.DeleteFunc(q.entries, func(other *copyEntry) bool { return other == e }), e)
 }
 
@@ -302,10 +304,11 @@ func (q *copyQueue) waitUntil(ctx context.Context, ok func() bool) error {
 	return context.Cause(ctx)
 }
 
+// setState records what e does now, outside an encode.
 func (q *copyQueue) setState(e *copyEntry, s copyState) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	e.state = s
+	e.show(s, convert.CopyStats{})
 	q.signal()
 }
 
@@ -315,17 +318,4 @@ func (q *copyQueue) rest(on bool) {
 	defer q.mu.Unlock()
 	q.resting = on
 	q.signal()
-}
-
-// waiting counts the titles whose copies wait to be encoded.
-func (q *copyQueue) waiting() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	n := 0
-	for _, e := range q.entries {
-		if e.ready && e.state == copyWaiting {
-			n++
-		}
-	}
-	return n
 }

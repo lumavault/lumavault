@@ -16,6 +16,7 @@ import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   CopyKind,
+  CopyQueueStep,
   CopySkipReason,
   DownloadFailureKind,
   DownloadJobStatus,
@@ -30,6 +31,7 @@ import {
   VideoCodec,
   VideoRange,
   ViewerStep,
+  type CopyQueueEntrySchema,
   type DownloadTask,
   type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -2808,7 +2810,56 @@ describe('live stats', () => {
 
   it('keeps the downloader status from a claim poll', async () => {
     await sourcesClient(admin.headers).claimDownloadJob({ downloader })
-    expect(liveDownloadStats.downloader()).toEqual(downloader)
+    expect(liveDownloadStats.downloader()).toEqual({
+      ...downloader,
+      copyQueue: [],
+    })
+  })
+
+  it('names the copy queue by job, without unknown jobs and bad entries', async () => {
+    const jobId = await queueJob({})
+    const { displayTitle } = await jobRow(jobId)
+    const entry = {
+      jobId,
+      step: CopyQueueStep.ENCODING,
+      kinds: [CopyKind.H264_1080P, CopyKind.H264_720P],
+      laterKinds: [CopyKind.HEVC_4K],
+      percent: 42,
+      secondsLeft: 3_900,
+    }
+    const report = (
+      copyQueue: MessageInitShape<typeof CopyQueueEntrySchema>[],
+    ) =>
+      sourcesClient(admin.headers).claimDownloadJob({
+        asapOnly: true,
+        downloader: { ...downloader, copyQueue },
+      })
+    await report([
+      entry,
+      { ...entry, jobId: '00000000-0000-4000-8000-000000000000' },
+      { ...entry, jobId: 'not-a-job' },
+      { ...entry, percent: 101 },
+      { jobId, step: CopyQueueStep.WAITING, kinds: [CopyKind.H264_480P] },
+    ])
+    const abort = new AbortController()
+    try {
+      const stream = sourcesClient(admin.headers)
+        .watchDownloadStats({}, { signal: abort.signal })
+        [Symbol.asyncIterator]()
+      const { value } = await stream.next()
+      expect(value!.downloader?.copyQueue).toMatchObject([
+        { ...entry, displayTitle },
+        {
+          jobId,
+          displayTitle,
+          step: CopyQueueStep.WAITING,
+          kinds: [CopyKind.H264_480P],
+          laterKinds: [],
+        },
+      ])
+    } finally {
+      abort.abort()
+    }
   })
 
   it('streams a progress report to an open admin stream within a second', async () => {

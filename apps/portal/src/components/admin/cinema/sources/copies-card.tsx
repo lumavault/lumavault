@@ -1,8 +1,5 @@
 import type * as React from 'react'
-import {
-  CopyKind,
-  type GetCopyStatsResponse,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import type { GetCopyStatsResponse } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import {
   Card,
@@ -16,17 +13,8 @@ import { StatStrip } from '@lumavault/ui/components/ui/custom/stat-strip'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Skeleton } from '@lumavault/ui/components/ui/skeleton'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
+import { COPY_KIND_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
 import { LayersIcon } from 'lucide-react'
-
-const COPY_KIND_LABELS: Record<CopyKind, string> = {
-  [CopyKind.UNSPECIFIED]: 'Unknown',
-  [CopyKind.H264_1080P]: '1080p',
-  [CopyKind.H264_720P]: '720p',
-  [CopyKind.H264_480P]: '480p',
-  [CopyKind.HEVC_4K]: '4K HEVC',
-  [CopyKind.HEVC_1080P]: '1080p HEVC',
-  [CopyKind.HEVC_720P]: '720p HEVC',
-}
 
 interface CopiesCardProps {
   stats: GetCopyStatsResponse | undefined
