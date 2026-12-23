@@ -77,22 +77,190 @@ struct DownloadStarterTests {
         #expect(starter.entry(for: .movie(id: "m1"))?.state == .waiting)
     }
 
-    @Test func aDownloadAsksFor4KWhateverTheStreamingQuality() async {
+    static func asking(_ response: Lumavault_Cinema_V1_StartDownloadResponse = movieResponse()) -> FakeDetailsCinemaClient {
+        FakeDetailsCinemaClient(
+            optionsResponse: .success(FakeDetailsCinemaClient.downloadOptions([.qualityTier4K, .qualityTier1080P, .qualityTier720P])),
+            downloadResponse: .success(response)
+        )
+    }
+
+    @Test func oneQualityStartsWithoutAsking() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }
-        let client = FakeDetailsCinemaClient(downloadResponse: .success(Self.movieResponse()))
+        let client = FakeDetailsCinemaClient(
+            optionsResponse: .success(FakeDetailsCinemaClient.downloadOptions([.qualityTier720P])),
+            downloadResponse: .success(Self.movieResponse())
+        )
+        // The device's own capabilities, as in the app.
         let starter = DownloadStarter(client: client, engine: h.engine, store: h.store, loadArt: { _ in nil })
-        #expect(await starter.start(.movie(id: "m1")) == nil)
-        #expect(client.requestedDownloadQualities() == [.qualityTier4K])
 
-        // Nothing waits while the shared setting is changed, so no other test sees it.
-        let streaming = QualityCapSetting.shared
-        let saved = streaming.cap
-        defer { streaming.cap = saved }
-        for cap in QualityCap.allCases {
-            streaming.cap = cap
-            #expect(DownloadStarter.bestQualityCapabilities().maxQuality == .qualityTier4K)
-        }
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+
+        #expect(starter.question == nil)
+        #expect(client.requestedDownloadQualities() == [.qualityTier720P])
+        #expect(try h.saved().map(\.quality) == [.p720])
+        #expect(!starter.isStarting(.movie(id: "m1")))
+    }
+
+    @Test func severalQualitiesAskAndTheChosenOneStarts() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let client = Self.asking()
+        let starter = Self.starter(h, client: client)
+        let target = PlaybackTarget.movie(id: "m1")
+
+        #expect(await starter.start(target) == nil)
+
+        let question = try #require(starter.question)
+        #expect(question.target == target)
+        #expect(question.choices.map(\.quality) == [.uhd, .p1080, .p720])
+        #expect(question.choices.map(\.sizeBytes) == [1_000_000, 1_000_000, 1_000_000])
+        #expect(client.startedDownloads().isEmpty)
+        // A second tap while it is open asks nothing more.
+        #expect(starter.isStarting(target))
+        #expect(await starter.start(target) == nil)
+        #expect(client.requestedOptions().count == 1)
+
+        #expect(await starter.answer(question, with: .p720) == nil)
+        #expect(await starter.answer(question, with: .uhd) == nil)
+
+        #expect(starter.question == nil)
+        #expect(!starter.isStarting(target))
+        #expect(client.requestedDownloadQualities() == [.qualityTier720P])
+        #expect(try h.saved().map(\.quality) == [.p720])
+    }
+
+    @Test func closingTheQuestionStartsNothingAndTheNextTapAsksAgain() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let client = Self.asking()
+        let starter = Self.starter(h, client: client)
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+
+        starter.cancel(try #require(starter.question))
+
+        #expect(starter.question == nil)
+        #expect(!starter.isStarting(.movie(id: "m1")))
+        #expect(client.startedDownloads().isEmpty)
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        #expect(starter.question != nil)
+    }
+
+    @Test func twoTitlesTappedInARowAreAskedAboutInTurn() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let starter = Self.starter(h, client: Self.asking())
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        #expect(await starter.start(.movie(id: "m2")) == nil)
+
+        let first = try #require(starter.question)
+        #expect(first.target == .movie(id: "m1"))
+        starter.cancel(first)
+        #expect(starter.question?.target == .movie(id: "m2"))
+        #expect(starter.isStarting(.movie(id: "m2")))
+    }
+
+    @Test(arguments: [true, false])
+    func onlyAnHDRScreenShowsTheHDRLabel(hdrScreen: Bool) async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let options = FakeDetailsCinemaClient.downloadOptions([.qualityTier4K, .qualityTier1080P], hdr: true)
+        let starter = DownloadStarter(
+            client: FakeDetailsCinemaClient(optionsResponse: .success(options)),
+            engine: h.engine,
+            store: h.store,
+            capabilities: {
+                var capabilities = Lumavault_Cinema_V1_PlaybackCapabilities()
+                capabilities.hdr = hdrScreen
+                return capabilities
+            },
+            loadArt: { _ in nil }
+        )
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        #expect(starter.question?.choices.map(\.showsHDR) == [hdrScreen, hdrScreen])
+    }
+
+    @Test func aFailureToListQualitiesShowsTheSameMessages() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let target = PlaybackTarget.movie(id: "m1")
+        let refusing = Self.starter(h, client: FakeDetailsCinemaClient(
+            optionsResponse: .failure(ConnectError(code: .failedPrecondition, message: "no playable variant"))
+        ))
+        #expect(await refusing.start(target) == DownloadStarter.refusedMessage)
+        #expect(!refusing.isStarting(target))
+
+        let empty = Self.starter(h, client: FakeDetailsCinemaClient(
+            optionsResponse: .success(FakeDetailsCinemaClient.downloadOptions([]))
+        ))
+        #expect(await empty.start(target) == DownloadStarter.failedMessage)
+        #expect(try h.saved().isEmpty)
+    }
+
+    @Test func aSignOutWhileTheQualitiesLoadAsksNothing() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let owner = DownloadOwner(engine: h.engine, homeDirectory: h.home)
+        let client = Self.asking()
+        client.beforeOptionsReturn = { await owner.signOut(isSignedIn: true, client: nil) }
+        let starter = Self.starter(h, client: client)
+
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+
+        #expect(starter.question == nil)
+        #expect(!starter.isStarting(.movie(id: "m1")))
+        #expect(client.startedDownloads().isEmpty)
+    }
+
+    @Test func aSignOutWhileTheQuestionIsOpenDropsTheAnswer() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let client = Self.asking()
+        let starter = Self.starter(h, client: client)
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        let question = try #require(starter.question)
+
+        await DownloadOwner(engine: h.engine, homeDirectory: h.home).signOut(isSignedIn: true, client: nil)
+
+        #expect(await starter.answer(question, with: .p720) == nil)
+        #expect(client.startedDownloads().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: h.store.folder.path))
+    }
+
+    @Test func aTitleStartedElsewhereWhileTheQuestionIsOpenIsNotStartedAgain() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let client = Self.asking()
+        let starter = Self.starter(h, client: client)
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        try await h.engine.start(DownloadEngineHarness.movie("m1"))
+
+        #expect(await starter.answer(try #require(starter.question), with: .p720) == nil)
+
+        #expect(client.startedDownloads().isEmpty)
+        #expect(try h.saved().count == 1)
+    }
+
+    // The Downloads tab calls start with no season, as here.
+    @Test func downloadAgainSendsTheSavedQualityWithoutAsking() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        var stopped = DownloadEngineHarness.movie("m1")
+        stopped.quality = .p720
+        stopped.state = .stopped
+        stopped.stopReason = .expired
+        try h.store.save([stopped])
+        let client = Self.asking()
+        let starter = Self.starter(h, client: client)
+
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+
+        #expect(starter.question == nil)
+        #expect(client.requestedOptions().isEmpty)
+        #expect(client.requestedDownloadQualities() == [.qualityTier720P])
+        let saved = try #require(try h.saved().first)
+        #expect(saved.quality == .p720)
+        #expect(saved.state == .waiting)
     }
 
     @Test func anEpisodeSavesItsSeriesAndEpisode() async throws {

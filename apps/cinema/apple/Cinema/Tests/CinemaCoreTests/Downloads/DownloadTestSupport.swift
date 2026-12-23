@@ -192,6 +192,7 @@ final class DownloadEngineHarness {
         DownloadEntry(
             target: .movie(id: id),
             mediaFileID: "file-\(id)",
+            quality: .p1080,
             state: state,
             sourceURL: sourceURL,
             expiresAt: expiresAt,

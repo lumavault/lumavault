@@ -19,8 +19,14 @@ public protocol CinemaLibraryClient: Sendable {
         target: PlaybackTarget,
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
     ) async throws -> Lumavault_Cinema_V1_GetPlaybackResponse
-    // A 7-day download master for a library title the device can play. Fails with
-    // FAILED_PRECONDITION when the device can't play it.
+    // Each quality the device can download a library title in, highest first, with its size.
+    // Fails with FAILED_PRECONDITION when the device can't play it.
+    func getDownloadOptions(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_GetDownloadOptionsResponse
+    // A 7-day download master in the quality maxQuality names, which is required. Fails as
+    // getDownloadOptions does.
     func startDownload(
         target: PlaybackTarget,
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
@@ -93,6 +99,16 @@ public final class ConnectCinemaLibraryClient: CinemaLibraryClient, Sendable {
         request.target = target.playableRef
         request.capabilities = capabilities
         return try await client.getPlayback(request: request, headers: [:]).result.get()
+    }
+
+    public func getDownloadOptions(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_GetDownloadOptionsResponse {
+        var request = Lumavault_Cinema_V1_GetDownloadOptionsRequest()
+        request.target = target.playableRef
+        request.capabilities = capabilities
+        return try await client.getDownloadOptions(request: request, headers: [:]).result.get()
     }
 
     public func startDownload(

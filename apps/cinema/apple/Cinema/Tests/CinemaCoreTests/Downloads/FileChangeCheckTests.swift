@@ -168,6 +168,27 @@ struct FileChangeCheckTests {
         #expect(h.engine.entry(id)?.stopReason == .fileChanged)
     }
 
+    // The download link names one copy, which can go while the file it was made from stays.
+    @Test func resumingAfterTheChosenCopyWasDeletedShowsTheUpdateMessage() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        try h.store.save([DownloadEngineHarness.movie(state: .paused)])
+        await h.engine.activate(h.store)
+        let check = Self.check(h, files: FakePlaybackFiles(.success("file-m1")))
+        check.attach()
+        // What AVFoundation throws when the master answers 404.
+        h.wifi.startError = NSError(domain: NSURLErrorDomain, code: NSURLErrorFileDoesNotExist, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: "CoreMediaErrorDomain", code: -12938),
+        ])
+
+        await h.engine.resume(id)
+        await h.engine.settle()
+        await check.lastCheck?.value
+
+        #expect(h.engine.entry(id)?.stopReason == .fileChanged)
+        #expect(h.engine.entry(id)?.stopReason?.message == "This title was updated. Download it again.")
+    }
+
     @Test func aPassingNotFoundDoesNotStopTheDownload() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }

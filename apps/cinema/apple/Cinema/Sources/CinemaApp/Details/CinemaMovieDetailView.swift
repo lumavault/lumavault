@@ -229,6 +229,12 @@ public struct CinemaMovieDetailView: View {
             await viewModel.loadIfNeeded()
         }
         #if os(iOS)
+        .downloadQualitySheet(
+            viewModel.downloadQuestion,
+            title: headerTitle,
+            onChoose: { question, quality in Task { await viewModel.answer(question, with: quality) } },
+            onClose: { viewModel.cancel($0) }
+        )
         .task {
             await viewModel.activateDownloads()
         }

@@ -6,17 +6,47 @@ import LumaVaultApple
 import LumaVaultSDK
 import Observation
 
-// Starts a download from a movie page or an episode row: asks the server for a 7-day master,
-// saves the poster beside the index, and hands the entry to the engine. An episode started from
-// the series page also saves its season's details afterwards.
+// One quality a title downloads in.
+public struct DownloadChoice: Equatable, Identifiable, Sendable {
+    public let quality: QualityCap
+    // Everything the download stores.
+    public let sizeBytes: Int64
+    // The video is HDR and this device's screen shows it.
+    public let showsHDR: Bool
+
+    public var id: QualityCap { quality }
+}
+
+// Asks the viewer which quality to download a title in.
+public struct DownloadQuestion: Identifiable, Sendable {
+    public let target: PlaybackTarget
+    // Highest quality first.
+    public let choices: [DownloadChoice]
+    let season: Lumavault_Cinema_V1_Season?
+    let openCount: Int
+
+    public var id: String { target.id }
+
+    // The episode it is about, nil for a movie.
+    public var episode: Lumavault_Cinema_V1_Episode? {
+        season?.episodes.first { PlaybackTarget.episode(id: $0.id) == target }
+    }
+}
+
+// Starts a download from a movie page or an episode row: asks the server for the qualities, and
+// the viewer when there are several, then gets a 7-day master, saves the poster beside the index,
+// and hands the entry to the engine. An episode started from the series page also saves its
+// season's details afterwards.
 @Observable
 @MainActor
 public final class DownloadStarter {
     public static let refusedMessage = "Can't download to this device yet."
     static let failedMessage = "Couldn't start this download."
 
-    // Targets whose StartDownload call is under way.
+    // Targets whose start is under way, from the tap until it ends, the question included.
     public private(set) var startingIDs: Set<String> = []
+    // Two episodes tapped in a row are asked about one after the other.
+    private var questions: [DownloadQuestion] = []
 
     @ObservationIgnored public let engine: DownloadEngine
     @ObservationIgnored public let store: DownloadIndexStore
@@ -31,7 +61,7 @@ public final class DownloadStarter {
         engine: DownloadEngine,
         store: DownloadIndexStore,
         capabilities: @escaping @MainActor () -> Lumavault_Cinema_V1_PlaybackCapabilities = {
-            DownloadStarter.bestQualityCapabilities()
+            ApplePlaybackCapabilities.current()
         },
         loadArt: @escaping @Sendable (String) async -> Data? = { url in
             await SignedArtLoader.shared.loadData(for: url)
@@ -42,14 +72,6 @@ public final class DownloadStarter {
         self.store = store
         self.capabilities = capabilities
         self.loadArt = loadArt
-    }
-
-    // A download asks for the best quality, not the streaming one, until the viewer can choose
-    // one for downloads (LUM-522).
-    public static func bestQualityCapabilities() -> Lumavault_Cinema_V1_PlaybackCapabilities {
-        var capabilities = ApplePlaybackCapabilities.current()
-        capabilities.maxQuality = .qualityTier4K
-        return capabilities
     }
 
     // Opens the person's downloads in the engine, so pages show each title's state.
@@ -75,29 +97,96 @@ public final class DownloadStarter {
         startingIDs.contains(target.id)
     }
 
-    // Returns a message to show when the download could not start. season is the episode's
-    // season as the series page loaded it; Download again from the Downloads tab has none and
-    // keeps the saved one.
+    // The question the page shows now.
+    public var question: DownloadQuestion? {
+        questions.first
+    }
+
+    // Starts at once with a single quality, else sets question. Download again uses the saved
+    // quality without asking. Returns a message to show when the download could not start.
+    // season is the episode's season as the series page loaded it; Download again from the
+    // Downloads tab has none and keeps the saved one.
     public func start(_ target: PlaybackTarget, season: Lumavault_Cinema_V1_Season? = nil) async -> String? {
         guard !startingIDs.contains(target.id) else { return nil }
         startingIDs.insert(target.id)
-        defer { startingIDs.remove(target.id) }
+        defer {
+            if !questions.contains(where: { $0.id == target.id }) {
+                startingIDs.remove(target.id)
+            }
+        }
 
         await activate()
         guard isOpen, !engine.isIndexUnreadable else { return Self.failedMessage }
         // A sign-out, a person switch or lost access while this start waits deletes the
         // folder and reopens it; the start must not bring the download back.
         let openCount = engine.openCount
-        var isCurrent: Bool { engine.openCount == openCount }
         guard !isListed(target) else { return nil }
+        if let saved = entry(for: target) {
+            return await send(target, quality: saved.quality, season: season, openCount: openCount)
+        }
 
+        let capabilities = capabilities()
+        let choices: [DownloadChoice]
+        do {
+            choices = try await client.getDownloadOptions(target: target, capabilities: capabilities)
+                .options.compactMap { option in
+                    QualityCap(tier: option.quality).map {
+                        DownloadChoice(
+                            quality: $0,
+                            sizeBytes: Int64(clamping: option.sizeBytes),
+                            showsHDR: option.hdr && capabilities.hdr
+                        )
+                    }
+                }
+        } catch {
+            return Self.startMessage(for: error)
+        }
+        guard engine.openCount == openCount else { return nil }
+        guard let best = choices.first else { return Self.failedMessage }
+        guard choices.count > 1 else {
+            return await send(target, quality: best.quality, season: season, openCount: openCount)
+        }
+        questions.append(DownloadQuestion(target: target, choices: choices, season: season, openCount: openCount))
+        return nil
+    }
+
+    // Starts the download the question was about. Returns a message to show when it could not.
+    public func answer(_ question: DownloadQuestion, with quality: QualityCap) async -> String? {
+        guard removeQuestion(question) else { return nil }
+        defer { startingIDs.remove(question.id) }
+        return await send(question.target, quality: quality, season: question.season, openCount: question.openCount)
+    }
+
+    // The viewer closed the question without choosing.
+    public func cancel(_ question: DownloadQuestion) {
+        if removeQuestion(question) {
+            startingIDs.remove(question.id)
+        }
+    }
+
+    // False once it was answered or closed, so a second tap starts nothing.
+    private func removeQuestion(_ question: DownloadQuestion) -> Bool {
+        guard let index = questions.firstIndex(where: { $0.id == question.id }) else { return false }
+        questions.remove(at: index)
+        return true
+    }
+
+    private func send(
+        _ target: PlaybackTarget,
+        quality: QualityCap,
+        season: Lumavault_Cinema_V1_Season?,
+        openCount: Int
+    ) async -> String? {
+        var isCurrent: Bool { engine.openCount == openCount }
+        // Another page may have started this title meanwhile.
+        guard isCurrent, !isListed(target) else { return nil }
+        var capabilities = capabilities()
+        capabilities.maxQuality = quality.tier
         let response: Lumavault_Cinema_V1_StartDownloadResponse
         do {
-            response = try await client.startDownload(target: target, capabilities: capabilities())
-        } catch let error as ConnectError where error.code == .failedPrecondition {
-            return Self.refusedMessage
+            response = try await client.startDownload(target: target, capabilities: capabilities)
         } catch {
-            return UserFacingError.message(for: error, fallback: Self.failedMessage)
+            return Self.startMessage(for: error)
         }
         guard response.hasMaster, let sourceURL = URL(string: response.master.url),
               let details = Self.details(from: response, target: target) else {
@@ -106,12 +195,12 @@ public final class DownloadStarter {
 
         let posterURL = response.hasMovie ? response.movie.posterURL : response.series.posterURL
         let posterData = posterURL.isEmpty ? nil : await loadArt(posterURL)
-        // Another page may have started this title meanwhile.
         guard isCurrent, !isListed(target) else { return nil }
         let posterPath = posterData.flatMap { try? store.savePoster($0) } ?? ""
         let entry = DownloadEntry(
             target: target,
             mediaFileID: response.mediaFileID,
+            quality: quality,
             state: .waiting,
             sourceURL: sourceURL,
             expiresAt: response.master.hasExpiresAt ? response.master.expiresAt.date : nil,
@@ -130,6 +219,13 @@ public final class DownloadStarter {
             }
             return isCurrent ? Self.failedMessage : nil
         }
+    }
+
+    private static func startMessage(for error: any Error) -> String {
+        if let error = error as? ConnectError, error.code == .failedPrecondition {
+            return refusedMessage
+        }
+        return UserFacingError.message(for: error, fallback: failedMessage)
     }
 
     // The series page loaded online: saves again each of its seasons that has a download.

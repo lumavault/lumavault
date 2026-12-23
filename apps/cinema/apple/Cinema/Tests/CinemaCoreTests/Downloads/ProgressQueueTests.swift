@@ -307,6 +307,13 @@ final class RecordingProgressClient: CinemaLibraryClient, @unchecked Sendable {
         Lumavault_Cinema_V1_GetPlaybackResponse()
     }
 
+    nonisolated func getDownloadOptions(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_GetDownloadOptionsResponse {
+        Lumavault_Cinema_V1_GetDownloadOptionsResponse()
+    }
+
     nonisolated func startDownload(
         target: PlaybackTarget,
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities

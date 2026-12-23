@@ -68,6 +68,7 @@ struct SavedSeasonTests {
         DownloadEntry(
             target: .episode(id: id),
             mediaFileID: "file-\(id)",
+            quality: .p1080,
             state: state,
             details: OfflineDetails(
                 title: .episode(
