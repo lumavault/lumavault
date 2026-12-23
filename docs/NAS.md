@@ -493,6 +493,41 @@ Stop everything. Stopped containers stay stopped across reboots until the next `
 docker compose stop
 ```
 
+## Free the space of duplicate MP4s
+
+Titles stored before downloads became HLS-only are stored twice: as a whole MP4 and as the HLS
+pieces the players use. This command deletes the MP4s that are not needed any more. Nothing
+else runs it: an upgrade or a restart never deletes an MP4.
+
+First, play a few titles in Cinema to check that they work. Then list what would go. This
+changes nothing:
+
+```bash
+cd ~/lumavault && sudo docker compose exec api node --conditions=@lumavault/dist dist/tools/delete-duplicate-mp4s.js
+```
+
+It shows each MP4 it would keep and why, each MP4 it would delete, and the space that frees. It
+keeps the MP4 of any title that has no HLS video, has no audio track stored on its own, or has
+stored files that are already released.
+
+> **Warning:** The next command deletes the listed MP4s for good. Anyone watching one of them at
+> that moment is cut off, so run it when nobody is watching. They can press play again to watch
+> the HLS version.
+
+```bash
+cd ~/lumavault && sudo docker compose exec api node --conditions=@lumavault/dist dist/tools/delete-duplicate-mp4s.js --delete
+```
+
+- It checks each title again right before deleting its MP4. The HLS video, audio and subtitles
+  stay.
+- You can stop it with Ctrl-C and run it again. If a delete fails, the API tries it again every
+  10 minutes.
+- The library's used space drops at once. The disk gets the space back when the Storage Gateway
+  next clears unused chunks, which it does every hour.
+- The Gateway refuses to clear more than half of all its chunks at once. If the disk's free space
+  has not grown after an hour or two, open **Workers** in the Portal's admin area and choose
+  **Approve sweep** on the **Storage chunk GC** card.
+
 ## Try local UI changes against the NAS
 
 Run the Portal or Cinema web app from your Mac against the NAS's real data. Vite on your Mac
