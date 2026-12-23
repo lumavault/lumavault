@@ -45,7 +45,7 @@ const { secret } = vectors
 const MANIFEST = 'a'.repeat(64)
 
 describe('minting matches the shared vectors byte for byte', () => {
-  const [, readObject, readChunk] = vectors.valid
+  const [upload, readObject, readChunk] = vectors.valid
 
   it('read ticket for an object', () => {
     const signed = signReadTicket(
@@ -59,30 +59,27 @@ describe('minting matches the shared vectors byte for byte', () => {
     )
   })
 
-  it('upload ticket bound to a manifest', () => {
-    const bound = vectors.valid.find(
-      (v) => v.name === 'upload bound to a manifest',
-    )!
+  it('upload ticket', () => {
     const signed = signUploadTicket(
       secret,
       {
-        namespace: bound.claims.ns!,
+        namespace: upload!.claims.ns!,
         // Above 2^53, which the vectors file loses when parsed as a number.
         maxSizeBytes: 2n ** 53n + 1n,
-        manifestHash: bound.claims.man!,
+        manifestHash: upload!.claims.man!,
       },
       NOW,
     )
-    expect(signed.ticket).toBe(bound.token)
+    expect(signed.ticket).toBe(upload!.token)
     expect(signed.expiresAt.getTime() / 1000).toBe(
       vectors.now + UPLOAD_TICKET_TTL_SECONDS,
     )
     expect(verifyTicket(secret, signed.ticket, NOW)).toEqual({
       kind: 'up',
-      exp: bound.claims.exp,
-      namespace: bound.claims.ns,
+      exp: upload!.claims.exp,
+      namespace: upload!.claims.ns,
       maxSizeBytes: 2n ** 53n + 1n,
-      manifestHash: bound.claims.man,
+      manifestHash: upload!.claims.man,
     })
   })
 

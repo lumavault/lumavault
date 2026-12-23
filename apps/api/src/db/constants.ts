@@ -8,7 +8,7 @@ export type DbSchema = (typeof DB_SCHEMAS)[number]
 export const DEFAULT_TEST_DATABASE_URL =
   'postgres://lumavault:lumavault@localhost:5432/lumavault'
 
-// Serializes concurrent startup migrations and baselining across API processes.
+// Serializes concurrent startup migrations across API processes.
 export const MIGRATIONS_LOCK_KEY = 0x4c554d41
 
 // Prefix for databases created by tests, so leftovers are easy to spot and drop.
