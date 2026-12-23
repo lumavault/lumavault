@@ -208,8 +208,9 @@ public struct CinemaSeriesDetailView: View {
             await viewModel.loadIfNeeded()
         }
         #if os(iOS)
+        // Waits while the player covers the page, because showing it then closes the player.
         .downloadQualitySheet(
-            viewModel.downloadQuestion,
+            router.isPlayerPresented ? nil : viewModel.downloadQuestion,
             title: downloadQuestionTitle,
             onChoose: { question, quality in Task { await viewModel.answer(question, with: quality) } },
             onClose: { viewModel.cancel($0) }

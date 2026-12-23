@@ -273,6 +273,9 @@ struct DetailsViewModelTests {
         #expect(viewModel.downloadQuestion == nil)
         #expect(viewModel.actionError == nil)
         #expect(viewModel.download(for: episode)?.state == .waiting)
+        // The question keeps the season, so the answer saves it for offline use.
+        await viewModel.downloads?.seasonSave?.value
+        #expect(SavedSeasonStore(store: h.store).load(seriesID: "s1").map(\.seasonNumber) == [2])
 
         h.engine.stop("episode:e1", reason: .fileChanged)
         h.wifi.deliverCancellations()
