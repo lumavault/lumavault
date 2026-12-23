@@ -977,10 +977,9 @@ message Eviction {
   // Latest of when the file was added and when a link to it was last handed out.
   google.protobuf.Timestamp last_activity_at = 5;
   google.protobuf.Timestamp evicted_at = 6;
-  // The file's keep score when it was chosen; higher means keep. Unset on evictions from
-  // before eviction was ranked by score.
-  optional double keep_score = 7;
-  // What made up the keep score. Empty when keep_score is unset.
+  // The file's keep score when it was chosen; higher means keep.
+  double keep_score = 7;
+  // What made up the keep score.
   repeated EvictionFactor factors = 8;
 }
 

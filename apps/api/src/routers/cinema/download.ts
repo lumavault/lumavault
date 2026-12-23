@@ -92,7 +92,7 @@ export const module: ApiModule = {
 
       const [{ movie, series, episode }, originalLanguage] = await Promise.all([
         getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
-        getOriginalLanguage(ctx, target),
+        getOriginalLanguage(ctx.db, target),
       ])
       await logPlaybackEvent(ctx.db, {
         userId: viewer.userId,

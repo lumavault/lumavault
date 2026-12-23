@@ -41,7 +41,7 @@ export const module: ApiModule = {
         getOriginalMediaFileByTarget(ctx.db, target),
         getWatchProgress(ctx.db, viewer.userId, target),
         getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
-        getOriginalLanguage(ctx, target),
+        getOriginalLanguage(ctx.db, target),
       ])
       if (lookup.status === 'missing_target') {
         throw targetNotFoundError(target)

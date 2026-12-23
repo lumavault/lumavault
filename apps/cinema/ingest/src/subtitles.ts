@@ -316,10 +316,6 @@ export async function drainArchivedSubtitles(
       continue
     }
 
-    await labelDuplicateSdhTracks(manifest.tracks, (track) =>
-      join(dir, track.file),
-    )
-
     const remaining: ArchivedTrackEntry[] = []
     let uploaded = 0
     let transientError: unknown = null
@@ -331,16 +327,13 @@ export async function drainArchivedSubtitles(
         break
       }
       const vttPath = join(dir, track.file)
-      const language = sanitizeSubtitleLanguage(track.language)
       try {
         await library.addSubtitle(
           {
             mediaFileId,
             vttPath,
-            filename: track.file.toLowerCase().endsWith('.vtt')
-              ? track.file
-              : `${track.file}.vtt`,
-            language,
+            filename: track.file,
+            language: track.language,
             label: track.label,
             isDefault: track.isDefault,
             isForced: track.isForced,

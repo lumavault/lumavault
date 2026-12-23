@@ -464,12 +464,16 @@ describe('evictions', () => {
         displayTitle: 'The Matrix',
         sizeBytes: 5000n,
         lastActivityAt,
+        keepScore: 0,
+        factors: [],
         evictedAt: new Date('2026-03-02T00:00:00Z'),
       },
       {
         displayTitle: 'Gone S01E01',
         sizeBytes: 700n,
         lastActivityAt,
+        keepScore: 0,
+        factors: [],
         evictedAt: new Date('2026-03-01T00:00:00Z'),
       },
     ])
@@ -501,6 +505,8 @@ describe('evictions', () => {
         displayTitle,
         sizeBytes: 100n,
         lastActivityAt,
+        keepScore: 0,
+        factors: [],
         evictedAt: new Date(Date.UTC(2026, 2, 1 + index)),
       })),
     )
@@ -518,27 +524,19 @@ describe('evictions', () => {
     expect(second.nextPageToken).toBe('')
   })
 
-  it('returns the keep score and its factors, and leaves them empty on older rows', async () => {
+  it('returns the keep score and its factors', async () => {
     const lastActivityAt = new Date('2026-01-01T00:00:00Z')
-    await ctx.db.insert(cinemaEvictions).values([
-      {
-        displayTitle: 'Scored',
-        sizeBytes: 100n,
-        lastActivityAt,
-        evictedAt: new Date('2026-03-02T00:00:00Z'),
-        keepScore: 0.25,
-        factors: [
-          { kind: 'plays', value: 0.5 },
-          { kind: 'fair_share', value: -0.25 },
-        ],
-      },
-      {
-        displayTitle: 'Unscored',
-        sizeBytes: 100n,
-        lastActivityAt,
-        evictedAt: new Date('2026-03-01T00:00:00Z'),
-      },
-    ])
+    await ctx.db.insert(cinemaEvictions).values({
+      displayTitle: 'Scored',
+      sizeBytes: 100n,
+      lastActivityAt,
+      evictedAt: new Date('2026-03-02T00:00:00Z'),
+      keepScore: 0.25,
+      factors: [
+        { kind: 'plays', value: 0.5 },
+        { kind: 'fair_share', value: -0.25 },
+      ],
+    })
 
     const { evictions } = await sourcesClient(superAdmin.headers).listEvictions(
       {},
@@ -551,8 +549,5 @@ describe('evictions', () => {
         { kind: EvictionFactorKind.FAIR_SHARE, value: -0.25 },
       ],
     })
-    expect(evictions[1]?.displayTitle).toBe('Unscored')
-    expect(evictions[1]?.keepScore).toBeUndefined()
-    expect(evictions[1]?.factors).toEqual([])
   })
 })

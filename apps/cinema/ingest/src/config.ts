@@ -22,7 +22,7 @@ export interface LibraryConfig {
 export interface IngestConfig extends LibraryConfig {
   /** Folder watched for new downloads. Everything ingested from it is deleted. */
   ingestDir: string
-  /** Folder that keeps WebVTT subtitles per media file until the server stores them. */
+  /** Folder that keeps WebVTT subtitles whose upload failed, per media file, until a retry stores them. */
   subtitleDir: string
 }
 

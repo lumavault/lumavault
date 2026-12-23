@@ -879,8 +879,8 @@ export function evictionToWire({
     sizeBytes: eviction.sizeBytes,
     lastActivityAt: timestampFromDate(eviction.lastActivityAt),
     evictedAt: timestampFromDate(eviction.evictedAt),
-    keepScore: eviction.keepScore ?? undefined,
-    factors: (eviction.factors ?? []).map((f) => ({
+    keepScore: eviction.keepScore,
+    factors: eviction.factors.map((f) => ({
       kind: EVICTION_FACTOR_TO_WIRE[f.kind],
       value: f.value,
     })),

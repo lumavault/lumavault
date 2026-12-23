@@ -8,7 +8,7 @@ A small tool that watches a downloads folder and adds new videos to the shared C
 - Converts each video to MP4. Video and audio that browsers already play are copied; the rest is re-encoded to H.264 and AAC. Sample clips are skipped.
 - Uploads the MP4 as an unmatched shared-library file. The Cinema matcher then links it to a movie or episode.
 - Extracts text subtitles (inside the video, or loose `.srt`, `.ass`, `.ssa`, `.vtt` files) to WebVTT and uploads them directly onto the new media file. Picture-based subtitles are skipped.
-- If a subtitle upload fails transiently or is interrupted while quitting, only the remaining tracks are saved under `LUMAVAULT_SUBTITLE_DIR` and retried on later sweeps (alongside any folders archived by older runs). Stale folders whose media file was deleted are cleaned up automatically.
+- If a subtitle upload fails transiently or is interrupted while quitting, only the remaining tracks are saved under `LUMAVAULT_SUBTITLE_DIR` and retried on later sweeps. Stale folders whose media file was deleted are cleaned up automatically.
 - Deletes each release once all its videos are in, and deletes anything else in the folder that has nothing to ingest. A video that fails stays where it is and is retried an hour later.
 
 Everything inside the ingest folder is deleted after ingesting, so point it at a folder used only for this. Hidden files and folders are left alone.
@@ -25,7 +25,7 @@ Set these in the environment or in `apps/cinema/ingest/.env`:
 | `LUMAVAULT_GATEWAY_URL`    | The Storage Gateway, for example `http://localhost:8080`.                                               |
 | `LUMAVAULT_INGEST_API_KEY` | A Super-Admin's API key (below).                                                                        |
 | `LUMAVAULT_INGEST_DIR`     | The folder to watch.                                                                                    |
-| `LUMAVAULT_SUBTITLE_DIR`   | Archive folder for retrying failed or previously archived subtitles. Must be outside the ingest folder. |
+| `LUMAVAULT_SUBTITLE_DIR`   | Archive folder for retrying failed subtitle uploads. Must be outside the ingest folder.                 |
 
 To get an API key, sign in to the Portal as a Super-Admin, open the API keys page in the Super-Admin area, and create a key of the Super-Admin kind. A Downloader key is refused by the RPCs ingest calls. It is shown only once and looks like `lvk_` followed by a short id and a secret. The tool acts as the Super-Admin who owns the key, and checks on every pass that they are still a Super-Admin. Revoke the key on the same page to cut the tool off.
 

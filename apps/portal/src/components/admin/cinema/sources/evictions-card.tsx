@@ -37,7 +37,6 @@ const MISSING_BONUS_REASONS: [EvictionFactorKind, string][] = [
 // A factor left out of the breakdown counts as zero, so this works whether or not zero
 // factors are stored.
 function evictionReasons(eviction: Eviction): string[] {
-  if (eviction.keepScore === undefined) return []
   const valueOf = (kind: EvictionFactorKind) =>
     eviction.factors.find((f) => f.kind === kind)?.value ?? 0
   const reasons: string[] = []
@@ -141,12 +140,7 @@ const COLUMNS: DataTableColumnDef<Eviction>[] = [
       cellClassName: 'lv-num',
       filterVariant: 'number',
     },
-    cell: ({ row }) =>
-      row.original.keepScore === undefined ? (
-        <span className="text-muted-foreground">—</span>
-      ) : (
-        row.original.keepScore.toFixed(2)
-      ),
+    cell: ({ row }) => row.original.keepScore.toFixed(2),
   },
 ]
 

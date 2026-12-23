@@ -136,31 +136,31 @@ describe('uploadPreparedSubtitles and drainArchivedSubtitles', () => {
   it('rewrites tracks.json after each track so mid-folder failure never duplicates uploads and backs off', async () => {
     const folder = join(subtitleDir, 'media-2')
     await mkdir(folder)
-    await writeFile(join(folder, '0.eng.vtt'), VTT)
-    await writeFile(join(folder, '1.spa.vtt'), VTT)
-    await writeFile(join(folder, '2.bad.vtt'), VTT)
+    await writeFile(join(folder, '0.en.vtt'), VTT)
+    await writeFile(join(folder, '1.es.vtt'), VTT)
+    await writeFile(join(folder, '2.de.vtt'), VTT)
     await writeFile(
       join(folder, 'tracks.json'),
       JSON.stringify({
         mediaFileId: 'media-2',
         tracks: [
           {
-            file: '0.eng.vtt',
-            language: 'eng',
+            file: '0.en.vtt',
+            language: 'en',
             label: 'English',
             isDefault: true,
             isForced: false,
           },
           {
-            file: '1.spa.vtt',
-            language: 'spa',
+            file: '1.es.vtt',
+            language: 'es',
             label: 'Spanish',
             isDefault: false,
             isForced: false,
           },
           {
-            file: '2.bad.vtt',
-            language: 'deu',
+            file: '2.de.vtt',
+            language: 'de',
             label: 'Bad',
             isDefault: false,
             isForced: false,
@@ -196,7 +196,7 @@ describe('uploadPreparedSubtitles and drainArchivedSubtitles', () => {
     })
     expect(uploaded).toEqual(['en:English'])
     expect(retryAt.get('media-2')).toBe(5_000)
-    expect((await readdir(folder)).sort()).toEqual(['1.spa.vtt', 'tracks.json'])
+    expect((await readdir(folder)).sort()).toEqual(['1.es.vtt', 'tracks.json'])
 
     // While backed off (now < 5_000), nothing is retried.
     failSpanish = false

@@ -42,15 +42,7 @@ import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
 let gw: TestGateway
@@ -676,48 +668,36 @@ describe('resume position and duration', () => {
   it('returns the stored original language of a movie', async () => {
     const movie = await insertMovie({ originalLanguage: 'ja' })
     await attachClaimedFile({ movieId: movie.id })
-    const lookup = vi.spyOn(ctx.tmdb!, 'getMovieOriginalLanguage')
 
     const playback = await cinemaClient(alice.headers).getPlayback({
       target: movieRef(movie.id),
     })
     expect(playback.originalLanguage).toBe('ja')
-    expect(lookup).not.toHaveBeenCalled()
-    lookup.mockRestore()
   })
 
-  it('looks up and keeps the original language of an older series once', async () => {
+  it("returns the stored original language of an episode's series", async () => {
     const { series, episode } = await insertEpisode()
+    await ctx.db
+      .update(cinemaSeries)
+      .set({ originalLanguage: 'ko' })
+      .where(eq(cinemaSeries.id, series.id))
     await attachClaimedFile({ episodeId: episode.id })
-    const lookup = vi
-      .spyOn(ctx.tmdb!, 'getSeriesOriginalLanguage')
-      .mockResolvedValue('ko')
-    const client = cinemaClient(alice.headers)
 
-    const first = await client.getPlayback({ target: episodeRef(episode.id) })
-    const second = await client.getPlayback({ target: episodeRef(episode.id) })
-    expect(first.originalLanguage).toBe('ko')
-    expect(second.originalLanguage).toBe('ko')
-    expect(lookup).toHaveBeenCalledTimes(1)
-    expect(lookup).toHaveBeenCalledWith(series.tmdbId)
-    lookup.mockRestore()
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: episodeRef(episode.id),
+    })
+    expect(playback.originalLanguage).toBe('ko')
   })
 
-  it('plays with no original language when TMDB fails', async () => {
+  it('plays a title with no original language', async () => {
     const movie = await insertMovie()
     await attachClaimedFile({ movieId: movie.id })
-    const lookup = vi
-      .spyOn(ctx.tmdb!, 'getMovieOriginalLanguage')
-      .mockRejectedValue(new Error('down'))
-    const logs = captureLogs()
 
     const playback = await cinemaClient(alice.headers).getPlayback({
       target: movieRef(movie.id),
     })
     expect(playback.originalLanguage).toBe('')
     expect(playback.sources).toHaveLength(1)
-    lookup.mockRestore()
-    logs.restore()
   })
 
   it('describes the episode, its series, and the next playable episode', async () => {
