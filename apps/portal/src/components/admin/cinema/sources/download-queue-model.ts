@@ -1,11 +1,15 @@
 // Pure queue ordering, tier classification, and worker slot modeling for the Downloads view.
+import { create } from '@bufbuild/protobuf'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CopyQueueEntrySchema,
   DownloadJobKind,
   DownloadJobStatus,
+  DownloadStep,
   RequestMode,
   RequestPriority,
+  type CopyQueueEntry,
   type DownloadJob,
   type DownloadJobEvent,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -148,6 +152,13 @@ export interface QueuedTitleGroup {
   items: QueuedJobEntry[]
 }
 
+/** A title in the downloader's copy queue, with its job while that is still open. */
+export interface CopyQueueRow {
+  entry: CopyQueueEntry
+  /** Set for an upgrade or re-download, null for a new title. */
+  job: EnrichedJob | null
+}
+
 export interface CatalogLookup {
   key: string
   query: string
@@ -278,6 +289,32 @@ export function tierMetaFor(key: QueueTierKey): QueueTierMeta {
 
 function createdMs(job: DownloadJob): number {
   return job.createdAt ? timestampMs(job.createdAt) : 0
+}
+
+/**
+ * Joins the downloader's copy queue with the open jobs. A job at its Copying step always gets a
+ * row, also while the downloader's status is unknown. Jobs with a row hold no worker slot, so show
+ * them nowhere else.
+ */
+export function buildCopyQueue(
+  entries: CopyQueueEntry[],
+  activeJobs: ReadonlyMap<string, EnrichedJob>,
+): CopyQueueRow[] {
+  const rows = entries.map((entry) => ({
+    entry,
+    job: activeJobs.get(entry.jobId) ?? null,
+  }))
+  const listed = new Set(entries.map((entry) => entry.jobId))
+  for (const [jobId, job] of activeJobs) {
+    if (!listed.has(jobId) && job.job.step === DownloadStep.COPYING) {
+      const { displayTitle } = job.job
+      rows.push({
+        entry: create(CopyQueueEntrySchema, { jobId, displayTitle }),
+        job,
+      })
+    }
+  }
+  return rows
 }
 
 /** Places downloading jobs into stable worker slots and fills remaining capacity with idle slots. */

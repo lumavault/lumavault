@@ -47,6 +47,7 @@ const STATUS: DownloaderStatusValue = {
   conversionsRunning: 0,
   conversionsWaiting: 0,
   oldestConversionWaitSeconds: 0,
+  copyQueue: [],
 }
 
 function setup() {

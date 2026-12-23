@@ -1,4 +1,4 @@
-// What a running job's progress bar shows: its conversion step, its saving, or its download.
+// What a running job's progress bar shows: its conversion step, copies, saving, or download.
 import {
   DownloadStep,
   type DownloadJob,
@@ -46,8 +46,8 @@ function speedDetail(bytesPerSecond: bigint, secondsLeft: number | undefined) {
 }
 
 /**
- * A running job's progress: the conversion step's or the saving pass's while the downloader
- * reports one, nothing for the other steps after the fetch, and the download's before that.
+ * A running job's progress: the conversion step's, the copies' or the saving pass's while the
+ * downloader reports one, nothing for the other steps after the fetch, and the download's before that.
  */
 export function runningJobProgress(
   job: DownloadJob,
@@ -65,6 +65,17 @@ export function runningJobProgress(
         conversion.secondsLeft === undefined
           ? null
           : formatTimeLeft(conversion.secondsLeft),
+    }
+  }
+  const copy = live?.copy
+  if (copy) {
+    return {
+      percent: copy.percent,
+      label: STEP_LABELS[DownloadStep.COPYING],
+      detail:
+        copy.secondsLeft === undefined
+          ? null
+          : formatTimeLeft(copy.secondsLeft),
     }
   }
   const saving = live?.saving

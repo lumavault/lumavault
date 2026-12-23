@@ -35,6 +35,8 @@ export interface SeedContext {
   readonly adminEmail?: string
   readonly mail: SeedMail
   readonly log: (line: string) => void
+  /** Ends a scenario that otherwise runs until Ctrl-C. */
+  readonly signal?: AbortSignal
 }
 
 export type SeedScenario = (ctx: SeedContext) => Promise<void>

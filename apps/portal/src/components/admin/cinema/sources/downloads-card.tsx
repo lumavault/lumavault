@@ -24,6 +24,7 @@ import { DataTable } from '@lumavault/ui/data-table'
 import { createConnectQueryKey, useQueryClient } from '@lumavault/ui/rpc'
 import { useShortcutAction } from '@lumavault/ui/shortcuts'
 import { CancelDownloadDialog } from '#/components/admin/cinema/sources/cancel-download-dialog'
+import { CopyQueueList } from '#/components/admin/cinema/sources/copy-queue-list'
 import { DownloadJobSheet } from '#/components/admin/cinema/sources/download-job-sheet'
 import {
   createDownloadJobsColumns,
@@ -31,6 +32,7 @@ import {
   DOWNLOAD_STATUS_OPTIONS,
 } from '#/components/admin/cinema/sources/download-jobs-columns'
 import {
+  buildCopyQueue,
   buildQueueTiers,
   buildWorkerSlots,
   type EnrichedJob,
@@ -146,14 +148,30 @@ export function DownloadsCard({
   // The Portal's one live stats stream: the slot panel, worker dialog, and job sheet read it.
   const liveStats = useDownloadStats()
   const activeMedia = useActiveJobMedia(activeJobs)
-  const slots = React.useMemo(
-    () => buildWorkerSlots(activeMedia.downloading, liveStats.slotCount),
-    [activeMedia.downloading, liveStats.slotCount],
+  const copyQueue = React.useMemo(
+    () =>
+      buildCopyQueue(
+        liveStats.downloader?.copyQueue ?? [],
+        activeMedia.byJobId,
+      ),
+    [liveStats.downloader, activeMedia.byJobId],
   )
-  const tiers = React.useMemo(
-    () => buildQueueTiers(activeMedia.queued),
-    [activeMedia.queued],
-  )
+  const { slots, tiers } = React.useMemo(() => {
+    const copying = new Set(copyQueue.map(({ entry }) => entry.jobId))
+    const notCopying = ({ job }: EnrichedJob) => !copying.has(job.id)
+    return {
+      slots: buildWorkerSlots(
+        activeMedia.downloading.filter(notCopying),
+        liveStats.slotCount,
+      ),
+      tiers: buildQueueTiers(activeMedia.queued.filter(notCopying)),
+    }
+  }, [
+    copyQueue,
+    activeMedia.downloading,
+    activeMedia.queued,
+    liveStats.slotCount,
+  ])
   const nextQueued = React.useMemo(() => {
     // A job waiting for its torrent keeps its place, but the jobs behind it start first.
     for (const { items } of tiers) {
@@ -276,6 +294,13 @@ export function DownloadsCard({
                 nextQueued={nextQueued}
                 onInspectWorker={() => setWorkerInfoOpen(true)}
                 onInspectSlot={handleInspectSlot}
+                onOpenTimeline={setOpenJob}
+                onCancel={setCancelJob}
+              />
+              <CopyQueueList
+                rows={copyQueue}
+                downloaderKnown={liveStats.downloader !== undefined}
+                liveJobs={liveStats.jobs}
                 onOpenTimeline={setOpenJob}
                 onCancel={setCancelJob}
               />
