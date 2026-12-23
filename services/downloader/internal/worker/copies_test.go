@@ -270,6 +270,29 @@ func TestHDRCopiesAreMadeLastAndAddedRunByRun(t *testing.T) {
 	}
 }
 
+func TestANewTitleHoldsSpaceForItsLargestRunOnly(t *testing.T) {
+	queued := func(kind cinemav1.CopyKind, hevc bool, mbps int64) queuedCopy {
+		return queuedCopy{Kind: kind, Copy: convert.Copy{HEVC: hevc, MaxBitrate: mbps * 1e6}}
+	}
+	h264 := []queuedCopy{queued(kind720, false, 5), queued(kind480, false, 2)}
+	hdr := []queuedCopy{queued(hdr1080, true, 10), queued(hdr720, true, 6)}
+	all := slices.Concat(h264, hdr, []queuedCopy{queued(hdr4K, true, 30)})
+	for _, tt := range []struct {
+		name   string
+		copies []queuedCopy
+		want   uint64
+	}{
+		{"none", nil, 0},
+		{"H.264 only", h264, 7e6},
+		{"with the smaller HDR copies", slices.Concat(h264, hdr), 16e6},
+		{"with the 4K copy", all, 30e6},
+	} {
+		if got := largestRunBytes(tt.copies, 8*time.Second); got != tt.want {
+			t.Errorf("%s: %d bytes, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestWithoutAGPUATitleFinishesWithItsOtherCopies(t *testing.T) {
 	path, _ := localFile(t, 1000)
 	api := hdrCopyAPI(task("job-1", "link"), upgradeTask("job-2", "link"))

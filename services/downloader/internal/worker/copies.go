@@ -77,6 +77,17 @@ func copyBytes(copies []queuedCopy, length time.Duration) uint64 {
 	return uint64(math.Ceil(bytes))
 }
 
+// largestRunBytes is the most scratch space any one run of copies takes.
+func largestRunBytes(copies []queuedCopy, length time.Duration) uint64 {
+	var most uint64
+	for len(copies) > 0 {
+		run := firstRun(copies)
+		most = max(most, copyBytes(run, length))
+		copies = copies[len(run):]
+	}
+	return most
+}
+
 // queueCopies moves the uploaded video of a job about to finish to the copy queue and names its
 // copies in finish. It returns nil, and the title finishes without copies, when there are none to
 // make or the queue has no room.
@@ -86,7 +97,7 @@ func (w *Worker) queueCopies(finish *cinemav1.FinishDownloadJobRequest, video st
 	}
 	e := &copyEntry{
 		JobID: finish.GetJobId(), LeaseToken: finish.GetLeaseToken(), Name: finish.GetFilename(),
-		QueuedAt: time.Now(), Bytes: uint64(q.VideoBytes) + copyBytes(copies, q.Duration), Copies: copies,
+		QueuedAt: time.Now(), Bytes: uint64(q.VideoBytes) + largestRunBytes(copies, q.Duration), Copies: copies,
 	}
 	ok, err := w.copies.take(e, video, nil, w.disk)
 	switch {

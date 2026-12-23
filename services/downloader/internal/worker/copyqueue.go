@@ -34,7 +34,9 @@ type copyEntry struct {
 	// Name is the file's name in the library, for the logs.
 	Name     string
 	QueuedAt time.Time
-	// Bytes is the video's size plus every copy's at its peak rate.
+	// Bytes is the most scratch space the entry takes at once, with copies at their peak rate: a new
+	// title's video and largest run, since each run's copies are added and deleted before the next,
+	// or an upgrade's files and all its copies, which it adds together at its finish.
 	Bytes uint64
 	// Copies are those left, in the order the API planned them.
 	Copies []queuedCopy
@@ -74,14 +76,18 @@ func (e *copyEntry) encoded() bool {
 	return !slices.ContainsFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
 }
 
-// nextRun is the part of Copies the next ffmpeg run makes, empty when every copy is made. All H.264
-// copies share a run, the smaller HEVC copies share another, and the 4K HEVC copy has its own.
+// nextRun is the part of Copies the next ffmpeg run makes, empty when every copy is made.
 func (e *copyEntry) nextRun() []queuedCopy {
 	start := slices.IndexFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
 	if start < 0 {
 		return nil
 	}
-	left := e.Copies[start:]
+	return firstRun(e.Copies[start:])
+}
+
+// firstRun is the part of left, which is not empty, that one ffmpeg run makes. All H.264 copies share
+// a run, the smaller HEVC copies share another, and the 4K HEVC copy has its own.
+func firstRun(left []queuedCopy) []queuedCopy {
 	alone := func(c queuedCopy) bool { return c.Kind == cinemav1.CopyKind_COPY_KIND_HEVC_4K }
 	end := slices.IndexFunc(left, func(c queuedCopy) bool {
 		return c.Copy.HEVC != left[0].Copy.HEVC || alone(c) != alone(left[0])
