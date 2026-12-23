@@ -159,6 +159,17 @@ describe('planLadder', () => {
       const all = videos(original, 'h264_480p', largest)
       expect(rungs(all, APPLE_TV, null)).toEqual([largest, 'h264_480p'])
     }
+    // An HDR original in H.264 gets no copy at its own size, so its 720p copy is the largest.
+    const h264Hdr = {
+      objectId: 'h264_1080p_hdr',
+      layout: videoLayout({ ...VIDEOS.h264_1080p, videoRange: 'pq' }),
+    }
+    const small = [h264Hdr, ...videos('h264_480p')]
+    expect(rungs(small, APPLE_TV, null)).toEqual(['h264_1080p_hdr'])
+    expect(rungs([...small, ...videos('h264_720p')], APPLE_TV, null)).toEqual([
+      'h264_720p',
+      'h264_480p',
+    ])
     // Chrome plays AV1 but not HDR on this screen, so it takes the copies there are.
     const av1 = videos('av1_4k_hdr', 'h264_480p')
     expect(rungs(av1, { ...CHROME_SDR, hdr: true }, null)).toEqual([

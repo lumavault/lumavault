@@ -123,13 +123,18 @@ function originalLadderOf(
 }
 
 // Copies arrive one at a time, so the first ones can be far smaller than the original. The largest
-// is at the original's own tier, or 1080p for a 4K original.
+// is at the original's own tier, or one below for a 4K or H.264 original.
 function hasLargestH264Copy(
   original: LadderVideo | undefined,
   h264Ladder: readonly LadderVideo[],
 ): boolean {
   const tier = videoTier(original?.layout)
-  const largest = tier === '4k' ? '1080p' : tier
+  if (tier === null) {
+    return false
+  }
+  const startsBelow =
+    tier === '4k' || videoCodecName(original?.layout?.codec) === 'h264'
+  const largest = TIERS[TIERS.indexOf(tier) + (startsBelow ? 1 : 0)]
   return h264Ladder.some(({ layout }) => videoTier(layout) === largest)
 }
 
