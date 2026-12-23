@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createSource } from '#/data/cinema/source/create-source.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -111,7 +112,7 @@ interface FileOptions {
   ruleVersion?: number | null
   hls?: boolean
   matched?: boolean
-  /** The audio language the job that made the file asked for. */
+  /** The title's saved main audio language. */
   audioLanguage?: string
 }
 
@@ -153,9 +154,16 @@ async function addMovieFile(options: FileOptions = {}) {
       priority: 'medium',
       status: 'ready',
       mediaFileId: file!.id,
-      requestedAudioLanguage: options.audioLanguage ?? null,
-      whenAudioMissing: 'stop',
+      // The job's own language is not what a re-download asks for.
+      requestedAudioLanguage: 'fr',
     })
+  }
+  if (options.audioLanguage) {
+    await createTitleAudioIfNone(
+      ctx.db,
+      { kind: 'movie', tmdbId },
+      options.audioLanguage,
+    )
   }
   return { tmdbId, fileId: file!.id }
 }
@@ -324,10 +332,14 @@ describe('redownloadOldFiles', () => {
       ])
       expect((await fileRow(file.fileId))!.backfillState).toBe('queued')
     }
-    // The re-download asks for the audio the original job asked for.
+    // The re-download asks for the title's saved audio, else its original language.
     expect((await redownloadsFor(unversioned.tmdbId))[0]).toMatchObject({
       audioLanguage: 'hi',
       requestedAudioLanguage: 'hi',
+    })
+    expect((await redownloadsFor(hls.tmdbId))[0]).toMatchObject({
+      audioLanguage: null,
+      originalLanguage: 'en',
     })
     expect(await redownloadsFor(current.tmdbId)).toHaveLength(0)
     expect((await fileRow(current.fileId))!.backfillState).toBeNull()

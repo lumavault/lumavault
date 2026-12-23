@@ -5,11 +5,12 @@ import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create
 import type {
   DownloadJobRow,
   DownloadTarget,
-  MissingAudioValue,
 } from '#/data/cinema/download-job/types.js'
 import { markDownloadJobUnavailable } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { QualityPresetValue } from '#/data/cinema/media-file/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
+import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
+import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import {
@@ -32,7 +33,7 @@ import { fetchSourceStreams, tmdbClientFor } from './fan-out.js'
 import { loadQualitySettings } from './quality-settings.js'
 import { toStoredCandidate } from './stored-candidate.js'
 
-/** A stored file to fetch again, with the title and audio choice its job carries. */
+/** A stored file to fetch again, with the title its job carries. */
 export interface RedownloadInput {
   target: DownloadTarget
   /** The movie title, or the series title for an episode. */
@@ -42,10 +43,6 @@ export interface RedownloadInput {
   matchedPreset: QualityPresetValue | null
   /** The stored copy's runtime, null when it was never probed. */
   durationMs: bigint | null
-  /** ISO 639-1 code the job that made the file asked for, null for the original language. */
-  audioLanguage: string | null
-  /** Null falls back to the default. */
-  whenAudioMissing: MissingAudioValue | null
 }
 
 /**
@@ -70,9 +67,25 @@ export function meetsPreset(
 }
 
 /**
+ * The audio a job replacing a title's stored copy asks for: the title's main audio language,
+ * null for the original one, and never a fallback to another language.
+ */
+export async function replacementAudioChoice(
+  db: DbOrTx,
+  target: DownloadTarget,
+) {
+  const audio = await getTitleAudio(db, audioTitleOf(target))
+  return {
+    audioLanguage: audio?.language ?? null,
+    whenAudioMissing: 'stop' as const,
+  }
+}
+
+/**
  * Queues a lowest-priority re-download of a stored file, with the releases that reach its
  * preset (or the upgrade preset when it was never probed) or better. The job is always created once a
- * source answers: with no release at the target it ends Unavailable with the reason. onCreated
+ * source answers: with no release at the target it ends Unavailable with the reason. It asks for
+ * the title's main audio language and never falls back to another one. onCreated
  * runs in the job's transaction, so callers can record the job with it atomically.
  */
 export async function queueRedownload(
@@ -97,6 +110,7 @@ export async function queueRedownload(
       sourceOf.set(candidate, r.source)
     }
   }
+  const audioChoice = await replacementAudioChoice(ctx.db, input.target)
   let kept: StoredCandidate[] = []
   let originalLanguage: string | null = null
   if (sourceOf.size > 0) {
@@ -105,10 +119,7 @@ export async function queueRedownload(
       tmdbClientFor(ctx),
       input.target,
       { preset },
-      {
-        audioLanguage: input.audioLanguage,
-        whenAudioMissing: input.whenAudioMissing ?? 'fall_back_to_english',
-      },
+      audioChoice,
     )
     originalLanguage = context.originalLanguage
     // The stored copy's own duration judges sizes better than the TMDB runtime.
@@ -141,12 +152,9 @@ export async function queueRedownload(
       kind: 'redownload',
       priority: REDOWNLOAD_JOB_PRIORITY,
       mode: 'when_ready',
-      audioLanguage: input.audioLanguage,
+      ...audioChoice,
       // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
       originalLanguage,
-      ...(input.whenAudioMissing
-        ? { whenAudioMissing: input.whenAudioMissing }
-        : {}),
       // An empty list stays unranked, so the job can be ended below.
       ...(kept.length > 0 ? { candidates: kept } : {}),
     })

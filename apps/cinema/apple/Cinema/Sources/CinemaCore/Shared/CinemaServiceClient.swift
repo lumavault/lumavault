@@ -39,6 +39,10 @@ public protocol CinemaLibraryClient: Sendable {
         target: PlaybackTarget,
         watched: Bool
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse
+    // The TMDB IDs of every title on the caller's My List.
+    func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse
+    func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws
+    func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws
 }
 
 public final class ConnectCinemaLibraryClient: CinemaLibraryClient, Sendable {
@@ -131,5 +135,24 @@ public final class ConnectCinemaLibraryClient: CinemaLibraryClient, Sendable {
         request.target = target.playableRef
         request.watched = watched
         return try await client.setWatched(request: request, headers: [:]).result.get()
+    }
+
+    public func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse {
+        try await client.getMyListIds(
+            request: Lumavault_Cinema_V1_GetMyListIdsRequest(),
+            headers: [:]
+        ).result.get()
+    }
+
+    public func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {
+        var request = Lumavault_Cinema_V1_AddToMyListRequest()
+        request.title = title
+        _ = try await client.addToMyList(request: request, headers: [:]).result.get()
+    }
+
+    public func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {
+        var request = Lumavault_Cinema_V1_RemoveFromMyListRequest()
+        request.title = title
+        _ = try await client.removeFromMyList(request: request, headers: [:]).result.get()
     }
 }

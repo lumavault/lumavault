@@ -11,7 +11,6 @@ import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import {
   and,
   asc,
-  desc,
   eq,
   exists,
   isNotNull,
@@ -61,8 +60,7 @@ export function titleHasActiveJob(
  * Matched downloaded files made by a conversion rule older than ruleVersion, or before versions
  * were recorded, that are not queued or failed in the backfill and whose title has no active job.
  * Oldest first, with at most limitPerShow episodes of one show and none of skipShows (TMDB series
- * IDs). Files added with the ingest tool have no job and are left alone. Each carries the audio
- * choice of the newest job that made it.
+ * IDs). Files added with the ingest tool have no job and are left alone.
  */
 export async function getRedownloadableMediaFiles(
   db: DbOrTx,
@@ -75,17 +73,6 @@ export async function getRedownloadableMediaFiles(
 ): Promise<RedownloadableMediaFile[]> {
   const f = cinemaMediaFiles
   const job = cinemaDownloadJobs
-  const madeBy = db
-    .select({
-      id: job.id,
-      audioLanguage: job.requestedAudioLanguage,
-      whenAudioMissing: job.whenAudioMissing,
-    })
-    .from(job)
-    .where(eq(job.mediaFileId, f.id))
-    .orderBy(desc(job.createdAt))
-    .limit(1)
-    .as('made_by')
   const old = db
     .select({
       id: f.id,
@@ -138,30 +125,22 @@ export async function getRedownloadableMediaFiles(
         title: cinemaEpisodes.title,
       },
       series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
-      madeBy: {
-        id: madeBy.id,
-        audioLanguage: madeBy.audioLanguage,
-        whenAudioMissing: madeBy.whenAudioMissing,
-      },
     })
     .from(old)
     .innerJoin(f, eq(f.id, old.id))
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, f.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
-    .innerJoinLateral(madeBy, sql`true`)
     .where(or(isNull(old.seriesId), lte(old.placeInShow, filter.limitPerShow)))
     .orderBy(asc(f.addedAt), asc(f.id))
     .limit(filter.limit)
 
   return rows.flatMap<RedownloadableMediaFile>(
-    ({ file, movie, episode, series, madeBy }) => {
+    ({ file, movie, episode, series }) => {
       const base = {
         mediaFileId: file.id,
         matchedPreset: file.matchedPreset,
         durationMs: file.durationMs,
-        audioLanguage: madeBy.audioLanguage,
-        whenAudioMissing: madeBy.whenAudioMissing,
       }
       if (movie) {
         return [

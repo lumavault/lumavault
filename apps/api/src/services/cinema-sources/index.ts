@@ -36,6 +36,7 @@ export {
 export {
   meetsPreset,
   queueRedownload,
+  replacementAudioChoice,
   type RedownloadInput,
   type RedownloadOutcome,
 } from './redownload.js'

@@ -34,6 +34,9 @@ type AudioTrack struct {
 type HLS struct {
 	VideoPath string
 	Tracks    []AudioTrack
+	// DolbyVisionProfile is the source's, zero without Dolby Vision. The video piece does not say,
+	// since ffmpeg leaves the Dolby Vision header out of an MP4.
+	DolbyVisionProfile int
 }
 
 // audioPiece is how one audio stream of the source becomes an HLS audio piece.

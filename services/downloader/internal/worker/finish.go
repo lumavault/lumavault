@@ -16,8 +16,8 @@ type finisher interface {
 	FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDownloadJobRequest) (*cinemav1.FinishDownloadJobResponse, error)
 }
 
-// finishRetryCodes are the FinishDownloadJob failures that may pass within seconds: the title
-// changing mid-finish, a lost reply, or a TMDB or Postgres blip.
+// finishRetryCodes are the failures of FinishDownloadJob and the copy calls that may pass within
+// seconds: the title changing mid-finish, a lost reply, or a TMDB or Postgres blip.
 var finishRetryCodes = map[connect.Code]bool{
 	connect.CodeAborted:           true,
 	connect.CodeUnavailable:       true,
@@ -33,18 +33,26 @@ var finishRetryCodes = map[connect.Code]bool{
 func finishWithRetry(ctx context.Context, api finisher, req *cinemav1.FinishDownloadJobRequest, delays []time.Duration, shutdownBudget time.Duration, log *slog.Logger) (*cinemav1.FinishDownloadJobResponse, error) {
 	budgetCtx, stop := withShutdownBudget(ctx, shutdownBudget)
 	defer stop()
+	return callWithRetry(budgetCtx, "finishing", delays, log, func(ctx context.Context) (*cinemav1.FinishDownloadJobResponse, error) {
+		return api.FinishDownloadJob(ctx, req)
+	})
+}
+
+// callWithRetry makes one API call, waiting each of delays in turn before another try while it
+// fails with a code in finishRetryCodes. It returns the last error when ctx ends.
+func callWithRetry[T any](ctx context.Context, what string, delays []time.Duration, log *slog.Logger, call func(ctx context.Context) (T, error)) (T, error) {
 	for try := 0; ; try++ {
-		rpcCtx, cancel := context.WithTimeout(budgetCtx, constants.RPCTimeout)
-		res, err := api.FinishDownloadJob(rpcCtx, req)
+		rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
+		res, err := call(rpcCtx)
 		cancel()
 		if err == nil || try == len(delays) || !finishRetryCodes[connect.CodeOf(err)] {
 			return res, err
 		}
-		log.Warn("finishing failed, retrying", "attempt", try+1, "wait", delays[try], "err", err)
+		log.Warn(what+" failed, retrying", "attempt", try+1, "wait", delays[try], "err", err)
 		select {
 		case <-time.After(delays[try]):
-		case <-budgetCtx.Done():
-			return nil, err
+		case <-ctx.Done():
+			return res, err
 		}
 	}
 }

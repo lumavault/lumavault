@@ -134,6 +134,20 @@ export async function linkMediaFileToTarget(
   }
 }
 
+/**
+ * Makes a media file stop naming its MP4, so it plays only from its HLS pieces. Queue the MP4
+ * for release in the same transaction, or nothing points at its bytes any more.
+ */
+export async function clearMediaFileMp4(
+  db: DbOrTx,
+  mediaFileId: string,
+): Promise<void> {
+  await db
+    .update(cinemaMediaFiles)
+    .set({ objectId: null })
+    .where(eq(cinemaMediaFiles.id, mediaFileId))
+}
+
 /** Records when the upgrade worker last looked for a better copy of a file. */
 export async function setMediaFileUpgradeCheckedAt(
   db: DbOrTx,

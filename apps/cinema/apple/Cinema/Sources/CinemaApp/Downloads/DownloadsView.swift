@@ -48,27 +48,13 @@ struct DownloadsView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $openSeriesID) { seriesID in
             if let model {
-                SavedSeasonView(seriesID: seriesID, model: model, router: router)
+                SavedSeasonView(seriesID: seriesID, model: model, router: router, isOnline: starter != nil)
             }
         }
         .task {
             await model?.loadIfNeeded()
         }
-        .confirmationDialog(
-            "Delete download?",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { entry in
-            Button("Delete Download", role: .destructive) {
-                Task { await model?.delete(entry) }
-            }
-        } message: { entry in
-            Text("\(DownloadRowText.deleteName(entry)) will be removed from this device.")
-        }
+        .deleteDownloadDialog($pendingDelete, model: model)
         .alert(
             startMessage ?? "",
             isPresented: Binding(
@@ -156,6 +142,9 @@ struct DownloadsView: View {
                     pendingDelete = entry
                 }
             }
+            .cardMenu(items: CardMenu.items(for: .download(entry, isOnline: starter != nil), myList: nil)) {
+                DownloadMenu.perform($0, router: router) { pendingDelete = entry }
+            }
     }
 
     @ViewBuilder
@@ -176,6 +165,45 @@ struct DownloadsView: View {
         }
         .padding(24)
         Spacer()
+    }
+}
+
+// Runs a download row's menu. These rows also show without the server, so they act through
+// the router and the tab's own delete confirmation.
+@MainActor
+enum DownloadMenu {
+    static func perform(_ action: CardMenuAction, router: CinemaRouter, delete: () -> Void) {
+        switch action {
+        case .play(let target, let fromBeginning):
+            router.play(target, fromBeginning: fromBeginning)
+        case .open(let route):
+            router.open(route)
+        case .deleteDownload:
+            delete()
+        case .playNextEpisode, .setWatched, .setOnMyList:
+            break
+        }
+    }
+}
+
+extension View {
+    // Confirms before a download leaves the device.
+    func deleteDownloadDialog(_ pending: Binding<DownloadEntry?>, model: DownloadsViewModel?) -> some View {
+        confirmationDialog(
+            "Delete download?",
+            isPresented: Binding(
+                get: { pending.wrappedValue != nil },
+                set: { if !$0 { pending.wrappedValue = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pending.wrappedValue
+        ) { entry in
+            Button("Delete Download", role: .destructive) {
+                Task { await model?.delete(entry) }
+            }
+        } message: { entry in
+            Text("\(DownloadRowText.deleteName(entry)) will be removed from this device.")
+        }
     }
 }
 

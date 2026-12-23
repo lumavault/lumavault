@@ -63,6 +63,12 @@ struct TVSearchView: View {
             moviesModel.updateSearch(newValue)
             seriesModel.updateSearch(newValue)
         }
+        .onChange(of: router.playbackRevision) { _, _ in
+            Task {
+                await moviesModel.refresh()
+                await seriesModel.refresh()
+            }
+        }
     }
 
     private func resultSection(title: String, items: [BrowseCard]) -> some View {
@@ -84,20 +90,7 @@ struct TVSearchView: View {
                             )
                         }
                         .buttonStyle(.card)
-                        .contextMenu {
-                            if case .movie(let movieID) = card.route {
-                                Button {
-                                    router.play(.movie(id: movieID))
-                                } label: {
-                                    Label("Play", systemImage: "play.fill")
-                                }
-                            }
-                            Button {
-                                open(card.route)
-                            } label: {
-                                Label("View Details", systemImage: "info.circle")
-                            }
-                        }
+                        .cardMenu(card.menu)
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(card.title)

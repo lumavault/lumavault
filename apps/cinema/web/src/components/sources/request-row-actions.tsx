@@ -7,8 +7,9 @@ import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
 import { AudioLanguageDialog } from '#/components/sources/audio-language-dialog'
 import {
+  cancelledLabel,
   isActiveStep,
-  isUnavailableStep,
+  isEndedStep,
   stepLabel,
 } from '#/components/sources/my-requests'
 import { ReadyLink } from '#/components/sources/ready-link'
@@ -43,7 +44,9 @@ export function StepText({
           className={cn('text-primary', compact ? 'size-3.5' : 'size-4')}
         />
       ) : null}
-      {stepLabel(step)}
+      {step === ViewerStep.CANCELLED
+        ? cancelledLabel(request.cancelledBy)
+        : stepLabel(step)}
     </span>
   )
 }
@@ -90,7 +93,7 @@ export function RowActions({
       {request.step === ViewerStep.READY ? (
         <ReadyLink request={request} label={label} className={actionClass} />
       ) : null}
-      {isUnavailableStep(request.step) && target ? (
+      {isEndedStep(request.step) && target ? (
         <>
           <Button
             variant="secondary"

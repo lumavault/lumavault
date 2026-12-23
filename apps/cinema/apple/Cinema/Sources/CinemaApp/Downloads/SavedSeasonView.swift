@@ -9,6 +9,9 @@ struct SavedSeasonView: View {
     let seriesID: String
     let model: DownloadsViewModel
     let router: CinemaRouter
+    // False offline, where title pages can't load.
+    let isOnline: Bool
+    @State private var pendingDelete: DownloadEntry?
     @State private var sections: [SavedSeasonSection] = []
     // Kept from when the view opened, so deleting the last download leaves the title in place.
     @State private var seriesTitle = ""
@@ -44,12 +47,24 @@ struct SavedSeasonView: View {
                     ForEach(sections) { section in
                         Section {
                             ForEach(section.rows) { row in
+                                let liveEntry = row.entry.flatMap { model.engine.entry($0.id) }
                                 SavedEpisodeRow(
                                     row: row,
-                                    liveEntry: row.entry.flatMap { model.engine.entry($0.id) },
+                                    liveEntry: liveEntry,
                                     onPlay: { router.play(.episode(id: row.episode.id)) }
                                 )
                                 .listRowBackground(CinemaTheme.background)
+                                .cardMenu(items: CardMenu.items(
+                                    for: .savedEpisode(
+                                        id: row.episode.id,
+                                        seriesID: seriesID,
+                                        entry: liveEntry,
+                                        isOnline: isOnline
+                                    ),
+                                    myList: nil
+                                )) {
+                                    DownloadMenu.perform($0, router: router) { pendingDelete = liveEntry }
+                                }
                             }
                         } header: {
                             Text(section.title)
@@ -63,6 +78,7 @@ struct SavedSeasonView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .deleteDownloadDialog($pendingDelete, model: model)
         .task(id: reloadKey) {
             if seriesTitle.isEmpty {
                 seriesTitle = currentSeriesTitle

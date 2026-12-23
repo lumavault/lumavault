@@ -43,7 +43,7 @@ func TestReleaseGivesTheSlotToOtherJobsBeforeLowPriority(t *testing.T) {
 				l.release()
 			}
 			// The low priority conversion waits longest, yet the other one goes first.
-			go take("redownload", WithLowPriority(context.Background()))
+			go take("redownload", WithPriority(context.Background(), PriorityRedownload))
 			waitFor(t, "the re-download to wait", func() bool { return c.Queue().Waiting == 1 })
 			go take("request", context.Background())
 			waitFor(t, "the request to wait", func() bool { return c.Queue().Waiting == 2 })
@@ -56,6 +56,39 @@ func TestReleaseGivesTheSlotToOtherJobsBeforeLowPriority(t *testing.T) {
 			// still be under way.
 			waitFor(t, "every slot to be released", func() bool { return c.Queue() == Queue{} })
 		})
+	}
+}
+
+func TestTheHeavyLaneServesOriginalsThenNewTitlesCopiesThenTheRest(t *testing.T) {
+	c := New(1)
+	if err := c.heavy.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	order := make(chan Priority, 4)
+	// The lowest in line waits longest.
+	for i, p := range []Priority{PriorityOtherCopy, PriorityNewCopy, PriorityRedownload, PriorityJob} {
+		go func() {
+			if err := c.heavy.acquire(WithPriority(context.Background(), p)); err != nil {
+				t.Error(err)
+			}
+			order <- p
+			c.heavy.release()
+		}()
+		waitFor(t, "the conversion to wait", func() bool {
+			c.heavy.mu.Lock()
+			defer c.heavy.mu.Unlock()
+			return len(c.heavy.waiters) == i+1
+		})
+	}
+	// Copies wait for hours as a rule, so only the two originals count.
+	if q := c.Queue(); q.Running != 1 || q.Waiting != 2 {
+		t.Errorf("Queue() = %+v, want one running and the two originals waiting", q)
+	}
+	c.heavy.release()
+	for _, want := range []Priority{PriorityJob, PriorityRedownload, PriorityNewCopy, PriorityOtherCopy} {
+		if got := <-order; got != want {
+			t.Errorf("slot went to priority %d, want %d", got, want)
+		}
 	}
 }
 
@@ -115,7 +148,7 @@ func TestOCRTakesALightSlot(t *testing.T) {
 
 func TestLowPriorityTakesAFreeSlotAtOnce(t *testing.T) {
 	c := New(1)
-	if err := c.light.acquire(WithLowPriority(context.Background())); err != nil {
+	if err := c.light.acquire(WithPriority(context.Background(), PriorityRedownload)); err != nil {
 		t.Fatal(err)
 	}
 	if q := c.Queue(); q.Running != 1 {
@@ -130,7 +163,7 @@ func TestCancelledWaiterLeavesTheQueue(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { done <- c.light.acquire(WithLowPriority(ctx)) }()
+	go func() { done <- c.light.acquire(WithPriority(ctx, PriorityRedownload)) }()
 	waitFor(t, "the waiter", func() bool { return c.Queue().Waiting == 1 })
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {

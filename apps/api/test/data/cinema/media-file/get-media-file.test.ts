@@ -19,6 +19,7 @@ import {
   addFileWithObjects,
   addMovie,
   OBJECTS_TOTAL_BYTES,
+  releaseObject,
 } from '#test/support/cinema-objects.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -83,5 +84,19 @@ describe('media file sizes', () => {
 
     expect(summary?.totalSizeBytes).toBe(OBJECTS_TOTAL_BYTES * 2n)
     expect(summary?.totalEpisodeCount).toBe(2)
+  })
+
+  it('leaves released objects out of file and series sizes alike', async () => {
+    const { series, episode } = await addEpisode(database, 6, 1)
+    const { mediaFileId, mp4 } = await addFileWithObjects(database, {
+      episodeId: episode.id,
+    })
+    await releaseObject(database, mp4)
+
+    const file = await getMediaFileById(database.db, mediaFileId)
+    const summary = await getPlayableSeriesById(database.db, series.id, userId)
+
+    expect(file?.sizeBytes).toBe(OBJECTS_TOTAL_BYTES - 1000n)
+    expect(summary?.totalSizeBytes).toBe(file?.sizeBytes)
   })
 })
