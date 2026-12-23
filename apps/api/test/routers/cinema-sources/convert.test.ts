@@ -430,7 +430,8 @@ describe('waiting for disk', () => {
 describe('conversion steps', () => {
   it.each([
     ['waiting_for_conversion', DownloadStep.WAITING_FOR_CONVERSION],
-    ['finishing_conversion', DownloadStep.FINISHING_CONVERSION],
+    ['converting_audio', DownloadStep.CONVERTING_AUDIO],
+    ['extracting_subtitles', DownloadStep.EXTRACTING_SUBTITLES],
   ] as const)(
     'round-trips %s and shows viewers Finishing up',
     (value, wire) => {

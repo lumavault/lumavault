@@ -8,6 +8,8 @@ import Observation
 @MainActor
 public final class CinemaPlayerCoordinator {
     public private(set) var target: PlaybackTarget?
+    // True when the target plays from its start instead of the saved resume point.
+    public private(set) var startsFromBeginning = false
     public var isFullScreenPresented = false
     public var isPictureInPictureActive = false
 
@@ -24,20 +26,24 @@ public final class CinemaPlayerCoordinator {
         self.router = router
     }
 
-    public func start(target newTarget: PlaybackTarget) {
+    public func start(target newTarget: PlaybackTarget, fromBeginning: Bool = false) {
         if target == newTarget && isFullScreenPresented {
             return
         }
-        if target != newTarget {
+        // Starting over drops a player kept for Picture-in-Picture, which would carry on from
+        // where it is.
+        if target != newTarget || fromBeginning {
             retainedPlaybackObject = nil
             isPictureInPictureActive = false
         }
         target = newTarget
+        startsFromBeginning = fromBeginning
         isFullScreenPresented = true
     }
 
     public func replaceTarget(_ nextTarget: PlaybackTarget) {
         target = nextTarget
+        startsFromBeginning = false
     }
 
     public func didStartPictureInPicture() {
@@ -77,6 +83,7 @@ public final class CinemaPlayerCoordinator {
         isFullScreenPresented = false
         retainedPlaybackObject = nil
         target = nil
+        startsFromBeginning = false
         router?.finishPlayback()
     }
 }

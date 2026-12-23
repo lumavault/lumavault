@@ -106,6 +106,38 @@ struct CinemaSharedTests {
         #expect(router.isPlayerPresented == false)
         #expect(router.playbackRevision == 1)
     }
+
+    @Test @MainActor func routerStartsFromTheBeginningOnlyForThePlaybackAskedThatWay() {
+        let router = CinemaRouter()
+        router.play(.movie(id: "m-1"), fromBeginning: true)
+        #expect(router.playsFromBeginning == true)
+
+        router.finishPlayback()
+        #expect(router.playsFromBeginning == false)
+
+        router.play(.movie(id: "m-1"), fromBeginning: true)
+        router.play(.movie(id: "m-2"))
+        #expect(router.playsFromBeginning == false)
+    }
+
+    @Test @MainActor func routerOpensATitleOnHomeFromATabWithoutTitlePages() {
+        let router = CinemaRouter()
+        router.selectedTab = .browse
+        router.open(.movie(id: "m-1"))
+        #expect(router.browsePath == [.movie(id: "m-1")])
+        #expect(router.selectedTab == .browse)
+
+        router.selectedTab = .downloads
+        router.open(.series(id: "s-1"))
+        #expect(router.selectedTab == .home)
+        #expect(router.homePath == [.series(id: "s-1")])
+    }
+
+    @Test @MainActor func routerRevisionMovesWhenACardChangesATitle() {
+        let router = CinemaRouter()
+        router.noteTitleStateChanged()
+        #expect(router.playbackRevision == 1)
+    }
 }
 
 private final class ArtStubURLProtocol: URLProtocol {

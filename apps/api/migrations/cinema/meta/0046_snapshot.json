@@ -1,5 +1,5 @@
 {
-  "id": "92220eed-3a76-4cb1-b6de-be289bb523cb",
+  "id": "e36127d9-d35e-43c8-9ede-ce4803e8d95d",
   "prevId": "2d6a2955-6799-4c60-99d7-c9d5a510598c",
   "version": "7",
   "dialect": "postgresql",
@@ -3943,13 +3943,13 @@
           "name": "keep_score",
           "type": "double precision",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "factors": {
           "name": "factors",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         }
       },
       "indexes": {
@@ -4479,7 +4479,8 @@
         "waiting_for_disk",
         "copying",
         "waiting_for_conversion",
-        "finishing_conversion"
+        "converting_audio",
+        "extracting_subtitles"
       ]
     },
     "cinema.download_wait_reason": {

@@ -62,7 +62,8 @@ const PIPELINE_STEPS: readonly DownloadStep[] = [
   DownloadStep.PREPARING_PLAYBACK,
   DownloadStep.WAITING_FOR_CONVERSION,
   DownloadStep.CONVERTING,
-  DownloadStep.FINISHING_CONVERSION,
+  DownloadStep.CONVERTING_AUDIO,
+  DownloadStep.EXTRACTING_SUBTITLES,
   DownloadStep.SAVING,
 ]
 
@@ -196,7 +197,7 @@ export function WorkerSlotDialog({
                         : STEP_LABELS[job.step]}
                     </span>
                   </div>
-                  <ol className="grid grid-cols-4 gap-1.5">
+                  <ol className="grid grid-cols-3 gap-1.5">
                     {PIPELINE_STEPS.map((step, idx) => {
                       const done = currentStepIdx > idx
                       const current = currentStepIdx === idx

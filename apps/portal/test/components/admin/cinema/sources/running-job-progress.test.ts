@@ -39,11 +39,12 @@ describe('runningJobProgress', () => {
     })
   })
 
-  it('shows no percent while waiting for a slot or finishing the conversion', () => {
+  it('shows no percent for a step after the fetch that reports none', () => {
     for (const step of [
       DownloadStep.WAITING_FOR_CONVERSION,
       DownloadStep.CONVERTING,
-      DownloadStep.FINISHING_CONVERSION,
+      DownloadStep.CONVERTING_AUDIO,
+      DownloadStep.EXTRACTING_SUBTITLES,
       DownloadStep.SAVING,
     ]) {
       expect(runningJobProgress(job(step), undefined).percent).toBeNull()
@@ -63,6 +64,22 @@ describe('runningJobProgress', () => {
       label: 'Converting',
       detail: '10 min left',
     })
+  })
+
+  it('names the conversion step its progress belongs to', () => {
+    const live = create(LiveDownloadJobSchema, {
+      conversion: { percent: 60, secondsLeft: 240 },
+    })
+    expect(
+      runningJobProgress(job(DownloadStep.CONVERTING_AUDIO), live),
+    ).toEqual({ percent: 60, label: 'Converting audio', detail: '4 min left' })
+    expect(
+      runningJobProgress(job(DownloadStep.EXTRACTING_SUBTITLES), live).label,
+    ).toBe('Extracting subtitles')
+    // The job's step is read less often than its live progress.
+    expect(
+      runningJobProgress(job(DownloadStep.WAITING_FOR_CONVERSION), live).label,
+    ).toBe('Converting')
   })
 
   it('shows the saving pass with its phase, bytes, and speed', () => {

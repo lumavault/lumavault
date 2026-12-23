@@ -140,4 +140,38 @@ public final class DownloadsViewModel {
         return values?.volumeAvailableCapacityForImportantUsage
     }
 }
+
+extension CardMenuSubject {
+    // A row on the Downloads tab. Its title's page is offered only online.
+    public static func download(_ entry: DownloadEntry, isOnline: Bool) -> CardMenuSubject {
+        let route: CinemaDetailRoute
+        switch entry.details.title {
+        case .movie(let movie):
+            route = .movie(id: movie.id)
+        case .episode(let series, _):
+            route = .series(id: series.id)
+        }
+        return .download(
+            target: entry.target,
+            route: isOnline ? route : nil,
+            isPlayable: entry.state == .downloaded,
+            isOnDevice: true
+        )
+    }
+
+    // A saved season's episode. entry is nil when it was never downloaded.
+    public static func savedEpisode(
+        id: String,
+        seriesID: String,
+        entry: DownloadEntry?,
+        isOnline: Bool
+    ) -> CardMenuSubject {
+        .download(
+            target: .episode(id: id),
+            route: isOnline ? .series(id: seriesID) : nil,
+            isPlayable: entry?.state == .downloaded,
+            isOnDevice: entry != nil
+        )
+    }
+}
 #endif

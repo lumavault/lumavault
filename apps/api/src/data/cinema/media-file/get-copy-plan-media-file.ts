@@ -1,9 +1,14 @@
+import { activeClaimOn } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
+  cinemaEpisodes,
   cinemaMediaFiles,
+  cinemaMovies,
   cinemaObjectLayouts,
+  cinemaSeries,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
+import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { and, asc, desc, eq, gt, isNotNull, ne, or } from 'drizzle-orm'
 
 import type { CopyPlanMediaFile, PendingCopies } from './types.js'
@@ -22,9 +27,9 @@ export async function listPendingCopies(
 
 /**
  * Every media file matched to a movie or episode that has a video variant, newest first, with
- * each variant's saved layout oldest first and the copy kinds that failed for it. The copy rule
- * reads which copies each file still wants from these. Unmatched files are left out, since no
- * re-download can serve them.
+ * each variant's size and saved layout oldest first, the copy kinds that failed for it, and its
+ * title. The copy rule reads which copies each file still wants from these. Unmatched files are
+ * left out, since no re-download can serve them.
  */
 export async function listCopyPlanMediaFiles(
   db: DbOrTx,
@@ -36,7 +41,17 @@ export async function listCopyPlanMediaFiles(
         durationMs: cinemaMediaFiles.durationMs,
         failedCopyKinds: cinemaMediaFiles.failedCopyKinds,
       },
+      movie: {
+        title: cinemaMovies.title,
+        releaseYear: cinemaMovies.releaseYear,
+      },
+      episode: {
+        seasonNumber: cinemaEpisodes.seasonNumber,
+        episodeNumber: cinemaEpisodes.episodeNumber,
+      },
+      series: { title: cinemaSeries.title },
       objectId: cinemaVideoVariants.objectId,
+      sizeBytes: iamObjectClaims.bytes,
       layout: {
         codec: cinemaObjectLayouts.codec,
         width: cinemaObjectLayouts.width,
@@ -54,6 +69,13 @@ export async function listCopyPlanMediaFiles(
       cinemaObjectLayouts,
       eq(cinemaObjectLayouts.objectId, cinemaVideoVariants.objectId),
     )
+    .leftJoin(
+      iamObjectClaims,
+      activeClaimOn(iamObjectClaims, cinemaVideoVariants.objectId),
+    )
+    .leftJoin(cinemaMovies, eq(cinemaMovies.id, cinemaMediaFiles.movieId))
+    .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, cinemaMediaFiles.episodeId))
+    .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
     .where(
       or(
         isNotNull(cinemaMediaFiles.movieId),
@@ -70,10 +92,15 @@ export async function listCopyPlanMediaFiles(
   for (const row of rows) {
     let file = files.at(-1)
     if (file?.id !== row.file.id) {
-      file = { ...row.file, variants: [] }
+      const { movie, episode, series } = row
+      file = { ...row.file, movie, episode, series, variants: [] }
       files.push(file)
     }
-    file.variants.push({ objectId: row.objectId, layout: row.layout })
+    file.variants.push({
+      objectId: row.objectId,
+      sizeBytes: row.sizeBytes ?? 0n,
+      layout: row.layout,
+    })
   }
   return files
 }

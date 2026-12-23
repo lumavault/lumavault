@@ -327,8 +327,15 @@
     {
       "idx": 46,
       "version": "7",
-      "when": 1798004339819,
-      "tag": "0046_eviction_score_required",
+      "when": 1797927812392,
+      "tag": "0046_step_audio_and_subtitles",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798008391631,
+      "tag": "0047_eviction_score_required",
       "breakpoints": true
     }
   ]

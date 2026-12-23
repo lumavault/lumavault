@@ -18,7 +18,8 @@ const (
 	stepDownloading = "step:DOWNLOAD_STEP_DOWNLOADING"
 	stepWaitingConv = "step:DOWNLOAD_STEP_WAITING_FOR_CONVERSION"
 	stepConverting  = "step:DOWNLOAD_STEP_CONVERTING"
-	stepFinishing   = "step:DOWNLOAD_STEP_FINISHING_CONVERSION"
+	stepAudio       = "step:DOWNLOAD_STEP_CONVERTING_AUDIO"
+	stepSubtitles   = "step:DOWNLOAD_STEP_EXTRACTING_SUBTITLES"
 	stepSaving      = "step:DOWNLOAD_STEP_SAVING"
 	stepPreparing   = "step:DOWNLOAD_STEP_PREPARING_PLAYBACK"
 )
@@ -59,10 +60,15 @@ func (g gatedConverter) Convert(ctx context.Context, src, dir, language string) 
 		if s == convert.StageEncoding {
 			g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
 		} else {
-			g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_FINISHING_CONVERSION)
+			g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING_AUDIO)
 		}
 	})
 	return g.copyConverter.Convert(staged, src, dir, language)
+}
+
+func (g gatedConverter) Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error) {
+	g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_EXTRACTING_SUBTITLES)
+	return g.copyConverter.Subtitles(ctx, src, dir)
 }
 
 func (g gatedConverter) waitStep(step cinemav1.DownloadStep) {
@@ -86,7 +92,7 @@ func TestWhenReadyJobReportsStepsInOrder(t *testing.T) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 
-	if got, want := api.events["job-1"], []string{stepConnecting, stepDownloading, stepWaitingConv, stepConverting, stepFinishing, stepSaving}; !slices.Equal(got, want) {
+	if got, want := api.events["job-1"], []string{stepConnecting, stepDownloading, stepWaitingConv, stepConverting, stepAudio, stepSubtitles, stepSaving}; !slices.Equal(got, want) {
 		t.Errorf("steps = %v, want %v", got, want)
 	}
 	if got := api.choices["job-1"]; len(got) != 1 || got[0].GetCandidateIndex() != 0 || got[0].GetReason() != cinemav1.FileChoiceReason_FILE_CHOICE_REASON_LARGEST_VIDEO {
@@ -135,7 +141,7 @@ func TestPlayNowJobReportsStepsInOrder(t *testing.T) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 
-	want := []string{stepConnecting, stepDownloading, stepPreparing, stepDownloading, stepWaitingConv, stepConverting, stepFinishing, stepSaving}
+	want := []string{stepConnecting, stepDownloading, stepPreparing, stepDownloading, stepWaitingConv, stepConverting, stepAudio, stepSubtitles, stepSaving}
 	if got := api.events["job-1"]; !slices.Equal(got, want) {
 		t.Errorf("steps = %v, want %v", got, want)
 	}
@@ -156,7 +162,7 @@ func TestPlayNowRaceReportsStepsInOrder(t *testing.T) {
 	defer api.mu.Unlock()
 
 	// The race stays connecting until it has a winner.
-	if got, want := api.events["job-1"], []string{stepConnecting, "winner", stepDownloading, stepWaitingConv, stepConverting, stepFinishing, stepSaving}; !slices.Equal(got, want) {
+	if got, want := api.events["job-1"], []string{stepConnecting, "winner", stepDownloading, stepWaitingConv, stepConverting, stepAudio, stepSubtitles, stepSaving}; !slices.Equal(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
 	}
 }

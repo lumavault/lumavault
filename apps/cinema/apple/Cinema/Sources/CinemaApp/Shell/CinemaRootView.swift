@@ -244,6 +244,23 @@ private struct CinemaMainShellView: View {
     let viewer: ViewerInfo
     let session: LumaVaultSession
     @Bindable var router: CinemaRouter
+    @State private var cardActions: CardActionsModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(
+        client: any CinemaLibraryClient,
+        storedSession: StoredSession,
+        viewer: ViewerInfo,
+        session: LumaVaultSession,
+        router: CinemaRouter
+    ) {
+        self.client = client
+        self.storedSession = storedSession
+        self.viewer = viewer
+        self.session = session
+        self.router = router
+        _cardActions = State(initialValue: CardActionsModel(client: client, router: router))
+    }
 
     var body: some View {
         TabView(selection: $router.selectedTab) {
@@ -310,6 +327,23 @@ private struct CinemaMainShellView: View {
             #endif
         }
         .background(CinemaTheme.background)
+        .environment(cardActions)
+        // My List can change on another device, so it is read again each time the app comes
+        // to the front.
+        .task(id: scenePhase) {
+            if scenePhase == .active {
+                await cardActions.loadMyList()
+            }
+        }
+        .alert(
+            cardActions.errorMessage ?? "",
+            isPresented: Binding(
+                get: { cardActions.errorMessage != nil },
+                set: { if !$0 { cardActions.errorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        }
         #if !os(tvOS)
         .sheet(isPresented: $router.isAccountPresented) {
             AccountSheetView(
@@ -360,12 +394,12 @@ private struct CinemaPlayerHost: ViewModifier {
         content
             .onChange(of: router.activePlayback) { _, nextTarget in
                 if let nextTarget, router.isPlayerPresented {
-                    playerCoordinator.start(target: nextTarget)
+                    playerCoordinator.start(target: nextTarget, fromBeginning: router.playsFromBeginning)
                 }
             }
             .onChange(of: router.isPlayerPresented) { _, presented in
                 if presented, let target = router.activePlayback {
-                    playerCoordinator.start(target: target)
+                    playerCoordinator.start(target: target, fromBeginning: router.playsFromBeginning)
                 }
             }
             #if os(iOS) || os(tvOS)
@@ -388,6 +422,7 @@ private struct CinemaPlayerHost: ViewModifier {
                 coordinator: playerCoordinator,
                 localSource: localSource,
                 isOnline: isOnline,
+                startFromBeginning: playerCoordinator.startsFromBeginning,
                 onDismiss: { playerCoordinator.endPlayback() }
             )
         }

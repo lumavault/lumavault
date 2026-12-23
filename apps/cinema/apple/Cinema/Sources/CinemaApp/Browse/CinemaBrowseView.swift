@@ -73,6 +73,9 @@ public struct CinemaBrowseView: View {
         .task {
             await viewModel.loadIfNeeded()
         }
+        .onChange(of: router.playbackRevision) { _, _ in
+            Task { await viewModel.refresh() }
+        }
     }
 
     private var searchBar: some View {
@@ -245,20 +248,7 @@ public struct CinemaBrowseView: View {
                                 )
                             }
                             .buttonStyle(.card)
-                            .contextMenu {
-                                if case .movie(let movieID) = card.route {
-                                    Button {
-                                        router.play(.movie(id: movieID))
-                                    } label: {
-                                        Label("Play", systemImage: "play.fill")
-                                    }
-                                }
-                                Button {
-                                    open(card.route)
-                                } label: {
-                                    Label("View Details", systemImage: "info.circle")
-                                }
-                            }
+                            .cardMenu(card.menu)
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(card.title)
@@ -307,6 +297,7 @@ public struct CinemaBrowseView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .cardMenu(card.menu)
                         .onAppear {
                             Task { await viewModel.loadMoreIfNeeded(currentItemID: card.id) }
                         }

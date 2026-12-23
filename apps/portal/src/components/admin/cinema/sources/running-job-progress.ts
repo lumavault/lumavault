@@ -1,11 +1,15 @@
-// What a running job's progress bar shows: its conversion, its saving, or its download.
+// What a running job's progress bar shows: its conversion step, its saving, or its download.
 import {
+  DownloadStep,
   type DownloadJob,
   type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatSpeed, formatTimeLeft } from '@lumavault/ui/lib/format-speed'
-import { FETCH_DONE_STEPS } from '#/components/admin/cinema/sources/constants'
+import {
+  CONVERSION_STEPS,
+  FETCH_DONE_STEPS,
+} from '#/components/admin/cinema/sources/constants'
 import {
   SAVING_PHASE_LABELS,
   STEP_LABELS,
@@ -42,8 +46,8 @@ function speedDetail(bytesPerSecond: bigint, secondsLeft: number | undefined) {
 }
 
 /**
- * A running job's progress: the conversion's or the saving pass's while the downloader reports
- * one, nothing for the other steps after the fetch, and the download's before that.
+ * A running job's progress: the conversion step's or the saving pass's while the downloader
+ * reports one, nothing for the other steps after the fetch, and the download's before that.
  */
 export function runningJobProgress(
   job: DownloadJob,
@@ -53,7 +57,10 @@ export function runningJobProgress(
   if (conversion) {
     return {
       percent: conversion.percent,
-      label: 'Converting',
+      // Live progress can arrive a few seconds before the job's step is read again.
+      label: CONVERSION_STEPS.has(job.step)
+        ? STEP_LABELS[job.step]
+        : STEP_LABELS[DownloadStep.CONVERTING],
       detail:
         conversion.secondsLeft === undefined
           ? null

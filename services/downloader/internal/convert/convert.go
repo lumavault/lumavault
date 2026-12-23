@@ -10,15 +10,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/gpu"
 )
 
 // ErrNoVideo marks a file with no video stream to convert.
@@ -45,6 +48,8 @@ type Stream struct {
 	Forced  bool
 	// Comment marks a commentary track by its flag.
 	Comment bool
+	// DolbyVisionProfile is zero for video without Dolby Vision.
+	DolbyVisionProfile int
 }
 
 // Converter runs ffmpeg with a cap on conversions at once. Conversions that copy the video wait
@@ -54,6 +59,11 @@ type Converter struct {
 	limits limits
 	light  lane
 	heavy  lane
+
+	// gpu says which GPU features the copies may use, none unless WithGPU sets them.
+	gpuMu sync.Mutex
+	gpu   gpu.Support
+	log   *slog.Logger
 }
 
 // New returns a Converter that runs at most light conversions that copy the video at once,
@@ -97,20 +107,15 @@ func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS
 	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
 		return HLS{}, err
 	}
-	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt)}
-	w := watch{duration: duration, sizeOf: out.VideoPath}
-	report := progressFrom(ctx)
-	if report != nil && duration > 0 {
-		w.report = func(done time.Duration) { report(done, duration) }
-	}
+	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt), DolbyVisionProfile: video.DolbyVisionProfile}
+	progress := newRunsProgress(ctx, duration, 1)
+	w := watch{duration: duration, sizeOf: out.VideoPath, report: progress.next()}
 	err = runFFmpeg(ctx, c.limits, w, videoPieceArgs(src, video, out.VideoPath))
-	if w.report != nil {
-		report(0, 0)
-	}
+	progress.end()
 	if err != nil {
 		return HLS{}, fmt.Errorf("hls video: %w", err)
 	}
-	EnterStage(ctx, StageFinishing)
+	EnterStage(ctx, StageAudio)
 	out.Tracks, err = c.audioTracks(ctx, src, dir, audio, duration)
 	if err != nil {
 		return HLS{}, err
@@ -151,6 +156,9 @@ func ParseStreams(raw []byte) ([]Stream, error) {
 			Channels    int               `json:"channels"`
 			Tags        map[string]string `json:"tags"`
 			Disposition map[string]int    `json:"disposition"`
+			SideData    []struct {
+				DolbyVisionProfile int `json:"dv_profile"`
+			} `json:"side_data_list"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -178,6 +186,9 @@ func ParseStreams(raw []byte) ([]Stream, error) {
 			Default:         s.Disposition["default"] == 1,
 			Forced:          s.Disposition["forced"] == 1,
 			Comment:         s.Disposition["comment"] == 1,
+		}
+		for _, d := range s.SideData {
+			streams[i].DolbyVisionProfile = max(streams[i].DolbyVisionProfile, d.DolbyVisionProfile)
 		}
 	}
 	return streams, nil

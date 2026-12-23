@@ -128,7 +128,7 @@ func main() {
 		api.New(httpClient, cfg.apiURL, cfg.apiKey),
 		uploader,
 		fetcher,
-		convert.New(cfg.conversions),
+		convert.New(cfg.conversions).WithGPU(gpuSupport, log),
 		subtitles.New(api.NewIAM(httpClient, cfg.apiURL, cfg.apiKey), api.NewCinema(httpClient, cfg.apiURL, cfg.apiKey), uploader),
 		tunnel,
 		worker.Config{

@@ -9,11 +9,19 @@ export const DOWNLOADS_REFRESH_MS = 5000
 // The API's largest page, so the live view sees every running job and up to 200 queued jobs.
 export const ACTIVE_JOBS_PAGE_SIZE = 200
 
+// Steps that report conversion progress: writing the video, the audio tracks, and the subtitles.
+export const CONVERSION_STEPS: ReadonlySet<DownloadStep> = new Set([
+  DownloadStep.CONVERTING,
+  DownloadStep.CONVERTING_AUDIO,
+  DownloadStep.EXTRACTING_SUBTITLES,
+])
+
 // Steps after the fetch ends, when the downloader stops sending live stats.
 export const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
   DownloadStep.WAITING_FOR_CONVERSION,
   DownloadStep.CONVERTING,
-  DownloadStep.FINISHING_CONVERSION,
+  DownloadStep.CONVERTING_AUDIO,
+  DownloadStep.EXTRACTING_SUBTITLES,
   DownloadStep.SAVING,
   DownloadStep.COPYING,
 ])
