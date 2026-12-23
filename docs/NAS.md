@@ -499,8 +499,7 @@ Titles stored before downloads became HLS-only are stored twice: as a whole MP4 
 pieces the players use. This command deletes the MP4s that are not needed any more. Nothing
 else runs it: an upgrade or a restart never deletes an MP4.
 
-First, play a few titles in Cinema to check that they work. Then list what would go. This
-changes nothing:
+First, list what would go. This changes nothing:
 
 ```bash
 cd ~/lumavault && sudo docker compose exec api node --conditions=@lumavault/dist dist/tools/delete-duplicate-mp4s.js
@@ -509,6 +508,10 @@ cd ~/lumavault && sudo docker compose exec api node --conditions=@lumavault/dist
 It shows each MP4 it would keep and why, each MP4 it would delete, and the space that frees. It
 keeps the MP4 of any title that has no HLS video, has an audio track that is not stored on its
 own, has no audio track at all, or has stored files that are already released.
+
+Next, play a few of the titles it would delete, in the Cinema app on an iPhone, iPad or Apple TV.
+That app plays the HLS version. The web app is no test here: when HLS fails, it switches to the
+MP4 without saying so. The command does not check that the HLS files play.
 
 > **Warning:** The next command deletes the listed MP4s for good. Anyone watching one of them at
 > that moment is cut off, so run it when nobody is watching. They can press play again to watch
