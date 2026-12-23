@@ -22,9 +22,11 @@ import { setSharedLibraryCapBytes } from '#/data/iam/shared-library-cap/update-s
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
+  cinemaMovies,
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
+import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import {
   cinemaDownloadJobEvents,
   cinemaDownloadJobs,
@@ -34,6 +36,7 @@ import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import {
   createTmdbClient,
+  TmdbError,
   type TmdbEpisodeDetails,
   type TmdbSeasonDetails,
 } from '#/lib/tmdb/index.js'
@@ -77,6 +80,22 @@ const SEASONS: Record<number, string[]> = {
   1: [AIRED, AIRED, AIRED, AIRED, AIRED],
   2: [AIRED, AIRED, UNAIRED],
 }
+// A show whose first season has one episode, and one with only specials.
+const SHORT_SERIES_TMDB_ID = 2000
+const SPECIALS_SERIES_TMDB_ID = 3000
+const SERIES_SEASONS: Record<number, Record<number, string[]>> = {
+  [SERIES_TMDB_ID]: SEASONS,
+  [SHORT_SERIES_TMDB_ID]: { 1: [AIRED], 2: [AIRED, AIRED, AIRED] },
+  [SPECIALS_SERIES_TMDB_ID]: { 0: [AIRED, AIRED] },
+}
+const MOVIE_TMDB_ID = 603
+const UNRELEASED_MOVIE_TMDB_ID = 604
+// TMDB fails every lookup of this movie.
+const TMDB_DOWN_MOVIE_TMDB_ID = 605
+const MOVIE_RELEASE_DATES: Record<number, string> = {
+  [MOVIE_TMDB_ID]: '1999-03-31',
+  [UNRELEASED_MOVIE_TMDB_ID]: UNAIRED,
+}
 
 let database: TestDatabase
 let ctx: ModuleContext
@@ -85,8 +104,11 @@ let alice: TestUser
 let bob: TestUser
 let sourceId: string
 
-function episodes(seasonNumber: number): TmdbEpisodeDetails[] {
-  return (SEASONS[seasonNumber] ?? []).map((airDate, i) => ({
+function episodes(
+  seasonNumber: number,
+  seasons: Record<number, string[]> = SEASONS,
+): TmdbEpisodeDetails[] {
+  return (seasons[seasonNumber] ?? []).map((airDate, i) => ({
     tmdbId: seasonNumber * 100 + i + 1,
     episodeNumber: i + 1,
     title: `Episode ${i + 1}`,
@@ -255,7 +277,8 @@ beforeAll(async () => {
       return 'en'
     },
     async getSeries(id: number) {
-      return id === SERIES_TMDB_ID
+      const seasons = SERIES_SEASONS[id]
+      return seasons
         ? {
             tmdbId: id,
             title: 'Breaking Bad',
@@ -264,10 +287,10 @@ beforeAll(async () => {
             posterPath: null,
             backdropPath: null,
             originalLanguage: null,
-            seasons: Object.keys(SEASONS).map((n) => ({
+            seasons: Object.keys(seasons).map((n) => ({
               seasonNumber: Number(n),
               name: `Season ${n}`,
-              episodeCount: SEASONS[Number(n)]!.length,
+              episodeCount: seasons[Number(n)]!.length,
               airDate: AIRED,
             })),
           }
@@ -277,8 +300,32 @@ beforeAll(async () => {
       id: number,
       seasonNumber: number,
     ): Promise<TmdbSeasonDetails | null> {
-      return id === SERIES_TMDB_ID && SEASONS[seasonNumber]
-        ? { tmdbSeriesId: id, seasonNumber, episodes: episodes(seasonNumber) }
+      const seasons = SERIES_SEASONS[id]
+      return seasons?.[seasonNumber]
+        ? {
+            tmdbSeriesId: id,
+            seasonNumber,
+            episodes: episodes(seasonNumber, seasons),
+          }
+        : null
+    },
+    async getMovie(id: number) {
+      if (id === TMDB_DOWN_MOVIE_TMDB_ID) {
+        throw new TmdbError('unavailable', 'TMDB is down')
+      }
+      const releaseDate = MOVIE_RELEASE_DATES[id]
+      return releaseDate
+        ? {
+            tmdbId: id,
+            title: 'The Matrix',
+            overview: '',
+            releaseYear: Number(releaseDate.slice(0, 4)),
+            releaseDate,
+            runtimeMinutes: 136,
+            posterPath: null,
+            backdropPath: null,
+            originalLanguage: 'en',
+          }
         : null
     },
   }
@@ -309,10 +356,12 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaMyList)
   await ctx.db.delete(cinemaTitleAudio)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
+  await ctx.db.delete(cinemaMovies)
   await ctx.db.delete(iamObjectClaims)
   await ctx.db.delete(iamSharedLibraryCaps)
   await setSourceEnabled(ctx.db, sourceId, true)
@@ -579,5 +628,247 @@ describe('auto-queued requests', () => {
       true,
       false,
     ])
+  })
+})
+
+describe('queueing a title saved to My List', () => {
+  function save(account: TestUser, kind: CatalogKind, tmdbId: number) {
+    return cinemaClient(account).addToMyList({ title: { kind, tmdbId } })
+  }
+
+  function remove(account: TestUser, kind: CatalogKind, tmdbId: number) {
+    return cinemaClient(account).removeFromMyList({ title: { kind, tmdbId } })
+  }
+
+  async function queuedEpisodes() {
+    return (await jobs())
+      .map((j) => `S${j.seasonNumber}E${j.episodeNumber}`)
+      .sort()
+  }
+
+  // Adds an episode the viewer watched, with no file, as if eviction removed it.
+  async function addWatchedEpisode(
+    account: TestUser,
+    seasonNumber: number,
+    episodeNumber: number,
+    updatedAt: Date,
+    finished = true,
+  ) {
+    const episodeId = await addEpisodeToLibrary(seasonNumber, episodeNumber)
+    await ctx.db
+      .delete(cinemaMediaFiles)
+      .where(eq(cinemaMediaFiles.episodeId, episodeId))
+    await ctx.db.insert(cinemaWatchProgress).values({
+      userId: account.id,
+      episodeId,
+      finished,
+      updatedAt,
+    })
+    return episodeId
+  }
+
+  it('queues a released movie for the viewer, low and auto-queued', async () => {
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+
+    const queued = await jobs()
+    expect(queued).toHaveLength(1)
+    expect(queued[0]).toMatchObject({
+      tmdbMovieId: MOVIE_TMDB_ID,
+      priority: 'low',
+      mode: 'when_ready',
+      status: 'queued',
+      audioLanguage: null,
+    })
+    const requests = await ctx.db.select().from(cinemaRequests)
+    expect(requests).toMatchObject([
+      { userId: alice.id, priority: 'low', autoQueued: true },
+    ])
+  })
+
+  it('saves an unreleased movie and queues nothing', async () => {
+    await save(alice, CatalogKind.MOVIE, UNRELEASED_MOVIE_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+    const ids = await cinemaClient(alice).getMyListIds({})
+    expect(ids.movieTmdbIds).toEqual([UNRELEASED_MOVIE_TMDB_ID])
+  })
+
+  it("queues a show's first three aired episodes in its main audio", async () => {
+    await ctx.db
+      .insert(cinemaTitleAudio)
+      .values({ kind: 'series', tmdbId: SERIES_TMDB_ID, language: 'hi' })
+    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
+
+    const queued = await jobs()
+    expect(await queuedEpisodes()).toEqual(['S1E1', 'S1E2', 'S1E3'])
+    expect(
+      queued.every(
+        (j) =>
+          j.priority === 'low' &&
+          j.mode === 'when_ready' &&
+          j.audioLanguage === 'hi',
+      ),
+    ).toBe(true)
+    expect(await myAutoQueued(alice)).toEqual({
+      S1E1: true,
+      S1E2: true,
+      S1E3: true,
+    })
+  })
+
+  it('crosses into the next season when the first is short', async () => {
+    await save(alice, CatalogKind.SERIES, SHORT_SERIES_TMDB_ID)
+    expect(await queuedEpisodes()).toEqual(['S1E1', 'S2E1', 'S2E2'])
+  })
+
+  it('queues nothing for a show with only specials', async () => {
+    await save(alice, CatalogKind.SERIES, SPECIALS_SERIES_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+  })
+
+  it('also queues the episodes after the one the viewer watched last', async () => {
+    await addWatchedEpisode(alice, 1, 2, new Date('2026-01-01'))
+    await addWatchedEpisode(alice, 1, 4, new Date('2026-02-01'))
+
+    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
+    expect(await queuedEpisodes()).toEqual([
+      'S1E1',
+      'S1E2',
+      'S1E3',
+      'S1E5',
+      'S2E1',
+      'S2E2',
+    ])
+  })
+
+  it('also queues a last episode the viewer stopped partway through', async () => {
+    await addWatchedEpisode(alice, 1, 4, new Date('2026-01-01'))
+    const episodeId = await addWatchedEpisode(
+      alice,
+      1,
+      5,
+      new Date('2026-02-01'),
+      false,
+    )
+    await ctx.db
+      .update(cinemaWatchProgress)
+      .set({ positionMs: 1_200_000n })
+      .where(eq(cinemaWatchProgress.episodeId, episodeId))
+
+    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
+    expect(await queuedEpisodes()).toEqual([
+      'S1E1',
+      'S1E2',
+      'S1E3',
+      'S1E5',
+      'S2E1',
+      'S2E2',
+    ])
+  })
+
+  it('ignores an episode the viewer marked unwatched', async () => {
+    await addWatchedEpisode(alice, 1, 4, new Date('2026-01-01'))
+    // Marking watched then unwatched leaves an unfinished row at position zero.
+    await addWatchedEpisode(alice, 1, 1, new Date('2026-02-01'), false)
+
+    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
+    expect(await queuedEpisodes()).toEqual([
+      'S1E1',
+      'S1E2',
+      'S1E3',
+      'S1E5',
+      'S2E1',
+      'S2E2',
+    ])
+  })
+
+  it('keeps the save when queueing fails', async () => {
+    await save(alice, CatalogKind.MOVIE, TMDB_DOWN_MOVIE_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+    const ids = await cinemaClient(alice).getMyListIds({})
+    expect(ids.movieTmdbIds).toEqual([TMDB_DOWN_MOVIE_TMDB_ID])
+  })
+
+  it('queues nothing for a movie in the library', async () => {
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
+      .returning()
+    const objectId = `obj-${randomUUID()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId, app: 'cinema', bytes: 1024n })
+    await ctx.db.insert(cinemaMediaFiles).values({
+      objectId,
+      filename: 'movie.mp4',
+      container: 'mp4',
+      movieId: movie!.id,
+    })
+
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+  })
+
+  it('queues nothing for a show with any playable episode', async () => {
+    await addEpisodeToLibrary(2, 1)
+    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+  })
+
+  it('queues only on a new save, and again after a cancel and a fresh save', async () => {
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    const { requests } = await sourcesClient(alice).listMyRequests({})
+    await sourcesClient(alice).cancelMyRequest({ requestId: requests[0]!.id })
+
+    // Already on the list, so saving again changes nothing.
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await ctx.db.select().from(cinemaRequests)).toHaveLength(0)
+
+    await remove(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await ctx.db.select().from(cinemaRequests)).toMatchObject([
+      { userId: alice.id, autoQueued: true },
+    ])
+  })
+
+  it('leaves the downloads alone when the title is removed', async () => {
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    await remove(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await jobs()).toMatchObject([{ status: 'queued' }])
+  })
+
+  it("never relabels or lowers the viewer's own request", async () => {
+    await sourcesClient(alice).requestTitle({
+      target: {
+        target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID },
+      },
+    })
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await ctx.db.select().from(cinemaRequests)).toMatchObject([
+      { priority: 'high', autoQueued: false },
+    ])
+    const events = await ctx.db.select().from(cinemaDownloadJobEvents)
+    expect(events.map((e) => e.kind)).toEqual(['requested'])
+  })
+
+  it("joins another viewer's job", async () => {
+    await save(bob, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await jobs()).toHaveLength(1)
+    expect(await ctx.db.select().from(cinemaRequests)).toHaveLength(2)
+  })
+
+  it('saves and queues nothing when the library is full or no source is on', async () => {
+    await addEpisodeToLibrary(1, 1)
+    await setSharedLibraryCapBytes(ctx.db, 'cinema', 1024n)
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+
+    await ctx.db.delete(iamSharedLibraryCaps)
+    await setSourceEnabled(ctx.db, sourceId, false)
+    await save(alice, CatalogKind.SERIES, SHORT_SERIES_TMDB_ID)
+    expect(await jobs()).toHaveLength(0)
+    const ids = await cinemaClient(alice).getMyListIds({})
+    expect(ids.movieTmdbIds).toEqual([MOVIE_TMDB_ID])
+    expect(ids.seriesTmdbIds).toEqual([SHORT_SERIES_TMDB_ID])
   })
 })

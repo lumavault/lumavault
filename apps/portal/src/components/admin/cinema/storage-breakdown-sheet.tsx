@@ -1,7 +1,9 @@
-import type { MediaFile } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  QualityTier,
+  type MediaFile,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
-  QualityTier,
   VideoCodec,
   type StoredAudio,
   type StoredObject,

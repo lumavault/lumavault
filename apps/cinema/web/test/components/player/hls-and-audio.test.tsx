@@ -48,6 +48,9 @@ class FakeHls {
   static isSupported() {
     return FakeHls.supported
   }
+  static getMediaSource() {
+    return undefined
+  }
 
   listeners = new Map<string, Set<(...args: unknown[]) => void>>()
   loadedUrl: string | null = null
@@ -988,6 +991,24 @@ describe('HLS playback and audio track selection', () => {
       await router.navigate({ to: '/' })
       expect(hls.destroyed).toBe(true)
       expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('offers AirPlay the playlist the server signed for an Apple TV', async () => {
+      playSafari()
+      const airplayUrl = `${masterUrl}?player=apple-tv`
+      renderPlayer(() =>
+        playbackResponse({
+          sources: [hlsSource(masterUrl)],
+          airplaySource: hlsSource(airplayUrl),
+          movie: makeMovie({ id: 'm-air-tv', title: 'Perfect Blue' }),
+        }),
+      )
+
+      const video = await findVideo()
+      expect(FakeHls.instances[0]!.loadedUrl).toBe(masterUrl)
+      expect(video.querySelector('source')!.getAttribute('src')).toBe(
+        airplayUrl,
+      )
     })
 
     it('adds no alternative source where hls.js is the only way to play, even if the browser reports maybe for HLS', async () => {
