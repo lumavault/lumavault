@@ -15,7 +15,7 @@ import {
 } from './constants.js'
 import {
   episodeJob,
-  followingAiredEpisodes,
+  followingEpisodes,
   getSeasonEpisodes,
   inLibraryKeys,
   targetKey,
@@ -33,14 +33,15 @@ export interface EpisodeNumbers {
 export type WatchedEpisode = EpisodeNumbers & { finished: boolean }
 
 // Up to count aired episodes after the given one, or none when TMDB does not list it. With
-// including set, the given episode comes first, ahead of the count after it.
-async function airedEpisodesAfter(
+// including set, the given episode comes first, ahead of the count after it. includeUnaired
+// lets the next unaired episode with an air date take one of those places.
+async function episodesAfter(
   tmdb: TmdbClient,
   series: TmdbSeriesDetails,
   after: EpisodeNumbers,
   now: Date,
   count: number,
-  including = false,
+  { including = false, includeUnaired = false } = {},
 ): Promise<EpisodeAt[]> {
   const episodes = await getSeasonEpisodes(
     tmdb,
@@ -52,7 +53,7 @@ async function airedEpisodesAfter(
   if (!episodes || index < 0) {
     return []
   }
-  return followingAiredEpisodes(
+  return followingEpisodes(
     tmdb,
     series,
     {
@@ -62,14 +63,17 @@ async function airedEpisodesAfter(
     },
     now,
     including ? count + 1 : count,
+    { includeUnaired },
   )
 }
 
 /**
  * The jobs that keep a series going once a viewer plays an episode: the next aired episodes,
- * auto-queued as Download. Episodes already in the library are left out, and the first one
- * left is medium and the rest low. Empty when TMDB does not know the played episode or nothing
- * after it has aired. Earlier missing episodes are left alone.
+ * auto-queued as Download. When the aired ones run out, the next unaired episode with an air
+ * date is queued too, to wait for its release. Episodes already in the library are left out,
+ * and the first one left is medium and the rest low. Empty when TMDB does not know the played
+ * episode, or none after it has aired or has an air date. Earlier missing episodes are left
+ * alone.
  */
 export async function planNextEpisodes(
   ctx: ModuleContext,
@@ -84,12 +88,13 @@ export async function planNextEpisodes(
   if (!series) {
     return []
   }
-  const following = await airedEpisodesAfter(
+  const following = await episodesAfter(
     tmdb,
     series,
     played,
     now,
     AUTO_QUEUE_EPISODES_AHEAD,
+    { includeUnaired: true },
   )
   const jobs = following.map((at) =>
     episodeJob(series, at.seasonNumber, at.episode, 'low', 'when_ready', true),
@@ -122,7 +127,7 @@ async function firstAiredEpisodes(
   }
   const episodes = (await getSeasonEpisodes(tmdb, series.tmdbId, first)) ?? []
   // Starting before the first episode makes it the first one followed.
-  return followingAiredEpisodes(
+  return followingEpisodes(
     tmdb,
     series,
     { seasonNumber: first, episodes, index: -1 },
@@ -178,14 +183,9 @@ export async function planSavedTitle(
   const [first, resumed] = await Promise.all([
     firstAiredEpisodes(tmdb, series, now, MY_LIST_EPISODES_QUEUED),
     lastWatched
-      ? airedEpisodesAfter(
-          tmdb,
-          series,
-          lastWatched,
-          now,
-          MY_LIST_EPISODES_QUEUED,
-          !lastWatched.finished,
-        )
+      ? episodesAfter(tmdb, series, lastWatched, now, MY_LIST_EPISODES_QUEUED, {
+          including: !lastWatched.finished,
+        })
       : [],
   ])
   const episodes = new Map<string, EpisodeAt>()

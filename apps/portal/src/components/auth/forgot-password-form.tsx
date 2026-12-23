@@ -12,7 +12,11 @@ import { useAppForm } from '@lumavault/ui/form'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeftIcon, MailCheckIcon, MailIcon } from 'lucide-react'
 
-export function ForgotPasswordForm() {
+export interface ForgotPasswordFormProps {
+  returnTo?: string
+}
+
+export function ForgotPasswordForm({ returnTo }: ForgotPasswordFormProps) {
   const authClient = useAuthClient()
   const authConfig = useAuthConfig()
 
@@ -35,7 +39,10 @@ export function ForgotPasswordForm() {
       setIsSubmitting(true)
 
       const portalBase = authConfig.portalUrl.replace(/\/+$/, '')
-      const redirectTo = `${portalBase}/reset-password`
+      const query = returnTo
+        ? `?${new URLSearchParams({ returnTo }).toString()}`
+        : ''
+      const redirectTo = `${portalBase}/reset-password${query}`
 
       try {
         const result = await authClient.requestPasswordReset({
@@ -64,7 +71,11 @@ export function ForgotPasswordForm() {
           title="Check your email"
           description={`If an account exists for ${sentEmail}, we sent a password reset link. Open it to set a new password.`}
         />
-        <Link to="/login" className={buttonVariants({ variant: 'outline' })}>
+        <Link
+          to="/login"
+          search={returnTo ? { returnTo } : undefined}
+          className={buttonVariants({ variant: 'outline' })}
+        >
           <ArrowLeftIcon data-icon="inline-start" />
           Back to sign in
         </Link>
@@ -113,6 +124,7 @@ export function ForgotPasswordForm() {
       <div className="text-center">
         <Link
           to="/login"
+          search={returnTo ? { returnTo } : undefined}
           className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
         >
           <ArrowLeftIcon aria-hidden="true" className="size-3" />

@@ -185,6 +185,16 @@ describe('Apple TV pairing route (/pair)', () => {
     }
   })
 
+  it.each(['234567', '2345E6'])(
+    'prefills a code from the link that reads as a number (%s)',
+    async (code) => {
+      const { router } = renderPortal({ initialPath: `/pair?code=${code}` })
+
+      expect(await screen.findByLabelText('Pairing code')).toHaveValue(code)
+      expect(router.state.location.href).toBe(`/pair?code=${code}`)
+    },
+  )
+
   it('shows an empty state when a non-admin user has no household', async () => {
     renderPortal({
       initialPath: '/pair',

@@ -2,9 +2,13 @@ import * as React from 'react'
 import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { RequestStatus as Status } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useNavigate } from '@tanstack/react-router'
+import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import { ConfirmCancel } from '#/components/sources/confirm-cancel'
-import { useMyActiveRequestId } from '#/components/sources/relay-preparing'
-import { RequestControl } from '#/components/sources/request-control'
+import { useMyActiveRequest } from '#/components/sources/relay-preparing'
+import {
+  isOnItsWay,
+  RequestControl,
+} from '#/components/sources/request-control'
 import {
   movieTarget,
   useRefreshWhenReady,
@@ -51,7 +55,8 @@ function RequestStatus({
 // A movie's request actions, picked by state: progress and Cancel while the viewer's request is on
 // its way, Play now and Request (Request again once evicted) while it can be
 // requested, a note when no source has it, and disabled buttons with Retry when that could not be
-// checked. titleState is the title call's state, shown until the live status and check answer.
+// checked. A movie queued for the viewer when they saved it is labeled, with Request and Cancel in
+// its menu. titleState is the title call's state, shown until the live status and check answer.
 // Ready reloads the searches and library pages, so the movie opens as a library title.
 export function MovieRequest({
   tmdbId,
@@ -72,7 +77,10 @@ export function MovieRequest({
   const liveStatus = statuses.statusOf(target)
   const { request, watch, isPending } = useRequestTitle()
   const navigate = useNavigate()
-  const requestId = useMyActiveRequestId(target)
+  const myRequest = useMyActiveRequest(target)
+  const requestId = myRequest?.id
+  // Queued when the viewer saved the movie to My List, until they ask for it themselves.
+  const autoQueued = myRequest?.autoQueued ?? false
   const [confirming, setConfirming] = React.useState(false)
   useRefreshWhenReady(statuses.anyReady)
 
@@ -102,6 +110,7 @@ export function MovieRequest({
           isPending || (action !== 'requested' && requestable !== 'yes')
         }
         requestText={action === 'evicted' ? 'Request again' : undefined}
+        autoQueued={autoQueued}
         onCancel={requestId ? () => setConfirming(true) : undefined}
         onRequest={(audio) =>
           request({ case: 'tmdbMovieId', value: tmdbId }, audio)
@@ -119,6 +128,10 @@ export function MovieRequest({
         }
       />
       {couldntCheck ? <RetryButton /> : null}
+      {/* The requests list is not polled here, so the live status decides when the note goes. */}
+      {autoQueued && isOnItsWay(status) ? (
+        <AutoQueuedNote className="order-last basis-full" />
+      ) : null}
       {status === Status.NOT_REQUESTED || couldntCheck ? (
         <div className="order-last basis-full">
           <RequestStatus

@@ -27,6 +27,7 @@ function movie(
     libraryId?: string
     posterUrl?: string
     cancelledBy?: string
+    autoQueued?: boolean
   } = {},
 ): MyRequest {
   return create(MyRequestSchema, {
@@ -368,6 +369,28 @@ describe('Requests page (/requests)', () => {
     expect(
       within(second!).getByText('Automatically queued for you'),
     ).toBeInTheDocument()
+  })
+
+  it('labels an auto-queued movie row', async () => {
+    renderRequests([
+      movie('r-dune', 'Dune: Part Two', 693134, {
+        step: ViewerStep.WAITING_IN_LINE,
+        autoQueued: true,
+      }),
+      READY,
+    ])
+
+    const queued = await screen.findByRole('listitem', {
+      name: 'Dune: Part Two',
+    })
+    expect(
+      within(queued).getByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('listitem', { name: 'Arrival' })).queryByText(
+        'Automatically queued for you',
+      ),
+    ).not.toBeInTheDocument()
   })
 
   it('closes the show dialog when its last episode is dismissed', async () => {

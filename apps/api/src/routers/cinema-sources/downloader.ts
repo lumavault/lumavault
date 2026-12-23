@@ -414,7 +414,7 @@ function hlsCopyObjectIds(audio: DownloadedAudio): string[] {
   ].filter((id) => id !== null)
 }
 
-/** A stored HLS copy, which must be an MP4 like the ones the ingest tool builds. */
+/** A stored HLS copy. Playback reads MP4 fragments, so any other container is refused. */
 async function inspectHlsCopy(
   ctx: ModuleContext,
   objectId: string,

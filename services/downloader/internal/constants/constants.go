@@ -112,7 +112,7 @@ var BlockedGlobalIPv6Subnets = []string{
 	"3fff::/20",
 }
 
-// Conversion rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+// Conversion rule: which streams are copied as they are.
 var (
 	// Video codecs current browsers play from MP4 without re-encoding.
 	BrowserVideoCodecs = []string{"h264", "hevc", "av1"}
@@ -123,9 +123,8 @@ var (
 	HLSAudioCopyCodecs = []string{"aac"}
 )
 
-// Surround rule for HLS audio pieces. The downloader alone keeps surround and Atmos, so these
-// are not pinned to the ingest tool. Each track kept as Dolby audio also gets an AAC fallback
-// for players that cannot decode it.
+// Surround rule for HLS audio pieces, which keeps surround and Atmos. Each track kept as Dolby
+// audio also gets an AAC fallback for players that cannot decode it.
 var (
 	// Copied as-is, Atmos included.
 	HLSSurroundCopyCodecs = []string{"eac3", "ac3"}
@@ -146,7 +145,7 @@ const (
 	EAC3MaxChannels      = 6
 )
 
-// Subtitle rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+// Subtitle rule: which tracks and loose files are converted to WebVTT.
 var (
 	// Subtitle codecs ffmpeg can turn into WebVTT. Picture formats need OCR instead.
 	TextSubtitleCodecs = []string{"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
@@ -154,9 +153,9 @@ var (
 	SubtitleExtensions = []string{".srt", ".ass", ".ssa", ".vtt"}
 )
 
-// Picture subtitles read as text with OCR, kept apart from TextSubtitleCodecs, which a test pins
-// to the ingest tool: DVD and Blu-ray pictures. OCR runs for English tracks alone, since the
-// image ships only Tesseract's English data, and only when no full English text track exists.
+// Picture subtitles read as text with OCR, kept apart from TextSubtitleCodecs since ffmpeg
+// cannot turn them into WebVTT: DVD and Blu-ray pictures. OCR runs for English tracks alone, since
+// the image ships only Tesseract's English data, and only when no full English text track exists.
 var OCRSubtitleCodecs = []string{DVDSubtitleCodec, PGSSubtitleCodec}
 
 const (
@@ -181,9 +180,7 @@ const (
 	SidecarDirName = "sidecars"
 )
 
-// HLS pieces, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal, apart
-// from the audio movflags, which only the downloader needs for E-AC-3 and AC-3. Every file gets
-// a video-only copy and one audio copy per track.
+// HLS pieces. Every file gets a video-only copy and one audio copy per track.
 const (
 	// Video copies split on keyframes, into fragments of at least VideoMinFragDurationUS.
 	FragmentedMP4Movflags  = "+frag_keyframe+empty_moov+default_base_moof"

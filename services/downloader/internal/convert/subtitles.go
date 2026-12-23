@@ -29,7 +29,7 @@ type Subtitle struct {
 	Forced   bool
 }
 
-// The rest of this file ports the subtitle rules of apps/cinema/ingest/src/ffmpeg.ts and scan.ts.
+// Patterns that read a subtitle's language and kind from its file name or track title.
 var (
 	// A file name token that can be a language, such as en, eng, or pt-br.
 	languageToken = regexp.MustCompile(`(?i)^[a-z]{2,3}(?:-[a-z]{2})?$`)

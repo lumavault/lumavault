@@ -45,8 +45,12 @@ service CinemaSourcesService {
   // Requests. Viewer, requires Cinema access.
 
   // Requests a movie, an episode, or every episode of a season. Joins the title's active
-  // download job or starts one. Fails with ALREADY_EXISTS when the title is in the library, and
-  // with RESOURCE_EXHAUSTED when the shared library is at or over its storage cap.
+  // download job or starts one. A single episode that has not aired yet queues a job that waits
+  // for its release; a season queues only aired episodes. Fails with ALREADY_EXISTS when the
+  // title is in the library, and with RESOURCE_EXHAUSTED when the shared library is at or over
+  // its storage cap. Fails with FAILED_PRECONDITION for Play now on an episode that has not
+  // aired or whose job still waits for its release, for an unaired episode with no air date,
+  // and for a movie not released yet.
   rpc RequestTitle(RequestTitleRequest) returns (RequestTitleResponse);
 
   // Returns the request status of each given movie or episode, in the same order.
@@ -97,7 +101,8 @@ service CinemaSourcesService {
   }
 
   // Lists queued jobs from the front of the line, in the order downloaders claim them. Jobs
-  // still finding a copy and jobs held for space keep their place.
+  // still finding a copy and jobs held for space keep their place. Jobs waiting for their
+  // release are left out.
   rpc ListQueuedDownloadJobs(ListQueuedDownloadJobsRequest) returns (ListQueuedDownloadJobsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -522,6 +527,9 @@ enum ViewerStep {
   // The job was cancelled before it finished. A viewer who withdraws their own request no
   // longer has one, so this is a job someone else stopped.
   VIEWER_STEP_CANCELLED = 13;
+  // The episode has not aired yet, so no source is asked for it until its release time. It
+  // holds no place in line.
+  VIEWER_STEP_WAITING_FOR_RELEASE = 14;
 }
 
 message TitleRequestStatus {
@@ -541,6 +549,8 @@ message TitleRequestStatus {
   // Name of the account that cancelled the download. Empty unless the status is cancelled, or
   // when that account is gone.
   string cancelled_by = 7;
+  // TMDB air date of the episode as YYYY-MM-DD, set only at the Waiting for release step.
+  string air_date = 8;
 }
 
 // One of the caller's own requests.
@@ -566,12 +576,15 @@ message MyRequest {
   string poster_url = 11;
   // Episode still link served through the API image proxy, empty for a movie or when unknown.
   string still_url = 12;
-  // True for an episode queued automatically, after one the caller played or asked for, that
-  // the caller has not finished watching. Requesting the episode makes it the caller's own.
+  // True for a title queued automatically, that the caller has not finished watching: an episode
+  // after one the caller played or asked for, or a title the caller saved to My List. Requesting
+  // the title makes it the caller's own.
   bool auto_queued = 13;
   // Name of the account that cancelled the download. Empty unless the step is cancelled, or
   // when that account is gone.
   string cancelled_by = 14;
+  // TMDB air date of the episode as YYYY-MM-DD, set only at the Waiting for release step.
+  string air_date = 15;
 }
 
 message ListMyRequestsRequest {}
@@ -1400,7 +1413,8 @@ message TitleDownloadStats {
   ViewerStep step = 2;
   // Whole percent downloaded, set only while downloading with a known total size.
   optional uint32 percent = 3;
-  // Position in the download queue counting from 1, set only while queued.
+  // Position in the download queue counting from 1, set only while queued and not waiting for
+  // release.
   optional uint32 place_in_line = 4;
   // Set only while the download reports live stats.
   TitleLiveStats live = 5;
