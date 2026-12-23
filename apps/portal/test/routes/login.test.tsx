@@ -338,6 +338,17 @@ describe('Pairing link opened signed out', () => {
     return { ...rendered, magicLink }
   }
 
+  it('keeps the pairing link on the Forgot password link', async () => {
+    renderSignedOut('/pair?code=AB23CD&app=cinema')
+
+    expect(
+      await screen.findByRole('link', { name: 'Forgot password?' }),
+    ).toHaveAttribute(
+      'href',
+      '/forgot-password?returnTo=%2Fpair%3Fcode%3DAB23CD%26app%3Dcinema',
+    )
+  })
+
   it('returns to the approve page with the code filled in after password sign-in', async () => {
     const { router } = renderSignedOut('/pair?code=AB23CD&app=cinema')
 
