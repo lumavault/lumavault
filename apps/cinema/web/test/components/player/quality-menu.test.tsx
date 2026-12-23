@@ -1,0 +1,210 @@
+import { Code, ConnectError } from '@connectrpc/connect'
+import {
+  QualityTier,
+  type GetPlaybackRequest,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import {
+  QUALITY_CAP_STORAGE_KEY,
+  TOUCH_ONLY_QUERY,
+} from '#/components/player/constants'
+import { effectiveCap, loadQualityCap } from '#/components/player/quality-prefs'
+import {
+  findVideo,
+  hlsSource,
+  playbackResponse,
+  renderPlayer,
+} from '#test/support/render-player'
+import { loadVideo, playTo, stubMediaPlayback } from '#test/support/video'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
+
+const AUTO = QualityTier.QUALITY_TIER_UNSPECIFIED
+const UHD = QualityTier.QUALITY_TIER_4K
+const FHD = QualityTier.QUALITY_TIER_1080P
+const HD = QualityTier.QUALITY_TIER_720P
+const SD = QualityTier.QUALITY_TIER_480P
+
+function capOf(req: GetPlaybackRequest): QualityTier | undefined {
+  return req.capabilities?.maxQuality
+}
+
+function masterUrl(cap: QualityTier | undefined): string {
+  return `http://gw/master-${cap}.m3u8`
+}
+
+// Answers each request with a playlist named after the cap it asked for.
+function playbackFor(req: GetPlaybackRequest, tiers = [UHD, FHD, HD, SD]) {
+  return playbackResponse({
+    sources: [hlsSource(masterUrl(capOf(req)))],
+    qualityTiers: tiers,
+  })
+}
+
+async function findStream(cap: QualityTier): Promise<HTMLVideoElement> {
+  return waitFor(() => {
+    const video = screen.getByRole('main').querySelector('video')
+    expect(video).toHaveAttribute('src', masterUrl(cap))
+    return video!
+  })
+}
+
+async function openMenu() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Quality' }))
+  await screen.findByRole('menu')
+}
+
+async function pick(name: string) {
+  await openMenu()
+  fireEvent.click(screen.getByRole('menuitemradio', { name }))
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  stubMediaPlayback()
+  // No MediaSource in jsdom, so the browser plays the playlist itself.
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue(
+    'probably',
+  )
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  window.localStorage.clear()
+})
+
+describe('quality menu', () => {
+  it('starts on Auto, sends no cap, and lists the title tiers', async () => {
+    const { getPlayback } = renderPlayer((req) => playbackFor(req, [FHD, HD]))
+    loadVideo(await findStream(AUTO))
+
+    expect(capOf(getPlayback.mock.calls[0]![0])).toBe(AUTO)
+    await openMenu()
+    expect(
+      screen.getAllByRole('menuitemradio').map((item) => item.textContent),
+    ).toEqual(['Auto', '1080p', '720p'])
+    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
+  })
+
+  it('reloads at the same position with the new cap and remembers it', async () => {
+    const { getPlayback } = renderPlayer((req) => playbackFor(req))
+    const first = await findStream(AUTO)
+    loadVideo(first)
+    first.volume = 0.4
+    playTo(first, 754)
+
+    await pick('720p')
+
+    const second = await findStream(HD)
+    loadVideo(second)
+    expect(second.currentTime).toBe(754)
+    expect(second.volume).toBe(0.4)
+    expect(getPlayback).toHaveBeenCalledTimes(2)
+    expect(capOf(getPlayback.mock.calls[1]![0])).toBe(HD)
+    expect(loadQualityCap()).toBe(HD)
+
+    await pick('Auto')
+    loadVideo(await findStream(AUTO))
+    expect(capOf(getPlayback.mock.calls[2]![0])).toBe(AUTO)
+    expect(loadQualityCap()).toBe(AUTO)
+  })
+
+  it('opens the next title at the saved cap, marking the tier it amounts to', async () => {
+    window.localStorage.setItem(QUALITY_CAP_STORAGE_KEY, String(HD))
+    const { getPlayback } = renderPlayer((req) => playbackFor(req, [UHD, FHD]))
+    loadVideo(await findStream(HD))
+
+    expect(capOf(getPlayback.mock.calls[0]![0])).toBe(HD)
+    await openMenu()
+    expect(screen.getByRole('menuitemradio', { name: '1080p' })).toBeChecked()
+    expect(loadQualityCap()).toBe(HD)
+  })
+
+  it('plays on when the new link cannot be fetched', async () => {
+    renderPlayer((req) => {
+      if (capOf(req) !== AUTO) {
+        throw new ConnectError('gone', Code.NotFound)
+      }
+      return playbackFor(req)
+    })
+    const video = await findStream(AUTO)
+    loadVideo(video)
+
+    await pick('480p')
+
+    expect(await screen.findByText("Couldn't change the quality")).toBeVisible()
+    expect(await findVideo()).toBe(video)
+    await openMenu()
+    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
+    expect(loadQualityCap()).toBe(AUTO)
+  })
+
+  it('keeps the latest of two quick picks', async () => {
+    let answerFirst = () => {}
+    const { getPlayback } = renderPlayer(async (req) => {
+      if (capOf(req) === HD) {
+        await new Promise<void>((resolve) => {
+          answerFirst = resolve
+        })
+      }
+      return playbackFor(req)
+    })
+    loadVideo(await findStream(AUTO))
+
+    await pick('720p')
+    await waitFor(() => expect(getPlayback).toHaveBeenCalledTimes(2))
+    await pick('480p')
+    const latest = await findStream(SD)
+    answerFirst()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(await findVideo()).toBe(latest)
+    expect(loadQualityCap()).toBe(SD)
+  })
+
+  it('hides for a title with one quality', async () => {
+    renderPlayer((req) => playbackFor(req, [FHD]))
+    loadVideo(await findStream(AUTO))
+
+    expect(
+      screen.getByRole('button', { name: 'Playback speed' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Quality' })).toBeNull()
+  })
+
+  it('shows on touch screens, beside the browser controls', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query === TOUCH_ONLY_QUERY,
+          media: query,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }) as unknown as MediaQueryList,
+    )
+    renderPlayer((req) => playbackFor(req))
+    const video = await findStream(AUTO)
+    expect(video).toHaveAttribute('controls')
+
+    await pick('1080p')
+    await findStream(FHD)
+  })
+})
+
+describe('quality preference', () => {
+  it('reads anything but a known tier as Auto', () => {
+    for (const stored of ['', '9', '4k', '-1']) {
+      window.localStorage.setItem(QUALITY_CAP_STORAGE_KEY, stored)
+      expect(loadQualityCap()).toBe(AUTO)
+    }
+  })
+
+  it('finds the tier a cap amounts to on a title', () => {
+    expect(effectiveCap(AUTO, [FHD, HD])).toBe(AUTO)
+    expect(effectiveCap(HD, [FHD, HD])).toBe(HD)
+    expect(effectiveCap(UHD, [FHD, HD])).toBe(FHD)
+    expect(effectiveCap(SD, [FHD, HD])).toBe(HD)
+  })
+})

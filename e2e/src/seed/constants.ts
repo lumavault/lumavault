@@ -1,6 +1,9 @@
 // Ports and services make dev uses unless the environment or .env sets others.
 export const DEFAULT_API_PORT = '4000'
 export const DEFAULT_PORTAL_PORT = '3000'
+export const DEFAULT_GATEWAY_PORT = '8080'
+// The key scripts/dev.sh gives the Gateway and the API.
+export const DEFAULT_SERVICE_KEY = 'dev-only-service-key-0123456789abcdef'
 export const DEFAULT_MAILPIT_URL = 'http://localhost:8025'
 export const DEFAULT_POSTGRES_USER = 'lumavault'
 export const DEFAULT_POSTGRES_PASSWORD = 'lumavault'

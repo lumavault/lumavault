@@ -1,10 +1,12 @@
 import {
   DEFAULT_API_PORT,
+  DEFAULT_GATEWAY_PORT,
   DEFAULT_MAILPIT_URL,
   DEFAULT_PORTAL_PORT,
   DEFAULT_POSTGRES_DB,
   DEFAULT_POSTGRES_PASSWORD,
   DEFAULT_POSTGRES_USER,
+  DEFAULT_SERVICE_KEY,
 } from './constants'
 import { createMailpitMail } from './mailpit'
 
@@ -26,6 +28,9 @@ export interface SeedContext {
   readonly apiUrl: string
   readonly portalUrl: string
   readonly databaseUrl: string
+  readonly gatewayUrl: string
+  /** Lets a scenario store objects in the Gateway, as the API does. */
+  readonly serviceKey: string
   /** Set to sign in as this Super-Admin instead of the first one in Postgres. */
   readonly adminEmail?: string
   readonly mail: SeedMail
@@ -50,6 +55,10 @@ export function seedContextFromEnv(
       `http://localhost:${env.PORTAL_PORT ?? DEFAULT_PORTAL_PORT}`,
     databaseUrl:
       env.DATABASE_URL ?? `postgres://${user}:${password}@localhost:5432/${db}`,
+    gatewayUrl:
+      env.LUMAVAULT_GATEWAY_URL ??
+      `http://localhost:${env.GATEWAY_PORT ?? DEFAULT_GATEWAY_PORT}`,
+    serviceKey: env.LUMAVAULT_SERVICE_KEY ?? DEFAULT_SERVICE_KEY,
     adminEmail: env.SEED_ADMIN_EMAIL || undefined,
     mail: createMailpitMail(env.MAILPIT_URL ?? DEFAULT_MAILPIT_URL),
     log: (line) => console.log(line),

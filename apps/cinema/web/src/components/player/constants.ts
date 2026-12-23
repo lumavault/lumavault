@@ -1,4 +1,7 @@
-import { NoPlayableSourceReason } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  NoPlayableSourceReason,
+  QualityTier,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 
 // How often a playing video saves its position.
 export const PROGRESS_REPORT_INTERVAL_MS = 10_000
@@ -63,6 +66,18 @@ export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)'
 // Browser-local storage key for the viewer's subtitle language and toggle state.
 export const SUBTITLE_PREF_STORAGE_KEY = 'lumavault.cinema.subtitles'
 
+// Browser-local storage key for the highest quality to play, kept across titles.
+export const QUALITY_CAP_STORAGE_KEY = 'lumavault.cinema.quality'
+
+// The quality menu's choices. Unspecified sends no cap.
+export const QUALITY_TIER_LABELS: Record<QualityTier, string> = {
+  [QualityTier.QUALITY_TIER_UNSPECIFIED]: 'Auto',
+  [QualityTier.QUALITY_TIER_4K]: '4K',
+  [QualityTier.QUALITY_TIER_1080P]: '1080p',
+  [QualityTier.QUALITY_TIER_720P]: '720p',
+  [QualityTier.QUALITY_TIER_480P]: '480p',
+}
+
 // Base language whose tracks the subtitle picker lists before Show more.
 export const SUBTITLE_SHORT_LIST_LANGUAGE = 'en'
 
@@ -88,7 +103,7 @@ export const FOREIGN_AUDIO_SUBTITLE_LANGUAGE = 'en'
 // While playing, how often the player asks whether the title's stored file changed.
 export const FILE_CHECK_INTERVAL_MS = 60_000
 
-// How long "Quality upgraded" stays up after the player switches to a better copy.
+// How long a notice about the quality stays up, such as "Quality upgraded".
 export const QUALITY_NOTICE_MS = 5_000
 
 // Subtitle tracks from a relay HLS playlist get this id prefix and their playlist position.
