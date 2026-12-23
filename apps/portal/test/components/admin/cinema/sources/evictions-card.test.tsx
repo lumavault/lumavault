@@ -117,8 +117,8 @@ describe('Cinema evictions card', () => {
     expect(screen.getByRole('row', { name: /^Dune/ })).toBeInTheDocument()
   })
 
-  it('shows the top reasons for a ranked eviction and none for an old one', async () => {
-    renderEvictions({ '': { evictions: [ALIEN, HEAT] } })
+  it('shows the top reasons for each eviction', async () => {
+    renderEvictions({ '': { evictions: [ALIEN, ARRIVAL] } })
 
     const alien = await screen.findByRole('row', { name: /^Alien/ })
     expect(
@@ -133,19 +133,7 @@ describe('Cinema evictions card', () => {
       within(alien).queryByText('Not added recently'),
     ).not.toBeInTheDocument()
 
-    const heat = screen.getByRole('row', { name: /^Heat/ })
-    expect(
-      within(heat).queryByText('Not played recently'),
-    ).not.toBeInTheDocument()
-    expect(
-      within(heat).queryByText('Requester over fair share'),
-    ).not.toBeInTheDocument()
-  })
-
-  it("says a ranked eviction was not on anyone's My List", async () => {
-    renderEvictions({ '': { evictions: [ARRIVAL] } })
-
-    const arrival = await screen.findByRole('row', { name: /^Arrival/ })
+    const arrival = screen.getByRole('row', { name: /^Arrival/ })
     expect(
       within(arrival).getByText("Not on anyone's My List"),
     ).toBeInTheDocument()

@@ -5,12 +5,13 @@
   "valid": [
     {
       "name": "upload",
-      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwODY0MDAsIm5zIjoxLCJtYXgiOjUzNjg3MDkxMjB9.g0GAbbzl7pCebsXqdkVQEV-Q9Jqnm2xAL10bNhXgipQ",
+      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwODY0MDAsIm5zIjozLCJtYXgiOjkwMDcxOTkyNTQ3NDA5OTMsIm1hbiI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIifQ._DTn_uZuBPGgNW2ns4uEcgCUFO7s2GHlPO0UEhA37Kg",
       "claims": {
         "k": "up",
         "exp": 1800086400,
-        "ns": 1,
-        "max": 5368709120
+        "ns": 3,
+        "max": 9007199254740993,
+        "man": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       }
     },
     {
@@ -47,17 +48,6 @@
         "k": "rd",
         "exp": 1800000060,
         "obj": "o"
-      }
-    },
-    {
-      "name": "upload bound to a manifest",
-      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwODY0MDAsIm5zIjozLCJtYXgiOjkwMDcxOTkyNTQ3NDA5OTMsIm1hbiI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIifQ._DTn_uZuBPGgNW2ns4uEcgCUFO7s2GHlPO0UEhA37Kg",
-      "claims": {
-        "k": "up",
-        "exp": 1800086400,
-        "ns": 3,
-        "max": 9007199254740993,
-        "man": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       }
     }
   ],
@@ -129,12 +119,17 @@
     },
     {
       "name": "upload without namespace",
-      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwMDAwNjAsIm1heCI6MX0.IjIhZBwZeqBerd-X_SO3XUV8L4rdortjSab7kmnC8Vs",
+      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwMDAwNjAsIm1heCI6MSwibWFuIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiJ9.xF27hmf9fsgV9vftP5lyQtBKux6u6lNSNDJxYWamHOI",
       "error": "claims"
     },
     {
       "name": "upload without max size",
-      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwMDAwNjAsIm5zIjoxfQ.vbptDXb2SfqTuZrK9gDQjmwGQiYSB084_3qpUWdiG8M",
+      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwMDAwNjAsIm5zIjoxLCJtYW4iOiJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIn0.AbVDYoK9G7IaamyTLC-fBGajEAJwdBPxbylRvOurZcY",
+      "error": "claims"
+    },
+    {
+      "name": "upload without a manifest hash",
+      "token": "v1.eyJrIjoidXAiLCJleHAiOjE4MDAwMDAwNjAsIm5zIjoxLCJtYXgiOjF9.OPeW-FbcfFd2QEWYBuYPXii0dP5EykpHxH42Pvyap-0",
       "error": "claims"
     },
     {

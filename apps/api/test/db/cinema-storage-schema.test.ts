@@ -115,6 +115,8 @@ describe('evictions table', () => {
         displayTitle: 'Arrival (2016)',
         sizeBytes: 4096n,
         lastActivityAt: new Date('2026-01-01T00:00:00Z'),
+        keepScore: 0,
+        factors: [],
       })
       .returning()
     await database.db.delete(cinemaMovies).where(eq(cinemaMovies.id, movie.id))
@@ -136,6 +138,8 @@ describe('evictions table', () => {
           displayTitle: 'Bad',
           sizeBytes: -1n,
           lastActivityAt: new Date(),
+          keepScore: 0,
+          factors: [],
         }),
       ),
     ).toBe('evictions_size_bytes_nonnegative')

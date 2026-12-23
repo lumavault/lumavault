@@ -313,6 +313,7 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
     var beforeSeriesReturns: (@MainActor () async -> Void)?
     private var watchedCall: WatchedCall?
     private var downloadTargets: [PlaybackTarget] = []
+    private var downloadQualities: [Lumavault_Cinema_V1_QualityTier] = []
     private var recordedMyListCalls: [MyListCall] = []
     private var myListIDs: Result<Lumavault_Cinema_V1_GetMyListIdsResponse, Error> =
         .success(Lumavault_Cinema_V1_GetMyListIdsResponse())
@@ -335,6 +336,10 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
 
     func startedDownloads() -> [PlaybackTarget] {
         lock.withLock { downloadTargets }
+    }
+
+    func requestedDownloadQualities() -> [Lumavault_Cinema_V1_QualityTier] {
+        lock.withLock { downloadQualities }
     }
 
     func myListCalls() -> [MyListCall] {
@@ -384,7 +389,10 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
         target: PlaybackTarget,
         capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
     ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse {
-        lock.withLock { downloadTargets.append(target) }
+        lock.withLock {
+            downloadTargets.append(target)
+            downloadQualities.append(capabilities.maxQuality)
+        }
         return try downloadResponse.get()
     }
 
