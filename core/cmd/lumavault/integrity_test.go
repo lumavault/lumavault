@@ -408,10 +408,18 @@ func TestIntegrityWaitsOutPassLength(t *testing.T) {
 		t.Fatalf("a restart started %d passes before the next one was due", len(afters))
 	}
 
-	// A clock set back since the last pass must not push the next one out further.
+	// A clock set back since the last pass leaves a start time in the future. The next pass
+	// must not wait for the clock to catch up with it.
 	check.state.LastFinished.StartedAt = time.Now().Add(48 * time.Hour)
-	if wait := check.untilNextPass(); wait != time.Hour {
-		t.Fatalf("with a future start time the next pass is due in %s, want one pass length", wait)
+	check.save()
+	afterClockChange := &spyVerifier{inner: cs}
+	again, _, _ := startIntegrity(t, afterClockChange, dataDir, time.Hour, nil)
+	eventually(t, "a pass to run after the clock was set back", func() bool {
+		return again.snapshot().LastFinished.StartedAt.Before(time.Now())
+	})
+	time.Sleep(50 * time.Millisecond)
+	if afters, _, _ := afterClockChange.calls(); len(afters) != 1 {
+		t.Fatalf("%d passes ran after the clock was set back, want 1", len(afters))
 	}
 }
 

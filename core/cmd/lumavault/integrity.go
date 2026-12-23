@@ -96,15 +96,21 @@ func (c *integrityCheck) run(ctx context.Context) {
 	}
 }
 
-// untilNextPass is zero while a pass is under way or none has finished yet.
+// untilNextPass is how long to wait before the next pass. It is zero or less when a pass is
+// under way, none has finished yet, or the next one is due.
 func (c *integrityCheck) untilNextPass() time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state.Pass != nil || c.state.LastFinished == nil {
 		return 0
 	}
-	// The cap covers a clock that was set back since the last pass.
-	return min(time.Until(c.state.LastFinished.StartedAt.Add(c.passLength)), c.passLength)
+	started := c.state.LastFinished.StartedAt
+	// A start time still ahead means the clock was set back since, so the wait cannot be
+	// worked out from it. A pass now costs little and gives the next one a start time to trust.
+	if started.After(time.Now()) {
+		return 0
+	}
+	return time.Until(started.Add(c.passLength))
 }
 
 // runPass starts or resumes a pass and runs it to its end. Any error, including ctx ending,
