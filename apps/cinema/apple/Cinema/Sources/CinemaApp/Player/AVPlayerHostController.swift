@@ -120,6 +120,27 @@ final class AVPlayerHostController {
         audio.onViewerSwitch = { [weak self] language in
             self?.subtitles.audioLanguageChanged(language)
         }
+        observeQualityCap()
+    }
+
+    // The Account sheet can change the quality while a title plays in Picture in Picture.
+    private func observeQualityCap() {
+        withObservationTracking {
+            _ = model.qualityCap.cap
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.hasTornDown else { return }
+                self.observeQualityCap()
+                await self.model.reloadForQualityCap()
+                self.applyCurrentStream()
+            }
+        }
+    }
+
+    // The player view applies new streams, but it is gone during Picture in Picture.
+    private func applyCurrentStream() {
+        guard !hasTornDown, let stream = model.currentStream else { return }
+        applyStreamIfNeeded(stream)
     }
 
     var needsAutoPlayStart: Bool {
@@ -135,8 +156,8 @@ final class AVPlayerHostController {
         loadedGeneration = stream.generation
         handledReadyGeneration = nil
         // A swap to another copy keeps the viewer's play or pause, and holds the new item still
-        // until it has sought to where the old one was.
-        wantsAutoPlay = stream.continuesPlayback ? player.rate != 0 : true
+        // until it has sought to where the old one was. A swap during that wait keeps waiting to play.
+        wantsAutoPlay = stream.continuesPlayback ? player.rate != 0 || wantsAutoPlay : true
         if stream.continuesPlayback {
             player.pause()
         }
@@ -359,6 +380,7 @@ final class AVPlayerHostController {
 
                 case .failed:
                     await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)
+                    self.applyCurrentStream()
 
                 case .unknown:
                     break
@@ -380,6 +402,7 @@ final class AVPlayerHostController {
             Task { @MainActor [weak self] in
                 guard let self, self.loadedGeneration == generation else { return }
                 await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)
+                self.applyCurrentStream()
             }
         }
     }
