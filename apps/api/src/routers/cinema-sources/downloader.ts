@@ -187,8 +187,8 @@ const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
 })
 const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
-// Bad stats, conversion, copy or saving progress, or copy queue entries, are dropped, never refused, so a bug in them
-// cannot cost a job its lease.
+// Bad stats, conversion, copy or saving progress, or copy queue entries, are dropped, never
+// refused, so a bug in them cannot cost a job its lease.
 function dropBad<T>(jobId: string, what: string, parse: () => T): T | null {
   try {
     return parse()

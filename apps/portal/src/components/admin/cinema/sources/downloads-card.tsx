@@ -157,7 +157,7 @@ export function DownloadsCard({
     [liveStats.downloader, activeMedia.byJobId],
   )
   const { slots, tiers } = React.useMemo(() => {
-    const copying = new Set(copyQueue.map(({ entry }) => entry.jobId))
+    const copying = new Set(copyQueue.map((row) => row.job?.job.id))
     const notCopying = ({ job }: EnrichedJob) => !copying.has(job.id)
     return {
       slots: buildWorkerSlots(

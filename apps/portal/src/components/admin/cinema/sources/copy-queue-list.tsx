@@ -88,11 +88,10 @@ function rowProgress(
   return {
     percent: entry.percent,
     label: kindList(entry.kinds),
-    // A paused encode has no telling when it goes on.
     detail:
-      entry.step === CopyQueueStep.ENCODING && entry.secondsLeft !== undefined
-        ? formatTimeLeft(entry.secondsLeft)
-        : null,
+      entry.secondsLeft === undefined
+        ? null
+        : formatTimeLeft(entry.secondsLeft),
   }
 }
 

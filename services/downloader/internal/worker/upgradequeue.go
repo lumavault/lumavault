@@ -240,6 +240,10 @@ func (q *copyQueue) waitTurn(ctx context.Context, e *copyEntry) error {
 func (q *copyQueue) progress(e *copyEntry, state copyState, s convert.CopyStats) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if state == copyWaiting {
+		// Nobody knows when a paused encode goes on, so it has no time left to show.
+		s.Took = 0
+	}
 	e.show(state, s)
 	q.signal()
 	kinds := e.kinds

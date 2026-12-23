@@ -1336,7 +1336,7 @@ message CopyProgress {
   CopyKind kind = 1;
   // Whole percent of the copy made, 0 to 100.
   uint32 percent = 2;
-  // Unset until the encode speed is known.
+  // Unset until the encode speed is known, and while the encode waits for its turn.
   optional uint32 seconds_left = 3;
 }
 
@@ -1416,7 +1416,7 @@ message CopyQueueEntry {
   // Whole percent of the current encode done, 0 to 100, shared by every copy in kinds. Unset
   // before the encode starts and once it has ended.
   optional uint32 percent = 6;
-  // Time left for the current encode only. Unset until its speed is known.
+  // Time left for the current encode only. Unset until its speed is known, and while it waits.
   optional uint32 seconds_left = 7;
 }
 

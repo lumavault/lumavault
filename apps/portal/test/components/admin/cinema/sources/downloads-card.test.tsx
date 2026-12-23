@@ -938,6 +938,30 @@ describe('Live download stats', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('keeps a new title that downloads again in its slot while its old copies are made', async () => {
+    renderDownloads({
+      jobs: [DOWNLOADING],
+      stats: {
+        downloader: {
+          ...DOWNLOADER,
+          copyQueue: [
+            {
+              jobId: 'job-arrival',
+              displayTitle: 'Arrival (2016)',
+              step: CopyQueueStep.ENCODING,
+              kinds: [CopyKind.H264_720P],
+            },
+          ],
+        },
+      },
+    })
+    const row = await screen.findByRole('listitem', { name: 'Arrival (2016)' })
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('article', { name: 'Slot 1: Arrival (2016)' }),
+    ).toBeInTheDocument()
+  })
+
   it('says when no title waits for copies', async () => {
     renderDownloads()
     expect(

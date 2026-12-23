@@ -324,7 +324,7 @@ func TestTheStatusShowsEachEncodeOfTheCopyQueue(t *testing.T) {
 	api.waitCopyQueue(t, "job-2 ENCODING H264_720P H264_480P 0% then 3", "job-1 ENCODING H264_720P H264_480P 0% then 3")
 	enc.gate <- struct{}{}
 	enc.gate <- struct{}{}
-	api.waitCopyQueue(t, "job-2 ENCODING H264_720P H264_480P 50% 1s then 3", "job-1 WAITING H264_720P H264_480P 50% 1s then 3")
+	api.waitCopyQueue(t, "job-2 ENCODING H264_720P H264_480P 50% 1s then 3", "job-1 WAITING H264_720P H264_480P 50% then 3")
 	enc.gate <- struct{}{}
 	// The upgrade may go on while the new title stores its first copies, so its own step can differ.
 	waitFor(t, "the new title's HDR copies", func() bool {

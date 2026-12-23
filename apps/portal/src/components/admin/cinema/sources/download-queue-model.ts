@@ -293,17 +293,19 @@ function createdMs(job: DownloadJob): number {
 
 /**
  * Joins the downloader's copy queue with the open jobs. A job at its Copying step always gets a
- * row, also while the downloader's status is unknown. Jobs with a row hold no worker slot, so show
- * them nowhere else.
+ * row, also while the downloader's status is unknown. A row's job holds no worker slot, so show it
+ * nowhere else.
  */
 export function buildCopyQueue(
   entries: CopyQueueEntry[],
   activeJobs: ReadonlyMap<string, EnrichedJob>,
 ): CopyQueueRow[] {
-  const rows = entries.map((entry) => ({
-    entry,
-    job: activeJobs.get(entry.jobId) ?? null,
-  }))
+  const rows = entries.map((entry): CopyQueueRow => {
+    const job = activeJobs.get(entry.jobId)
+    // A new title's job is open again when the downloader was killed just before its finish, and
+    // then it downloads in a slot of its own.
+    return { entry, job: job && isAutomaticJob(job.job) ? job : null }
+  })
   const listed = new Set(entries.map((entry) => entry.jobId))
   for (const [jobId, job] of activeJobs) {
     if (!listed.has(jobId) && job.job.step === DownloadStep.COPYING) {
