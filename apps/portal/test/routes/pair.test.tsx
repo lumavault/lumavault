@@ -9,7 +9,7 @@ import { renderPortal } from '#test/support/render-portal'
 import { describe, expect, it, vi } from 'vitest'
 
 describe('Apple TV pairing route (/pair)', () => {
-  it('normalizes the code, submits ApprovePairing, and shows the approved device name', async () => {
+  it('submits ApprovePairing and shows the approved device name', async () => {
     let receivedCode = ''
     renderPortal({
       initialPath: '/pair',
@@ -24,14 +24,24 @@ describe('Apple TV pairing route (/pair)', () => {
     })
 
     const input = await screen.findByLabelText('Pairing code')
-    fireEvent.change(input, { target: { value: 'ab23cd' } })
+    fireEvent.change(input, { target: { value: '482913' } })
     fireEvent.click(screen.getByRole('button', { name: 'Approve Apple TV' }))
 
     expect(await screen.findByText('TV signed in')).toBeInTheDocument()
     expect(
       screen.getByText(/Living Room is now signed in to Agrawal Home/),
     ).toBeInTheDocument()
-    expect(receivedCode).toBe('AB23CD')
+    expect(receivedCode).toBe('482913')
+  })
+
+  it('drops letters, since codes are digits only', async () => {
+    renderPortal({ initialPath: '/pair' })
+
+    const input = await screen.findByLabelText('Pairing code')
+    fireEvent.change(input, { target: { value: 'a4b8c2' } })
+
+    expect(input).toHaveValue('482')
+    expect(input).toHaveAttribute('inputmode', 'numeric')
   })
 
   it('shows clear errors for wrong/expired codes and rate limits', async () => {
@@ -56,7 +66,7 @@ describe('Apple TV pairing route (/pair)', () => {
     })
 
     const input = await screen.findByLabelText('Pairing code')
-    fireEvent.change(input, { target: { value: 'ABCDEF' } })
+    fireEvent.change(input, { target: { value: '135790' } })
     fireEvent.click(screen.getByRole('button', { name: 'Approve Apple TV' }))
 
     expect(
@@ -71,7 +81,7 @@ describe('Apple TV pairing route (/pair)', () => {
 
   it('focuses the code with C and pastes a normalized code from the clipboard', async () => {
     let receivedCode = ''
-    const readText = vi.fn(async () => ' ab-23 cd ')
+    const readText = vi.fn(async () => ' 48-29 13 ')
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { readText },
@@ -102,13 +112,13 @@ describe('Apple TV pairing route (/pair)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Paste code' }))
       await waitFor(() => {
-        expect(input).toHaveValue('AB23CD')
+        expect(input).toHaveValue('482913')
       })
       fireEvent.click(screen.getByRole('button', { name: 'Approve Apple TV' }))
 
       expect(await screen.findByText('TV signed in')).toBeInTheDocument()
       expect(readText).toHaveBeenCalled()
-      expect(receivedCode).toBe('AB23CD')
+      expect(receivedCode).toBe('482913')
     } finally {
       Reflect.deleteProperty(navigator, 'clipboard')
       Reflect.deleteProperty(document, 'elementFromPoint')
@@ -149,7 +159,7 @@ describe('Apple TV pairing route (/pair)', () => {
     let finishApproval: () => void = () => {}
     try {
       renderPortal({
-        initialPath: '/pair?code=AB23CD',
+        initialPath: '/pair?code=482913',
         iamHandlers: {
           approvePairing: () =>
             new Promise((resolve) => {
@@ -185,7 +195,7 @@ describe('Apple TV pairing route (/pair)', () => {
     }
   })
 
-  it.each(['234567', '2345E6'])(
+  it.each(['234567', '012345'])(
     'prefills a code from the link that reads as a number (%s)',
     async (code) => {
       const { router } = renderPortal({ initialPath: `/pair?code=${code}` })
@@ -213,7 +223,7 @@ describe('Apple TV pairing route (/pair)', () => {
 
   it('allows a Super-Admin without a household to approve pairing', async () => {
     renderPortal({
-      initialPath: '/pair?code=AB23CD',
+      initialPath: '/pair?code=482913',
       iamHandlers: {
         getViewer: () =>
           create(GetViewerResponseSchema, {
@@ -243,7 +253,7 @@ describe('Apple TV pairing route (/pair)', () => {
     try {
       let receivedCode = ''
       renderPortal({
-        initialPath: '/pair?code=ab23cd&app=cinema',
+        initialPath: '/pair?code=482913&app=cinema',
         iamHandlers: {
           approvePairing: (req) => {
             receivedCode = req.code
@@ -259,7 +269,7 @@ describe('Apple TV pairing route (/pair)', () => {
       )
 
       expect(await screen.findByText('Device signed in')).toBeInTheDocument()
-      expect(receivedCode).toBe('AB23CD')
+      expect(receivedCode).toBe('482913')
       expect(assign).toHaveBeenCalledWith('lumavault-cinema://paired')
       expect(
         screen.getByRole('link', { name: 'Return to LumaVault Cinema' }),
@@ -275,7 +285,7 @@ describe('Apple TV pairing route (/pair)', () => {
 
     try {
       renderPortal({
-        initialPath: '/pair?code=AB23CD&app=evil',
+        initialPath: '/pair?code=482913&app=evil',
         iamHandlers: {
           approvePairing: () =>
             create(ApprovePairingResponseSchema, {
