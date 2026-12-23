@@ -310,3 +310,87 @@ describe('Login route (/login)', () => {
     })
   })
 })
+
+// A TV shows a QR code for /pair?code=..., and an app adds its own app parameter.
+describe('Pairing link opened signed out', () => {
+  function renderSignedOut(initialPath: string) {
+    let signedIn = false
+    const signIn = vi.fn(async () => {
+      signedIn = true
+      return { data: {} }
+    })
+    const magicLink = vi.fn(async () => ({ data: {} }))
+    const rendered = renderPortal({
+      initialPath,
+      unauthenticated: true,
+      authClient: createFakeAuthClient({
+        signIn: { email: signIn, magicLink, passkey: signIn },
+      }),
+      iamHandlers: {
+        getViewer: () => {
+          if (!signedIn) {
+            throw new ConnectError('sign in required', Code.Unauthenticated)
+          }
+          return DEFAULT_TEST_VIEWER
+        },
+      },
+    })
+    return { ...rendered, magicLink }
+  }
+
+  it('returns to the approve page with the code filled in after password sign-in', async () => {
+    const { router } = renderSignedOut('/pair?code=AB23CD&app=cinema')
+
+    fireEvent.change(await screen.findByLabelText('Email'), {
+      target: { value: 'user@example.com' },
+    })
+    expect(router.state.location.search).toEqual({
+      returnTo: '/pair?code=AB23CD&app=cinema',
+    })
+    fireEvent.change(screen.getByLabelText('Password', { selector: 'input' }), {
+      target: { value: 'secret-password' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByLabelText('Pairing code')).toHaveValue('AB23CD')
+    expect(
+      screen.getByRole('button', { name: 'Approve LumaVault Cinema' }),
+    ).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/pair')
+    expect(router.state.location.search).toEqual({
+      code: 'AB23CD',
+      app: 'cinema',
+    })
+  })
+
+  it('returns to the approve page with the code filled in after passkey sign-in', async () => {
+    renderSignedOut('/pair?code=AB23CD')
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Sign in with a passkey' }),
+    )
+
+    expect(await screen.findByLabelText('Pairing code')).toHaveValue('AB23CD')
+    expect(
+      screen.getByRole('button', { name: 'Approve Apple TV' }),
+    ).toBeInTheDocument()
+  })
+
+  it('sends a magic link that comes back to the approve page with the code', async () => {
+    const { magicLink } = renderSignedOut('/pair?code=AB23CD&app=cinema')
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Magic link' }))
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'user@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send sign-in link' }))
+
+    expect(await screen.findByText('Check your email')).toBeInTheDocument()
+    expect(magicLink).toHaveBeenCalledWith({
+      email: 'user@example.com',
+      callbackURL: 'http://localhost:3000/pair?code=AB23CD&app=cinema',
+      errorCallbackURL:
+        'http://localhost:3000/login?returnTo=%2Fpair%3Fcode%3DAB23CD%26app%3Dcinema',
+    })
+  })
+})

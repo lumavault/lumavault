@@ -110,6 +110,42 @@ describe('AuthGuard', () => {
     expect(onRedirect).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the first returnTo when its own redirect moves currentUrl to the login page', async () => {
+    const onRedirect = vi.fn()
+    const transport = createRouterTransport(({ service }) => {
+      service(IamService, {
+        getViewer: () => {
+          throw new ConnectError('sign in required', Code.Unauthenticated)
+        },
+      })
+    })
+    const client = makeFakeAuthClient()
+    const tree = (currentUrl: string) => (
+      <RpcProvider apiUrl="http://localhost:4000" transport={transport}>
+        <AuthProvider
+          apiUrl="http://localhost:4000"
+          portalUrl="http://localhost:3000"
+          authClient={client}
+        >
+          <AuthGuard currentUrl={currentUrl} onRedirect={onRedirect}>
+            <div>secret</div>
+          </AuthGuard>
+        </AuthProvider>
+      </RpcProvider>
+    )
+    const loginUrl =
+      'http://localhost:3000/login?returnTo=%2Fpair%3Fcode%3DAB23CD%26app%3Dcinema'
+
+    const { rerender } = render(
+      tree('http://localhost:3000/pair?code=AB23CD&app=cinema'),
+    )
+    await waitFor(() => expect(onRedirect).toHaveBeenCalledWith(loginUrl))
+    // An in-app redirect changes the URL before the guard unmounts.
+    rerender(tree(loginUrl))
+
+    expect(onRedirect).toHaveBeenCalledTimes(1)
+  })
+
   it('redirects zero-household users unless allowNoHousehold is true', async () => {
     const onRedirect = vi.fn()
     const transport = createRouterTransport(({ service }) => {
