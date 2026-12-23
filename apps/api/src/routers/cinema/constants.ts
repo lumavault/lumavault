@@ -69,7 +69,7 @@ export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 export const HLS_SIGNATURE_CONTEXT = 'lumavault-cinema-hls'
 export const HLS_SIGNATURE_PARAM = 'sig'
 export const HLS_EXPIRES_PARAM = 'exp'
-// Holds the signed player profile and quality cap of a master link.
+// Holds what a master link lists, signed: a player's profile and quality cap, or one chosen video.
 export const HLS_PLAYER_PARAM = 'player'
 // Master BANDWIDTH for a variant whose fragment sizes are unknown.
 export const HLS_DEFAULT_BANDWIDTH = 5_000_000

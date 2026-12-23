@@ -1,13 +1,20 @@
-import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { Code, ConnectError } from '@connectrpc/connect'
+import {
+  CinemaService,
+  type PlaybackCapabilities,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { DOWNLOAD_PLAYLIST_TTL_SECONDS } from '#/auth/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
+import { listStoredMediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
-import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
-import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
-import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
-import { log } from '#/lib/logger.js'
+import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
+import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { ApiModule } from '#/server/modules.js'
-import { getOriginalLanguage } from '#/services/cinema-library/index.js'
+import {
+  getOriginalLanguage,
+  TIERS,
+  type QualityTier,
+} from '#/services/cinema-library/index.js'
 
 import {
   audioTrackToWire,
@@ -15,49 +22,93 @@ import {
   hlsPlaybackSourceToWire,
   noPlayableSourceError,
   playableRefFromWire,
+  playerProfileFromWire,
+  qualityCapFromWire,
+  qualityTierToWire,
   requireCinemaAccess,
   supportsHlsContainer,
   supportsVideoCodec,
   targetNotFoundError,
 } from './convert.js'
 import {
+  isStandardRange,
+  playsVideo,
+  videoTier,
+  type LadderVideo,
+} from './hls-ladder.js'
+import {
   createGatewayRangeReader,
   createHlsUrlSigner,
-  readObjectLayout,
+  createLayoutLoader,
+  loadLadderVideos,
 } from './hls.js'
 import { getPlayingInfo, logPlaybackEvent } from './play-details.js'
+
+/** One quality a title downloads in, and the one file it takes. */
+interface DownloadChoice {
+  tier: QualityTier
+  objectId: string
+  sizeBytes: number
+  hdr: boolean
+}
+
+/**
+ * The file each quality takes from a title's videos, highest quality first. The smaller file
+ * wins, except that at 1080p and 720p a device that shows HDR takes the smallest HDR file when
+ * there is one. With nothing the device surely plays, it takes what it decodes: it converts an
+ * HDR video for a standard-range screen itself.
+ */
+function downloadChoices(
+  videos: readonly LadderVideo[],
+  capabilities: PlaybackCapabilities,
+): DownloadChoice[] {
+  const player = playerProfileFromWire(capabilities)
+  const playable = videos.filter(({ layout }) => playsVideo(player, layout))
+  const usable =
+    playable.length > 0
+      ? playable
+      : videos.filter(({ layout }) =>
+          supportsVideoCodec(capabilities, layout?.codec),
+        )
+  const candidates = usable.flatMap(({ objectId, layout }) =>
+    layout
+      ? [
+          {
+            // Every readable video has a size, so one without counts as the lowest quality.
+            tier: videoTier(layout) ?? '480p',
+            objectId,
+            sizeBytes: layout.sizeBytes,
+            hdr: !isStandardRange(layout),
+          },
+        ]
+      : [],
+  )
+  return TIERS.flatMap((tier) => {
+    const files = candidates
+      .filter((file) => file.tier === tier)
+      .sort((a, b) => a.sizeBytes - b.sizeBytes)
+    const hdrFile =
+      player.hdr && (tier === '1080p' || tier === '720p')
+        ? files.find((file) => file.hdr)
+        : undefined
+    const chosen = hdrFile ?? files[0]
+    return chosen ? [chosen] : []
+  })
+}
 
 export const module: ApiModule = {
   name: 'cinema-download',
   rpc(router, ctx) {
     const signHlsMasterUrl = createHlsUrlSigner(ctx)
     const artUrl = createArtUrlSigner(ctx)
-    const readRange = createGatewayRangeReader(ctx)
+    const loadLayouts = createLayoutLoader(ctx, createGatewayRangeReader(ctx))
 
-    // The sweep saves most layouts; one it has not reached yet is read from the Gateway, and
-    // the master request saves it moments later. An unreadable one counts as an unknown codec.
-    const loadLayout = async (
-      objectId: string,
-    ): Promise<ObjectLayout | null> => {
-      const saved = (await listObjectLayouts(ctx.db, [objectId])).get(objectId)
-      if (saved) {
-        return saved
-      }
-      try {
-        return await readObjectLayout(ctx, objectId, readRange)
-      } catch (err) {
-        log().error(
-          { err, object_id: objectId },
-          'failed to read an object layout',
-        )
-        return null
-      }
-    }
-
-    router.rpc(CinemaService.method.startDownload, async (req, call) => {
-      const { viewer } = await requireCinemaAccess(call, ctx)
-      const target = playableRefFromWire(req.target)
-
+    // What the device can download of a title. Both calls use it, so a listed size is always
+    // the size of the file StartDownload hands out.
+    const findDownload = async (
+      target: WatchProgressTarget,
+      capabilities: PlaybackCapabilities | undefined,
+    ) => {
       const lookup = await getOriginalMediaFileByTarget(ctx.db, target)
       if (lookup.status === 'missing_target') {
         throw targetNotFoundError(target)
@@ -67,28 +118,76 @@ export const module: ApiModule = {
       }
       const mediaFileId = lookup.source.file.id
 
-      const [allAudioTracks, videoVariant] = await Promise.all([
+      const [allAudioTracks, videoVariants] = await Promise.all([
         listAudioTracksByMediaFileId(ctx.db, mediaFileId),
-        getFirstVideoVariant(ctx.db, mediaFileId),
+        listVideoVariantsByMediaFileId(ctx.db, mediaFileId),
       ])
       // A variant holds video only, so HLS also needs audio stored on its own, and only those
       // tracks reach the download.
       const audioTracks = allAudioTracks.filter(
         (track) => track.objectId !== null,
       )
-      if (videoVariant === null || audioTracks.length === 0) {
+      if (videoVariants.length === 0 || audioTracks.length === 0) {
         throw noPlayableSourceError(target, `${target.kind} has no HLS file`)
       }
-      if (!supportsHlsContainer(req.capabilities)) {
+      if (!capabilities || !supportsHlsContainer(capabilities)) {
         throw noPlayableSourceError(target, 'device does not play HLS')
       }
-      const layout = await loadLayout(videoVariant.objectId)
-      if (!supportsVideoCodec(req.capabilities, layout?.codec)) {
+      const videos = await loadLadderVideos(
+        ctx.db,
+        loadLayouts,
+        videoVariants.map((variant) => variant.objectId),
+      )
+      const choices = downloadChoices(videos, capabilities)
+      if (choices.length === 0) {
         throw noPlayableSourceError(
           target,
           `${target.kind} has no video this device plays`,
         )
       }
+      return { mediaFileId, audioTracks, choices }
+    }
+
+    router.rpc(CinemaService.method.getDownloadOptions, async (req, call) => {
+      await requireCinemaAccess(call, ctx)
+      const target = playableRefFromWire(req.target)
+      const { mediaFileId, choices } = await findDownload(
+        target,
+        req.capabilities,
+      )
+      // The app takes every audio track as stored and every subtitle, never the AAC fallbacks.
+      const objects = await listStoredMediaFileObjects(ctx.db, mediaFileId)
+      const sharedBytes = objects
+        .filter(
+          ({ audio, isAacFallback, subtitle }) =>
+            (audio && !isAacFallback) || subtitle,
+        )
+        .reduce((sum, { sizeBytes }) => sum + (sizeBytes ?? 0n), 0n)
+      return {
+        options: choices.map(({ tier, sizeBytes, hdr }) => ({
+          quality: qualityTierToWire(tier),
+          sizeBytes: BigInt(sizeBytes) + sharedBytes,
+          hdr,
+        })),
+      }
+    })
+
+    router.rpc(CinemaService.method.startDownload, async (req, call) => {
+      const { viewer } = await requireCinemaAccess(call, ctx)
+      const target = playableRefFromWire(req.target)
+      const cap = req.capabilities
+        ? qualityCapFromWire(req.capabilities.maxQuality)
+        : null
+      if (cap === null) {
+        throw new ConnectError('max_quality is required', Code.InvalidArgument)
+      }
+      const { mediaFileId, audioTracks, choices } = await findDownload(
+        target,
+        req.capabilities,
+      )
+      const { objectId: videoObjectId } =
+        choices.find(({ tier }) => TIERS.indexOf(tier) >= TIERS.indexOf(cap)) ??
+        choices.at(-1)!
 
       const [{ movie, series, episode }, originalLanguage] = await Promise.all([
         getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
@@ -104,6 +203,7 @@ export const module: ApiModule = {
       return {
         master: hlsPlaybackSourceToWire(
           signHlsMasterUrl(mediaFileId, {
+            player: { videoObjectId },
             ttlSeconds: DOWNLOAD_PLAYLIST_TTL_SECONDS,
           }),
         ),

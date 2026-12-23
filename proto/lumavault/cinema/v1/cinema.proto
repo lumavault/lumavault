@@ -103,11 +103,18 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Starts an offline download of a library movie or episode. Returns an HLS master link that
-  // lasts 7 days, with every playlist and segment ticket under it, and what the app shows
-  // offline. Logs an offline download play and never queues the next episode. Fails with
+  // Lists each quality the device can download a library movie or episode in, with its size.
+  // Called when the viewer taps Download. Fails as StartDownload does when there is none.
+  rpc GetDownloadOptions(GetDownloadOptionsRequest) returns (GetDownloadOptionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Starts an offline download of a library movie or episode in the quality max_quality names.
+  // Returns an HLS master link that lasts 7 days, with every playlist and segment ticket under
+  // it, and what the app shows offline. Logs an offline download play and never queues the next
+  // episode. Fails with INVALID_ARGUMENT when max_quality is unspecified, and with
   // FAILED_PRECONDITION and NoPlayableSourceError when the title has no stored HLS file or no
-  // video variant the device plays.
+  // video the device plays.
   rpc StartDownload(StartDownloadRequest) returns (StartDownloadResponse);
 
   // Watch progress. Per-person state that follows the caller across sessions and devices.
@@ -687,8 +694,8 @@ enum QualityTier {
 }
 
 // PlaybackCapabilities describes what the client player can decode. GetPlayback offers HLS when
-// containers lists it. StartDownload refuses a device without HLS or without the video codec of
-// the title's variant.
+// containers lists it. GetDownloadOptions and StartDownload refuse a device without HLS, or one that
+// decodes none of the title's videos.
 message PlaybackCapabilities {
   // Supported video codec names, for example "h264", "hevc", "av1".
   repeated string video_codecs = 1;
@@ -702,8 +709,9 @@ message PlaybackCapabilities {
   bool hdr = 5;
   // The device decodes Dolby Vision profile 5, which has no HDR10 or standard-range base.
   bool dolby_vision = 6;
-  // Highest quality to play. Unspecified means Auto. When every video is above it, the
-  // smallest one plays.
+  // Highest quality to play or download. When every video is above it, the lowest quality is
+  // used. Unspecified means Auto for playback. StartDownload requires it, and
+  // GetDownloadOptions ignores it.
   QualityTier max_quality = 7;
 }
 
@@ -790,9 +798,30 @@ message GetPlaybackFileResponse {
   string media_file_id = 1;
 }
 
+message GetDownloadOptionsRequest {
+  PlayableRef target = 1;
+  PlaybackCapabilities capabilities = 2;
+}
+
+message GetDownloadOptionsResponse {
+  // One per quality, highest first, never empty.
+  repeated DownloadOption options = 1;
+}
+
+// DownloadOption is one quality a title downloads in.
+message DownloadOption {
+  // Sent back as max_quality to download this option.
+  QualityTier quality = 1;
+  // Everything the download stores: the video, each audio track as stored, and the subtitles.
+  uint64 size_bytes = 2;
+  // The video is HDR. A device with a standard-range screen is offered one only when it plays
+  // nothing else of the title, and converts it.
+  bool hdr = 3;
+}
+
 message StartDownloadRequest {
   PlayableRef target = 1;
-  // What the device decodes. The title's video variant must use one of video_codecs.
+  // What the device decodes, and in max_quality the quality to download.
   PlaybackCapabilities capabilities = 2;
 }
 
@@ -1124,8 +1153,8 @@ enum NoPlayableSourceReason {
   NO_PLAYABLE_SOURCE_REASON_APPLE_DEVICES_ONLY = 4;
 }
 
-// Attached to FAILED_PRECONDITION when GetPlayback or StartDownload finds no playable source
-// for a target.
+// Attached to FAILED_PRECONDITION when GetPlayback, GetDownloadOptions or StartDownload finds no
+// playable source for a target.
 message NoPlayableSourceError {
   PlayableRef target = 1;
   NoPlayableSourceReason reason = 2;

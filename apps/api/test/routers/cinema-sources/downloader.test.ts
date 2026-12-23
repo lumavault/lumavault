@@ -45,7 +45,7 @@ import { getRecentlyAddedMovies } from '#/data/cinema/movie/get-home-movies.js'
 import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { getReleaseHistoryForTarget } from '#/data/cinema/release-history/get-release-history.js'
 import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
-import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
+import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { createInstanceSettingsIfMissing } from '#/data/iam/instance-settings/create-instance-settings.js'
 import { user } from '#/db/schemas/auth.js'
@@ -2133,9 +2133,8 @@ describe('swapping in an upgraded copy', () => {
         [hlsVideoObjectId, copy1080, copy720].sort(),
       )
       // HLS plays the first variant, which must be the original and not a copy.
-      expect((await getFirstVideoVariant(ctx.db, mediaFileId))?.objectId).toBe(
-        hlsVideoObjectId,
-      )
+      const [first] = await listVideoVariantsByMediaFileId(ctx.db, mediaFileId)
+      expect(first?.objectId).toBe(hlsVideoObjectId)
       const playback = await cinemaClient(admin.headers).getPlayback({
         target: { target: { case: 'movieId', value: old.movie.id } },
         capabilities: { containers: ['mp4', 'hls'] },

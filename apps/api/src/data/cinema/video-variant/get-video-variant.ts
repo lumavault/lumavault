@@ -30,18 +30,3 @@ export async function listVideoVariantsByMediaFileId(
     .orderBy(asc(cinemaVideoVariants.createdAt), asc(cinemaVideoVariants.id))
     .catch(noRowsOnBadUuid)
 }
-
-/** The oldest video variant of a media file, its original, or null when it has none. */
-export async function getFirstVideoVariant(
-  db: DbOrTx,
-  mediaFileId: string,
-): Promise<VideoVariantRow | null> {
-  const [row] = await db
-    .select()
-    .from(cinemaVideoVariants)
-    .where(eq(cinemaVideoVariants.mediaFileId, uuid(mediaFileId)))
-    .orderBy(asc(cinemaVideoVariants.createdAt), asc(cinemaVideoVariants.id))
-    .limit(1)
-    .catch(noRowsOnBadUuid)
-  return row ?? null
-}
