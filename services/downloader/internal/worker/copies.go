@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"os"
@@ -149,7 +150,8 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 		err := w.encodeCopies(ctx, e, log)
 		e.Runs--
 		w.saveEntry(e, log)
-		if ctx.Err() != nil {
+		// A full scratch disk is the machine's fault, and the other titles may be the ones to free it.
+		if ctx.Err() != nil || diskFull(err) {
 			return err
 		}
 		if err != nil {
@@ -192,9 +194,8 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 }
 
 // encodeCopies makes every copy of e. After an ffmpeg error it tries the same chunk again until e
-// has used its tries up, and returns the last error. A full scratch disk is no such error, so it
-// waits and goes on. A restart begins at the start of the film, writing over what the run before
-// left.
+// has used its tries up, and returns the last error. A full scratch disk ends the run without
+// using up a try. Each run begins at the start of the film, writing over what the one before left.
 func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logger) error {
 	copies := make([]convert.Copy, len(e.Copies))
 	for i, c := range e.Copies {
@@ -203,7 +204,6 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 	ctx = convert.WithStages(convert.WithPriority(ctx, convert.PriorityNewCopy), func(convert.Stage) {
 		w.copies.setState(e, copyEncoding)
 	})
-	fullDisk := backoff{min: w.cfg.RetryBackoff, max: w.cfg.RetryBackoffMax}
 	var run copyRun
 	for run == nil || !run.Done() {
 		var err error
@@ -217,11 +217,7 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 		case ctx.Err() != nil:
 			return context.Cause(ctx)
 		case diskFull(err):
-			delay := fullDisk.failed()
-			log.Warn("the scratch disk is full; the copies wait", "wait", delay, "err", err)
-			if err := sleepUntil(ctx, time.Now().Add(delay)); err != nil {
-				return err
-			}
+			return err
 		case err != nil:
 			e.Errors++
 			w.saveEntry(e, log)
@@ -230,7 +226,6 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 				return err
 			}
 		default:
-			fullDisk.succeeded()
 			logCopyStats(log, "copies progress", run.Stats())
 		}
 	}
@@ -274,6 +269,10 @@ func (w *Worker) addCopy(ctx context.Context, e *copyEntry, kind cinemav1.CopyKi
 		return err
 	}
 	objectID, err := w.uploader.Upload(ctx, path, plan, prepared.GetUploadTicket())
+	if err != nil && !errors.Is(err, upload.ErrNoSpace) {
+		// Drops the Gateway's code, which would read as the API saying the title wants no copy.
+		return fmt.Errorf("upload the copy: %v", err)
+	}
 	if err != nil {
 		return err
 	}

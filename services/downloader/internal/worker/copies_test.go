@@ -3,11 +3,14 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -17,6 +20,7 @@ import (
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
+	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
 
 const (
@@ -50,6 +54,7 @@ func (a *fakeAPI) AddCopy(ctx context.Context, req *cinemav1.AddCopyRequest) (*c
 	}
 	a.copyCalls = append(a.copyCalls, "add "+req.GetKind().String())
 	a.copyObjects = append(a.copyObjects, req.GetObjectId())
+	a.copyJobs = append(a.copyJobs, req.GetJobId())
 	return &cinemav1.AddCopyResponse{}, nil
 }
 
@@ -76,6 +81,16 @@ func (a *fakeAPI) waitCalls(t *testing.T, want ...string) {
 	if got := a.calls(); !slices.Equal(got, want) {
 		t.Errorf("copy calls = %q, want %q", got, want)
 	}
+}
+
+// waitQueued waits for a status with no job running, one title's copies running and one's waiting.
+func (a *fakeAPI) waitQueued(t *testing.T) {
+	t.Helper()
+	waitFor(t, "one title's copies running and one's waiting", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.claimStatus.GetSlotsInUse() == 0 && a.claimStatus.GetConversionsWaiting() == 1
+	})
 }
 
 func plannedCopy(kind cinemav1.CopyKind, width, height uint32) *cinemav1.PlannedCopy {
@@ -182,11 +197,7 @@ func TestANewTitleFreesItsJobSlotBeforeItsCopiesRun(t *testing.T) {
 
 	// No chunk gets past the gate, yet the second title gets the only slot and finishes too.
 	h.waitDone(t, 2)
-	waitFor(t, "a status with one title's copies running and one's waiting", func() bool {
-		api.mu.Lock()
-		defer api.mu.Unlock()
-		return api.claimStatus.GetSlotsInUse() == 0 && api.claimStatus.GetConversionsWaiting() == 1
-	})
+	api.waitQueued(t)
 	if calls := api.calls(); len(calls) != 0 {
 		t.Fatalf("copy calls = %q before any copy was made", calls)
 	}
@@ -292,29 +303,69 @@ func TestAJobRunAgainGetsItsOwnQueueFolder(t *testing.T) {
 }
 
 func TestCopiesFailAfterThreeEncodeErrors(t *testing.T) {
+	path, _ := localFile(t, 1000)
 	broken := errors.New("ffmpeg failed")
-	for name, tt := range map[string]struct {
-		errs []error
-		want []string
-	}{
-		"three errors": {[]error{broken, nil, broken, broken}, []string{
-			"skip " + kind720.String() + " COPY_SKIP_REASON_FAILED", "skip " + kind480.String() + " COPY_SKIP_REASON_FAILED"}},
-		// A full disk is the machine's fault, so it uses no try up.
-		"two errors and a full disk": {[]error{broken, syscall.ENOSPC, broken, syscall.ENOSPC}, []string{
-			"add " + kind720.String(), "add " + kind480.String()}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			path, _ := localFile(t, 1000)
-			api := copyAPI(task("job-1", "link"))
-			enc := &fakeEncoder{errs: tt.errs}
-			h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start, retryBackoff: time.Millisecond})
-			api.waitCalls(t, tt.want...)
-			waitFor(t, "the queue to empty", h.queueEmpty)
-			if n := enc.started(); n != 1 {
-				t.Errorf("the film started %d times, want the same chunk tried again", n)
-			}
-		})
+	api := copyAPI(task("job-1", "link"))
+	enc := &fakeEncoder{errs: []error{broken, nil, broken, broken}}
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
+	api.waitCalls(t, "skip "+kind720.String()+" COPY_SKIP_REASON_FAILED", "skip "+kind480.String()+" COPY_SKIP_REASON_FAILED")
+	waitFor(t, "the queue to empty", h.queueEmpty)
+	if n := enc.started(); n != 1 {
+		t.Errorf("the film started %d times, want the same chunk tried again", n)
 	}
+}
+
+func TestAFullDiskLetsTheOtherTitlesGoOn(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := copyAPI(task("job-1", "link"), task("job-2", "link"))
+	// The first title fills the disk three times, which must not use its three tries up.
+	enc := &fakeEncoder{gate: make(chan struct{}), errs: []error{syscall.ENOSPC, nil, nil, syscall.ENOSPC, syscall.ENOSPC}}
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start, retryBackoff: time.Millisecond})
+	h.waitDone(t, 2)
+	api.waitQueued(t)
+	close(enc.gate)
+	add720, add480 := "add "+kind720.String(), "add "+kind480.String()
+	api.waitCalls(t, add720, add480, add720, add480)
+	waitFor(t, "the queue to empty", h.queueEmpty)
+	h.shutdown()
+	if want := []string{"job-2", "job-2", "job-1", "job-1"}; !slices.Equal(api.copyJobs, want) {
+		t.Errorf("copies added for %q, want %q", api.copyJobs, want)
+	}
+}
+
+// refusingUploader fails the first upload of a quality copy with a Gateway error.
+type refusingUploader struct {
+	Uploader
+	refused atomic.Bool
+}
+
+func (u *refusingUploader) Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error) {
+	if strings.HasPrefix(filepath.Base(path), "copy.") && !u.refused.Swap(true) {
+		return "", fmt.Errorf("commit object: %w", connect.NewError(connect.CodeFailedPrecondition, "chunk not found"))
+	}
+	return u.Uploader.Upload(ctx, path, plan, ticket)
+}
+
+func TestAGatewayErrorDoesNotDropTheCopy(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := copyAPI(task("job-1", "link"))
+	enc := &fakeEncoder{}
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start, retryBackoff: time.Millisecond,
+		uploader: func(u Uploader) Uploader { return &refusingUploader{Uploader: u} }})
+	api.waitCalls(t, "add "+kind720.String(), "add "+kind480.String())
+	waitFor(t, "the queue to empty", h.queueEmpty)
+	if n := enc.started(); n != 1 {
+		t.Errorf("encoded %d times, want once", n)
+	}
+}
+
+func TestACopyTheTitleNoLongerWantsIsDroppedAlone(t *testing.T) {
+	path, _ := localFile(t, 1000)
+	api := copyAPI(task("job-1", "link"))
+	api.addErrs = []error{connect.NewError(connect.CodeFailedPrecondition, "the file does not wait for this copy")}
+	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: (&fakeEncoder{}).start})
+	api.waitCalls(t, "add "+kind480.String())
+	waitFor(t, "the queue to empty", h.queueEmpty)
 }
 
 func TestACopyRefusedForSpaceIsSkippedAlone(t *testing.T) {
