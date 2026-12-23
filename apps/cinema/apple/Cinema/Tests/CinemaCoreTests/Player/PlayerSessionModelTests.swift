@@ -97,6 +97,32 @@ struct PlayerSessionModelTests {
         #expect(client.progressReports().last == RecordedProgress(target: .movie(id: "m-1"), positionMs: 2_000, durationMs: 300_000))
     }
 
+    @Test @MainActor func retryingAFailedStartFromTheBeginningStillStartsAtZero() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_000))
+        let client = FakePlayerCinemaClient()
+        client.enqueueError(ConnectError(code: .unavailable, message: "server is down"))
+        client.enqueuePlayback(
+            makePlaybackResponse(
+                url: "https://storage.example.com/v1/stream/m1?token=t1",
+                expiresAt: clock.now.addingTimeInterval(3600),
+                resumePositionMs: 45_000,
+                durationMs: 300_000,
+                movieTitle: "Arrival"
+            )
+        )
+
+        let model = CinemaPlayerSessionModel(
+            target: .movie(id: "m-1"),
+            client: client,
+            startFromBeginning: true,
+            clock: { clock.now }
+        )
+        await model.load()
+        await model.retry()
+
+        #expect(model.prepareInitialSeekOnReady(durationMs: 300_000) == 0)
+    }
+
     @Test @MainActor func refreshesExpiredStreamLinkAndPreservesPosition() async {
         let clock = MutableClock(Date(timeIntervalSince1970: 10_000))
         let client = FakePlayerCinemaClient()

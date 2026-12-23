@@ -309,6 +309,8 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
     private let movieResponse: Result<Lumavault_Cinema_V1_GetMovieResponse, Error>
     private let seriesResponse: Result<Lumavault_Cinema_V1_GetSeriesResponse, Error>
     private let downloadResponse: Result<Lumavault_Cinema_V1_StartDownloadResponse, Error>
+    // Runs while getSeries is waiting, to act out something happening during the load.
+    var beforeSeriesReturns: (@MainActor () async -> Void)?
     private var watchedCall: WatchedCall?
     private var downloadTargets: [PlaybackTarget] = []
     private var recordedMyListCalls: [MyListCall] = []
@@ -365,7 +367,10 @@ final class FakeDetailsCinemaClient: CinemaLibraryClient, @unchecked Sendable {
     }
 
     func getSeries(seriesID: String) async throws -> Lumavault_Cinema_V1_GetSeriesResponse {
-        try seriesResponse.get()
+        if let hook = beforeSeriesReturns {
+            await hook()
+        }
+        return try seriesResponse.get()
     }
 
     func getPlayback(

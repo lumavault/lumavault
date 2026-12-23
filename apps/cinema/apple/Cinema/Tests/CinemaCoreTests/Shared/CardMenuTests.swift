@@ -202,16 +202,29 @@ struct CardActionsModelTests {
 
     @Test func aSeriesCardLeavesAPlaybackThatStartedMeanwhile() async {
         let router = CinemaRouter()
-        let model = CardActionsModel(
-            client: FakeDetailsCinemaClient(seriesResponse: .success(seriesResponse(nextAvailable: true))),
-            router: router
-        )
-        router.play(.movie(id: "m-1"))
+        let client = FakeDetailsCinemaClient(seriesResponse: .success(seriesResponse(nextAvailable: true)))
+        client.beforeSeriesReturns = { router.play(.movie(id: "m-1")) }
+        let model = CardActionsModel(client: client, router: router)
 
         await model.perform(.playNextEpisode(seriesID: "s-1"))
 
         #expect(router.activePlayback == .movie(id: "m-1"))
         #expect(router.homePath.isEmpty)
+    }
+
+    // A title in Picture in Picture stays the active playback, and Play still replaces it.
+    @Test func aSeriesCardPlaysOverAnEarlierPlayback() async {
+        let router = CinemaRouter()
+        let model = CardActionsModel(
+            client: FakeDetailsCinemaClient(seriesResponse: .success(seriesResponse(nextAvailable: true))),
+            router: router
+        )
+        router.play(.movie(id: "m-1"))
+        router.hidePlayerUIForPictureInPicture()
+
+        await model.perform(.playNextEpisode(seriesID: "s-1"))
+
+        #expect(router.activePlayback == .episode(id: "e-2"))
     }
 
     @Test func markingWatchedSavesAndTellsScreensToReload() async {

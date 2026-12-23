@@ -69,9 +69,10 @@ public final class CardActionsModel {
     // An episode that is not available can't play, so its series page opens instead.
     private func playNextEpisode(seriesID: String) async {
         do {
+            let playbackBefore = router.activePlayback
             let response = try await client.getSeries(seriesID: seriesID)
             // Something else started playing while the series loaded, so that keeps the player.
-            guard router.activePlayback == nil else { return }
+            guard router.activePlayback == playbackBefore else { return }
             if let next = SeriesOrdering.nextEpisode(in: response.series)?.episode, next.available {
                 router.play(.episode(id: next.id))
             } else {
