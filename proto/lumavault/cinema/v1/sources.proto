@@ -1094,15 +1094,6 @@ message StoredVideo {
   QualityTier tier = 3;
 }
 
-// The quality tier a video's picture size reaches.
-enum QualityTier {
-  QUALITY_TIER_UNSPECIFIED = 0;
-  QUALITY_TIER_4K = 1;
-  QUALITY_TIER_1080P = 2;
-  QUALITY_TIER_720P = 3;
-  QUALITY_TIER_480P = 4;
-}
-
 // An audio track, or its AAC fallback for players that cannot decode the track.
 message StoredAudio {
   // BCP-47 language code, empty when unknown.

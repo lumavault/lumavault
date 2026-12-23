@@ -17,7 +17,6 @@ import {
   EvictionFactorKind,
   MissingAudio,
   QualityPreset,
-  QualityTier,
   RequestMode,
   RequestPriority,
   RequestStatus,
@@ -119,16 +118,16 @@ import {
 import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   matchTargetFromWire,
+  qualityTierToWire,
   videoCodecName,
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
+import { videoTier } from '#/routers/cinema/hls-ladder.js'
 import {
   episodeDisplayTitle,
-  qualityTier,
   type CopyStats,
   type PlannedCopy,
   type ProbedVideo as ProbedVideoValue,
-  type QualityTier as QualityTierValue,
 } from '#/services/cinema-library/index.js'
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
 import type { LibraryStorage } from '#/services/quotas/index.js'
@@ -902,13 +901,6 @@ export function copyStatsToWire(
   }
 }
 
-const QUALITY_TIER_TO_WIRE: Record<QualityTierValue, QualityTier> = {
-  '4k': QualityTier.QUALITY_TIER_4K,
-  '1080p': QualityTier.QUALITY_TIER_1080P,
-  '720p': QualityTier.QUALITY_TIER_720P,
-  '480p': QualityTier.QUALITY_TIER_480P,
-}
-
 /** A file's objects still in storage, as the data layer orders them, with their total. */
 export function mediaFileStorageToWire(
   objects: StoredMediaFileObject[],
@@ -938,15 +930,13 @@ function storedObjectToWire(
 ): MessageInitShape<typeof StoredObjectSchema>['object'] {
   if (variant) {
     const codec = videoCodecName(layout?.codec)
+    const tier = videoTier(layout)
     return {
       case: 'video',
       value: {
         isCopy,
         codec: codec && VIDEO_CODEC_TO_WIRE[codec],
-        tier:
-          layout?.width && layout.height
-            ? QUALITY_TIER_TO_WIRE[qualityTier(layout.width, layout.height)]
-            : undefined,
+        tier: tier ? qualityTierToWire(tier) : undefined,
       },
     }
   }
