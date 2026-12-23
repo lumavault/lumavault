@@ -14,6 +14,7 @@ import { ArrowLeftIcon, Link2OffIcon, LockKeyholeIcon } from 'lucide-react'
 export interface ResetPasswordFormProps {
   token?: string
   urlError?: string | null
+  returnTo?: string
   onSuccess: () => Promise<void> | void
 }
 
@@ -32,6 +33,7 @@ function mapResetError(error: unknown): string {
 export function ResetPasswordForm({
   token,
   urlError,
+  returnTo,
   onSuccess,
 }: ResetPasswordFormProps) {
   const authClient = useAuthClient()
@@ -84,10 +86,18 @@ export function ResetPasswordForm({
             'That password reset link is invalid or has expired. Request a new one.'
           }
         />
-        <Link to="/forgot-password" className={buttonVariants()}>
+        <Link
+          to="/forgot-password"
+          search={returnTo ? { returnTo } : undefined}
+          className={buttonVariants()}
+        >
           Request a new reset link
         </Link>
-        <Link to="/login" className={buttonVariants({ variant: 'ghost' })}>
+        <Link
+          to="/login"
+          search={returnTo ? { returnTo } : undefined}
+          className={buttonVariants({ variant: 'ghost' })}
+        >
           <ArrowLeftIcon data-icon="inline-start" />
           Back to sign in
         </Link>
