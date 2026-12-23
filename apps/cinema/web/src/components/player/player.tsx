@@ -180,6 +180,9 @@ export function Player({
   const [qualityCap, setQualityCap] = React.useState(loadQualityCap)
   // The cap the current stream was asked for, which a failed change goes back to.
   const playingCapRef = React.useRef(qualityCap)
+  // The cap remembered on this device, which follows only once a stream shows a frame. A quality
+  // that cannot play is then not asked for again on every visit.
+  const savedCapRef = React.useRef(qualityCap)
   const qualityPickRef = React.useRef(0)
   const [notice, setNotice] = React.useState<string | null>(null)
   React.useEffect(() => {
@@ -307,10 +310,7 @@ export function Player({
 
   // Loads fresh links. Moving from one stored file to another is a better copy swapped in.
   const applyFresh = (fresh: RefreshedPlayback, cap: QualityTier) => {
-    if (cap !== playingCapRef.current) {
-      playingCapRef.current = cap
-      saveQualityCap(cap)
-    }
+    playingCapRef.current = cap
     const previous = fileIdRef.current
     if (fresh.fileId !== undefined) {
       fileIdRef.current = fresh.fileId
@@ -362,6 +362,10 @@ export function Player({
   // Reloads at the same position from a playlist for the new cap. The current stream plays on
   // until the link arrives, and stays if none does. Only the latest pick counts.
   const changeQuality = async (cap: QualityTier) => {
+    // The menu also reports a click on the choice already made.
+    if (cap === qualityCap) {
+      return
+    }
     qualityPickRef.current += 1
     const pick = qualityPickRef.current
     setQualityCap(cap)
@@ -377,6 +381,8 @@ export function Player({
     }
     if (pick === qualityPickRef.current) {
       rememberPlayback()
+      // The old stream may have failed for good while the link was on its way.
+      setFailure(null)
       applyFresh(fresh, cap)
     }
   }
@@ -418,6 +424,13 @@ export function Player({
     if (wantsPlayRef.current) {
       // The browser may block autoplay; the play button still works.
       video.play().catch(() => {})
+    }
+  }
+
+  const handleLoadedData = () => {
+    if (savedCapRef.current !== playingCapRef.current) {
+      savedCapRef.current = playingCapRef.current
+      saveQualityCap(playingCapRef.current)
     }
   }
 
@@ -568,6 +581,7 @@ export function Player({
         }
         onDoubleClick={nativeControls ? undefined : toggleFullscreen}
         onLoadedMetadata={handleLoadedMetadata}
+        onLoadedData={handleLoadedData}
         onTimeUpdate={(event) => capture(event.currentTarget)}
         onPlay={() => {
           wantsPlayRef.current = true
