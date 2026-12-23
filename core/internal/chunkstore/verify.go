@@ -143,7 +143,8 @@ func (s *LocalChunkStore) VerifyChunks(ctx context.Context, after string, bytesP
 			if ab+cd < prefix(4) {
 				continue
 			}
-			hashes, err := sortedNames(filepath.Join(s.chunksDir, ab, cd), "", false)
+			leaf := filepath.Join(s.chunksDir, ab, cd)
+			hashes, err := sortedNames(leaf, "", false)
 			if err != nil {
 				return last, err
 			}
@@ -156,6 +157,11 @@ func (s *LocalChunkStore) VerifyChunks(ctx context.Context, after string, bytesP
 				started := time.Now()
 				check, err := s.VerifyChunk(ctx, hash)
 				if errors.Is(err, ErrChunkNotFound) {
+					// GC removes the chunk and leaves its folder. With the folder gone too,
+					// the disk went away, which no later listing may be left to notice.
+					if _, err := os.Stat(leaf); err != nil {
+						return last, fmt.Errorf("chunkstore: list %s: %w", cd, err)
+					}
 					continue
 				}
 				if err != nil {
